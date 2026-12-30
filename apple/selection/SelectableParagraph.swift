@@ -72,6 +72,7 @@ private final class ParagraphContainer: NSTextContainer {
   func resetForReuse() {
     #if TYPOGRAPHY
       setPrewrap(false)
+      setReaderLayout(self, false)
     #endif
     observeParagraph(self, nil, 0)
     readingHost = nil
@@ -87,7 +88,7 @@ private final class ParagraphContainer: NSTextContainer {
     #if TYPOGRAPHY
       let painted = labelHighlights(host, id)?(source) ?? source
       let text = paragraphText(level(painted), white)
-      return readerLines(text, self, host.platformFont(id))
+      return readerLines(text, self, host.platformFont(id), white)
     #else
       return source
     #endif
@@ -228,6 +229,7 @@ private final class ParagraphContainer: NSTextContainer {
 
 // A reader in an app with custom fonts links the concrete overloads.
 @inline(__always) private func readerLines<T>(
-  _ text: T, _: UITextView, _: @autoclosure () -> UIFont
+  _ text: T, _: UITextView, _: @autoclosure () -> UIFont, _: UInt32
 ) -> T { text }
+@inline(__always) func setReaderLayout(_: some UIView, _: Bool) {}
 @inline(__always) private func resizeReader<T>(_: @autoclosure () -> T) {}

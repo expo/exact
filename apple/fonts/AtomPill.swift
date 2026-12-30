@@ -239,7 +239,8 @@ final class AtomPill: NSTextAttachment {
       context.strokePath()
     }
     var line = box.insetBy(dx: room.inset, dy: 0)
-    line.origin.y = box.maxY - (font.ascender - font.descender)
+    // The pill starts one point below the font top. AppKit rounds its edges independently.
+    line.origin.y = box.minY - 1
     line.size.height = font.ascender - font.descender
     if side > 0 {
       // An icon as tall as the capitals stands on the baseline. None is taller than its line.

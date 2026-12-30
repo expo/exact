@@ -1,6 +1,5 @@
 // Chromium, Arial at 40 and 80 px. A zero-height inline block marks each baseline.
 // At 40 px the descent of a pill would add 0.48 pt to the line if left unrounded on macOS.
-// Only the first H of each line is sampled so the attachment cannot supply its ink.
 #if canImport(UIKit)
   import UIKit
 
@@ -11,6 +10,10 @@
   import AppKit
 
   final class SessionView {}
+  typealias MacParagraphBase = NSTextView
+  struct MacReadingOrder {}
+  struct MacDocumentSelection {}
+  func passMacDoubleClick(_: NSTextView, _: NSEvent) {}
   struct ExactSceneFieldInsets {
     var left, right, bottom, top: Float
   }
@@ -28,19 +31,32 @@ func readsRightToLeft(_: AtomView) -> Bool { false }
 func redrawAtoms(_: AtomView) { fatalError() }
 func atomColour(_: UInt32) -> AtomColor { fatalError() }
 extension AtomPill {
-  func image(_: CGSize, _: AtomColor?) -> AtomImage? { nil }
+  #if canImport(AppKit)
+    func image(_ size: CGSize, _ ink: NSColor?) -> NSImage? {
+      NSImage(size: size, flipped: true) { [weak self] box in
+        MainActor.assumeIsolated {
+          self?.draw(
+            box, in: NSGraphicsContext.current!.cgContext, SessionView(), ink ?? .black,
+            dark: false, 2)
+        }
+        return true
+      }
+    }
+  #else
+    func image(_: CGSize, _: AtomColor?) -> AtomImage? { nil }
+  #endif
 }
 extension AtomImage {
   func paint(_: CGRect, rtl: Bool) { fatalError() }
 }
 extension SessionView {
   func atomSymbol(_: String, _: CGFloat, _: AtomFont, _: AtomColor) -> AtomImage? { fatalError() }
-  func loadAtomPicture(_: AtomPaint, _: CGFloat, _: CGFloat, _: (AtomImage?) -> Void) {
-    fatalError()
+  func loadAtomPicture(_: AtomPaint, _: CGFloat, _: CGFloat, done: (AtomImage?) -> Void) {
+    done(nil)
   }
 }
 
-@MainActor private func baselines(_ view: AtomView) -> [CGFloat] {
+@MainActor private func baselines(_ view: AtomView, from x: CGFloat = 0) -> [CGFloat] {
   #if canImport(UIKit)
     view.layoutIfNeeded()
     let format = UIGraphicsImageRendererFormat()
@@ -49,22 +65,28 @@ extension SessionView {
       view.layer.render(in: $0.cgContext)
     }.cgImage!
   #else
-    let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+    // The pill can shift half a point even on a Mac with a 1x display.
+    let bitmap = NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: Int(2 * view.bounds.width),
+      pixelsHigh: Int(2 * view.bounds.height), bitsPerSample: 8, samplesPerPixel: 4,
+      hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 32)!
+    bitmap.size = view.bounds.size
     view.cacheDisplay(in: view.bounds, to: bitmap)
     let image = bitmap.cgImage!
   #endif
   let scale = CGFloat(image.height) / view.bounds.height
   let bytes = [UInt8](image.dataProvider!.data! as Data)
   var (edges, inside) = ([CGFloat](), false)
+  let columns = Int(x * scale)..<Int((x + 20) * scale)
   for y in 0..<image.height {
-    let ink = (0..<Int(20 * scale)).contains { bytes[y * image.bytesPerRow + 4 * $0 + 3] >= 128 }
+    let ink = columns.contains { bytes[y * image.bytesPerRow + 4 * $0 + 3] >= 128 }
     if inside && !ink { edges.append(CGFloat(y) / scale) }
     inside = ink
   }
   return edges
 }
 
-@MainActor func checkReaderLines() {
+@MainActor func checkReaderLines() -> [String] {
   let font = AtomFont(name: "ArialMT", size: 40)!
   let large = AtomFont(name: "ArialMT", size: 80)!
   #if canImport(UIKit)
@@ -75,7 +97,7 @@ extension SessionView {
     let reader = SelectableParagraph(frame: .zero, textContainer: nil)
   #else
     _ = NSApplication.shared
-    let reader = NSTextView(usingTextLayoutManager: true)
+    let reader = MacParagraph(frame: .zero)
     reader.isVerticallyResizable = false
     reader.drawsBackground = false
     reader.textContainerInset = .zero
@@ -158,16 +180,17 @@ extension SessionView {
           return top + box.above
         }
         check("label", top, origins)
-        let lines = readerLines(source, reader)
-        if reader.string.isEmpty {
-          reader.textContentStorage!.textStorage = NSTextStorage(attributedString: lines)
-        } else {
-          reader.textStorage!.setAttributedString(lines)
-        }
+        MacParagraph.display(reader, source)
       #endif
       let layout = reader.textLayoutManager!
       layout.ensureLayout(for: layout.documentRange)
       check("reader", layout.usageBoundsForTextContainer.height, baselines(reader))
+      #if canImport(AppKit)
+        if name == "picture", !three {
+          let ink = baselines(reader, from: 60)
+          if ink != expected { failures.append("pill ink at \(ink), expected \(expected)") }
+        }
+      #endif
     }
   }
   // A paragraph style on the storage would raise every wrapped line to the largest size.
@@ -182,7 +205,7 @@ extension SessionView {
     reader.display(reader.formatted(wrapped, host, 1, white))
     reader.selectedRange = NSRange(3..<4)
   #else
-    reader.textStorage!.setAttributedString(readerLines(strutted(wrapped, font as CTFont), reader))
+    MacParagraph.display(reader, strutted(wrapped, font as CTFont))
     reader.setSelectedRange(NSRange(3..<4))
   #endif
   for width: CGFloat in [75, 240, 75] {
@@ -191,7 +214,6 @@ extension SessionView {
       reader.layoutIfNeeded()
       let selected = reader.selectedRange
     #else
-      resizeReader(reader.textLayoutManager)
       let selected = reader.selectedRange()
       // AppKit draws the selection behind the letter whose ink we read.
       reader.setSelectedRange(NSRange())
@@ -210,6 +232,49 @@ extension SessionView {
       failures.append("wrapped at \(width) got \(h) at \(ink), selected \(selected)")
     }
   }
-  precondition(failures.isEmpty, failures.joined(separator: "\n"))
-  print("READERS_PASSED")
+  #if canImport(UIKit)
+    reader.resetForReuse()
+    let manager = reader.textLayoutManager!
+    if !manager.usesFontLeading
+      || (manager.textContentManager as? NSTextContentStorage)?.delegate != nil
+    {
+      failures.append("recycled reader kept the horizontal layout")
+    }
+    let scene = host.snapshot!
+    reader.frame = CGRect(x: 0, y: 0, width: 110, height: 140)
+    for (words, mode, clamp) in [
+      ("H 😀/H", SceneKernelWhiteSpace.prewrap, 0), ("H H H 😀", .preline, 1),
+      ("H H H 😀", .nowrap, 1),
+    ] {
+      scene.words = words
+      scene.style.whitespace = mode.rawValue
+      scene.style.clamp = UInt32(clamp)
+      scene.style.overflow = SceneKernelTextOverflow.ellipsis.rawValue
+      applySelectableParagraph(host, 1, reader)
+      gapRuns = []
+      let label = TypographyLabel(frame: reader.frame)
+      (label.font, label.textColor) = (font, .black)
+      host.applyTypography(label, 1, text: words)
+      let expected = label.sizeThatFits(reader.bounds.size).height
+      let ink = baselines(reader)
+      let height = manager.usageBoundsForTextContainer.height
+      if height != expected || ink != baselines(label) || reader.text != words {
+        failures.append(
+          "\(mode) reader \(height) at \(ink), label \(expected) at \(baselines(label))")
+      }
+    }
+
+    // The pill leaves no room for the larger word on the clamped line.
+    let runs = [
+      GapRun(text: "H ", size: 40), GapRun(text: "\u{FFFC}6 0 0 HH", size: 40),
+      GapRun(text: " H", size: 80),
+    ]
+    var p = ExactSceneMeasureParagraph(whitespace: white)
+    (p.clamp, p.overflow) = (1, SceneKernelTextOverflow.ellipsis.rawValue)
+    for worker in [false, true] {
+      let m = MultilineLineHeightMain.gapMeasure(runs, p, worker: worker, width: 100)
+      if m.height != 45 || m.baseline != 36 { failures.append("clamped pill \(worker) \(m)") }
+    }
+  #endif
+  return failures
 }

@@ -191,14 +191,32 @@ fn macos_links_reader_lines_only_with_a_custom_font_and_selection() {
             "{view}"
         );
         assert_eq!(links.contains("class EditorLines:"), editor, "{view}");
-        assert_eq!(links.contains("func readerParagraph("), selection, "{view}");
+        assert_eq!(links.contains("class ReaderLines:"), selection, "{view}");
+        assert_eq!(
+            links.contains("func readerPill(_ bounds:"),
+            selection,
+            "{view}"
+        );
     }
 }
 
 #[cfg(target_os = "macos")]
 #[test]
 fn appkit_inline_and_selectable_line_boxes() {
-    run_appkit(&[
+    // Compile the reader up to its scene bindings. Drive display and resizing offscreen.
+    let paragraph = include_str!("../swift/SelectableParagraph.swift");
+    let (view, scene) = paragraph
+        .split_once("  @inline(__always) static func isReader")
+        .unwrap();
+    let hooks = &scene[scene
+        .find("@inline(__always) private func placeAtoms")
+        .unwrap()..];
+    let source = [
+        include_str!("../../../apple/selection/ParagraphStorage.swift"),
+        include_str!("../../../apple/selection/NoParagraphLinks.swift"),
+        view,
+        "}",
+        hooks,
         include_str!("../../../apple/swift/FittingWidth.swift"),
         include_str!("../../../apple/fonts/NormalBox.swift"),
         include_str!("../../../apple/fonts/AtomPill.swift"),
@@ -208,9 +226,46 @@ fn appkit_inline_and_selectable_line_boxes() {
         include_str!("../swift/NormalLine.swift"),
         include_str!("../../../apple/fonts/LayoutLines.swift"),
         include_str!("../../../apple/fonts/ReaderLayout.swift"),
+        include_str!("../swift/ReaderMetrics.swift"),
         include_str!("../../../apple/tests/swift/ReaderLines.swift"),
-        "MainActor.assumeIsolated { checkReaderLines() }",
+    ]
+    .join("\n");
+    run_appkit(&[
+        &source,
+        r#"MainActor.assumeIsolated {
+  let failures = checkReaderLines()
+  precondition(failures.isEmpty, failures.joined(separator: "\n"))
+}"#,
     ]);
+    for (find, replace, expected) in [
+        ("resizeReader(textLayoutManager)", "", "wrapped at 240"),
+        (
+            "guard text.length > 0, fonts.contains(where: needsLineBox)",
+            r#"guard text.length > 0, !text.string.contains("\u{FFFC}"), fonts.contains(where: needsLineBox)"#,
+            "reader picture",
+        ),
+        (
+            "readerDescent(bounds.minY)",
+            "bounds.minY",
+            "reader picture",
+        ),
+        (
+            "rect.size.height = bounds.maxY.rounded() - rect.minY",
+            "",
+            "pill ink",
+        ),
+    ] {
+        let seed = source.replace(find, replace);
+        assert_ne!(seed, source, "{find}");
+        run_appkit(&[
+            &seed,
+            &format!(
+                r#"MainActor.assumeIsolated {{
+  precondition(checkReaderLines().contains {{ $0.hasPrefix("{expected}") }})
+}}"#
+            ),
+        ]);
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -277,6 +332,7 @@ fn layer_parity(check: &str) {
         include_str!("../../../apple/fonts/LayoutLines.swift"),
         include_str!("../../../apple/fonts/EditorLines.swift"),
         include_str!("../../../apple/fonts/ReaderLayout.swift"),
+        include_str!("../swift/ReaderMetrics.swift"),
         include_str!("MixedLines.swift"),
         include_str!("../../../apple/fonts/TextLineInk.swift"),
         include_str!("../swift/BitmapCache.swift"),

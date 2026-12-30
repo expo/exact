@@ -522,7 +522,10 @@ struct TextLanguage: Hashable {}
     swift_sources!(swift; selected.custom_fonts && (selected.growing_textarea || reader) => [
         include_str!("../../../apple/fonts/LayoutLines.swift"),
         optional(selected.growing_textarea, include_str!("../../../apple/fonts/EditorLines.swift")),
-        optional(reader, include_str!("../../../apple/fonts/ReaderLayout.swift"))
+        optional(reader, concat!(
+            include_str!("../../../apple/fonts/ReaderLayout.swift"),
+            include_str!("../swift/ReaderMetrics.swift")
+        ))
     ]);
     swift_sources!(swift; selected.archive_plan.inline_atoms || selected.run_room => [
         include_str!("../../../apple/fonts/ShownWords.swift"),

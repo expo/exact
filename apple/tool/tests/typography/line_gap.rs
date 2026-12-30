@@ -67,7 +67,13 @@ fn line_sources(entry: &str) -> [String; 8] {
 #[test]
 #[ignore = "reads label and selectable text pixels on the simulator"]
 fn inline_and_selectable_line_boxes() {
-    let mut sources = line_sources("static func main() {\n    checkReaderLines()\n    exit(0)");
+    let mut sources = line_sources(
+        r#"static func main() {
+    let failures = checkReaderLines()
+    for failure in failures { print("FAIL:", failure) }
+    if failures.isEmpty { print("READERS_PASSED") }
+    exit(0)"#,
+    );
     sources[7] += include_str!("../../../tests/swift/ReaderLines.swift");
     let tmp = tempfile::tempdir().unwrap();
     let mut files = Vec::new();
@@ -87,15 +93,67 @@ fn inline_and_selectable_line_boxes() {
         "selection/SelectableParagraph",
         "selection/NoParagraphLinks",
     ] {
-        files.push(apple.join(format!("{file}.swift")));
+        let path = apple.join(format!("{file}.swift"));
+        let copy = tmp.path().join(path.file_name().unwrap());
+        fs::copy(path, &copy).unwrap();
+        files.push(copy);
     }
     let bin = tmp.path().join("readers");
     let paths: Vec<_> = files.iter().map(PathBuf::as_path).collect();
-    compile_swift_with(&["TYPOGRAPHY", "FIELD"], &paths, &bin);
-    let sim = Simulator::named("inline-lines").unwrap();
-    let output = simctl(&["spawn", &sim.id, bin.to_str().unwrap()]).unwrap();
-    eprintln!("{output}");
-    assert!(output.contains("READERS_PASSED"));
+    let sim = Simulator::fresh_named("line-gap-inline").unwrap();
+    let run = || {
+        compile_swift_with(&["TYPOGRAPHY", "FIELD"], &paths, &bin);
+        simctl(&["spawn", &sim.id, bin.to_str().unwrap()]).unwrap()
+    };
+    let output = run();
+    assert!(output.contains("READERS_PASSED"), "{output}");
+    for (file, find, replace, expected) in [
+        (
+            "Source2",
+            "lineAdvances(text.attributedSubstring(from: row), within: container.size.width)",
+            "text.attributedSubstring(from: row)",
+            "clamped pill",
+        ),
+        (
+            "ReaderLayout",
+            "box.below - readerDescent(descent)",
+            "0",
+            "reader plain",
+        ),
+        (
+            "ReaderLayout",
+            "if wraps && white",
+            "if false && white",
+            "prewrap reader",
+        ),
+        (
+            "ReaderLayout",
+            "{ wraps = false }",
+            "{ wraps = true }",
+            "nowrap reader",
+        ),
+        (
+            "SelectableParagraph",
+            "resizeReader(textLayoutManager)",
+            "",
+            "wrapped at 240",
+        ),
+        (
+            "SelectableParagraph",
+            "setReaderLayout(self, false)",
+            "",
+            "recycled reader",
+        ),
+    ] {
+        let path = tmp.path().join(format!("{file}.swift"));
+        let original = fs::read_to_string(&path).unwrap();
+        let seed = original.replace(find, replace);
+        assert_ne!(seed, original, "{find}");
+        fs::write(&path, seed).unwrap();
+        let output = run();
+        assert!(output.contains(&format!("FAIL: {expected}")), "{output}");
+        fs::write(path, original).unwrap();
+    }
 }
 
 #[test]
