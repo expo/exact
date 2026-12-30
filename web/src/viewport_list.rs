@@ -213,6 +213,9 @@ pub(crate) fn compare_groups(plan: &Plan) -> bool {
                 && exact_plan::bytecode::instructions(plan.code(row.subject)).any(|op| {
                     op.is_ok_and(|op| matches!(op.op, Opcode::LoadItem | Opcode::LoadBound))
                 })
+                && std::iter::once(exact_plan::RegionsId(id as u32))
+                    .chain(plan.repeat_regions(row.arm))
+                    .any(|list| crate::list_hint::may_be_long(plan, list, 64))
         })
 }
 

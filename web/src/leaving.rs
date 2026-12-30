@@ -156,8 +156,9 @@ function patch(...args){/*join*/holdGone(()=>patchHeld(...args));}function patch
 
 /// Whether an element or one around it leaves. The browser's getter finds the parent of a form,
 /// because a field named `parentNode` hides the form's own.
-const STEPS: &str = ",isLeaving=n=>{const up=Node.prototype.__lookupGetter__('parentNode');\
-for(;gone?.size&&n;n=up.call(n))if(gone.has(n))return true;}";
+const STEPS: &str =
+    ",isLeaving=n=>{if(!gone?.size)return;const up=Node.prototype.__lookupGetter__('parentNode');\
+for(;n;n=up.call(n))if(gone.has(n))return true;}";
 
 /// A windowed list patches its slots inside the patch of the page, and drops none before its end.
 /// The list shows its last rows again in the next frame, when the state of the turn is undone too.

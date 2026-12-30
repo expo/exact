@@ -381,14 +381,22 @@ fn equal_lists_are_shared_only_while_their_rows_are_read() {
     plan.facts.flat_view.set(true);
     assert!(!compare_groups(&plan));
 
-    let compiled = nested_plan("[item]");
-    let plan = Plan::new(&compiled);
-    plan.facts.flat_view.set(true);
-    let hooks = crate::control_emission::RowHooks::plain();
-    let rows = hooks.runtime("", "", "").unwrap();
-    let source = crate::bindings::dom(&rows, false, "", false, hooks.placement()).unwrap();
-    let view = dom(&plan, source, "").unwrap();
-    let cache = crate::bindings::cache_runtime(&plan, false, false, false, false);
+    let runtime = |subject: &str| {
+        let compiled = nested_plan(subject);
+        let plan = Plan::new(&compiled);
+        plan.facts.flat_view.set(true);
+        let hooks = crate::control_emission::RowHooks::plain();
+        let rows = hooks.runtime("", "", "").unwrap();
+        let source = crate::bindings::dom(&rows, false, "", false, hooks.placement()).unwrap();
+        let view = dom(&plan, source, "").unwrap();
+        let cache = crate::bindings::cache_runtime(&plan, false, false, false, false);
+        cache + &view
+    };
+    let items = |n| format!("[{}]", vec!["item"; n].join(", "));
+    for n in [1, 63] {
+        assert!(!runtime(&items(n)).contains("viewportPair"));
+    }
+    let wide = runtime(&items(64));
     let check = r#"
 const a=Array(128).fill(0),b=a.slice(),other=a.slice();
 other[127]=-0;
@@ -407,7 +415,7 @@ same();
 if(reads!==3)throw Error('kept after return');
 "#;
     check_edits(
-        &[crate::bindings::EQUALITY, &cache, &view, check].concat(),
+        &[crate::bindings::EQUALITY, &wide, check].concat(),
         str::to_owned,
         &[
             (
