@@ -47,6 +47,7 @@ extension ExactMacAppDelegate {
       let view = host.views[find(name)]!
       let count = menus.count
       tracking.choose = choose
+      defer { tracking.choose = { _ in } }
       window.sendEvent(
         NSEvent.mouseEvent(
           with: .leftMouseDown,
@@ -66,19 +67,19 @@ extension ExactMacAppDelegate {
     until("the toggle events") { text("heard") == "closed>open open>closed " }
 
     precondition(window.makeFirstResponder(button))
-    tracking.choose = { _ in }
     func key(_ code: UInt16, _ text: String) {
       let event = NSEvent.keyEvent(
-        with: .keyDown, location: .zero, modifierFlags: [],
+        with: .keyDown, location: .zero,
+        modifierFlags: code == 125 ? [.function, .numericPad] : [],
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
         context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false,
         keyCode: code)!
       window.sendEvent(event)
-      precondition(window.firstResponder === button)
     }
     key(49, " ")
+    precondition(window.firstResponder === button)
     key(125, "\u{F701}")
-    precondition(menus.count == 3)
+    precondition(window.firstResponder === button && menus.count == 3)
     for reopened in menus.dropFirst() {
       precondition(reopened.items.map(\.state) == [.off, .on, .off])
     }
@@ -121,13 +122,16 @@ extension ExactMacAppDelegate {
       return (rect, shown)
     }
     let screen = window.screen!.visibleFrame
-    window.setFrameOrigin(NSPoint(x: screen.minX + 40, y: screen.maxY - window.frame.height))
+    let top = NSPoint(x: screen.minX + 40, y: screen.maxY - window.frame.height)
+    window.setFrameOrigin(top)
     var at = place("sort-button")
     precondition(abs(at.menu.maxY - at.button.minY) < 8, "\(at)")
     window.setFrameOrigin(
       NSPoint(x: screen.minX + 40, y: window.frame.minY - at.button.minY + screen.minY + 20))
     at = place("sort-button")
     precondition(at.menu.minY >= at.button.maxY, "\(at)")
+
+    window.setFrameOrigin(top)
 
     // A submenu that cannot open, content that is no row, and an open popover.
     let count = menus.count
@@ -148,13 +152,34 @@ extension ExactMacAppDelegate {
     dialogs.requestCloseTopmost()
     button.isHidden = false
 
+    // Down moves within a toolbar and reaches a key listener before opening a menu.
+    precondition(window.makeFirstResponder(host.views[find("first")]!))
+    key(125, "\u{F701}")
+    guard window.firstResponder === host.views[find("next")], menus.count == count else {
+      fatalError("Down did not move focus to the next button")
+    }
+
     // The button can become disabled while its menu is open.
     _ = click("options") { menu in
       press("lock")
       menu.items.last!.submenu!.performActionForItem(at: 0)
     }
     until("the lock") { (host.views[find("options")] as! SceneControlView).isDisabled }
-    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    press("next")
+    until("the listener") { host.testIds.values.contains("listen") }
     precondition(text("sorted") == "Date", "a disabled button's menu changed the page")
+
+    let before = menus.count
+    precondition(window.makeFirstResponder(host.views[find("listen")]!))
+    key(125, "\u{F701}")
+    until("the listener's key") { text("key") == "ArrowDown" }
+    precondition(menus.count == before)
+
+    press("manual")
+    precondition(menus.count == before + 1 && dialogs.surfaceCount == 0)
+    press("sheet")
+    until("a separate sheet") { host.views[find("in-sheet")]?.window?.sheetParent === window }
+    press("in-sheet")
+    precondition(menus.count == before + 1 && dialogs.nativePopovers.popovers.count == 1)
   }
 }

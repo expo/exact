@@ -3,21 +3,18 @@
 @MainActor func beginPageMenu(
   _ host: SessionView, _ window: NSWindow, _ event: NSEvent, send: () -> Void
 ) -> Bool {
-  let press = event.type == .leftMouseDown
-  guard press || (event.type == .keyDown && event.keyCode == 125),
-    event.modifierFlags.isDisjoint(with: press ? .control : [.command, .control, .option, .shift]),
+  guard event.type == .leftMouseDown, !event.modifierFlags.contains(.control),
     event.belongs(to: window), host.activePointerRoot(in: window) != nil
   else { return false }
-  let start = press ? host.contentHit(at: event.locationInWindow) : window.firstResponder as? NSView
+  let start = host.contentHit(at: event.locationInWindow)
   let pressable = sequence(first: start, next: { $0?.superview }).first {
     ($0 as? SceneBoxView)?.isPressable == true
   }
-  guard let button = pressable as? SceneControlView, press || button === start, !button.isDisabled,
+  guard let button = pressable as? SceneControlView, !button.isDisabled,
+    button.acceptsPointerPress(at: event.locationInWindow),
     let scene = host.snapshot, pageMenu(host, scene, button.nodeId) != nil
   else { return false }
   let id = button.nodeId
-  guard press else { return host.performAccessiblePress(id) }
-  guard button.acceptsPointerPress(at: event.locationInWindow) else { return false }
   if !host.routePointer(event, from: window) {
     send()
   } else if !window.isKeyWindow {
@@ -29,6 +26,17 @@
   _ = host.performAccessiblePress(id, mouse: event)
   button.setPressed(false)
   return true
+}
+
+// The responder chain has already offered Down to the focus group and key listeners.
+@MainActor func openPageMenuOnDown(_ host: SessionView, _ event: NSEvent) -> Bool {
+  guard event.keyCode == 125,
+    event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
+    let window = host.window, event.belongs(to: window), host.activePointerRoot(in: window) != nil,
+    let button = window.firstResponder as? SceneControlView, !button.isDisabled,
+    let scene = host.snapshot, pageMenu(host, scene, button.nodeId) != nil
+  else { return false }
+  return host.performAccessiblePress(button.nodeId)
 }
 
 @MainActor private func pageMenu(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> UInt32? {
@@ -96,11 +104,33 @@ private func fitsPageMenu(
   return visit(root) && rows && panels.isSubset(of: nested)
 }
 
-@MainActor func showPageMenu(_ host: SessionView, _ scene: Snapshot, _ id: UInt32, _ root: UInt32)
-  -> Bool
-{
-  guard pageMenu(host, scene, id) == root, let owner = scene.node(id),
-    let target = scene.node(root), let menus = host.menuHostStorage as? MacMenuHost,
+// A module can keep the menu open after the press returns. Only that menu needs a cancellation.
+private final class MacPageMenu: NSMenu {
+  var dismissPresenter: (() -> Void)?
+
+  override func cancelTracking() {
+    guard let dismissPresenter else {
+      super.cancelTracking()
+      return
+    }
+    self.dismissPresenter = nil
+    dismissPresenter()
+  }
+}
+
+@MainActor func handlePageMenu(
+  _ host: SessionView, _ scene: Snapshot, _ id: UInt32, _ root: UInt32, _ command: UInt32
+) -> Bool {
+  guard (4...6).contains(command), let menus = host.menuHostStorage as? MacMenuHost,
+    let target = scene.node(root)
+  else { return false }
+  if let menu = menus.activeContextMenu as? MacPageMenu,
+    menus.context?.menu == root, menus.context?.version == target.generation
+  {
+    if command != 4 { menu.cancelTracking() }
+    return true
+  }
+  guard command != 5, pageMenu(host, scene, id) == root, let owner = scene.node(id),
     let dialogs = host.dialogHostStorage as? MacDialogHost, let button = host.views[id],
     let window = button.window
   else { return false }
@@ -110,7 +140,8 @@ private func fitsPageMenu(
   let request = menus.menuRequest
   menus.lists.onList = false
   menus.context = (id, owner.generation, root, target.generation, .zero)
-  let menu = menus.buildMenu(root, scene, request, [], page: true)
+  let menu = MacPageMenu(title: "")
+  _ = menus.buildMenu(root, scene, request, [], page: true, into: menu)
   menu.delegate = menus
   menus.activeContextMenu = menu
   let rect = window.convertToScreen(button.convert(button.bounds, to: nil))
@@ -122,7 +153,15 @@ private func fitsPageMenu(
   let opening = MacDialogOpening(node: root, generation: target.generation, kind: 3)
   dialogs.notifyToggle(opening, open: true)
   let closed = { [weak dialogs] in dialogs?.notifyToggle(opening, open: false) ?? () }
-  if !menus.offerContextMenu(menu, in: host, at: point, closed: closed) {
+  if menus.offerContextMenu(menu, in: host, at: point, closed: closed) {
+    menu.dismissPresenter = { [weak menus, weak menu] in
+      guard let menus, let menu, menus.activeContextMenu === menu else { return }
+      menus.activeContextMenu = nil
+      menus.context = nil
+      closed()
+      NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: menu)
+    }
+  } else {
     menu.popUp(positioning: nil, at: point, in: host)
     if menus.menuRequest == request { menus.context = nil }
     closed()

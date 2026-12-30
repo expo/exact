@@ -864,8 +864,8 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         return (link.destructive, link.checkable)
       }
     ) { [weak self, weak menu] item in
-      defer { closed() }
       guard let self, let menu, self.activeContextMenu === menu else { return }
+      defer { closed() }
       self.activeContextMenu = nil
       let request = self.menuRequest
       defer { if self.menuRequest == request { self.context = nil } }
@@ -884,9 +884,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
 
   func buildMenu(
     _ id: UInt32, _ snapshot: Snapshot, _ request: UInt64, _ ancestors: Set<UInt32>,
-    page: Bool = false
+    page: Bool = false, into rootMenu: NSMenu? = nil
   ) -> NSMenu {
-    let menu = NSMenu(title: "")
+    let menu = rootMenu ?? NSMenu(title: "")
     menu.autoenablesItems = false
     guard let root = snapshot.node(id) else { return menu }
     let path = ancestors.union([id])

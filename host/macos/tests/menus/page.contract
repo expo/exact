@@ -8,6 +8,12 @@ component App:
     locked = true
   action toggled(e: ToggleEvent):
     heard = `${heard}${e.oldState}>${e.newState} `
+  state listening = false
+  state key = ""
+  action listen:
+    listening = true
+  action hear(value: string):
+    key = value
   view:
     column padding=24 align-items="flex-start":
       button `Sort by ${sort}` popovertarget="sort" testId="sort-button"
@@ -44,3 +50,18 @@ component App:
       button "Lock" press=lock testId="lock"
       text sort testId="sorted"
       text heard testId="heard"
+      column role="toolbar" aria-label="Side" aria-orientation="vertical":
+        button "First" popovertarget="boxed" testId="first"
+        button "Next" press=listen testId="next"
+      if listening:
+        column keydown=hear:
+          button "Listen" popovertarget="boxed" testId="listen"
+          text key testId="key"
+      button "Manual" popovertarget="manual" testId="manual"
+      column id="manual" popover="manual" closedby="any" role="menu":
+        button "Name" press=by("Name")
+      button "Sheet" commandfor="sheet" command="show-modal" testId="sheet"
+      dialog id="sheet" aria-label="Sort" width=240 height=120:
+        button "In sheet" popovertarget="sheet-menu" testId="in-sheet"
+        column id="sheet-menu" popover="auto" role="menu":
+          button "Date" press=by("Date")

@@ -139,15 +139,31 @@ pub(super) fn menu_popovers(plan: &Plan, placement: Placement) -> bool {
         };
         plan.nodes.iter().any(|candidate| {
             let prop = |id| last_prop(plan, &candidate, id);
-            prop(Popover).is_some_and(|b| {
-                !matches!(placement, Placement::Page) || b.direct_text(plan) != Some("manual")
-            }) && if status {
+            let Some(mode) = prop(Popover) else {
+                return false;
+            };
+            // An explicit closedby overrides the mode's default in the scene.
+            if matches!(placement, Placement::Page) {
+                let dismissible = match prop(Closedby) {
+                    Some(by) => by.direct_text(plan).is_none_or(|value| value == "any"),
+                    None => mode.direct_text(plan).is_none_or(|value| {
+                        value.is_empty()
+                            || value.eq_ignore_ascii_case("auto")
+                            || value.eq_ignore_ascii_case("hint")
+                    }),
+                };
+                if !dismissible {
+                    return false;
+                }
+            }
+            let role = if status {
                 !prop(AccessibilityRole)
                     .and_then(|role| role.direct_text(plan))
                     .is_some_and(|role| role.eq_ignore_ascii_case("menu"))
             } else {
                 can_have_role(plan, &candidate, "menu")
-            } && prop(Id).is_some_and(|b| {
+            };
+            role && prop(Id).is_some_and(|b| {
                 b.direct_text(plan)
                     .zip(target.direct_text(plan))
                     .is_none_or(|(a, b)| a == b)

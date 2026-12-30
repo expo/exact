@@ -491,8 +491,8 @@ final class MacDialogHost {
       let targetGeneration, current.node(tgt)?.generation == targetGeneration
     else { return true }
     // Resolve toggle-popover against the stack left by the action.
+    if handlePageMenu(host, current, buttonId, tgt, cmd) { return true }
     if cmd == 6 { cmd = isOpenDialog(tgt) ? 5 : 4 }
-    if cmd == 4 && showPageMenu(host, current, buttonId, tgt) { return true }
     runCommand(cmd, tgt, buttonId, explicit: false)
     return true
   }

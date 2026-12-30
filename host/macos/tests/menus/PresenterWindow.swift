@@ -113,5 +113,34 @@ extension ExactMacAppDelegate {
     until("pull-down toggle") { text("pulled") == "closed " }
     precondition(presenter.presentations == 7 && menus.activeContextMenu == nil)
     precondition(dialogs.surfaceCount == 0 && !menus.hasMenuRequest)
+
+    // A second press closes a delayed presentation. Its late reply cannot close the next one.
+    presenter.delay = true
+    func pull() { precondition(host.performAccessiblePress(find("pull"))) }
+    pull()
+    until("delayed opening") { text("pulled") == "closed open " }
+    let late = presenter.finish!
+    let firstMenu = menus.activeContextMenu!
+    var dismissed = false
+    let observer = NotificationCenter.default.addObserver(
+      forName: NSMenu.didEndTrackingNotification, object: firstMenu, queue: nil
+    ) { _ in MainActor.assumeIsolated { dismissed = true } }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    pull()
+    precondition(dismissed && presenter.presentations == 8 && menus.activeContextMenu == nil)
+    until("second press") { text("pulled") == "closed open closed " }
+    pull()
+    until("reopening") { text("pulled") == "closed open closed open " }
+    let active = menus.activeContextMenu!
+    late(nil)
+    var delivered = false
+    DispatchQueue.main.async { delivered = true }
+    until("late dismissal") { delivered }
+    precondition(menus.activeContextMenu === active && text("pulled") == "closed open closed open ")
+    presenter.finish!(active.items[0])
+    until("last choice") {
+      text("count") == "4" && text("pulled") == "closed open closed open closed "
+    }
+    precondition(menus.activeContextMenu == nil && !menus.hasMenuRequest)
   }
 }
