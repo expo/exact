@@ -497,3 +497,22 @@ component Child(n: number):
         assert_eq!(exact_core_eval::shares(&pair.plan), shares, "{arg}");
     }
 }
+
+#[test]
+fn rows_share_a_calculation_with_two_derived_inputs() {
+    let source = child(
+        "component Child(n: number, on: bool):\n  derive width = on ? n + 1 : 0\n  derive inset = width + 2\n  derive span = width + inset\n  view:\n    column:\n      for i in range(12) key=i:\n        text `${span + i}` testId=`t${i}`\n",
+        "      Child(n=n, on=on)",
+    );
+    for tier in TIERS {
+        let mut pair = Pair::new(&source, tier);
+        let [shared, plain] = pair.action("more");
+        assert!(shared * 12 <= plain, "{tier:?}: {shared} of {plain}");
+        assert_eq!(pair.text("t3"), "15");
+        pair.action("flip");
+        pair.action("more");
+        assert_eq!(pair.text("t3"), "5");
+        pair.action("flip");
+        assert_eq!(pair.text("t3"), "17");
+    }
+}

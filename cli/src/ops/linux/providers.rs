@@ -1145,9 +1145,7 @@ pub(super) fn link(
     let (mut sources, input) = Sources::verified(root, plan, app)?;
     if !sources.stage.libraries.is_empty() {
         let cache = root.join("target/exact-linux/modules/rust");
-        for library in &sources.stage.libraries {
-            library.build(root, &cache, exact_toolchain_api::TARGET, output)?;
-        }
+        sources.stage.compile(root, &cache, output)?;
         // Cargo read the app's own files.
         Sources::verified(root, plan, app)?;
     }
@@ -1431,21 +1429,19 @@ fn an_aside_asks_every_kind_of_presenter_for_the_pane() {
             view.lines().map(|line| format!("  {line}\n")).collect::<String>()
         )
     };
-    let snapshot = apps.join("web-fixture/data");
+    let library = apps.join("web-fixture/data-rust");
     let copy = "component App:\n  action copy:\n    copyText(\"tea\")\n  view:\n    button \"Copy\" press=copy\n";
     let grants = r#"{"app":{"id":"org.example.side","name":"Side"},"grants":["clipboard.write"]}"#;
     let hello = fs::read_to_string(apps.join("hello/app.contract")).unwrap();
-    let data = fs::read_to_string(snapshot.join("app.contract")).unwrap();
+    let data = fs::read_to_string(library.join("app.contract")).unwrap();
     for (source, folds) in [(&*hello, false), (copy, false), (&*data, true)] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let write = |file: &str, text: &str| fs::write(root.join(file), text).unwrap();
         write("app.json", grants);
         if folds {
-            fs::create_dir_all(root.join("rust/src")).unwrap();
-            fs::copy(snapshot.join("app.rust.json"), root.join("app.json")).unwrap();
-            for file in ["rust/Cargo.toml", "rust/src/lib.rs", "rust/answers.json"] {
-                fs::copy(snapshot.join(file), root.join(file)).unwrap();
+            for file in ["app.json", "app.rs"] {
+                fs::copy(library.join(file), root.join(file)).unwrap();
             }
         }
         let build = |source: &str| {

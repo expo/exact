@@ -1204,6 +1204,10 @@ async fn session(
     });
     #[cfg(feature = "providers")]
     let mut presentation = Box::pin(editor::serve(options.editors, &window, state.card.clone()));
+    #[cfg(feature = "notifications")]
+    if let Some(receiver) = &options.reminders {
+        receiver.launch(&window);
+    }
     window.present();
     let receipt_tx = state.input.clone();
     #[cfg(feature = "signed-live")]

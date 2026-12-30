@@ -583,3 +583,39 @@ fn two_resizes_in_a_turn_keep_the_records_of_both() {
         assert_eq!(work(&[turn.clone(), width(220.)], &last), narrow);
     }
 }
+
+/// A turn lays out a resize, and then an edit, which records what it asked at once. The resize waits
+/// for the next turn, and finds a box measured by a run that came after all of its own.
+#[test]
+fn a_resize_waits_while_a_later_edit_of_its_turn_is_recorded() {
+    let words = |n| text(style(Display::Block), n);
+    let page_of = |width: f32, padding: f32| BoxStyle {
+        size: [px(width), LengthValue::Auto],
+        padding: [px(padding); 4],
+        ..grid(Display::Grid, 1)
+    };
+    // The fast path leaves this row to the general solver.
+    let last = BoxStyle {
+        align_items: AlignItems::LastBaseline,
+        ..flex(FlexDirection::Row)
+    };
+    let page = node(
+        page_of(300., 0.),
+        vec![
+            block(vec![block(vec![]), block(vec![words(2)])]),
+            row(vec![
+                row(vec![words(9), words(5)]),
+                node(last, vec![words(2)]),
+            ]),
+        ],
+    );
+    let resize = |width| Edit::Style(0, page_of(width, 0.));
+    let edits = [
+        Edit::Style(0, page_of(90., 4.)),
+        Edit::Undone(vec![resize(200.)]),
+        Edit::Together(vec![resize(280.), Edit::Text(4, 9)]),
+        Edit::Text(4, 5),
+    ];
+    assert_fresh(page.clone(), &edits);
+    assert_kept(&page, &edits);
+}
