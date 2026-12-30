@@ -28,6 +28,8 @@ module:
     prop returnKey: ReadingReturnKey = "newline"
     prop editReadingTitle: string = ""
     event editReading(selection: ReadingSelection)
+    command addReading(revision: number, start: number, end: number, reading: string) once
     command correctReading(revision: number, start: number, end: number, reading: string) once
+    command removeReading(revision: number, start: number, end: number) once
     event changed(document: ReadingDocument)
     event submitted(document: ReadingDocument)

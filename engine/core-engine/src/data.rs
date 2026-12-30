@@ -286,6 +286,20 @@ pub struct SurfaceMessage {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// Refresh regional settings without moving the session's time origin.
+    /// Elapsed time alone must not publish a turn on activation.
+    #[cfg(any(exact_wall_clock, feature = "development"))]
+    pub fn refresh_place(&mut self) -> Result<bool, &'static str> {
+        let Some(sample) = self.timing.wall_clock else {
+            return Ok(false);
+        };
+        self.try_update_host_facts(|facts| {
+            let (_, offset) = sample(facts)?;
+            facts.utc_offset = offset;
+            Ok(())
+        })
+    }
+
     /// Pair the wall sample with the session's elapsed reading without advancing
     /// the session clock or spending its armed deadline.
     #[cfg(any(exact_wall_clock, feature = "development"))]
@@ -1245,12 +1259,46 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                 }
             }
+            (false, Some(Reply::CalledTable(table))) => {
+                #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_app_calls)))]
+                {
+                    let ty = session
+                        .call_type(cap.record)
+                        .expect("live source signature");
+                    match crate::table_decode::decode_ibsl_table(
+                        &self.plan,
+                        ty,
+                        &table,
+                        session.call_page_budget(cap.record),
+                    ) {
+                        Ok(None) => Err(WorkFailure::page_limit()),
+                        Ok(Some(value)) => Ok(value),
+                        Err(seen) => {
+                            let why = format!("{source}: the answer does not fit its type: {seen}");
+                            invalid_cause = Some(why.clone());
+                            Err(WorkFailure::new("shape", &why, ""))
+                        }
+                    }
+                }
+                #[cfg(not(all(
+                    not(exact_core_no_std),
+                    any(not(exact_core_product), exact_app_calls)
+                )))]
+                {
+                    let _ = table;
+                    let why = format!("{source}: table answers are not enabled in this build");
+                    invalid_cause = Some(why.clone());
+                    Err(WorkFailure::new("shape", &why, ""))
+                }
+            }
             (_, Some(other)) => {
                 let why: String = if !http {
                     format!("{source} is an app call; {other:?} is not its answer")
                 } else {
                     match other {
-                        Reply::Called(_) => "an app call's answer was delivered to HTTP work",
+                        Reply::Called(_) | Reply::CalledTable(_) => {
+                            "an app call's answer was delivered to HTTP work"
+                        }
                         Reply::Durable(_) => "a durable completion was delivered to HTTP work",
                         _ => "a canvas draw's answer was delivered to HTTP work",
                     }
@@ -1349,6 +1397,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         let mut resource_write = None;
+        #[cfg(not(exact_core_no_std))]
+        let mut held_resource_write = None;
         if let Some(answer) = committed.filter(|_| !http) {
             let mut value = String::new();
             let landed = match target {
@@ -1365,7 +1415,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 {
                     None
                 }
-                _ => resource.inspect(|_| exact_core_plan::untyped(answer, &mut value)),
+                _ => {
+                    #[cfg(not(exact_core_no_std))]
+                    {
+                        held_resource_write = resource.map(|index| (index, answer.clone()));
+                        None
+                    }
+                    #[cfg(exact_core_no_std)]
+                    {
+                        resource.inspect(|_| exact_core_plan::untyped(answer, &mut value))
+                    }
+                }
             };
             if let Some(index) = landed {
                 resource_write = Some(Write {
@@ -1386,6 +1446,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         self.append_writes(&receipt.writes, &mut writes);
+        #[cfg(not(exact_core_no_std))]
+        if let Some((index, answer)) = held_resource_write {
+            if !self.hold_resource_write(index, &answer) {
+                resource_write = Some(journal::resource_write(&self.plan, index, &answer));
+            }
+        }
         writes.extend(resource_write);
         let windows = self.project_changes(&receipt.writes, false);
         self.apply_changes(windows);

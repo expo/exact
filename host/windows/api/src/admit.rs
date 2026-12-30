@@ -7,12 +7,14 @@ use exact_core_plan::{
     native_tables::plan_uses_menu_placement, AdmissionSite, BindingKey, Mounts, StyleColumn,
 };
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Plan, Value};
-use exact_schema::{NodeType, PositionArea, PropId, StyleId};
+use exact_schema::{NodeType, PropId, StyleId};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 mod family;
+mod menus;
 mod styles;
+use menus::{Menus, MENU};
 use styles::{ANY, ONLY, UNFRAMED, VALUES};
 
 /// The smallest prebuilt program that covers a plan (LLP 1271.000 D1).
@@ -149,6 +151,8 @@ const PROPS: &[PropId] = {
         Closedby,
         // The compiler groups an alert this way. Its boxes are drawn as they are.
         AlertPart,
+        // A menu can name the box to stand beside.
+        AnchorName,
         Destructive,
         TextReservation,
         // The compiler writes a grouped list's look as styles.
@@ -219,18 +223,6 @@ const VIDEO: &[PropId] = {
 
 /// What only an `iframe` reads. [`crate::Art`] checks their values.
 const FRAME: &[PropId] = &[PropId::Src, PropId::Sandbox];
-
-/// What a button outside the page and its menu read (LLP 1271.005 D7 and D8).
-const STATUS: &[PropId] = {
-    use PropId::*;
-    &[
-        MenuPlacement,
-        Title,
-        Popovertarget,
-        Popovertargetaction,
-        Popover,
-    ]
-};
 
 /// The control types that the host draws and operates.
 const CONTROLS: &[&str] = &[
@@ -366,13 +358,14 @@ const STANDARD: &[&str] = &[
     "headers on a page GET",
     "the turn of the display",
     "a folder in a file input",
+    "menus of buttons in the page",
     "appearance none on a radiogroup",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
 pub(crate) fn digest(_runner: Runner) -> String {
     let lists =
-        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{FRAME:?}{UNFRAMED:?}{STATUS:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{STANDARD:?}");
+        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{FRAME:?}{UNFRAMED:?}{MENU:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{STANDARD:?}");
     #[cfg(feature = "video")]
     let lists = if _runner == Runner::Video {
         format!("{lists}{VIDEO:?}{MEDIA_EVENTS:?}{SEEK:?}")
@@ -398,8 +391,7 @@ struct Report<'a> {
     /// The elements that their keyframes move.
     moved: BTreeSet<NodesId>,
     uniform: bool,
-    /// The menus that buttons in the notification area open.
-    menus: BTreeSet<&'a str>,
+    menus: Menus<'a>,
     /// The ids that `interestfor` names, and the elements that have them.
     hints: BTreeSet<&'a str>,
     tips: BTreeSet<NodesId>,
@@ -631,6 +623,9 @@ impl Report<'_> {
         if hears(&[EventKind::Key]) && !self.hears_keys(kind, node) {
             self.refuse(UNFOCUSED.into(), Some(site));
         }
+        if self.unlisted(kind, node) {
+            return self.refuse(menus::PART.into(), Some(site));
+        }
         // A tooltip of the system shows text alone.
         if !self.tips.is_empty() && !matches!(kind, NodeType::View | NodeType::Text) {
             let around = exact_core_plan::ancestor_nodes(self.plan, node.parent, node.arm);
@@ -696,12 +691,8 @@ impl Report<'_> {
             if tip && binding.is_prop(PropId::DefaultSurface) {
                 continue;
             }
-            if tip && binding.is_style(StyleId::PositionArea) {
-                let place = exact_core_plan::literal_value(self.plan, &binding);
-                let place = place.and_then(|v| PositionArea::from_name(v.as_str()?.trim()));
-                if place.is_none() {
-                    self.refuse(PLACE.into(), Some(site));
-                }
+            if (tip || self.menus.holds(id)) && binding.is_style(StyleId::PositionArea) {
+                self.placement(&binding, site);
                 continue;
             }
             if (binding.is_prop(PropId::Accept)
@@ -745,50 +736,24 @@ impl Report<'_> {
             {
                 continue;
             }
-            match STATUS.iter().find(|p| binding.is_prop(**p)) {
-                Some(prop) => self.status(node, *prop, site),
-                None if binding.is_prop(PropId::TabIndex) => {
+            match MENU.iter().any(|p| binding.is_prop(*p)) {
+                true => self.menu(node, &binding, site),
+                false if binding.is_prop(PropId::TabIndex) => {
                     if let Some(why) = self.unfocusable(kind, node, tip) {
                         self.refuse(why.into(), Some(site));
                     }
                 }
                 // Pages change at once. The shared painter reads the dialog's tint. A frame without
                 // a height always takes that of its document.
-                None if binding.is_prop(PropId::Dataset)
-                    && (exact_core_plan::page_motion::only_blocks(self.plan, node)
-                        || exact_core_plan::backdrops::only_block(self.plan, node)
-                        || exact_core_plan::presentation::only_fits_document(self.plan, node)) => {}
-                None => self.binding(kind, &binding, site),
+                false
+                    if binding.is_prop(PropId::Dataset)
+                        && (exact_core_plan::page_motion::only_blocks(self.plan, node)
+                            || exact_core_plan::backdrops::only_block(self.plan, node)
+                            || exact_core_plan::presentation::only_fits_document(
+                                self.plan, node,
+                            )) => {}
+                false => self.binding(kind, &binding, site),
             }
-        }
-    }
-
-    fn status(&mut self, node: &NodesRow, prop: PropId, site: AdmissionSite) {
-        let text = |prop| literal(self.plan, node, prop);
-        let opens = |prop| text(prop).is_some_and(|id| self.menus.contains(id));
-        let button = placed(self.plan, node);
-        let (done, message) = match prop {
-            // The compiler accepts only a literal place that a system can have.
-            PropId::MenuPlacement => return,
-            PropId::Title => (button, TITLE),
-            PropId::Popover if !opens(PropId::Id) && hint(self.plan, node, &self.hints) => {
-                return;
-            }
-            PropId::Popover => (
-                opens(PropId::Id)
-                    && text(prop) == Some("auto")
-                    && text(PropId::AccessibilityRole) == Some("menu"),
-                POPOVER,
-            ),
-            // A row of the menu closes it.
-            _ => (
-                opens(PropId::Popovertarget)
-                    && button != (text(PropId::Popovertargetaction) == Some("hide")),
-                POPOVER,
-            ),
-        };
-        if !done {
-            self.refuse(message.into(), Some(site));
         }
     }
 
@@ -887,12 +852,6 @@ const HEAD: &str =
 const CHORD: &str =
     "Windows does not give an app these keys. Write `Mod` in place of `Meta` in `aria-keyshortcuts`, use `Alt` only with an arrow key and leave F10 out.";
 
-const TITLE: &str =
-    "Windows shows a `title` only for a button with `-exact-menu=\"status\"`. Use `aria-label` to name an element.";
-
-const POPOVER: &str =
-    "Windows opens a popover only as the menu of a button with `-exact-menu=\"status\"`. Give it an `id`, `popover=\"auto\"` and `role=\"menu\"`, name it in the button's `popovertarget`, and write `popovertarget` and `popovertargetaction=\"hide\"` on each row.";
-
 const HINT: &str =
     "Windows shows a hint as text in a tooltip of the system. Put only `text` in the element that `interestfor` names, or show a picture and a control in a `dialog`.";
 
@@ -919,9 +878,6 @@ const RUN_POINTER: &str =
 
 const BLANK: &str =
     "Windows opens a link with `target=\"_blank\"` in the person's browser. Start its `href` with https://, or remove `target` or `window`.";
-
-const PLACE: &str =
-    "Windows needs a literal `position-area` on a hint, such as `bottom` or `right`.";
 
 const OVERFLOW: &str =
     "Windows scrolls only a `scroll` or a list. Use one in place of `overflow` on this element.";
@@ -1027,12 +983,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         moves: false,
         moved,
         uniform: app.uniform,
-        menus: plan
-            .nodes
-            .iter()
-            .filter(|n| placed(plan, n))
-            .filter_map(|n| literal(plan, &n, PropId::Popovertarget))
-            .collect(),
+        menus: Menus::read(plan),
         hints,
     };
     #[cfg(feature = "video")]
@@ -1132,6 +1083,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     // The plain program answers a press only inside the page.
     let commands = [
         PropId::MenuPlacement,
+        PropId::Popovertarget,
         PropId::AccessibilityKeyShortcuts,
         PropId::Interestfor,
     ];

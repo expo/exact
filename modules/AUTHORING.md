@@ -1974,10 +1974,22 @@ send the saved offsets and revision on submit, as in the
     prompt = none
 ```
 
-The editor sends one `changed` document. Undo restores the old reading
-before it undoes the insertion. The editor ignores corrections during
-conversion, for an older revision, or without an exact range match.
-An empty or unchanged reading also leaves history alone.
+To remove the reading or add one where the text has none, save the
+current revision and the UTF-16 range when the prompt opens. These
+actions target the second 生 in `🌱生と生`.
+
+```contract
+  action clearReading(savedRevision: number):
+    reading-editor.removeReading(target="sentence", revision=savedRevision, start=4, end=5)
+  action annotate(savedRevision: number, value: string):
+    reading-editor.addReading(target="sentence", revision=savedRevision, start=4, end=5, reading=value)
+```
+
+Each edit preserves text and selection, sends one `changed` document
+and takes one undo step. Use the new revision for the next edit.
+Additions must cover whole characters and cannot overlap a reading.
+Corrections and removals require an exact range match. The editor ignores
+empty or unchanged readings, stale revisions and commands during conversion.
 
 Store the document you receive, including its revision. To replace it
 from the app, use a higher integer revision. The editor applies that
@@ -2342,7 +2354,7 @@ See the [Mac signing steps](https://exact.expo.dev/docs/reference/app-json/hosts
 Run `exact module install group-storage` in each app. The installer binds
 the module to one root. The app can sign for other groups too.
 
-On iOS, [list the extensions that share the module’s group](../contract/reference/APP-JSON.md#share-files-between-ios-apps)
+On iOS, [list the extensions that share the module’s group](https://exact.expo.dev/docs/reference/app-json/hosts-and-release#share-files-between-ios-apps)
 to give a widget or keyboard access to that container. Run
 `exact check ios --sdk device --json` and look up each bundle ID under
 `result.bundle_requirements` to see its grants, entitlements and plist entries.
@@ -5628,6 +5640,12 @@ error.
 To run a worker of the app’s `modules/web`, write `import { moduleURL } from "exact:modules"`
 and `new Worker(moduleURL("worker.mjs"), { type: "module" })`. In the worker,
 `new URL("./model.bin", import.meta.url)` names the file beside it.
+
+A web provider can also import a `.wasm` file, its own or one of an SDK. The
+import gives the file's address relative to the provider, so make it absolute
+before use: `import file from "./codec.wasm"`, then
+`fetch(new URL(file, import.meta.url))`. The site publishes the file beside the
+provider.
 
 In TypeScript, an editor needs a declaration of `exact:modules`. Put it beside
 the provider, in `modules/viewer/web/exact-modules.d.ts`:
