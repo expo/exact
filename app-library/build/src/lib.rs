@@ -1,10 +1,12 @@
 //! Shared package builder for compiled app code (`app.rs`, `app.c`, `app.cpp`, `app.zig`,
-//! `app.lsr`, `app.swift`, `app.kt`) beside `app.contract` (LLP 1279 D2, D5, D6).
+//! `app.lsr`, `app.blood`, `app.swift`, `app.kt`) beside `app.contract` (LLP 1279 D2, D5, D6).
+mod blood;
 mod c;
 pub mod capabilities;
 mod cargo_toml;
 pub mod code_config;
 pub mod codegen;
+pub mod codegen_blood;
 pub mod codegen_c;
 pub mod codegen_cpp;
 pub mod codegen_laser;
@@ -12,6 +14,7 @@ mod codegen_schema_c;
 pub mod codegen_zig;
 mod cpp;
 pub mod direct;
+mod direct_blood;
 mod direct_c;
 mod direct_cpp;
 mod direct_laser;
@@ -25,6 +28,8 @@ mod swift;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod typed_blood_tests;
+#[cfg(test)]
 mod typed_c_tests;
 #[cfg(test)]
 mod typed_cpp_tests;
@@ -36,6 +41,7 @@ mod typed_tests;
 mod typed_zig_tests;
 mod zig;
 
+pub use blood::{blood_types_source, find_blood, REQUIRED_BLOOD_VERSION};
 pub use c::{c_headers, c_types_source};
 pub use capabilities::Host;
 pub use codegen::{ContractPlans, StringEnumDecl, TaggedEnumDecl, TaggedVariantDecl};
@@ -65,6 +71,7 @@ pub enum Language {
     Cpp,
     Zig,
     Laser,
+    Blood,
     Swift,
     Kotlin,
 }
@@ -79,12 +86,13 @@ struct ExportForm {
 }
 
 impl Language {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Rust,
         Self::C,
         Self::Cpp,
         Self::Zig,
         Self::Laser,
+        Self::Blood,
         Self::Swift,
         Self::Kotlin,
     ];
@@ -96,6 +104,7 @@ impl Language {
             Self::Cpp => "cpp",
             Self::Zig => "zig",
             Self::Laser => "laser",
+            Self::Blood => "blood",
             Self::Swift => "swift",
             Self::Kotlin => "kotlin",
         }
@@ -108,6 +117,7 @@ impl Language {
             Self::Cpp => "app.cpp",
             Self::Zig => "app.zig",
             Self::Laser => "app.lsr",
+            Self::Blood => "app.blood",
             Self::Swift => "app.swift",
             Self::Kotlin => "app.kt",
         }
@@ -120,6 +130,7 @@ impl Language {
             Self::Cpp => "exact_library_cpp",
             Self::Zig => "exact_library_zig",
             Self::Laser => "exact_library_laser",
+            Self::Blood => "exact_library_blood",
             Self::Swift => "exact_library_swift",
             Self::Kotlin => "exact_library_kotlin",
         }
@@ -128,14 +139,14 @@ impl Language {
     pub const fn supports_direct(self) -> bool {
         matches!(
             self,
-            Self::Rust | Self::C | Self::Cpp | Self::Zig | Self::Laser
+            Self::Rust | Self::C | Self::Cpp | Self::Zig | Self::Laser | Self::Blood
         )
     }
 
     pub const fn needs_plans(self) -> bool {
         matches!(
             self,
-            Self::Rust | Self::C | Self::Cpp | Self::Zig | Self::Laser
+            Self::Rust | Self::C | Self::Cpp | Self::Zig | Self::Laser | Self::Blood
         )
     }
 
@@ -146,6 +157,7 @@ impl Language {
             Self::Cpp => "cpp",
             Self::Zig => "zig",
             Self::Laser => "laser",
+            Self::Blood => "blood",
             Self::Swift => "swift",
             Self::Kotlin => "kotlin",
         }
@@ -157,6 +169,7 @@ impl Language {
             Self::C | Self::Cpp => "EXACT_EXPORT",
             Self::Zig => "pub const exact_sources",
             Self::Laser => "const EXACT_SOURCES",
+            Self::Blood => "pub const EXACT_SOURCES",
             Self::Swift | Self::Kotlin => "exactExport",
         }
     }
@@ -203,6 +216,14 @@ impl Language {
                 skip_leading: 0,
                 quoted: true,
             },
+            Self::Blood => ExportForm {
+                prefix: "pub const EXACT_SOURCES",
+                form: "pub const EXACT_SOURCES",
+                example: "app.blood names its sources in a line starting with `pub const EXACT_SOURCES: str = \"notes, addNote\"`.",
+                after_colon: false,
+                skip_leading: 0,
+                quoted: true,
+            },
             Self::Swift => ExportForm {
                 prefix: "let exactApp = exactExport(",
                 form: "exactExport",
@@ -245,6 +266,9 @@ impl Language {
         }
         if self == Self::Laser {
             return Ok(direct_laser::parse_laser_export_header(text)?.sources);
+        }
+        if self == Self::Blood {
+            return Ok(direct_blood::parse_blood_export_header(text)?.sources);
         }
         let form = self.export_form();
         let file = self.file_name();
@@ -1086,6 +1110,7 @@ impl Package<'_> {
             Language::Cpp => self.build_cpp(&source, release),
             Language::Zig => self.build_zig(&source, release),
             Language::Laser => self.build_laser(&source, release),
+            Language::Blood => self.build_blood(&source, release),
             Language::Swift => self.build_swift(release, &source),
             Language::Kotlin => self.build_kotlin(release, &source),
         }
@@ -1157,6 +1182,9 @@ impl Package<'_> {
                 }
                 Language::Laser => {
                     self.check_laser(&source)?;
+                }
+                Language::Blood => {
+                    self.check_blood(&source)?;
                 }
                 Language::Swift | Language::Kotlin => {}
             }

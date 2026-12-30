@@ -948,6 +948,61 @@ test('app.lsr works on the web in dev, release, coexistence with app.ts, and liv
   );
 }, 120000);
 
+function notesAppBlood(apiOrigin, text = 'edit 0') {
+  return `namespace app
+
+pub const EXACT_SOURCES: str = "greeting, addNote, crash"
+
+const TAG_SHOWN: u64 = 1
+const TAG_ADDED: u64 = 2
+
+pub struct App {
+  pub unused: u32
+}
+
+pub fn app_init() -> App {
+  App { unused: 0 }
+}
+
+pub fn greeting(mut app: App, call: exact.Call) needs { exact.Host } {
+  let req = exact.http_body(exact.http_post("${apiOrigin}/shown"), "${text}")
+  exact.http_send(req, call, TAG_SHOWN, 0)
+}
+
+pub fn addNote(mut app: App, call: exact.Call, title: str) needs { exact.Host } {
+  let req = exact.http_body(exact.http_post("${apiOrigin}/notes"), title)
+  exact.http_send(req, call, TAG_ADDED, 0)
+}
+
+pub fn crash(mut app: App, call: exact.Call) needs { exact.Host } {
+  assert false
+}
+
+pub fn on_http(mut app: App, call: exact.Call, tag: u64, ctx: u64, reply: exact.HttpReply) needs { exact.Host } {
+  let _ = ctx
+  if tag == TAG_SHOWN {
+    exact_types.answer_greeting(call, "${text}")
+    return
+  }
+  if !reply.ok {
+    exact.fail(call, "E_HTTP", exact.reply_error(reply))
+    return
+  }
+  exact_types.answer_addNote(call, exact_types.Added { status: reply.status.to_f64(), body: exact.reply_body(reply) })
+}
+`;
+}
+
+test('app.blood works on the web in dev, release, coexistence with app.ts, and live edit/error recovery', async () => {
+  await runLanguageWebLifecycle(
+    'app.blood',
+    notesAppBlood,
+    'namespace app\npub const EXACT_SOURCES: str = "greeting, addNote, crash"\npub struct App { pub unused: u32 }\npub fn app_init() -> App { App { unused: 0 } }\npub fn greeting(mut app: App, call: exact.Call) needs { exact.Host } { exact_types.answer_greeting(call, missing) }\n',
+    'compile app.blood',
+    false,
+  );
+}, 120000);
+
 test('dropped calls cancel in-flight requests and several calls wait without blocking each other in Chrome', async () => {
   const work = mkdtempSync(join(tmpdir(), 'exact-app-code-web-conc-'));
   const app = join(work, 'app');

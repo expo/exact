@@ -409,6 +409,10 @@ fn inspect_file_with_shapes(
             let decl = crate::direct_laser::parse_laser_export_header(&text)?;
             crate::direct_laser::inspect_laser_direct(&text, &decl, shapes)
         }
+        crate::Language::Blood => {
+            let decl = crate::direct_blood::parse_blood_export_header(&text)?;
+            crate::direct_blood::inspect_blood_direct(&text, &decl, shapes)
+        }
         _ => Ok(AppDirectSurface {
             tables: shapes.tables.clone(),
             ..Default::default()

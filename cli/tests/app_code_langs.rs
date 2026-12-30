@@ -418,3 +418,199 @@ export function combined(least: number): string {
     let web = exact(&["test", "web"], dir.path());
     assert_all_tests_passed(&web, "mixed Rust+Laser+TS web");
 }
+
+#[test]
+#[ignore = "compiles Blood 0.0.28 + Rust + TS on hostless and web; scheduled by app-library-suite"]
+fn blood_guide_example_and_mixed_rust_blood_ts_pass_hostless_and_web() {
+    // 1. Checked example from `docs/site/pages/blood.md` (Trips app with IBSL TripTable).
+    let guide = tempfile::tempdir().unwrap();
+    fs::write(
+        guide.path().join("app.json"),
+        r#"{"name":"Trips","app":{"id":"com.example.trips.blood","name":"Trips"}}"#,
+    )
+    .unwrap();
+    fs::write(guide.path().join("app.contract"), TRIPS_CONTRACT).unwrap();
+    fs::write(
+        guide.path().join("app.blood"),
+        r#"namespace app
+
+pub const EXACT_SOURCES: str = "trips, summarize, addTrip"
+
+pub struct App {
+    pub added: Vec<exact_types.Trip>
+}
+
+pub fn app_init() -> App {
+    App { added: [] }
+}
+
+pub fn trips(mut app: App, call: exact.Call) needs { exact.Host } {
+    let list: Vec<exact_types.Trip> = [
+        exact_types.Trip { name: "Harbor", km: 4.0, minutes: 14.0 },
+        exact_types.Trip { name: "Forest", km: 18.0, minutes: 52.0 },
+    ]
+    let i: u64 = 0
+    while i < app.added.len() {
+        let t = app.added[i]
+        list.push(exact_types.Trip { name: t.name.clone(), km: t.km, minutes: t.minutes })
+        i = i + 1
+    }
+    exact_types.answer_trips(call, list)
+}
+
+pub fn summarize(mut app: App, call: exact.Call, table: exact_types.TripTable, least: f64) needs { exact.Host } {
+    let rows = try { exact_types.TripTable_open(table)? } catch {
+        e => { exact.fail(call, e.code, e.message); return }
+    }
+    let count: f64 = 0.0
+    let km: f64 = 0.0
+    let best: f64 = 0.0
+    let fastest = "none"
+    let n = exact_types.TripRows_len(rows)
+    let i: u32 = 0
+    while i < n {
+        let d = exact_types.TripRows_km(rows, i)
+        if d >= least {
+            count = count + 1.0
+            km = km + d
+            let speed = d / exact_types.TripRows_minutes(rows, i)
+            if speed > best {
+                best = speed
+                fastest = exact_types.TripRows_name(rows, i)
+            }
+        }
+        i = i + 1
+    }
+    exact_types.answer_summarize(call, exact_types.Summary { count: count, km: km, fastest: fastest })
+}
+
+pub fn addTrip(mut app: App, call: exact.Call, name: str, km: f64) needs { exact.Host } {
+    let clean = name.trim()
+    if clean.is_empty() {
+        exact.fail(call, "E_EMPTY", "A name is required")
+        return
+    }
+    app.added.push(exact_types.Trip { name: clean.clone(), km: km, minutes: 30.0 })
+    exact_types.answer_addTrip(call, exact_types.Saved { name: clean })
+}
+"#,
+    )
+    .unwrap();
+    fs::write(guide.path().join("app.test.contract"), TRIPS_TEST).unwrap();
+    let hostless = exact(&["test"], guide.path());
+    assert_all_tests_passed(&hostless, "Blood guide hostless");
+    let web = exact(&["test", "web"], guide.path());
+    assert_all_tests_passed(&web, "Blood guide web");
+
+    // 2. Mixed Rust + Blood + TS in one app sharing an IBSL table across direct functions.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.mix.rustblood","name":"MixRustBlood"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.contract"),
+        r#"type Order = { price: number, active: bool }
+type Total = { orders: number, amount: number }
+
+component App:
+  state least = 10
+  resource fromRust = rustTag() as shape string else empty()
+  resource fromBlood = bloodTag() as shape string else empty()
+  resource summary = summary(least) as shape string else empty()
+  view:
+    column:
+      text fromRust testId="rust"
+      text fromBlood testId="blood"
+      text summary testId="summary"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.rs"),
+        r#"use exact_app::{Error, Rows};
+use exact_types::Order;
+
+#[derive(Default)]
+struct R;
+exact_app::export!(R: rustTag; rust_count);
+
+impl R {
+    async fn rust_tag(&self) -> Result<String, Error> {
+        Ok("rust-ok".into())
+    }
+}
+
+fn rust_count(rows: Rows<'_, Order>) -> f64 {
+    rows.iter().filter(|r| r.active()).count() as f64
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.blood"),
+        r#"namespace app
+
+pub const EXACT_SOURCES: str = "bloodTag"
+pub const EXACT_DIRECT: str = "bloodTotal"
+
+pub struct App { pub unused: u32 }
+
+pub fn app_init() -> App { App { unused: 0 } }
+
+pub fn bloodTag(mut app: App, call: exact.Call) needs { exact.Host } {
+    exact_types.answer_bloodTag(call, "blood-ok")
+}
+
+pub fn bloodTotal(rows: exact_types.OrderRows, least: f64) -> exact_types.Total needs { exact.Host } {
+    let orders: f64 = 0.0
+    let amount: f64 = 0.0
+    let n = exact_types.OrderRows_len(rows)
+    let i: u32 = 0
+    while i < n {
+        if exact_types.OrderRows_active(rows, i) && exact_types.OrderRows_price(rows, i) >= least {
+            orders = orders + 1.0
+            amount = amount + exact_types.OrderRows_price(rows, i)
+        }
+        i = i + 1
+    }
+    exact_types.Total { orders: orders, amount: amount }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.ts"),
+        r#"import { rust_count, bloodTotal } from "exact:app";
+import { table } from "exact:table";
+
+export function summary(least: number): string {
+  const orders = table.Order([
+    { price: 25, active: true },
+    { price: 5, active: true },
+    { price: 40, active: false },
+    { price: 30, active: true },
+  ]);
+  const n = rust_count(orders);
+  const t = bloodTotal(orders, least);
+  return `${n}:${t.orders}:${t.amount}`;
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.test.contract"),
+        r#"test "mixed Rust + Blood + TS sources and shared table direct calls":
+  expect text "rust" == "rust-ok"
+  expect text "blood" == "blood-ok"
+  expect text "summary" == "3:2:55"
+"#,
+    )
+    .unwrap();
+
+    let hostless = exact(&["test"], dir.path());
+    assert_all_tests_passed(&hostless, "mixed Rust+Blood+TS hostless");
+    let web = exact(&["test", "web"], dir.path());
+    assert_all_tests_passed(&web, "mixed Rust+Blood+TS web");
+}

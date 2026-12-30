@@ -144,7 +144,10 @@ fn every_named_host_test_exists_and_works_cells_are_covered() {
             if matches!(cell.status, capabilities::CellStatus::Works) {
                 let covered_by_suite = cap.suite
                     && cell.host.suite_runner().is_some()
-                    && matches!(cell.language, "ts" | "rust" | "c" | "cpp" | "zig" | "laser");
+                    && matches!(
+                        cell.language,
+                        "ts" | "rust" | "c" | "cpp" | "zig" | "laser" | "blood"
+                    );
                 if !covered_by_suite && cell.tests.is_empty() {
                     missing.push(format!(
                         "{}.{}.{}: `works` cell names no test and is not run by the suite",
@@ -201,6 +204,12 @@ fn table_drives_host_and_direct_refusals() {
         .contains("exact test cannot run app.kt"));
     assert!(Language::Rust.check_host(Host::Hostless).is_ok());
     assert!(Language::C.check_host(Host::Hostless).is_ok());
+    assert!(Language::Blood.check_host(Host::Hostless).is_ok());
+    assert!(Language::Blood.check_host(Host::Web).is_ok());
+    assert!(Language::Blood
+        .check_host(Host::Android)
+        .unwrap_err()
+        .contains("Blood 0.0.28 does not support Android"));
     assert!(Language::Swift.check_host(Host::Hostless).is_ok());
     assert!(Language::Rust.check_host(Host::Linux).is_err());
     assert!(Language::Rust.check_host(Host::Windows).is_err());

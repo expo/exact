@@ -274,6 +274,12 @@ export const sections: NavSection[] = [
         description: 'Write app logic in Laser S: checked slices and arithmetic, single-owner lists, zero-copy tables, strict JSON and direct functions from TypeScript.',
       },
       {
+        route: 'blood',
+        path: '/docs/learn/blood',
+        source: 'site/pages/blood.md',
+        description: 'Write app logic in Blood 0.0.28: algebraic effects, checked failure rows, zero-copy tables, strict JSON and direct functions from TypeScript.',
+      },
+      {
         route: 'forma',
         path: '/docs/learn/forma',
         source: 'site/pages/forma.md',

@@ -1,0 +1,529 @@
+// Blood 0.0.28 SDK for compiled app code beside `app.contract` (LLP 1279 D1, D4, D6).
+// Uses explicit state in `App` (stored via `std.hot` without globals or threads),
+// typed effects (`needs { exact.Host }`), and tagged callbacks (`on_http`, `on_drop`, `on_kept`).
+namespace exact
+
+pub const SLAB_MAGIC: u32 = 0x4c534249
+pub const SLAB_VERSION: u32 = 1
+pub const SLAB_HEADER_BYTES: u64 = 64
+pub const SLAB_DIR_ENTRY_BYTES: u64 = 24
+pub const SLAB_MAX_BYTES: u64 = 16777216
+pub const SLAB_FLAG_ASCII_ONLY: u32 = 1
+pub const SLAB_FLAG_HAS_NULL_MASK: u32 = 4
+
+pub const PV_NUM: u8 = 0
+pub const PV_BOOL: u8 = 1
+pub const PV_TEXT: u8 = 2
+pub const PV_UNIT: u8 = 3
+pub const PV_NONE: u8 = 4
+pub const PV_SOME: u8 = 5
+pub const PV_LIST: u8 = 6
+pub const PV_RECORD: u8 = 7
+
+pub struct Error {
+    pub code: str
+    pub message: str
+}
+
+pub fn error(code: str, message: str) -> Error {
+    Error { code: code.clone(), message: message.clone() }
+}
+
+pub extern service Host {
+    fn library_entry(platform: u64) -> u64 = "exact_bld_library_entry"
+    fn answer_raw(call: u64, pv: [u8]) = "exact_bld_answer_raw"
+    fn fail_raw(call: u64, code: [u8], msg: [u8]) = "exact_bld_fail_raw"
+    fn after_failure(call: u64) -> bool = "exact_bld_after_failure"
+    fn reopen(call: u64) = "exact_bld_reopen"
+    fn call_on_drop(call: u64, tag: u64, ctx: u64) = "exact_bld_call_on_drop"
+
+    fn http_new(method: [u8], url: [u8]) -> u64 = "exact_bld_http_new"
+    fn http_header(req: u64, name: [u8], val: [u8]) = "exact_bld_http_header"
+    fn http_bearer(req: u64, tok: [u8]) = "exact_bld_http_bearer"
+    fn http_body(req: u64, data: [u8]) = "exact_bld_http_body"
+    fn http_json_bytes(req: u64, data: [u8]) = "exact_bld_http_json_bytes"
+    fn http_timeout(req: u64, ms: u64) = "exact_bld_http_timeout"
+    fn http_no_timeout(req: u64) = "exact_bld_http_no_timeout"
+    fn http_send(call: u64, req: u64, tag: u64, ctx: u64) = "exact_bld_http_send"
+    fn http_spawn(call: u64, req: u64, tag: u64, ctx: u64) = "exact_bld_http_spawn"
+
+    fn reply_body_len(rep: u64) -> u32 = "exact_bld_reply_body_len"
+    fn reply_body_copy(rep: u64, mut dst: [u8]) = "exact_bld_reply_body_copy"
+    fn reply_header_len(rep: u64, name: [u8]) -> u32 = "exact_bld_reply_header_len"
+    fn reply_header_copy(rep: u64, name: [u8], mut dst: [u8]) = "exact_bld_reply_header_copy"
+    fn reply_error_len(rep: u64) -> u32 = "exact_bld_reply_error_len"
+    fn reply_error_copy(rep: u64, mut dst: [u8]) = "exact_bld_reply_error_copy"
+
+    fn slab_open(view_h: u64, schema_id: u64, stride: u32, need_null_mask: bool) -> u32 = "exact_bld_slab_open"
+    fn slab_open_bytes(data: [u8], schema_id: u64, stride: u32, need_null_mask: bool) -> u64 = "exact_bld_slab_open_bytes"
+    fn slab_close_bytes(view_h: u64) = "exact_bld_slab_close_bytes"
+    fn slab_count(view_h: u64) -> u32 = "exact_bld_slab_count"
+    fn slab_f64(view_h: u64, row: u32, stride: u32, offset: u32) -> f64 = "exact_bld_slab_f64"
+    fn slab_bool(view_h: u64, row: u32, stride: u32, offset: u32) -> bool = "exact_bld_slab_bool"
+    fn slab_is_null(view_h: u64, row: u32, stride: u32, field_idx: u32) -> bool = "exact_bld_slab_is_null"
+    fn slab_str_len(view_h: u64, row: u32, stride: u32, offset: u32) -> u32 = "exact_bld_slab_str_len"
+    fn slab_str_copy(view_h: u64, row: u32, stride: u32, offset: u32, mut dst: [u8]) = "exact_bld_slab_str_copy"
+    fn slab_keep(call: u64, view_h: u64, tag: u64, ctx: u64) = "exact_bld_slab_keep"
+    fn kept_view(kept_h: u64) -> u64 = "exact_bld_kept_view"
+    fn kept_release(kept_h: u64) = "exact_bld_kept_release"
+
+    fn json_decode(type_id: u32, data: [u8]) -> u64 = "exact_bld_json_decode"
+    fn json_encode(type_id: u32, pv: [u8]) -> u64 = "exact_bld_json_encode"
+    fn res_ok(res_h: u64) -> bool = "exact_bld_res_ok"
+    fn res_len(res_h: u64) -> u32 = "exact_bld_res_len"
+    fn res_copy(res_h: u64, mut dst: [u8]) = "exact_bld_res_copy"
+    fn res_free(res_h: u64) = "exact_bld_res_free"
+}
+
+fn str_bytes(s: str) -> Vec<u8> {
+    std.bytes.of_str(s)
+}
+
+@derive(Copy)
+pub struct Call {
+    pub raw: u64
+}
+
+pub fn answer_raw(call: Call, pv: [u8]) needs { Host } {
+    Host.answer_raw(call.raw, pv)
+}
+
+pub fn fail(call: Call, code: str, message: str) needs { Host } {
+    let cb = str_bytes(code)
+    let mb = str_bytes(message)
+    Host.fail_raw(call.raw, cb.view_of(), mb.view_of())
+}
+
+pub fn after_failure(call: Call) -> bool needs { Host } {
+    Host.after_failure(call.raw)
+}
+
+pub fn reopen(call: Call) needs { Host } {
+    Host.reopen(call.raw)
+}
+
+pub fn on_drop(call: Call, tag: u64, ctx: u64) needs { Host } {
+    Host.call_on_drop(call.raw, tag, ctx)
+}
+
+@derive(Copy)
+pub struct HttpReq {
+    pub raw: u64
+}
+
+pub fn http_request(method: str, url: str) -> HttpReq needs { Host } {
+    let mb = str_bytes(method)
+    let ub = str_bytes(url)
+    HttpReq { raw: Host.http_new(mb.view_of(), ub.view_of()) }
+}
+
+pub fn http_get(url: str) -> HttpReq needs { Host } { http_request("GET", url) }
+pub fn http_post(url: str) -> HttpReq needs { Host } { http_request("POST", url) }
+pub fn http_put(url: str) -> HttpReq needs { Host } { http_request("PUT", url) }
+pub fn http_patch(url: str) -> HttpReq needs { Host } { http_request("PATCH", url) }
+pub fn http_del(url: str) -> HttpReq needs { Host } { http_request("DELETE", url) }
+
+pub fn http_header(r: HttpReq, name: str, value: str) -> HttpReq needs { Host } {
+    let nb = str_bytes(name)
+    let vb = str_bytes(value)
+    Host.http_header(r.raw, nb.view_of(), vb.view_of())
+    r
+}
+
+pub fn http_bearer(r: HttpReq, token: str) -> HttpReq needs { Host } {
+    let tb = str_bytes(token)
+    Host.http_bearer(r.raw, tb.view_of())
+    r
+}
+
+pub fn http_body(r: HttpReq, data: str) -> HttpReq needs { Host } {
+    let db = str_bytes(data)
+    Host.http_body(r.raw, db.view_of())
+    r
+}
+
+pub fn http_body_bytes(r: HttpReq, data: [u8]) -> HttpReq needs { Host } {
+    Host.http_body(r.raw, data)
+    r
+}
+
+pub fn http_json_bytes(r: HttpReq, data: str) -> HttpReq needs { Host } {
+    let db = str_bytes(data)
+    Host.http_json_bytes(r.raw, db.view_of())
+    r
+}
+
+pub fn http_timeout_ms(r: HttpReq, ms: u64) -> HttpReq needs { Host } {
+    Host.http_timeout(r.raw, ms)
+    r
+}
+
+pub fn http_no_timeout(r: HttpReq) -> HttpReq needs { Host } {
+    Host.http_no_timeout(r.raw)
+    r
+}
+
+pub fn http_send(r: HttpReq, call: Call, tag: u64, ctx: u64) needs { Host } {
+    Host.http_send(call.raw, r.raw, tag, ctx)
+}
+
+pub fn http_spawn(r: HttpReq, call: Call, tag: u64, ctx: u64) needs { Host } {
+    Host.http_spawn(call.raw, r.raw, tag, ctx)
+}
+
+@derive(Copy)
+pub struct HttpReply {
+    pub raw: u64
+    pub status: u32
+    pub ok: bool
+}
+
+pub fn reply_body(rep: HttpReply) -> str needs { Host } {
+    let n: u64 = Host.reply_body_len(rep.raw).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.reply_body_copy(rep.raw, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+
+pub fn reply_body_bytes(rep: HttpReply) -> std.bytes.Bytes needs { Host } {
+    let n: u64 = Host.reply_body_len(rep.raw).to_u64()
+    if n == 0 { return std.bytes.Bytes.new() }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.reply_body_copy(rep.raw, mut b.slice_mut(0, n))
+    b
+}
+
+pub fn reply_header(rep: HttpReply, name: str) -> str needs { Host } {
+    let nb = str_bytes(name)
+    let n: u64 = Host.reply_header_len(rep.raw, nb.view_of()).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.reply_header_copy(rep.raw, nb.view_of(), mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+
+pub fn reply_error(rep: HttpReply) -> str needs { Host } {
+    let n: u64 = Host.reply_error_len(rep.raw).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.reply_error_copy(rep.raw, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+
+pub fn slab_str(view_h: u64, row: u32, stride: u32, offset: u32) -> str needs { Host } {
+    let n: u64 = Host.slab_str_len(view_h, row, stride, offset).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.slab_str_copy(view_h, row, stride, offset, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+
+pub fn kept_release(kept_h: u64) needs { Host } {
+    Host.kept_release(kept_h)
+}
+
+// --- Pure Blood Plan Value writer & reader ---
+pub fn pv_w_f64(mut b: std.bytes.Bytes, v: f64) {
+    b.push_byte(PV_NUM)
+    b.push_u64_le(std.f64.to_bits(v))
+}
+
+pub fn pv_w_bool(mut b: std.bytes.Bytes, v: bool) {
+    b.push_byte(PV_BOOL)
+    b.push_byte(if v { 1 } else { 0 })
+}
+
+pub fn pv_w_str(mut b: std.bytes.Bytes, s: str) {
+    b.push_byte(PV_TEXT)
+    b.push_u32_le(s.len().to_u32())
+    b.push_str(s)
+}
+
+pub fn pv_w_unit(mut b: std.bytes.Bytes) {
+    b.push_byte(PV_UNIT)
+}
+
+pub fn pv_w_none(mut b: std.bytes.Bytes) {
+    b.push_byte(PV_NONE)
+}
+
+pub fn pv_w_some(mut b: std.bytes.Bytes) {
+    b.push_byte(PV_SOME)
+}
+
+pub fn pv_w_list(mut b: std.bytes.Bytes, n: u32) {
+    b.push_byte(PV_LIST)
+    b.push_u32_le(n)
+}
+
+pub fn pv_w_rec(mut b: std.bytes.Bytes, n: u32) {
+    b.push_byte(PV_RECORD)
+    b.push_u32_le(n)
+}
+
+@derive(Copy)
+pub struct PvPos {
+    pub at: u64
+}
+
+pub fn get_u32_le(data: [u8], at: u64) -> u32 {
+    let b0: u32 = data[at].to_u32()
+    let b1: u32 = data[at + 1].to_u32()
+    let b2: u32 = data[at + 2].to_u32()
+    let b3: u32 = data[at + 3].to_u32()
+    b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+}
+
+pub fn get_u64_le(data: [u8], at: u64) -> u64 {
+    let lo: u64 = get_u32_le(data, at).to_u64()
+    let hi: u64 = get_u32_le(data, at + 4).to_u64()
+    lo | (hi << 32)
+}
+
+pub fn pv_r_f64(data: [u8], mut p: PvPos) -> f64 fails { Error } {
+    if p.at + 9 > data.len() || data[p.at] != PV_NUM {
+        fail error("E_VALUE", "expected number")
+    }
+    let v = std.f64.from_bits(get_u64_le(data, p.at + 1))
+    p.at = p.at + 9
+    v
+}
+
+pub fn pv_r_bool(data: [u8], mut p: PvPos) -> bool fails { Error } {
+    if p.at + 2 > data.len() || data[p.at] != PV_BOOL {
+        fail error("E_VALUE", "expected bool")
+    }
+    let v = data[p.at + 1] != 0
+    p.at = p.at + 2
+    v
+}
+
+pub fn pv_r_str(data: [u8], mut p: PvPos) -> str fails { Error } {
+    if p.at + 5 > data.len() || data[p.at] != PV_TEXT {
+        fail error("E_VALUE", "expected string")
+    }
+    let n: u64 = get_u32_le(data, p.at + 1).to_u64()
+    if p.at + 5 + n > data.len() {
+        fail error("E_VALUE", "truncated string")
+    }
+    let b = std.bytes.Bytes.with_capacity(n)
+    if n > 0 {
+        b.resize(n, 0)
+        b.copy_from_slice(0, data, p.at + 5, n)
+    }
+    p.at = p.at + 5 + n
+    try { b.into_str()? } catch { _ => fail error("E_VALUE", "invalid utf-8") }
+}
+
+pub fn pv_r_unit(data: [u8], mut p: PvPos) fails { Error } {
+    if p.at + 1 > data.len() || data[p.at] != PV_UNIT {
+        fail error("E_VALUE", "expected unit")
+    }
+    p.at = p.at + 1
+}
+
+pub fn pv_r_opt(data: [u8], mut p: PvPos) -> bool fails { Error } {
+    if p.at + 1 > data.len() {
+        fail error("E_VALUE", "expected option")
+    }
+    let tag = data[p.at]
+    p.at = p.at + 1
+    if tag == PV_NONE { return false }
+    if tag == PV_SOME { return true }
+    fail error("E_VALUE", "expected option tag")
+}
+
+pub fn pv_r_list(data: [u8], mut p: PvPos) -> u32 fails { Error } {
+    if p.at + 5 > data.len() || data[p.at] != PV_LIST {
+        fail error("E_VALUE", "expected list")
+    }
+    let n = get_u32_le(data, p.at + 1)
+    p.at = p.at + 5
+    n
+}
+
+pub fn pv_r_rec(data: [u8], mut p: PvPos) -> u32 fails { Error } {
+    if p.at + 5 > data.len() || data[p.at] != PV_RECORD {
+        fail error("E_VALUE", "expected record")
+    }
+    let n = get_u32_le(data, p.at + 1)
+    p.at = p.at + 5
+    n
+}
+
+pub fn pv_r_skip(data: [u8], mut p: PvPos, depth: u32) fails { Error } {
+    if depth > 64 || p.at >= data.len() {
+        fail error("E_VALUE", "invalid value")
+    }
+    let tag = data[p.at]
+    p.at = p.at + 1
+    if tag == PV_NUM {
+        if p.at + 8 > data.len() { fail error("E_VALUE", "truncated") }
+        p.at = p.at + 8
+    } else if tag == PV_BOOL {
+        if p.at + 1 > data.len() { fail error("E_VALUE", "truncated") }
+        p.at = p.at + 1
+    } else if tag == PV_TEXT {
+        if p.at + 4 > data.len() { fail error("E_VALUE", "truncated") }
+        let n: u64 = get_u32_le(data, p.at).to_u64()
+        if p.at + 4 + n > data.len() { fail error("E_VALUE", "truncated") }
+        p.at = p.at + 4 + n
+    } else if tag == PV_UNIT || tag == PV_NONE {
+        ()
+    } else if tag == PV_SOME {
+        pv_r_skip(data, mut p, depth + 1)?
+    } else if tag == PV_LIST || tag == PV_RECORD {
+        if p.at + 4 > data.len() { fail error("E_VALUE", "truncated") }
+        let n = get_u32_le(data, p.at)
+        p.at = p.at + 4
+        let i: u32 = 0
+        while i < n {
+            pv_r_skip(data, mut p, depth + 1)?
+            i = i + 1
+        }
+    } else {
+        fail error("E_VALUE", "unknown tag")
+    }
+}
+
+// --- Pure Blood IBSL v1 table builder (bit-exact with exact_slab::GOLDEN_ORDER_BYTES) ---
+pub struct SlabBuilder {
+    pub rows: std.bytes.Bytes
+    pub pool: std.bytes.Bytes
+    pub count: u32
+    pub ascii_only: bool
+}
+
+pub fn slab_builder_new() -> SlabBuilder {
+    SlabBuilder {
+        rows: std.bytes.Bytes.new(),
+        pool: std.bytes.Bytes.new(),
+        count: 0,
+        ascii_only: true,
+    }
+}
+
+pub fn slab_align8(n: u64) -> u64 {
+    (n + 7) & 0xfffffffffffffff8
+}
+
+pub fn slab_begin_row(mut b: SlabBuilder, stride: u64) -> u64 fails { Error } {
+    let next_count: u64 = b.count.to_u64() + 1
+    let total_min = SLAB_HEADER_BYTES + next_count * SLAB_DIR_ENTRY_BYTES + next_count * stride + b.pool.len()
+    if slab_align8(total_min) > SLAB_MAX_BYTES {
+        fail error("E_TABLE", "table exceeds 16 MiB")
+    }
+    let start = b.rows.len()
+    b.rows.resize(start + stride, 0)
+    start
+}
+
+pub fn slab_set_null(mut b: SlabBuilder, row_start: u64, field_idx: u32) {
+    let cur = get_u64_le(b.rows.view_of(), row_start)
+    let bit: u64 = 1 << field_idx.to_u64()
+    b.rows.put_u64_le(row_start, cur | bit)
+}
+
+pub fn slab_put_f64(mut b: SlabBuilder, row_start: u64, offset: u64, v: f64) fails { Error } {
+    if !std.f64.is_finite(v) {
+        fail error("E_TABLE", "non-finite number")
+    }
+    let clean = if v == 0.0 { 0.0 } else { v }
+    b.rows.put_u64_le(row_start + offset, std.f64.to_bits(clean))
+}
+
+pub fn slab_put_bool(mut b: SlabBuilder, row_start: u64, offset: u64, v: bool) {
+    b.rows.put_u32_le(row_start + offset, if v { 1 } else { 0 })
+}
+
+pub fn slab_put_str(mut b: SlabBuilder, row_start: u64, offset: u64, s: str) fails { Error } {
+    let slen = s.len()
+    let need = SLAB_HEADER_BYTES + (b.count.to_u64() + 1) * SLAB_DIR_ENTRY_BYTES + b.rows.len() + b.pool.len() + slen
+    if slab_align8(need) > SLAB_MAX_BYTES {
+        fail error("E_TABLE", "table exceeds 16 MiB")
+    }
+    let i: u64 = 0
+    while i < slen {
+        if s.byte(i) >= 128 {
+            b.ascii_only = false
+            break
+        }
+        i = i + 1
+    }
+    let p_start = b.pool.len().to_u32()
+    b.pool.push_str(s)
+    b.rows.put_u32_le(row_start + offset, p_start)
+    b.rows.put_u32_le(row_start + offset + 4, slen.to_u32())
+}
+
+pub fn slab_finish(b: SlabBuilder, schema_id: u64, stride: u32, has_null_mask: bool) -> std.bytes.Bytes fails { Error } {
+    let count64: u64 = b.count.to_u64()
+    let rows_off: u64 = SLAB_HEADER_BYTES + count64 * SLAB_DIR_ENTRY_BYTES
+    let pool_off: u64 = rows_off + b.rows.len()
+    let pool_len: u64 = b.pool.len()
+    let total: u64 = slab_align8(pool_off + pool_len)
+    if total > SLAB_MAX_BYTES {
+        fail error("E_TABLE", "table exceeds 16 MiB")
+    }
+    let out = std.bytes.Bytes.zeroed(total)
+    let flags: u32 = (if b.ascii_only { SLAB_FLAG_ASCII_ONLY } else { 0 }) |
+        (if has_null_mask { SLAB_FLAG_HAS_NULL_MASK } else { 0 })
+    out.put_u32_le(0, SLAB_MAGIC)
+    out.put_u32_le(4, SLAB_VERSION)
+    out.put_u64_le(8, schema_id)
+    out.put_u64_le(16, 1)
+    out.put_u32_le(24, b.count)
+    out.put_u32_le(28, stride)
+    out.put_u32_le(32, flags)
+    out.put_u32_le(36, SLAB_HEADER_BYTES.to_u32())
+    out.put_u32_le(40, rows_off.to_u32())
+    out.put_u32_le(44, pool_off.to_u32())
+    out.put_u32_le(48, pool_len.to_u32())
+    out.put_u64_le(56, total)
+    let r: u64 = 0
+    while r < count64 {
+        let dir_off = SLAB_HEADER_BYTES + r * SLAB_DIR_ENTRY_BYTES + 8
+        out.put_u64_le(dir_off, 1)
+        r = r + 1
+    }
+    if b.rows.len() > 0 {
+        out.copy_from_slice(rows_off, b.rows.view_of(), 0, b.rows.len())
+    }
+    if pool_len > 0 {
+        out.copy_from_slice(pool_off, b.pool.view_of(), 0, pool_len)
+    }
+    out
+}
+
+// --- Schema-driven strict RFC 8259 JSON helpers with RFC 6901 error paths ---
+pub fn json_decode_pv(type_id: u32, data: [u8]) -> std.bytes.Bytes needs { Host } fails { Error } {
+    let h = Host.json_decode(type_id, data)
+    let ok = Host.res_ok(h)
+    let n: u64 = Host.res_len(h).to_u64()
+    let out = std.bytes.Bytes.zeroed(n)
+    if n > 0 {
+        Host.res_copy(h, mut out.slice_mut(0, n))
+    }
+    Host.res_free(h)
+    if !ok {
+        fail Error { code: "E_JSON", message: out.into_str_lossy() }
+    }
+    out
+}
+
+pub fn json_encode_pv(type_id: u32, pv: [u8]) -> str needs { Host } fails { Error } {
+    let h = Host.json_encode(type_id, pv)
+    let ok = Host.res_ok(h)
+    let n: u64 = Host.res_len(h).to_u64()
+    let out = std.bytes.Bytes.zeroed(n)
+    if n > 0 {
+        Host.res_copy(h, mut out.slice_mut(0, n))
+    }
+    Host.res_free(h)
+    let text = out.into_str_lossy()
+    if !ok {
+        fail Error { code: "E_JSON", message: text }
+    }
+    text
+}

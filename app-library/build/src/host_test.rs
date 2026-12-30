@@ -2,8 +2,8 @@
 //! using the same shared work folder as `exact check` (LLP 1279.000 D6).
 
 use crate::{
-    c, cargo_toml, check_work_dir, code_config, codegen, cpp, direct, fingerprint, host_target,
-    laser, lock_work, zig, ContractPlans, CrateType, Host, Language, Package,
+    blood, c, cargo_toml, check_work_dir, code_config, codegen, cpp, direct, fingerprint,
+    host_target, laser, lock_work, zig, ContractPlans, CrateType, Host, Language, Package,
 };
 use std::{
     fs,
@@ -84,6 +84,12 @@ pub fn build_host_libraries(
                     "app.lsr requires compiled Contract plans for exact_types.lsr.".to_owned()
                 })?;
                 Some(laser::laser_types_source(&app_canon, plans)?)
+            }
+            Language::Blood => {
+                let plans = plans.ok_or_else(|| {
+                    "app.blood requires compiled Contract plans for exact_types.blood.".to_owned()
+                })?;
+                Some(blood::blood_types_source(&app_canon, plans)?)
             }
             _ => None,
         };
@@ -226,18 +232,35 @@ fn compute_stamp(
     } else if lang == Language::Laser {
         let cfg = code_config::load(app, "laser", target)?;
         content.extend(cfg.watch);
+    } else if lang == Language::Blood {
+        let cfg = code_config::load(app, "blood", target)?;
+        content.extend(cfg.watch);
     }
     let mut meta: Vec<PathBuf> = deps.to_vec();
     let abi_h = root.join("app-library/abi/include/exact_library.h");
     if abi_h.is_file() {
         meta.push(abi_h);
     }
-    if matches!(lang, Language::C | Language::Cpp | Language::Laser) {
+    if matches!(
+        lang,
+        Language::C | Language::Cpp | Language::Laser | Language::Blood
+    ) {
         for hdr in [
             "app-library/c/exact_app.h",
             "app-library/c/exact_slab.h",
             "app-library/c/exact_json.h",
             "app-library/c/exact_schema_json.h",
+        ] {
+            let p = root.join(hdr);
+            if p.is_file() {
+                meta.push(p);
+            }
+        }
+    }
+    if lang == Language::Blood {
+        for hdr in [
+            "app-library/blood/exact_app.blood",
+            "app-library/blood/exact_blood_bridge.h",
         ] {
             let p = root.join(hdr);
             if p.is_file() {

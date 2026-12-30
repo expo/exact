@@ -35,6 +35,7 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 | C++ (`app.cpp`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | Zig (`app.zig`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| Blood (`app.blood`) | Works | Works | Works | Refused | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
@@ -50,6 +51,8 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 - `app.zig` on Windows (2026-12-30): Windows host carrier for app.zig is in progress on the desktop lane.
 - `app.lsr` on Linux (2026-12-30): Linux host carrier for app.lsr is in progress on the desktop lane.
 - `app.lsr` on Windows (2026-12-30): Windows host carrier for app.lsr is in progress on the desktop lane.
+- `app.blood` on Linux (2026-12-30): Linux host carrier for app.blood is in progress on the desktop lane.
+- `app.blood` on Windows (2026-12-30): Windows host carrier for app.blood is in progress on the desktop lane.
 
 ### Answer an action
 
@@ -61,6 +64,7 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 | C++ (`app.cpp`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | Zig (`app.zig`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| Blood (`app.blood`) | Works | Works | Works | Refused | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
@@ -76,6 +80,8 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 - `app.zig` on Windows (2026-12-30): Windows host carrier for app.zig is in progress on the desktop lane.
 - `app.lsr` on Linux (2026-12-30): Linux host carrier for app.lsr is in progress on the desktop lane.
 - `app.lsr` on Windows (2026-12-30): Windows host carrier for app.lsr is in progress on the desktop lane.
+- `app.blood` on Linux (2026-12-30): Linux host carrier for app.blood is in progress on the desktop lane.
+- `app.blood` on Windows (2026-12-30): Windows host carrier for app.blood is in progress on the desktop lane.
 
 ### Several calls waiting
 
@@ -87,6 +93,7 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 | C++ (`app.cpp`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | Zig (`app.zig`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| Blood (`app.blood`) | Works | Works | Works | Refused | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
@@ -109,6 +116,8 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 - `app.zig` on Windows (2026-12-30): Windows host carrier for app.zig is in progress on the desktop lane.
 - `app.lsr` on Linux (2026-12-30): Linux host carrier for app.lsr is in progress on the desktop lane.
 - `app.lsr` on Windows (2026-12-30): Windows host carrier for app.lsr is in progress on the desktop lane.
+- `app.blood` on Linux (2026-12-30): Linux host carrier for app.blood is in progress on the desktop lane.
+- `app.blood` on Windows (2026-12-30): Windows host carrier for app.blood is in progress on the desktop lane.
 
 ### Send HTTP
 
@@ -120,6 +129,7 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 | C++ (`app.cpp`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | Zig (`app.zig`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| Blood (`app.blood`) | Works | Works | Works | Refused | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
@@ -142,6 +152,8 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 - `app.zig` on Windows (2026-12-30): Windows host carrier for app.zig is in progress on the desktop lane.
 - `app.lsr` on Linux (2026-12-30): Linux host carrier for app.lsr is in progress on the desktop lane.
 - `app.lsr` on Windows (2026-12-30): Windows host carrier for app.lsr is in progress on the desktop lane.
+- `app.blood` on Linux (2026-12-30): Linux host carrier for app.blood is in progress on the desktop lane.
+- `app.blood` on Windows (2026-12-30): Windows host carrier for app.blood is in progress on the desktop lane.
 
 ### Direct functions
 
@@ -153,6 +165,7 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 | C++ (`app.cpp`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | Zig (`app.zig`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| Blood (`app.blood`) | Works | Works | Works | Refused | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
 
@@ -168,6 +181,8 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 - `app.zig` on Windows (2026-12-30): Windows host carrier for app.zig direct functions is in progress on the desktop lane.
 - `app.lsr` on Linux (2026-12-30): Linux host carrier for app.lsr direct functions is in progress on the desktop lane.
 - `app.lsr` on Windows (2026-12-30): Windows host carrier for app.lsr direct functions is in progress on the desktop lane.
+- `app.blood` on Linux (2026-12-30): Linux host carrier for app.blood direct functions is in progress on the desktop lane.
+- `app.blood` on Windows (2026-12-30): Windows host carrier for app.blood direct functions is in progress on the desktop lane.
 
 ### Tables
 
@@ -179,6 +194,7 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 | C++ (`app.cpp`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | Zig (`app.zig`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| Blood (`app.blood`) | Works | Works | Works | Refused | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
@@ -196,6 +212,8 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 - `app.zig` on Windows (2026-12-30): Windows host carrier for app.zig is in progress on the desktop lane.
 - `app.lsr` on Linux (2026-12-30): Linux host carrier for app.lsr is in progress on the desktop lane.
 - `app.lsr` on Windows (2026-12-30): Windows host carrier for app.lsr is in progress on the desktop lane.
+- `app.blood` on Linux (2026-12-30): Linux host carrier for app.blood is in progress on the desktop lane.
+- `app.blood` on Windows (2026-12-30): Windows host carrier for app.blood is in progress on the desktop lane.
 
 ## Minimum OS requirements
 

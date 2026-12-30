@@ -81,6 +81,56 @@ size_t strlen(const char *s) {
     return n;
 }
 
+#ifdef EXACT_WASM_EXTERNAL_ALLOC_
+/* Host language runtime (e.g. Blood wasm32) supplies the single shared linear-memory heap. */
+EXACT_EXTERN_C_DECL_ void *exact_wasm_ext_alloc_(size_t size, size_t align);
+EXACT_EXTERN_C_DECL_ void exact_wasm_ext_free_(void *ptr, size_t size);
+
+typedef struct {
+    size_t size;
+    size_t pad;
+} exact_wasm_ext_hdr_;
+
+static inline void *malloc(size_t n) {
+    if (n > (1u << 30)) return NULL;
+    size_t aligned = n ? ((n + 15u) & ~(size_t)15u) : 16u;
+    size_t total = sizeof(exact_wasm_ext_hdr_) + aligned;
+    exact_wasm_ext_hdr_ *h = (exact_wasm_ext_hdr_ *)exact_wasm_ext_alloc_(total, 16u);
+    if (!h) return NULL;
+    h->size = aligned;
+    h->pad = total;
+    return h + 1;
+}
+
+static inline void free(void *p) {
+    if (!p) return;
+    exact_wasm_ext_hdr_ *h = ((exact_wasm_ext_hdr_ *)p) - 1;
+    exact_wasm_ext_free_(h, h->pad);
+}
+
+static inline void *calloc(size_t count, size_t size) {
+    if (count && size > SIZE_MAX / count) return NULL;
+    size_t total = count * size;
+    void *p = malloc(total);
+    if (p) memset(p, 0, total);
+    return p;
+}
+
+static inline void *realloc(void *p, size_t size) {
+    if (!p) return malloc(size);
+    if (!size) {
+        free(p);
+        return NULL;
+    }
+    exact_wasm_ext_hdr_ *h = ((exact_wasm_ext_hdr_ *)p) - 1;
+    if (h->size >= size) return p;
+    void *q = malloc(size);
+    if (!q) return NULL;
+    memcpy(q, p, h->size);
+    free(p);
+    return q;
+}
+#else
 EXACT_EXTERN_C_DECL_ unsigned char __heap_base;
 
 typedef struct exact_wasm_block_ {
@@ -177,6 +227,7 @@ static inline void *realloc(void *p, size_t size) {
     free(p);
     return q;
 }
+#endif
 #else
 #include <pthread.h>
 #include <stdlib.h>

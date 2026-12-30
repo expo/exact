@@ -829,4 +829,32 @@ pub const App = struct {
         names.sort_unstable();
         assert_eq!(names, [EXPORT]);
     }
+
+    #[test]
+    fn refuses_app_blood_on_android_with_actionable_sentence() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("app.json"),
+            r#"{"app":{"id":"dev.exact.blood","name":"Blood"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app.contract"),
+            "component App:\n  resource g = greeting() as shape string\n  view:\n    text g\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app.blood"),
+            "namespace app\npub const EXACT_SOURCES: str = \"greeting\"\n",
+        )
+        .unwrap();
+        let p = plan(
+            "component App:\n  resource g = greeting() as shape string\n  view:\n    text g\n",
+        );
+        let err = check_android(dir.path(), &p, false, false).unwrap_err();
+        assert!(
+            err.contains("Blood 0.0.28") && err.contains("Android"),
+            "{err}"
+        );
+    }
 }
