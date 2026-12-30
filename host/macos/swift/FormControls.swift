@@ -118,6 +118,7 @@ class MacFormView: NSView, MacFormControl {
       range.updateBounds(flags & 4 != 0 ? row : nil)
       return speakMacRange(self, snapshot)
     }
+    sizeMacToggle(self, snapshot, id)
     let checked = snapshot.formChecked(id, flags: flags)
     if let box = self as? SceneCheckboxView {
       box.updateState(checked, mixed: flags & 2 != 0)
@@ -334,6 +335,23 @@ final class MacCheckbox: NSButton {
 
 final class MacSwitch: NSSwitch {
   override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
+}
+
+@MainActor private func toggleSamples(_ make: () -> NSControl) -> [MacControlSample] {
+  (UInt32(1)...5).map { raw in
+    let control = make()
+    control.controlSize = macControlSize(raw)
+    // NSSwitch reports its previous intrinsic size until AppKit lays it out.
+    control.layoutSubtreeIfNeeded()
+    let fit = control.intrinsicContentSize
+    return MacControlSample(
+      inset: fit.width, height: fit.height, font: NSFont.systemFontSize(for: control.controlSize))
+  }
+}
+
+let macSizedSwitchSamples = MainActor.assumeIsolated { toggleSamples { NSSwitch() } }
+let macCheckboxSamples = MainActor.assumeIsolated {
+  toggleSamples { NSButton(checkboxWithTitle: "", target: nil, action: nil) }
 }
 
 /// A session reads this before it starts, because Core can run where no view can be made.

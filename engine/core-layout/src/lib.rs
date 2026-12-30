@@ -890,9 +890,14 @@ impl LayoutDriver for CoreLayoutDriver {
                                     != style.button_configuration()[1]))
                 || cfg!(exact_host_appkit)
                     && (field_padding(kind, &meta.style) != field_padding(kind, style)
-                        || matches!(kind, LayoutKind::Field | LayoutKind::Select)
-                            && meta.style.button_configuration()[1]
-                                != style.button_configuration()[1])
+                        || matches!(
+                            kind,
+                            LayoutKind::Field
+                                | LayoutKind::Select
+                                | LayoutKind::Switch
+                                | LayoutKind::Checkbox
+                        ) && meta.style.button_configuration()[1]
+                            != style.button_configuration()[1])
                 || if self.typography.is_some() {
                     !meta.style.measures_text_as(style)
                 } else {

@@ -460,6 +460,16 @@ fn only_the_sized_control_samples_its_bezel() {
             "Select",
         ),
         (r#"button "Save" -exact-control-size="small""#, "Button"),
+        (r#"input type="checkbox" aria-label="Repeat""#, ""),
+        (r#"input type="checkbox" switch aria-label="Sound""#, ""),
+        (
+            r#"input type="checkbox" aria-label="Repeat" -exact-control-size="small""#,
+            "Checkbox",
+        ),
+        (
+            r#"input type="checkbox" switch aria-label="Sound" -exact-control-size="small""#,
+            "SizedSwitch",
+        ),
     ] {
         let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
         let selected = super::select_for_plan(&plan, &config, true);
@@ -471,7 +481,7 @@ fn only_the_sized_control_samples_its_bezel() {
             "{view}"
         );
         assert!(!include_str!("../swift/FormControls.swift").contains("macFormSize("));
-        for kind in ["Field", "Select", "Button"] {
+        for kind in ["Field", "Select", "Button", "Checkbox", "SizedSwitch"] {
             assert_eq!(
                 links.contains(&format!("_ = mac{kind}Samples")),
                 kind == sample,
