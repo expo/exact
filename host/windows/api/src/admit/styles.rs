@@ -236,7 +236,29 @@ impl Report<'_> {
             }
             _ => (),
         }
-        if style == StyleId::TransformOrigin && result_literals(self.plan, b.expr).is_none() {
+        if on == NodeType::Text
+            && matches!(
+                style,
+                StyleId::Rotate | StyleId::Translate | StyleId::Scale | StyleId::Transform
+            )
+        {
+            if let AdmissionSite::NodeBinding(id, _) = site {
+                let node = self.plan.node(id);
+                let around = exact_core_plan::ancestor_nodes(self.plan, node.parent, node.arm);
+                if self.run(on, &around) {
+                    return self.refuse(format!("Windows cannot draw `{name}` on inline text. Put it on the box around the paragraph."), Some(site));
+                }
+            }
+        }
+        if style == StyleId::TransformOrigin
+            && result_literals(self.plan, b.expr).is_none_or(|values| {
+                values.iter().any(|v| {
+                    v.as_str()
+                        .and_then(exact_kernel_style::svg::TransformOrigin::parse)
+                        .is_none()
+                })
+            })
+        {
             return self.refuse("Windows needs a fixed `transform-origin` or a choice of fixed points. Use a value such as `50% 0`.".into(), Some(site));
         }
         if style == StyleId::Rotate {

@@ -261,19 +261,21 @@ pub fn planar_degrees(([x, y, z], angle): ([f32; 3], f32)) -> Option<f32> {
 /// A box whose resting style can move its pixels away from its layout.
 /// A shape inside an SVG applies its own transform in the drawing.
 pub fn transforms_box(plan: &Plan, node: &NodesRow) -> bool {
-    !crate::sites::svg_part(node)
-        && node_bindings(plan, node).any(|b| {
-            matches!(
-                b.style_id(),
-                Some(
-                    StyleId::Scale
-                        | StyleId::Translate
-                        | StyleId::TranslatePercent
-                        | StyleId::Rotate
-                        | StyleId::Transform
-                )
-            )
-        })
+    !crate::sites::svg_part(node) && node_bindings(plan, node).any(|b| transform_binding(&b))
+}
+
+/// Whether a binding can move a box without changing layout.
+pub fn transform_binding(b: &BindingsRow) -> bool {
+    matches!(
+        b.style_id(),
+        Some(
+            StyleId::Scale
+                | StyleId::Translate
+                | StyleId::TranslatePercent
+                | StyleId::Rotate
+                | StyleId::Transform
+        )
+    )
 }
 
 impl Presentation {
@@ -953,6 +955,13 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
         if selection {
             let id = NodesId(i as u32);
             row.selection = crate::style_selection::selection_boundary(plan, id, uikit);
+            // An explicit AppKit reader owns its text even inside a selectable box.
+            if host == AdmissionHost::AppKit
+                && node.node_type == exact_schema::NodeType::Text as u8
+                && node_bindings(plan, &node).any(|b| crate::selection_binding(plan, &b))
+            {
+                row.selection = Some(true);
+            }
         }
         if row.styled()
             || row.smooth_scroll
@@ -979,9 +988,9 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
     rows.into_iter().collect()
 }
 
-// The list presenter carries the pivot even when the resting list is identity.
-// Every choice must select it, or the scale correction could replace a translation.
-fn list_pivot(plan: &Plan, node: &NodesRow) -> bool {
+/// The list presenter carries the pivot even when the resting list is identity.
+/// Every choice must select it, or the scale correction could replace a translation.
+pub fn list_pivot(plan: &Plan, node: &NodesRow) -> bool {
     node_bindings(plan, node).any(|b| {
         b.is_style(StyleId::Transform)
             || (b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation))

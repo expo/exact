@@ -434,3 +434,40 @@ fn a_turned_link_reports_offsets_from_the_line_pressed() {
         "{offset} {lines:?}"
     );
 }
+
+#[test]
+fn opposite_turns_restore_the_reader_bounds() {
+    let mut display = open(
+        r#"component App:
+  view:
+    box width=100 height=100 rotate=45:
+      button aria-label="Box" position="absolute" left=30 top=40 width=40 height=20 rotate=-45
+"#,
+    );
+    let watch = display.targets().watch();
+    send(&mut display, Expose);
+    let tree = watch.tree();
+    let r = tree.items.iter().find(|e| e.name == "Box").unwrap().bounds;
+    assert_eq!([r.x, r.y, r.w, r.h], [30, 40, 40, 20]);
+}
+
+#[test]
+fn a_rounded_clip_leaves_the_corner_to_the_button_below() {
+    let source = page("").replace("      button testId=\"box\"", r#"      button "Below" press=go position="absolute" left=80 top=30 width=80 height=60
+      box position="absolute" left=100 top=50 width=40 height=20 rotate=90 overflow="hidden" border-radius=10:
+        button testId="box""#).replace("hover=over position=\"absolute\" left=100 top=50","hover=over");
+    let mut display = open(&source);
+    assert_ne!(pixel(&display, 111, 41), RED);
+    press(&mut display, 111, 41);
+    assert_eq!(heard(&mut display), "press 31,11");
+    press(&mut display, 120, 60);
+    assert!(heard(&mut display).contains("down"));
+}
+
+#[test]
+fn a_literal_calculation_follows_the_window_size() {
+    let mut display = open(&page(r#"translate="0 min(50vh, 320px)""#));
+    assert_eq!(pixel(&display, 120, 260), RED);
+    send(&mut display, Size(400, 200));
+    assert_eq!(pixel(&display, 120, 160), RED);
+}

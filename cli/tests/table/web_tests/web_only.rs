@@ -222,7 +222,36 @@ component App:
 }
 
 #[test]
-fn android_reports_the_animated_list_and_leaves_svg_to_its_own_checks() {
+fn android_keeps_native_fields_outside_a_moving_list() {
+    let app = r#"keyframes sway:
+  to transform="skewX(5deg)"
+component App:
+  view:
+    column animation="sway 1s":
+      input aria-label="Name"
+"#;
+    let out = check("android", app);
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("`input`") && f.message.contains("`transform`")),
+        "{:?}",
+        out.findings
+    );
+    let exit = app.replace("animation=", "-exact-exit-animation=");
+    let out = check("android", &exit);
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("`-exact-exit-animation`")
+                && f.message.contains("`transform`")),
+        "{:?}",
+        out.findings
+    );
+}
+
+#[test]
+fn android_plays_the_animated_list_and_leaves_svg_to_its_own_checks() {
     let out = check(
         "android",
         r#"keyframes motion:
@@ -232,15 +261,7 @@ component App:
     box transform="skewX(10deg)" animation="motion 200ms"
 "#,
     );
-    assert!(
-        out.findings
-            .iter()
-            .any(|f| f.message.contains("only at rest")
-                && !f.message.contains("skewX")
-                && f.range.as_ref().is_some_and(|r| r.line == 2)),
-        "{:?}",
-        out.findings
-    );
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
     let svg = check(
         "android",
         r#"component App:
@@ -335,9 +356,9 @@ component App:
         ),
         (sway("  to transform=\"none\"\n"), "this `transform` list"),
     ] {
-        for host in ["web", "linux", "ios", "macos"] {
+        for host in ["web", "linux", "ios", "macos", "android"] {
             let out = check(host, &list);
-            if matches!(host, "ios" | "macos") && list.contains("transition=") {
+            if matches!(host, "ios" | "macos" | "android") && list.contains("transition=") {
                 assert!(
                     out.findings
                         .iter()
@@ -349,19 +370,14 @@ component App:
                 assert_eq!(out.exit_code, 0, "{host}: {list} {:?}", out.findings);
             }
         }
-        for (host, platform, transition) in [
-            ("android", "Android", "cannot transition `transform`"),
-            (
-                "windows",
-                "Windows",
-                "`transition` only as a literal `none`",
-            ),
-        ] {
+        {
+            let host = "windows";
+            let transition = "`transition` only as a literal `none`";
             let out = check(host, &list);
             let reason = if list.contains("transition=") {
                 transition.to_owned()
             } else if list.contains("keyframes") {
-                format!("{platform} draws {named} only at rest")
+                format!("Windows draws {named} only at rest")
             } else {
                 assert_eq!(out.exit_code, 0, "{host}: {list} {:?}", out.findings);
                 continue;

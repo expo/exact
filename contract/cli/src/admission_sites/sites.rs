@@ -398,9 +398,9 @@ impl SourceMap {
             .or(sites.transform.as_ref())
         {
             errors.extend(transform_list_error(
-                sites.animated_transform.is_some(),
                 target,
                 name.as_deref(),
+                sites.animated_transform.is_some(),
                 *span,
             ));
         }

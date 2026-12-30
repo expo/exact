@@ -709,7 +709,7 @@ impl Report<'_> {
                     }
                 }
                 Some(PropId::Decorations) => self.refuse(
-                    "Windows does not support `decorations`. Omit it to keep the plain editable field. Use a plain `textarea` or text `input` on the web or in a standalone Android, iOS or macOS app."
+                    "Windows does not support `decorations`. Omit it or target the web, iOS or macOS. Android supports it on plain fields."
                         .into(),
                     Some(site),
                 ),
@@ -821,9 +821,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         controls: false,
         head: false,
         scales: plan
-            .nodes
+            .bindings
             .iter()
-            .any(|n| exact_core_plan::presentation::transforms_box(plan, &n)),
+            .any(|b| exact_core_plan::presentation::transform_binding(&b)),
         uniform: app.uniform,
         menus: plan
             .nodes

@@ -162,6 +162,14 @@ impl Edit {
         Ok(Self::at(start + offset, source, body.into()))
     }
 
+    pub(crate) fn expand(&mut self, expansion: &crate::expr::fns::LiteralExpansion) {
+        self.range = expansion.position(self.range.start)..expansion.position(self.range.end);
+        expansion.rewrite(&mut self.source);
+        if let Change::Replace(body) = &mut self.change {
+            expansion.rewrite(body);
+        }
+    }
+
     pub(crate) fn shift(&mut self, start: usize, bytes: usize) {
         if self.range.start >= start {
             self.range.start += bytes;

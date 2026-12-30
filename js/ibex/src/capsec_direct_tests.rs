@@ -808,24 +808,23 @@ function run() {
 
     // 3.3: HTTP transport installed without direct libraries still triggers refuse_unbound_direct.
     struct NoopTransport;
-    impl crate::capsec_carriers::HttpTransport for NoopTransport {
+    impl exact_service_http::HttpTransport for NoopTransport {
         fn resolve_ips(&self, _: &str) -> Result<Vec<std::net::IpAddr>, String> {
             Err("unused".into())
         }
         fn send_hop(
             &self,
-            _: &crate::capsec_carriers::HttpRequest,
+            _: &exact_service_http::HttpRequest,
             _: std::net::IpAddr,
-            _: &mut dyn FnMut(usize) -> Result<(), crate::capsec_carriers::CarrierError>,
+            _: &mut dyn FnMut(usize) -> Result<(), exact_service_http::CarrierError>,
         ) -> Result<
-            crate::capsec_carriers::HttpResponse<Box<dyn std::io::Read>>,
-            crate::capsec_carriers::CarrierError,
+            exact_service_http::HttpResponse<Box<dyn std::io::Read>>,
+            exact_service_http::CarrierError,
         > {
-            Err(crate::capsec_carriers::CarrierError::Transport(
-                "unused".into(),
-            ))
+            Err(exact_service_http::CarrierError::Transport("unused".into()))
         }
     }
+    impl crate::JsHttpTransport for NoopTransport {}
     let mut http_only = IbexAppCarrier::from_plan(plan, ibc, EngineConfig::default())
         .unwrap()
         .with_http_transport(Arc::new(NoopTransport))

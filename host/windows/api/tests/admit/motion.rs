@@ -184,3 +184,20 @@ fn move_a_dialog_transform_inside() {
     let why = refused(&view("dialog id=\"d\" rotate=5:\n        text \"a\""));
     assert!(why.contains("inside the `dialog`"), "{why}");
 }
+
+#[test]
+fn a_paragraph_moves_as_a_whole() {
+    for style in ["rotate=45", "scale=2", r#"translate="4px""#] {
+        let why = refused(&view(&format!("text:\n        text \"Link\" {style}")));
+        assert!(why.contains("box around the paragraph"), "{style}: {why}");
+    }
+}
+
+#[test]
+fn every_origin_in_a_saved_choice_must_parse() {
+    let mut p=plan("component App:\n  state on = true\n  view:\n    box rotate=30 transform-origin=(on ? \"50% 0\" : \"10% 0\")\n");
+    assert_eq!(refused(&p), "");
+    let i = p.strings.iter().position(|s| s == "10% 0").unwrap();
+    p.strings.set(i, "0 0 5px");
+    assert!(refused(&p).contains("transform-origin"));
+}

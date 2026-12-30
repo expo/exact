@@ -1284,8 +1284,9 @@ pub use style_selection::{
     paragraph_context_menu, paragraph_menu_veto, paragraph_readers, position_choices, reads_runs,
     selectable_group, selectable_text, selection_binding, style_operand, suppress_focus_ring,
     text_context_menu, typography_style, unread_rows, unread_style, unsupported_blocks,
-    uses_focus_ring_override, uses_selectable_paragraph, uses_selection_group, uses_text_selection,
-    OffsetLink, StyleOptOuts, OFFSET_BASES, PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
+    uses_appkit_selection_group, uses_focus_ring_override, uses_selectable_paragraph,
+    uses_selection_group, uses_text_selection, OffsetLink, StyleOptOuts, OFFSET_BASES,
+    PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{
     linked_declaration, linked_literal, marks_search_tab, names_text_style, opens_browser,

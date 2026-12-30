@@ -1065,7 +1065,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             #[cfg(not(exact_core_no_std))]
             if b.is_style(StyleId::TransformOrigin)
                 && !match host {
-                    _ if links.windows_forms() => crate::result_literals(p, b.expr).is_some(),
+                    _ if links.windows_forms() => styles.is_some_and(|unit| {
+                        crate::result_literals(p, b.expr).is_some_and(|values| {
+                            values.iter().all(|v| (unit.parse)(p, &b, v).is_some())
+                        })
+                    }),
                     AdmissionHost::Gtk => b.direct_text(p).is_some(),
                     _ if apple || host == AndroidCanvas => styles
                         .and_then(|unit| unit.paint?.scale_origin)
@@ -1147,8 +1151,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 && rule.is_some()
                 && opt_out(&b) == Some(false)
                 && !((uikit
-                    || host == AppKit && literal_text(p, &n, PropId::SemanticTag) == Some("article")
-                    || host == AdmissionHost::AndroidCanvas && n.node_type == NodeType::View as u8)
+                    || matches!(host, AppKit | AdmissionHost::AndroidCanvas)
+                        && n.node_type == NodeType::View as u8)
                     && links.native.is_some_and(|n| n.selection_groups)
                     && selectable_group(p, node_id, &b, leaf)
                     && (p.node(node_id).node_type != NodeType::Text as u8

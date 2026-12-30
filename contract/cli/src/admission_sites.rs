@@ -713,9 +713,9 @@ pub(crate) fn check_saved_host_support(
     let animated = rules.iter().any(|rule| rule.transforms().next().is_some());
     if let Some(name) = saved_transform(plan, &rules, animated) {
         errors.extend(transform_list_error(
-            animated,
             target,
             name,
+            animated,
             Span::default(),
         ));
     }
@@ -837,9 +837,9 @@ fn saved_transform(
 }
 
 fn transform_list_error(
-    animated: bool,
     target: &str,
     function: Option<&str>,
+    animated: bool,
     span: Span,
 ) -> Option<CompileError> {
     let drawn = match function {
@@ -853,16 +853,9 @@ fn transform_list_error(
             span,
         }.into());
     }
-    if target == "android" {
-        return animated.then(|| contract_lower::LowerError {
-            id: "lower-keyframes",
-            message: format!("Android draws {drawn} only at rest. Animate the individual `translate`, `rotate` and `scale` properties."),
-            span,
-        }.into());
-    }
-    (!matches!(target, "web" | "linux" | "ios" | "macos")).then(|| contract_lower::LowerError {
+    (!matches!(target, "web" | "linux" | "ios" | "macos" | "android")).then(|| contract_lower::LowerError {
         id: "lower-attr-tag",
-        message: format!("{drawn} is not drawn on `{target}`, only on the web, iOS, macOS and Linux. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name."),
+        message: format!("{drawn} is not drawn on `{target}`, only on the web, iOS, macOS, Android and Linux. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name."),
         span,
     }.into())
 }

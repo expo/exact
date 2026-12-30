@@ -611,7 +611,7 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 #[cfg(feature = "pointers")]
                 let moved = moved || old.pointers != painted.pointers;
                 #[cfg(feature = "scales")]
-                let moved = moved || !old.same_target_poses(&painted);
+                let moved = moved || (scales && !old.same_target_poses(&painted));
                 moved
             });
             let changed = moved || v.revision != revision;

@@ -158,8 +158,17 @@ impl<'a> Lowerer<'a> {
         components: &BTreeMap<&'a str, (usize, &'a Component)>,
         defs: &BTreeMap<(String, ContextKey), ()>,
         owners: &[Owner],
+        keyed: &BTreeSet<String>,
     ) -> Result<Option<BTreeMap<(String, ContextKey), ()>>, LowerError> {
         if !self.file.vnext().is_some_and(|v| v.keep_keyed_calls) {
+            // Reuse `Prepared::keyed` from admission (avoiding a second file traversal) so
+            // `check_style_inputs` still validates caller-supplied style strings for keyed
+            // calls whose bodies were never expanded into `expanded.root`.
+            self.components.styled.called = components
+                .iter()
+                .filter(|(name, _)| keyed.contains(**name))
+                .map(|(name, (_, c))| (*name, *c))
+                .collect();
             return Ok(None);
         }
         let states = self.root.states.iter().zip(owners).zip(0..);

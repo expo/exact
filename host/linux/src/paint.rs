@@ -191,6 +191,8 @@ pub(crate) fn from_start(owner: &exact_scene::Node, across: f32, most: f32) -> f
 pub(crate) enum Target {
     Control(usize),
     Scroller(usize),
+    #[cfg(all(feature = "places", feature = "poses"))]
+    Place(usize),
     #[cfg(feature = "toggles")]
     Label(usize),
     #[cfg(feature = "pointing")]
@@ -453,6 +455,8 @@ struct Inherited {
     palette: Palette,
     surface: Option<Surface>,
     moving: bool,
+    #[cfg(feature = "poses")]
+    posed: bool,
     origin: (f32, f32),
     /// The top of the nearest scroll port, and the bottom of the parent box.
     #[cfg(feature = "pointing")]
@@ -1195,6 +1199,10 @@ fn node<'scene, const HARDWARE: bool>(
         #[cfg(feature = "pointing")]
         let port =
             (flags & flag::SCROLLS != 0 && !delegated).then(|| *out.scrollers.last().unwrap());
+        #[cfg(feature = "poses")]
+        let rounded =
+            (from.posed && below.clip.round.is_some() && below.clip.round != from.clip.round)
+                .then(|| posed::Targets::start(out));
         for &child in &children[range] {
             let Some(from) = fixed::inherit(view, navigation, child, below) else {
                 continue;
@@ -1202,6 +1210,10 @@ fn node<'scene, const HARDWARE: bool>(
             node::<HARDWARE>(
                 view, out, child, from, false, navigation, native, batch, index, sample, None,
             );
+        }
+        #[cfg(feature = "poses")]
+        if let Some(targets) = rounded {
+            targets.rounded(out, below.clip);
         }
         #[cfg(feature = "pointing")]
         if let Some(port) = port {
