@@ -361,6 +361,15 @@ pub(super) fn run_lines(
                 };
                 expect::disabled(step, actual).into_iter().for_each(fail);
             }
+            Step::ExpectSound { present, .. } => {
+                let (label, request) = crate::test_value::sound_request(step);
+                let Answer::TestSound(found) = call(client, request)? else {
+                    return Err("the session did not return a sound assertion".into());
+                };
+                if found? != *present {
+                    fail(label);
+                }
+            }
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Step::ExpectSocket { prefix, check, .. } => {
                 if let Some(why) = faults.lock().servers.mismatch(prefix, check)? {

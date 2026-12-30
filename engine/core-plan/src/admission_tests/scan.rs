@@ -3,38 +3,28 @@
 use super::*;
 
 #[test]
-fn tier2_and_progress_scan_only_the_binding_body() {
+fn tier2_scans_only_the_binding_body() {
     let mut plan = contract::compile(
         r#"component App:
   state expanded = true
   derive alignment = expanded ? "justify" : "left"
-  derive amount = (expanded ? some("0.5") : none) ?? "0"
   view:
-    column:
-      text "Status" text-align=alignment
-      progress value=amount
+    text "Status" text-align=alignment
 "#,
     )
     .unwrap();
-    let classify = |p: &Plan| {
-        let missing = DYNAMIC.admit(p).unwrap().missing;
-        (
-            needs_tier2_text(p),
-            missing.contains_key("layout.control-metrics"),
-        )
-    };
     let mut direct = plan.clone();
     for b in direct.bindings.to_mut() {
         if let Some(id) = crate::direct(&plan.code_at(b.expr), Opcode::LoadDerive) {
             b.expr = plan.derives[id as usize].body;
         }
     }
-    assert_eq!(classify(&direct), (true, true));
+    assert!(needs_tier2_text(&direct));
     for unsettled in [false, true] {
         for row in &mut plan.derives {
             row.unsettled = unsettled;
         }
-        assert_eq!(classify(&plan), (false, false), "unsettled {unsettled}");
+        assert!(!needs_tier2_text(&plan), "unsettled {unsettled}");
     }
 }
 

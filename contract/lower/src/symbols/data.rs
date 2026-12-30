@@ -124,6 +124,20 @@ fn unshown(e: &Expr, visit: &mut dyn FnMut(&Expr)) {
             unshown(a, visit);
             unshown(b, visit);
         }
+        Expr::Match {
+            subject,
+            some,
+            none,
+            ..
+        } => {
+            visit(subject);
+            unshown(some, visit);
+            unshown(none, visit);
+        }
+        Expr::EnumMatch { subject, arms, .. } => {
+            visit(subject);
+            arms.iter().for_each(|arm| unshown(&arm.body, visit));
+        }
         _ => visit(e),
     }
 }
