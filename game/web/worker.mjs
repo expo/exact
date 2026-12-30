@@ -22,8 +22,8 @@ const wait = work => {
   }).finally(() => lifetime.signal.removeEventListener('abort', cancel)).then(value => { current(); return value; });
 };
 let uploads;
-// The requests of loads that run, in order, and the replies that wait for the next frame.
-const loads = MODELS && [], loaded = MODELS && [], moving = MODELS && (() => loads.length || loaded.length);
+// The requests of loads that run, in order, the replies that wait for the next frame, and the requests that wait for those replies.
+const loads = MODELS && [], loaded = MODELS && [], later = MODELS && [], moving = MODELS && (() => loads.length || loaded.length);
 let bridge, bridgeBusy = false, inputCount = 0, inputBytes = 0, inputThrough = { id: 0, at: 0n };
 const publish = () => {
   if (!BRIDGE || !bridge || stopped) return;
@@ -172,7 +172,7 @@ async function draw(phase, inspect = true) {
   const digest = inspect ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', recordedFrame(output(), wasm.output_arena_len(pointer))))].map(b => b.toString(16).padStart(2, '0')).join('') : null;
   current(); if (!await drain(inspect)) return;
   current(); repaint = false; losses = 0;
-  if (MODELS) for (const reply of loaded.splice(0)) postMessage(record('reply', reply));
+  if (MODELS) await answerModels();
   /* WARMUP */
   if (!held && !suspended && warmed !== device.generation()) {
     invoke('pipeline_hints');
@@ -204,24 +204,53 @@ async function live(now) {
   if (away || !turned.rest || (MODELS && moving())) schedule();
 }
 const wake = () => { lastNow = undefined; locked = false; invoke('clock', 2); schedule(); };
-// Starts a load or an unload, which the next frame answers. False for any other message.
+// Starts a load or an unload, which a later frame answers. False for any other message.
 const moveModel = MODELS && (data => {
   if (data.type !== 'loadModel' && data.type !== 'unloadModel') return false;
   const place = new TextEncoder().encode(data.place);
-  if (data.type === 'loadModel') {
+  current();
+  if (loaded.length) {
+    // The frame that shows an earlier change comes first.
+    later.push(data);
+  } else if (data.type === 'loadModel') {
     const bytes = new Uint8Array(place.length + data.bytes.byteLength);
-    bytes.set(place); bytes.set(new Uint8Array(data.bytes), place.length);
-    put(bytes); invoke('models_load', uploads, place.length); loads.push(data.id);
-  } else { put(place); invoke('models_unload', uploads); loaded.push({ id: data.id, result: undefined, error: '' }); }
+    bytes.set(place);
+    bytes.set(new Uint8Array(data.bytes), place.length);
+    put(bytes);
+    invoke('models_load', uploads, place.length);
+    loads.push(data.id);
+  } else {
+    put(place);
+    invoke('models_unload', uploads);
+    loaded.push({ id: data.id, result: undefined, error: '' });
+  }
   if (recovering) enqueue(recover);
   schedule();
   return true;
 });
+const refusedModel = MODELS && (async why => {
+  if (!why.bytes || wasm.panicked(pointer)) throw why;
+  return String(await describe(why));
+});
 const stepModel = MODELS && (async () => {
   let error = '';
-  try { invoke('models_step', uploads); if (!output()[0]) return; }
-  catch (why) { if (!why.bytes || wasm.panicked(pointer)) throw why; error = String(await describe(why)); }
+  try {
+    invoke('models_step', uploads);
+    if (!output()[0]) return;
+  } catch (why) {
+    error = await refusedModel(why);
+  }
   loaded.push({ id: loads.shift(), result: undefined, error });
+});
+const answerModels = MODELS && (async () => {
+  for (const reply of loaded.splice(0)) postMessage(record('reply', reply));
+  for (const data of later.splice(0)) {
+    try {
+      moveModel(data);
+    } catch (why) {
+      postMessage(record('reply', { id: data.id, result: undefined, error: await refusedModel(why) }));
+    }
+  }
 });
 // A recovered device holds every model again before it shows a frame. False when it was lost too.
 const restoreModels = MODELS && (async () => {

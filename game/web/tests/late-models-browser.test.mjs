@@ -18,7 +18,8 @@ const root = resolve(import.meta.dir, '../../..');
 // The headless shell presents a WebGPU canvas only when Skia draws with Vulkan too.
 const SOFTWARE = ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--disable-vulkan-surface'];
 // The page can lose the worker's device, for good with 'forever', and hears of each one it asks for and loses.
-const LOSING = `const ask = GPUAdapter.prototype.requestDevice, devices = new BroadcastChannel('devices');
+const LOSING = `{
+const ask = GPUAdapter.prototype.requestDevice, devices = new BroadcastChannel('devices');
 let forever = false;
 GPUAdapter.prototype.requestDevice = async function(...args) {
   if (forever) throw Error('no device');
@@ -28,6 +29,16 @@ GPUAdapter.prototype.requestDevice = async function(...args) {
   devices.postMessage('devices');
   return device;
 };
+// The frames and replies in their order.
+const order = new BroadcastChannel('order'), draws = GPUCanvasContext.prototype, texture = draws.getCurrentTexture, post = postMessage;
+let ran = [];
+order.onmessage = () => order.postMessage(ran);
+draws.getCurrentTexture = function() {
+  if (ran.at(-1) !== 'frame') ran.push('frame');
+  return texture.call(this);
+};
+globalThis.postMessage = (data, ...rest) => { if (data.type === 'reply') ran.push('reply'); post(data, ...rest); };
+}
 `;
 /** Counts the page's devices and the ones it lost, from before its worker starts. */
 async function countDevices(page) {
@@ -42,10 +53,13 @@ async function countDevices(page) {
 }
 const APP = `component App:
   mutation shown as shape bool
+  mutation aside as shape bool
   state file = ""
   state mounted = true
   action load(url: string):
     send shown = loadModel("world", "stage", url)
+  action other:
+    send aside = loadModel("world", "stage", "/models/slow.model")
   action elsewhere:
     send shown = loadModel("world", "attic", "/models/red.model")
   action clear:
@@ -60,11 +74,13 @@ const APP = `component App:
         canvas surface=world(allowFallback=true) width=240 height=240
 ${['red', 'blue', 'green', 'large', 'missing', 'slow'].map(name => `      button "${name}" press=load("/models/${name}.model") testId="${name}"\n`).join('')}      input value=file input=name testId="file" aria-label="File"
       button "Picked" press=load(file) testId="picked"
+      button "Other" press=other testId="other"
       button "Elsewhere" press=elsewhere testId="elsewhere"
       button "Clear" press=clear testId="clear"
       button "Leave" press=leave testId="leave"
       text (failed(shown) ? "refused" : pending(shown) ? "loading" : (shown ?? false) ? "shown" : "empty") testId="answer"
       text match failure(shown) { case some(why) => why.message, case none => "" } testId="why"
+      text match failure(aside) { case some(why) => why.message, case none => "" } testId="aside"
 `;
 
 /** A `.glb` with one flat grid of `cells` by `cells`, two units wide, that faces the camera. */
@@ -134,6 +150,7 @@ function run(command, env = {}) {
   const ran = Bun.spawnSync(command, { cwd: root, env: { ...process.env, ...env }, stdout: 'pipe', stderr: 'pipe' });
   expect(ran.exitCode, `${command.join(' ')}\n${ran.stdout}${ran.stderr}`).toBe(0);
 }
+const convert = files => run(['cargo', 'run', '-q', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-model-preview', '--example', 'convert', '--', ...files]);
 function publish(name, manifest = {}) {
   const home = join(dir, 'app'), site = join(dir, name);
   writeFileSync(join(home, 'app.contract'), APP);
@@ -153,7 +170,7 @@ beforeAll(async () => {
     green: grid(1, { picture: png(256, [0, 255, 0]) }), large: grid(64),
   };
   for (const [name, bytes] of Object.entries(files)) writeFileSync(join(models, `${name}.glb`), bytes);
-  run(['cargo', 'run', '-q', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-model-preview', '--example', 'convert', '--', ...Object.keys(files).map(name => join(models, `${name}.glb`))]);
+  convert(Object.keys(files).map(name => join(models, `${name}.glb`)));
   run([process.execPath, 'game/web/build.mjs', '--game', 'model-preview'], { GAME_WEB_DIST: join(dir, 'app/preview') });
   app = publish('site');
   expect(app.passed, app.text).toBe(true);
@@ -266,6 +283,27 @@ test('a load that a later request or a leaving canvas overtakes ends its downloa
   });
 });
 
+test('a load that a later one overtakes says so in a browser that hides why its download ended', async () => {
+  await opened(app, async ({ page, slow, press, answers }) => {
+    // WebKit rejects both promises with an AbortError, whatever the reason of the abort.
+    await page.evaluate(() => {
+      const native = window.fetch;
+      window.fetch = async (url, options) => {
+        const hide = promise => promise.catch(why => { throw options?.signal?.aborted ? new DOMException('Fetch is aborted', 'AbortError') : why; });
+        const response = await hide(native(url, options)), read = response.arrayBuffer.bind(response);
+        response.arrayBuffer = () => hide(read());
+        return response;
+      };
+    });
+    await press('other');
+    for (const end = Date.now() + 10_000; Date.now() < end && !slow.length;) await Bun.sleep(20);
+    await press('red');
+    await answers('shown');
+    await page.waitForFunction(() => document.querySelector('[data-testid=aside]').textContent);
+    expect(await page.getByTestId('aside').textContent()).toBe('another load or an unload took this place before the model was on the device');
+  });
+});
+
 test('a lost device has its model again without the app', async () => {
   await opened(app, async ({ page, press, answers, draws }) => {
     await press('blue');
@@ -349,6 +387,25 @@ test('an unload is answered after the frame without the model', async () => {
   });
 });
 
+test('a load after an unload waits for the frame of the empty place', async () => {
+  const red = readFileSync(join(dir, 'models/red.model'));
+  await held(async page => {
+    expect(await ends(page, 'loadModel', 'stage', [...red])).toBe('');
+    // A suspended world draws no frame, so both requests wait together.
+    const ran = await page.evaluate(async model => {
+      const game = await window.game, order = new BroadcastChannel('order');
+      await game.suspend(true);
+      const both = [game.unloadModel('stage'), game.loadModel('stage', Uint8Array.from(model))];
+      await game.suspend(false);
+      await Promise.all(both);
+      const ran = new Promise(done => { order.onmessage = ({ data }) => done(data); });
+      order.postMessage('read');
+      return ran;
+    }, [...red]);
+    expect(ran.slice(-4)).toEqual(['frame', 'reply', 'frame', 'reply']);
+  });
+});
+
 test('a held world whose device is lost answers a load and an unload', async () => {
   await held(async (page, model) => {
     await lose(page);
@@ -365,6 +422,19 @@ test('a world that failed refuses a load in words', async () => {
     expect(await ends(page, 'loadModel', 'stage', [...model])).toContain('the device was lost five times');
     expect(await ends(page, 'loadModel', 'stage', [...model])).toContain('session stopped or failed');
   });
+});
+
+test('the converter writes beside an upload of any name, never over it', () => {
+  const upload = readFileSync(join(dir, 'models/red.glb')), folder = join(dir, 'a.glb');
+  mkdirSync(folder);
+  for (const name of ['Chair.GLB', 'upload']) writeFileSync(join(folder, name), upload);
+  convert(['Chair.GLB', 'upload'].map(name => join(folder, name)));
+  for (const name of ['Chair', 'upload']) expect(readFileSync(join(folder, `${name}.model`)).length).toBeGreaterThan(0);
+  for (const name of ['Chair.GLB', 'upload']) expect(readFileSync(join(folder, name)).equals(upload)).toBe(true);
+  const taken = join(folder, 'taken.model');
+  writeFileSync(taken, upload);
+  expect(() => convert([taken])).toThrow('has the name of its result');
+  expect(readFileSync(taken).equals(upload)).toBe(true);
 });
 
 test('a game without a place refuses the call when the app is built', () => {
