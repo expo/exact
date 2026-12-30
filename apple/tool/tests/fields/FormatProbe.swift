@@ -22,7 +22,7 @@ import UIKit
     return ids.indices.contains(index) ? found[ids[index]] : nil
   }
 
-  private var area: UITextView { find("draft") as? UITextView ?? UITextView() }
+  var area: UITextView { find("draft") as? UITextView ?? UITextView() }
 
   var isOpen: Bool { find("draft")?.window?.isKeyWindow == true }
   var isEditing: Bool { area.isFirstResponder }

@@ -15,6 +15,8 @@ component App:
     if now == "apply" || now == "hold":
       step = now == "hold" ? "drop" : ""
       format("draft", name, value)
+      if now == "apply":
+        format("draft", "strike")
   action start(text: string, command: string, argument: string, next: string):
     body = text
     name = command
@@ -27,6 +29,9 @@ component App:
     format("absent", "bold")
   action other:
     format("plain", "bold")
+  action lock(mode: string):
+    step = mode
+    format("draft", "bold")
   action full:
     format("short", "bold")
   view:
@@ -37,11 +42,13 @@ CASES
       button "Apply" press=apply testId="apply"
       button "Missing" press=missing testId="missing"
       button "Other" press=other testId="other"
+      button "Read only" press=lock("readonly") testId="readonly"
+      button "Inert" press=lock("inert") testId="inert"
       button "Full" press=full testId="full"
       text body testId="body" white-space="pre-wrap"
       text edits testId="edits" white-space="pre-wrap"
       text `Step ${step}` testId="step"
       if shown:
-        textarea id="draft" testId="draft" value=body input=edit markup="markdown" aria-label="Draft" width=300 height=90
+        textarea id="draft" testId="draft" value=body input=edit readonly=(step == "readonly") inert=(step == "inert") markup="markdown" aria-label="Draft" width=300 height=90
       textarea id="plain" testId="plain" value="a word" aria-label="Plain" width=300 height=30
       textarea id="short" testId="short" value="a word" maxlength=9 markup="markdown" aria-label="Short" width=300 height=30

@@ -24,7 +24,7 @@ extension ExactMacAppDelegate {
     find(name).flatMap { (host.views[$0] as? SceneTextAreaScroll)?.textArea }
   }
 
-  private var area: NSTextView { area("draft") ?? NSTextView() }
+  var area: NSTextView { area("draft") ?? NSTextView() }
 
   var isOpen: Bool { area("draft")?.window != nil && macEditsSettled(host) }
   var isEditing: Bool { isFocused("draft") }

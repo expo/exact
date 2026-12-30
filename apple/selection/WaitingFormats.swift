@@ -23,15 +23,29 @@ extension TextReplacement {
   static let key = unsafeBitCast(WaitingFormats.self, to: UnsafeRawPointer.self)
   var commands: [(SessionView) -> Bool] = []
   private var observer: CFRunLoopObserver?
+  private var scheduled = false
 
   init(_ host: SessionView) {
     // An input method can finish without an edit or a change of the selection.
     observer = CFRunLoopObserverCreateWithHandler(
       nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1
-    ) { [weak host] _, _ in
-      guard let host, !host.composesText else { return }
+    ) { [weak self, weak host, session = host.session] _, _ in
+      guard let self, let host else { return }
+      // A closed window can keep its marked text.
+      guard host.session == session else {
+        host.waitingFormats = nil
+        return
+      }
+      guard !scheduled, !host.composesText else { return }
       // The field can still have queued work with the finished text.
-      DispatchQueue.main.async { [weak host] in host?.runWaitingFormats() }
+      scheduled = true
+      DispatchQueue.main.async { [weak self, weak host] in
+        guard let self, let host else { return }
+        scheduled = false
+        guard !host.composesText else { return }
+        host.waitingFormats = nil
+        for command in commands { _ = command(host) }
+      }
     }
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
   }
@@ -39,8 +53,8 @@ extension TextReplacement {
   deinit { observer.map(CFRunLoopObserverInvalidate) }
 }
 
-extension SessionView {
-  private var waitingFormats: WaitingFormats? {
+@MainActor extension SessionView {
+  fileprivate var waitingFormats: WaitingFormats? {
     get { objc_getAssociatedObject(self, WaitingFormats.key) as? WaitingFormats }
     set {
       objc_setAssociatedObject(
@@ -48,10 +62,8 @@ extension SessionView {
     }
   }
 
-  /// Runs a `format`, or holds it until the composition has ended. `owner` is the generation of
-  /// the field if the caller knows it. True if the command changed the field.
+  /// A missing owner means the batch had no settled field for this command.
   func formatMarkdown(_ edit: TextReplacement, owner: UInt32?) -> Bool {
-    let owner = owner ?? snapshot?.node(edit.node)?.generation
     let command = { [session] (host: SessionView) -> Bool in
       // The field, or the whole session, can have been replaced in the meantime.
       let lives =
@@ -70,11 +82,5 @@ extension SessionView {
     waiting.commands.append(command)
     waitingFormats = waiting
     return false
-  }
-
-  fileprivate func runWaitingFormats() {
-    guard let waiting = waitingFormats, !composesText else { return }
-    waitingFormats = nil
-    for command in waiting.commands { _ = command(self) }
   }
 }

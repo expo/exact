@@ -1,6 +1,10 @@
 import UIKit
 
 extension SessionView {
+  func formatMarkdown(_ edit: TextReplacement) -> Bool {
+    formatMarkdown(edit, owner: snapshot?.node(edit.node)?.generation)
+  }
+
   var composesText: Bool {
     let input = window.flatMap { KeyboardHost.firstResponder(in: $0) as? UITextInput }
     return input?.markedTextRange != nil

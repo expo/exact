@@ -20,6 +20,8 @@ final class SessionView {
   }
   var generation: UInt32 = 1
   var settled = true
+  var session: Int? = 1
+  var composesText = false
   @discardableResult func deliverFieldText(nodeId: UInt32, value: String) -> Bool {
     changes.append(value)
     return true
@@ -86,9 +88,10 @@ extension SessionView {
 // The mail window test runs Markdown commands through the shared engine.
 var formats: [String] = []
 extension SessionView {
-  func formatMarkdown(_ edit: TextReplacement, owner: UInt32?) -> Bool {
+  @MainActor var hasPendingFormats: Bool { waitingFormats != nil }
+  func format(_ edit: TextReplacement) -> FormatRefusal? {
     formats.append(edit.text)
-    return true
+    return nil
   }
 }
 func macInputWindow(_ host: SessionView) -> NSWindow? { window }
@@ -107,12 +110,27 @@ MainActor.assumeIsolated {
     }
   }
   let words: [(UInt32, UInt32)] = [(61, 1), (62, 1), (63, 3), (64, 120), (65, 3)]
-  send([(61, 1)] + "bold\n".unicodeScalars.map { (64, $0.value) } + [(65, 4)])
+  let bold: [(UInt32, UInt32)] =
+    [(61, 1)] + "bold\n".unicodeScalars.map { (64, $0.value) } + [(65, 4)]
+  send(bold)
   precondition(formats == ["bold\n"] && view.string == "a🌊z", "format replaced the text")
   var stale = MacTextReplacement(host, [1])
   host.generation += 1
   for (kind, arg) in words { precondition(stale.consume(host, kind, arg)) }
+  host.composesText = true
+  send(bold)
+  precondition(host.hasPendingFormats)
+  host.session = nil
+  let deadline = Date().addingTimeInterval(5)
+  while host.hasPendingFormats && Date() < deadline {
+    _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+  }
+  precondition(!host.hasPendingFormats && formats.count == 1, "retired while composing")
+  host.session = 2
+  host.composesText = false
   host.settled = false
+  send(bold)
+  precondition(formats.count == 1, "format on an unsettled field")
   send(words)
   host.settled = true
   send(Array(words.dropLast()))

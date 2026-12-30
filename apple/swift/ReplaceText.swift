@@ -2,7 +2,7 @@ import UIKit
 
 extension SessionView {
   // A plan with a Markdown editor and `format` links the concrete overload.
-  @inline(__always) private func formatMarkdown<T>(_: T, owner: UInt32?) -> Bool { false }
+  @inline(__always) private func formatMarkdown<T>(_: T) -> Bool { false }
 
   func replaceTextCommand(_ words: ArraySlice<(UInt32, UInt32)>) -> Bool {
     var pending: TextReplacement?
@@ -10,7 +10,7 @@ extension SessionView {
     for (kind, argument) in words {
       TextReplacement.consume(&pending, kind, argument) { edit in
         if edit.formats {
-          focused = formatMarkdown(edit, owner: nil) || focused
+          focused = formatMarkdown(edit) || focused
           return
         }
         guard let field = views[edit.node] as? any TextInputView,

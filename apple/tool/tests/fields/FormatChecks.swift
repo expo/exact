@@ -87,10 +87,11 @@ extension FormatProbe {
     rest()
     check(source == "a 木" && isComposing, "the command ran in the composition")
     finish("木")
-    until("the command after the composition") { source == "a 木****" }
+    until("both inputs after the composition") {
+      text("edits").hasSuffix("[a 木][a 木****][a 木**~~~~**]")
+    }
     rest()
-    check(source == "a 木****" && selection == NSRange(location: 5, length: 0), "once")
-    check(text("edits").hasSuffix("[a 木][a 木****]"), "one input for the command")
+    check(source == "a 木**~~~~**" && selection == NSRange(location: 7, length: 0), "once")
 
     leave()
     for button in ["missing", "other", "full"] { press(button) }
@@ -98,6 +99,18 @@ extension FormatProbe {
     var said = [open, open, "It does not apply to this text or selection."]
     until("each refusal is in the log") { refusals == said }
     check(!isFocused("plain") && !isFocused("short"), "a refused command took the focus")
+
+    area.isHidden = true
+    press("apply")
+    said.append("The field did not take the focus.")
+    until("hidden editor") { refusals == said }
+    area.isHidden = false
+    for mode in ["inert", "readonly"] {
+      press(mode)
+      said.append(open)
+      until(mode) { text("step") == "Step \(mode)" && refusals == said }
+      check(!isEditing && source == "a 木**~~~~**", "edited while \(mode)")
+    }
 
     self.open("hold", source: "a ")
     focus()
