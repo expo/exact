@@ -29,6 +29,7 @@ pub(super) const UNIFORM_FLAGS: &str =
 pub(super) struct Stage {
     pub files: BTreeMap<String, Vec<u8>>,
     pub packages: Vec<String>,
+    pub clipboard_rgba: bool,
     pub queries: Option<(exact_engine_carrier::live::Selection, Vec<String>)>,
     originals: BTreeMap<String, PathBuf>,
     /// The providers that the program loads.

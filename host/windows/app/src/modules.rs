@@ -2,6 +2,8 @@
 use crate::{App, Plan, Standard};
 #[cfg(feature = "queries")]
 pub use exact_linux::live::Queries;
+#[cfg(all(windows, feature = "clipboard-rgba"))]
+pub use exact_windows::clipboard::write_rgba;
 #[cfg(feature = "login-item")]
 pub use exact_windows::launched_at_login;
 pub use exact_windows::modules::{Context, Fields, Json, Package, Sender, Service};
