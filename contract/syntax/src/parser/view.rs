@@ -525,7 +525,13 @@ pub(super) fn heading_tag(word: String, span: Span, attrs: &mut Vec<Attr>) -> R<
 }
 
 fn check_outlet(head: &ElementHead, children: &[Node]) -> R<()> {
-    let (span, message) = if let Some(attr) = head.attrs.first() {
+    let first_attr = head.attrs.first().filter(|attr| {
+        head.positional.first().is_none_or(|arg| {
+            let span = arg.span();
+            (attr.span.line, attr.span.col) < (span.line, span.col)
+        })
+    });
+    let (span, message) = if let Some(attr) = first_attr {
         (
             attr.span,
             format!("Move `{}` to the box around `outlet`.", attr.name),

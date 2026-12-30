@@ -1,8 +1,52 @@
-const sheetShown=new Set();
-/*stacked{*/function routeSheetBelow(id){
+/*stacked{*//*compact{*/const sheetAsked=new WeakMap();
+/*}else{*//*}compact*//*}else{*/const sheetShown=new Set();
+/*}stacked*//*stacked{*/function sheetPresenters(url){
+  const visits=nav.tabs?.flatMap(tab=>tab[1])??nav.stack;
+  const ids=visits.map(e=>e[0]).filter(id=>sheetShown.has(id));
+  /*sheet-scroll{*/if(url&&published){
+    const live=new Set(ids);
+    for(const id of sheetPlaces.keys())if(!live.has(id))sheetPlaces.delete(id);
+    const saved=!traversing&&current().scroll;
+    if(saved&&live.has(saved.visit)&&saved.visit===published.stack.at(-1)[0])sheetPlaces.set(saved.visit,saved);
+  }
+  /*}else{*//*}sheet-scroll*/return ids;
+}
+function restoreSheets(ids){
+  // A cold address can have the same ancestors without ever having shown them.
+  for(const id of ids)sheetShown.add(id);
+  /*sheet-scroll{*/const here=historyEntry().index;
+  for(const entry of navigation.entries()){
+    if(entry.index>=here)break;
+    const state=entry.getState(),saved=state?.scroll;
+    if(state?.scope===routeScope&&saved&&sheetShown.has(saved.visit))sheetPlaces.set(saved.visit,saved);
+  }
+  /*}else{*//*}sheet-scroll*/
+}
+/*sheet-scroll{*/function restorePresenters(place){
+  let waiting=false,first=true;
+  for(const [id] of nav.stack){
+    const saved=sheetPlaces.get(id);
+    if(!saved||!routeSheetBelow(id))continue;
+    if(first){
+      first=false;
+      const [left,top]=saved.window;
+      place(window,left,top);
+      if(Math.abs(scrollX-left)>=1||Math.abs(scrollY-top)>=1)waiting=true;
+    }
+    // A presenter's path still names its own visit. Rebasing it would scroll the top sheet.
+    for(const [path,left,top] of saved.nodes){
+      const box=routeNode(path);
+      if(box&&!box.closest('[inert]'))continue;
+      if(box)place(box,left,top);
+      if(!box||Math.abs(box.scrollLeft-left)>=1||Math.abs(box.scrollTop-top)>=1)waiting=true;
+    }
+  }
+  return waiting;
+}
+/*}else{*//*}sheet-scroll*/function routeSheetBelow(id){
   const stack=nav.stack;
   for(let i=stack.length-1;i>0;i--){
-    if(!routeSheetAt(stack[i],stack[i-1]))break;
+    if(!routeSheetAt(stack[i],stack[i-1]/*compact{*/,sheetAsked.get(stack[i])??($asksAt)/*}else{*//*}compact*/))break;
     if(stack[i-1][0]===id)return true;
   }
   return false;
@@ -13,10 +57,6 @@ const sheetShown=new Set();
   /*stacked{*/return routeSheetAt(visit,under/*compact{*/,asked/*}else{*//*}compact*/);
 }
 function routeSheetAt(visit,under/*compact{*/,asked/*}else{*//*}compact*/){
-  // A cold address can have the same ancestors without ever having shown them.
-  if(!published&&nav===current().router&&!sheetShown.size&&Array.isArray(current().presenters)){
-    for(const id of current().presenters)sheetShown.add(id);
-  }
   /*}else{*//*}stacked*/const spec=under&&sheetShown.has(under[0])&&routeSheets['$'+visit[1]];
   return /*compact{*/spec&&spec[3]&&!asked&&!routeCompact()?undefined:/*}else{*//*}compact*/spec;
 }
@@ -57,7 +97,8 @@ function routeSheetMove(was,node,cursor){
   return [page,cursor];
 }
 /*}else{*//*}changes*/function routeSheet(visit,row/*limit{*/,limit/*}else{*//*}limit*/){
-  const spec=routeSheetSpec(visit/*compact{*/,row.attrs.navigationpresentation==='modal'/*}else{*//*}compact*/);
+  /*stacked{*//*compact{*/if(visit)sheetAsked.set(visit,row.attrs.navigationpresentation==='modal');
+  /*}else{*//*}compact*//*}else{*//*}stacked*/const spec=routeSheetSpec(visit/*compact{*/,row.attrs.navigationpresentation==='modal'/*}else{*//*}compact*/);
   if(!spec)return row;
   const [stops,width]=spec;
   /*submit{*/if(row.tag==='form'){
@@ -109,7 +150,10 @@ function routeSheetMount(node,{sheet:stops,attrs/*limit{*/,left/*}else{*//*}limi
   if(node.open)return;
   queueMicrotask(()=>{
     /*stacked{*/if(below){
-      if(node.isConnected&&!node.open)node.showModal();
+      if(node.isConnected&&!node.open){
+        /*limit{*/if(stops.length)routeLimit(node,stops,left);
+        /*}else{*//*}limit*/node.showModal();
+      }
       return;
     }
     /*}else{*//*}stacked*//*limit{*/// Contents have a height only once the page is in the document.
@@ -119,21 +163,7 @@ function routeSheetMount(node,{sheet:stops,attrs/*limit{*/,left/*}else{*//*}limi
     node.showModal();
     if(held&&node.contains(held))held.focus({preventScroll:true});/*}else{*/if(node.isConnected&&!node.inert&&!node.open)node.showModal();/*}focus-claim*/
   });
-  /*sheet-scroll{*/// Each presenter saved its own scroll boxes when the sheet above it opened.
-  if(!published&&!below&&nav===current().router)queueMicrotask(()=>{
-    if(!node.isConnected||node.inert)return;
-    const here=historyEntry().index;
-    for(const entry of navigation.entries()){
-      if(entry.index>=here)break;
-      const state=entry.getState(),saved=state?.scroll;
-      if(state?.scope!==routeScope||!saved||!routeSheetBelow(saved.visit))continue;
-      for(const [path,left,top] of saved.nodes){
-        const box=routeNode(path);
-        if(box?.closest('[inert]'))box.scrollTo({left,top,behavior:'instant'});
-      }
-    }
-  });
-  /*}else{*//*}sheet-scroll*/if(node._sheet)return;
+  if(node._sheet)return;
   node._sheet=true;
   const back=()=>{
     if(node.inert||!node.isConnected)return;

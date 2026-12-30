@@ -136,13 +136,11 @@ fn sheet_template(plan: &Plan, source: &str) -> String {
     let source = crate::routes::select_template(&source, "compact-split", split);
     let source = crate::routes::select_template(&source, "changes", super::changes_pages(plan));
     let source = crate::routes::select_template(&source, "compact", compact_sheets(plan));
+    let source = limit_template(plan, &source);
+    let source =
+        crate::routes::select_template(&source, "sheet-scroll", crate::route_scroll::places(plan));
     let stacked = super::stacked_sheets(plan);
     let source = crate::routes::select_template(&source, "stacked", stacked);
-    let source = crate::routes::select_template(
-        &source,
-        "sheet-scroll",
-        stacked && crate::route_scroll::places(plan),
-    );
     let source = crate::routes::select_template(&source, "focus-claim", claims);
     let source = crate::routes::select_template(&source, "asks", asks_overlay(plan));
     let under = !split && !top_only(plan);
@@ -150,7 +148,6 @@ fn sheet_template(plan: &Plan, source: &str) -> String {
     let source = crate::routes::select_template(&source, "under", under);
     let fades = plan.facts.route_options.page_fade;
     let source = crate::routes::select_template(&source, "page-fade", fades);
-    let source = limit_template(plan, &source);
     crate::routes::select_template(&source, "resize", resize)
 }
 
@@ -195,7 +192,15 @@ pub(crate) fn sheet_runtime(plan: &Plan) -> String {
     // A marker MUST expand before one that encloses it.
     let runtime = crate::routes::select_template(include_str!("route-sheet.js"), "submit", submit);
     let asks = asks_on_top(plan, false).unwrap_or_default();
-    let runtime = sheet_template(plan, &runtime).replace("$asksOnTop", &asks);
+    // On reload a presenter can render before the sheet that asks to cover it.
+    let initial = if asks.is_empty() {
+        "false".into()
+    } else {
+        asks.replace("routeTop()", "stack[i]")
+    };
+    let runtime = sheet_template(plan, &runtime)
+        .replace("$asksOnTop", &asks)
+        .replace("$asksAt", &initial);
     format!("const routeSheets={specs};{runtime}")
 }
 

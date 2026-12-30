@@ -306,6 +306,7 @@ fn outlet_rejects_unused_content_at_its_source() {
     for (suffix, name, line, col) in [
         (" padding=20", "padding", 3, 12),
         (" e", "argument", 3, 12),
+        (" nav padding=20", "argument", 3, 12),
         (":\n      text \"Child\"", "child", 4, 7),
     ] {
         let source = format!("component App:\n  view:\n    outlet{suffix}\n");

@@ -447,60 +447,108 @@ for (const flags of [[], ['--dev']]) {
   }, 60000);
 }
 
-for (const [name, root] of [['stack', 'Home'], ['split', 'split Home width=320']]) {
-  test.concurrent(`three sheets over a ${name}`, async () => {
+for (const name of ['stack', 'split', 'tabs', 'flow', 'wide', 'late', 'window']) {
+  test.concurrent(`three sheets over a page (${name})`, async () => {
     const ids = ['home', 'note', 'next', 'last'];
+    const tabs = name === 'tabs', wide = name === 'wide', split = name === 'split';
+    const windowOnly = name === 'window', flow = name === 'flow' || windowOnly;
+    const boxes = windowOnly ? '' : 'position="absolute" inset=0 overflow="auto"';
+    const outlet = tabs ? `column height="100%" position="relative":
+        outlet
+      row role="tablist":
+        button "Home" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home") testId="return"
+        button "Other" role="tab" aria-controls="panel-other" aria-selected=(nav.tab == "other") press=pick("other")` : 'outlet';
     const source = `routes nav:
-  home "/" ${root} render=build:
+  ${tabs ? 'tab ' : ''}home "/" ${split ? 'split Home width=320' : 'Home'} render=build:
     detail "/detail" Detail
-    note "/note" modal detents="large" Note render=build:
-      next "/note/next" modal detents="medium" Next render=build:
+    note "/note" modal detents="${split ? 'medium large' : 'large'}" Note render=build:
+      next "/note/next" ${wide ? 'modal-on-compact' : 'modal'} detents="medium" Next render=build:
         last "/note/next/last" modal detents="180" Last render=build
+${tabs ? '  tab other "/other" Detail render=build' : ''}
 
 component App:
   action open(path: string):
     nav = push(nav, path)
   action leave:
     nav = back(nav)
+${tabs ? '  action pick(name: string):\n    nav = select(nav, name)' : ''}
   provide:
     open = open
     leave = leave
+${tabs ? '    pick = pick' : ''}
   view:
     main navigationKey=\`\${top(nav).id}\` width="100%" height="100%":
-      outlet
+      ${outlet}
 
 component Detail:
   view:
     column:
       text "Detail"
-` + ['Home', 'Note', 'Next', 'Last'].map((component, i) => `
+` + ['Home', 'Note', 'Next', 'Last'].map((component, i) => {
+      const layout = flow && !i ? 'min-height=1500' : boxes;
+      const attrs = split && i === 1 ? 'navigationDetent="large"' : wide && i === 2 ? 'navigationPresentation="modal"' : '';
+      const switchTab = tabs && i === 2;
+      return `
 component ${component}:
   inject:
     open: action(string)
     leave: action
+${switchTab ? '    pick: action(string)' : ''}
   view:
-    column position="absolute" inset=0 overflow="auto" testId="${ids[i]}":
+    column ${layout} ${attrs} testId="${ids[i]}":
+${switchTab ? '      button "Other" press=pick("other") testId="other"' : ''}
       button "Close" press=leave testId="close-${i}"
       button "Open" press=open("/${ids.slice(1, i + 2).join('/')}") testId="open-${i}"
       text "End" min-height=1500
-`).join('');
-    const at = await open(name, source, {width: name === 'split' ? 1000 : 520});
+`;
+    }).join('');
+    const at = await open(name, source, {width: split || wide ? 1000 : 520});
     const check = async depth => {
       for (const [i, id] of ids.slice(0, depth + 1).entries()) {
         expect(await at.drawn(id)).toEndWith(i === depth ? ' shown live' : ' shown inert');
         if (i) expect(await at.node(id).evaluate(n => n.matches('dialog:modal'))).toBe(true);
-        if (i < depth) expect(await at.node(id).evaluate(n => n.scrollTop)).toBe(12);
+        if (i < depth && (!i || !windowOnly)) {
+          const offset = await at.node(id).evaluate((n, win) => win ? scrollY : n.scrollTop, !i && flow);
+          expect(offset).toBe(12 + i);
+        }
       }
     };
+    await at.settled();
     for (let i = 0; i < 3; i++) {
-      await at.node(ids[i]).evaluate(n => n.scrollTop = 12);
+      if (!i && flow) await at.page.evaluate(() => scrollTo(0, 12));
+      else if (!windowOnly) await at.node(ids[i]).evaluate((n, y) => n.scrollTop = y, 12 + i);
       await at.press(`open-${i}`);
+      await at.settled();
       await check(i + 1);
     }
     await at.press('close-3');
     await check(2);
     expect(await at.node('open-2').evaluate(n => n === document.activeElement)).toBe(true);
+    if (tabs) {
+      await at.press('other');
+      expect(await at.page.locator('dialog:modal').count()).toBe(0);
+    }
+    if (name === 'late') await at.page.addInitScript(() => {
+      document.addEventListener('readystatechange', () => {
+        if (document.readyState !== 'interactive') return;
+        const style = document.createElement('style');
+        style.textContent = '[data-testid=home] > * {min-height:0!important;height:0!important}';
+        document.head.append(style);
+        window.delay = style;
+      });
+    });
     await at.page.reload();
+    await at.settled();
+    if (name === 'late') {
+      expect(await at.node('home').evaluate(n => n.scrollTop)).toBe(0);
+      await at.page.evaluate(() => window.delay.remove());
+      await at.settled();
+    }
+    if (tabs) {
+      await at.press('return');
+      await at.settled();
+    }
+    if (split) expect(await at.node('note').getAttribute('navigationdetent')).toBe('large');
     await check(2);
     await at.press('close-2');
     await check(1);
