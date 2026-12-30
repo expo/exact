@@ -1,6 +1,12 @@
 import UIKit
 
 class PressReceiver: UIView {
+  var events: [UInt8] = []
+  var tookFocus = false
+  override func becomeFirstResponder() -> Bool {
+    tookFocus = canBecomeFirstResponder
+    return tookFocus
+  }
   @objc dynamic func forwardPresses(_ presses: Set<UIPress>, down: Bool, timestamp: TimeInterval)
     -> Bool
   {
@@ -11,7 +17,6 @@ class PressReceiver: UIView {
 final class SurfaceView: PressReceiver {
   let input = SurfaceInput()
   let acceptsInput = true
-  var events: [UInt8] = []
   var handle: OpaquePointer? { OpaquePointer(Unmanaged.passUnretained(self).toOpaque()) }
   func leaves(_ delta: CGPoint) -> Bool { false }
 }
@@ -41,21 +46,32 @@ private final class Contact: UITouch {
 }
 
 @MainActor
-func hearDevices() {
+func hearDevices() -> Bool {
   let view = SurfaceView()
-  precondition(view.forwardPresses([Press()], down: true, timestamp: 0))
+  view.listen()
+  let hovers = view.gestureRecognizers?.compactMap { $0 as? UIHoverGestureRecognizer } ?? []
+  guard hovers.count == 2 else { return false }
+  for device in [UITouch.TouchType.indirectPointer, .pencil] {
+    guard
+      let hover = hovers.first(where: { $0.allowedTouchTypes == [NSNumber(value: device.rawValue)] }
+      )
+    else { return false }
+    view.hover(hover)
+  }
   view.wheel(Scroll())
   for device in [UITouch.TouchType.direct, .pencil, .indirectPointer] {
     let touch = Contact()
     touch.device = device
     view.touchesBegan([touch], with: nil)
+    guard view.tookFocus else { return false }
     view.touchesEnded([touch], with: nil)
   }
-  precondition(view.events == [3, 2, 2, 3, 3, 1, 1])
+  return view.forwardPresses([Press()], down: true, timestamp: 0)
+    && view.events == [1, 3, 3, 2, 2, 3, 3, 1, 1]
 }
 
-@MainActor private func receiver(_ handle: OpaquePointer) -> SurfaceView {
-  Unmanaged<SurfaceView>.fromOpaque(UnsafeRawPointer(handle)).takeUnretainedValue()
+@MainActor private func receiver(_ handle: OpaquePointer) -> PressReceiver {
+  Unmanaged<PressReceiver>.fromOpaque(UnsafeRawPointer(handle)).takeUnretainedValue()
 }
 
 @_cdecl("exact_world_surface_key")

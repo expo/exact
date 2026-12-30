@@ -432,8 +432,11 @@ Input::Key(key) if key.down => match key.text() {
 },
 ```
 
-On iOS and macOS, a hardware shortcut such as Control+C keeps its letter. When Option
-selects a character such as `ø`, `k.modifiers.alt` is false so `k.text()` returns that character.
+Tap the canvas on iOS or click it on macOS to give it the hardware keyboard.
+Control+C and Command+C both give `k.key == "c"`. The corresponding
+`control` or `meta` flag stays set and `k.text()` returns `None`. Named keys such as Home and
+F1 also give no text. When Option selects a character such as `ø`, `k.modifiers.alt` is false
+so `k.text()` returns that character.
 A dead key gives `Dead`. The keyboard layout supplies the composed character. On Linux,
 Windows and the web, read `k.code`. Those hosts leave `k.key` empty and key modifiers unset.
 

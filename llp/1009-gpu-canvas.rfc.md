@@ -177,7 +177,9 @@ Other hosts report `Unknown`. Cancellation preserves the device of the last samp
 
 A key has the `code` and the `key` of a `KeyboardEvent`. Android, iOS and macOS fill `key`
 and the key and wheel modifiers. On Apple hosts the layout supplies text, including composed
-characters. Control and Command use the letter without those modifiers. Option drops out
+characters. An accepted touch on iOS asks for keyboard focus. Control and Command keep
+their flags and use the shortcut letter. Named keys and Apple function-key characters
+give no text. A refused press stays with the responder chain. Option drops out
 when it selects a character. An empty layout result on a printable press gives `Dead`.
 Check `a_canvas_hears_text_and_shortcuts`.
 

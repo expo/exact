@@ -294,12 +294,10 @@ fn a_canvas_hears_text_and_shortcuts() {
     let next = || {
         let mut bytes = vec![0; 65536];
         let mut len = 0;
-        let heard = wait("input", || unsafe {
+        wait("input", || unsafe {
             exact_world_take_message(handle, bytes.as_mut_ptr(), bytes.len(), &mut len)
                 .then(|| String::from_utf8(bytes[..len].to_vec()).unwrap())
-        });
-        println!("{heard}");
-        heard
+        })
     };
     let shift = Modifiers {
         shift: true,
@@ -326,6 +324,37 @@ fn a_canvas_hears_text_and_shortcuts() {
         (c"KeyO", 18, 4, c"ø", c"o", "ø", Some("ø"), none),
         (c"KeyC", 6, 8, c"c", c"c", "c", None, command),
         (c"Tab", 43, 1, c"\x19", c"\t", "Tab", None, shift),
+        (c"CapsLock", 0x39, 0, c"", c"", "CapsLock", None, none),
+        (c"F1", 0x3a, 0, c"\u{f704}", c"", "F1", None, none),
+        (c"F12", 0x45, 0, c"", c"", "F12", None, none),
+        (c"F13", 0x68, 0, c"", c"", "F13", None, none),
+        (c"F20", 0x6f, 0, c"", c"", "F20", None, none),
+        (c"Insert", 0x49, 0, c"\u{f727}", c"", "Insert", None, none),
+        (c"Home", 0x4a, 0, c"\u{f729}", c"", "Home", None, none),
+        (c"PageUp", 0x4b, 0, c"", c"", "PageUp", None, none),
+        (c"Delete", 0x4c, 0, c"\x7f", c"", "Delete", None, none),
+        (c"End", 0x4d, 0, c"", c"", "End", None, none),
+        (c"PageDown", 0x4e, 0, c"", c"", "PageDown", None, none),
+        (c"NumLock", 0x53, 0, c"", c"", "Clear", None, none),
+        (c"NumpadEnter", 0x58, 0, c"\r", c"", "Enter", None, none),
+        (c"NumpadAdd", 0x57, 0, c"+", c"+", "+", Some("+"), none),
+        (c"Numpad0", 0x62, 0, c"0", c"0", "0", Some("0"), none),
+        (c"NumpadDecimal", 0x63, 0, c",", c",", ",", Some(","), none),
+        (c"KeyA", 4, 0, c"\u{f700}", c"a", "Unidentified", None, none),
+        (c"KeyA", 4, 0, c"\u{f8ff}", c"a", "Unidentified", None, none),
+        (
+            c"Space",
+            44,
+            4,
+            c"\u{a0}",
+            c" ",
+            "\u{a0}",
+            Some("\u{a0}"),
+            none,
+        ),
+        (c"Space", 44, 4, c" ", c" ", " ", None, option),
+        (c"KeyA", 4, 2, c"", c"", "Unidentified", None, control),
+        (c"KeyA", 4, 0, c"\x1f", c"", "Unidentified", None, none),
         (c"AltLeft", 226, 4, c"", c"", "Alt", None, option),
     ] {
         for (name, hid) in [(code, 0), (c"", usage)] {

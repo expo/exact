@@ -58,6 +58,8 @@ extension UIGestureRecognizer {
 }
 
 extension SurfaceView {
+  override var canBecomeFirstResponder: Bool { acceptsInput && handle != nil }
+
   override func forwardPresses(_ presses: Set<UIPress>, down: Bool, timestamp: TimeInterval) -> Bool
   {
     guard let handle else { return false }
@@ -108,7 +110,7 @@ extension SurfaceView {
     }
   }
 
-  @objc private func hover(_ hover: UIHoverGestureRecognizer) {
+  @objc fileprivate func hover(_ hover: UIHoverGestureRecognizer) {
     guard acceptsInput, let handle else { return }
     let over = hover.state == .began || hover.state == .changed
     let at = hover.location(in: self)
@@ -146,6 +148,7 @@ extension SurfaceView {
     for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
       let free = input.contacts.firstIndex { $0 == nil } ?? input.contacts.count
       guard point(touch, event, 0, free) else { continue }
+      if !isFirstResponder { _ = becomeFirstResponder() }
       if free == input.contacts.count { input.contacts.append(nil) }
       input.contacts[free] = touch
     }

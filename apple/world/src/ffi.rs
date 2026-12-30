@@ -95,78 +95,8 @@ unsafe fn with_utf8<R>(ptr: *const u8, len: usize, f: impl FnOnce(&str) -> R) ->
     Some(f(text))
 }
 
-/// Maps USB HID Keyboard/Keypad usage page `0x07` (`UIKeyboardHIDUsage.rawValue`)
-/// to canonical W3C `KeyboardEvent.code` names consumed by `game/input`
-/// (LLP 1225.004 D2).
-pub fn hid_usage_to_w3c_code(usage: u32) -> Option<&'static str> {
-    match usage {
-        0x04 => Some("KeyA"),
-        0x05 => Some("KeyB"),
-        0x06 => Some("KeyC"),
-        0x07 => Some("KeyD"),
-        0x08 => Some("KeyE"),
-        0x09 => Some("KeyF"),
-        0x0A => Some("KeyG"),
-        0x0B => Some("KeyH"),
-        0x0C => Some("KeyI"),
-        0x0D => Some("KeyJ"),
-        0x0E => Some("KeyK"),
-        0x0F => Some("KeyL"),
-        0x10 => Some("KeyM"),
-        0x11 => Some("KeyN"),
-        0x12 => Some("KeyO"),
-        0x13 => Some("KeyP"),
-        0x14 => Some("KeyQ"),
-        0x15 => Some("KeyR"),
-        0x16 => Some("KeyS"),
-        0x17 => Some("KeyT"),
-        0x18 => Some("KeyU"),
-        0x19 => Some("KeyV"),
-        0x1A => Some("KeyW"),
-        0x1B => Some("KeyX"),
-        0x1C => Some("KeyY"),
-        0x1D => Some("KeyZ"),
-        0x1E => Some("Digit1"),
-        0x1F => Some("Digit2"),
-        0x20 => Some("Digit3"),
-        0x21 => Some("Digit4"),
-        0x22 => Some("Digit5"),
-        0x23 => Some("Digit6"),
-        0x24 => Some("Digit7"),
-        0x25 => Some("Digit8"),
-        0x26 => Some("Digit9"),
-        0x27 => Some("Digit0"),
-        0x28 => Some("Enter"),
-        0x29 => Some("Escape"),
-        0x2A => Some("Backspace"),
-        0x2B => Some("Tab"),
-        0x2C => Some("Space"),
-        0x2D => Some("Minus"),
-        0x2E => Some("Equal"),
-        0x2F => Some("BracketLeft"),
-        0x30 => Some("BracketRight"),
-        0x31 => Some("Backslash"),
-        0x33 => Some("Semicolon"),
-        0x34 => Some("Quote"),
-        0x35 => Some("Backquote"),
-        0x36 => Some("Comma"),
-        0x37 => Some("Period"),
-        0x38 => Some("Slash"),
-        0x4F => Some("ArrowRight"),
-        0x50 => Some("ArrowLeft"),
-        0x51 => Some("ArrowDown"),
-        0x52 => Some("ArrowUp"),
-        0xE0 => Some("ControlLeft"),
-        0xE1 => Some("ShiftLeft"),
-        0xE2 => Some("AltLeft"),
-        0xE3 => Some("MetaLeft"),
-        0xE4 => Some("ControlRight"),
-        0xE5 => Some("ShiftRight"),
-        0xE6 => Some("AltRight"),
-        0xE7 => Some("MetaRight"),
-        _ => None,
-    }
-}
+mod hid;
+pub use hid::hid_usage_to_w3c_code;
 
 fn pressure_level(code: u8) -> Option<Level> {
     match code {

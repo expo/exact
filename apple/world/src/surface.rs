@@ -101,6 +101,11 @@ impl WorldSession {
         text: &str,
         plain: &str,
     ) -> bool {
+        // Apple encodes function keys as private-use characters.
+        let special = |s: &str| {
+            s.chars()
+                .any(|c| c.is_control() || ('\u{f700}'..='\u{f8ff}').contains(&c))
+        };
         let key = match code {
             "ShiftLeft" | "ShiftRight" => "Shift",
             "AltLeft" | "AltRight" => "Alt",
@@ -109,14 +114,21 @@ impl WorldSession {
             "NumpadEnter" => "Enter",
             "NumLock" => "Clear",
             "Enter" | "Escape" | "Backspace" | "Tab" | "Delete" | "CapsLock" | "Home" | "End"
-            | "PageUp" | "PageDown" => code,
+            | "PageUp" | "PageDown" | "Insert" | "ContextMenu" => code,
             _ if code.starts_with("Arrow")
                 || code.starts_with('F') && code[1..].parse::<u8>().is_ok() =>
             {
                 code
             }
             // Control can turn a letter into a control byte. Command can change layouts.
-            _ if modifiers.control || modifiers.meta => plain,
+            _ if modifiers.control || modifiers.meta => {
+                if plain.is_empty() || special(plain) {
+                    "Unidentified"
+                } else {
+                    plain
+                }
+            }
+            _ if special(text) => "Unidentified",
             _ if text.is_empty() => "Dead",
             _ => {
                 if text != plain {

@@ -33,11 +33,11 @@ extension SurfaceView {
     return held.reduce(0) { $0 | (flags.contains($1.0) ? $1.1 : 0) }
   }
 
-  override func postKey(_ event: NSEvent, code: String, down: Bool) {
-    guard let handle else { return }
+  override func postKey(_ event: NSEvent, code: String, down: Bool) -> Bool {
+    guard let handle else { return false }
     // AppKit raises an exception for characters on a modifier transition.
     let flags = event.type == .flagsChanged
-    _ = exact_world_surface_key(
+    return exact_world_surface_key(
       handle, code, 0, down, modifiers(event.modifierFlags),
       flags ? "" : event.characters ?? "", flags ? "" : event.charactersIgnoringModifiers ?? "")
   }

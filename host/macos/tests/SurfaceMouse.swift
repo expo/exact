@@ -4,7 +4,7 @@ import AppKit
 class Recorder: NSView {
   let handle = OpaquePointer(bitPattern: 1)
   var pans: UInt32 = 0
-  @objc dynamic func postKey(_ event: NSEvent, code: String, down: Bool) {}
+  @objc dynamic func postKey(_ event: NSEvent, code: String, down: Bool) -> Bool { false }
   var passed = 0
   // SurfaceView.leaves
   override var isFlipped: Bool { true }
@@ -30,6 +30,7 @@ func exact_world_surface_key(
   _ handle: OpaquePointer, _ code: String, _ usage: UInt32, _ down: Bool, _ modifiers: UInt8,
   _ text: String, _ plain: String
 ) -> Bool {
+  guard code != "KeyX" else { return false }
   heard.append("\(code) \(down) \(modifiers) \(text) \(plain)")
   return true
 }
@@ -117,7 +118,14 @@ func hears(_ view: Recorder) -> Bool {
     with: .keyDown, location: .zero, modifierFlags: [.option], timestamp: 1,
     windowNumber: 0, context: nil, characters: "ø", charactersIgnoringModifiers: "o",
     isARepeat: false, keyCode: 31)!
-  view.postKey(key, code: "KeyO", down: true)
+  let modifier = NSEvent.keyEvent(
+    with: .flagsChanged, location: .zero, modifierFlags: [.shift], timestamp: 2,
+    windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+    isARepeat: false, keyCode: 56)!
+  guard view.postKey(key, code: "KeyO", down: true),
+    !view.postKey(key, code: "KeyX", down: true),
+    view.postKey(modifier, code: "ShiftLeft", down: true)
+  else { return false }
   let pinch = Event()
   pinch.fingers = .changed
   view.magnify(with: pinch)
@@ -139,7 +147,7 @@ func hears(_ view: Recorder) -> Bool {
       "wheel 0 false true by 3.0 -1.0 keys 0",
       "wheel 2 false true by 0.0 5.0 keys 0",
       "wheel 1 true true by 0.0 5.0 keys 0",
-      "KeyO true 4 ø o",
+      "KeyO true 4 ø o", "ShiftLeft true 1  ",
       "pinch 1 1.25",
     ]
 }

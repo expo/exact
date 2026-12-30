@@ -74,8 +74,29 @@ fn each_visible_row_is_an_element_that_keeps_its_place() {
     }
     let input = include_str!("../../surface/swift/TouchInput.swift");
     let devices = include_str!("swift/TouchDevices.swift");
-    add("Devices", &format!("{input}\n{devices}"));
-    runs += "  hearDevices()\n";
+    let start = devices.find("final class SurfaceView").unwrap();
+    let end = devices.find("@MainActor private func receiver").unwrap();
+    add(
+        "Receiver",
+        &format!("{}{}", &devices[..start], &devices[end..]),
+    );
+    for (name, from, to) in [
+        ("Devices", "", ""),
+        ("ReversedHover", "pen ? 3 : 1", "pen ? 1 : 3"),
+        ("NoFocus", "_ = becomeFirstResponder()", ""),
+        ("NoKeyFlags", "modifiers(key.modifierFlags)", "0"),
+        ("NoWheelFlags", "modifiers(pan.modifierFlags)", "0"),
+        ("NoPen", "case .pencil: kind = 3", "case .pencil: kind = 1"),
+    ] {
+        assert!(input.contains(from), "{from}");
+        let mut seeded = format!("{}\n{}", input.replacen(from, to, 1), &devices[start..end]);
+        for word in ["SurfaceView", "SurfaceInput", "hearDevices"] {
+            seeded = seeded.replace(word, &format!("{word}{name}"));
+        }
+        add(name, &seeded);
+        let right = name == "Devices";
+        runs += &format!("  precondition(hearDevices{name}() == {right}, \"{name}\")\n");
+    }
     let read = "@_cdecl(\"exact_world_read\") func heard(_: OpaquePointer, _: Bool) {}\n";
     add("main", &format!("{runs}}}\n{read}"));
     assert!(compiler.args(["-o", "rows"]).status().unwrap().success());
