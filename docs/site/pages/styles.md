@@ -553,14 +553,19 @@ On Android and Linux, `:hover` shows while a pointer is over the element or anyt
 On macOS, press Tab or Shift-Tab to move to a custom button or focusable tile. Each property in the box’s `:focus-visible` block overrides the same property in `:hover`. Enable Keyboard Navigation in System Settings or set `host.macos.keyboardNavigation` to `true` to include ordinary buttons. The focus style disappears while another window has the keyboard. Pressing any mouse button in the window clears the look even when the control keeps focus. While you hold the button down, `:active` overrides `:hover`. The background takes the same colours as `:hover`. This button turns blue under the pointer and gold on keyboard focus.
 
 ```contract
-button appearance="none" press=openCard padding=12:
-  background-color="light-dark(#e5e7eb, #1c1f24)"
-  :hover:
-    background-color="light-dark(#9ac6ff, #264160)"
-  :focus-visible:
-    background-color="light-dark(#facc15, #854d0e)"
-    scale=1.02
-  text "Open card"
+component App:
+  state open = false
+  action openCard:
+    open = true
+  view:
+    button appearance="none" press=openCard padding=12:
+      background-color="light-dark(#e5e7eb, #1c1f24)"
+      :hover:
+        background-color="light-dark(#9ac6ff, #264160)"
+      :focus-visible:
+        background-color="light-dark(#facc15, #854d0e)"
+        scale=1.02
+      text "Open card"
 ```
 
 On Linux, `:focus-visible` shows on an element that took the focus after a key, such as Tab, and not after a click. A text field shows it for any focus, as on the web.
