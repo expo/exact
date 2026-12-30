@@ -60,6 +60,8 @@ extension ExactMacAppDelegate {
       }
       return menus.last!
     }
+    let cards = click("cards")
+    precondition(cards.items.first?.state == .on && cards.items.first?.image != nil)
     let menu = click("sort-button") { $0.performActionForItem(at: 1) }
     precondition(menu.items.map(\.title) == ["Name", "Date", "Size"])
     precondition(menu.items.map(\.state) == [.on, .off, .off])
@@ -79,8 +81,8 @@ extension ExactMacAppDelegate {
     key(49, " ")
     precondition(window.firstResponder === button)
     key(125, "\u{F701}")
-    precondition(window.firstResponder === button && menus.count == 3)
-    for reopened in menus.dropFirst() {
+    precondition(window.firstResponder === button && menus.count == 4)
+    for reopened in menus.dropFirst(2) {
       precondition(reopened.items.map(\.state) == [.off, .on, .off])
     }
 
@@ -136,6 +138,12 @@ extension ExactMacAppDelegate {
     // A submenu that cannot open, content that is no row, and an open popover.
     let count = menus.count
     func press(_ name: String) { precondition(host.performAccessiblePress(find(name))) }
+    precondition(window.makeFirstResponder(host.views[find("cards")]!))
+    key(125, "\u{F701}")
+    precondition(menus.count == count && dialogs.surfaceCount == 0)
+    press("cards")
+    precondition(menus.count == count && dialogs.nativePopovers.popovers.count == 1)
+    dialogs.requestCloseTopmost()
     press("blocked")
     precondition(menus.count == count && dialogs.nativePopovers.popovers.count == 1)
     dialogs.requestCloseTopmost()

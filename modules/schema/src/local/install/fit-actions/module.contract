@@ -1,6 +1,7 @@
 type FitAction = {
   id: string,
   titles: string[],
+  disabled: boolean,
   symbol: option<string>,
 }
 

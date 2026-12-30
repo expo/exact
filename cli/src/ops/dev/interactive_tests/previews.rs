@@ -202,7 +202,7 @@ preview "{name}"{DECLARED}:
     let dir = runner.listener.as_ref().unwrap().path().to_owned();
     check_display_edits(&dir, 13, |options| {
         fs::write(&rows, declared.replace(DECLARED, options)).unwrap();
-        runner.reload(&mut inputs).unwrap();
+        inputs.rebuild(false, |inputs| runner.reload(inputs).unwrap());
     });
     assert_eq!(runner.child.as_ref().unwrap().id(), pid);
     edit("Renamed", "Wrong value");
