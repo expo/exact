@@ -46,11 +46,13 @@ final class Observe: XCTestCase {
       XCTAssertFalse(alert.exists)
       XCTAssertTrue(a.isSelected && !b.isSelected)
     } else {
-      XCUIDevice.shared.orientation = .landscapeLeft
-      XCTAssertFalse(alert.exists)
-      XCUIDevice.shared.orientation = .portrait
-      XCTAssertFalse(alert.exists)
-      let back = app.navigationBars.buttons.firstMatch
+      for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+        XCUIDevice.shared.orientation = orientation
+        XCTAssertTrue(app.staticTexts["Note 1: Draft"].waitForExistence(timeout: 5))
+        XCTAssertFalse(alert.exists)
+      }
+      let back = app.navigationBars.buttons["BackButton"]
+      XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
       back.tap()
       answer("Keep Editing")
       XCTAssertTrue(app.staticTexts["Note 1: Draft"].exists)
