@@ -135,6 +135,18 @@ import UIKit
     page.frame.size.width = narrow.width * 3
     page.layoutIfNeeded()
     precondition(text.text == "東京駅から新宿駅まで" && size.height == narrow.height)
+    try instance.update(
+      .init(
+        runs: runs, revealed: [], highlighted: nil, highlightColor: nil, lang: "ja",
+        fontFamily: nil, fontSize: "21px", color: nil, scale: 0.5, singleLine: true))
+    page.layoutIfNeeded()
+    let marker = NSAttributedString.Key("fixed")
+    text.textStorage.addAttribute(marker, value: true, range: NSRange(0..<1))
+    root.traitOverrides.preferredContentSizeCategory = .large
+    root.view.updateTraitsIfNeeded()
+    page.updateTraitsIfNeeded()
+    page.layoutIfNeeded()
+    precondition(text.textStorage.attribute(marker, at: 0, effectiveRange: nil) != nil)
     print("passed")
   }
 }

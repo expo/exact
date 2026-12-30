@@ -226,6 +226,41 @@ describe(engine, () => {
     expect(unchanged).toBe(true);
   });
 
+  test('reading typography accepts the same sizes, families and colors as Apple', async () => {
+    const source = readFileSync(join(root, 'modules/reading-text/web/index.mjs'), 'base64');
+    const cases = JSON.parse(readFileSync(new URL('../../modules/schema/src/local/install/reading-text/ReadingStyles.json', import.meta.url)));
+    const failures = await page.evaluate(async ({source, cases}) => {
+      const {roster} = await import('data:text/javascript;base64,' + source);
+      const element = document.body.appendChild(document.createElement('div'));
+      const props = {runs: [{id: 'a', base: '東京', spans: []}], revealed: []};
+      const view = new roster['reading-text'].view({element, props});
+      const text = element.querySelector('p');
+      const reference = element.appendChild(document.createElement('span'));
+      return cases.filter(([key, value, expected]) => {
+        try {
+          view.setProps({...props, [key]: value});
+        } catch (error) {
+          const field = {fontSize: 'font-size', fontFamily: 'font-family'}[key] ?? key;
+          return !!expected || !error.message.includes(field);
+        }
+        if (!expected) return true;
+        if (key === 'fontSize') return getComputedStyle(text).fontSize !== expected + 'px';
+        if (key === 'fontFamily') {
+          return !text.style.fontFamily.includes(expected) ||
+            text.style.fontFamily.replaceAll('"', '') !== value.split(',').map(s => s.trim().replaceAll("'", '')).filter(Boolean).join(', ');
+        }
+        const pair = expected.split(',');
+        return ['light', 'dark'].some((scheme, i) => {
+          element.style.colorScheme = scheme;
+          reference.style.color = {label: 'CanvasText', secondary: ['#3c3c4399', '#ebebf599'][i]}[expected] ??
+            '#' + (pair[i] ?? pair[0]);
+          return getComputedStyle(text).color !== getComputedStyle(reference).color;
+        });
+      });
+    }, {source, cases});
+    expect(failures).toEqual([]);
+  });
+
   test('a run boundary cannot split a selected character', async () => {
     const source = readFileSync(join(root, 'modules/reading-text/web/index.mjs'), 'base64');
     const result = await page.evaluate(async source => {

@@ -355,13 +355,7 @@ impl Lowerer<'_> {
                     return err("lower-native-attr", message, a.span);
                 }
                 None => {
-                    if keyed.insert(a.name.as_str(), a).is_some() {
-                        return err(
-                            "contract-view-prop",
-                            format!("Give `{tag}` the prop `{}` once", a.name),
-                            a.span,
-                        );
-                    }
+                    keyed.insert(a.name.as_str(), a);
                 }
             }
         }

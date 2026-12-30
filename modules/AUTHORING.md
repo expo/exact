@@ -1725,8 +1725,11 @@ component App:
   `light-dark(#ffe08a, #6b5200)`. The web also takes other CSS colors.
   The default is the view's accent color at a quarter of its strength.
 - Set `lang`, `font-family`, `font-size` and `color` directly on the view.
-  List installed families in order, separated by commas. If none is
-  available, the system font keeps the requested size. Use a positive
+  List installed families in order, separated by commas. Empty entries
+  are skipped. Use names such as `Hiragino Sans`. Generic families such as
+  `serif` are refused. Apple uses the first installed face for the whole
+  text, or the system font at the requested size if none is available.
+  The web uses the browser’s font fallback list. Use a positive decimal
   size such as `21px` or `-exact-scaled(21px, -exact-headline)`. The latter
   follows the headline size curve on iOS and stays at 21 on macOS and
   the web. Use `-exact-label`, `-exact-secondary-label` or the same color

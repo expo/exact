@@ -1432,3 +1432,33 @@ component Child(tell: action(string)):
         assert_eq!(error.id, id, "{then}: {error}");
     }
 }
+
+#[test]
+fn local_font_props_take_one_css_spelling() {
+    let check = |attrs: &str| {
+        package_view(
+            &format!("component App:\n  view:\n    audio-panel {attrs}\n"),
+            contract_lower::DeclaredView {
+                extension: "local/audio".into(),
+                props: ["fontSize", "fontFamily"]
+                    .map(|name| (name.into(), "string".into()))
+                    .into(),
+                ..Default::default()
+            },
+        )
+    };
+    check(r#"font-size="21px" font-family="Georgia""#).unwrap();
+    for (attrs, remedy) in [
+        (r#"fontSize="21px""#, "font-size"),
+        (r#"fontFamily="Georgia""#, "font-family"),
+        (r#"font-size="21px" fontSize="18px""#, "font-size"),
+    ] {
+        let errors = check(attrs).unwrap_err();
+        assert!(errors[0].message.contains(remedy), "{attrs}: {errors:?}");
+    }
+    let repeated = "component App:\n  view:\n    audio-panel font-size=12 font-size=18\n";
+    assert_eq!(
+        contract_syntax::parse(repeated).unwrap_err().id,
+        "syntax-duplicate-attr"
+    );
+}

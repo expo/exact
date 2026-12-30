@@ -32,15 +32,24 @@ class ReadingText {
     const fill = `linear-gradient(${color} 0 0)`;
     // `inherit` passes the first check alone, and `red, blue` the second.
     if (!CSS.supports('color', color) || !CSS.supports('background', fill)) throw Error('Give highlightColor a CSS color');
-    const scaled = /^-exact-scaled\(\s*([\d.]+px)\s*,\s*-exact-(?:large-title|title[123]|headline|subheadline|body|callout|footnote|caption[12])\s*\)$/i.exec(fontSize?.trim());
+    fontSize = fontSize?.trim();
+    const scaled = /^-exact-scaled\(\s*([\d.]+px)\s*,\s*-exact-(?:large-title|title[123]|headline|subheadline|body|callout|footnote|caption[12])\s*\)$/i.exec(fontSize);
     const size = scaled?.[1] ?? fontSize;
-    if (size != null && (!/^([\d.]+)px$/i.test(size.trim()) || !(parseFloat(size) > 0) || !CSS.supports('font-size', size))) {
+    if (size != null && (!/^(?:\d*\.)?\d+px$/i.test(size) || !(parseFloat(size) > 0) || !Number.isFinite(parseFloat(size)) || !CSS.supports('font-size', size))) {
       throw Error('Use a positive px font-size or -exact-scaled(21px, -exact-headline).');
     }
-    const foreground = ink === '-exact-secondary-label' ? 'light-dark(#3c3c4399, #ebebf599)'
-      : ink === '-exact-label' ? 'CanvasText' : ink;
-    if (foreground != null && !CSS.supports('color', foreground)) throw Error('Give color a CSS color');
-    if (fontFamily != null && !CSS.supports('font-family', fontFamily)) throw Error('Give font-family a CSS family list');
+    const wide = /^(inherit|initial|revert|revert-layer|unset)$/i;
+    const role = ink?.trim().toLowerCase();
+    const foreground = role === '-exact-secondary-label' ? 'light-dark(#3c3c4399, #ebebf599)'
+      : role === '-exact-label' ? 'CanvasText' : ink;
+    if (foreground != null && (wide.test(role) || !CSS.supports('color', foreground))) throw Error('Give color a CSS color');
+    if (fontFamily != null) {
+      const generic = /^(serif|sans-serif|monospace|system-ui|cursive|fantasy|ui-serif|ui-sans-serif|ui-monospace|ui-rounded|emoji|math|fangsong)$/i;
+      const names = fontFamily.split(',').map(name => name.trim().replace(/^['"]|['"]$/g, '').trim()).filter(Boolean);
+      const invalid = names.find(name => wide.test(name) || generic.test(name));
+      if (invalid || !names.length) throw Error(`Give font-family installed font names. Received ${fontFamily}.`);
+      fontFamily = names.map(name => JSON.stringify(name)).join(', ');
+    }
     // Replacing the text would drop the selection, so a reveal or a highlight only changes how it looks.
     const text = JSON.stringify(runs);
     if (this.text !== text || this.singleLine !== singleLine) {

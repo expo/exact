@@ -89,7 +89,8 @@ pub(crate) fn local_font_prop<'a>(view: &DeclaredView, name: &'a str) -> &'a str
 pub(crate) fn declares_prop(cx: &LowerCx, tag: &str, name: &str) -> bool {
     cx.declared_views.get(tag).is_some_and(|v| {
         if v.extension.starts_with("local/") {
-            v.props.contains_key(local_font_prop(v, name)) || v.events.contains_key(name)
+            !matches!(name, "fontFamily" | "fontSize")
+                && (v.props.contains_key(local_font_prop(v, name)) || v.events.contains_key(name))
         } else {
             v.props.contains_key(name) && crate::tags::renamed(name).is_none()
         }
@@ -163,7 +164,7 @@ pub(crate) fn views_fit(
             if a.name == "id" && view.extension.starts_with("local/") {
                 fit &= matches!(a.value, Expr::Str(..));
             }
-            let Some(decl) = view.props.get(&a.name) else {
+            let Some(decl) = view.props.get(local_font_prop(view, &a.name)) else {
                 continue;
             };
             if a.value.walk().any(|e| matches!(e, Expr::Ident(..))) {
