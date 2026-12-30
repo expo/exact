@@ -1399,3 +1399,63 @@ fn swift_module_test_refuses_receipts_and_lists_its_host_refusal() {
     }
     assert!(refusals.iter().any(|id| id == "cli.host-unsupported"));
 }
+
+#[test]
+fn optional_module_arguments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        let args: Vec<_> = args.iter().map(|s| s.to_string()).collect();
+        let out = exact_cli::run(&args, tmp.path());
+        assert_eq!(
+            out.verdict,
+            Verdict::Pass,
+            "{args:?}: {:?} {}",
+            out.findings,
+            out.result
+        );
+    };
+    let write = |path: &str, src: &str| fs::write(tmp.path().join(path), src).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.reader","name":"Reader"}}"#,
+    );
+    run(&["module", "install", "speech-synthesis"]);
+    let mut page = String::from(
+        r#"use speak, SpeechUtteranceInfo from "local/speech-synthesis"
+type Preferences = { voice: string? }
+component Reader:
+  state policy: string? = none
+  state saved = Preferences(voice=some("first"))
+  state enabled = true
+  mutation reading as shape SpeechUtteranceInfo
+"#,
+    );
+    let mut buttons = String::from("  view:\n    column:\n");
+    let mut test = String::from("test \"voices\":\n  answer call \"speak\" with {\"id\": \"a\"}\n");
+    for (i, (value, expected)) in [
+        ("policy", "none"),
+        ("saved.voice", r#""first""#),
+        ("saved.voice ?? none", r#""first""#),
+        ("policy ?? none", "none"),
+        (r#"enabled ? "second" : none"#, r#""second""#),
+        (r#"enabled ? none : "second""#, "none"),
+        (r#""third""#, r#""third""#),
+        ("none", "none"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        page.push_str(&format!("  action read{i}:\n    send reading = speak(text=\"tea\", lang=\"en-US\", voice=({value}))\n"));
+        buttons.push_str(&format!("      button \"Read {i}\" press=read{i}\n"));
+        test.push_str(&format!(
+            "  tap \"Read {i}\"\n  clock settle\n  expect sent speak.0.voice == {expected}\n"
+        ));
+    }
+    page.push_str(&buttons);
+    write("app.contract", &page);
+    for host in ["ios", "android", "web", "macos"] {
+        run(&["check", host]);
+    }
+    write("app.test.contract", &test);
+    run(&["test"]);
+}

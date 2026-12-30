@@ -47,7 +47,7 @@ fn bundle(
 
 #[test]
 fn named_imports_suspend_and_resume_on_the_declared_provider() {
-    let op = "module:\n  async read(label: string) -> string\n";
+    let op = "module:\n  async read(label: string, voice: option<string>) -> string\n";
     let root = fixture(&[("one", op), ("two", op)]);
     let app = root.path();
     let entry = app.join("app.contract");
@@ -56,7 +56,7 @@ import {read as first} from "local/one";
 import {read as second} from "local/two";
 export async function lookup(): Promise<string> {
   const label = await first({label:"start"});
-  return await second({label});
+  return await second({label, voice:null});
 }
 "#;
     fs::write(app.join("app.ts"), ts).unwrap();
@@ -70,7 +70,10 @@ export async function lookup(): Promise<string> {
             "const label = await first({label:\"start\"});",
             "const pair=await Promise.all([first({label:'a'}),second({label:'b'})]);",
         )
-        .replace("return await second({label});", "return pair.join('-');");
+        .replace(
+            "return await second({label, voice:null});",
+            "return pair.join('-');",
+        );
     fs::write(app.join("app.ts"), parallel).unwrap();
     let both = IbexAppCarrier::from_plan(
         plan.clone(),
@@ -121,7 +124,7 @@ export async function lookup(): Promise<string> {
         assert_eq!(r.operation, "read");
         assert_eq!(
             Value::from_bytes(&r.args).unwrap(),
-            Value::list(vec![Value::record(vec![Value::str(label)])])
+            Value::list(vec![Value::record(vec![Value::str(label), Value::NONE])])
         );
         call.complete(r.id, Ok(Value::str(answer).to_bytes()))
             .unwrap();
