@@ -32,24 +32,26 @@ component App:
             decoration: |_, _, name| (name == "mention").then_some([1, 2, 3, 0, 0]),
             ..exact_core_plan::COLUMNS
         });
-        let published = |start: &str| {
+        let published = |value: &str, start: &str| {
+            let source = source.replace("🌊 @sam", value);
             let mut engine =
                 open(&source.replace("start=1", &format!("start={start}")), links).unwrap();
             engine.open("/").unwrap();
             let mut scene = Snapshot::default();
             received(&mut engine, &mut scene);
             let field = scene.roots()[0];
-            assert_eq!(scene.row::<Text>(field).unwrap().1, "🌊 @sam");
+            assert_eq!(scene.row::<Text>(field).map_or("", |(_, text)| text), value);
             scene
                 .row::<FieldDecorations>(field)
                 .map(|(_, wire)| wire.to_owned())
         };
+        assert_eq!(published("", "1"), Some(String::new()));
         let bytes = [4u32, 7, 1, 2, 3, 0, 0].map(u32::to_le_bytes).concat();
         assert_eq!(
-            published("1"),
+            published("🌊 @sam", "1"),
             Some(exact_scene::exgl::encode_base64(&bytes))
         );
-        assert_eq!(published("(0 / 0)"), None);
-        assert_eq!(published("(1 / 0)"), None);
+        assert_eq!(published("🌊 @sam", "(0 / 0)"), None);
+        assert_eq!(published("🌊 @sam", "(1 / 0)"), None);
     }
 }

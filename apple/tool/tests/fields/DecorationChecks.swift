@@ -76,7 +76,9 @@ import UIKit
       return
     }
     checkPaint(area, expected.paint)
-    if (stage == 0 && lineStep == 5) || stage == 9 { checkLabels(host, showing: stage == 0) }
+    if (stage == 0 && lineStep == 5) || stage == 8 || stage == 9 {
+      checkLabels(host, showing: stage != 9)
+    }
     if let caret = expected.caret, area.selectedRange != NSRange(location: caret, length: 0) {
       failures.append("stage \(stage) caret \(area.selectedRange)")
     }
@@ -174,14 +176,19 @@ import UIKit
     let line = "The quick brown fox"
     let label = host.views.values.compactMap { $0 as? UILabel }.first { $0.text == line }
     let reader = host.views.values.compactMap { $0 as? UITextView }.first { $0.text == line }
-    guard let plain = label?.attributedText, let rich = reader?.attributedText,
-      reader?.isEditable == false
+    guard let plain = label?.attributedText, let reader, let rich = reader.attributedText,
+      !reader.isEditable
     else {
       failures.append("missing label or selectable paragraph")
       return
     }
     let traits = host.traitCollection
     let yellow = controlColour(0xffdd_88ff, 0xffdd_88ff).resolvedColor(with: traits)
+    let match = NSRange(location: 4, length: 5)
+    if stage == 8 { reader.selectedRange = match }
+    if stage >= 8 && reader.selectedRange != match {
+      failures.append("stage \(stage) lost selection of quick")
+    }
     for text in [plain, rich] {
       var range = NSRange()
       let color =
@@ -190,7 +197,7 @@ import UIKit
           in: NSRange(location: 0, length: text.length)) as? UIColor
       if showing
         ? color?.resolvedColor(with: traits) != yellow
-          || range != NSRange(location: 4, length: 5) : color != nil
+          || range != match : color != nil
       {
         failures.append("stage \(stage) wrong label highlight at \(range)")
       }

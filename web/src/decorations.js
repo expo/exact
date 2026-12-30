@@ -16,11 +16,8 @@ function textRanges(node){
     return range;
   };
 }
-function highlightOwner(range){
-  let node=range.startContainer?.parentElement;
-  while(node&&!node._decorated)node=node.parentElement;
-  return node;
-}
+// Keep the original ranges. A field range can be opaque and a DOM range can lose its wrapper.
+const paintedRanges=new Map();
 /*}else{*//*}labels*/function syncDecorations(n,row){
   const field=n.value!==undefined;
   if(field&&!n.createValueRange/*fonts{*//*}else{*/||!globalThis.CSS?.highlights/*}fonts*/)return;
@@ -30,13 +27,16 @@ function highlightOwner(range){
   n._decorated=row;
 /*fonts{*/  // A composition moves the ranges with the text that it changes.
   if(row.fonts&&n._styled?.follow()||!globalThis.CSS?.highlights)return;
-/*}else{*//*}fonts*/  for(const [name,marks] of CSS.highlights)if(name.startsWith('exact-'))
-    for(const mark of marks)if(/*labels{*/
-      !(mark.field??=highlightOwner(mark))||
-      /*}else{*//*fonts{*/
+/*}else{*//*}fonts*//*labels{*/  for(const [mark,[owner,highlight]] of paintedRanges)if(owner===n||!owner.isConnected){
+    highlight.delete(mark);
+    paintedRanges.delete(mark);
+  }
+/*}else{*/  for(const [name,marks] of CSS.highlights)if(name.startsWith('exact-'))
+    for(const mark of marks)if(/*fonts{*/
       // WebKit can return a fresh Range wrapper without `field`.
       !(mark.field??=mark.startContainer?.parentElement?.closest('[data-exact-fonts]'))||
-      /*}else{*//*}fonts*//*}labels*/mark.field===n||!mark.field.isConnected)marks.delete(mark);
+      /*}else{*//*}fonts*/mark.field===n||!mark.field.isConnected)marks.delete(mark);
+/*}labels*/
 /*fonts{*/  const layers=decorationLayers(n,row),length=(n.value??n.textContent).length;
   if(!layers)return;
 /*}else{*//*layers*//*}fonts*/  for(const [layer,marks] of Object.entries(layers)){
@@ -45,10 +45,11 @@ function highlightOwner(range){
       for(j=i+1;j<length&&marks[j]===marks[i];)j++;
       if(!marks[i])continue;
       const name='exact-'+marks[i],mark=/*labels{*/range?range(i,j):/*}else{*//*}labels*/n.createValueRange(i,j);
-      mark.field=n;
       if(!CSS.highlights.has(name))CSS.highlights.set(name,new Highlight());
       const highlight=CSS.highlights.get(name).add(mark);
-      // A line takes the colour of the text below it.
+/*labels{*/      paintedRanges.set(mark,[n,highlight]);
+/*}else{*/      mark.field=n;
+/*}labels*/      // A line takes the colour of the text below it.
       if(layer>'c')highlight.priority=1;
     }
   }

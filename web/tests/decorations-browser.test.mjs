@@ -605,3 +605,47 @@ component App:
   await until(async()=>!(await marks()).length,'clear both highlights');
   expect(await page.evaluate(()=>getSelection().toString())).toBe('quick');
 }));
+
+const matchLine='text "The quick brown fox" decorations=TextDecorations(value="The quick brown fox", spans=[TextDecorationSpan(name="found", start=4, end=9)])';
+async function checkFirstPaint(page){
+  expect(await page.evaluate(()=>[...CSS.highlights.values()].flatMap(h=>[...h].map(String)))).toEqual(['quick']);
+}
+
+test('text highlights appear before input on a large page',()=>open(`decoration found background-color="#ffe08a"
+component App:
+  view:
+    column:
+      ${matchLine}
+${'      text "Row"\n'.repeat(48)}`,checkFirstPaint));
+
+test('text highlights appear before input on a split route',()=>open(`routes nav:
+  home "/"
+  more "/more"
+  notfound render=build
+decoration found background-color="#ffe08a"
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "home":
+        ${matchLine}
+        link "More" href="/more"
+      if top(nav).name == "more":
+        link "Home" href="/"
+        text "${'more '.repeat(250)}"
+`,checkFirstPaint));
+
+test('a page with labels keeps other highlights when a field range loses its owner',()=>open(
+  source('input').replace('text note testId="out"',`text note decorations=TextDecorations(value=note, spans=[mention])
+      textarea value=note input=typed aria-label="Other" decorations=TextDecorations(value=note, spans=[mention])`),async page=>{
+    const counts=await page.evaluate(()=>{
+      const marks=()=>[...CSS.highlights.values()].flatMap(h=>[...h]);
+      const before=marks();
+      for(const r of before)delete r.field;
+      document.querySelector('textarea').dispatchEvent(new Event('focusout'));
+      const after=marks();
+      return [before.length,after.length,after.filter(r=>before.includes(r)).length];
+    });
+    expect(counts).toEqual([3,3,2]);
+  }));

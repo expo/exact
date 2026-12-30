@@ -1266,7 +1266,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         let is_markdown =
             !cfg!(exact_no_markdown) && kind == Kind::Text && carried::markdown_in(carried_ref);
-        if let Some(mut text) = fields.text {
+        let displayed = if let Some(mut text) = fields.text {
             let record = Text::new(node);
             #[cfg(exact_native)]
             let record = crate::submit::text_record(self, site, record);
@@ -1326,17 +1326,22 @@ impl<const SELECT: u32> Sites<SELECT> {
                     text = hyphens.shown(text.into()).into_owned();
                 }
             }
-            #[cfg(all(exact_native, exact_field_decorations))]
-            if matches!(kind, Kind::Field | Kind::Text) {
-                crate::native::decorations::publish(
-                    &self.plan,
-                    sides,
-                    node,
-                    &row.properties,
-                    self.columns,
-                    &text,
-                )?;
-            }
+            Some((record, text))
+        } else {
+            None
+        };
+        #[cfg(all(exact_native, exact_field_decorations))]
+        if matches!(kind, Kind::Field | Kind::Text) {
+            crate::native::decorations::publish(
+                &self.plan,
+                sides,
+                node,
+                &row.properties,
+                self.columns,
+                displayed.as_ref().map_or("", |(_, text)| text),
+            )?;
+        }
+        if let Some((record, text)) = displayed {
             insert(sides, record, text);
         }
         #[cfg(exact_tier2_text)]

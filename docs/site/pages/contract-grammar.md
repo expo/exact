@@ -397,7 +397,7 @@ color-profile = "color-profile" "--" NAME row ;
 
 ### decorations
 
-On the web and in standalone iOS and macOS apps, use `decorations` to highlight a match in a `text`. Give the `text` one string. It can be selectable. With `markup="markdown"`, use the displayed string for `value` and count offsets in that string. Here the highlight covers “quick”, including the bold letters.
+On the web and in standalone iOS and macOS apps, use `decorations` to highlight a match in a `text`. Give the `text` one string. It can be selectable. With `markup="markdown"`, use the displayed string for `value` and count offsets in that string. Here the highlight covers “quick”. The four asterisks take no space in the count.
 
 ```contract
 decoration found background-color="#ffe08a"
