@@ -22,7 +22,7 @@ use crate::cx::LowerCx;
 use crate::module_sources::authored;
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr};
-use contract_types::native_view::{cases, check_handler, fits, Mismatch};
+use contract_types::native_view::{cases, check_handler, fits, list, Mismatch};
 use contract_types::{Scope, Ty};
 use exact_plan::{ActionsId, Code, EventKind};
 use serde_json::{json, Value as Json};
@@ -93,8 +93,7 @@ pub(crate) fn names_case(decl: &str, value: &str) -> bool {
         .is_some_and(|cases| cases.split('|').any(|c| c.trim() == value))
 }
 
-/// Inference can widen a choice of literals to string. Check its branches against the
-/// package's vocabulary with the same contextual check used by component props.
+/// A literal can prove a list length or an enum case that inference left open.
 pub(crate) fn accepts_prop(
     decl: &str,
     value: &Expr,
@@ -108,11 +107,10 @@ pub(crate) fn accepts_prop(
     if let Expr::Str(word, _) = value {
         return names_case(decl, word);
     }
-    let span = value.span();
-    let Some(want) = enum_prop(decl.trim(), ty, span) else {
+    let Some(want) = contextual_prop(decl.trim(), ty) else {
         return false;
     };
-    contract_types::ascribe(ty, value, &want, shapes, span, scope).is_ok()
+    contract_types::fits(&want, ty, value, scope, shapes).is_some()
 }
 
 /// Whether the declared views in `c` accept their props in a body that every call shares.
@@ -162,40 +160,34 @@ pub(crate) fn views_fit(
     fit
 }
 
-fn enum_prop(
-    decl: &str,
-    ty: &Ty,
-    span: contract_syntax::Span,
-) -> Option<contract_syntax::TypeExpr> {
-    use contract_syntax::TypeExpr;
+fn contextual_prop(decl: &str, ty: &Ty) -> Option<Ty> {
+    // An empty list has no item to check, even when the item is itself a list.
+    if *ty == Ty::Unknown {
+        return Some(Ty::Unknown);
+    }
     if let Some(inner) = decl
         .strip_prefix("option<")
         .and_then(|s| s.strip_suffix('>'))
     {
         return match ty {
-            Ty::Option(t) => Some(TypeExpr::Option(
-                Box::new(enum_prop(inner.trim(), t, span)?),
-                span,
-            )),
-            _ => enum_prop(inner.trim(), ty, span),
+            Ty::Option(t) => Some(Ty::Option(Box::new(contextual_prop(inner.trim(), t)?))),
+            _ => contextual_prop(inner.trim(), ty),
         };
     }
-    if let Some(inner) = decl
-        .strip_suffix("[]")
-        .or_else(|| decl.strip_prefix("list<")?.strip_suffix('>'))
-    {
+    if let Some((inner, maximum)) = list(decl) {
         let (Ty::List(t) | Ty::BoundedList(t, _)) = ty else {
             return None;
         };
-        return Some(TypeExpr::List(
-            Box::new(enum_prop(inner.trim(), t, span)?),
-            span,
-        ));
+        let item = Box::new(contextual_prop(inner.trim(), t)?);
+        return Some(match maximum {
+            Some(n) => Ty::BoundedList(item, n.get()),
+            None => Ty::List(item),
+        });
     }
-    Some(TypeExpr::Enum(
-        cases(decl)?.into_iter().map(str::to_owned).collect(),
-        span,
-    ))
+    if let Some(values) = cases(decl) {
+        return Some(Ty::Enum(values.into_iter().map(str::to_owned).collect()));
+    }
+    fits(decl, ty).then(|| ty.clone())
 }
 
 impl Lowerer<'_> {
