@@ -256,6 +256,8 @@ pub use intersections::{Intersection, Observer};
 #[cfg(not(exact_core_no_std))]
 #[cfg(not(any(target_os = "android", target_os = "ios", exact_no_scene_colours)))]
 pub use publication::HeldLooks;
+#[cfg(all(feature = "gtk-video", not(exact_core_no_std)))]
+pub use terminal_companion::VideoFacts;
 #[cfg(not(exact_core_no_std))]
 pub use terminal_companion::{
     fit_field, DesktopCommand, FieldPreferences, ParagraphFacts, SnapFacts, TerminalCompanion,

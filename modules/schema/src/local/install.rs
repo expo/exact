@@ -76,7 +76,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         }
         "midi" => vec![
             ("module.contract".into(), include_str!("install/midi/module.contract").into()),
-            ("ios/Provider.swift".into(), include_str!("install/midi/Provider.swift").into()),
+            ("apple/Provider.swift".into(), include_str!("install/midi/Provider.swift").into()),
             ("android/Midi.kt".into(), include_str!("install/midi/Midi.kt").into()),
             ("web/index.mjs".into(), include_str!("install/midi/index.mjs").into()),
         ],
