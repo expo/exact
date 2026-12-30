@@ -48,7 +48,7 @@ cargo install --locked --path host/windows/app --bin exact-windows-sockets --fea
 Building most apps copies one of these programs and compiles nothing in C++ or Rust. These apps compile a program of their own on your computer:
 
 - An app that [answers live resource queries in Rust](../rust-data.md#live-queries). Use the same checkout for the CLI and both Exact dependencies.
-- An app that uses a native module, such as one that [calls Win32](#call-win32) or copies a picture with [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address).
+- An app that uses a native module, such as one that [calls Win32](#call-win32) or pastes a picture with [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture).
 - An app with a [GPU canvas](../../../@main/contract/reference/docs/recipes/gpu-module.md), which also needs the `spirv-val` tool that its recipe names.
 - An app that sets `"renderer": "uniform"` in `app.json` to [draw with Exact's renderer](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer).
 
@@ -484,7 +484,7 @@ $to.Dispose(); $copy.Dispose()
 | Facts | `exactTime()`, `exactViewport()`, `exactPage()` (whose `platform` is `"windows"`), `exactFrames()` (`updates` and `late` are both `0`), `exactGeometry()` for `scroll.visibleKeys` alone, and `exactSurface()` in an app with a Rust `canvas` | `exactDelivery()`, `exactCanvasPerformance()`, `exactSurface()` without a Rust `canvas`, other `exactGeometry()` fields, and `exactViewport()` orientation or `prefersReducedResourceUsage` |
 | Keys | [`keydown`](../interactions.md#keyboard), `aria-keyshortcuts` and [`tabindex`](../accessibility.md#focus) | `keyup`, `keycapture` |
 | Canvas | A `canvas` whose Rust drawer is listed under [`surfaces`](../../../@main/contract/reference/APP-JSON.md#packages-and-modules) in `app.json`, with `postMessage`, `message`, `error`, `exactSurface()`, literal `touch-action` (`auto`, `none`, `pan-x` or `pan-y`), `inputmode` (`"text"` or `"none"`), and [saving a PNG](../contract-grammar.md#save-a-picture-of-a-canvas) with `captureScreenshot` and `capture` | A bare `canvas`, a game under `worlds`, `@exact/shader`, `color(…)` arguments, a `canvas` in a transformed box or in an app with `"renderer": "uniform"` or `host.windows.pictureCache`, and `captureScreenshot` or `capture` without a Rust surface |
-| Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). A Contract action can call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address) from `@exact/clipboard`. | Native views and other `@exact/` package operations |
+| Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). A Contract action can call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address) from `@exact/clipboard`. A button press can also call [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture). | Native views and other `@exact/` package operations |
 
 To hang an awning from its top edge, set the origin there. The stretch and shear leave that edge in place and move the bottom edge about 4.4 pixels to the left.
 
@@ -662,7 +662,7 @@ If the process of a page or a document ends, the place of the `iframe` says that
 ## Data
 
 - **Small values.** A root `state` or a run-time dial with `persist` keeps its value between launches.
-- **HTTP.** A `source` can `GET`, and `POST` or `PATCH` with a JSON body, over HTTPS or to `127.0.0.1` and `[::1]`. A page loads its data with `GET`, or with a [`POST` that only reads](../contract.md#read-a-resource). A request to `127.0.0.1` or `[::1]` can [name the app to a local service](linux.md#name-your-app-to-a-local-service). Other custom headers and paths on your own server are refused. Windows never sends a write twice. If the app stops before the answer arrives, the next launch says that the last change may not have been saved.
+- **HTTP.** A `source` can `GET`, and `POST` or `PATCH` with a JSON body, over HTTPS or to `127.0.0.1` and `[::1]`. A page loads its data with `GET`, or with a [`POST` that only reads](../contract.md#read-a-resource). A request to `127.0.0.1` or `[::1]` can [name the app to a local service](linux.md#name-your-app-to-a-local-service). A page's `GET` can also send `header "Authorization" "Bearer {token}"` with a `token: string` argument. The window supplies `Accept` and follows no redirects. Windows refuses `{secret:…}`, extra headers on `POST` and `PATCH`, and paths relative to the serving origin. Windows never sends a write twice. If the app stops before the answer arrives, the next launch says that the last change may not have been saved.
 - **Sample rows.** `local` under `host.windows` in `app.json` serves an address from a file in the app and keeps the person's edits, as [Notes](https://github.com/expo/exact/blob/main/apps/notes/app.json) does.
 - **Collections.** An app with a `collection` is refused.
 
@@ -720,7 +720,7 @@ The stream ends when the last sender is dropped, and the resource keeps the last
 
 ## Use a Rust crate
 
-A module can use crates when its provider is in `modules/<name>/rust/` instead of `windows/`. It answers `async` and `read` functions and [sends streams](../../../@main/modules/AUTHORING.md#send-a-stream-from-rust), which Android runs too. Without a stream, [the same provider also runs on iOS, macOS and Linux](../../../@main/modules/AUTHORING.md#write-a-provider-in-rust).
+A module can use crates when its provider is in `modules/<name>/rust/` instead of `windows/`. It answers `async` and `read` functions and [sends streams](../../../@main/modules/AUTHORING.md#send-a-stream-from-rust) on iOS, macOS, Android, Linux and Windows. Without a stream, [the same provider also runs on the web](../../../@main/modules/AUTHORING.md#write-a-provider-in-rust).
 
 This one shows a HEIC photo on a computer without the [extensions from the Microsoft Store](#show-heic-and-avif-photos). It decodes the photo with a crate and saves a PNG for the page. In `app.json`, list `local/photo` under `packages` and give the app an `app.id`. Then declare the function in `modules/photo/module.contract`.
 

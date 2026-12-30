@@ -2,6 +2,10 @@ use super::*;
 use exact_plan::Value;
 
 fn signed_out() -> (World, Host) {
+    client("ios", "")
+}
+
+fn client(target: &str, fetch: &str) -> (World, Host) {
     let mut world = World::new();
     let dir = tempfile::tempdir().unwrap();
     let manifest = std::fs::read_to_string(root().join("apps/notes/release/app.json"))
@@ -27,6 +31,12 @@ export function change(): number {
 }
 export function plain(): number { return 7 }
 "#;
+    let script = if fetch.is_empty() {
+        script.to_owned()
+    } else {
+        let fetch = fetch.replace("PORT", &world.port.to_string());
+        format!("{fetch}\nexport function plain(): number {{ return 7 }}")
+    };
     std::fs::write(dir.path().join("app.ts"), script).unwrap();
     let source = source(world.port, false)
         .replace("  action signIn:", "  action restart:\n    nav = reset(nav, path(\"notes\"))\n    draftText = \"reset\"\n  action signIn:")
@@ -69,6 +79,7 @@ export function plain(): number { return 7 }
       text received.toString()
       button "Together" press=together testId="together"
       button "Pair" press=pair testId="pair"
+      button "Write" press=enqueue testId="write"
       button "Warm" press=warm testId="warm"
       button "Read" press=readAgain testId="read"
       button "Issue" press=issue(false) testId="issue"
@@ -78,7 +89,7 @@ export function plain(): number { return 7 }
     let path = dir.path().join("app.contract");
     std::fs::write(&path, source).unwrap();
     let contract::PortCompiled::Collection(app) =
-        contract::compile_path_ported_for_target(&path, "ios").unwrap()
+        contract::compile_path_ported_for_target(&path, target).unwrap()
     else {
         panic!()
     };
@@ -105,7 +116,13 @@ export function plain(): number { return 7 }
 
 #[test]
 fn account_actor_survives_refresh_but_not_a_change_of_login() {
-    let (world, mut host) = signed_out();
+    for target in ["ios", "macos"] {
+        login_changes(target);
+    }
+}
+
+fn login_changes(target: &str) {
+    let (world, mut host) = client(target, "");
     let check = |host: &mut Host, expected| {
         assert_eq!(
             host.engine().resource("visits"),
@@ -239,7 +256,7 @@ fn account_actor_rejects_unfinished_calls_and_restarts() {
     let (_world, mut host) = signed_out();
     host.sign_in(ACCOUNTS[0]);
     let refusal =
-        "An account dataActor must return one result without waiting for a host operation or timer";
+        "An account dataActor must return one result. Await only fetch from exact:http and leave no timers running.";
     for draft in ["timer", "iterator", "promise"] {
         host.type_draft("before");
         assert_eq!(host.engine().resource("visits"), Some(&Value::Number(2.)));
@@ -257,5 +274,334 @@ fn account_actor_rejects_unfinished_calls_and_restarts() {
             Some(&Value::Number(1.)),
             "{draft}"
         );
+    }
+}
+
+#[test]
+fn account_actor_fetch_uses_the_login_without_exposing_it() {
+    for target in ["ios", "macos"] {
+        let (world, mut host) = client(
+            target,
+            r#"
+import { fetch } from "exact:http"
+export const grants = `net.fetch http://127.0.0.1:PORT
+net.fetch http://127.0.0.1:8081`
+export function change(): number { return 42 }
+let count = 0
+export async function visit(draft: string): Promise<number> {
+  if (!draft) return 0
+  if (draft === "other") return (await fetch("http://127.0.0.1:8081/", {})).status
+  const url = draft === "denied" ? "http://127.0.0.1:9" : "http://127.0.0.1:PORT/api/me"
+  if (draft === "manual") return (await fetch(url, {headers: { Authorization: "manual" }})).status
+  const first = fetch(url, {})
+  if (draft === "second" && (await fetch(url, {})).status !== 200) return -1
+  const response = await first
+  if (response.status !== 200 || !JSON.parse(new TextDecoder().decode(response.body)).subject) return -1
+  return ++count
+}
+"#,
+        );
+        host.sign_in(ACCOUNTS[0]);
+        let sent = host.carrier.handed();
+        host.type_draft("denied");
+        assert_eq!(host.carrier.handed(), sent);
+        let error = host
+            .engine()
+            .derive("refused")
+            .and_then(Value::as_str)
+            .unwrap();
+        assert!(error.contains("capability denied"), "{error}");
+        host.type_draft("manual");
+        assert_eq!(host.carrier.handed(), sent);
+        assert!(!host
+            .engine()
+            .derive("refused")
+            .and_then(Value::as_str)
+            .unwrap()
+            .is_empty());
+        host.type_draft("first");
+        assert_eq!(host.engine().resource("visits"), Some(&Value::Number(1.)));
+        world.provider().expire_access();
+        hold_requests(&mut host, "second", 2);
+        host.carrier.release();
+        host.settle();
+        assert_eq!(host.engine().resource("visits"), Some(&Value::Number(2.)));
+        assert_eq!(world.provider().refreshes(), 1);
+        let sent = host.carrier.bearers();
+        assert_eq!(sent.len(), 6);
+        assert!(sent[..4].iter().all(|s| s == &sent[0]));
+        assert!(sent[4] != sent[0] && sent[5] == sent[4]);
+
+        let (other, done) = hold(&mut host, "other");
+        assert!(other
+            .headers
+            .iter()
+            .all(|(name, _)| !name.eq_ignore_ascii_case("authorization")));
+        done(response(Vec::new(), Vec::new()));
+        host.settle();
+        assert_eq!(host.engine().resource("visits"), Some(&Value::Number(200.)));
+
+        for draft in ["body", "header"] {
+            let (_, done) = hold(&mut host, draft);
+            let token = sent.last().unwrap();
+            done(if draft == "body" {
+                response(
+                    Vec::new(),
+                    format!(r#"{{"subject":"{token}"}}"#).into_bytes(),
+                )
+            } else {
+                response(
+                    vec![("X-Echo".into(), token.clone())],
+                    br#"{"subject":"echo"}"#.to_vec(),
+                )
+            });
+            host.settle();
+            let error = host
+                .engine()
+                .derive("refused")
+                .and_then(Value::as_str)
+                .unwrap();
+            assert!(!error.is_empty() && !error.contains(token));
+            assert!(
+                error.contains("the server's answer could not be read"),
+                "{error}"
+            );
+        }
+
+        let (request, done) = hold(&mut host, "late");
+        let stale = host.origin.stale();
+        post(host.engine(), "sign-out", None);
+        host.origin.pump();
+        assert!(host.carrier.cancels().contains(&request.id));
+        done(response(Vec::new(), br#"{"subject":"old"}"#.to_vec()));
+        host.settle();
+        assert!(host.origin.stale() > stale);
+        host.sign_in(ACCOUNTS[1]);
+        host.type_draft("new login");
+        assert_eq!(host.engine().resource("visits"), Some(&Value::Number(1.)));
+    }
+}
+
+fn response(headers: Vec<(String, String)>, body: Vec<u8>) -> exact_apple_account_origin::Answer {
+    exact_apple_account_origin::Answer::Response {
+        status: 200,
+        headers,
+        body,
+    }
+}
+
+fn hold(host: &mut Host, draft: &str) -> (Request, exact_apple_account_origin::SendDone) {
+    hold_requests(host, draft, 1);
+    let held = host.carrier.held.lock().unwrap().pop().unwrap();
+    host.carrier.release();
+    held
+}
+
+fn hold_requests(host: &mut Host, draft: &str, count: usize) {
+    host.carrier.hold.store(true, SeqCst);
+    post(host.engine(), "draft", Some(draft));
+    wait_held(host, count);
+}
+
+fn wait_held(host: &mut Host, count: usize) {
+    loop {
+        let seen = host.signal.count();
+        host.origin.pump();
+        if host.carrier.held() == count {
+            return;
+        }
+        host.wait_after(seen);
+    }
+}
+
+const SHARED: &str = r#"
+import { fetch } from "exact:http"
+export const grants = "net.fetch http://127.0.0.1:PORT"
+const url = "http://127.0.0.1:PORT/api/me"
+let shared: Promise<number> | undefined
+let count = 0
+async function status() {
+  const response = await fetch(url, {})
+  if (response.status === 401 && (response.body.byteLength || response.headers["www-authenticate"])) return -1
+  return response.status
+}
+export async function visit(draft: string): Promise<number> {
+  if (draft === "shared") {
+    shared = status()
+    return await shared
+  }
+  if (draft === "timer") setTimeout(() => {}, 100)
+  return count
+}
+export async function change(): Promise<number> {
+  if (shared) count += await shared
+  count += await status()
+  return count
+}
+"#;
+
+#[test]
+fn a_second_actor_source_can_fetch_after_awaiting_the_first() {
+    for target in ["ios", "macos"] {
+        let (world, mut host) = client(target, SHARED);
+        host.sign_in(ACCOUNTS[0]);
+        for superseded in [false, true] {
+            hold_requests(&mut host, "shared", 1);
+            post(host.engine(), "write", None);
+            host.origin.pump();
+            if superseded {
+                // Replacing the resource must leave the mutation's shared promise alive.
+                post(host.engine(), "draft", Some("new"));
+                host.origin.pump();
+                world.provider().expire_access();
+            }
+            host.carrier.release();
+            host.settle();
+            if !superseded {
+                assert_eq!(host.engine().resource("visits"), Some(&Value::Number(200.)));
+            }
+            host.type_draft("read");
+            let sum = if superseded { 800. } else { 400. };
+            assert_eq!(host.engine().resource("visits"), Some(&Value::Number(sum)));
+        }
+        assert_eq!(world.provider().refreshes(), 1);
+    }
+}
+
+#[test]
+fn an_echoed_bearer_preserves_only_the_401_status_across_one_retry() {
+    for target in ["ios", "macos"] {
+        let (world, mut host) = client(target, SHARED);
+        host.sign_in(ACCOUNTS[0]);
+        hold_requests(&mut host, "shared", 1);
+        for attempt in 0..2 {
+            if attempt == 1 {
+                wait_held(&mut host, 1);
+            }
+            let (request, done) = host.carrier.held.lock().unwrap().pop().unwrap();
+            let bearer = request
+                .headers
+                .into_iter()
+                .find(|(name, _)| name == "Authorization")
+                .unwrap()
+                .1;
+            let token = bearer.strip_prefix("Bearer ").unwrap().as_bytes().to_vec();
+            done(exact_apple_account_origin::Answer::Response {
+                status: 401,
+                headers: vec![("WWW-Authenticate".into(), bearer)],
+                body: token,
+            });
+        }
+        host.carrier.release();
+        host.settle();
+        assert_eq!(world.provider().refreshes(), 1);
+        assert_eq!(host.engine().resource("visits"), Some(&Value::Number(401.)));
+    }
+}
+
+#[test]
+fn reset_and_containment_cancel_a_pending_actor_mutation() {
+    for target in ["ios", "macos"] {
+        let (_world, mut host) = client(target, SHARED);
+        host.sign_in(ACCOUNTS[0]);
+        host.carrier.hold.store(true, SeqCst);
+        for (action, draft) in [("reset", None), ("draft", Some("timer"))] {
+            post(host.engine(), "write", None);
+            wait_held(&mut host, 1);
+            let id = host.carrier.held_ids()[0];
+            post(host.engine(), action, draft);
+            host.settle();
+            assert!(host.carrier.cancels().contains(&id), "{action}");
+            assert_eq!(
+                host.engine().derive("outcome").and_then(Value::as_str),
+                Some("change: [js:retired]")
+            );
+        }
+    }
+}
+
+#[test]
+fn a_memory_fault_in_a_read_cancels_an_open_write() {
+    for target in ["ios", "macos"] {
+        let (world, mut host) = client(
+            target,
+            r#"
+import { fetch } from "exact:http"
+export const grants = "net.fetch http://127.0.0.1:PORT"
+let count = 0
+export function visit(draft: string): number {
+  if (draft === "overflow") return new ArrayBuffer(128 << 20).byteLength
+  return ++count
+}
+export async function change(): Promise<number> {
+  return (await fetch("http://127.0.0.1:PORT/api/me", { method: "POST" })).status
+}
+"#,
+        );
+        host.sign_in(ACCOUNTS[0]);
+        let sent = host.carrier.sends();
+        host.carrier.hold_tokens.store(true, SeqCst);
+        post(host.engine(), "write", None);
+        wait_held(&mut host, 1);
+        let id = {
+            let held = host.carrier.held.lock().unwrap();
+            let request = &held[0].0;
+            assert_eq!(request.method, "POST");
+            assert!(request
+                .headers
+                .iter()
+                .any(|(key, value)| key == "Authorization" && value.starts_with("Bearer ")));
+            request.id
+        };
+        host.type_draft("overflow");
+        let fault = host.engine().derive("refused").and_then(Value::as_str);
+        assert!(fault.is_some_and(|s| s.contains("[js:oom]")), "{fault:?}");
+        assert!(
+            host.carrier.cancels().contains(&id),
+            "write {id} still open"
+        );
+        host.carrier.release();
+        host.type_draft("again");
+        assert_eq!(host.engine().resource("visits"), Some(&Value::Number(1.)));
+        assert_eq!(host.carrier.sends(), sent);
+        assert_eq!(world.provider().refreshes(), 0);
+    }
+}
+
+#[test]
+fn issuer_fragments_are_local_on_direct_and_redirected_hops() {
+    for target in ["ios", "macos"] {
+        let (world, mut host) = client(target, &SHARED.replace("/api/me", "/api/me?q=%23#profile"));
+        host.sign_in(ACCOUNTS[0]);
+        hold_requests(&mut host, "shared", 1);
+        let (first, redirect) = host.carrier.held.lock().unwrap().pop().unwrap();
+        redirect(exact_apple_account_origin::Answer::Response {
+            status: 307,
+            headers: vec![("Location".into(), "/api/next#section".into())],
+            body: vec![],
+        });
+        wait_held(&mut host, 1);
+        let (next, done) = host.carrier.held.lock().unwrap().pop().unwrap();
+        done(response(vec![], vec![]));
+        host.carrier.release();
+        host.settle();
+        let origin = format!("http://127.0.0.1:{}", world.port);
+        let hops = [first, next].map(|request| {
+            (
+                request.url,
+                request
+                    .headers
+                    .iter()
+                    .any(|(key, _)| key == "Authorization"),
+            )
+        });
+        assert_eq!(
+            hops,
+            [
+                (format!("{origin}/api/me?q=%23"), true),
+                (format!("{origin}/api/next"), true)
+            ]
+        );
+        assert_eq!(host.engine().resource("visits"), Some(&Value::Number(200.)));
     }
 }

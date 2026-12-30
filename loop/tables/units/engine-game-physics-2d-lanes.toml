@@ -1,4 +1,4 @@
-check = "RUSTFLAGS='--cfg physics_lanes_check' cargo test --release --manifest-path game/physics/2d/Cargo.toml --lib -- --include-ignored --skip support_tests && RUSTFLAGS='--cfg physics_lanes_check' cargo test --release --manifest-path game/physics/2d/Cargo.toml --test stacks --test constraints --test sweep --test topology --test compounds --test kinematic --test cost_laws --test continuation"
+check = "RUSTFLAGS='--cfg physics_lanes_check' cargo test --release --manifest-path game/physics/2d/Cargo.toml --lib -- --include-ignored --skip support_tests && RUSTFLAGS='--cfg physics_lanes_check' cargo test --release --manifest-path game/physics/2d/Cargo.toml --test all -- stacks:: constraints:: sweep:: topology:: compounds:: kinematic:: cost_laws:: continuation::"
 
 builds = "The planar physics suites share a release build with lane checks enabled."
 exclusive = ["build-directory"]

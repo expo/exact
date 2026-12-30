@@ -102,6 +102,8 @@ pub struct DoorCapability {
     pub(crate) epoch: Option<u64>,
     #[cfg(feature = "account-actor")]
     pub(crate) actor: Option<String>,
+    #[cfg(feature = "account-actor")]
+    pub(crate) fetch: Option<crate::work::ActorFetch>,
     /// A request carrying the login's OAuth credential, sent for the first time: what it is
     /// sent again as after a refresh, once.
     pub(crate) resend: Option<Resend>,
@@ -865,6 +867,16 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         let held = committed.holding(opened, false, &mut || {
             if let Some(reply) = reply.take() {
                 #[cfg(feature = "account-actor")]
+                if let Some(fetch) = &capability.fetch {
+                    if capability.epoch == Some(engine.navigation_epoch())
+                        && fetch.owner.strong_count() != 0
+                        && fetch.answer.send(reply).is_ok()
+                    {
+                        verdict = Verdict::Accepted;
+                    }
+                    return;
+                }
+                #[cfg(feature = "account-actor")]
                 let reply =
                     if let Some(retired) = capability.retired_actor(engine.navigation_epoch()) {
                         if engine.retry_actor_read(&capability.inner) {
@@ -918,6 +930,11 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
     /// cancelled or superseded, under the same login and generation, it does not.
     pub(crate) fn admitted(&mut self, capability: &DoorCapability) -> bool {
         let engine = self.stage.asked(&capability.inner);
+        #[cfg(feature = "account-actor")]
+        if let Some(fetch) = &capability.fetch {
+            return fetch.owner.strong_count() != 0
+                && engine.is_some_and(|e| capability.epoch == Some(e.navigation_epoch()));
+        }
         engine.is_some_and(|engine| engine.admit(&capability.inner).is_ok())
     }
 
@@ -938,6 +955,8 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
             epoch: None,
             #[cfg(feature = "account-actor")]
             actor: None,
+            #[cfg(feature = "account-actor")]
+            fetch: None,
         }
     }
 
