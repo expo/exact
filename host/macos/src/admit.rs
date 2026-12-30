@@ -92,13 +92,17 @@ pub(crate) fn collection_product(
         ));
     }
     let collection = &compiled.plan;
+    let plan = collection.plan();
     let Some(account) = account_origin::select(dir, collection)? else {
+        reject_if!(exact_core_plan::native_tables::plan_uses_window_links(plan)
+            || exact_core_link::plan_uses_open_window(plan)
+            || !plan.route_windows.is_empty() =>
+            r#"A local macOS collection supports one window. Remove `target="_blank"`, named window targets and `openWindow`. Use a link in the current window."#);
         return exact_origin_start::check_installation_directory(collection, &compiled.directory)
             .map(|_| None)
             .map_err(|failure| format!("On macOS, {}", failure.message()));
     };
     let config = MacosAppConfig::load(dir)?;
-    let plan = collection.plan();
     let selected =
         crate::select::select_host(plan, &config, false, crate::select::Session::Account);
     let name = &collection.declaration().name;

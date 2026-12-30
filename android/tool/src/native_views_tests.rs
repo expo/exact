@@ -812,6 +812,21 @@ fn clipboard_pictures_through_generated_calls() {
     for (app, main, doubles) in [
         ("picture", "exact.android.WritePngTestKt", &png[..]),
         (
+            "paste-picture",
+            "exact.android.ReadImageTestKt",
+            &[
+                "android-paste",
+                "android-image/Graphics.kt",
+                "android-png/Activity.kt",
+                "android-png/Assets.kt",
+                "android-png/Content.kt",
+                "android-png/Cursor.kt",
+                "android-png/Files.kt",
+                "android-png/Uri.kt",
+                png[1],
+            ],
+        ),
+        (
             "image",
             "exact.android.WriteImageTestKt",
             &["android-image", png[0], png[1]],
