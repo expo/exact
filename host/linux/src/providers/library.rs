@@ -411,6 +411,6 @@ fn picture(
     } {
         answer
     } else {
-        Some(Err("the module panicked while it decoded this picture".into()))
+        Some(Err("the decoder of the module panicked".into()))
     }
 }

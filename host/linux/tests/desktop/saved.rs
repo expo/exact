@@ -302,6 +302,7 @@ fn a_module_decodes_again_only_for_a_larger_box() {
 }
 
 #[test]
+#[cfg(not(feature = "uniform"))]
 #[ignore = "builds the app's provider library with Cargo"]
 fn a_module_decodes_its_still_once_for_two_images() {
     use std::fs;

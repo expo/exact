@@ -348,10 +348,11 @@ fn a_module_gets_a_photo_only_if_the_installed_codec_cannot_read_it() {
     let mut oversized = HEIC.to_vec();
     oversized.resize((8 << 20) + 1, 0);
     assert!(matches!(load(missing, oversized), Loaded::Failed(_)));
-    assert_eq!(
-        calls.try_iter().collect::<Vec<_>>(),
-        [(HEIC.len(), (100, 100))]
-    );
+    let target = match cfg!(feature = "uniform") {
+        true => (2048, 2048),
+        false => (100, 100),
+    };
+    assert_eq!(calls.try_iter().collect::<Vec<_>>(), [(HEIC.len(), target)]);
 }
 
 #[cfg(all(feature = "providers", feature = "uniform"))]
