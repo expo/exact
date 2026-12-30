@@ -116,7 +116,15 @@ pub(super) fn hooks(
     crate::media::push_row_hooks(plan, &mut row_hooks);
     row_hooks.after_patch = crate::head::patch_end(authored.unwrap_or(plan), census);
     if routed && crate::route_scroll::enabled(plan) {
-        crate::route_scroll::wire_mount(&mut row_hooks);
+        // Mount precedes attribute writes. An adopted static row can have only its key.
+        row_hooks.mount = if plan.facts.route_options.mark_scrollers {
+            "routeScrollAdd(node,row.attrs?.['data-exact-scroll']!==undefined);"
+        } else {
+            "routeScrollAdd(node);"
+        };
+        row_hooks.record.push_str(
+            "if(row.scrollFrame!==undefined)routeScrollFrames.set(node,row.scrollFrame);",
+        );
     }
     let split = routed && crate::routes::split::active(plan, census);
     let media = plan.facts.media.enabled();

@@ -31,9 +31,21 @@ impl ReaderProjection {
         self.for_each_in(Members::Named, f);
     }
     fn for_each_in(&self, set: Members, mut f: impl FnMut(&TextNode)) {
+        self.visit_in(set, |node| {
+            f(node);
+            true
+        });
+    }
+    /// Visit nodes with an `id` in slot order until the callback returns false.
+    pub fn visit_named(&self, f: impl FnMut(&TextNode) -> bool) {
+        self.visit_in(Members::Named, f);
+    }
+    fn visit_in(&self, set: Members, mut f: impl FnMut(&TextNode) -> bool) {
         if let Some(sets) = &self.sets {
-            sets.for_each(set, |slot| {
-                self.nodes.at(slot, |h| f(&self.nodes.read_row(h)));
+            sets.visit(set, |slot| {
+                self.nodes
+                    .at(slot, |h| f(&self.nodes.read_row(h)))
+                    .unwrap_or(true)
             });
         }
     }
@@ -153,10 +165,7 @@ impl ReaderProjection {
             if accepts(id) {
                 return Some(id);
             }
-            id = self.nodes.at(id.slot, |h| {
-                let row = self.nodes.read_row(h);
-                (row.id == id).then(|| row.layout?.parent).flatten()
-            })??;
+            id = self.prior_row(id, |row| row.layout?.parent)??;
         }
     }
     /// Read each mounted node once, in displayed preorder.
@@ -215,10 +224,7 @@ impl ReaderProjection {
         } else {
             *self.numbers.get(number.into())?
         };
-        self.nodes.at(id.slot, |h| {
-            let row = self.nodes.read_row(h);
-            (row.id == id).then(|| read(&row))
-        })?
+        self.prior_row(id, read)
     }
     pub fn node_at(&self, index: u32) -> Option<TextNode> {
         self.nodes.select(index)

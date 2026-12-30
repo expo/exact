@@ -998,6 +998,7 @@ fn prepare_inner(
         Default::default()
     };
     census.literal_regions = literal_regions;
+    plan.facts.route_options.mark_scrollers = plan.needs_scroll_marks(options.development);
     let baked_stack = census.split_regions && !regions::stack_views(&plan).is_empty();
     // Startup transports run before the document can fence a change of login.
     census.route_launch = !account && standalone && snapshot.is_none();
