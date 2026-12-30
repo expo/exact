@@ -464,6 +464,11 @@ exclude_libs=" -C link-arg=-Wl,--exclude-libs,ALL"
 # That option would hide the sanitizer's entry points, which a dependency defines.
 [ "$has_clipboard_html$has_clipboard_png" = 00 ] || exclude_libs=""
 rustflags="--cfg exact_android_canvas --cfg exact_native"
+has_world=0
+if [ -n "$world_game" ]; then
+    has_world=1
+    rustflags="$rustflags --cfg exact_android_world"
+fi
 if [ "$has_quiet_push" = 1 ]; then
     rustflags="--cfg exact_quiet_push $rustflags"
 fi
@@ -857,6 +862,7 @@ for option in \
     "$has_image_sizes:images:Java_exact_android_images_ImageNative_report;" \
     "$has_placement:placement:Java_exact_android_PlacementNative_*;" \
     "$has_open_url:url:Java_exact_android_OpenUrlNative_take;" \
+    "$has_world:world:Java_exact_android_WorldMotionNative_*;" \
     "$has_surfaces:surfaces:Java_exact_android_SurfaceNative_*;" \
     "$has_haptics:haptics:Java_exact_android_HapticNative_take;" \
     "$has_sounds:sounds:Java_exact_android_SoundNative_*;" \
@@ -1289,6 +1295,11 @@ elif [ "$has_surfaces" = 1 ]; then
     set -- "$@" "$host_dir/world/$surface_keyboard" "$host_dir/world/ExactSurfaceHost.kt" "$host_dir/world/SurfaceNative.kt"
 fi
 [ "$has_quiet_push" = 0 ] || set -- "$@" "$host_dir/push/QuietPush.kt"
+# release.kt constructs the messaging service. Compile them together when the app has modules.
+module_inputs=$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures$has_show_file
+if [ "$module_inputs" = 00000 ] && [ -f "$nv_stage/src/CarMessagingService.kt" ]; then
+    set -- "$@" "$nv_stage/src/CarMessagingService.kt"
+fi
 if [ "$has_native_views$has_local_calls" = 00 ]; then
     for name in ExactProtocol LauncherIcons; do
         [ ! -f "$nv_stage/src/$name.kt" ] || set -- "$@" "$nv_stage/src/$name.kt"
@@ -1313,7 +1324,7 @@ else
         compile_host "$@"
     fi
 
-    if [ "$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures$has_show_file" != "00000" ]; then
+    if [ "$module_inputs" != "00000" ]; then
         mkdir -p "$stage/app-module-classes"
         app_module_cp="$android_jar:$kotlin_stdlib"
         for lib in "$nv_stage/exact-native-api.jar" "$nv_stage"/src/*.jar; do

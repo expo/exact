@@ -949,7 +949,7 @@ struct MacVideoSeek {{
   }
   let paint: ExactScenePaint? = snapshot.row(id, .paint)
   vid.axHidden = snapshot.isAccessibilityHidden(id)
-"#, ready, report, r#"  vid.configure(
+"#, ready, report, optional(selected.video_start, "  shareVideoRates(vid, host)\n"), r#"  vid.configure(
     source: src, flags: row?.flags ?? 1, fit: row?.fit ?? 0, label: snapshot.name(id), paint: paint,
     volume: row?.volume ?? 1, rate: row?.rate ?? 1, position: row?.position ?? -1,
     viewport: (snapshot.node(id)?.frame.size ?? .zero, SceneVideoView.displayScale(host.window)))

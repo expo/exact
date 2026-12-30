@@ -278,7 +278,7 @@ fn seeded_a_picked_file_is_its_own_bytes_for_as_long_as_the_window_has_it() {
     );
     ready.recv_timeout(GIVE_UP).unwrap();
     std::fs::write(&window.clip, b"changed").unwrap();
-    assert!(!copies.finish(host).unwrap());
+    assert_eq!(copies.finish(host).unwrap(), None);
     let path = host.text("path").unwrap();
     let name = path.as_str();
     assert!(name.starts_with("app:/tmp/picked/"));

@@ -184,6 +184,9 @@
 -keep class exact.android.DynamicPaletteNative {
     public static native <methods>;
 }
+-keep class exact.android.AtomNative {
+    public static native <methods>;
+}
 -keep class exact.android.MarkdownNative {
     public static native <methods>;
 }
@@ -224,6 +227,9 @@
     private static native <methods>;
     private void onNativeMessage();
     private byte[] onNativeGlyph(java.lang.String, int, boolean, float, java.lang.String);
+}
+-keep class exact.android.WorldMotionNative {
+    public static native <methods>;
 }
 -keep class exact.android.SurfaceNative {
     public static native <methods>;
