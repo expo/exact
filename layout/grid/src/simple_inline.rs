@@ -17,11 +17,12 @@ use exact_layout::*;
 use placer::{search_cells, Cell, Placer};
 use room::{leaves_room, room_for_only_column};
 use support::{
-    accumulate_simple_col, can_reuse_prebuilt, check_auto_min_col, col_span_area_x, fits_unwrapped,
-    follows_content, grow_flexible_track, init_simple_cols, insert_or_reuse_childless,
-    is_simple_space, knows_image_widths, least_height, least_row_height, least_width, limits_read,
-    max_content_sum, positioned_item_offset, record_grid_child_obs, simple_item_geometry,
-    solve_childless_item, widths_read, ItemNat, PlacedGridItem, PrebuiltGuard, Took,
+    accumulate_simple_col, can_reuse_prebuilt, check_auto_min_col, col_span_area_x, exceeds_share,
+    fits_unwrapped, follows_content, grow_flexible_track, init_simple_cols,
+    insert_or_reuse_childless, is_simple_space, knows_image_widths, least_height, least_row_height,
+    least_width, limits_read, max_content_sum, positioned_item_offset, record_grid_child_obs,
+    simple_item_geometry, solve_childless_item, widths_read, ItemNat, PlacedGridItem,
+    PrebuiltGuard, Took,
 };
 use support::{by_order, has_equal_columns, is_square_tile, tiles_fill_rows, tiles_width};
 
@@ -755,9 +756,12 @@ pub(crate) fn try_answer_cold_grid(
     }
 
     let is_tile = |it: &PlacedGridItem| is_square_tile(tree.style(it.node));
-    if solvers.admits_tiles && cols.iter().any(|col| col.base != cols[0].base) {
+    if solvers.admits_tiles
+        && (cols.iter().any(|col| col.base != cols[0].base) || exceeds_share(cols, cols, 0))
+    {
         // A row of squares is as high as its widest column, and gives each column that width. A
-        // square that holds one column leaves the others another share.
+        // square that holds one column leaves the others another share. Equal columns can do so too,
+        // by a unit, if their share is less in binary32.
         if tiles_fill_rows(tree, items, ncols) {
             let widest = cols.iter().map(|col| col.base).max()?;
             init_simple_cols(columns, Some(basis_x), calc, cols)?;
