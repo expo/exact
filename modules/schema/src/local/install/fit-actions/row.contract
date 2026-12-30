@@ -12,6 +12,7 @@ component App:
     picked = value
   view:
     column:
-      fit-actions items=choices activated=choose width="100%" min-height=1
+      fit-actions items=choices activated=choose width="100%" min-height=1 testId="row"
+      fit-actions items=[hard, easy] tabindex=-1 width="100%" min-height=1 testId="aside"
       button "Next" press=advance disabled=(stage == 3) testId="next"
       text picked testId="picked"

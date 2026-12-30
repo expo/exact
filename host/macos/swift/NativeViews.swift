@@ -1,4 +1,9 @@
 import AppKit
+import ExactAppModules
+
+extension SceneNativeViewContainer: ExactButtonNavigation {
+  var visitsButtons: Bool { macKeyboardNavigation || NSApp.isFullKeyboardAccessEnabled }
+}
 
 @MainActor func macNativeView(_ kind: UInt32, _ old: NSView?) -> NSView? {
   guard kind == SceneKind.nativeview.rawValue else { return nil }
@@ -19,19 +24,25 @@ import AppKit
   private struct Stop {
     let id: UInt32
     weak var target: NSView?
+    weak var exit: NSView?
     let occupied: Bool
   }
   private var stops: [Stop] = []
 
   func changed(_ resolve: (UInt32) -> NSView?) -> Bool {
-    stops.contains { ($0.occupied && $0.target == nil) || resolve($0.id) !== $0.target }
+    stops.contains { stop in
+      let target = resolve(stop.id)
+      return (stop.occupied && stop.target == nil) || target !== stop.target
+        || target.map(macModuleExit) !== stop.exit
+    }
   }
 
   mutating func reset() { stops.removeAll(keepingCapacity: true) }
 
   mutating func record(_ id: UInt32, in host: SessionView, target: NSView?) {
     if host.views[id] is SceneNativeViewContainer {
-      stops.append(Stop(id: id, target: target, occupied: target != nil))
+      stops.append(
+        Stop(id: id, target: target, exit: target.map(macModuleExit), occupied: target != nil))
     }
   }
 }
@@ -57,6 +68,11 @@ func macModuleHolds(_ view: NSView, _ next: NSView) -> Bool {
     end = next
   }
   return end
+}
+
+@MainActor func linkMacKeyView(_ entry: NSView, to next: NSView) {
+  let exit = macModuleExit(entry)
+  exit.nextKeyView = exit === next && macModule(entry) != nil ? nil : next
 }
 
 /// The native view outside the Tab order that `view` is about to leave.
@@ -87,7 +103,7 @@ func macModuleHolds(_ view: NSView, _ next: NSView) -> Bool {
     let stop = host.contentStop(beside: id, in: snapshot, owner, forward: forward)
   else { return }
   // Link a module outside the cycle to its neighbour for this move alone.
-  (forward ? view : stop).nextKeyView = forward ? stop : view
+  (forward ? macModuleExit(view) : stop).nextKeyView = forward ? stop : view
   host.keyViewLoopDirty = true
 }
 

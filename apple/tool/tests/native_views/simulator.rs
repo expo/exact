@@ -178,7 +178,7 @@ fn fit_actions_tracks_width_and_text_size() -> exact_apple_tool::Result<()> {
     );
     args.extend(["-o".into(), probe.display().to_string()]);
     run_swift(&args, out)?;
-    let mut device = Simulator::named("i15675-fit-actions")?;
+    let mut device = Simulator::named("fit-actions")?;
     let result = device.run_probe(&probe);
     device.delete()?;
     let output = result?;

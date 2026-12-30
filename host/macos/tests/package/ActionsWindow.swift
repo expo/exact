@@ -16,9 +16,12 @@ extension ExactMacAppDelegate {
         RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
     }
-    func controls() -> [NSButton] {
-      host.views.values.compactMap { ($0 as? SceneNativeViewContainer)?.instance?.view }
-        .flatMap { $0.subviews.compactMap { $0 as? NSButton } }
+    func container(_ name: String) -> SceneNativeViewContainer? {
+      guard let id = host.testIds.first(where: { $0.value == name })?.key else { return nil }
+      return host.views[id] as? SceneNativeViewContainer
+    }
+    func controls(_ name: String = "row") -> [NSButton] {
+      container(name)?.instance?.view.subviews.compactMap { $0 as? NSButton } ?? []
     }
     let full = ["Beaucoup trop difficile", "Trop facile"]
     let compact = ["Trop\ndifficile", "Trop\nfacile"]
@@ -68,7 +71,16 @@ extension ExactMacAppDelegate {
         }
       }
     }
+    let aside = controls("aside")
+    precondition(aside.count == 2 && window.makeFirstResponder(aside[0]))
+    tab(buttons[1], back: true)
+    host.rebuildKeyViewLoopIfNeeded()
+    tab(buttons[0], back: true)
+    tab(buttons[1])
+    precondition(window.makeFirstResponder(aside[1]))
     tab(next)
+    host.rebuildKeyViewLoopIfNeeded()
+    precondition(aside[0].nextKeyView === aside[1] && aside[1].nextKeyView == nil)
     for order in [[buttons[1], buttons[0]], [buttons[0]]] {
       precondition(host.performAccessiblePress(nextID))
       wait("Wrong order") { controls().sorted { $0.frame.minX < $1.frame.minX } == order }
@@ -86,5 +98,51 @@ extension ExactMacAppDelegate {
     tab(last)
     tab(buttons[0])
     tab(last, back: true)
+
+    precondition(window.makeFirstResponder(aside[1]))
+    tab(buttons[0])
+    host.rebuildKeyViewLoopIfNeeded()
+    precondition(aside[1].nextKeyView == nil)
+    tab(last)
+
+    let instance = container("row")!.instance!
+    let a = #"{"id":"hard","titles":["One"]}"#
+    let b = #"{"id":"easy","titles":["Two"]}"#
+    func replace(_ records: [String]) {
+      try! instance.setProps(["items": "[" + records.joined(separator: ",") + "]", "spacing": "8"])
+      host.rebuildKeyViewLoopIfNeeded()
+    }
+    replace([b, a])
+    precondition(last.nextKeyView === buttons[0] && buttons[0].nextKeyView === last)
+    tab(buttons[0])
+    tab(last)
+    replace([b])
+    precondition(last.nextKeyView == nil)
+    replace([])
+    precondition(host.firstContentStop == nil)
+    replace([b])
+    let one = controls()[0]
+    replace([b, a])
+    let two = controls()[1]
+    precondition(two.nextKeyView === one)
+    one.title = "Unchanged"
+    replace([b, a])
+    precondition(one.title == "Unchanged")
+    precondition(window.makeFirstResponder(one))
+    tab(two)
+    tab(one)
+    one.refusesFirstResponder = true
+    precondition(!one.canBecomeKeyView)
+    one.refusesFirstResponder = false
+
+    let row = instance.view
+    row.frame.size.width = 208
+    replace([#"{"id":"easy","titles":["A very long word and a lot of words to wrap here"]}"#, a])
+    let required = one.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: 100, height: 10000))
+    precondition(
+      required.height > one.intrinsicContentSize.height && one.frame.height >= required.height)
+    row.frame.size.width = 4
+    row.layoutSubtreeIfNeeded()
+    precondition(controls().allSatisfy { $0.frame.minX >= 0 && $0.frame.maxX <= 4 })
   }
 }

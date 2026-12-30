@@ -5,7 +5,13 @@ import enum ExactModules.ModuleCallError
 #if os(macOS)
   import AppKit
   private final class ActionButton: NSButton {
-    override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+    override var canBecomeKeyView: Bool {
+      guard window != nil, isEnabled, !refusesFirstResponder, !isHiddenOrHasHiddenAncestor
+      else { return false }
+      let ancestors = sequence(first: self as NSView, next: { $0.superview })
+      let host = ancestors.lazy.compactMap { $0 as? ExactButtonNavigation }.first
+      return host?.visitsButtons ?? super.canBecomeKeyView
+    }
   }
 #else
   import UIKit
@@ -57,10 +63,12 @@ private final class ActionRow: ExactNativeView {
   private var selected: Int?
 
   func update(_ next: [FitAction], gap: CGFloat) {
+    guard items != next || self.gap != gap else { return }
     self.gap = gap
     var previous = Dictionary(uniqueKeysWithValues: zip(items.map(\.id), buttons))
     #if os(macOS)
       let successor = buttons.last?.nextKeyView
+      let wraps = buttons.contains { $0 === successor }
       for button in buttons { button.nextKeyView = nil }
     #endif
     items = next
@@ -79,7 +87,7 @@ private final class ActionRow: ExactNativeView {
     for button in previous.values { button.removeFromSuperview() }
     #if os(macOS)
       for (a, b) in zip(buttons, buttons.dropFirst()) { a.nextKeyView = b }
-      buttons.last?.nextKeyView = successor
+      buttons.last?.nextKeyView = wraps ? (buttons.count > 1 ? buttons.first : nil) : successor
       let children = buttons.compactMap(\.cell)
       setAccessibilityChildren(children)
       setAccessibilityChildrenInNavigationOrder(children)
@@ -156,23 +164,36 @@ private final class ActionRow: ExactNativeView {
     }
     guard bounds.width > 0 else { return }
     if sizes.isEmpty { measure() }
-    let step = (bounds.width + gap) / CGFloat(buttons.count)
-    let width = max(0, step - gap)
-    let index = sizes.firstIndex { $0.width <= width } ?? sizes.indices.last
-    let height = index.map { sizes[$0].height } ?? 0
-    if let index {
-      #if os(macOS)
-        let rtl = userInterfaceLayoutDirection == .rightToLeft
-      #else
-        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
-      #endif
-      for (i, button) in buttons.enumerated() {
-        if selected != index { configure(button, items[i], index) }
-        let x = CGFloat(rtl ? buttons.count - 1 - i : i) * step
-        button.frame = CGRect(x: x, y: 0, width: width, height: height)
+    let count = CGFloat(buttons.count)
+    let spacing = gap * (count - 1) < bounds.width ? gap : 0
+    let width = (bounds.width - spacing * (count - 1)) / count
+    let step = width + spacing
+    let index = sizes.firstIndex { $0.width <= width } ?? sizes.count - 1
+    if selected != index {
+      for (button, item) in zip(buttons, items) { configure(button, item, index) }
+      selected = index
+    }
+    var height = sizes[index].height
+    if sizes[index].width > width {
+      let limit = CGSize(width: width, height: .greatestFiniteMagnitude)
+      for button in buttons {
+        #if os(macOS)
+          let needed = button.cell!.cellSize(forBounds: CGRect(origin: .zero, size: limit))
+        #else
+          let needed = button.sizeThatFits(limit)
+        #endif
+        height = max(height, ceil(needed.height))
       }
     }
-    selected = index
+    #if os(macOS)
+      let rtl = userInterfaceLayoutDirection == .rightToLeft
+    #else
+      let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+    #endif
+    for (i, button) in buttons.enumerated() {
+      let x = CGFloat(rtl ? buttons.count - 1 - i : i) * step
+      button.frame = CGRect(x: x, y: 0, width: width, height: height)
+    }
     // The host uses the reported aspect ratio when the row has an explicit width.
     publish(CGSize(width: bounds.width, height: height))
   }

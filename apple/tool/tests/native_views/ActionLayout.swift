@@ -45,6 +45,19 @@ import UIKit
     _ = row.perform(NSSelectorFromString(action), with: buttons[1])
     precondition(events.count == 1 && events[0].contains("activated") && events[0].contains("easy"))
     precondition(check(600, 0) == initial)
+    let long = FitAction(
+      id: "hard", titles: ["A very long word and a lot of words to wrap here"], symbol: "minus")
+    let short = FitAction(id: "easy", titles: ["Two"], symbol: nil)
+    try instance.update(.init(items: [long, short], spacing: 8))
+    row.frame.size.width = 208
+    row.layoutIfNeeded()
+    let label = buttons[0].titleLabel!
+    precondition(label.frame.height > initial && buttons[0].bounds.contains(label.frame))
+    precondition(sizes.last?.height == buttons[0].bounds.height)
+    row.frame.size.width = 4
+    row.layoutIfNeeded()
+    precondition(buttons.allSatisfy { $0.frame.minX >= 0 && $0.frame.maxX <= 4 })
+    try instance.update(.init(items: items, spacing: 8))
     row.traitOverrides.preferredContentSizeCategory = .accessibilityLarge
     row.traitOverrides.displayScale = 2
     row.updateTraitsIfNeeded()

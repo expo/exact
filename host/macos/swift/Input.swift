@@ -75,7 +75,7 @@ extension SessionView {
         (keyGroups.rank(other, snapshot) ?? macTabRank(snapshot, other) ?? 0) >= 0,
         target.canBecomeKeyView
       else { continue }
-      return target
+      return forward ? target : macModuleExit(target)
     }
     return nil
   }
@@ -103,8 +103,8 @@ extension SessionView {
         ranked.append((rank, view))
       } else if rank == 0 {
         focusables.append(view)
-      } else if let next = view.nextKeyView, !macModuleHolds(view, next) {
-        view.nextKeyView = nil
+      } else {
+        macModuleExit(view).nextKeyView = nil
       }
     }
     if !ranked.isEmpty {
@@ -119,7 +119,7 @@ extension SessionView {
     let root = owner === window ? self : owner.contentView
     root?.nextKeyView = firstContentStop
     for (index, view) in focusables.enumerated() {
-      macModuleExit(view).nextKeyView = focusables[(index + 1) % focusables.count]
+      linkMacKeyView(view, to: focusables[(index + 1) % focusables.count])
     }
     restoreRootResponder()
   }
