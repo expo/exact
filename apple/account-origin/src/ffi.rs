@@ -210,6 +210,20 @@ pub unsafe extern "C" fn exact_account_origin_begin(
     Box::into_raw(Box::new(product)).cast()
 }
 
+/// # Safety
+/// Install once on the live origin before its first pump. The callbacks must
+/// remain valid until every socket has released its event context.
+#[cfg(feature = "account-sockets")]
+#[no_mangle]
+pub unsafe extern "C" fn exact_actor_socket_install(
+    raw: *mut c_void,
+    open: exact_apple_session::actor_sockets::Open,
+    control: exact_apple_session::actor_sockets::Control,
+) {
+    product(raw).origin.sockets =
+        Some(exact_apple_session::actor_sockets::Transport { open, control });
+}
+
 unsafe fn product<'a>(raw: *mut c_void) -> &'a mut Product {
     &mut *raw.cast::<Product>()
 }
