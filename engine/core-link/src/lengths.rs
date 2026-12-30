@@ -640,7 +640,9 @@ pub(super) fn open_results(
         let mut results: Vec<_> = traced.results.iter().map(|&v| (v, whole, kept)).collect();
         // A root box applies a field that it reads at once. An action, a condition or an index can
         // leave out any other field or entry.
-        let applied = body == first && !traced.branches && binding_arm(plan, index).is_none();
+        let applied = std::cell::LazyCell::new(|| {
+            body == first && !traced.branches && binding_arm(plan, index).is_none()
+        });
         let mut visited = BTreeSet::new();
         let mut joined = BTreeSet::new();
         let mut before_number = BTreeSet::new();
@@ -654,7 +656,7 @@ pub(super) fn open_results(
             }
             if let Some(parts) = traced.parts(plan, value) {
                 let field = matches!(detail, Detail::Source(_));
-                let kept = kept || field && !applied;
+                let kept = kept || field && !*applied;
                 results.extend(parts.into_iter().map(|v| (v, whole, kept)));
                 continue;
             }

@@ -424,6 +424,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut asks = Vec::new();
         #[cfg(feature = "videos")]
         let mut seeks = Vec::new();
+        // The last visit of the screens that expired.
+        #[cfg(all(feature = "videos", feature = "account"))]
+        let mut retired = 0;
         #[cfg(feature = "surfaces")]
         let mut drawn = surface::Told::default();
         let mut hold = None;
@@ -549,6 +552,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     previous = None;
                     hold = None;
                     live = LiveRegions::default();
+                    #[cfg(feature = "videos")]
+                    {
+                        seeks.clear();
+                        retired = visits.serial;
+                    }
                     let blank = Frame {
                         size: (1, 1),
                         screen: account::Screen::Waiting,
@@ -1059,6 +1067,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 Action::Drawn(_) => {
                     host.input(action)?;
                     continue;
+                }
+                // The next screen can give its video the same node and generation.
+                #[cfg(all(feature = "videos", feature = "account"))]
+                Action::Played(event) if event.target.visit <= retired || screen.expired() => {
+                    continue
                 }
                 #[cfg(feature = "videos")]
                 Action::Played(_) => {

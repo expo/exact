@@ -10,7 +10,7 @@ pub const PART: &str = "+video";
 pub const REPAIR: &str =
     "This presenter was built without the video player. Install it again with the `videos` Cargo feature.";
 
-const WINDOW: &str = "This Linux window plays no video. An app plays none with a collection, an account, native modules, live activities, signed updates, server regions or a game. Leave the video out of the Linux entry.";
+const WINDOW: &str = "This Linux window plays no video. An app plays none with live activities, signed updates, server regions or a game. Leave the video out of the Linux entry.";
 const SOURCE: &str = "Linux plays a video from the app's own files or from an https address. Give it a literal `src`, or a choice of literals, such as \"assets/clip.mp4\" or \"https://example.com/clip.m3u8\". A file of the app is an .mp4, .m4v, .mov or .webm.";
 const START: &str = "Remove `-exact-video-start` from the video. On Linux it chooses the start of an https .m3u8 stream, which this `src` does not name.";
 /// What the admission calls a video that asks for the system's controls.
@@ -61,7 +61,7 @@ fn sources(plan: &Plan, node: &NodesRow) -> Option<BTreeSet<String>> {
 }
 
 pub(super) fn admit(app: &App, plan: &Plan) -> Result<(), Refusals> {
-    let whole = match window(app, plan) {
+    let whole = match window(app) {
         false => Err(WINDOW),
         true if cfg!(not(feature = "videos")) => Err(REPAIR),
         true => Ok(()),
@@ -149,17 +149,22 @@ pub(super) fn takes(plan: &Plan, row: &NodesRow, binding: &BindingsRow) -> bool 
     node(plan, row) && read.iter().any(|&prop| binding.is_prop(prop))
 }
 
-fn window(app: &App, plan: &Plan) -> bool {
-    let provider = app.provider(plan);
+fn window(app: &App) -> bool {
+    use super::Payload;
     let own = match &app.payload {
-        None => true,
+        None | Some(Payload::Device(_)) => true,
         #[cfg(feature = "facts")]
-        Some(super::Payload::Facts(_)) => true,
+        Some(Payload::Facts(_)) => true,
         #[cfg(feature = "script")]
-        Some(super::Payload::Script(_) | super::Payload::Documents(..)) => true,
+        Some(Payload::Script(_) | Payload::Documents(..) | Payload::DeviceScript(..)) => true,
         #[cfg(feature = "queries")]
-        Some(super::Payload::Queries(_)) => true,
+        Some(Payload::Queries(_)) => true,
+        #[cfg(feature = "providers")]
+        Some(Payload::Providers(_)) => true,
+        #[cfg(feature = "account")]
+        Some(Payload::Account(_)) => true,
+        #[allow(unreachable_patterns, reason = "a build can link none of the others")]
         Some(_) => false,
     };
-    own && app.world.is_none() && app.regions.is_none() && !provider.collection()
+    own && app.world.is_none() && app.regions.is_none()
 }
