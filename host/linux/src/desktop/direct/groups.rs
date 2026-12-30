@@ -5,6 +5,19 @@ use super::*;
 use std::collections::HashSet;
 
 impl Model {
+    /// The controls to search for groups. An app that can have none searches nothing.
+    fn grouped(&self) -> Option<&[Control]> {
+        let controls = self.frame.groups.then_some(&*self.frame.controls)?;
+        #[cfg(test)]
+        self.scans.set(self.scans.get() + 1);
+        Some(controls)
+    }
+
+    /// The toolbar or grid with built-in keys around a control.
+    pub(super) fn group_of(&self, member: Target) -> Option<&Control> {
+        recovery::owner(self.grouped()?, member).filter(|owner| owner.keys.is_some())
+    }
+
     /// Before a frame leaves, remember a neighbour of each last member of a group that goes.
     pub(super) fn keep_stops(&mut self, old: &[Control]) {
         let controls = &self.frame.controls;
@@ -24,8 +37,10 @@ impl Model {
 
     /// The members of toolbars and grids that Tab passes over.
     pub(super) fn passed(&self) -> HashSet<Target> {
-        let controls = &self.frame.controls;
         let mut passed = HashSet::new();
+        let Some(controls) = self.grouped() else {
+            return passed;
+        };
         for owner in controls.iter().filter(|c| c.keys.is_some()) {
             let group = recovery::read_direct(controls, owner);
             let focused = |t: &Target| self.focused == Some(Hit::Control(*t));
@@ -43,10 +58,7 @@ impl Model {
 
     /// Whether the focused control is in a toolbar or a grid that has the arrow keys.
     pub(super) fn in_group(&self) -> bool {
-        let Some(Hit::Control(focused)) = self.focused else {
-            return false;
-        };
-        recovery::owner(&self.frame.controls, focused).is_some_and(|owner| owner.keys.is_some())
+        matches!(self.focused, Some(Hit::Control(t)) if self.group_of(t).is_some())
     }
 
     /// Move the focus within its toolbar or grid. False leaves the key to the focused control.
@@ -65,7 +77,7 @@ impl Model {
             return false;
         };
         let controls = &self.frame.controls;
-        let moved = recovery::owner(controls, focused).and_then(|owner| {
+        let moved = self.group_of(focused).and_then(|owner| {
             let group = recovery::read_direct(controls, owner);
             let at = group.stops.iter().position(|&t| t == focused)?;
             let order = key_order(&group.cells, at, owner.keys?, step, control, owner.rtl)?;

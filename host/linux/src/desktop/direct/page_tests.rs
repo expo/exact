@@ -1086,6 +1086,9 @@ fn keys_move_in_groups_on_wayland() {
     let side = update.nodes.iter().find(|(_, n)| n.label() == Some("Side"));
     let upright = Some(accesskit::Orientation::Vertical);
     assert_eq!(side.unwrap().1.orientation(), upright);
+    let mut links = update.nodes.iter();
+    let link = links.find(|(_, n)| n.label() == Some("Left page"));
+    assert_eq!(link.unwrap().1.role(), accesskit::Role::Link);
     window.host.focus(window.find("Before"));
     for (at, &(name, words)) in crate::desktop::groups::KEYS.iter().enumerate() {
         window.key(name);
@@ -1094,6 +1097,47 @@ fn keys_move_in_groups_on_wayland() {
         }
         let focused = window.host.focused;
         assert_eq!(focused, window.find(words), "{name} to {words}, step {at}");
+    }
+}
+
+#[test]
+fn a_toolbar_that_turns_has_the_other_arrows_on_wayland() {
+    let mut window = Window::open(crate::desktop::groups::TURNS, 1);
+    window.host.window_focus(true);
+    window.key("Tab");
+    window.key("Down");
+    assert_eq!(window.host.focused, window.find("Two"));
+    window.host.hover(20., 20.);
+    window.next();
+    for (key, name) in [("Down", "Two"), ("Right", "One")] {
+        window.key(key);
+        assert_eq!(window.host.focused, window.find(name), "{key} to {name}");
+    }
+}
+
+#[test]
+fn an_app_without_a_group_searches_for_none_on_wayland() {
+    let source = r#"component App:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    column:
+      button "Add" press=add
+      row role="ROLE":
+        button "Other"
+      text n
+"#;
+    for (role, searches) in [("group", false), ("toolbar", true)] {
+        let mut window = Window::open(&source.replace("ROLE", role), 1);
+        window.host.window_focus(true);
+        for key in ["Tab", "space", "Tab", "Left", "Down", "Tab"] {
+            window.key(key);
+            if key == "space" {
+                window.next();
+            }
+        }
+        assert_eq!(window.host.scans.get() > 0, searches, "{role}");
     }
 }
 

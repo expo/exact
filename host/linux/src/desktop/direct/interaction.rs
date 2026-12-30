@@ -747,8 +747,8 @@ impl Model {
         self.focused = hit;
         self.dirty = self.frame.size != (0, 0);
         let Some(Hit::Control(t)) = hit else { return };
-        if let Some(group) = recovery::owner(&self.frame.controls, t).filter(|c| c.keys.is_some()) {
-            self.stops.insert(node(group.target), node(t));
+        if let Some(group) = self.group_of(t).map(|c| c.target) {
+            self.stops.insert(node(group), node(t));
         }
         let field = |c: &&Control| c.target == t && c.kind == Kind::Field;
         let Some(c) = self.frame.controls.iter().find(field) else {

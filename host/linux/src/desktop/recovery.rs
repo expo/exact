@@ -183,16 +183,16 @@ pub(super) fn read(
     selected: impl Fn(Target) -> bool,
     sides: impl Fn(Target, &Widget) -> (f64, f64),
 ) -> Group {
-    let mut group = Group::new(owner.role == Role::Grid);
+    let mut group = Group::new(owner.written == Role::Grid);
     let mut stack = vec![(owner.widget.clone(), Place::default(), false)];
     while let Some((widget, mut place, mut hidden)) = stack.pop() {
         if widget != owner.widget {
             if let Some(&(target, native)) = nodes.get(&widget) {
-                if boundary(native.role) || !widget.is_sensitive() {
+                if boundary(native.written) || !widget.is_sensitive() {
                     continue;
                 }
                 hidden |= native.hidden();
-                place = place.child(target.node, native.role, selected(target), || {
+                place = place.child(target.node, native.written, selected(target), || {
                     sides(target, &widget)
                 });
                 if member(native.kind) {
@@ -216,8 +216,8 @@ pub(super) fn replacements(
         return None;
     }
     let owner = std::iter::successors(current.parent, |p| old.get(p)?.parent)
-        .find_map(|p| old.get(&p).filter(|n| boundary(n.role)))?;
-    if !matches!(owner.role, Role::Grid | Role::Toolbar)
+        .find_map(|p| old.get(&p).filter(|n| boundary(n.written)))?;
+    if !matches!(owner.written, Role::Grid | Role::Toolbar)
         || controls.iter().any(|c| c.target == focused && eligible(c))
     {
         return None;
@@ -237,24 +237,24 @@ pub(super) fn owner(controls: &[Control], member_of: Target) -> Option<&Control>
     let find = |t: Target| controls.iter().find(|c| c.target == t);
     let current = find(member_of).filter(|c| member(c.kind))?;
     std::iter::successors(current.parent, |p| find(*p)?.parent)
-        .find_map(|p| find(p).filter(|c| boundary(c.role)))
-        .filter(|c| matches!(c.role, Role::Grid | Role::Toolbar))
+        .find_map(|p| find(p).filter(|c| boundary(c.written)))
+        .filter(|c| matches!(c.written, Role::Grid | Role::Toolbar))
 }
 
 #[cfg(feature = "wayland-desktop")]
 pub(super) fn read_direct(controls: &[Control], owner: &Control) -> Group {
     let mut places = HashMap::from([(owner.target, (Place::default(), 0))]);
-    let mut group = Group::new(owner.role == Role::Grid);
+    let mut group = Group::new(owner.written == Role::Grid);
     for c in controls {
         let Some((parent, origin)) = c.parent.as_ref().and_then(|p| places.get(p)) else {
             continue;
         };
-        if boundary(c.role) || !c.enabled {
+        if boundary(c.written) || !c.enabled {
             continue;
         }
         let x = origin + c.rect.x;
         let selected = c.state & exact_scene::state::SELECTED != 0;
-        let place = parent.child(c.target.node, c.role, selected, || {
+        let place = parent.child(c.target.node, c.written, selected, || {
             (x as f64, x as f64 + c.rect.w as f64)
         });
         if member(c.kind) {

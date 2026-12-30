@@ -84,7 +84,7 @@ fn describe(model: &Model, c: &Control) -> Option<Node> {
         }
     };
     if c.role == exact_scene::Role::Toolbar {
-        node.set_orientation(match c.vertical {
+        node.set_orientation(match c.state & exact_scene::state::VERTICAL != 0 {
             true => accesskit::Orientation::Vertical,
             false => accesskit::Orientation::Horizontal,
         });

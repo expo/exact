@@ -421,7 +421,9 @@ impl WindowState {
         } else {
             controls
         };
-        let groups = groups::Facts::read(&controls);
+        let groups = (frame.groups)
+            .then(|| self.groups.groups.facts(&controls))
+            .unwrap_or_default();
         self.groups.groups.hold(&controls, frame.dialog.is_some());
         let recover = recovery::allowed(self.window.is_active(), &frame.aim, &controls);
         let replacements = focused
@@ -575,7 +577,8 @@ impl WindowState {
                         disabled: false,
                         ..
                     })
-                ) || matches!(c.kind, Kind::Pressable | Kind::Button | Kind::Field)
+                ) || recovery::member(c.kind)
+                    || c.kind == Kind::Field
                     || c.kind == Kind::Box && c.meta.tab_index == Some(0))
             {
                 order.push((u64::from(target.node), native.widget.clone()));

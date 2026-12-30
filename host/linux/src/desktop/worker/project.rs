@@ -820,13 +820,12 @@ pub(super) fn project<const MOTION: bool>(
                 .is_none_or(|l| l.enabled(host.engine.plan(), &addresses));
         #[cfg(all(feature = "commands", feature = "origin"))]
         let routed = routed || link.is_some();
-        let vertical = role == Role::Toolbar && host.engine.is_vertical(node);
         let keys = {
             use exact_core_engine::recovery::GroupKeys::{Column, Grid, Row};
             let own = || keyed.get_or_init(|| recovery::keyed(scene, companion));
             match role {
                 Role::Toolbar | Role::Grid if own().contains(&node) => None,
-                Role::Toolbar if vertical => Some(Column),
+                Role::Toolbar if authored.state & state::VERTICAL != 0 => Some(Column),
                 Role::Toolbar => Some(Row),
                 Role::Grid => Some(Grid),
                 _ => None,
@@ -897,7 +896,7 @@ pub(super) fn project<const MOTION: bool>(
                 .unwrap_or_default(),
             parent,
             role,
-            vertical,
+            written: scene.role(node).unwrap_or(Role::None),
             keys,
             symbol,
             // On a scroller the flag says where its content starts.

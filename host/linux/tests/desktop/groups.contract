@@ -26,6 +26,10 @@ component App:
                 box width=60 height=24
               else:
                 button `Day ${week * 3 + n}` role="gridcell" width=60 height=24 aria-selected=(day == week * 3 + n) press=pick(week * 3 + n)
+      column role="grid" aria-label="Pages":
+        row role="row":
+          link "Left page" role="gridcell" href="https://example.com/left"
+          link "Right page" role="gridcell" href="https://example.com/right"
       row role="toolbar" aria-label="Outer":
         button "Start"
         row role="toolbar" aria-label="Inner":

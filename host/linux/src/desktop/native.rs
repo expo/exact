@@ -328,6 +328,8 @@ pub(super) struct Native {
     dataset: Option<String>,
     pub kind: Kind,
     pub role: Role,
+    /// The role that the author wrote.
+    pub written: Role,
     mouse_press: bool,
     asks_context: bool,
     pressed_state: bool,
@@ -721,6 +723,7 @@ impl Native {
             && self.content.is_some() == (c.group && (c.kind == Kind::Pressable || canvas))
             && self.kind == c.kind
             && self.role == c.role
+            && self.written == c.written
             && (!canvas && standalone_image(c)) == self.is_picture()
             // A field holds a selection and its undo steps, so it moves to its new parent.
             && (self.parent == c.parent || self.holds_text())
@@ -1059,6 +1062,7 @@ impl Native {
             #[cfg(all(feature = "commands", feature = "origin"))]
             link: c.link.clone(),
             role: c.role,
+            written: c.written,
             pressed_state: false,
             expanded_state: None,
             described: false,
@@ -1299,7 +1303,7 @@ impl Native {
             spoken.update_property(&[Property::Description(&c.description)]);
         }
         if c.role == Role::Toolbar {
-            let along = match c.vertical {
+            let along = match c.state & state::VERTICAL != 0 {
                 true => gtk4::Orientation::Vertical,
                 false => gtk4::Orientation::Horizontal,
             };

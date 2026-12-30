@@ -25,7 +25,7 @@ pub(super) struct Facts {
 }
 
 impl Facts {
-    pub(super) fn read(controls: &[Control]) -> Self {
+    fn read(controls: &[Control]) -> Self {
         let owners = controls.iter();
         let owners: Vec<_> = owners
             .filter_map(|c| Some((c.target, c.keys?, c.rtl)))
@@ -82,9 +82,18 @@ pub(super) struct Groups {
     shown: RefCell<Vec<Shown>>,
     /// An action of the app hears the keys first, and gives them to [`Groups::press`].
     pub heard: Cell<bool>,
+    #[cfg(test)]
+    pub scans: Cell<usize>,
 }
 
 impl Groups {
+    /// Only an app that can have a group reads its controls.
+    pub(super) fn facts(&self, controls: &[Control]) -> Facts {
+        #[cfg(test)]
+        self.scans.set(self.scans.get() + 1);
+        Facts::read(controls)
+    }
+
     /// Before the widgets change, remember a neighbour of each last member that goes. An open
     /// `dialog` turns off the members behind it for a while.
     pub(super) fn hold(&self, controls: &[Control], dialog: bool) {
@@ -294,6 +303,22 @@ impl Drop for Keys {
 #[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]
 pub(super) const EXAMPLE: &str = include_str!("../../tests/desktop/groups.contract");
 
+/// The pointer over the pad changes nothing but `aria-orientation`. A press would also move the
+/// focus, for which the window is drawn again.
+#[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]
+pub(super) const TURNS: &str = r#"component App:
+  state upright = true
+  action turn(over: bool):
+    upright = !over
+  view:
+    column:
+      box width=200 height=60 hover=turn:
+        text "Pad"
+      row role="toolbar" aria-label="Tools" aria-orientation=(upright ? "vertical" : "horizontal"):
+        button "One"
+        button "Two"
+"#;
+
 /// Each key in turn, and what has the focus after it.
 #[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]
 pub(super) const KEYS: &[(&str, &str)] = &[
@@ -337,8 +362,13 @@ pub(super) const KEYS: &[(&str, &str)] = &[
     ("Up", "Day 2"),
     ("ctrl+End", "Day 9"),
     ("ctrl+Home", "Day 1"),
-    ("Tab", "Start"),
+    // A cell that is a link is a cell.
+    ("Tab", "Left page"),
+    ("Right", "Right page"),
+    ("Right", "Right page"),
+    ("Home", "Left page"),
     ("shift+Tab", "Day 4"),
+    ("Tab", "Left page"),
     ("Tab", "Start"),
     ("Right", "Finish"),
     ("Right", "Start"),
@@ -594,6 +624,82 @@ mod tests {
             hand.focused("Bold").await;
             hand.0.close();
         });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn a_toolbar_that_turns_has_the_other_arrows_on_gtk() {
+        let name = "groups::tests::a_toolbar_that_turns_has_the_other_arrows_on_gtk";
+        in_window(name, contract::compile(TURNS).unwrap(), async {
+            let hand = Hand::opened("Pad").await;
+            hand.click("1", "One").await;
+            hand.focused("One").await;
+            let toolbar = |window: &Window| {
+                let button = labelled(window.upcast_ref(), "One").unwrap();
+                let button = button.ancestor(gtk4::Button::static_type()).unwrap();
+                button.parent().unwrap()
+            };
+            assert!(upright(&toolbar(&hand.0)));
+            hand.key("Down").await;
+            hand.focused("Two").await;
+            let pad = labelled(hand.0.upcast_ref(), "Pad").unwrap();
+            hand.over(&pad, 0.5, &[]).await;
+            hand.eventually(|window| !upright(&toolbar(window))).await;
+            hand.key("Down").await;
+            hand.key("Right").await;
+            hand.focused("One").await;
+            hand.0.close();
+        });
+    }
+
+    /// A page with a list to reorder has a Tab order of its own.
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn tab_enters_a_toolbar_beside_a_reorder_list_on_gtk() {
+        let source = r#"component App:
+  state rows = ["One", "Two"]
+  state checked = false
+  action move(item: string, before: option<string>):
+    rows = rows
+  view:
+    column:
+      button "Before"
+      row role="toolbar" aria-label="Format":
+        input type="checkbox" checked=checked aria-label="Check"
+        button "Bold"
+      button "After"
+      list id="rows" virtualized=true reorderdrop=move height=100 estimated-item-height=44:
+        for name in rows key=name:
+          row height=44:
+            box reorderFor="rows" width=44 height=44 touch-action="none" aria-label="Move"
+            text name
+"#;
+        let name = "groups::tests::tab_enters_a_toolbar_beside_a_reorder_list_on_gtk";
+        let run = |app: api::App, plan| {
+            start::show::<true, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
+        };
+        let hand = async {
+            let hand = Hand::opened("Before").await;
+            hand.click("1", "Before").await;
+            hand.focused("Before").await;
+            let checked = |window: &Window| {
+                GtkWindowExt::focus(window).is_some_and(|w| w.is::<gtk4::CheckButton>())
+            };
+            hand.key("Tab").await;
+            hand.eventually(checked).await;
+            hand.key("Tab").await;
+            hand.focused("After").await;
+            hand.key("shift+Tab").await;
+            hand.eventually(checked).await;
+            hand.key("Right").await;
+            hand.focused("Bold").await;
+            hand.key("shift+Tab").await;
+            hand.focused("Before").await;
+            hand.key("Tab").await;
+            hand.focused("Bold").await;
+            hand.0.close();
+        };
+        layers::tests::in_app(name, contract::compile(source).unwrap(), hand, run);
     }
 
     #[test]
