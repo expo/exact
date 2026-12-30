@@ -453,7 +453,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     func matches(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) <= 0.5 }
     let bounds = session.bounds
     let lags =
-      UIView.inheritedAnimationDuration > 0 && (cover > 0 || underKeyboard > 0)
+      (cover > 0 || underKeyboard > 0)
       && filledHeight.map { matches(frame.height, $0) } == true
     let fills =
       target === session

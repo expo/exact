@@ -165,7 +165,7 @@ final class SessionView: UIView {
         let top: CGFloat = bounds.height > 761 ? 88 : 44
         let bottom = min(761, bounds.height)
         page.superview?.frame.size.height = bottom
-        page.frame = CGRect(x: 0, y: top, width: 390, height: bounds.height - top)
+        page.frame = CGRect(x: 0, y: top, width: 390, height: bottom - top)
         let height: CGFloat = bounds.height > 761 ? 64 : 44
         composer.frame = CGRect(
           x: 0, y: bottom - top - height, width: 390, height: height)
@@ -189,7 +189,11 @@ final class KeyboardField: UITextField {
 
 final class KeyboardWindow: UIWindow {
   var current = true
-  override var isKeyWindow: Bool { current }
+  var keyReads = 0
+  override var isKeyWindow: Bool {
+    keyReads += 1
+    return current
+  }
 }
 
 @main
@@ -248,6 +252,18 @@ struct KeyboardResizeMain {
     root.addSubview(session)
     root.setNeedsLayout()
     root.layoutIfNeeded()
+
+    #if !FIELD
+      let field = UITextField()
+      root.addSubview(field)
+      let reads = window.keyReads
+      NotificationCenter.default.post(name: UITextField.textDidBeginEditingNotification, object: field)
+      check(window.keyReads == reads, "an editor-free host observed editing")
+      postKeyboard(UIResponder.keyboardWillChangeFrameNotification,
+        screenRect: CGRect(x: 0, y: 508, width: 390, height: 336), duration: 1, curve: 7)
+      check(session.frame.maxY == 508, "an editor-free host must still resize")
+      exit(0)
+    #endif
 
     check(
       session.lastResize == CGRect(x: 0, y: 0, width: 390, height: 844),
@@ -723,7 +739,7 @@ struct KeyboardResizeMain {
     clock.speed = 0
     #if VIEWPORT
       let panel = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 761))
-      let composerPage = UIView(frame: CGRect(x: 0, y: 88, width: 390, height: 756))
+      let composerPage = UIView(frame: CGRect(x: 0, y: 88, width: 390, height: 673))
       let row = UIView(frame: CGRect(x: 0, y: 609, width: 390, height: 64))
       session.mockFocus = false
       session.composer = row
@@ -742,9 +758,11 @@ struct KeyboardResizeMain {
     CATransaction.flush()
     #if VIEWPORT
       func checkRow() {
-        check(panel.layer.animation(forKey: "keyboardEdge") == nil, "composer moved the whole page")
         CATransaction.flush()
-        let edge = min(761, session.layer.presentation()?.bounds.height ?? 0)
+        let height = session.layer.presentation()!.bounds.height
+        let top = composerPage.layer.presentation()!.frame.minY
+        check(abs(top - (44 + 44 * (height - 508) / 336)) < 1, "composer moved the whole page")
+        let edge = min(761, height)
         let layer = row.layer.presentation()!
         let bottom = layer.convert(layer.bounds, to: window.layer.presentation()).maxY
         check(abs(edge - bottom) < 1, "composer bottom \(bottom) missed keyboard edge \(edge)")
@@ -803,24 +821,36 @@ struct KeyboardResizeMain {
       // The keyboard and the nested page animator can have different spring rates.
       let keyboard = UIView(frame: CGRect(x: 0, y: 844, width: 390, height: 1))
       window.addSubview(keyboard)
-      let outer = UIViewPropertyAnimator(duration: 0.9, dampingRatio: 1)
-      outer.addAnimations {
-        keyboard.frame.origin.y = 508
-        postKeyboard(
-          UIResponder.keyboardWillChangeFrameNotification, screenRect: openRect,
-          duration: 1, curve: 7)
-      }
-      outer.startAnimation()
-      CATransaction.flush()
-      for _ in 0..<5 {
-        clock.timeOffset += 0.1
+      // Only the keyboard crosses the bottom safe area.
+      root.overrideSafeAreaInsets.top = 0
+      session.viewportCover = false
+      controller.fitViewport(session, cover: false)
+      check(session.frame.maxY == 810, "composer must start inside the safe area")
+      for opening in [true, false] {
+        let outer = UIViewPropertyAnimator(duration: 0.9, dampingRatio: 1)
+        outer.addAnimations {
+          keyboard.frame.origin.y = opening ? 508 : 844
+          postKeyboard(
+            opening ? UIResponder.keyboardWillChangeFrameNotification : UIResponder.keyboardWillHideNotification,
+            screenRect: opening ? openRect : nil, duration: 1, curve: 7)
+        }
+        outer.startAnimation()
         CATransaction.flush()
-        let layer = row.layer.presentation()!
-        let bottom = layer.convert(layer.bounds, to: window.layer.presentation()).maxY
-        let top = keyboard.layer.presentation()!.frame.minY
-        check(abs(bottom - min(761, top)) < 1, "composer missed the inherited spring")
+        for _ in 0..<5 {
+          clock.timeOffset += 0.1
+          CATransaction.flush()
+          let layer = row.layer.presentation()!
+          let bottom = layer.convert(layer.bounds, to: window.layer.presentation()).maxY
+          let top = keyboard.layer.presentation()!.frame.minY
+          check(abs(bottom - min(761, top)) < 1, "composer missed the inherited spring")
+        }
+        clock.timeOffset += 0.6
+        CATransaction.flush()
+        outer.stopAnimation(true)
       }
-      outer.stopAnimation(true)
+      root.overrideSafeAreaInsets.top = 59
+      session.viewportCover = true
+      controller.fitViewport(session, cover: true)
       keyboard.removeFromSuperview()
       postKeyboard(UIResponder.keyboardWillHideNotification, screenRect: nil)
       session.composer = nil

@@ -640,6 +640,12 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
             "before the mount the page is",
         ),
         (
+            "waits-during-drag",
+            "(cover > 0 || underKeyboard > 0)",
+            "UIView.inheritedAnimationDuration > 0 && (cover > 0 || underKeyboard > 0)",
+            "during a drag the tabs end at",
+        ),
+        (
             "stretches-on-sync",
             "fitPage(nav.view, in: container.view)\n      }\n      adoptedNav",
             "nav.view.frame = container.view.bounds\n      }\n      adoptedNav",

@@ -89,6 +89,14 @@ struct TabKeyboardMain {
             expect(bottom(of: tabs.view), rest.maxY, "after the mount the tabs end at")
           }
         }
+        // A drag lays out the session at the guide without starting an animation.
+        for top in [floor - 300, floor - 260, floor - 220, nil] as [CGFloat?] {
+          settle(top)
+          expect(bottom(of: tabs.view), rest.maxY, "during a drag the tabs end at")
+          expect(bottom(of: nav.view), top ?? rest.maxY, "during a drag the page ends at")
+          mount.frame = session.bounds
+          session.layoutTabBarHost()
+        }
         // Tabs inside another view keep the size that the scene gives that view.
         for keyboard in [floor - 300, toolbar, nil] {
           settle(keyboard)
