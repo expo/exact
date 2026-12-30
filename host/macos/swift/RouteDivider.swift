@@ -61,7 +61,8 @@ final class AppRouteDividers {
       }
     for entry in visible where entry.column < 2 {
       let columns = visible.lazy.filter { $0.outlet == entry.outlet }
-      guard let spec = macRouteDividers[entry.route], !snapshot.inert(entry.node),
+      guard let spec = macRouteDividers[entry.route], !entry.paneWidthRequested,
+        !snapshot.inert(entry.node),
         let page = host.views[entry.node],
         let next = columns.first(where: { $0.column == entry.column + 1 })
       else { continue }
@@ -113,6 +114,7 @@ private final class MacRouteDivider: MacDividers {
   private var direction: CGFloat = 1
   private(set) var limits: ClosedRange<CGFloat> = 0...0
   private var pending: CGFloat?
+  private var restored: CGFloat?
 
   func update(
     _ host: SessionView, _ anchor: NSView, _ pane: CGRect, _ edge: CGFloat, _ bottom: CGFloat,
@@ -181,7 +183,10 @@ private final class MacRouteDivider: MacDividers {
   func restore(_ width: CGFloat) -> Int32 {
     guard let session = host?.session else { return 0 }
     let fitted = min(width, limits.upperBound)
-    return fitted == current ? 0 : macSetSplitWidth(session, route, UInt32(fitted))
+    guard fitted != restored else { return 0 }
+    let result = fitted == current ? 0 : macSetSplitWidth(session, route, UInt32(fitted))
+    if result >= 0 { restored = fitted }
+    return result
   }
 
   @discardableResult private func resize(_ proposal: CGFloat, retrying: Bool = false) -> Bool {

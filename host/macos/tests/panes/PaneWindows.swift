@@ -8,9 +8,15 @@ extension ExactMacAppDelegate {
     let view = PaneMenu(window)
 
     view.front(main)
+    let relaunch = CommandLine.arguments.contains("--relaunch")
+    if relaunch {
+      expect(view.command() == "Show Sidebar" && main.span("library") == nil, "main hidden")
+      view.choose()
+      expect(main.span("library") == [0, 288], "main width")
+    }
     expect(main.id("open") != nil, "no library")
     main.press("open")
-    main.shows(library: true, "the first window opens")
+    if !relaunch { main.shows(library: true, "the first window opens") }
     expect(view.command() == "Hide Sidebar", view.command())
 
     main.press("second")
@@ -19,7 +25,7 @@ extension ExactMacAppDelegate {
     let second = PaneChecks(window: find()!, host: find()!.sessionView!)
     view.front(second)
     expect(host.commandWindow?.sessionView === second.host, "commands still reach the first window")
-    if CommandLine.arguments.contains("--relaunch") {
+    if relaunch {
       expect(
         view.command() == "Show Sidebar" && second.span("library") == nil,
         "reopened with \(view.command()), library \(String(describing: second.span("library")))")
@@ -31,7 +37,7 @@ extension ExactMacAppDelegate {
       expect(second.host.bounds.width < 600 && second.span("library") == nil, "compact")
       second.window.setContentSize(size)
       expect(second.span("library") == [0, 352], "lost the width after compact layout")
-      main.shows(library: true, "the primary window kept its own width")
+      expect(main.span("library") == [0, 288], "the primary window kept its own width")
       exit(0)
     }
     second.press("open")
@@ -59,6 +65,8 @@ extension ExactMacAppDelegate {
     // The app and the menu change the same choice.
     main.press("show")
     main.shows(library: true, "the app shows the library")
+    let key = host.splitKey(1)!
+    expect(UserDefaults.standard.bool(forKey: key + ".hidden"), "app replaced the menu choice")
     expect(view.command() == "Hide Sidebar", view.command())
     main.press("hide")
     main.shows(library: false, "the app hides the library")
@@ -105,21 +113,30 @@ extension ExactMacAppDelegate {
     view.front(second)
     view.choose()
     second.shows(library: true, "show before resizing")
-    var stops = [NSView]()
-    second.host.routeDividers.appendStops(to: &stops, in: second.window)
-    let divider = stops[0]
-    func mouse(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
-      NSEvent.mouseEvent(
-        with: type, location: second.host.convert(NSPoint(x: x, y: 200), to: nil),
-        modifierFlags: [], timestamp: 0, windowNumber: second.window.windowNumber, context: nil,
-        eventNumber: 1, clickCount: 1, pressure: 1)!
+    func drag(_ pane: PaneChecks, to width: CGFloat) {
+      var stops = [NSView]()
+      pane.host.routeDividers.appendStops(to: &stops, in: pane.window)
+      let divider = stops[0]
+      func mouse(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
+        NSEvent.mouseEvent(
+          with: type, location: pane.host.convert(NSPoint(x: x, y: 200), to: nil),
+          modifierFlags: [], timestamp: 0, windowNumber: pane.window.windowNumber, context: nil,
+          eventNumber: 1, clickCount: 1, pressure: 1)!
+      }
+      divider.mouseDown(with: mouse(.leftMouseDown, 320))
+      divider.mouseDragged(with: mouse(.leftMouseDragged, width))
+      divider.mouseUp(with: mouse(.leftMouseUp, width))
+      expect(pane.span("library") == [0, width], "drag")
     }
-    divider.mouseDown(with: mouse(.leftMouseDown, 320))
-    divider.mouseDragged(with: mouse(.leftMouseDragged, 352))
-    divider.mouseUp(with: mouse(.leftMouseUp, 352))
-    expect(second.span("library") == [0, 352], "drag")
+    drag(second, to: 352)
     view.choose()
     second.shows(library: false, "hide before quitting")
+    view.front(main)
+    main.press("own")
+    expect(view.command() == "Hide Sidebar", view.command())
+    drag(main, to: 288)
+    view.choose()
+    main.shows(library: false, "hide the main library before quitting")
     exit(0)
   }
 }
