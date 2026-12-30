@@ -1173,7 +1173,7 @@ fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
         .collect();
     drop(entries);
     let roots: String = (0..16).map(|id| format!("verify({id},d{id});")).collect();
-    let js = emit_reachable_definitions(&plan, &[&roots]);
+    let js = emit_reachable_definitions_checked(&plan, &[&roots], false).unwrap();
     assert!(js.contains("$dt1_4") && js.len() < raw.len(), "{js}");
     let script = format!(
         r#"
@@ -1191,7 +1191,8 @@ fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
         crate::expr::Helper::DeriveWork.source()
     );
     assert!(execute(&script));
-    let one = emit_reachable_definitions(&plan, &["d1('',[3]);obj.d2();$d3();"]);
+    let one =
+        emit_reachable_definitions_checked(&plan, &["d1('',[3]);obj.d2();$d3();"], false).unwrap();
     assert!(one.contains("function d20(") && one.contains("function d21("));
     assert_eq!(one.matches("function d").count(), 3);
 }
@@ -1265,5 +1266,107 @@ fn development_counts_a_refused_derive_before_its_check() {
             prelude(&plan),
             runtime(false, false, false)
         ));
+    }
+}
+
+#[test]
+fn pending_derives_follow_references_in_code_only() {
+    let compiled = contract::compile(
+        r#"component App:
+  state x = 1
+  derive a = x + 1
+  derive b = x + 2
+  view:
+    text `${a}:${b}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let pending = Pending::default();
+    pending.borrow_mut().extend([0, 1]);
+    flush_pending_in_js(&plan, &pending, "defer(d1, 'd0()')").unwrap();
+    assert_eq!(
+        plan.facts
+            .derive_functions
+            .borrow()
+            .keys()
+            .copied()
+            .collect::<Vec<_>>(),
+        [1]
+    );
+    pending.borrow_mut().push_back(0);
+    let js = "const r=cond?d0:d1;";
+    flush_pending_in_js(&plan, &pending, js).unwrap();
+    let emitted = emit_reachable_definitions_checked(&plan, &[js], false).unwrap();
+    assert!(emitted.contains("function d0(") && emitted.contains("function d1("));
+}
+
+#[test]
+fn derive_names_respect_js_token_boundaries() {
+    let js = r#"
+        const s='d0', t="d0", u=`d0 ${`d1 ${d2}`}`, r=/['"d3]/; // d4
+        /* d5 */ obj.d6; obj . d7; obj?./*x*/d8;
+        const o={d9:1,d10 /*x*/:2, d11, [d12]:3};
+        let πd13=d14π; d015; [...d16()]; cond ? d17 : d18;
+    "#;
+    let mut refs = BTreeSet::new();
+    emit::collect_derive_ident_refs(js, &mut refs, None);
+    assert_eq!(refs, BTreeSet::from([2, 11, 12, 16, 17, 18]));
+}
+
+#[test]
+fn cache_lookups_only_retain_derives_in_code() {
+    let compiled = exact_plan::Plan::default();
+    let plan = Plan::new(&compiled);
+    plan.facts
+        .derive_functions
+        .borrow_mut()
+        .insert(0, DeriveEntry::Raw("function d0(){}".into()));
+    let emit = |js: &str| emit_reachable_definitions_checked(&plan, &[js], false).unwrap();
+    assert!(emit("'deriveCache.get(0)';/*deriveCache.get(0)*/`deriveCache.get('0|')`").is_empty());
+    for script in ["deriveCache.get(0)", "deriveCache.get('0|')"] {
+        assert!(emit(script).contains("function d0("), "{script}");
+    }
+}
+
+#[test]
+fn split_derives_check_all_emitted_bodies() {
+    let compiled = contract::compile(
+        r#"component App:
+  state x = 1
+  derive a = x + 1
+  derive b = a + 2
+  view:
+    text `${b}`
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    for (tx, regions) in [(false, false), (true, false), (false, true)] {
+        plan.facts.tx_split = tx;
+        let refs = &["const r=cond?d0:d1;"];
+        let safe = &["const s='d0'; `d1`; obj.d0; ({d0:1,d1:2});"];
+        let missing =
+            |js: &[&str]| emit_reachable_definitions_checked(&plan, js, regions).unwrap_err();
+        let error = missing(refs);
+        assert!(error.contains("d0") && error.contains("d1"), "{error}");
+        assert!(missing(&["`a${d0}b`"]).contains("d0"));
+        assert!(emit_reachable_definitions_checked(&plan, safe, regions)
+            .unwrap()
+            .is_empty());
+        define(&plan, 1).unwrap();
+        let functions = emit_reachable_definitions_checked(&plan, safe, regions).unwrap();
+        assert_eq!(functions.contains("function d1("), tx || regions);
+        plan.facts.derive_functions.borrow_mut().remove(&0);
+        assert!(missing(&["d1('')"]).contains("d0"));
+        if tx || regions {
+            assert!(missing(safe).contains("d0"));
+        } else {
+            assert!(emit_reachable_definitions_checked(&plan, safe, regions)
+                .unwrap()
+                .is_empty());
+        }
+        plan.facts.derive_functions.borrow_mut().clear();
     }
 }

@@ -574,6 +574,7 @@ fn resident_canvas_captures_presses_and_hover_without_a_reader_in_the_initial_pl
             .swift_input_flags()
             .any(|flag| flag == "CANVAS_FIELD_EVENTS");
         assert_eq!(config.hover_look, resident);
+        assert_eq!(rust.contains("exact_hover_pointer"), resident);
         assert_eq!(config.hover, resident);
         if let Host::Resident(kind) = host {
             assert!(config

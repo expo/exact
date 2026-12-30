@@ -2,7 +2,7 @@
 //! garden to an expanded one, a save and load in its middle, a rollback of late
 //! input, and a recorded capsule replayed to the same hash.
 
-mod support;
+use crate::support;
 
 use exact_game_plant_life::*;
 use support::played::{played, PINNED};

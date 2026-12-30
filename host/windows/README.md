@@ -3396,7 +3396,7 @@ every permitted restart against every reachable grapheme state.
 ```powershell
 cargo test --release -p exact-windows-editor --test document single_character_replacement_cost -- --ignored --nocapture
 cargo test --release -p exact-windows-editor --test document long_paragraph_navigation_cost -- --ignored --nocapture
-cargo test --release -p exact-text --test unicode_conformance all_grapheme_restarts -- --ignored --nocapture
+cargo test --release -p exact-text --test all unicode_conformance::all_grapheme_restarts -- --ignored --nocapture
 ```
 
 On Windows, measure single-character replacement through local paint.

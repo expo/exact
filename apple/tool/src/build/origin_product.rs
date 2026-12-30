@@ -248,6 +248,7 @@ pub(super) fn account_archive<'a>(
         link_moves: hooks.link_moves,
         drag_results: hooks.drag_results,
         press_detail: hooks.press_detail,
+        hover_pointer: hooks.hover_pointer,
         pointer_events: hooks.pointer_events,
         pointer_samples: hooks.pointer_samples,
         context_events: hooks.context_events,
@@ -295,6 +296,7 @@ pub(super) fn command(
         || hooks.apple_backdrop
         || hooks.press_detail
         || hooks.context_events
+        || hooks.hover_pointer
         || hooks.pointer_events
         || hooks.access_focus;
     // Native controls also carry typography, including the line height for system gaps.
@@ -357,6 +359,7 @@ pub(super) fn command(
             "-background-layers",
             "exact_background_layers",
         ),
+        (hooks.hover_pointer, "-hover-pointer", "exact_hover_pointer"),
         (hooks.pointer_events, "-pointer", "exact_pointer_events"),
         (hooks.pointer_samples, "-samples", "exact_pointer_samples"),
         (hooks.context_events, "-context", "exact_context_events"),
@@ -398,6 +401,7 @@ pub(super) fn command(
         (selected.box_edges, "-box-edges", "exact_box_edges"),
         (selected.scroll_clip, "-scroll-clip", "exact_scroll_clip"),
         (selected.hover_look, "-hover-look", "exact_hover_look"),
+        (selected.focus_look, "-focus-look", "exact_focus_look"),
         (selected.scroll_zoom, "-scroll-zoom", "exact_scroll_zoom"),
         (selected.image_fade, "-image-fade", "exact_image_fade"),
         (selected.text_line_ink, "-line-ink", "exact_text_line_ink"),

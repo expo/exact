@@ -1,4 +1,4 @@
-check = "cargo test --release -p exact-text --test walk_and_tight --test unicode_conformance -- --ignored --exact bench_walk_vs_layout all_grapheme_restarts_forget_the_prefix --nocapture"
+check = "cargo test --release -p exact-text --test all -- --ignored --exact walk_and_tight::bench_walk_vs_layout unicode_conformance::all_grapheme_restarts_forget_the_prefix --nocapture"
 
 gate = false
 daily = true
