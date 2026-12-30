@@ -10,7 +10,7 @@ pub trait Encoded: Send + Sync + 'static {
 
     /// What a box shows of it.
     fn raster(&self, key: &RasterKey) -> Bytes {
-        key.resample(&self.decode())
+        key.take(self.decode())
     }
 }
 

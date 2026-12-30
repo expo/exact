@@ -165,10 +165,9 @@ pub(crate) enum Fit {
     ScaleDown,
 }
 
-/// The shader enlarges a picture when what a box shows of it has at least so many pixels and so many
-/// times those of the picture, which then takes less memory than the box's own.
+/// The shader enlarges a picture when what a box shows of it has at least so many pixels, and more than
+/// the picture, which then takes less memory than the box's own.
 const LARGE: i64 = 1 << 14;
-const TIMES: i64 = 2;
 /// The bits after the point of a place in a picture, and those of them that a pixel's part has. The
 /// places of a picture with sides under [`WIDEST`] have 32 bits, and so has a mean of four pixels.
 const PLACE: u32 = 20;
@@ -282,8 +281,8 @@ impl RasterKey {
     }
 
     /// The key for the supplied pixels, and how the shader enlarges them to this
-    /// raster. None where the raster is as good: it is small, or not much larger than the picture, or
-    /// the picture does not fill the box.
+    /// raster. None where the raster is as good: it is small, or no larger than the picture, or the
+    /// picture does not fill the box.
     pub(crate) fn enlarged(&self, pixels: [u32; 2]) -> Option<(Self, Enlarged)> {
         let [shape, whole] = [self.shape, self.whole].map(|edges| edges.map(f32::from_bits));
         let [width, height] = pixels.map(|side| (side as f32).to_bits());
@@ -302,7 +301,7 @@ impl RasterKey {
         let from = [0, 1].map(|axis| (0.5 - f64::from(whole[axis])) * step[axis] + one / 2.);
         let fills = (0..2).all(|i| whole[i] <= shape[i] && whole[i + 2] >= shape[i + 2]);
         (fills
-            && self.pixels() >= LARGE.max(own.pixels() * TIMES)
+            && self.pixels() >= LARGE.max(own.pixels() + 1)
             && step.iter().all(|step| *step <= one)
             && pixels.iter().all(|side| *side < WIDEST))
         .then(|| {
@@ -326,6 +325,14 @@ impl RasterKey {
         let mut out = Bytes::zeros(self.pixels() as usize * 4);
         self.resample_into(picture, &mut out, self.size[0] as usize * 4);
         out
+    }
+
+    /// As [`Self::resample`], of a picture that nothing else needs.
+    pub(crate) fn take(&self, picture: Picture) -> Bytes {
+        match self.is_as_it_is(&picture) {
+            true => picture.pixels,
+            false => self.resample(&picture),
+        }
     }
 
     /// Whether the raster has the pixels of the picture.
