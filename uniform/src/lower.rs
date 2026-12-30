@@ -117,6 +117,20 @@ pub struct Group {
     pub scrolls: bool,
 }
 
+impl Group {
+    /// The page's own content, which is the first group of every page.
+    pub(crate) const PAGE: Self = Self {
+        node: 0,
+        within: 0,
+        clip: UNCLIPPED,
+        corners: Corners {
+            x: [0.; 4],
+            y: [0.; 4],
+        },
+        scrolls: false,
+    };
+}
+
 /// Everything a page draws, in paint order, in device pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Page {
@@ -512,13 +526,7 @@ pub(crate) fn lower_some(
     let Manner {
         scale, by, looks, ..
     } = manner;
-    let mut groups = vec![Group {
-        node: 0,
-        within: 0,
-        clip: UNCLIPPED,
-        corners: Corners::default(),
-        scrolls: false,
-    }];
+    let mut groups = vec![Group::PAGE];
     // The scene gives a clip's edges. Its corners are those inside the box's border.
     let corners = |drawing: &Drawing| {
         if skip_host && host_drawn(drawing) {

@@ -124,6 +124,11 @@ pub fn markdown_editor(plan: &Plan) -> bool {
     markdown_fields(plan).next().is_some()
 }
 
+/// An action formats the Markdown of a field.
+pub fn markdown_format(plan: &Plan) -> bool {
+    markdown_editor(plan) && exact_core_plan::any_command(plan, |name, _| name == "format")
+}
+
 /// Only a dataset on a field can select the grapheme boundary check.
 pub fn field_graphemes(plan: &Plan) -> bool {
     inputs(plan).any(|node| exact_core_plan::presentation::field_graphemes(plan, &node))

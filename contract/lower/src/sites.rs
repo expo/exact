@@ -346,9 +346,11 @@ pub struct Sites {
     pub button_subtitles: std::collections::BTreeSet<Span>,
     /// First keyframe with independent horizontal and vertical scale.
     pub scale_pair: Option<Span>,
-    /// First `transform` list on a box or in a keyframe that no row expresses,
+    /// First `transform` list on a box that no row expresses,
     /// and its first function that has no row, for host admission.
     pub transform: Option<(Span, Option<String>)>,
+    /// A keyframe that sets a list, for hosts that draw it only at rest.
+    pub animated_transform: Option<(Span, Option<String>)>,
     /// First request for the distances of SwiftUI, for host admission.
     pub system_spacing: Option<Span>,
     /// First Markdown field with a block handle.

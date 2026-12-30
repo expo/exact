@@ -525,6 +525,7 @@ fn partially_clipped_lines_keep_their_visible_glyphs() {
                 frame
             };
             let full = draw(whole);
+            assert!(draw(Clip::to(blank.bounds().inset([-20; 4]))) == full);
             let clipped = draw(inner);
             for y in 0..66 {
                 for x in 0..116 {
@@ -555,7 +556,14 @@ fn seeded_opaque_text_agrees_with_individual_clipped_dots() {
     for round in [None, Some((area, [(14, 14); 4]))] {
         let clip = Clip { rect: area, round };
         // At -16 the G is hidden, but the last column of the e reaches the clip.
-        for (x, y) in [(3, 1), (4, 11), (-5, -4), (60, 3), (-16, 1)] {
+        for (x, y, scale) in [
+            (3, 1, 1),
+            (4, 11, 1),
+            (-5, -4, 1),
+            (60, 3, 1),
+            (-16, 1, 1),
+            (-5, -4, 2),
+        ] {
             for ink in [0x445566ff, 0x12345680] {
                 let mut expected = Frame::new(147, 32, 0xbaf011ff);
                 let mut actual = expected.clone();
@@ -566,21 +574,21 @@ fn seeded_opaque_text_agrees_with_individual_clipped_dots() {
                         for dx in 0..16 {
                             if bits & (0x8000 >> dx) != 0 {
                                 let dot = Rect {
-                                    x: pen + dx,
-                                    y: y + dy as i32,
-                                    w: 1,
-                                    h: 1,
+                                    x: pen + dx * scale,
+                                    y: y + dy as i32 * scale,
+                                    w: scale,
+                                    h: scale,
                                 };
                                 expected.fill(dot, SQUARE, clip, ink);
                             }
                         }
                     }
-                    pen += advance as i32;
+                    pen += advance as i32 * scale;
                 }
-                actual.text(text, x, y, 1, clip, ink);
+                actual.text(text, x, y, scale as u32, clip, ink);
                 assert!(
                     actual == expected,
-                    "glyph mismatch at ({x}, {y}), {ink:x}, {round:?}"
+                    "glyph mismatch at ({x}, {y}) scale {scale}, {ink:x}, {round:?}"
                 );
             }
         }

@@ -24,6 +24,11 @@ extension SessionView {
   func traverseContent(from view: NSView, forward: Bool) -> Bool {
     rebuildKeyViewLoopIfNeeded()
     guard let owner = macInputWindow(self) else { return false }
+    func select(_ target: NSView) -> Bool {
+      guard owner.makeFirstResponder(target) else { return false }
+      macKeyboardLook(self, target)
+      return true
+    }
     let first = forward ? firstContentStop : lastContentStop
     let last = forward ? lastContentStop : firstContentStop
     let wrap = view === self || view === routeSheets.front?.contentView || view === last
@@ -32,7 +37,7 @@ extension SessionView {
       let neighbor = forward ? view.nextKeyView : view.previousKeyView
       guard let target = wrap ? first : neighbor, target.window === owner, target.canBecomeKeyView
       else { return false }
-      return owner.makeFirstResponder(target)
+      return select(target)
     }
     // A selection and an explicitly focused negative rank are outside the cycle.
     guard let snapshot else { return false }
@@ -53,7 +58,7 @@ extension SessionView {
     }
     guard let target = contentStop(beside: id, in: snapshot, owner, forward: forward)
     else { return false }
-    return owner.makeFirstResponder(target)
+    return select(target)
   }
 
   /// The next stop in reading order from a node that is outside the cycle.
@@ -698,3 +703,5 @@ final class ExactWindow: NSWindow {
 // An app whose tabs can be a sidebar links the concrete overloads.
 @inline(__always) private func appendMacSidebar<T>(_: T, _: inout [NSView], in _: NSWindow) {}
 @inline(__always) private func macSidebarTab<T>(_: T, _: UInt32) -> Bool { false }
+
+@MainActor private func macKeyboardLook<T>(_: T, _: NSView) {}

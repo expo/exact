@@ -681,6 +681,7 @@ for option in \
     "$has_wakelock:wakelock" \
     "$has_window_requests:window_requests" \
     "$has_widgets:widget_values" \
+    "$has_box_lists:box_transforms" \
     "$has_transforms:transforms" \
     "$has_gradients:gradients" \
     "$has_background_layers:background_layers" \

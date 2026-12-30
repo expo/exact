@@ -364,7 +364,7 @@ fn keys_and_actions_step_over_the_rows_that_move() {
     } = &mut lift;
     reorder.key_begin(node("b") + 1000, 0., engine);
     reorder.key_step(ReorderKeyDir::Down, 0., engine);
-    assert_eq!(reorder.key_position().unwrap()[1], 26.);
+    assert_eq!(reorder.key_position().unwrap().1[1], 26.);
     let drop = drops(&reorder.key_drop(0., engine));
     assert_eq!(drop, [r#"["b","e","rows","rows"]"#]);
 }
