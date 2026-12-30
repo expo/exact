@@ -3,7 +3,7 @@
 use crate::Converted;
 use exact_game_asset::animation::AnimatedModel;
 use exact_game_asset::catalogue::{self, Cells, Entry, Place};
-use exact_game_asset::model_picture::{pool, Encoding, Mips, POOLS};
+use exact_game_asset::model_picture::{pool, Mips, POOLS};
 use exact_game_asset::morph::{motion, MorphModel};
 use exact_game_asset::{Catalogue, Kind, Refused, Sampling, START};
 use exact_game_core::data::{fnv1a, Hasher};
@@ -78,8 +78,8 @@ pub fn layer_pool(entry: &Entry) -> usize {
 ///
 /// With `base`, the game's own catalogue, it holds that one's rows too. `base`
 /// has one encoding: a catalogue with several goes through
-/// [`Catalogue::select_encoding`] first. Converted pictures are uncompressed, so
-/// a `base` with compressed pictures of the same side is refused, as is a model
+/// [`Catalogue::select_encoding`] first. Each pool needs one encoding across the base
+/// and the converted models. A mismatch is refused, as is a model
 /// whose name `base` or another model has.
 pub fn catalogue(base: Option<&[u8]>, models: &[Converted]) -> Result<Vec<u8>, Refused> {
     let (mut entries, mut rects) = (Vec::new(), Vec::new());
@@ -102,10 +102,17 @@ pub fn catalogue(base: Option<&[u8]>, models: &[Converted]) -> Result<Vec<u8>, R
             entries.push(entry);
         }
     }
-    let compressed = entries
-        .iter()
-        .filter(|e| e.kind == Kind::ModelPicture && e.keepers != Encoding::Rgba8 as u32)
-        .fold(0u8, |pools, e| pools | 1 << layer_pool(e));
+    let mut encodings = [None; POOLS];
+    let mut check = |entry: &Entry| {
+        let encoding = &mut encodings[layer_pool(entry)];
+        if *encoding.get_or_insert(entry.keepers) != entry.keepers {
+            return Err(Refused::UnsupportedEncoding);
+        }
+        Ok(())
+    };
+    for entry in entries.iter().filter(|e| e.kind == Kind::ModelPicture) {
+        check(entry)?;
+    }
     for m in models {
         let handle = fnv1a(m.name.as_bytes());
         entries.push(model_entry(handle, START, digest(&m.model), &m.model)?);
@@ -116,9 +123,7 @@ pub fn catalogue(base: Option<&[u8]>, models: &[Converted]) -> Result<Vec<u8>, R
         let handle = fnv1a(p.source.name().as_bytes());
         let mut entry = picture_entry(handle, PICTURES, digest(&p.record), &p.record)?;
         let pool = layer_pool(&entry);
-        if compressed & 1 << pool != 0 {
-            return Err(Refused::UnsupportedEncoding);
-        }
+        check(&entry)?;
         let (held, next) = &mut layers[pool];
         entry.layer = match held.get(&entry.digest) {
             Some(layer) => *layer,
