@@ -1,0 +1,6 @@
+{
+  "app": {"id":"org.example.pushwake", "name":"Push Wake"},
+  "packages":["@exact/notifications"],
+  "grants":["notifications.push"],
+  "host":{"ios":{"backgroundModes":["remote-notification"]}}
+}

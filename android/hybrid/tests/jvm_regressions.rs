@@ -25,12 +25,9 @@ mod tools;
 #[path = "../../../engine/core-engine/tests/scroll_placement/shown.rs"]
 mod shown;
 
-#[cfg(any(
-    exact_orientationlock,
-    exact_window_requests,
-    all(exact_android_share, exact_android_haptics)
-))]
 mod wire;
+#[path = "jvm/world.rs"]
+mod world;
 
 use std::fs;
 use std::path::{Path, PathBuf};

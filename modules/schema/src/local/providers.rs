@@ -394,6 +394,9 @@ pub fn recording_schema(
         include_bytes!("../../../registry/declarations/media.json"),
     )?;
     for view in &mut schema.views {
+        if target == Target::Ios {
+            view.events.retain(|event| event.name != "settingschange");
+        }
         view.props
             .retain(|p| !media::WEB_VIEW_PROPS.contains(&p.name.as_str()));
     }

@@ -356,7 +356,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     let web = protocol::web_links(&root)?;
     contract::native::check_protocol_routes(plan, &routes)?;
     let config = crate::hybrid_verify::app_config(app)?;
-    let car = car::declared(app, &config)?;
+    let (car, messaging) = car::declared(app, &config)?;
     let wear = wear::declared(app, &config)?;
     let catalog = catalog::declared(app, &config)?;
     if push::used(plan) {
@@ -411,7 +411,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
             libraries.refusals.push(error);
         }
     }
-    if car.is_some() || catalog.is_some() {
+    if car.is_some() || catalog.is_some() || messaging {
         car::check_descriptor(&mut libraries);
     }
     if let Some(browser) = catalog {
@@ -521,7 +521,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     };
     let picture = exact_core_plan::native_tables::android_picture(plan);
     let rtl = out.is_some() && crate::hybrid_verify::rtl_locale(plan);
-    let car = car::declared(app, &config)?;
+    let (car, messaging) = car::declared(app, &config)?;
     let wear = wear::declared(app, &config)?;
     let catalog = catalog::declared(app, &config)?;
     let activities = activities::used(plan, &config);
@@ -537,6 +537,7 @@ pub(crate) fn stage_or_check_with_cleartext(
         || picture
         || rtl
         || car.is_some()
+        || messaging
         || catalog.is_some()
         || wear.is_some()
         || (out.is_some() && plan.locales.len() > 1);
@@ -598,11 +599,14 @@ pub(crate) fn stage_or_check_with_cleartext(
             }
             media_linked = true;
             let (schema, asked) = granted(plan, id, &root)?;
-            if let Some(view) = schema.views.first() {
+            let reports = if let Some(view) = schema.views.first() {
                 let tag = local::view_tag(id, &view.name);
                 views.push_str(&format!("            \"{tag}\" to exact.modules.exact_media.photo.viewfinder(context),\n"));
-            }
-            let staged = media::stage(id, &schema, &asked, dir)?;
+                exact_core_plan::native_tables::handles_view_event(plan, &tag, "settingschange")
+            } else {
+                false
+            };
+            let staged = media::stage(id, &schema, &asked, dir, reports)?;
             shared_take = staged.shared_take;
             calls.push_str(&staged.calls);
             presentations.push_str(&staged.presentations);
@@ -1080,8 +1084,11 @@ pub(crate) fn stage_or_check_with_cleartext(
     if !shared && maps::used(plan) {
         maps::link(&mut libraries, dir, min_sdk)?;
     }
-    if car.is_some() || catalog.is_some() {
+    if car.is_some() || catalog.is_some() || messaging {
         car::check_descriptor(&mut libraries);
+    }
+    if messaging {
+        car::stage_messaging(dir, &mut libraries)?;
     }
     if let Some(browser) = &catalog {
         browser.check(has_module)?;
@@ -1135,9 +1142,12 @@ pub(crate) fn stage_or_check_with_cleartext(
     }
     if car.is_some() || catalog.is_some() {
         write(dir, "CarHosts.kt", include_str!("native_views/CarHosts.kt"))?;
+    }
+    if car.is_some() || catalog.is_some() || messaging {
         contributions.push(car::metadata(
             car.as_ref(),
             catalog.is_some(),
+            messaging,
             &dir.join(channels::RESOURCES),
         )?);
     }

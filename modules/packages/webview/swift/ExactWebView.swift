@@ -170,6 +170,7 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
   }
 
   var scriptedLinks: Bool { false }
+  func observeForms(in view: WKWebView) {}
 
   private var documentAddress: String {
     if scriptedLinks { return Self.scripted }
@@ -1098,6 +1099,7 @@ extension WKWebView {
           }
           view.frame = self.bounds
           view.navigationDelegate = gate
+          gate.observeForms(in: view)
           if let events = self.events {
             events.attach(view)
             gate.terminated = { [weak self, weak view] in

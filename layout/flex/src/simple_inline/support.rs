@@ -576,6 +576,8 @@ pub(super) struct PrebuiltGuard<'a> {
     pub(super) arena: &'a FragmentArena,
     pub(super) ids: &'a mut [Option<FragmentId>],
     held: usize,
+    /// Whether a layout of an item left positioned boxes to a box around it.
+    pub(super) hands_up: bool,
 }
 
 impl<'a> PrebuiltGuard<'a> {
@@ -585,6 +587,7 @@ impl<'a> PrebuiltGuard<'a> {
             arena,
             ids,
             held: 0,
+            hands_up: false,
         }
     }
     #[inline]
@@ -796,15 +799,15 @@ impl SimpleItem {
         [baseline + self.margin[0], below + self.margin[2]]
     }
 
-    /// Reads the item's layout into it. Returns whether nothing out of flow waits there for
-    /// a box above.
-    #[inline]
-    pub(super) fn read_layout(
+    /// Reads the layout `id` into the item, and keeps it in `guard` at `idx`.
+    #[inline(never)]
+    pub(super) fn take_layout(
         &mut self,
-        arena: &FragmentArena,
+        guard: &mut PrebuiltGuard<'_>,
+        idx: usize,
         id: FragmentId,
         s: &BoxStyle,
-    ) -> bool {
+    ) {
         let settled;
         (
             self.prebuilt_size,
@@ -812,8 +815,9 @@ impl SimpleItem {
             self.baselines,
             self.prebuilt_proof,
             settled,
-        ) = prebuilt_info(arena, id, s);
-        settled
+        ) = prebuilt_info(guard.arena, id, s);
+        guard.set(idx, id);
+        guard.hands_up |= !settled;
     }
 }
 
@@ -1009,6 +1013,14 @@ pub(super) fn block_has_only_abs_children(tree: &dyn LayoutTree, kids: &[NodeKey
         })
 }
 
+/// The solvers and leaves that the fast path can lay out children with, as `ALLOW_` flags.
+#[inline(always)]
+pub(super) fn allowed_solvers(cold: &mut ColdContext<'_>) -> u8 {
+    (u8::from(cold.has_builtin(Solver::Block)) * ALLOW_BLOCK)
+        | (u8::from(cold.has_builtin(Solver::Grid)) * ALLOW_GRID)
+        | (u8::from(cold.has_builtin_leaf()) * ALLOW_LEAF)
+}
+
 /// Whether the fast path can lay out a child, which can be out of flow.
 #[inline(always)]
 fn item_is_simple(
@@ -1020,7 +1032,7 @@ fn item_is_simple(
     allowed: u8,
 ) -> bool {
     if info.style.position == Position::Absolute {
-        parent.position != Position::Static && abs_child_is_simple(tree, ch, info, allowed)
+        abs_child_is_simple(tree, ch, info, allowed)
     } else {
         !parent.uses_ratio() && child_is_simple(tree, parent, a, ch, info, allowed)
     }
