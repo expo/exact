@@ -163,6 +163,14 @@ component App:
   derive full = settings.mode == "detail"
   derive caption = settings.mode
   derive group = settings
+  derive shown = ["detail", "large"].includes(mode)
+  derive folded = !["detail", "large"].includes(mode)
+  derive field = ["detail", "large"].includes(settings.mode)
+  derive other = ["large", "small"].includes(mode)
+  derive position = ["detail", "large"].indexOf(mode)
+  derive names = [label, "large"].includes(mode)
+  derive phrase = "detail".includes(mode)
+  derive many = ["a","b","c","d","e"].includes(mode)
   action show:
     mode = "detail"
     settings = Settings(mode="detail", stamp=1)
@@ -192,6 +200,16 @@ component App:
     assert_eq!(read(&[4]), [r#"s1?.[0]==="detail""#]);
     assert_eq!(read(&[4, 5]), ["s1?.[0]"]);
     assert_eq!(read(&[4, 6]), ["s1"]);
+    assert_eq!(read(&[7, 8]), [r#"["detail","large"].indexOf(s0)"#]);
+    assert_eq!(read(&[9]), [r#"["detail","large"].indexOf(s1?.[0])"#]);
+    assert_eq!(read(&[7, 0]), ["s0"]);
+    assert_eq!(read(&[7, 3]), ["s0"]);
+    assert_eq!(read(&[7, 10]), ["s0"]);
+    assert_eq!(read(&[9, 5]), ["s1?.[0]"]);
+    assert_eq!(read(&[7, 11]), read(&[7]));
+    for direct in [12, 13, 14] {
+        assert_eq!(read(&[direct]), ["s0"]);
+    }
 }
 
 #[test]

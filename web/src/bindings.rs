@@ -619,6 +619,51 @@ fn row_choice(
     ))
 }
 
+#[derive(PartialEq)]
+enum ModeTest {
+    Equal(exact_plan::StrId),
+    Position(Vec<exact_plan::StrId>),
+}
+
+// A leading list of literals cannot take its items from another branch.
+// For both includes and indexOf keep the first match, so a hit at a
+// different position still checks the new amount of list work.
+fn mode_test(
+    before: &[u8],
+    ops: &mut std::iter::Peekable<impl Iterator<Item = exact_plan::bytecode::Instruction>>,
+) -> Option<ModeTest> {
+    use exact_plan::{
+        Opcode::{Call, Eq, List, Ne, Str},
+        Stdlib, StrId,
+    };
+    let next = ops.peek()?;
+    if next.op == Str {
+        let text = StrId(ops.next()?.args[0] as u32);
+        return matches!(ops.peek()?.op, Eq | Ne).then_some(ModeTest::Equal(text));
+    }
+    if next.op != Call
+        || !matches!(
+            Stdlib::from_wire(next.args[0] as u8),
+            Some(Stdlib::Includes | Stdlib::IndexOf)
+        )
+    {
+        return None;
+    }
+    let mut items = exact_plan::bytecode::instructions(before)
+        .map(Result::unwrap)
+        .peekable();
+    let mut words = Vec::new();
+    while let Some(word) = items.next_if(|i| i.op == Str) {
+        if words.len() == 4 {
+            return None;
+        }
+        words.push(StrId(word.args[0] as u32));
+    }
+    let list = items.next()?;
+    (list.op == List && list.args[0] as usize == words.len() && items.next().is_none())
+        .then_some(ModeTest::Position(words))
+}
+
 fn version_inputs(
     plan: &Plan,
     codes: Vec<Code>,
@@ -644,7 +689,8 @@ fn version_inputs(
         if !seen.insert((code.offset, code.len)) {
             continue;
         }
-        let mut ops = exact_plan::bytecode::instructions(plan.code(code))
+        let bytes = plan.code(code);
+        let mut ops = exact_plan::bytecode::instructions(bytes)
             .map(Result::unwrap)
             .peekable();
         // At a callback boundary a length call can count the mapped list.
@@ -721,21 +767,13 @@ fn version_inputs(
                         let slot = &plan.slots[id as usize];
                         let root = slot.owner.is_none();
                         let field = ops.next_if(|i| root && i.op == Opcode::Field);
-                        // Equality and inequality against the same text change
-                        // together. A second literal needs the original value.
-                        if let Some(text) = ops
-                            .next_if(|i| {
-                                root && !callback && count.is_none() && i.op == Opcode::Str
-                            })
-                            .filter(|_| {
-                                ops.peek()
-                                    .is_some_and(|i| matches!(i.op, Opcode::Eq | Opcode::Ne))
-                            })
-                        {
-                            let test = exact_plan::StrId(text.args[0] as u32);
-                            let key = (index, field.map(|i| i.args[0]));
-                            if *comparisons.entry(key).or_insert(test) == test {
-                                continue;
+                        if root && !callback && count.is_none() {
+                            if let Some(test) = mode_test(&bytes[..i.pc], &mut ops) {
+                                let key = (index, field.map(|i| i.args[0]));
+                                if comparisons.get(&key).is_none_or(|prior| *prior == test) {
+                                    comparisons.insert(key, test);
+                                    continue;
+                                }
                             }
                         }
                         let entry = slots.entry(index).or_insert_with(|| Some(BTreeSet::new()));
@@ -792,10 +830,14 @@ fn version_inputs(
         } else if matches!(kind, Version::Membership(view) if view.contains(&input)) {
             values.insert(input);
         } else {
-            values.insert(format!(
-                "{input}==={}",
-                crate::resource::quote(plan.str(test))
-            ));
+            let quoted = |id| crate::resource::quote(plan.str(id));
+            values.insert(match test {
+                ModeTest::Equal(text) => format!("{input}==={}", quoted(text)),
+                ModeTest::Position(words) => {
+                    let list = crate::resource::comma(words.into_iter().map(quoted));
+                    format!("[{list}].indexOf({input})")
+                }
+            });
         }
     }
     // A full text or list read covers its count. Membership reuses that
