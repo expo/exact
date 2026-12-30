@@ -72,7 +72,7 @@ extension ExactMacAppDelegate {
     // A change of backing scale can move a page edge without a new list revision.
     let column = backing[0].superview!
     let size = column.frame.size
-    for delta: CGFloat in [0.5, 0] {
+    for delta: CGFloat in [0, 0.5, 0] {
       column.setFrameSize(NSSize(width: size.width, height: size.height + delta))
       check(backing[0].frame == column.bounds, "material \(backing[0].frame) in \(column.bounds)")
     }

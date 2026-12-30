@@ -238,7 +238,7 @@ class MacSidebarBacking: NSVisualEffectView {
     self.material = material
     blendingMode = .behindWindow
     state = .followsWindowActiveState
-    autoresizingMask = material == .sidebar ? [.width, .height] : []
+    autoresizingMask = []
     wantsLayer = true
     layer?.zPosition = -1
     setAccessibilityElement(false)
@@ -246,9 +246,9 @@ class MacSidebarBacking: NSVisualEffectView {
 
   required init?(coder: NSCoder) { nil }
 
-  // The backing can already have its scene size when the page grows from zero.
+  // The page can grow from zero after the backing already has its scene size.
   override func resize(withOldSuperviewSize oldSize: NSSize) {
-    if let page = superview, frame != page.bounds { frame = page.bounds }
+    if material == .sidebar, let page = superview, frame != page.bounds { frame = page.bounds }
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
