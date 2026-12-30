@@ -188,7 +188,15 @@ later one. A hit for now is never late.
 The files are read and the library is loaded with the first hit. The
 stream closes 5 s after the last voice.
 
-A changed output device, a lost or refused audio focus, a stream that
+Request exclusive low-latency output for declared sounds. Accept a shared
+stream or retry in shared mode if opening fails. Ask for two bursts before
+starting. Every 250 ms the sound thread checks the underrun count. If it
+increased, ask for one burst more than the current size. Android may
+limit the size. On disconnect the same thread closes the old stream and
+tries once to replace it, keeping the mixer and resetting the speaker
+clock and buffer for the new device.
+
+A failed replacement, a lost or refused audio focus, a stream that
 does not start and the background all have one effect: the stream closes,
 and every voice ends, playing, waiting or looping. The engine hears of it before
 the commands of its next turn. Only a new hit opens the stream again,

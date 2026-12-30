@@ -214,6 +214,63 @@ mod video_tests {
             .encode()
     }
 
+    #[cfg(not(exact_video_start))]
+    #[test]
+    fn a_library_without_video_start_refuses_a_best_start() {
+        let plan = compile_plan(
+            r#"component App
+  view
+    video "https://example.com/a.m3u8" -exact-video-start="best" width=960 height=540
+"#,
+        );
+        let error = Session::boot(
+            &plan,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .err()
+        .expect("the app needs the video start loader");
+        assert!(
+            error.contains("-exact-video-start requires --cfg exact_video_start"),
+            "{error}"
+        );
+    }
+
+    #[cfg(exact_video_start)]
+    #[test]
+    fn a_best_start_and_a_time_listener_have_independent_flags() {
+        let plan = compile_plan(
+            r#"component App
+  state at = 0
+  action moved(time: number)
+    at = time
+  view
+    column
+      video "https://example.com/a.m3u8" -exact-video-start="best" width=960 height=540
+      video "https://example.com/b.m3u8" timeupdate=moved width=320 height=180
+"#,
+        );
+        let mut session = Session::boot(
+            &plan,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let delta = session.take_and_acknowledge_delta().unwrap();
+        let rows = crate::video::wire::Mirror::default()
+            .apply(&delta)
+            .video
+            .unwrap()
+            .upserts;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].flags >> 11, 1);
+        assert_eq!(rows[1].flags >> 11, 0b100);
+    }
+
     const VIDEO_APP: &str = r##"
 component App
   state clip = "assets/videos/demo-a.mp4"
@@ -1327,7 +1384,7 @@ fn a_video_sends_the_times_of_its_part_after_its_source() {
     let rows = first.video.unwrap().upserts;
     assert_eq!(rows[0].src, part(1.5));
     // Bit 10 names the part. The clock of `timeupdate` has a bit of its own.
-    assert_eq!(rows[0].flags >> 10, 3);
+    assert_eq!(rows[0].flags >> 10, 0b1001);
     assert_eq!(rows[1].src, "assets/whole.mp4");
     assert_eq!(rows[1].flags >> 10, 0);
     let next = mirror.by_test_id("next").unwrap();

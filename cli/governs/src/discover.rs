@@ -79,7 +79,7 @@ pub fn package(dir: &Path) -> Result<Package, String> {
     let mut targets = Vec::new();
     let mut add = |kind: Kind, name: String, root: &Path, table: Option<&toml::Value>| {
         let mut tests = Vec::new();
-        read_module(root, &[], None, &mut tests, 0);
+        read_module(root, &[], None, &mut tests, 0, &mut |_| {});
         targets.push(Target {
             kind,
             name,
@@ -176,6 +176,7 @@ fn read_module(
     children: Option<PathBuf>,
     out: &mut Vec<Test>,
     depth: usize,
+    visit: &mut impl FnMut(&Path),
 ) {
     if depth > MAX_DEPTH {
         return;
@@ -183,6 +184,7 @@ fn read_module(
     let Ok(text) = std::fs::read_to_string(file) else {
         return;
     };
+    visit(file);
     let parent = file.parent().unwrap_or(Path::new(""));
     let children = children.unwrap_or_else(|| {
         let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("");
@@ -214,7 +216,7 @@ fn read_module(
             [Token::Include(inc), ..] => {
                 let target = parent.join(inc);
                 let dir = target.parent().map(Path::to_path_buf);
-                read_module(&target, &path, dir, out, depth + 1);
+                read_module(&target, &path, dir, out, depth + 1, visit);
             }
             [Token::Ident("mod"), Token::Ident(name), Token::Open, ..] => {
                 inline.push(braces + 1);
@@ -238,7 +240,7 @@ fn read_module(
                     (source, None)
                 };
                 path.push(*name);
-                read_module(&target, &path, dir, out, depth + 1);
+                read_module(&target, &path, dir, out, depth + 1, visit);
                 path.pop();
             }
             [Token::Ident("fn"), Token::Ident(name), ..] => {
@@ -505,14 +507,33 @@ mod tests {
             "contract/lower",
             "engine/core",
             "engine/core-engine",
+            "engine/core-layout",
             "engine/core-link",
             "engine/core-plan",
+            "game/asset",
+            "game/asset-bake",
+            "game/camera",
+            "game/clips",
+            "game/data",
+            "game/fixtures/arena-shooter",
+            "game/fixtures/easel",
+            "game/fixtures/plant-life",
+            "game/scenario",
+            "game/scene-text",
+            "game/web",
+            "gpu/device",
             "host/linux",
+            "js/admit",
             "js/ibex",
+            "layout/api",
+            "layout/block",
             "painted",
             "plan",
+            "scene",
             "services/http",
             "session",
+            "session/verify",
+            "text/engine",
             "web",
         ] {
             let dir = root.join(package);
@@ -525,23 +546,9 @@ mod tests {
                     Some(path) => dir.join(path),
                     None => inferred[string(Some(target), "name").unwrap()].clone(),
                 };
-                registered.insert(path);
-            }
-            let source = std::fs::read_to_string(tests.join("all.rs")).unwrap();
-            let tokens = lex(&source);
-            let mut attrs = Vec::new();
-            for i in 0..tokens.len() {
-                match &tokens[i..] {
-                    [Token::Attr(attr), ..] => attrs.push(*attr),
-                    [Token::Ident("mod"), Token::Ident(name), Token::Semi, ..] => {
-                        registered.insert(match path_attribute(&attrs) {
-                            Some(path) => tests.join(path),
-                            None => tests.join(name).with_extension("rs"),
-                        });
-                    }
-                    [Token::Ident(_), ..] => {}
-                    _ => attrs.clear(),
-                }
+                read_module(&path, &[], None, &mut Vec::new(), 0, &mut |file| {
+                    registered.insert(file.to_path_buf());
+                });
             }
             for path in inferred.values() {
                 assert!(

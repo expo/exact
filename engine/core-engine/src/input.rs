@@ -46,7 +46,13 @@ pub(crate) use kinds::native_kind;
     feature = "contact-input",
     all(
         exact_native,
-        any(exact_host_appkit, exact_context_events, exact_pointer_events)
+        any(
+            exact_host_appkit,
+            exact_context_events,
+            exact_pointer_events,
+            exact_hover_pointer,
+            test
+        )
     )
 ))]
 pub(crate) use pointers::pointer_record;
