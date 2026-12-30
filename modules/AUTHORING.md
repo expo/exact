@@ -4810,6 +4810,27 @@ Omit `--device` to skip the check for a specific phone. Exact reads the
 team and App ID prefix separately from the profile. It signs only for
 this build. It never registers devices or creates credentials.
 
+For an app with extensions, build from an Exact checkout without a host
+pack. Supply one profile for the app and one for each extension. For
+example, an app with a widget and a share target uses three profiles.
+
+```sh
+exact build ios --sdk device --profile direct \
+  --sign-identity "$IDENTITY" --device "$UDID" \
+  --provisioning-profile app.mobileprovision \
+  --provisioning-profile widgets.mobileprovision \
+  --provisioning-profile share.mobileprovision
+```
+
+Exact matches each profile by its `application-identifier` in any order.
+Use the app’s bundle ID, that ID with `.widgets` for the WidgetKit bundle
+and with `.share` for the share extension. Widgets, controls and Live
+Activities use one WidgetKit bundle. Omit the profile for an extension
+the build leaves out. Each profile must match just one bundle, include
+the same signing certificate and cover the phone you name. If the phone
+is missing from one profile, the error names that bundle. Add the phone
+to that profile and regenerate it before building again.
+
 For an app with a `watch` entry in `app.json`, `exact build ios` refuses
 `--sign-identity`, because the watch app needs a provisioning profile of
 its own. From an Exact checkout, run
@@ -4824,9 +4845,9 @@ early. Exact decodes the profile without verifying its CMS signature.
 The iPhone verifies the profile at installation and can reject a build
 that passed the local checks.
 
-Exact signs the frameworks first and the app last. It verifies the code
-signatures and reads back the signing certificate, entitlements and
-embedded profile before publishing the app in
+Exact signs nested code before the app. It verifies each signature and
+checks each bundle’s certificate, entitlements and embedded profile
+before publishing the app in
 `.exact/build/ios/device-signed/` or your chosen `--out` directory.
 A failed build leaves the previous output intact. Keep the signed copy
 private because it contains the profile.
