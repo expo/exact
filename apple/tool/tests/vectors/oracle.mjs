@@ -27,7 +27,7 @@ export function corpusRecords(appDir) {
   if (process.env.EXACT_VECTOR_SITES) return vectorSites(readFileSync(process.env.EXACT_VECTOR_SITES, 'utf8'), appDir);
   const run = spawnSync(
     'cargo',
-    ['test', '-q', '-p', 'exact-vector', '--test', 'lowering', 'dump_app_vector_sites', '--', '--ignored', '--nocapture'],
+    ['test', '-q', '-p', 'exact-vector', '--test', 'all', 'lowering::dump_app_vector_sites', '--', '--ignored', '--nocapture'],
     {
       cwd: root,
       env: { ...process.env, EXACT_VECTOR_APP: resolve(root, appDir) },

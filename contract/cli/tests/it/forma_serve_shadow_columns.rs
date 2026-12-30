@@ -65,7 +65,7 @@ fn columns(text: impl Fn(Column) -> String) -> Value {
 
 #[test]
 fn a_shadow_over_base_names_answers_each_column_but_the_terminal() {
-    let dir = app("shadow-columns", DESIGN);
+    let dir = app(DESIGN);
     let mut s = Serve::start(&dir, &[]);
     let card = |c: Column| {
         format!(
@@ -99,7 +99,6 @@ fn a_shadow_over_base_names_answers_each_column_but_the_terminal() {
     let tight = &r["tuples"][1];
     assert!(tight.get("columns").is_none(), "{r}");
     assert!(tight["shadows"][0].get("columns").is_none(), "{r}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A when line over its own bases, and a default the first tuple doesn't
@@ -107,7 +106,7 @@ fn a_shadow_over_base_names_answers_each_column_but_the_terminal() {
 /// tuple choosing it; a list's shadow over none has no columns of its own.
 #[test]
 fn each_line_and_each_shadow_of_a_list_answers_its_own() {
-    let dir = app("shadow-columns-lines", DESIGN);
+    let dir = app(DESIGN);
     let mut s = Serve::start(&dir, &[]);
     let line = |c: Column| {
         format!(
@@ -146,12 +145,11 @@ fn each_line_and_each_shadow_of_a_list_answers_its_own() {
     let r = token(&mut s, "resolve", "late");
     assert_eq!(r["tuples"][0]["columns"], columns(late("space.xs")), "{r}");
     assert_eq!(r["tuples"][1]["columns"], columns(late("space.md")), "{r}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_text_shadow_and_a_platform_colour_named_for_a_base() {
-    let dir = app("shadow-columns-text", DESIGN);
+    let dir = app(DESIGN);
     let mut s = Serve::start(&dir, &[]);
     let glow = |c: Column| {
         format!(
@@ -186,14 +184,13 @@ fn a_text_shadow_and_a_platform_colour_named_for_a_base() {
     );
     let e = token(&mut s, "explain", "named");
     assert_eq!(e["columns"], columns(named), "{e}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// px only, or over a base the app sets (folded to px): no `columns` key
 /// at all, anywhere.
 #[test]
 fn a_shadow_over_no_unset_base_has_no_columns() {
-    let dir = app("shadow-columns-none", DESIGN);
+    let dir = app(DESIGN);
     let mut s = Serve::start(&dir, &[]);
     for name in ["set.shadow", "plain.shadow"] {
         let r = token(&mut s, "resolve", name);
@@ -208,13 +205,12 @@ fn a_shadow_over_no_unset_base_has_no_columns() {
         r["tuples"][0]["shadows"][0]["lengths"],
         json!([0.0, 20.0, 2.0])
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// a length over a base still answers the terminal's column; a shadow never does.
 #[test]
 fn a_length_keeps_the_terminal_column_and_a_shadow_has_none() {
-    let dir = app("shadow-columns-terminal", DESIGN);
+    let dir = app(DESIGN);
     let mut s = Serve::start(&dir, &[]);
     let pad = token(&mut s, "resolve", "pad");
     assert!(
@@ -240,7 +236,6 @@ fn a_length_keeps_the_terminal_column_and_a_shadow_has_none() {
     assert!(tuple["shadows"][0]["columns"].get("terminal").is_none());
     let e = token(&mut s, "explain", "card.shadow");
     assert!(e["columns"].get("terminal").is_none(), "{e}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A zero is never negative: `calc(space.md * -0)` compiles to a px length of -0, and a
@@ -248,7 +243,7 @@ fn a_length_keeps_the_terminal_column_and_a_shadow_has_none() {
 /// numbers, and B3's own `lengths` write it 0 too.
 #[test]
 fn a_zero_is_never_negative() {
-    let dir = app("shadow-columns-zero", DESIGN);
+    let dir = app(DESIGN);
     let mut s = Serve::start(&dir, &[]);
     let r = token(&mut s, "resolve", "flip");
     let tuple = &r["tuples"][0];
@@ -278,5 +273,4 @@ fn a_zero_is_never_negative() {
     );
     let e = token(&mut s, "explain", "flip");
     assert!(!e["columns"].to_string().contains("-0"), "{e}");
-    let _ = std::fs::remove_dir_all(&dir);
 }

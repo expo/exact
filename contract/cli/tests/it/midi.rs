@@ -154,7 +154,7 @@ fn device_map(app: &crate::diagnostics::App) -> contract::SourceMap {
 
 #[test]
 fn a_test_finds_a_device_only_in_the_literal_grants_of_the_data_module() {
-    let app = crate::diagnostics::App::new("declared-device");
+    let app = crate::diagnostics::App::new();
     for (file, text) in exact_module_schema::local::install::files("midi").unwrap() {
         app.write(&format!("modules/midi/{file}"), &text);
     }
@@ -209,8 +209,8 @@ fn a_linked_device_grant_must_stay_in_the_app() {
     use crate::diagnostics::App;
     use std::os::unix::fs::symlink;
 
-    let app = App::new("linked-device");
-    let other = App::new("outside-device");
+    let app = App::new();
+    let other = App::new();
     for (root, inside) in [(&app, true), (&other, false)] {
         let target = root.write(
             "shared.ts",

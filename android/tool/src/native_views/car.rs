@@ -14,22 +14,7 @@ const ACTION: &str = "androidx.car.app.CarAppService";
 pub(super) const BASE: &str = "dev.exact.car.PoiCarAppService";
 const SOURCE: &str = include_str!("PoiCarAppService.kt");
 pub(crate) const FILE: &str = "res/xml/automotive_app_desc.xml";
-const LIBRARY: &str = "androidx.car.app:app";
-
-/// Before Gradle runs, check the configurations that the SDK export can select.
-pub(super) fn locked(lock: &str) -> bool {
-    lock.lines().any(|row| {
-        let Some((module, configurations)) = row.split_once('=') else {
-            return false;
-        };
-        module
-            .rsplit_once(':')
-            .is_some_and(|(id, version)| id == LIBRARY && !version.is_empty())
-            && configurations
-                .split(',')
-                .any(|name| matches!(name, "releaseRuntimeClasspath" | "runtimeClasspath"))
-    })
-}
+pub(super) const LIBRARY: &str = "androidx.car.app:app";
 
 /// `config` is app.json as it stands. Only an app with this key has the whole file checked here.
 pub(super) fn declared(app: &Path, config: &serde_json::Value) -> Result<Option<CarAppService>> {
@@ -38,17 +23,6 @@ pub(super) fn declared(app: &Path, config: &serde_json::Value) -> Result<Option<
     }
     let manifest = crate::hybrid_verify::app_manifest(app)?;
     Ok(manifest.car_app_service())
-}
-
-/// Whether `component` is the service of this key. No other service is exported without a
-/// permission.
-pub(super) fn is_service(component: &Component) -> bool {
-    component.element == "service"
-        && component
-            .attributes
-            .get("exported")
-            .is_some_and(|v| v == "true")
-        && !component.attributes.contains_key("permission")
 }
 
 pub(super) fn check(car: &CarAppService, libraries: &mut Libraries) {
