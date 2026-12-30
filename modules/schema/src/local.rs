@@ -266,10 +266,12 @@ pub fn approves(manifest: &Value, name: &str) -> bool {
     if name == PROCESS_RUN {
         return programs(manifest).next().is_some();
     }
-    grant_lines(manifest).any(|line| {
-        line == name
-            || (ICLOUD_GRANTS.contains(&name) && line.split_whitespace().next() == Some(name))
-    })
+    // A grant line for files names a path, and a provider's picked files are in the app's `tmp`.
+    permits_temporary_files(manifest, name)
+        || grant_lines(manifest).any(|line| {
+            line == name
+                || (ICLOUD_GRANTS.contains(&name) && line.split_whitespace().next() == Some(name))
+        })
 }
 
 /// The service types that the app may search for, as in `net.dns-sd _example._tcp`.
