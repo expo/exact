@@ -21,7 +21,7 @@ fn only_a_translated_account_uses_the_session_clock_for_collection_languages() {
 }
 
 #[test]
-fn only_a_persisted_state_selects_the_preference_store() {
+fn collections_select_settings_and_restoration_independently() {
     for (root_settings, piece, kept) in [
         (true, "origin", true),
         (false, "origin", false),
@@ -29,11 +29,13 @@ fn only_a_persisted_state_selects_the_preference_store() {
         (false, "account-origin", false),
     ] {
         let flags = origin_product::target_flags(&CoreArchivePlan {
+            restoration_state: !root_settings,
             root_settings,
             piece: piece.into(),
             catalogue: "rust-native".into(),
             ..Default::default()
         });
+        assert_eq!(flags.contains(&"exact_restoration_state"), !kept, "{piece}");
         assert_eq!(flags.contains(&"exact_root_settings"), kept, "{piece}");
     }
 }
