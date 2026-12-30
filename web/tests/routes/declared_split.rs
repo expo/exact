@@ -212,7 +212,13 @@ fn declared_split_regression_publication() {
         "split-composition-window-built" => windowed_composition()
             .replace("column height=48", "column id=row height=48")
             .replace("key=row", "key=`${row}${label}`"),
-        "filter-windowed-readonly" => windowed_composition().replace("input autofocus", "input readonly=(top(nav).name != \"home\") autofocus"),
+        // The row gains a text with the detail, and the blur removes the row.
+        "filter-windowed-readonly" => windowed_composition()
+            .replace("input autofocus", "input readonly=(top(nav).name != \"home\") autofocus")
+            .replace("  state saves = 0\n", "  state saves = 0\n  state rows = [\"filter\", \"one\", \"two\"]\n")
+            .replace("saves = saves + 1\n", "saves = saves + 1\n    rows = [\"one\", \"two\"]\n")
+            .replace(r#"["filter", "one", "two", "three", "four", "five", "six", "seven"]"#, "rows")
+            .replace("                  text row\n", "                  text row\n                  if top(nav).name != \"home\":\n                    text `${row} ${filter}`\n"),
         "filter-removed" => composition().replace("input autofocus", "if top(nav).name == \"home\":\n              input autofocus"),
         "filter-unfocused" => composition().replace("autofocus=true", "autofocus=(top(nav).name == \"home\")"),
         "filter-disabled" => composition().replace("input autofocus", "input disabled=(top(nav).name != \"home\") autofocus"),
@@ -402,6 +408,8 @@ fn declared_split_regression_publication() {
         assert!(!html.contains("routeBlur.retry"), "no deferred module");
         assert_eq!(html.contains("routeSplitKeepsField"), tracked);
         assert_eq!(html.contains("findRow"), name == "split-composition-range");
+        let windowed = name.starts_with("split-composition-window");
+        assert_eq!(html.contains("window-rail"), windowed);
     }
 }
 

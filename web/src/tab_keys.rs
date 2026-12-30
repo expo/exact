@@ -358,6 +358,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         if guarded {
             guarded_openers.insert(id as u32);
         }
+        // Where a group with keys holds the button, and whether another use of it has no such group.
+        let (mut places, mut free) = (Vec::new(), false);
         let mut seen = BTreeMap::new();
         paths.push((
             node.parent,
@@ -374,6 +376,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         while let Some((at, arm, mut path)) = paths.pop() {
             let parent = crate::mode::dom_parent(plan, at, arm);
             let mut child = None;
+            let nearest = parent;
             for parent in crate::mode::ancestry(plan, parent) {
                 if fieldsets.contains(&parent.0) {
                     path.in_fieldset = true;
@@ -383,15 +386,17 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 child = Some(parent);
                 // Keys between the button and its group belong to the group too.
                 path.heard |= key_sites.contains(&parent.0);
-                if opener
-                    && (keyup_sites.contains(&parent.0)
-                        || path.owners.is_empty()
-                            && path.heard
-                            && vertical_sites.contains(&parent.0))
-                {
+                if opener && keyup_sites.contains(&parent.0) {
                     path.guarded = true;
                     // A shared button can also appear outside this group.
                     guarded_openers.insert(if arm == node.arm { id as u32 } else { parent.0 });
+                } else if opener
+                    && path.owners.is_empty()
+                    && path.heard
+                    && vertical_sites.contains(&parent.0)
+                {
+                    path.guarded = true;
+                    places.extend(nearest);
                 }
                 if keydown_sites.contains(&parent.0) {
                     path.wrapped = opener;
@@ -428,6 +433,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 plan.arm_path(arm).last()
             };
             let Some((root, _)) = root else {
+                free |= !path.guarded;
                 if path.wrapped && !path.guarded {
                     wrapped_openers.insert((id, path.enclosing_groups));
                 }
@@ -452,6 +458,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 callers.get(&root)
             };
             let Some(next) = next else {
+                free |= !path.guarded;
                 if path.wrapped && !path.guarded {
                     wrapped_openers.insert((id, path.enclosing_groups));
                 }
@@ -460,6 +467,12 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             for &(at, arm) in next {
                 paths.push((at, arm, path.clone()));
             }
+        }
+        // Mark the button itself when every use needs it, so the rest of the group is left alone.
+        if free {
+            guarded_openers.extend(places.iter().map(|place| place.0));
+        } else if !places.is_empty() {
+            guarded_openers.insert(id as u32);
         }
         let changing = indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
         for owner in owners.drain(..) {

@@ -814,6 +814,26 @@ export function declaredSplitTests({ test, afterAll }) {
     });
   }
 
+  for (const profile of profiles) test(`declared split keeps no value of a row that ending marked text removes/${profile}`, async () => {
+    const variant = 'filter-windowed-readonly';
+    await fixtures(variant);
+    const { url } = serve('built-row-' + profile, join(root, variant, profile), source =>
+      once(source, 'function routeSplitKeepsField(', `
+        window.unowned = () => [...bindingCache.keys()].filter(key => !cacheRefs.has('b|' + key));
+        function routeSplitKeepsField(`));
+    await withPage('chromium', 900, async page => {
+      await page.goto(url.href);
+      await page.getByRole('textbox', { name: 'Filter' }).focus();
+      const input = await page.context().newCDPSession(page);
+      await input.send('Input.imeSetComposition', { text: 'に', selectionStart: 1, selectionEnd: 1 });
+      await page.getByTestId('first-link').evaluate(node => node.click());
+      await page.getByTestId('pane-first').waitFor();
+      await frames(page);
+      assert.equal(await page.getByRole('textbox', { name: 'Filter' }).count(), 0, 'the blur removed the row');
+      assert.deepEqual(await page.evaluate(() => window.unowned()), []);
+    });
+  }, 45_000);
+
   regressionTest('split-fragment-scroll', 900, 'places the scrolling list of a fragment', async (page, url) => {
     await page.goto(url.href);
     const list = page.getByTestId('list-scroll'), detail = page.getByTestId('detail-scroll');

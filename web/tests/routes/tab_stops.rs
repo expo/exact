@@ -471,6 +471,14 @@ const KEPT_ARROWS: &str = r#"component App:
       column role="grid" aria-label="Row":
         row role="row" keycapture=watch:
           button "C" role="gridcell" popovertarget="sort" testId="row-capture"
+        row role="row" keycapture=watch:
+          Shared(name="row-shared")
+        Keyed(name="row-inside")
+        row role="row":
+          button "G" role="gridcell" popovertarget="sort" testId="row-free"
+        row role="row":
+          button "H" role="gridcell" popovertarget="sort" keycapture=watch testId="own-capture"
+      Shared(name="alone")
       column role="toolbar" aria-label="Side" aria-orientation="vertical" keycapture=watch:
         button "D" popovertarget="sort" testId="vertical-capture"
       row role="toolbar" aria-label="Top" keyup=hear:
@@ -484,6 +492,17 @@ const KEPT_ARROWS: &str = r#"component App:
 component Tool(name: string):
   view:
     button name popovertarget="sort" testId=name
+component Shared(name: string):
+  view:
+    button name popovertarget="sort" testId=name
+component Keyed(name: string):
+  state last = ""
+  action watch(key: string, e: KeyboardEvent):
+    last = key
+  view:
+    row role="row" keycapture=watch:
+      button name role="gridcell" popovertarget="sort" testId=name
+      text last
 "#;
 
 const PLAIN: &str = r#"component App

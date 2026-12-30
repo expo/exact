@@ -450,6 +450,48 @@ fn a_grid_or_a_vertical_toolbar_with_authored_keys_keeps_both_arrows() {
 }
 
 #[test]
+fn a_keyed_row_reserves_the_arrows_of_its_own_buttons() {
+    // A button marks itself unless it also stands outside the group. Its row does then.
+    for (outside, marked) in [("", "button"), ("Tool()", "row")] {
+        let compiled = contract::compile(&format!(
+            r#"component App:
+  state key = ""
+  action hear(value: string):
+    key = value
+  view:
+    column:
+      column role="grid":
+        row role="row" keycapture=hear:
+          Tool()
+        row role="row":
+          button "Free" popovertarget="sort"
+        row role="row":
+          button "Own" popovertarget="sort" keycapture=hear
+      {outside}
+      column id="sort" role="menu" popover="auto":
+        button "Name"
+      text key
+component Tool:
+  view:
+    button "Sort" popovertarget="sort"
+"#
+        ))
+        .unwrap();
+        let plan = Plan::new(&compiled);
+        let sites = select(&plan).guarded_openers;
+        let found: Vec<_> = sites
+            .iter()
+            .map(|&id| {
+                let direct = |prop| props::direct(&plan, id as usize, prop);
+                direct(PropId::AccessibilityRole)
+                    .or(direct(PropId::Popovertarget).and(Some("button")))
+            })
+            .collect();
+        assert_eq!(found, [Some(marked)], "{outside}");
+    }
+}
+
+#[test]
 fn a_group_that_keeps_both_arrows_needs_no_menu_button_listener() {
     let local = [
         ("grid", "", "gridcell"),
