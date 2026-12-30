@@ -173,6 +173,23 @@ impl App {
         found.expect("the window asks for its profile")
     }
 
+    fn unlock(&mut self) {
+        let seen = self.signal.count();
+        self.origin.protected_data_available();
+        self.signal.after(seen, Instant::now() + BOUND);
+        self.settle();
+    }
+
+    fn waiting_for_login(&mut self) -> bool {
+        // SAFETY: the view is freed while its origin is still mounted.
+        unsafe {
+            let view = self.view(A);
+            let waiting = crate::view::exact_account_view_waiting_for_login(view);
+            exact_account_view_free(view);
+            waiting
+        }
+    }
+
     fn view(&mut self, id: u64) -> *mut c_void {
         // SAFETY: each scenario frees its views before the origin goes.
         unsafe { AccountOrigin::view_in((&mut self.origin).into(), id) }
@@ -689,9 +706,10 @@ fn a_socket_takes_only_the_grant_of_the_matching_https_origin() {
 fn window_records_follow_the_mount_and_partition() {
     use crate::view::{exact_account_view_export_nav, exact_account_view_restore_nav};
     use exact_plan::Value;
-    let world = World::local().with(
-        true,
+    let world = World::new().with(
+        false,
         &[
+            (" as shape Profile else", " && selection != \"\""),
             ("  state draftText", "  state selection = \"\" restore\n"),
             (
                 "  action home:",
@@ -717,23 +735,24 @@ fn window_records_follow_the_mount_and_partition() {
     };
     let a = save(&mut app, A, "A");
     let b = save(&mut app, B, "B");
-    drop(app);
-    world.let_go();
+    let owner = app;
     world.keychain.locked.store(true, SeqCst);
     let mut app = App::launch(&world);
-    let waiting = |app: &mut App| unsafe {
-        let view = app.view(A);
-        let result = crate::view::exact_account_view_waiting_for_login(view);
-        exact_account_view_free(view);
-        result
-    };
-    assert!(waiting(&mut app));
+    assert!(app.waiting_for_login());
     world.keychain.locked.store(false, SeqCst);
-    let seen = app.signal.count();
-    app.origin.protected_data_available();
-    app.signal.after(seen, Instant::now() + BOUND);
-    app.settle();
-    assert!(!waiting(&mut app));
+    app.unlock();
+    // The first session still holds the partition.
+    assert!(app.origin.refusal().is_some());
+    assert_eq!(app.origin.phase(), Some(Phase::Outside));
+    assert!(
+        app.waiting_for_login(),
+        "the record must survive a refused start"
+    );
+    drop(owner);
+    world.let_go();
+    app.unlock();
+    assert_eq!(app.origin.phase(), Some(Phase::Inside));
+    assert!(!app.waiting_for_login());
     let restore = |app: &mut App, id, bytes: &[u8]| unsafe {
         let view = app.view(id);
         let ok = exact_account_view_restore_nav(view, bytes.as_ptr(), bytes.len());
@@ -741,7 +760,15 @@ fn window_records_follow_the_mount_and_partition() {
         ok
     };
     let selections = |app: &mut App| app.each(|e| e.slot("selection").unwrap().clone());
+    let seen = app.signal.count();
     assert!(restore(&mut app, B, &b));
+    assert_eq!(app.engine(B).turns(0).len(), 1, "keep only the last turn");
+    assert!(
+        app.signal.count() > seen,
+        "pump the restored profile request"
+    );
+    app.settle();
+    assert_eq!(app.profiles(), [Some(String::new()), Some("acct-a".into())]);
     assert_eq!(selections(&mut app), [Value::str(""), Value::str("B")]);
     assert!(restore(&mut app, A, &a));
     assert_eq!(selections(&mut app), [Value::str("A"), Value::str("B")]);
@@ -751,4 +778,23 @@ fn window_records_follow_the_mount_and_partition() {
     app.press(B, "sign-in");
     assert!(!restore(&mut app, A, &a));
     assert_eq!(selections(&mut app), vec![Value::str(""); 2]);
+}
+
+#[test]
+fn window_records_after_an_unavailable_keychain() {
+    let world = World::local();
+    drop(App::signed_in(&world, Seed::None));
+    world.let_go();
+    for value in world.keychain.items.lock().unwrap().values_mut() {
+        value.clear();
+    }
+    let mut app = App::launch(&world);
+    assert_eq!(app.states(), ["unavailable"; 2]);
+    let outside = app.views[&A];
+    assert!(app.waiting_for_login());
+    world.keychain.items.lock().unwrap().clear();
+    app.unlock();
+    assert_eq!(app.states(), ["signed-out"; 2]);
+    assert_ne!(app.views[&A], outside, "replace the waiting view");
+    assert!(!app.waiting_for_login());
 }

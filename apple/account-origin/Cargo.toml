@@ -37,6 +37,7 @@ exact-auth-door = { path = "../../auth/door" }
 exact-auth-oauth = { path = "../../auth/oauth" }
 exact-core-engine = { path = "../../engine/core-engine" }
 exact-engine-api = { path = "../../engine/api" }
+exact-origin-start = { path = "../../engine/origin-start" }
 exact-plan = { path = "../../plan" }
 exact-scene = { path = "../../scene" }
 exact-secrets = { path = "../../secrets" }

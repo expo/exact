@@ -180,12 +180,19 @@ entry!(exact_origin_view_restore_nav | exact_account_view_restore_nav(s, bytes: 
     if !s.can_save_window() || bytes.is_null() || len == 0 {
         return false;
     }
-    s.call(|engine| {
+    let mut ran = false;
+    let result = s.shown().and_then(|engine| {
         let before = engine.next_turn_index();
         let result = engine.engine_mut().restore_nav_snapshot(slice::from_raw_parts(bytes, len));
         engine.settle(before);
+        ran = engine.next_turn_index() != before;
         result
-    }).is_some()
+    });
+    if ran {
+        s.prune();
+        s.post_released();
+    }
+    s.remember(result).is_some()
 });
 
 entry!(exact_origin_view_error | exact_account_view_error(s, len: *mut usize) -> *const u8 {

@@ -21,9 +21,19 @@ extension CollectionRecordOwner {
   _ owner: CollectionRecordOwner, _ session: UISceneSession, _ options: UIScene.ConnectionOptions
 ) {
   let launch = (UIApplication.shared.delegate as? AppDelegate)?.takeLaunchURL()
-  guard launch == nil, options.shortcutItem == nil, options.urlContexts.isEmpty,
+  guard launch == nil, options.urlContexts.isEmpty,
+    !options.userActivities.contains(where: { $0.webpageURL != nil })
+  else { return }
+  keepOriginRecord(owner, session, options)
+}
+
+// The account scene already checked which incoming URLs it can open.
+@MainActor func keepOriginRecord(
+  _ owner: CollectionRecordOwner, _ session: UISceneSession, _ options: UIScene.ConnectionOptions
+) {
+  guard options.shortcutItem == nil,
     !options.userActivities.contains(where: {
-      $0.webpageURL != nil || ($0.userInfo?["exactUrl"] as? String)?.isEmpty == false
+      ($0.userInfo?["exactUrl"] as? String)?.isEmpty == false
     })
   else { return }
   owner.waitingRecord = session.stateRestorationActivity

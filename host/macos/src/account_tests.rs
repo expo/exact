@@ -163,6 +163,17 @@ fn a_macos_account_app_links_the_regional_settings_only_for_its_tables() {
     }
 }
 
+fn restoring_editor(app: &std::path::Path, line: &str) -> std::path::PathBuf {
+    let path = editor_with(app, line);
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        source.replace(r#"state opened = """#, r#"state opened = "" restore"#),
+    )
+    .unwrap();
+    path
+}
+
 /// The windows of an account app share its origin, and an app with one window links nothing for it.
 #[test]
 fn a_macos_account_app_that_can_open_another_window_shares_its_origin() {
@@ -174,13 +185,7 @@ fn a_macos_account_app_that_can_open_another_window_shares_its_origin() {
         (r#"link href="/notes/42" target="_blank""#, true),
     ] {
         let app = tempfile::tempdir().unwrap();
-        let path = editor_with(app.path(), line);
-        let source = fs::read_to_string(&path).unwrap();
-        fs::write(
-            &path,
-            source.replace(r#"state opened = """#, r#"state opened = "" restore"#),
-        )
-        .unwrap();
+        let path = restoring_editor(app.path(), line);
         let compiled = contract::compile_path_collection_mapped(&path).unwrap();
         crate::admit::admit_collection(&compiled).unwrap();
         let presented = compile_presented_app(app.path(), None, false).unwrap();
@@ -743,7 +748,11 @@ fn account_check(
     let probe = dir.join(main);
     let linker = ["-sectcreate", "__TEXT", "__info_plist"];
     let compiled = std::process::Command::new("xcrun")
-        .args(["swiftc", "tests/account/Doubles.swift"])
+        .args([
+            "swiftc",
+            "-whole-module-optimization",
+            "tests/account/Doubles.swift",
+        ])
         .arg(format!("tests/account/{main}.swift"))
         .args(startup)
         .args(linker.iter().flat_map(|arg| ["-Xlinker", arg]))
@@ -781,27 +790,56 @@ fn seeded_macos_account_retires_the_view_before_another_login() {
 #[cfg(target_os = "macos")]
 #[test]
 fn seeded_macos_account_windows_leave_together() {
-    let sources = ["AccountWindows.swift", "MacAccountWindows.swift"].map(|name| {
+    let app = tempfile::tempdir().unwrap();
+    restoring_editor(app.path(), r#"link href="/notes/42" target="_blank""#);
+    let mut config = super::MacosAppConfig::load(app.path()).unwrap();
+    let presented = super::compile_presented_app(app.path(), None, false).unwrap();
+    let (_, links) = super::emit_links(&presented.select(&mut config, true));
+    let start = links.find("let macRestoreWindows = true").unwrap();
+    let end = links
+        .find("@inline(__always) func saveMacWindows(")
+        .unwrap();
+    let records = format!("import AppKit\n{}", &links[start..end]);
+    let [windows, mac] = ["AccountWindows.swift", "MacAccountWindows.swift"].map(|name| {
         let path = std::path::Path::new("../../apple/account-origin/swift").join(name);
         (name, fs::read_to_string(path).unwrap())
     });
+    let sources = [windows, mac, ("Records.swift", records)];
     let gone = "    exact_account_origin_views_gone(origin)\n";
     let place = "      windows[id]?.url = \"/\"\n";
-    for (from, to, code) in [
-        ("", "", Some(0)),
-        ("    left()\n", &*format!("    left()\n{gone}"), Some(2)),
-        (place, "", Some(3)),
-        ("    if windows.isEmpty { finish() }\n", "", Some(4)),
-        ("    sheets.forEach(endSheet)\n", "", Some(2)),
-        ("    Self.registry()?.forgetRequests()\n", "", Some(2)),
+    for (mode, from, to, code) in [
+        ("swap", "", "", Some(0)),
+        ("restore", ", !waitingForLogin(raw)", "", Some(7)),
         (
+            "restore",
+            "  registry.appHandle = app.appHandle",
+            "  guard app.appHandle != nil else { return }",
+            Some(6),
+        ),
+        (
+            "swap",
+            "    left()\n",
+            &*format!("    left()\n{gone}"),
+            Some(2),
+        ),
+        ("swap", place, "", Some(3)),
+        ("swap", "    if windows.isEmpty { finish() }\n", "", Some(4)),
+        ("swap", "    sheets.forEach(endSheet)\n", "", Some(2)),
+        (
+            "swap",
+            "    Self.registry()?.forgetRequests()\n",
+            "",
+            Some(2),
+        ),
+        (
+            "swap",
             "    while let session = host.session, !host.retired {\n",
             "    guard let session = host.session else { return }\n    while true {\n",
             Some(5),
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();
-        let mut startup = vec![STARTUP.into()];
+        let mut startup = vec![STARTUP.into(), "tests/account/Restore.swift".into()];
         let mut found = 0;
         for (name, source) in &sources {
             found += source.matches(from).count();
@@ -810,7 +848,10 @@ fn seeded_macos_account_windows_leave_together() {
         }
         assert!(from.is_empty() || found == 1, "{found} of {from:?}");
         let probe = account_check(dir.path(), &startup, "Windows");
-        assert_eq!(exits(&probe, "swap"), code, "without {from:?}");
+        if from.is_empty() {
+            assert_eq!(exits(&probe, "restore"), Some(0));
+        }
+        assert_eq!(exits(&probe, mode), code, "without {from:?}");
     }
 }
 

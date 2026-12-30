@@ -56,11 +56,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Shown
 
     #[cfg(any(test, exact_restoration_state))]
     fn waiting_for_login(&self) -> bool {
-        use exact_auth_oauth::AccountState;
-        matches!(
-            self.snapshot().map(|login| &login.state),
-            Some(AccountState::Locked | AccountState::Unavailable)
-        )
+        AccountOrigin::waiting_for_login(self)
     }
 
     #[cfg(feature = "account-streams")]

@@ -660,6 +660,18 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             && self.door.as_ref().is_some_and(|d| !d.leaving())
     }
 
+    #[cfg(any(test, exact_restoration_state))]
+    pub(crate) fn waiting_for_login(&self) -> bool {
+        let Some(door) = &self.door else { return false };
+        match door.snapshot().state {
+            AccountState::Locked | AccountState::Unavailable => true,
+            AccountState::SignedOut => false,
+            AccountState::SignedIn => door
+                .refused_start()
+                .is_some_and(|why| why.retry() == exact_origin_start::Retry::Later),
+        }
+    }
+
     #[cfg(feature = "account-streams")]
     pub(crate) fn connect_stream(
         &mut self,

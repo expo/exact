@@ -157,18 +157,24 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
     _ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions
   ) {
     guard let scene = scene as? UIWindowScene else { return }
-    let launch = (UIApplication.shared.delegate as? AppDelegate)?.takeLaunchURL()
-    let target =
-      options.urlContexts.first?.url.absoluteString
-      ?? options.userActivities.first?.webpageURL?.absoluteString ?? launch
-    location = target.flatMap { sceneLocation(self, $0, options.urlContexts.count) } ?? ""
-    if target == nil { connectOriginRecord(self, session, options) }
-    if location.isEmpty { connectShortcut(self, options) }
+    prepareLaunch(session, options)
     let window = UIWindow(windowScene: scene)
     applyWindowAccent(window)
     window.rootViewController = self
     self.window = window
     window.makeKeyAndVisible()
+  }
+
+  func prepareLaunch(_ session: UISceneSession, _ options: UIScene.ConnectionOptions) {
+    let launch = (UIApplication.shared.delegate as? AppDelegate)?.takeLaunchURL()
+    let target =
+      options.urlContexts.first?.url.absoluteString
+      ?? options.userActivities.first?.webpageURL?.absoluteString ?? launch
+    location = target.flatMap { sceneLocation(self, $0, options.urlContexts.count) } ?? ""
+    if location.isEmpty {
+      keepOriginRecord(self, session, options)
+      connectShortcut(self, options)
+    }
   }
 
   func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
@@ -294,7 +300,7 @@ private func closeOriginDelivery<T: NSObject>(_: T) {}
 }
 
 private func waitingForLogin<T>(_: T) -> Bool { false }
-@MainActor private func connectOriginRecord(
+@MainActor private func keepOriginRecord(
   _: some UIViewController, _: UISceneSession, _: UIScene.ConnectionOptions
 ) {}
 @MainActor private func takeOriginRecord(_: some UIViewController) -> NSUserActivity? { nil }

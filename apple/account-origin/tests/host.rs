@@ -24,6 +24,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "../../tool/src/build/origin_records.rs"]
+mod origin_records;
+#[path = "../../tool/tests/support/own_simulator.rs"]
+mod own_simulator;
 mod protocol;
 mod scenes;
 
@@ -680,12 +684,17 @@ final class SessionView: UIView {
   init(frame: CGRect, identity: UInt64, openAtCreation: Bool) { super.init(frame: frame) }
   required init?(coder: NSCoder) { nil }
   func resize(_ frame: CGRect) -> Bool { true }
-  func open(_ location: String, launching: Bool = false, restoring: NSUserActivity? = nil) {}
+  var restored: NSUserActivity?
+  func open(_ location: String, launching: Bool = false, restoring: NSUserActivity? = nil) {
+    restored = restoring
+  }
   func exportWindowRestorationActivity() -> NSUserActivity? { nil }
   func take() {}
   func dispose() {}
 }
-func sceneLocation(_: ScreenController, _ url: String, _: Int) -> String? { url }
+func sceneLocation(_: ScreenController, _ url: String, _ count: Int) -> String? {
+  count > 1 || url.hasPrefix("callback:") ? nil : url
+}
 func applyWindowAccent(_: UIWindow) {}
 class ScreenController: UIViewController {
   var location = "exact3:///"
@@ -730,13 +739,17 @@ fn typecheck(links: &str) -> Result<(), String> {
         path
     };
     let read = |file: &str| std::fs::read_to_string(manifest().join("swift").join(file)).unwrap();
-    let header = [
+    let mut header = [
         "include/exact_apple_account_origin.h",
         "include/exact_apple_account_windows.h",
         "../auth/include/exact_apple_auth.h",
     ]
     .map(|file| format!("#include \"{}\"\n", manifest().join(file).display()))
     .concat();
+    let mut records = String::new();
+    if !links.is_empty() {
+        origin_records::bind("exact_account_view_", &mut header, &mut records);
+    }
     let header = write("Bridge.h", &header);
     let scene = include_str!("../../page/AccountPage.swift");
     let sheet = if links.is_empty() {
@@ -745,7 +758,7 @@ fn typecheck(links: &str) -> Result<(), String> {
         read("Browser.swift")
     };
     let hooks = read("Hooks.swift") + &sheet;
-    let registry = format!("import UIKit\n{auth}\n{hooks}{scene}{links}");
+    let registry = format!("import UIKit\n{auth}\n{hooks}{scene}{links}{records}");
     assert_eq!(registry.matches("import UIKit").count(), 1);
     let mut sources = vec![
         write("App.swift", APP),
@@ -790,6 +803,64 @@ fn the_scene_controller_and_hooks_typecheck_for_the_simulator() {
     let origin = delivery().replace("_ startup: NSObject", "_ startup: OriginStartup");
     let refused = typecheck(&origin).unwrap_err();
     assert!(refused.contains("OriginStartup"), "{refused}");
+}
+
+#[test]
+#[ignore = "runs the returning account scene on a simulator"]
+fn a_returning_scene_waits_for_its_account_and_consumes_the_activity_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let links = dir.path().join("Links.swift");
+    let mut swift = APP.to_owned();
+    origin_records::bind("exact_account_view_", &mut String::new(), &mut swift);
+    std::fs::write(&links, swift).unwrap();
+    let source = include_str!("../swift/AccountOriginStartup.swift");
+    let early = source.replace("waitingForLogin(session) ? nil : ", "");
+    assert_ne!(early, source);
+    let programs = [("Restore", source), ("Early", &early)].map(|(name, text)| {
+        let startup = dir.path().join("Startup.swift");
+        std::fs::write(&startup, text).unwrap();
+        let program = dir.path().join(name);
+        swiftc(
+            dir.path(),
+            &[
+                "--sdk",
+                "iphonesimulator",
+                "swiftc",
+                "-parse-as-library",
+                "-target",
+                "arm64-apple-ios16.0-simulator",
+            ],
+            &[
+                links.clone(),
+                startup,
+                manifest().join("tests/scenes/Restore.swift"),
+                manifest().join("swift/AccountOriginHost.swift"),
+                manifest().join("../restoration/OriginRecord.swift"),
+            ],
+            &["-o", program.to_str().unwrap()],
+        );
+        program
+    });
+    let Some(sim) = own_simulator::create(Path::new("xcrun"), "iPhone 18 Pro") else {
+        eprintln!("No iOS runtime. Only compiled the returning scene.");
+        return;
+    };
+    for (program, expected) in programs.iter().zip([0, 3]) {
+        let run = Command::new("xcrun")
+            .args(["simctl", "spawn", &sim.udid])
+            .arg(program)
+            .output()
+            .unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(expected),
+            "{program:?}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        if expected == 0 {
+            assert!(String::from_utf8_lossy(&run.stdout).contains("Account scene restored"));
+        }
+    }
 }
 
 #[test]
