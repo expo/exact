@@ -129,10 +129,6 @@ pub fn provider_reply(success: bool, body: &[u8]) -> Result<&[u8], CallFailure> 
         b"targetGone\0" => (CallFailureKind::Unavailable, Some("targetGone")),
         b"busy" => (CallFailureKind::Unavailable, Some("busy")),
         b"invalidArgument" => (CallFailureKind::BadArguments, Some("invalidArgument")),
-        #[cfg(feature = "clipboard-html")]
-        b"INVALID_PNG" | b"PAYLOAD_TOO_LARGE" => {
-            (CallFailureKind::Unavailable, std::str::from_utf8(body).ok())
-        }
         b"PermissionDenied"
         | b"OverflowError"
         | b"Cancelled"
@@ -141,6 +137,12 @@ pub fn provider_reply(success: bool, body: &[u8]) -> Result<&[u8], CallFailure> 
         | b"NonceMismatch"
         | b"InvalidCredential"
         | b"SignInFailed" => (CallFailureKind::Unavailable, std::str::from_utf8(body).ok()),
+        #[cfg(feature = "clipboard-html")]
+        _ => (
+            CallFailureKind::Unavailable,
+            exact_pkg_clipboard::picture_write_error(body),
+        ),
+        #[cfg(not(feature = "clipboard-html"))]
         _ => (CallFailureKind::Unavailable, None),
     };
     Err(CallFailure::with_source_code(

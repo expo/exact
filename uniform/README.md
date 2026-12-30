@@ -36,6 +36,7 @@ and the host's is `uniform/Uniform.kt`, which gives it pictures and draws its ti
 `uniform/UniformScreen.kt` shows whole frames beneath that canvas, and says when it has to draw the page.
 `uniform/FieldPictures.kt` gives those frames the text fields in scrollers, as pictures.
 `uniform/KnownPictures.kt` keeps the pictures of rows that a list has scrolled away.
+`uniform/PictureDecoder.kt` decodes pictures into bitmaps that are used again, with `uniform/android/src/decode.rs`.
 
 `linux/` is the part of a Linux app with the setting that reads scenes and draws tiles (D18). The
 app's program links it, by the feature `uniform` of `host/linux`. The host's side is

@@ -386,14 +386,16 @@ pub(super) fn show_providers(
     let (receiver, entry) = {
         let mut entry = entry;
         let service = flag.is_some_and(|flag| flag == "--dbus");
-        let receiver = if exact_module_schema::local::routed_reminders(&plan) {
+        let receiver = if exact_module_schema::local::answers_reminders(&plan) {
             let Some(receiver) = reminders::Receiver::register(&app, &plan, &mut entry, service)?
             else {
                 return Ok(());
             };
             Some(receiver)
         } else if service {
-            return Err("D-Bus activation requires a reminder with tapUrl.".into());
+            return Err(
+                "D-Bus activation requires a reminder with tapUrl or notificationclick.".into(),
+            );
         } else {
             None
         };
@@ -611,6 +613,10 @@ pub(super) fn show<const MOTION: bool, H: Http + 'static>(
     });
     window(name, options, start)
 }
+
+#[cfg(all(test, feature = "notifications", feature = "clipboard"))]
+#[path = "reminder_click_tests.rs"]
+mod reminder_click_tests;
 
 #[cfg(all(test, feature = "clipboard"))]
 #[path = "start_tests.rs"]
