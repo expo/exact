@@ -958,9 +958,7 @@ pub fn apple_provider(
         let folder = root.join("modules/packages/notifications/swift");
         let actions = reminds_with(plan, REMINDER_ACTIONS);
         if !actions {
-            for op in &mut schema.operations {
-                op.args.retain(|field| field.name != REMINDER_ACTIONS);
-            }
+            omit_reminder_actions(&mut schema);
         }
         let calls = |name| schema.operations.iter().any(|op| op.name == name);
         let mut sources = if calls(SCHEDULE) {

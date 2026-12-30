@@ -333,11 +333,18 @@ pub fn passkeys_provider(
     Ok(linked)
 }
 
+pub(super) fn omit_reminder_actions(schema: &mut ModuleSchema) {
+    for op in &mut schema.operations {
+        op.args.retain(|field| field.name != REMINDER_ACTIONS);
+    }
+}
+
 pub fn reminder_provider(
     plan: &exact_plan::Plan,
     id: &str,
-    schema: ModuleSchema,
+    mut schema: ModuleSchema,
 ) -> Result<ModuleSchema, String> {
+    omit_reminder_actions(&mut schema);
     linked_slice(
         plan,
         id,

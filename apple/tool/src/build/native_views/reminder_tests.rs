@@ -418,6 +418,16 @@ fn reply_buttons_need_an_immediate_apple_reminder_and_a_click_handler() {
         (r#"some("Send")"#, r#"some(" ")"#, "textInputButtonTitle"),
         (r#"title="Reply""#, "title=heard", "literal fields"),
         (r#"action="reply""#, r#"action="""#, "distinct"),
+        (
+            r#"action="reply""#,
+            r#"action="com.apple.UNNotificationDefaultActionIdentifier""#,
+            "reserved",
+        ),
+        (
+            r#"action="reply""#,
+            r#"action="com.apple.UNNotificationDismissActionIdentifier""#,
+            "reserved",
+        ),
         ("actions=", "at=1000, actions=", "Omit at"),
         ("actions=", r#"daily="08:30", actions="#, "Omit at"),
         ("actions=", r#"tapUrl="/", actions="#, "Omit at"),
@@ -428,6 +438,61 @@ fn reply_buttons_need_an_immediate_apple_reminder_and_a_click_handler() {
             .unwrap();
         assert!(format!("{errors:?}").contains(fix), "{errors:?}");
     }
+}
+
+#[test]
+fn empty_reply_buttons_keep_the_plain_reminder_provider() {
+    let app = root().join("modules/packages/notifications/tests/replies");
+    let dir = tempfile::tempdir().unwrap();
+    fs::copy(app.join("app.json"), dir.path().join("app.json")).unwrap();
+    let entry = dir.path().join("app.contract");
+    for actions in ["none", "[]"] {
+        fs::write(
+            &entry,
+            format!(
+                r#"use scheduleLocal from "@exact/notifications"
+component App:
+  action post:
+    scheduleLocal(id="gate", title="Visitor", actions={actions})
+  view:
+    button "Post" press=post
+"#
+            ),
+        )
+        .unwrap();
+        for host in ["android", "linux", "web", "ios", "macos"] {
+            let contract::PortCompiled::Ordinary(plan, _) =
+                contract::compile_path_ported_for_target(&entry, host).unwrap()
+            else {
+                panic!()
+            };
+            let packages = match host {
+                "ios" => ios(&plan, dir.path()),
+                "macos" => macos(&plan, dir.path()),
+                _ => continue,
+            }
+            .unwrap();
+            assert!(!packages.providers[0]
+                .sources
+                .iter()
+                .any(|p| p.ends_with("NotificationActions.swift")));
+        }
+    }
+}
+
+#[test]
+fn reply_buttons_accept_static_templates() {
+    let app = root().join("modules/packages/notifications/tests/replies");
+    let dir = tempfile::tempdir().unwrap();
+    fs::copy(app.join("app.json"), dir.path().join("app.json")).unwrap();
+    let entry = dir.path().join("app.contract");
+    let source = fs::read_to_string(app.join("app.contract")).unwrap();
+    let source = source.replace(r#""Reply""#, "`Reply`").replace(
+        "  action post:",
+        "  action post:\n    scheduleLocal(id=\"later\", title=\"Later\", at=1000, actions=[])",
+    );
+    fs::write(&entry, source).unwrap();
+    contract::compile_path_ported_for_target(&entry, "ios").unwrap();
 }
 
 #[test]

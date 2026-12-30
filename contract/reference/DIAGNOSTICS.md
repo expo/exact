@@ -10275,13 +10275,17 @@ no `members "…"` line in `…` lists this text, so its members belong to no co
 ### `contract-module-argument`
 
 ```text
+Choose a reminder action other than the reserved Apple default and dismiss identifiers.
 Declare `…` in `background_tasks` of app.json, as in `{"id": "…", "kind": "refresh", "handler": "refreshFeeds"}`. The handler is an app source that app.ts exports.
 For `fetch=`, import a local async operation with a final string argument and a { type: string, body: bytes } result. Leave out the path, as in fetch=illustration(book).
+Give each reminder button a title and a distinct, nonempty action.
 Omit at, daily and tapUrl for an immediate reminder with actions.
 Pass `at` for one time or `daily` for every day, not both.
 Pass `group` with `groupSummary`: a summary stands for the reminders of its group.
+Use a nonblank textInputButtonTitle with a placeholder, or set textInputButtonTitle=none.
 Write `daily` as hours and minutes from "00:00" to "23:59", as in "08:30", not "…".
 Write `kind` as text: the `kind` of an entry of `widgets` in app.json.
+Write actions as a list of ReminderAction records with literal fields.
 `…` declares no word `…` for `…`; its words are …
 `…` has no option `…`; its options are …
 `…` is one of …, given `…`

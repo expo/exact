@@ -40,10 +40,8 @@ pub(super) fn check_manifest(file: &File, manifest: &Manifest) -> Result<(), Vec
                     .into(),
             );
         }
-        if let Some(actions) = written(options, "actions") {
-            if let Some(fix) = action_error(actions) {
-                refuse("contract-module-argument", actions.span(), fix.into());
-            }
+        if let Some(actions) = written(options, "actions").filter(|value| !no_buttons(value)) {
+            check_actions(actions, &mut refuse);
             if ["at", "daily", "tapUrl"]
                 .iter()
                 .any(|key| written(options, key).is_some())
@@ -84,27 +82,49 @@ pub(super) fn check_manifest(file: &File, manifest: &Manifest) -> Result<(), Vec
     errors.is_empty().then_some(()).ok_or(errors)
 }
 
-/// Whether the text is a time of day as a time field gives it, without seconds.
+pub(super) fn no_buttons(value: &Expr) -> bool {
+    matches!(value, Expr::None(_)) || matches!(value, Expr::List(items, _) if items.is_empty())
+}
+
 // The system keeps each distinct category. Bound the set by the calls in the app.
-fn action_error(actions: &Expr) -> Option<&'static str> {
+fn check_actions(actions: &Expr, mut refuse: impl FnMut(&str, Span, String)) {
     let Some(serde_json::Value::Array(buttons)) = crate::modules::written_out(actions) else {
-        return Some("Write actions as a list of ReminderAction records with literal fields.");
+        return refuse(
+            "contract-module-argument",
+            actions.span(),
+            "Write actions as a list of ReminderAction records with literal fields.".into(),
+        );
     };
     let mut ids = std::collections::BTreeSet::new();
     for button in &buttons {
-        let id = button["action"].as_str()?;
-        if id.is_empty() || !ids.insert(id) || button["title"].as_str()?.trim().is_empty() {
-            return Some("Give each reminder button a title and a distinct, nonempty action.");
+        let (Some(id), Some(title)) = (button["action"].as_str(), button["title"].as_str()) else {
+            continue;
+        };
+        if matches!(
+            id,
+            "com.apple.UNNotificationDefaultActionIdentifier"
+                | "com.apple.UNNotificationDismissActionIdentifier"
+        ) {
+            return refuse("contract-module-argument", actions.span(),
+                "Choose a reminder action other than the reserved Apple default and dismiss identifiers.".into());
+        }
+        if id.is_empty() || !ids.insert(id) || title.trim().is_empty() {
+            return refuse(
+                "contract-module-argument",
+                actions.span(),
+                "Give each reminder button a title and a distinct, nonempty action.".into(),
+            );
         }
         if let Some(title) = button["textInputButtonTitle"].as_str() {
             if title.trim().is_empty() || button["placeholder"].is_null() {
-                return Some("Use a nonblank textInputButtonTitle with a placeholder, or set textInputButtonTitle=none.");
+                return refuse("contract-module-argument", actions.span(),
+                    "Use a nonblank textInputButtonTitle with a placeholder, or set textInputButtonTitle=none.".into());
             }
         }
     }
-    None
 }
 
+/// Whether the text is a time of day as a time field gives it, without seconds.
 fn is_time(text: &str) -> bool {
     matches!(text.as_bytes(), [h1, h2, b':', m1, m2]
         if [h1, h2, m1, m2].iter().all(|digit| digit.is_ascii_digit())

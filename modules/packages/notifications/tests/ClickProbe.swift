@@ -85,6 +85,24 @@ extension SessionView {
       await deliver(response(7, id: "exact.1.1.old", path: ""))
       precondition(view.answers.last?["id"] == "old", "stale owner blocked click")
 
+      func ownedReply(_ day: Double) async {
+        let note = response(day, id: "exact.app.owned", path: "").notification
+        let content = note.request.content as! UNMutableNotificationContent
+        content.userInfo["exact.actionOwner"] = UInt64(9)
+        let answer = UNTextInputNotificationResponse(note, "reply", nil)
+        answer.userText = "Yard"
+        await deliver(answer)
+      }
+      do {
+        let owner = SessionView()
+        owner.identity = 9
+        readyForClicks(owner)
+        await ownedReply(10)
+        precondition(owner.answers.first?["reply"] == "Yard", "live owner missed reply")
+      }
+      await ownedReply(11)
+      precondition(view.answers.last?["reply"] == "Yard", "closed owner blocked reply")
+
       let next = AppDelegate()
       UIApplication.shared.delegate = next
       receiveReminderTaps(next)

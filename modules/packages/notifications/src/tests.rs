@@ -511,6 +511,20 @@ fn queued_calls_resume_once_cancel_cleanly_and_push_is_refused_in_real_host() {
         request_id: cancelled
     }));
 
+    for empty in [json!(null), json!([])] {
+        let mut plain = args("runs");
+        plain.insert("actions".into(), empty);
+        host.call_through_door(
+            &mut door,
+            &mut coords,
+            "scheduleLocal",
+            plain,
+            1,
+            CallOrigin::App,
+        )
+        .unwrap();
+    }
+
     let mut buttons = args("visitor");
     buttons.insert(
         "actions".into(),

@@ -36,6 +36,7 @@ final class Center: ExactNotificationCenter, NotificationCategories, @unchecked 
   var asked: (@Sendable () -> Void)?
   var prompts = 0
   var lasting = false
+  var actionOwner: UInt64?
   var destination: String?
   var bodies: [String] = []
   func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool {
@@ -47,6 +48,7 @@ final class Center: ExactNotificationCenter, NotificationCategories, @unchecked 
   func add(_ request: UNNotificationRequest) async throws {
     lock.withLock {
       lasting = [exactAppReminder("r1"), exactAppReminder("gate")].contains(request.identifier) && request.trigger == nil
+      actionOwner = request.content.userInfo["exact.actionOwner"] as? UInt64
       destination = request.content.userInfo["exact.tapUrl"] as? String
       category = request.content.categoryIdentifier
       bodies.append(request.content.body)
@@ -239,8 +241,12 @@ struct Probe {
     func contract(_ placeholder: String?, ask: Bool) async throws {
       let reply = ReminderAction(
         action: "reply", title: "Reply", placeholder: placeholder, textInputButtonTitle: "Send")
+      let later = ReminderAction(
+        action: "later", title: "Later", placeholder: nil, textInputButtonTitle: nil)
+      let fallback = ReminderAction(
+        action: "answer", title: "Answer", placeholder: "When?", textInputButtonTitle: nil)
       let args = ExactNotifications_ScheduleLocalArgs(
-        id: "gate", title: "Visitor", requestPermission: ask, actions: [reply])
+        id: "gate", title: "Visitor", requestPermission: ask, actions: [reply, later, fallback])
       try await session.scheduleLocal(context: call, args: args)
     }
     let before = center.prompts
@@ -252,8 +258,12 @@ struct Probe {
     } catch { fatalError("unexpected refusal") }
     for ask in [false, true] {
       try! await contract("Where did you find it?", ask: ask)
+      precondition(center.actionOwner == 7, "missing scheduling session")
       precondition(center.lasting, "reply left with session")
       let posted = center.categories.first { $0.identifier == center.category }!
+      precondition(posted.actions.map(\.identifier) == ["reply", "later", "answer"])
+      let fallback = posted.actions[2] as! UNTextInputNotificationAction
+      precondition(fallback.textInputButtonTitle == "Answer")
       let reply = posted.actions[0] as! UNTextInputNotificationAction
       precondition(reply.identifier == "reply" && reply.title == "Reply")
       precondition(reply.textInputPlaceholder == "Where did you find it?")
@@ -376,6 +386,12 @@ fn ios_tap_reaches_a_session_delivered_right_after_initialization() {
     assert_eq!(run_probe(ADAPTER, "real"), Ok(()));
 
     for (tag, original, replacement, expected) in [
+        (
+            "owner",
+            r#"content.userInfo["exact.actionOwner"] = sessionId"#,
+            "",
+            "missing scheduling session",
+        ),
         (
             "fallback",
             "textInputButtonTitle ?? title",
@@ -769,6 +785,11 @@ fn clicks_wait_for_their_session_and_keep_repeated_answers() {
         &probe,
         "click-seed",
         &[
+            (
+                r#"owner = request.content.userInfo["exact.actionOwner"] as? UInt64"#,
+                "owner = nil",
+                "live owner missed reply",
+            ),
             (
                 "pending.append(click)",
                 "if views.count > 0 { pending.append(click) }",

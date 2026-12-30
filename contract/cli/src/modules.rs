@@ -968,6 +968,10 @@ pub(super) fn written_out(value: &Expr) -> Option<serde_json::Value> {
     use serde_json::Value as J;
     Some(match value {
         Expr::Str(s, _) => J::String(s.clone()),
+        Expr::Template(parts, _) => match parts.as_slice() {
+            [contract_syntax::TemplatePart::Text(text)] => J::String(text.clone()),
+            _ => return None,
+        },
         Expr::Number(n, _) => serde_json::json!(n),
         Expr::Bool(b, _) => J::Bool(*b),
         Expr::None(_) => J::Null,
@@ -1044,6 +1048,9 @@ fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut 
                 continue;
             };
             if local::records_presence(&m.package, option) {
+                if option == local::REMINDER_ACTIONS && crate::reminders::no_buttons(value) {
+                    continue;
+                }
                 if m.package == local::passkeys::PACKAGE_ID
                     && option == local::passkeys::IMMEDIATE
                     && matches!(value.as_ref(), Expr::Bool(false, _) | Expr::None(_))
