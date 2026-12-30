@@ -1286,7 +1286,7 @@ elif [ "$has_surfaces" = 1 ]; then
 fi
 [ "$has_quiet_push" = 0 ] || set -- "$@" "$host_dir/push/QuietPush.kt"
 if [ "$has_native_views$has_local_calls" = 00 ]; then
-    for name in ExactProtocol LauncherIcons; do
+    for name in ExactProtocol LauncherIcons CarMessagingService; do
         [ ! -f "$nv_stage/src/$name.kt" ] || set -- "$@" "$nv_stage/src/$name.kt"
     done
 elif [ -f "$nv_stage/src/ExactProtocol.kt" ]; then
@@ -1320,7 +1320,7 @@ else
         for nvf in "$nv_stage"/src/*.kt "$nv_stage"/src/provider_*/; do
             [ -e "$nvf" ] || continue
             # The host compiled these itself when it has no provider API.
-            case "$has_native_views$has_local_calls/${nvf##*/}" in 00/ExactProtocol.kt | 00/LauncherIcons.kt) continue ;; esac
+            case "$has_native_views$has_local_calls/${nvf##*/}" in 00/ExactProtocol.kt | 00/LauncherIcons.kt | 00/CarMessagingService.kt) continue ;; esac
             set -- "$@" "$nvf"
         done
         compile_kotlin app_java -module-name exact-app-modules \

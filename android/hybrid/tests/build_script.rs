@@ -526,7 +526,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 nv_stage="$stage/nv"
 mkdir -p "$nv_stage/src"
-touch "$nv_stage/src/ExactProtocol.kt" "$nv_stage/src/LauncherIcons.kt" "$nv_stage/src/release.kt"
+touch "$nv_stage/src/CarMessagingService.kt" "$nv_stage/src/ExactProtocol.kt" "$nv_stage/src/LauncherIcons.kt" "$nv_stage/src/release.kt"
 compile_kotlin() {{ printf '%s\n' "$@" >> "$stage/compiled"; }}
 for has_show_file in 0 1; do
 for choices in 0000 0001 0010 0011 0100 0101 0110 0111 1000 1001 1010 1011 1100 1101 1110 1111; do
@@ -548,6 +548,7 @@ for choices in 0000 0001 0010 0011 0100 0101 0110 0111 1000 1001 1010 1011 1100 
     if [ "$(grep -cxF "$nv_stage/src/SharedPngs.kt" "$stage/compiled")" != "$has_share_pictures" ] ||
         [ "$(grep -cxF "$nv_stage/src/ShownFiles.kt" "$stage/compiled")" != "$has_show_file" ] ||
         [ "$(grep -cxF "$nv_stage/src/ExactProtocol.kt" "$stage/compiled")" != 1 ] ||
+        [ "$(grep -cxF "$nv_stage/src/CarMessagingService.kt" "$stage/compiled")" != 1 ] ||
         [ "$(grep -cxF "$nv_stage/src/LauncherIcons.kt" "$stage/compiled")" != 1 ] ||
         grep -q exact-native-api.jar "$stage/compiled"; then
         echo "views, calls, tabs, pictures $choices, shown $has_show_file:" >&2

@@ -1302,7 +1302,7 @@ fn verify_folder(
         tools,
     )?;
     native_views::wear::verify(&tree, expected.manifest.as_ref())?;
-    native_views::car::verify(
+    let messaging = native_views::car::verify(
         &tree,
         entries.contains_key(native_views::car::FILE),
         resource_inventory.is_some(),
@@ -1314,6 +1314,8 @@ fn verify_folder(
             ))
         },
     )?;
+    reject_if!(dex_classes.contains(native_views::car::MESSAGING) != messaging =>
+        "The Android Auto messaging service must match the DEX. Rebuild the APK.");
     let app_code_plain_http = match (options.app_dir.as_deref(), expected.manifest.as_ref()) {
         (Some(app), Some(manifest)) => crate::app_code::plain_http(app, &manifest.json)?,
         _ => exact_grants::PlainHttp::NONE,
