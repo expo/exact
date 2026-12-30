@@ -1,6 +1,8 @@
 package exact.android
 
 import android.app.Activity
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Looper
@@ -70,6 +72,7 @@ class MarkdownFieldTest {
     /** Headings of the first level, and bold text between two pairs of asterisks. */
     private object Reader : MarkdownEngine() {
         override fun style(source: String, start: Int, end: Int): IntArray {
+            if (source == "# Plan\r\n**bold**") return intArrayOf(0, 2, if (start in 0..6) 64 else -1)
             if (source == DRAFT) {
                 fun marker(a: Int, b: Int) = if (start in a..b) 64 else -1
                 val bold = marker(8, 16)
@@ -207,7 +210,7 @@ class MarkdownFieldTest {
         edit.setEditableFactory(object : Editable.Factory() {
             override fun newEditable(source: CharSequence) = object : SpannableStringBuilder(source) {
                 override fun <T : Any?> getSpans(start: Int, end: Int, kind: Class<T>?): Array<T> {
-                    if (kind == MarkdownSpan::class.java) looks++
+                    if (kind != null && MarkdownLook::class.java.isAssignableFrom(kind)) looks++
                     return super.getSpans(start, end, kind)
                 }
             }
@@ -220,6 +223,86 @@ class MarkdownFieldTest {
         keyboard.finishComposingText()
         assertEquals("a **b**", edit.text.toString())
         assertEquals(0, looks)
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun replacementMarksDrawInTheirOwnSpace() {
+        fields.markdown = object : MarkdownEngine() {
+            override fun style(source: String, start: Int, end: Int) =
+                intArrayOf(0, 1, -2, 1, 2, -3, 2, 3, -4, 3, 4, -5, 4, 5, -6)
+        }
+        answer("abcde")
+        val text = edit.text!!
+        val paint = TextPaint().apply { textSize = 24f }
+        val marks = text.getSpans(0, text.length, ReplacementSpan::class.java)
+        assertEquals(5, marks.size)
+        val images = marks.map { span ->
+            val start = text.getSpanStart(span)
+            val width = span.getSize(paint, text, start, start + 1, null)
+            assertTrue(width > 0)
+            val image = Bitmap.createBitmap(width, 32, Bitmap.Config.ARGB_8888)
+            span.draw(Canvas(image), text, start, start + 1, 0f, 0, 24, 32, paint)
+            val pixels = IntArray(width * 32)
+            image.getPixels(pixels, 0, width, 0, 0, width, 32)
+            assertTrue(pixels.any { it != 0 })
+            pixels.toList()
+        }
+        assertEquals(5, images.distinct().size)
+    }
+
+    private fun hiddenAt(at: Int): Boolean {
+        val text = edit.text!!
+        return text.getSpans(at, at + 1, ReplacementSpan::class.java).isNotEmpty()
+    }
+
+    @Test fun blurHidesTheActiveHeading() {
+        answer(DRAFT)
+        fields.applyFieldCommand(field.id, blur = false)
+        edit.setSelection(3)
+        assertFalse(hiddenAt(0))
+        page.isFocusableInTouchMode = true
+        assertTrue(page.requestFocus())
+        assertFalse(edit.isFocused)
+        assertTrue(hiddenAt(0))
+    }
+
+    @Test fun compositionAloneUncoversTheMarker() {
+        answer(DRAFT)
+        fields.applyFieldCommand(field.id, blur = false)
+        edit.setSelection(3)
+        assertTrue(hiddenAt(8))
+        val ime = keyboard
+        ime.setComposingRegion(8, 10)
+        assertFalse(hiddenAt(8))
+        ime.finishComposingText()
+        assertTrue(hiddenAt(8))
+    }
+
+    @Test fun betweenCarriageReturnAndLineFeed() {
+        answer("# Plan\r\n**bold**")
+        fields.applyFieldCommand(field.id, blur = false)
+        edit.setSelection(6)
+        assertFalse(hiddenAt(0))
+        edit.setSelection(7)
+        assertTrue(hiddenAt(0))
+    }
+
+    @Test fun undoAfterRecycling() = undoAfterReset(true)
+    @Test fun undoAfterReplacing() = undoAfterReset(false)
+
+    private fun undoAfterReset(recycle: Boolean) {
+        answer("a word here")
+        fields.applyFieldCommand(field.id, blur = false)
+        edit.setSelection(6, 2)
+        fields.formatField(field.id, "bold\n")
+        if (recycle) field.generation++
+        answer("b word here")
+        assertEquals("b word here", edit.text.toString())
+        edit.setSelection(6)
+        edit.text!!.replace(2, 6, "**word**")
+        assertTrue(edit.onTextContextMenuItem(android.R.id.undo))
+        assertEquals("b word here", edit.text.toString())
+        assertEquals(6 to 6, edit.selectionStart to edit.selectionEnd)
     }
 
     @Test fun formatIsOneEditAndOneUndo() {

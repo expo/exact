@@ -64,6 +64,11 @@ internal open class MarkdownEditText(context: Context) : ExactFieldHost.ExactEdi
     private var history: ArrayDeque<FormatStep>? = null
     private var applied = 0
 
+    fun resetMarkdownHistory() {
+        history = null
+        applied = 0
+    }
+
     fun remember(step: FormatStep) {
         val steps = history ?: ArrayDeque<FormatStep>().also { history = it }
         while (steps.size > applied) steps.removeLast()
@@ -143,15 +148,48 @@ internal interface MarkdownLook : NoCopySpan {
     val look: Int
 }
 
-private class HiddenSyntax : ReplacementSpan(), MarkdownLook {
-    override val look = -1
+private const val HIDDEN = -1
+private const val BULLET = -2
+private const val TASK = -3
+private const val CHECKED = -4
+private const val BAR = -5
+private const val RULE = -6
 
-    override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?) = 0
+private class SyntaxSpan(override val look: Int) : ReplacementSpan(), MarkdownLook {
+    override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+        return when (look) {
+            HIDDEN -> 0
+            RULE -> (3 * paint.textSize).toInt()
+            else -> paint.textSize.toInt()
+        }
+    }
 
     override fun draw(
         canvas: Canvas, text: CharSequence, start: Int, end: Int, x: Float,
         top: Int, y: Int, bottom: Int, paint: Paint,
-    ) {}
+    ) {
+        if (look == HIDDEN) return
+        val em = paint.textSize
+        val mid = y + (paint.ascent() + paint.descent()) / 2
+        val width = paint.strokeWidth
+        val style = paint.style
+        paint.strokeWidth = maxOf(1f, em / 12)
+        when (look) {
+            BULLET -> canvas.drawCircle(x + em * .35f, mid, em * .14f, paint)
+            BAR -> canvas.drawLine(x + em / 4, top.toFloat(), x + em / 4, bottom.toFloat(), paint)
+            RULE -> canvas.drawLine(x, mid, x + 3 * em, mid, paint)
+            TASK, CHECKED -> {
+                paint.style = Paint.Style.STROKE
+                canvas.drawRect(x + em * .05f, mid - em * .35f, x + em * .75f, mid + em * .35f, paint)
+                if (look == CHECKED) {
+                    canvas.drawLine(x + em * .17f, mid, x + em * .34f, mid + em * .17f, paint)
+                    canvas.drawLine(x + em * .34f, mid + em * .17f, x + em * .63f, mid - em * .17f, paint)
+                }
+            }
+        }
+        paint.strokeWidth = width
+        paint.style = style
+    }
 }
 
 /**
@@ -201,20 +239,23 @@ internal fun ExactFieldHost.syncMarkdown(binding: ExactFieldHost.FieldBinding) {
     val start = if (shows && binding.view.isFocused) minOf(a, b) else -1
     val end = if (start < 0) -1 else maxOf(a, b)
     // A move within the same lines cannot change which paragraphs the selection touches.
-    fun line(at: Int) = source.lastIndexOf('\n', at - 1) + 1
+    // The parser excludes the carriage return from the block, even on the last line.
+    fun line(at: Int) = if (source.getOrNull(at - 1) == '\r' && (at == source.length || source[at] == '\n')) {
+        at
+    } else source.lastIndexOf('\n', at - 1) + 1
     val lines = if (start < 0) null else line(start)..line(maxOf(start, end - 1))
-    if (binding.styledText === text && binding.styledSource == source && binding.revealedLines == lines) return
+    val from = BaseInputConnection.getComposingSpanStart(text)
+    if (from < 0 && binding.styledText === text && binding.styledSource == source && binding.revealedLines == lines) return
     val spans = text.getSpans(0, text.length, MarkdownLook::class.java)
     val held = spans.map { MarkdownRow(text.getSpanStart(it), text.getSpanEnd(it), it.look) }
     val wanted = if (source.isEmpty()) emptyList() else markdownRows(markdown.style(source, start, end) ?: return)
-    val from = BaseInputConnection.getComposingSpanStart(text)
     val to = BaseInputConnection.getComposingSpanEnd(text)
     val composing = (minOf(from, to) until maxOf(from, to)).takeIf { from >= 0 && !it.isEmpty() }
     val (stale, missing) = restyle(held, wanted, composing)
     stale.forEach { text.removeSpan(spans[it]) }
     for (row in missing) {
         val flags = if (row.block) Spanned.SPAN_EXCLUSIVE_INCLUSIVE else Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-        text.setSpan(if (row.look < 0) HiddenSyntax() else MarkdownSpan(row.look), row.start, row.end, flags)
+        text.setSpan(if (row.look < 0) SyntaxSpan(row.look) else MarkdownSpan(row.look), row.start, row.end, flags)
     }
     // A plain field is done once its spans are gone.
     binding.revealedLines = lines

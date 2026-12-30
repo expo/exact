@@ -16,3 +16,4 @@ internal inline fun ExactFieldHost.dropCommands() {}
 internal inline fun ExactFieldHost.formatField(id: Int, words: String) {}
 internal inline fun ExactFieldHost.FieldBinding.batchEnded() {}
 internal inline fun ExactFieldHost.syncMarkdown(binding: ExactFieldHost.FieldBinding) {}
+internal inline fun MarkdownEditText.resetMarkdownHistory() {}

@@ -168,6 +168,25 @@ mod edits {
     }
 
     #[test]
+    fn block_marks_keep_a_visible_sign() {
+        let cases = [
+            ("- item", -2),
+            ("- [ ] todo", -3),
+            ("- [x] done", -4),
+            ("> quote", -5),
+            ("---", -6),
+            ("note[^1]", 64),
+        ];
+        let actual = cases.map(|(source, _)| rows(&units(source), None));
+        for ((source, look), marks) in cases.iter().zip(&actual) {
+            assert!(
+                marks.chunks_exact(3).any(|r| r[2] == *look),
+                "{source}: {actual:?}"
+            );
+        }
+    }
+
+    #[test]
     fn hidden_markers_leave_source_offsets_intact() {
         let source = units("# Plan\n\n**bold**\n\n[x](url)");
         for (selection, shown) in [

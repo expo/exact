@@ -413,6 +413,13 @@ The editor draws these in place of the marks on iOS and macOS:
 - **Bulleted lists** show a dot for each item, and **quotes** show a bar for each `>` before text. The caret or a selection in the paragraph brings back its `-`, `*`, `+` or `>`.
 - **Tasks** such as `- [ ] Milk` show a checkbox (a circle on iOS), also while the caret is in the paragraph. A press on it writes `[x]` or `[ ]` in `body`. A checked box takes `accent-color`. On iOS, `accent-color` (or an explicit `caret-color`, when set) tints the circle in both states. The box is disabled while the field is not editable.
 
+On Android, outside the selected blocks or when the field loses focus:
+
+- Headings, bold text and links hide their syntax. Code fences hide their marks and keep their lines.
+- A bullet becomes a dot. A task shows an empty or checked box. Move the caret into the task to edit `[ ]` or `[x]`.
+- A quote shows a vertical bar and a horizontal rule shows a line.
+- Footnote labels and ordered list numbers stay visible in a secondary color. Table separators stay visible.
+
 For a Bold button in a standalone Android app, keep the selection in the field with `retainFocus=true`.
 
 ```contract

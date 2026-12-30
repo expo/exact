@@ -2,14 +2,15 @@
 //! The field's text is the source, so every offset is a UTF-16 offset in both.
 
 use exact_markdown::{
-    style, wire, BlockMove, Edit, ParagraphKind, Range, BOLD, CODE, ITALIC, LINK, MARKER, STRIKE,
+    style, wire, BlockMove, Edit, ParagraphKind, Range, Replacement, BOLD, CODE, ITALIC, LINK,
+    MARKER, STRIKE,
 };
 
 /// The bits after those of an inline span: a quoted paragraph, then the level of a heading.
 const QUOTE: u32 = 128;
 const HEADING_SHIFT: u32 = 8;
 
-/// A start, an end and a look for each styled range. A negative look hides the range.
+/// A start, an end and a look for each styled range. Negative looks replace source text (MarkdownField.kt).
 pub fn rows(source: &[u16], reveal: Option<Range>) -> Vec<i32> {
     // Half a surrogate pair becomes another character of one unit, which keeps the offsets.
     let text = String::from_utf16_lossy(source);
@@ -42,8 +43,28 @@ pub fn rows(source: &[u16], reveal: Option<Range>) -> Vec<i32> {
         let drawn = BOLD | ITALIC | CODE | STRIKE | LINK | marker;
         row(start, end, (span.style & drawn).into());
     }
+    for replacement in styled.replaced {
+        let look = match replacement.with {
+            Replacement::Bullet => -2,
+            Replacement::TaskBox(false) => -3,
+            Replacement::TaskBox(true) => -4,
+            Replacement::Rule => -6,
+            Replacement::Footnote(_) => i32::from(MARKER),
+        };
+        let Range { start, end } = replacement.range;
+        rows.extend([start as i32, end as i32, look]);
+    }
     for range in styled.hidden {
-        rows.extend([range.start as i32, range.end as i32, -1]);
+        // A closing angle bracket in an inline link is not a quote prefix.
+        let start = range.start as usize;
+        let quote = source[start] == u16::from(b'>')
+            && source[..start]
+                .iter()
+                .rev()
+                .take_while(|&&c| c != u16::from(b'\n'))
+                .all(|&c| c == u16::from(b' ') || c == u16::from(b'>'));
+        let look = if quote { -5 } else { -1 };
+        rows.extend([range.start as i32, range.end as i32, look]);
     }
     rows
 }
