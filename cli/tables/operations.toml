@@ -2099,7 +2099,7 @@ summary = "Run Contract tests in fresh sessions."
 description = "iOS needs a Mac with Xcode."
 handler = "crate::ops::test"
 target = { name = "file", required = false, many = true, help = "Test or component files or folders (default app.test.contract)." }
-hosts = ["web", "ios"]
+hosts = ["web", "ios", "windows"]
 without_host = "runs hostless"
 args = [
     { name = "target", type = "string", required = false, many = true, omit_if_absent = true, help = "Hostless. Repeat for ios, macos, tvos, android, web, linux or windows." },

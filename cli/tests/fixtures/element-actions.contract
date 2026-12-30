@@ -34,14 +34,16 @@ component App:
               text `${count}:${log}:${editing ? "editing" : "idle"}` testId="status"
               column role="spinbutton" tabindex=0 keydown=adjust aria-label="Quantity" aria-valuenow=count aria-actions="reset broken" testId="qty":
                 text `${count}`
-              button "Zero" id="reset" aria-label="Reset\nquantity" press=reset disabled=(count == 1) height=44
-              button "Break" id="broken" press=fail height=44
-              button "Add" id="add" press=bump height=44
+              row gap=8:
+                button "Zero" id="reset" aria-label="Reset\nquantity" press=reset disabled=(count == 1) flex=1 height=44
+                button "Break" id="broken" press=fail flex=1 height=44
+                button "Add" id="add" press=bump flex=1 height=44
               text "Hidden" aria-hidden=true testId="hidden"
               row delete=remove height=40:
                 text "Card" testId="card" aria-actions="reset"
-              button "Dialog" commandfor="dialog" command="show-modal" testId="open" height=44
-              button "Menu" popovertarget="menu" testId="menu-open" height=44
+              row gap=8:
+                button "Dialog" commandfor="dialog" command="show-modal" testId="open" flex=1 height=44
+                button "Menu" popovertarget="menu" testId="menu-open" flex=1 height=44
             column popover="manual" id="menu" width="12rem" height=120:
               text "Subtotal" testId="total" aria-actions="extra"
               button "Extra" id="extra" press=bump height=44

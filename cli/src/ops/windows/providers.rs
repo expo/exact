@@ -67,12 +67,21 @@ pub(super) fn collect(
     plan: &Plan,
     app: &mut api::App,
 ) -> Result<Option<Stage>, String> {
+    stage(root, plan, app, false)
+}
+
+pub(super) fn stage(
+    root: &Path,
+    plan: &Plan,
+    app: &mut api::App,
+    testing: bool,
+) -> Result<Option<Stage>, String> {
     let uniform = uniform(root)?;
     // A page can link a module's view and call none of its functions.
     let modules = !plan.modules.is_empty() || !plan.views.is_empty();
     if uniform {
         drawn(plan)?;
-    } else if !modules && plan.surfaces.is_empty() {
+    } else if !testing && !modules && plan.surfaces.is_empty() {
         return Ok(None);
     }
     let mut stage = Stage::default();
@@ -196,14 +205,18 @@ pub(super) fn cargo(runner: api::Runner) -> Result<PathBuf, String> {
     if runner >= api::Runner::Script && clang().is_none() {
         missing.push("LLVM's clang-cl for app.ts, with CC_x86_64_pc_windows_msvc=clang-cl set");
     }
-    let cargo = cargo.filter(|_| missing.is_empty()).ok_or_else(|| {
-        format!(
-            "An app with native modules, surfaces or the uniform renderer is compiled on this computer. Install {}, then open a new terminal.",
-            missing.join(" and ")
-        )
-    })?;
+    let cargo = cargo
+        .filter(|_| missing.is_empty())
+        .ok_or_else(|| missing_tools(&missing))?;
     source()?;
     Ok(cargo)
+}
+
+fn missing_tools(missing: &[&str]) -> String {
+    format!(
+            "Windows tests and apps with native modules, surfaces or the uniform renderer compile on this computer. Install {}, then open a new terminal.",
+            missing.join(" and ")
+        )
 }
 
 /// Whether Visual Studio or its build tools have the C++ compiler and linker.
@@ -238,10 +251,17 @@ fn source() -> Result<PathBuf, String> {
         let files = ["Cargo.lock", "host/windows/app/Cargo.toml"];
         files.iter().all(|file| source.join(file).is_file())
     };
-    sources.into_iter().find(whole).ok_or_else(|| format!(
-        "Native modules, surfaces and the uniform renderer need the source of the Windows host. Put the Exact source of this version in {}.",
+    sources
+        .into_iter()
+        .find(whole)
+        .ok_or_else(|| missing_source(&installed))
+}
+
+fn missing_source(installed: &Path) -> String {
+    format!(
+        "Windows tests and apps with native modules, surfaces or the uniform renderer need the Windows host source. Put the Exact source of this version in {}.",
         installed.display()
-    ))
+    )
 }
 
 /// The key of the builds that used `source`. Cargo compares the files of a checkout itself.
@@ -286,7 +306,7 @@ fn digest(path: &Path) -> Result<[u8; 32], String> {
 pub(super) fn link(
     root: &Path,
     (stage, plan, surfaces): (&Stage, &Plan, Option<&super::Surfaces>),
-    (app, runner, embedded): (&api::App, api::Runner, Option<&[u8]>),
+    (app, runner, testing, embedded): (&api::App, api::Runner, bool, Option<&[u8]>),
     release: bool,
     cargo: &Path,
     output: &Path,
@@ -355,16 +375,71 @@ pub(super) fn link(
         builds: &builds.join("v1"),
         key: key(&source)?,
     };
-    sdk.build(&stage, cargo, release, (PROGRAM, output), |cargo| {
-        // The program then runs on a computer without the C runtime's installer. Every crate
-        // gets the flag, because some compile C or C++ for the same runtime.
-        let more = if uniform { UNIFORM_FLAGS } else { "" };
-        cargo.env(
-            "RUSTFLAGS",
-            format!("-Ctarget-feature=+crt-static {more}").trim_end(),
-        );
-    })?;
+    sdk.build(
+        &stage,
+        cargo,
+        release,
+        (PROGRAM, output),
+        |cargo, target, vendor| {
+            if testing {
+                cargo.args(["--features", "exact-windows-app/authored-tests"]);
+            }
+            configure(cargo, release, uniform, &source, target, vendor)
+        },
+    )?;
     Ok(built_surface)
+}
+
+fn configure(
+    cargo: &mut Command,
+    release: bool,
+    uniform: bool,
+    source: &Path,
+    target: &Path,
+    vendor: Option<&Path>,
+) -> Result<(), String> {
+    // Every crate, including those that compile C or C++, needs the same static runtime.
+    let mut flags = vec!["-Ctarget-feature=+crt-static".to_owned()];
+    if uniform {
+        flags.extend(UNIFORM_FLAGS.split_whitespace().map(str::to_owned));
+    }
+    if release {
+        use local::rust::build::{remap_paths, variables};
+        let cwd = cargo.get_current_dir().expect("SDK workspace");
+        let mut roots = vec![
+            (target.to_owned(), "target"),
+            (sysroot(cwd)?, "rust"),
+            (source.to_owned(), "exact"),
+        ];
+        if let Some(vendor) = vendor {
+            roots.push((vendor.to_owned(), "cargo"));
+        }
+        let env = variables(std::env::vars_os(), cfg!(windows));
+        flags.push(remap_paths(cwd, &env, roots));
+    }
+    cargo.env("CARGO_ENCODED_RUSTFLAGS", flags.join("\u{1f}"));
+    Ok(())
+}
+
+/// Ask in the staged workspace, where the SDK pins Cargo's toolchain.
+fn sysroot(cwd: &Path) -> Result<PathBuf, String> {
+    let compiler = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let rust = Command::new(compiler)
+        .current_dir(cwd)
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .args(["--print", "sysroot"])
+        .output()
+        .map_err(|e| format!("Cannot run rustc --print sysroot: {e}"))?;
+    let root = std::str::from_utf8(&rust.stdout)
+        .unwrap_or_default()
+        .trim_end();
+    if !rust.status.success() || !Path::new(root).is_absolute() {
+        return Err(format!(
+            "Cannot locate the Rust toolchain. Run rustc --print sysroot. {}",
+            String::from_utf8_lossy(&rust.stderr)
+        ));
+    }
+    Ok(root.into())
 }
 
 fn program(
@@ -376,11 +451,13 @@ fn program(
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
     let (feature, variant) = match runner {
+        api::Runner::Plain => ("standard", "Plain"),
         api::Runner::Script => ("script", "Script"),
         api::Runner::Web => ("web", "Web"),
         api::Runner::Streams => ("streams", "Streams"),
         api::Runner::Sockets => ("sockets", "Sockets"),
-        _ => ("standard", "Standard"),
+        api::Runner::Standard => ("standard", "Standard"),
+        api::Runner::PictureCache => ("picture-cache", "PictureCache"),
     };
     let mut extra_args = String::new();
     let mut feature = format!("{feature:?}");
