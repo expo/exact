@@ -207,7 +207,9 @@ internal class FileDrops(
             // The action can dismiss its own sheet before its answer reaches the canvas.
             val attached = pending === hit
             if (attached) pending = null
-            if (taken && !activity.isDestroyed) scene.droppedFiles.add(files.directory) else {
+            if (taken && !activity.isDestroyed) {
+                files.directory?.let(scene.droppedFiles::add)
+            } else {
                 files.discard()
                 if (attached && !activity.isDestroyed) leave(hit)
             }

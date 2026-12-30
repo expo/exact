@@ -111,7 +111,7 @@ fn seeded_a_photo_that_only_the_page_still_holds_asks_once_for_more() {
     let held = Held {
         pixels: (500, 375),
         natural,
-        most: natural,
+        limit: crate::detail::Limit::Pixels(natural),
     };
     detail.holds(url, Some(held));
     assert!(detail.wants(url));

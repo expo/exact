@@ -960,9 +960,12 @@ component Article:
 fn only_a_sidebar_list_links_its_selection_and_keys() {
     use exact_macos::build::{emit_links, select_for_plan};
     let sidebar = include_str!("mail/sidebar-list.contract");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
     for (style, linked) in [("sidebar", true), ("inset-grouped", false)] {
         let source = sidebar.replace("listStyle=\"sidebar\"", &format!("listStyle=\"{style}\""));
-        let plan = contract::compile(&source).unwrap();
+        std::fs::write(&path, source).unwrap();
+        let plan = contract::compile_path(&path).unwrap();
         let config = MacosAppConfig::defaults_for("Library");
         let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
         for name in [

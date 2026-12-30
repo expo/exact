@@ -1,9 +1,13 @@
 import CoreText
 import UIKit
 
+private func retainedPlan(_: some NSObject) -> Data? { nil }
+
 @inline(never)
 func loadBundledPlan() throws -> Data {
-  guard let url = Bundle.main.url(forResource: "hello", withExtension: "plan") else {
+  let bundle = Bundle.main
+  if let plan = retainedPlan(bundle) { return plan }
+  guard let url = bundle.url(forResource: "hello", withExtension: "plan") else {
     throw NSError(domain: "embed a compiled plan; rebuild the bundle", code: 1)
   }
   return try Data(contentsOf: url, options: .mappedIfSafe)
@@ -584,6 +588,7 @@ final class SessionView: UIView {
             committed = true
             followActivities(self)
             attachRangeReader(self, raw)
+            enableListPlacement(raw)
             resumeCanvasLaunch(self)
             #if !VIEWPORT
               take()
@@ -1169,7 +1174,7 @@ private func flushHatchAppearanceRefresh(_: some UIView) {}
 private func inspectorAutomation(
   _: some UIView, _ content: [Any], container _: @MainActor (NSObject) -> UIView?
 ) -> [Any] { content }
-private func enableListPlacement<T>(_: T) {}
+func enableListPlacement<T>(_: T) {}
 @inline(__always) func settleBarSelection<T: UIView>(_: T, _: Bool) {}
 private func attachTabBarControllerHook(_: some UIView, _: UIViewController) {}
 private func prepareCustomFontsHook(_: some UIView) {}

@@ -923,7 +923,7 @@ fn image(
         5 => Fit::ScaleDown,
         _ => return Err("a picture that fits its box in an unknown way"),
     };
-    let Some((index, natural)) = pictures.find(&picture.source) else {
+    let Some((index, natural, pixels)) = pictures.find(&picture.source) else {
         return Ok(None);
     };
     if shape.is_empty() {
@@ -933,7 +933,7 @@ fn image(
     if key.size.iter().any(|&side| side > WIDEST) {
         return Err("a picture larger than 8192 device pixels");
     }
-    let (key, enlarged) = match key.enlarged(natural) {
+    let (key, enlarged) = match key.enlarged(pixels) {
         Some((own, enlarged)) => (own, Some(enlarged)),
         None => (key, None),
     };
