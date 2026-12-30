@@ -468,6 +468,7 @@ impl SwiftHooks {
         if self.appearance_acceptance {
             sources.group("tool/tests/appearance", &["Checks", "WindowPaint"]);
         }
+        sources.swift(development && app == "list-menu", "tool/tests/gestures/list-menu/ListActions");
         let accessibility_fixture = matches!(
             app,
             "product-tabs"
@@ -480,6 +481,7 @@ impl SwiftHooks {
                 | "collection-items"
                 | "radio-size"
                 | "system-actions"
+                | "list-menu"
                 | "page-turn"
                 | "page-turn-manual"
                 | "page-turn-delay"

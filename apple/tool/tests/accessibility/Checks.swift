@@ -83,6 +83,7 @@ final class AccessibilityChecks {
     }
     guard snapshot.header.revision > waitingFor, host.acknowledgement == nil, host.failure == nil
     else { return poll() }
+    if CommandLine.arguments.contains("--list-menu") { return MainActor.assumeIsolated { checkListActions(self, host, snapshot) } }
     if CommandLine.arguments.contains("--radio-size") { return checkRadioSize(host, snapshot) }
     if CommandLine.arguments.contains("--collection-items") { return checkItems(host, snapshot) }
     if visibilityWork { return measureVisibility(host, snapshot) }
@@ -1592,6 +1593,10 @@ final class AccessibilityChecks {
           .appendingPathComponent("accessibility.json"), options: .atomic)
     } catch { NSLog("accessibility report refused: %@", String(describing: error)) }
   }
+}
+
+private func checkListActions(_: AccessibilityChecks, _: some UIView, _: Snapshot) {
+  preconditionFailure("The list menu fixture must link its checks")
 }
 
 private func watchAccessFocus(_: some UIView) {}

@@ -55,6 +55,12 @@ extension ExactMacAppDelegate {
     }
 
     until("the rows") { find("A") != nil && find("X") != nil }
+    func offered(_ key: String) -> [String] {
+      let row = host.views[find(key)!]!
+      let element = NSAccessibility.unignoredDescendant(of: row) as? NSAccessibilityProtocol
+      return element?.accessibilityCustomActions()?.map(\.name) ?? []
+    }
+    check(offered("B") == ["Archive", "Copy Cards", "Cut Cards", "Flag"], "row B offers \(offered("B"))")
     window.becomeKey()
     let menus = host.menuHostStorage as! MacMenuHost
     let edit = NSApp.mainMenu!.items.compactMap(\.submenu).first {
@@ -148,6 +154,7 @@ extension ExactMacAppDelegate {
 
     // Two lists put a command into one menu and share its shortcut.
     click("Y", "A/Y/")
+    check(offered("Y") == ["Remove"], "disabled Copy on row Y")
     checkEdit(false, false, "disabled Copy and no Cut on the second list")
     open()
     check(!archive.isEnabled && remove.isEnabled, "the menu of the second list")

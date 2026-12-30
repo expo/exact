@@ -1147,6 +1147,9 @@ fn a_swipe_uses_its_lists_menu_button_with_the_row_key() {
         assert_eq!(presses.len(), 2);
         use exact_core_plan::BindingKey;
         for button in &presses {
+            let hidden = exact_core_plan::node_bindings(&plan, button)
+                .any(|b| b.is_prop(exact_kernel_style::PropId::AccessibilityElementsHidden));
+            assert_eq!(hidden, !exact_core_plan::lists::takes_menu_keys(&plan, button));
             let disabled = exact_core_plan::node_bindings(&plan, button)
                 .find(|b| b.is_prop(exact_kernel_style::PropId::Disabled))
                 .unwrap();

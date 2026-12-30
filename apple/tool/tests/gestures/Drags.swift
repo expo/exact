@@ -1167,6 +1167,17 @@ final class Observe: XCTestCase {
       archive.tap()
       XCTAssertTrue(app.staticTexts["Archived [\(keys)]"].waitForExistence(timeout: 4))
     }
+    app.buttons["Clear"].tap()
+    b.press(forDuration: 1)
+    let delete = app.buttons["Delete"].firstMatch
+    XCTAssertTrue(delete.wait(for: \.isHittable, toEqual: true, timeout: 4))
+    delete.tap()
+    let alert = app.alerts["Delete B?"]
+    XCTAssertTrue(alert.waitForExistence(timeout: 4))
+    XCTAssertEqual(app.alerts.count, 1)
+    alert.buttons["Cancel"].tap()
+    XCTAssertTrue(alert.waitForNonExistence(timeout: 4))
+    XCTAssertTrue(b.exists)
     app.buttons["Lock"].tap()
     let d = app.staticTexts["D"]
     _ = swipe(d)

@@ -526,6 +526,16 @@ fn rotor_follows_the_presentation() -> Result<()> {
     Ok(())
 }
 
+#[test]
+#[ignore = "runs VoiceOver list actions and answers native alerts on a simulator"]
+fn list_actions_return_to_the_surviving_row() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("list-menu")?,
+        serde_json::json!([{"focus":"B"}, {"focus":"C"}, {"focus":"C"}])
+    );
+    Ok(())
+}
+
 /// Runs the checks of one fixture in its app, and gives what they recorded.
 fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
     let product = build::build_app_core_from(
@@ -537,6 +547,8 @@ fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
         app,
         &root().join(if app == "a-rotor" {
             "apps/apple-list/a-rotor.contract".to_owned()
+        } else if app == "list-menu" {
+            "apple/tool/tests/gestures/list-menu/app.contract".to_owned()
         } else {
             format!("apple/tool/tests/accessibility/{app}.contract")
         }),
