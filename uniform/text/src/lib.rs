@@ -3,7 +3,8 @@
 //!
 //! Layout measures with [`BundledShaper`]. The glyph lines it publishes name a [`Face`] by its
 //! index, and [`rasterize`] gives the coverage of one glyph of that face.
-#![forbid(unsafe_code)]
+#![cfg_attr(not(exact_lent_fonts), forbid(unsafe_code))]
+#![deny(unsafe_code)]
 mod outline;
 mod shaper;
 
@@ -29,7 +30,19 @@ const ITALIC: u32 = 8;
 /// The least weight of a word in another font beside Extra.
 const BESIDE_TITLE: u32 = 600;
 
+// Android's engine already carries the files for layout.
+#[cfg(exact_lent_fonts)]
 macro_rules! font {
+    ($path:literal) => {
+        &[]
+    };
+}
+
+#[cfg(not(exact_lent_fonts))]
+macro_rules! font {
+    ("Inter") => {
+        include_bytes!("../fonts/InterVariable.ttf")
+    };
     ($path:literal) => {
         include_bytes!(concat!("../../../fonts/", $path, ".ttf"))
     };
@@ -52,11 +65,46 @@ static FILES: [(u32, u16, &[u8]); 9] = [
     // Extra has one weight, which is as heavy as a heading.
     (TITLE, 900, font!("extra/Extra-Regular")),
     // Inter 4.1 has axes for its weight (100 to 900) and optical size (14 to 32).
-    (BACKUP, 900, include_bytes!("../fonts/InterVariable.ttf")),
+    (BACKUP, 900, font!("Inter")),
 ];
 
+/// One of the engine's immutable files, in the order that the two libraries share.
+#[repr(C)]
+pub struct FontBytes {
+    ptr: *const u8,
+    len: usize,
+}
+
+#[cfg(not(exact_lent_fonts))]
+pub fn bundled_bytes(file: usize) -> &'static [u8] {
+    FILES[file].2
+}
+
+impl From<&'static [u8]> for FontBytes {
+    fn from(file: &'static [u8]) -> Self {
+        Self {
+            ptr: file.as_ptr(),
+            len: file.len(),
+        }
+    }
+}
+
+#[cfg(exact_lent_fonts)]
+#[allow(unsafe_code)]
+fn bundled_bytes(file: usize) -> &'static [u8] {
+    unsafe extern "C" {
+        fn exact_uniform_font(file: usize) -> FontBytes;
+    }
+    // SAFETY: libexact_android.so returns the same static file its shaper reads. As a link
+    // dependency it stays loaded for the full lifetime of the renderer.
+    unsafe {
+        let bytes = exact_uniform_font(file);
+        std::slice::from_raw_parts(bytes.ptr, bytes.len)
+    }
+}
+
 fn font(file: usize) -> FontRef<'static> {
-    FontRef::new(FILES[file].2).expect("the bundled fonts are well formed")
+    FontRef::new(bundled_bytes(file)).expect("the bundled fonts are well formed")
 }
 
 /// A weight of a bundled font, a request that no bundled font has a face for, or a font of the
