@@ -244,6 +244,12 @@ export const sections: NavSection[] = [
         description: 'Export TypeScript functions to Contract, return failures with codes and see what ibex allows.',
       },
       {
+        route: 'rust',
+        path: '/docs/learn/rust',
+        source: 'site/pages/rust.md',
+        description: 'Write app logic in Rust: answer resources, send requests, keep state, use crates and call Rust from TypeScript.',
+      },
+      {
         route: 'forma',
         path: '/docs/learn/forma',
         source: 'site/pages/forma.md',
