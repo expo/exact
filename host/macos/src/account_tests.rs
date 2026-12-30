@@ -137,7 +137,7 @@ fn collection_windows_link_only_the_requested_screen_reader() {
 #[test]
 fn collection_windows_measure_only_the_margins_and_corners_they_use() {
     use super::{compile_presented_app, MacosAppConfig};
-    for (name, owner) in [("fixtures/local", "origin"), ("release", "account")] {
+    for (name, owner) in [("release", "account"), ("fixtures/local", "origin")] {
         let app = tempfile::tempdir().unwrap();
         let notes = super::root().join("apps/notes").join(name);
         fs::copy(notes.join("app.json"), app.path().join("app.json")).unwrap();
@@ -146,11 +146,13 @@ fn collection_windows_measure_only_the_margins_and_corners_they_use() {
         assert!(source.contains(view));
         let inset = r#"padding-inline-start="var(--exact-container-margins-inset-start, 16px)""#;
         let radius = r#"border-radius="max(4px, -exact-concentric)""#;
-        for (padding, corner, split) in [
-            ("", "", false),
-            (inset, "", false),
-            ("", radius, false),
-            (inset, radius, true),
+        for (padding, corner, cover, split) in [
+            ("", "", false, false),
+            ("", "", true, false),
+            (inset, "", false, false),
+            ("", radius, false, false),
+            ("", "", false, true),
+            (inset, radius, true, true),
         ] {
             let margins = !padding.is_empty();
             let corners = !corner.is_empty();
@@ -167,8 +169,10 @@ fn collection_windows_measure_only_the_margins_and_corners_they_use() {
     note "/notes/:id"
 
 type Note ={notes}"#
-                )
-                .replacen(view, r#"    column viewport-fit="cover":"#, 1);
+                );
+            }
+            if cover {
+                body = body.replacen(view, r#"    column viewport-fit="cover":"#, 1);
             }
             fs::write(app.path().join("app.contract"), body).unwrap();
             let presented = compile_presented_app(app.path(), None, false).unwrap();
@@ -176,11 +180,18 @@ type Note ={notes}"#
             let selected = presented.select(&mut config, true);
             let (header, swift) = super::emit_links(&selected);
             let entry = |suffix| header.contains(&format!("exact_{owner}_view_{suffix}("));
-            assert_eq!(selected.viewport, margins || corners, "{name}");
+            let viewport = margins || corners || cover;
+            assert_eq!(selected.viewport, viewport, "{name}");
+            assert_eq!(entry("viewport_cover"), viewport);
+            assert_eq!(
+                selected.nav_chrome, split,
+                "{name} cover={cover} split={split}"
+            );
+            assert_eq!(selected.archive_plan.pane_choice, split);
             assert_eq!(selected.archive_plan.mac_margins, margins);
             assert_eq!(swift.contains("layoutMarginsGuide"), margins);
             assert_eq!(entry("resize_with_window_insets"), margins);
-            assert_eq!(entry("resize_with_insets"), corners && !margins);
+            assert_eq!(entry("resize_with_insets"), viewport && !margins);
             assert_eq!(swift.contains("class WindowCorners"), corners);
             assert_eq!(entry("window_corners"), corners);
             assert_eq!(entry("set_split_width"), split);
