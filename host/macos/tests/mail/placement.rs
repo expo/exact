@@ -1,6 +1,19 @@
 use super::exercise_list_fixture;
 
 #[test]
+#[ignore = "scrolls and edits a virtualized strip in an offscreen AppKit window"]
+fn horizontal_list_placement() {
+    for worker in [true, false] {
+        exercise_list_fixture(
+            worker,
+            "Strip",
+            include_str!("strip.contract"),
+            include_str!("StripWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "opens and follows list ends from scene placement requests on the AppKit worker"]
 fn list_placement_on_appkit() {
     exercise_list_placement(true);

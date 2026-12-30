@@ -55,6 +55,8 @@ mod event_streams;
 mod frame_counts;
 #[path = "jvm/kept_secrets.rs"]
 mod kept_secrets;
+#[path = "jvm/library_http.rs"]
+mod library_http;
 #[cfg(exact_orientationlock)]
 #[path = "jvm/orientation.rs"]
 mod orientation;

@@ -127,7 +127,9 @@ impl MacosRunner {
             setup.as_deref(),
             self.store.as_ref(),
             reset,
-            self.data_dir.is_some(),
+            preview::Target::Mac {
+                explicit_folder: self.data_dir.is_some(),
+            },
         )
         .inspect_err(|_| Self::prune_generation_bundle(&self.cache_dir, &product.bundle))?;
         let built = MacosDigest::of(&product.bundle);
