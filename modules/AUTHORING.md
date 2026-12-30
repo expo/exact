@@ -2626,8 +2626,8 @@ must be listed. An import used only for its type brings in no provider.
   `stream observeDeck(deck: string, search: string): DeckPage latest-value`.
 - A view has typed props, events with zero or one payload, and commands. It can
   also declare one unnamed `slot`, which lets an app
-  [place Contract children](#build-a-widget) in the view on iOS and macOS.
-  Give each command target a literal `id`. Call
+  [place Contract children](#build-a-widget) in the view on iOS, macOS and
+  Android. Give each command target a literal `id`. Call
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
   Commands targeting a hidden or retired instance can fail.
@@ -4106,7 +4106,7 @@ Without the value `false`, only devices with that library can install the app.
 
 An exported service, receiver, activity alias or enabled provider needs an
 explicit permission. Only services that Exact generates for car screens,
-media browsing and Wear updates from [app.json](../contract/reference/APP-JSON.md)
+media browsing and Wear updates from [app.json](https://exact.expo.dev/docs/reference/app-json)
 can omit it. If you have not approved a component, or your copy
 differs, the error prints the element to add. Several libraries can declare
 parts of one service, such as the entries of a component registry. Approve
@@ -5328,7 +5328,7 @@ to that profile and regenerate it before building again. Bundles that
 share a Keychain group need the same `ApplicationIdentifierPrefix` in
 their profiles.
 
-For a [compiled keyboard](../contract/reference/APP-JSON.md#compiled-ios-extensions)
+For a [compiled keyboard](https://exact.expo.dev/docs/reference/app-json/system-integration#compiled-ios-extensions)
 in place of the share target, replace `share.mobileprovision` with the
 profile for the keyboard’s `CFBundleIdentifier`. Supply an unsigned device
 product. Exact signs the copy in the app and leaves the original untouched.
@@ -7273,8 +7273,17 @@ standalone iOS build from source. It does not prompt or start registration.
 After opt-in, call `UIApplication.shared.registerForRemoteNotifications()`
 or use [`subscribePush()`](PACKAGES.md#register-for-push) for one result per
 call. For live registration, enable push on the app identifier and sign
-with a matching profile. Prebuilt hosts, other platforms and Rust providers
-cannot use this callback. Remove the requirement there.
+with a matching profile.
+
+The app must select the module: mount its view, call one of its operations or
+add `"link": ["local/<slug>"]` to `app.json`. Omit collections, Canvas drawers
+in `data/`, `surfaces`, `worlds` and `@exact/shader` canvases. With any of
+them, `exact check ios` refuses the requirement of a selected module.
+
+Prebuilt hosts, other platforms and Rust providers cannot use this callback.
+If the app also ships on another platform, [use the module on iOS
+only](#leave-a-module-out-of-one-host) or remove the requirement. On Android
+and the web, call `subscribePush()` for one registration result.
 
 Local reminders need no push grant. In a standalone iOS, macOS or Android app
 without collections, use `scheduleLocal` with `notifications.deliver` to show a

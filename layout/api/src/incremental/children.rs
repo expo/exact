@@ -689,6 +689,7 @@ impl LayoutJob {
     /// That walk for a box a revalidation would isolate, a charge for each `LEVELS`
     /// levels of it.
     pub(super) async fn isolates(&mut self, node: NodeKey, slices: &LayoutCheckpoints) -> bool {
+        self.state.txn.by_answers = false;
         let Some(obs) = self.state.caches.observation(&node) else {
             return false;
         };
@@ -715,9 +716,14 @@ impl LayoutJob {
         let Some(above) = widths_of else {
             return true;
         };
-        self.hides_widths(node, above, slices).await
+        if self.hides_widths(node, above, slices).await
             || self.keeps_widths(node)
             || self.stay_as_wide(node, above)
+        {
+            return true;
+        }
+        self.state.txn.by_answers = self.answers_for_its_widths(node);
+        self.state.txn.by_answers
     }
 
     /// Whether the boxes from `above` up whose widths were read without a record of the boxes
@@ -954,6 +960,26 @@ impl LayoutJob {
             assert!(now.is_none_or(|now| held.agrees(now)), "{node:?} {now:?}");
         }
         (self.state.widths_asked_alone, self.state.txn.spent_alone) = before;
+    }
+
+    /// Whether the record of `node` holds all that a box can read of its content widths. The replay
+    /// of the record then tells whether those around it are as wide as before.
+    fn answers_for_its_widths(&self, node: NodeKey) -> bool {
+        // A leaf can end the edit without a replay.
+        if self.tree.has_measured_leaf(node) || !self.has_one_question_of_widths(node) {
+            return false;
+        }
+        let obs = self.state.caches.observation(&node);
+        let asked = obs.map_or(&[][..], |obs| obs.questions.as_slice());
+        // The caller knows that the first question is of the present environment.
+        let env = asked.first().map(|q| q.env(&self.state.arena));
+        asked.iter().any(|q| match q {
+            ObservedEntry::Intrinsic(_, held) => {
+                let input = held.input();
+                !input.max_content_only && Some(input.env) == env
+            }
+            _ => false,
+        })
     }
 
     /// Whether the edits of this turn left a leaf the intrinsic widths that the boxes around it

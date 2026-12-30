@@ -60,20 +60,39 @@ impl BoxGeometry {
         self.basis[axis].filter(|_| axis == 0 || self.definite_block)
     }
 
-    pub(super) fn inline_transfer(&self, style: &BoxStyle) -> Option<InlineTransfer> {
+    /// The height that the ratio turns into a width. A column makes a table higher than its
+    /// maximum where its rows or captions are, and its width still follows the maximum.
+    fn ratio_block(
+        &self,
+        style: &BoxStyle,
+        space: &ConstraintSpace,
+        calc: &CalcTable,
+    ) -> Result<Option<LayoutUnit>, UnitDiagnostic> {
         let block = self.basis[1].map(|h| h + self.edges[1]);
+        if style.display != Display::Table || !space.ignore_own_bounds[1] {
+            return Ok(block);
+        }
+        let [min, max] = space.border_limits(style, 1, self.box_edges[1], calc)?;
+        Ok(block.map(|h| h.min(max).max(min)))
+    }
+
+    pub(super) fn inline_transfer(
+        &self,
+        style: &BoxStyle,
+        space: &ConstraintSpace,
+        calc: &CalcTable,
+    ) -> Result<Option<InlineTransfer>, UnitDiagnostic> {
+        let Some(ratio) = self.ratio else {
+            return Ok(None);
+        };
+        let block = self.ratio_block(style, space, calc)?;
         let mut limits = self.limits[1].map(|h| h + self.edges[1]);
         // The spacing of a table without a minimum height asks for no width.
         if style.display == Display::Table && self.limits[1][0] == LayoutUnit::ZERO {
             limits[0] = self.box_edges[1];
         }
-        Some(InlineTransfer::new(
-            style,
-            self.ratio?,
-            self.box_edges,
-            block,
-            limits,
-        ))
+        let transfer = InlineTransfer::new(style, ratio, self.box_edges, block, limits);
+        Ok(Some(transfer))
     }
 
     pub(super) fn intrinsic_widths(
@@ -95,7 +114,7 @@ impl BoxGeometry {
         if style.display == Display::Table {
             let mut floor = raw.min_content;
             if !input.ignore_inline_bounds {
-                if let Some(fit) = self.inline_transfer(style) {
+                if let Some(fit) = self.inline_transfer(style, &space, calc)? {
                     // A definite height supplies a preferred width. Otherwise
                     // the block limits constrain the contribution of the columns.
                     if fit.size.is_none() {
@@ -112,7 +131,7 @@ impl BoxGeometry {
                 || !style.uses_intrinsic_keyword(0)
                     && style.flex_item_keywords.preferred(0).is_none())
         {
-            if let Some(fit) = self.inline_transfer(style) {
+            if let Some(fit) = self.inline_transfer(style, &space, calc)? {
                 sizes = fit.apply(raw);
             }
         }
@@ -278,7 +297,9 @@ impl BoxGeometry {
             && !inline_bound_kw
         {
             if geometry.ratio.is_some() {
-                if let Some(width) = geometry.basis[1].and_then(|h| geometry.transfer(0, h)) {
+                let height = geometry.ratio_block(style, &space, calc)?;
+                let height = height.map(|h| (h - edges[1]).max(LayoutUnit::ZERO));
+                if let Some(width) = height.and_then(|h| geometry.transfer(0, h)) {
                     geometry.ratio_minimum[0] = style.automatic_content_minimum(0);
                     geometry.basis[0] = Some(geometry.clamp(0, width));
                 }

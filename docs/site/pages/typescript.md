@@ -1156,7 +1156,7 @@ export function save(url: string, path: string): number {
 - A path starts with `app:/data/`. `grants` needs an `fs.write` line that covers it, beside the `net.fetch` line for the URL. Exact makes the folders in the path.
 - A reply with a status from 200 to 299 replaces the file once its whole body has arrived. `reply.exactBodyTo` is then `{ path, bytes }`, and `reply.body` is empty.
 - Any other reply leaves the file as it was. `reply.exactBodyTo` is `undefined`, and `reply.body` holds the body.
-- If the connection is lost, the call throws and the file is as it was. A download runs only while the app runs, and Exact does not resume one. If the app ends in the middle, the next download into the same folder removes the part that arrived. On Windows that part stays, as `.exact-….partial`.
+- If the connection is lost, the call throws and the file is as it was. A download runs only while the app runs, and Exact does not resume one. If the app ends in the middle, the next download into the same folder removes the part that arrived. On Windows, a part that another program has open can stay until a later download.
 - An ungranted path, a path outside `app:/data/` or a `HEAD` request throws and sends nothing.
 - The time limits are those of [an upload](#send-an-app-file), and other functions in `app.ts` wait in the same way.
 
