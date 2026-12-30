@@ -624,7 +624,7 @@ preview "Words"(setup="words/sample", width=320, height=400, scheme="dark", text
         let display = fs::read(result.bundle_path.join("preview.json")).unwrap();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&display).unwrap(),
-            serde_json::json!({"width":320,"height":400,"scheme":"dark","text-scale":1.5,"reduced-motion":true})
+            serde_json::json!({"width":320.0,"height":400.0,"scheme":"dark","text-scale":1.5,"reduced-motion":true})
         );
     });
 }
