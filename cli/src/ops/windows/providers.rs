@@ -67,13 +67,22 @@ pub(super) fn collect(
     plan: &Plan,
     app: &mut api::App,
 ) -> Result<Option<Stage>, String> {
+    stage(root, plan, app, false)
+}
+
+pub(super) fn stage(
+    root: &Path,
+    plan: &Plan,
+    app: &mut api::App,
+    testing: bool,
+) -> Result<Option<Stage>, String> {
     let uniform = uniform(root)?;
     let queries = queries(root, plan)?;
     // A page can link a module's view and call none of its functions.
     let modules = !plan.modules.is_empty() || !plan.views.is_empty();
     if uniform {
         drawn(plan)?;
-    } else if !modules && plan.surfaces.is_empty() && queries.is_none() {
+    } else if !testing && !modules && plan.surfaces.is_empty() && queries.is_none() {
         return Ok(None);
     }
     let mut stage = Stage::default();
@@ -251,14 +260,18 @@ pub(super) fn cargo(runner: api::Runner) -> Result<PathBuf, String> {
     if runner >= api::Runner::Script && clang().is_none() {
         missing.push("LLVM's clang-cl for app.ts, with CC_x86_64_pc_windows_msvc=clang-cl set");
     }
-    let cargo = cargo.filter(|_| missing.is_empty()).ok_or_else(|| {
-        format!(
-            "An app with native modules, Rust queries, surfaces or the uniform renderer is compiled on this computer. Install {}, then open a new terminal.",
-            missing.join(" and ")
-        )
-    })?;
+    let cargo = cargo
+        .filter(|_| missing.is_empty())
+        .ok_or_else(|| missing_tools(&missing))?;
     source()?;
     Ok(cargo)
+}
+
+fn missing_tools(missing: &[&str]) -> String {
+    format!(
+            "Windows tests and apps with native modules, Rust queries, surfaces or the uniform renderer compile on this computer. Install {}, then open a new terminal.",
+            missing.join(" and ")
+        )
 }
 
 /// Whether Visual Studio or its build tools have the C++ compiler and linker.
@@ -293,10 +306,17 @@ fn source() -> Result<PathBuf, String> {
         let files = ["Cargo.lock", "host/windows/app/Cargo.toml"];
         files.iter().all(|file| source.join(file).is_file())
     };
-    sources.into_iter().find(whole).ok_or_else(|| format!(
-        "Native modules, Rust queries, surfaces and the uniform renderer need the source of the Windows host. Put the Exact source of this version in {}.",
+    sources
+        .into_iter()
+        .find(whole)
+        .ok_or_else(|| missing_source(&installed))
+}
+
+fn missing_source(installed: &Path) -> String {
+    format!(
+        "Windows tests and apps with native modules, Rust queries, surfaces or the uniform renderer need the Windows host source. Put the Exact source of this version in {}.",
         installed.display()
-    ))
+    )
 }
 
 /// The key of the builds that used `source`. Cargo compares the files of a checkout itself.
@@ -341,7 +361,7 @@ fn digest(path: &Path) -> Result<[u8; 32], String> {
 pub(super) fn link(
     root: &Path,
     (stage, plan, surfaces): (&Stage, &Plan, Option<&super::Surfaces>),
-    (app, runner, embedded): (&api::App, api::Runner, Option<&[u8]>),
+    (app, runner, testing, embedded): (&api::App, api::Runner, bool, Option<&[u8]>),
     release: bool,
     cargo: &Path,
     output: &Path,
@@ -407,7 +427,12 @@ pub(super) fn link(
         cargo,
         release,
         (PROGRAM, output),
-        |cargo, target, vendor| configure(cargo, release, uniform, &source, target, vendor),
+        |cargo, target, vendor| {
+            if testing {
+                cargo.args(["--features", "exact-windows-app/authored-tests"]);
+            }
+            configure(cargo, release, uniform, &source, target, vendor)
+        },
     )?;
     if stage.queries.is_some() || !stage.libraries.is_empty() {
         let mut now = app.clone();
@@ -480,11 +505,13 @@ fn program(
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
     let (feature, variant) = match runner {
+        api::Runner::Plain => ("standard", "Plain"),
         api::Runner::Script => ("script", "Script"),
         api::Runner::Web => ("web", "Web"),
         api::Runner::Streams => ("streams", "Streams"),
         api::Runner::Sockets => ("sockets", "Sockets"),
-        _ => ("standard", "Standard"),
+        api::Runner::Standard => ("standard", "Standard"),
+        api::Runner::PictureCache => ("picture-cache", "PictureCache"),
     };
     let mut extra_args = String::new();
     let mut feature = format!("{feature:?}");

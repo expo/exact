@@ -600,7 +600,8 @@ pub(super) fn check_report(
                         android_url.as_ref().map(|(_, message)| message.clone())
                     }
                     (_, "android", "value.style.rotate" | "value.style.rotate_axis") => {
-                        Some(CANVAS_ROTATION.into())
+                        ios::rotation_guidance(&plan, remaining.into_iter().flatten())
+                            .or_else(|| Some(CANVAS_ROTATION.into()))
                     }
                     (_, "android", "value.style.text_shadow" | "value.style.shadow_clip" | "value.style.shadow_pair") => {
                         Some("Apply `text-shadow` to a single text label with visible overflow and no filter.".into())

@@ -62,6 +62,7 @@ test = false
 
 [features]
 queries = ["modules", "dep:exact-linux", "exact-linux/linked-queries"]
+authored-tests = ["exact-windows/authored-tests"]
 picture-cache = ["standard", "exact-windows/picture-cache", "exact-windows-api/picture-cache"]
 clipboard-image = ["modules", "exact-windows/clipboard-image"]
 portable = ["modules", "dep:tempfile"]

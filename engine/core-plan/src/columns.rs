@@ -496,7 +496,7 @@ pub(crate) fn column(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> O
 /// A binding's lowering: its row in the admission table, else its column.
 #[inline(always)]
 pub(crate) fn rule_of(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> Option<Lower> {
-    if crate::implicit_control_size(b) {
+    if !cfg!(exact_host_appkit) && crate::implicit_control_size(b) {
         return Some(Lower::Metadata);
     }
     support::binding(b.kind, b.id).or_else(|| match b.kind {
