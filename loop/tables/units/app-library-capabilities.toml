@@ -1,0 +1,16 @@
+check = "cargo test -p exact-library-build --test capabilities"
+measured_ms = 417
+budget_ms = 900
+readings_ms = [335, 356, 417, 410, 396]
+gate = true
+package = "exact-library-build"
+paths = [
+    "app-library/tables",
+    "app-library/CAPABILITIES.md",
+    "app-library/abi/src/constants.rs",
+    "app-library/abi/include/exact_library.h",
+    "app-library/web/carrier.mjs",
+    "app-library/web/direct.mjs",
+    "app-library/kotlin/src/common/Abi.kt",
+]
+reason = "The app-code capability table generates ABI constants, the capabilities matrix, and host/language refusals, and verifies every named host test exists (LLP 1279.000 D1, P15)."

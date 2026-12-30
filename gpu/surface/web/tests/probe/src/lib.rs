@@ -86,10 +86,29 @@ impl Surface for Probe {
 
     fn input(&mut self, input: Input<'_>, cx: &mut Cx) {
         let text = match input {
-            Input::Pointer(p) => format!("{:?} {} {} {:?}", p.phase, p.contact, p.button, p.at),
-            Input::Wheel(w) => format!("Wheel {:?} {}", w.delta, w.precise),
+            Input::Pointer(p) => {
+                format!(
+                    "{:?} {} {} {:?} {:?}",
+                    p.phase, p.contact, p.button, p.at, p.kind
+                )
+            }
+            Input::Wheel(w) => {
+                format!("Wheel {:?} {}{}", w.delta, w.precise, held(w.modifiers))
+            }
             Input::Pinch(p) => format!("Pinch {:?} {:.2}", p.phase, p.scale),
-            Input::Key(k) => format!("{} {}", k.code, k.down),
+            Input::Key(k) => {
+                let typed = k
+                    .text()
+                    .map(|text| format!(" types {text}"))
+                    .unwrap_or_default();
+                format!(
+                    "{} {} {}{}{typed}",
+                    k.code,
+                    k.down,
+                    k.key,
+                    held(k.modifiers)
+                )
+            }
             Input::Visibility(visible) => format!("visible {visible}"),
             Input::Focus(focused) => format!("focus {focused}"),
             Input::Message(message) => {
@@ -196,4 +215,25 @@ fn later(run: impl FnOnce() + 'static) {
 #[cfg(not(target_arch = "wasm32"))]
 fn later(run: impl FnOnce() + 'static) {
     run();
+}
+
+/// The names of the modifiers that are down.
+fn held(modifiers: Modifiers) -> String {
+    let Modifiers {
+        shift,
+        control,
+        alt,
+        meta,
+    } = modifiers;
+    let names = [
+        (shift, " Shift"),
+        (control, " Control"),
+        (alt, " Alt"),
+        (meta, " Meta"),
+    ];
+    names
+        .iter()
+        .filter(|(down, _)| *down)
+        .map(|(_, name)| *name)
+        .collect()
 }

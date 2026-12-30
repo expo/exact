@@ -444,10 +444,11 @@ def android_manifest(xml, meta):
     app = manifest.find("application")
     drawn = draws(meta)
     minimum = android_minimum(meta.get("minSdkVersion", 33 if drawn else 29), drawn)
+    target = meta.get("targetSdkVersion", 36)
     sdks = manifest.findall("uses-sdk")
     check(len(sdks) == 1 and sdks[0].get(ANDROID + "minSdkVersion") == str(minimum)
-          and sdks[0].get(ANDROID + "targetSdkVersion") == "36",
-          f"Rebuild the Play base module with minimum API {minimum} and target API 36.")
+          and sdks[0].get(ANDROID + "targetSdkVersion") == str(target),
+          f"Rebuild the Play base module with minimum API {minimum} and target API {target}.")
     check(manifest.get("package") == meta["id"] and
           manifest.get(ANDROID + "versionCode") == meta["build"] and
           manifest.get(ANDROID + "versionName") == meta["version"] and
@@ -1080,6 +1081,13 @@ def approve(app, root, approval, platform, version, build):
         if "updates" in meta:
             meta["delivery"] = json.loads((app / "delivery.json").read_bytes())
         android = config.get("host", {}).get("android", {})
+        if "targetSdkVersion" in android:
+            target = android["targetSdkVersion"]
+            check(type(target) is int and target in (36, 37),
+                  "Set host.android.targetSdkVersion to 36 or 37.")
+            check(target == 36 or "@exact/local-network" not in config.get("packages", []),
+                  "Set host.android.targetSdkVersion to 36 for @exact/local-network.")
+            meta["targetSdkVersion"] = target
         if "minSdkVersion" in android:
             meta["minSdkVersion"] = android_minimum(android["minSdkVersion"], draws(meta))
     if platform == "ios":

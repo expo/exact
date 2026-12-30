@@ -22,7 +22,10 @@ motion-results = []
 # A host outside `exact_native` that draws the system's colour well.
 color-wells = []
 frame-moves = []
+gtk-video = []
 before-unload = []
+# The painted ranges of a field, for a host outside `exact_field_decorations`.
+field-decorations = []
 gtk-live = []
 app-modules = ["exact-core-regions/app-modules"]
 # A clipboard text carries the calls that its action made before it.

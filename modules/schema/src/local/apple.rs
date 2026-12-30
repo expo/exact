@@ -943,9 +943,11 @@ pub fn apple_provider(
         let mut allowed: Vec<(&str, &[&str])> =
             vec![("local", &[SCHEDULE]), ("dismiss", &[CANCEL]), BADGE];
         if target == Target::Ios {
-            allowed.push(("push", &[SUBSCRIBE, UNSUBSCRIBE]));
+            allowed.push(("push", &[SUBSCRIBE, UNSUBSCRIBE, PUSH_SUBSCRIPTION]));
         }
         allowed.push(("settings", &[NOTIFICATION_SETTINGS]));
+        allowed.push(("status", &[STATUS]));
+        allowed.push(("permission", &[REQUEST_PERMISSION]));
         let schema = linked_slice(
             plan,
             id,
@@ -965,6 +967,15 @@ pub fn apple_provider(
         }
         if calls(SCHEDULE) || calls(SUBSCRIBE) {
             sources.push(folder.join("NotificationPath.swift"));
+        }
+        if calls(STATUS) || calls(REQUEST_PERMISSION) {
+            sources.push(folder.join("Permission.swift"));
+        }
+        if calls(STATUS) {
+            sources.push(folder.join("NotificationStatus.swift"));
+        }
+        if calls(REQUEST_PERMISSION) {
+            sources.push(folder.join("RequestPermission.swift"));
         }
         if calls(NOTIFICATION_SETTINGS) {
             sources.push(folder.join("SettingsProvider.swift"));

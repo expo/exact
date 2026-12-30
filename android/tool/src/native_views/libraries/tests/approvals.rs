@@ -40,7 +40,7 @@ fn an_app_keeps_what_its_manifest_says_beside_a_standard_package() {
         read(&mut libs, "sdk.library", &library);
         libs.approvals.complete(keys);
         libs.check("example.app").unwrap();
-        let base = crate::hybrid_verify::hybrid_manifest(29);
+        let base = crate::hybrid_verify::hybrid_manifest(29, crate::TARGET_SDK);
         exact_module_schema::android::assemble_android_manifest(&base, &libs.approvals.selected)
             .unwrap()
     };
@@ -768,4 +768,131 @@ fn a_refused_component_names_its_attribute_and_a_tile_has_a_name_and_an_icon() {
         error.contains(r#"Its android:label="Files" is not supported"#),
         "{error}"
     );
+}
+
+#[test]
+fn seeded_the_app_approves_an_xml_file_that_a_library_names() {
+    let file = r#"<meta-data android:name="sdk.settings" android:resource="@xml/sdk_settings"/>"#;
+    let mode = r#"<meta-data android:name="sdk.mode" android:value="quiet"/>"#;
+    let within = |tag: &str, children: &str| match tag {
+        "application" => children.to_owned(),
+        _ => {
+            format!(r#"<{tag} android:name="sdk.Part" android:exported="false">{children}</{tag}>"#)
+        }
+    };
+    for (tag, problem) in [
+        (
+            "application",
+            "unsupported Android contribution application/meta-data",
+        ),
+        (
+            "service",
+            "Its child meta-data sdk.settings is not supported.",
+        ),
+    ] {
+        let short = within(tag, &file.replace("sdk_settings", "a"));
+        assert!(approved(&short, &[("sdk", &short)])
+            .unwrap()
+            .contains(&short));
+        let library = within(tag, file);
+        let merged = approved(&library, &[("sdk", &library)]).unwrap();
+        assert_eq!(merged.matches(&library).count(), 1, "{merged}");
+        assert!(!approved(&library, &[]).unwrap().contains(file));
+        for app in [
+            String::new(),
+            library.replace("sdk_settings", "other"),
+            library.replace("resource=", "value="),
+        ] {
+            let error = approved(&app, &[("sdk", &library)]).unwrap_err();
+            assert!(error.contains("Approve application/"), "{error}");
+        }
+        for refused in [
+            file.replace("sdk_settings", ""),
+            file.replace("sdk_settings", "1invalid"),
+            file.replace("sdk_settings", "settings.xml"),
+            file.replace("@xml/", "@raw/"),
+            file.replace("@xml/", "@string/"),
+            file.replace("@xml/", "@android:xml/"),
+            file.replace("@xml/", "@xml/${"),
+            file.replace("/>", r#" android:value="1"/>"#),
+            file.replace("/>", "><meta-data/></meta-data>"),
+        ] {
+            let xml = within(tag, &refused);
+            let error = approved(&xml, &[("sdk", &xml)]).unwrap_err();
+            assert_eq!(error.matches(problem).count(), 2, "{xml}: {error}");
+        }
+    }
+
+    // Each library can declare its part of a service, and a name stands for one entry.
+    let service = |children: &str| within("service", children);
+    let library = service(&[mode, file].concat());
+    let parts = [("mode", &*service(mode)), ("sdk", &*service(file))];
+    assert!(approved(&library, &parts).unwrap().contains(&library));
+    let number = mode.replace("sdk.mode", "sdk.settings");
+    for twice in [[file, file], [file, &number], [&number, file]] {
+        let xml = service(&twice.concat());
+        assert!(approved(&xml, &[("sdk", &xml)]).is_err(), "{xml}");
+    }
+    let (literal, named) = (within("receiver", mode), within("receiver", file));
+    approved(&literal, &[("sdk", &literal)]).unwrap();
+    assert!(approved(&named, &[("sdk", &named)]).is_err());
+}
+
+#[test]
+fn seeded_locked_xml_archive_must_match_the_gradle_digest() {
+    use crate::hybrid_fixture::zip;
+    use sha2::{Digest, Sha256};
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let work = tmp.path().join("work");
+    fs::create_dir_all(work.join("SDK/gradle")).unwrap();
+    let aar = zip(
+        &[
+            (
+                "AndroidManifest.xml",
+                br#"<manifest package="example.settings"/>"#,
+                0,
+            ),
+            ("res/xml/assist.xml", b"<settings/>", 0),
+        ],
+        false,
+        None,
+    );
+    fs::write(work.join("settings.aar"), &aar).unwrap();
+    fs::write(work.join("product.jar"), zip(&[], false, None)).unwrap();
+    fs::write(work.join("graph.json"), r#"{"product":"product.jar","edges":{},"dependencies":[{"module":"example:settings","version":"1","file":"settings.aar","via":"settings"}]}"#).unwrap();
+    let pom = format!("{:x}", Sha256::digest("<project/>"));
+    let stage = |hash: String| {
+        fs::write(
+            work.join("SDK/gradle/verification-metadata.xml"),
+            format!(
+                r#"<verification-metadata>
+<configuration><verify-metadata>true</verify-metadata></configuration>
+<components><component group="example" name="settings" version="1">
+<artifact name="settings.pom"><sha256 value="{pom}"/></artifact>
+<artifact name="settings.aar"><sha256 value="{hash}"/></artifact>
+</component></components></verification-metadata>"#
+            ),
+        )
+        .unwrap();
+        std::process::Command::new("python3")
+            .current_dir(&work)
+            .args(["-I", "-c", super::super::STAGE])
+            .arg(&work)
+            .args([super::super::KOTLIN, "", "false"])
+            .env_remove("KOTLIN_STDLIB")
+            .output()
+            .unwrap()
+    };
+    let ok = stage(format!("{:x}", Sha256::digest(&aar)));
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&ok.stdout).unwrap();
+    assert_eq!(result["refusals"], serde_json::json!([]));
+    let bad = stage("0".repeat(64));
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("expected locked SHA-256"));
 }

@@ -1,5 +1,6 @@
 //! `resource … transient` (LLP 1156.005 D4).
 
+use crate::folder::Folder;
 /// `transient` after a resource's shape reaches its plan row (LLP 1156.005 D4).
 #[test]
 fn a_transient_resource_is_marked_in_the_plan() {
@@ -292,9 +293,7 @@ component App:
 /// `lower-resource-keep-secret` (LLP 1172.009 step 3).
 #[test]
 fn keep_on_secret_source_admits_under_account_partition_and_refuses_non_account_gate() {
-    let dir = std::env::temp_dir().join(format!("exact_keep_secret_acct_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let manifest = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/account/app.json"),
     )
@@ -387,7 +386,6 @@ component Notebook:
         Ok(_) => panic!("passing account.subject in args must be refused"),
         Err(e) => e,
     };
-    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(err.id, "lower-resource-keep-identity", "{err:?}");
 }
 

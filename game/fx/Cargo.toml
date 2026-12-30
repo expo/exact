@@ -1,5 +1,7 @@
 [package]
 name = "exact-game-fx"
+# Add new suites to tests/all.rs.
+autotests = false
 description = "Hostless particle and trail definitions, histories and generated shader functions."
 edition.workspace = true
 version.workspace = true
@@ -17,3 +19,7 @@ naga.workspace = true
 [[example]]
 name = "reading_wasm"
 crate-type = ["cdylib"]
+
+[[test]]
+name = "all"
+path = "tests/all.rs"

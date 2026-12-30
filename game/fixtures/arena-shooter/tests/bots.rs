@@ -1,11 +1,10 @@
-mod support;
+use crate::support::*;
 use exact_game_arena_shooter::{
     bots::{Brain, Plan},
     round::Score,
     Combat, Fighter, Mode, Weapon,
 };
 use exact_game_core::{math::Vec3, Entity, Sim, Transform};
-use support::*;
 fn pair(s: &Sim) -> (Entity, Entity) {
     let v: Vec<_> = s
         .world()

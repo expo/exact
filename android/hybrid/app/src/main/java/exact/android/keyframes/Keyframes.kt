@@ -36,12 +36,5 @@ internal fun watchAnimators(changed: () -> Unit): Any {
  */
 internal fun GestureController.showsKeyframes(view: View, node: SceneNode): Boolean {
     if (view.windowVisibility != View.VISIBLE) return false
-    var at = node
-    repeat(MAX_SCENE_DEPTH) {
-        if (at.id == canvasRoot) return true
-        if (at.isCovered || at.isDialogRoot) return false
-        if (at.parentId == 0) return canvasRoot == 0
-        at = scene.nodes[at.parentId] ?: return false
-    }
-    return false
+    return ownsMotion(node, requireVisible = true)
 }
