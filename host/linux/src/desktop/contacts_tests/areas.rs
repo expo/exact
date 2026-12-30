@@ -345,3 +345,162 @@ fn seeded_text_ends_the_press_that_another_takes_in_a_real_window() {
         start::show::<true, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
     });
 }
+
+const NEXT: &str = r#"component App:
+  state log = ""
+  action over(id: string, on: bool):
+    log = `${log}${id}:${on ? "in" : "out"}; `
+  action point(on: bool, e: PointerEvent):
+    log = `${log}${on ? "in" : "out"} ${round(e.offsetX)},${round(e.offsetY)} ${round(e.clientX)},${round(e.clientY)}; `
+  view:
+    column width=400 height=400:
+      box width=200 height=40 hover=over("first"):
+        text "First"
+      box width=200 height=40 hover=over("second"):
+        box position="fixed" left=250 top=0 width=60 height=40:
+          text "Away"
+      box width=200 height=40 hover=over("third")
+      box width=200 height=40 hover=point:
+        box position="fixed" left=250 top=200 width=60 height=40
+      text `Log ${log}.`
+"#;
+
+/// An app can keep the hovered element in one state, so an element is left before the next one is
+/// entered.
+async fn use_next() {
+    let hand = Hand::opened("First").await;
+    let mut log = String::new();
+    for (place, crossed) in [
+        ([50., 20.], "first:in; "),
+        ([50., 60.], "first:out; second:in; "),
+        ([50., 100.], "second:out; third:in; "),
+        ([270., 20.], "third:out; second:in; "),
+        ([50., 20.], "second:out; first:in; "),
+        // The pointer has its place from the corner of the element, also over the fixed box.
+        ([60., 125.], "first:out; in 60,5 60,125; "),
+        ([270., 210.], ""),
+        ([350., 300.], "out 350,180 350,300; "),
+        ([270., 210.], "in 270,90 270,210; "),
+    ] {
+        at(&hand, 0., place, &[]).await;
+        log += crossed;
+        logs(&hand, &log).await;
+    }
+    // A mouse outside the window has its last place.
+    hand.run(&["mousemove", "999", "799"]).await;
+    logs(&hand, &format!("{log}out 270,90 270,210; ")).await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_the_pointer_leaves_an_element_before_it_enters_the_next_in_a_real_window() {
+    let name =
+        "contacts::tests::areas::seeded_the_pointer_leaves_an_element_before_it_enters_the_next_in_a_real_window";
+    in_window(name, contract::compile(NEXT).unwrap(), use_next());
+}
+
+const REPLACED: &str = r#"component App:
+  state log = ""
+  action hear(what: string):
+    log = `${log}${what}; `
+  action further:
+    showModal("next")
+  view:
+    column width=400 height=400:
+      text "Page"
+      button "Open" commandfor="card" command="show-modal" width=100 height=30
+      text `Log ${log}.`
+      dialog id="card" aria-label="Card" pointerdown=hear("down") pointerup=hear("up") pointercancel=hear("cancel"):
+        text "Select these words" width=200 height=40
+        button "Further" press=further
+      dialog id="next" aria-label="Next":
+        text "Beside" width=200 height=40
+"#;
+
+async fn use_replaced() {
+    let hand = Hand::opened("Page").await;
+    let press = |words| {
+        let button = labelled(hand.0.upcast_ref(), words).unwrap();
+        assert!(button.parent().unwrap().activate());
+    };
+    press("Open");
+    hand.shows("Select these words").await;
+    let words = labelled(hand.0.upcast_ref(), "Select these words").unwrap();
+    while words.width() == 0 {
+        glib::timeout_future(std::time::Duration::from_millis(20)).await;
+    }
+    let corner = native::aim::bounds(&words).unwrap();
+    let place = |across| [corner.x() + across, corner.y() + 8.];
+    at(&hand, 0., place(5.), &["mousedown", "1"]).await;
+    at(&hand, 0., place(60.), &[]).await;
+    let selected = || words.downcast_ref::<Label>().unwrap().selection_bounds();
+    while selected().is_none() {
+        glib::timeout_future(std::time::Duration::from_millis(20)).await;
+    }
+    logs(&hand, "down; ").await;
+    press("Further");
+    hand.shows("Beside").await;
+    logs(&hand, "down; cancel; ").await;
+    hand.run(&["mouseup", "1"]).await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_dialog_ends_a_press_on_its_text_when_another_opens_in_a_real_window() {
+    let name =
+        "contacts::tests::areas::seeded_a_dialog_ends_a_press_on_its_text_when_another_opens_in_a_real_window";
+    in_window(name, contract::compile(REPLACED).unwrap(), use_replaced());
+}
+
+const NESTED: &str = r#"component App:
+  state log = ""
+  action hear(what: string):
+    log = `${log}${what}; `
+  action move(e: PointerEvent):
+    if e.buttons == 1:
+      log = `${log}move; `
+  view:
+    column width=400 height=300:
+      box width=300 height=60 pointerdown=hear("down") pointerup=hear("up") pointercancel=hear("cancel"):
+        button press=hear("row") width=300 height=60:
+          text "Row"
+          button "Star" press=hear("star") width=60 height=30
+      box width=300 height=60 pointerdown=hear("down") pointermove=move pointerup=hear("up") pointercancel=hear("cancel"):
+        button press=hear("row") width=300 height=60:
+          text "Line"
+          button "Mark" press=hear("star") width=60 height=30
+      text `Log ${log}.`
+"#;
+
+/// The click of a button with a control in it acts in the bubble phase.
+async fn use_nested() {
+    let hand = Hand::opened("Row").await;
+    let mut log = String::new();
+    for (words, heard) in [
+        ("Row", "down; up; row; "),
+        ("Star", "down; up; star; "),
+        ("Line", "down; up; row; "),
+        ("Mark", "down; up; star; "),
+    ] {
+        hand.click("1", words).await;
+        log += heard;
+        logs(&hand, &log).await;
+    }
+    for (top, heard) in [(50., "down; up; row; "), (110., "down; move; up; ")] {
+        at(&hand, top, [200., 0.], &["mousedown", "1"]).await;
+        at(&hand, top, [240., 0.], &["mouseup", "1"]).await;
+        log += heard;
+        logs(&hand, &log).await;
+    }
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_box_hears_the_whole_press_of_a_button_with_a_control_in_a_real_window() {
+    let name =
+        "contacts::tests::areas::seeded_a_box_hears_the_whole_press_of_a_button_with_a_control_in_a_real_window";
+    in_window(name, contract::compile(NESTED).unwrap(), use_nested());
+}

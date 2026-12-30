@@ -1308,14 +1308,14 @@ impl FieldEvents {
             {
                 engine.dispatch_display_key(Some(t.node), None, &key, None, locks)?;
             }
-            Action::Hover(t, over)
+            Action::Hover(t, over, mouse)
                 if current(t)
                     && display
                         .nodes
                         .get(&t.node)
                         .is_some_and(|m| m.has_hover && !m.pointer_ignored) =>
             {
-                engine.terminal_hover(t.node, over)?;
+                engine.terminal_hover(t.node, over, mouse.as_deref())?;
             }
             Action::Intersect(t, seen) if current(t) => {
                 engine.terminal_intersect(t.node, seen.inside, seen.ratio)?;
@@ -1341,7 +1341,7 @@ impl Display {
             if let Some(name) = field_key(key, mods) {
                 let locks = keys
                     .current_event()
-                    .map_or(0, |event| native::aim::locks(&event));
+                    .map_or(0, |event| native::aim::locks(event.seat()));
                 let _ = tx.send(Action::FieldKey(target, name, locks));
             }
             glib::Propagation::Proceed

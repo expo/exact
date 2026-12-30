@@ -463,7 +463,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let module_commands = module_commands(app, p);
     let sends =
         presenter.sends_pointers() || module_commands || collection && cfg!(feature = "commands");
-    if exact_core_plan::pointer_events(p) && !sends {
+    if presenter::takes_pointers(p) && !sends {
         return Err(presenter::POINTER_REFUSAL.into());
     }
     if presenter::text_selection(p) && !sends {

@@ -73,7 +73,17 @@ pub(super) fn inspect<const SELECT: u32>(
             .or(p.type_(r.ty).elem);
         let viewport = viewport.filter(|_| src == "exactViewport");
         let sampled_surface = terminal_surface.is_some() && src == "exactSurface";
-        let project = projector.filter(|_| !sampled_surface && host_facts::is_host_resource(src));
+        let project =
+            projector.filter(|&project| !sampled_surface && host_facts::samples(p, r, project));
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        if project.is_none()
+            && links
+                .native
+                .is_some_and(|t| t.preview && t.sequence_observer)
+            && matches!(src, "exactTransport" | "exactMIDI")
+        {
+            missing_resource("resources.host-fact-fields");
+        }
         let geometry = matches!(src, "exactGeometry" | "exactNativeChain");
         if geometry && state::geometry::checked(p, r, links.data.and_then(|d| d.geometry)).is_none()
         {

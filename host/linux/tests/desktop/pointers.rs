@@ -91,7 +91,7 @@ fn seeded_pointer_events_require_a_presenter_that_sends_them() {
     let root = tempfile::tempdir().unwrap();
     let app = |attributes: &str| {
         let source = format!(
-            "component App\n  state held = false\n  action hold\n    held = true\n  view\n    box width=40 height=40 {attributes}\n      text \"Hold\"\n"
+            "component App\n  state held = false\n  action hold\n    held = true\n  action over(inside: bool)\n    held = inside\n  action cross(inside: bool, e: PointerEvent)\n    held = inside && e.shiftKey\n  view\n    box width=40 height=40 {attributes}\n      text \"Hold\"\n"
         );
         let plan = contract::compile(&source).unwrap();
         let app = describe(root.path(), &plan, false)?;
@@ -99,7 +99,11 @@ fn seeded_pointer_events_require_a_presenter_that_sends_them() {
         let marked = bytes.windows(9).any(|w| w == b"-pointers");
         Ok::<_, String>((app.provider(&plan), marked))
     };
-    assert_eq!(app("").unwrap(), (Provider::Plain, false));
+    for attributes in ["", "hover=over"] {
+        let heard = app(attributes).unwrap();
+        assert_eq!(heard, (Provider::Plain, false), "{attributes}");
+    }
+    assert_eq!(app("hover=cross").unwrap(), (Provider::Commands, true));
     for event in ["pointerdown", "pointermove", "pointerup", "pointercancel"] {
         let heard = app(&format!("{event}=hold touch-action=\"none\"")).unwrap();
         assert_eq!(heard, (Provider::Commands, true), "{event}");
@@ -291,5 +295,5 @@ fn a_fixed_box_names_the_elements_around_it_that_hear_hover() {
     let controls = &frames[0].controls;
     let shown = controls.iter().find(|c| c.target == fixed).unwrap();
     let around = shown.around.as_ref().unwrap();
-    assert_eq!(around.hovers, [inner, outer]);
+    assert_eq!(around.hovers, [(inner, false), (outer, false)]);
 }

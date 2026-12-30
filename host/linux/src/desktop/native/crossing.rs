@@ -24,31 +24,55 @@ impl Crossing {
         let mut watches = watches.iter().filter_map(|watch| watch.upgrade());
         watches.any(|watch| watch.contains_pointer())
     }
+
+    /// Whether the pointer goes from the widget of `left` to another one of the element.
+    fn keeps(&self, left: &EventControllerMotion) -> bool {
+        let watches = self.watches.borrow();
+        let watches = watches.iter().filter_map(|watch| watch.upgrade());
+        let others = watches.filter(|watch| watch != left);
+        let mut others = others.filter_map(|watch| watch.widget()).peekable();
+        // Most elements have one widget, and need no search.
+        let over = others.peek().and_then(aim::under);
+        over.is_some_and(|over| others.any(|w| over == w || over.is_ancestor(&w)))
+    }
 }
 
 /// Count the pointer over `widget` for each of `elements`, from the innermost outward. `crossed`
-/// gets the place of an element in them with the widget that the pointer came over, or `None` once
+/// gets the place of an element in them with where the pointer came over the widget, or `None` once
 /// it is over no widget of the element.
 pub(in crate::desktop) fn watch(
     widget: &Widget,
     elements: Vec<Rc<Crossing>>,
-    crossed: impl Fn(usize, Option<&Widget>) + 'static,
-) {
+    crossed: impl Fn(usize, Option<(f64, f64)>) + 'static,
+) -> EventControllerMotion {
     let motion = EventControllerMotion::new();
     elements.iter().for_each(|element| element.add(&motion));
     let watch = Rc::new((elements, crossed));
     let enters = watch.clone();
-    motion.connect_enter(move |motion, _, _| {
+    motion.connect_enter(move |_, x, y| {
         let (elements, crossed) = &*enters;
         for (i, element) in elements.iter().enumerate().rev() {
             if !element.inside.replace(true) {
-                crossed(i, motion.widget().as_ref());
+                crossed(i, Some((x, y)));
             }
         }
     });
-    motion.connect_leave(move |_| {
+    motion.connect_leave(move |motion| {
+        // As in a browser, the pointer leaves an element before it enters the next one.
+        let (elements, crossed) = &*watch;
+        let mut kept = false;
+        for (i, element) in elements.iter().enumerate() {
+            if element.keeps(motion) {
+                kept = true;
+            } else if element.inside.replace(false) {
+                crossed(i, None);
+            }
+        }
+        if !kept {
+            return;
+        }
+        // The pointer can have moved on since the event, and then comes over no other widget.
         let watch = watch.clone();
-        // GTK tells the widget that the pointer leaves before the one that it comes over.
         let settles = async move {
             let (elements, crossed) = &*watch;
             for (i, element) in elements.iter().enumerate() {
@@ -59,27 +83,47 @@ pub(in crate::desktop) fn watch(
         };
         glib::MainContext::default().spawn_local_with_priority(glib::Priority::HIGH, settles);
     });
-    widget.add_controller(motion);
+    widget.add_controller(motion.clone());
+    motion
 }
 
-/// Tell each of `targets` when the pointer comes over it and leaves it. `shown` finds the widget of
-/// a target from the one that the pointer came over.
+/// Tell each of `targets` when the pointer comes over it and leaves it, with the pointer if its
+/// action takes that. `shown` finds the widget of a target from the one that the pointer came over.
 pub(super) fn watch_hover(
     widget: &Widget,
-    targets: Vec<(Target, Rc<Crossing>)>,
+    targets: Vec<((Target, bool), Rc<Crossing>)>,
     shown: impl Fn(&Widget, Target) -> Option<Widget> + 'static,
     tx: Sender<Action>,
 ) {
     let (targets, elements): (Vec<_>, _) = targets.into_iter().unzip();
-    watch(widget, elements, move |i, entered| {
-        let bounds = entered.map(|widget| {
-            let r = aim::bounds(&shown(widget, targets[i])?)?;
-            Some([r.x(), r.y(), r.width(), r.height()])
-        });
-        if bounds != Some(None) {
-            let _ = tx.send(Action::Hover(targets[i], bounds.flatten()));
+    // Where the pointer last was on the widget, for an action that takes its record.
+    let last = targets.iter().any(|(_, crosses)| *crosses);
+    let last = last.then(Rc::<Cell<(f64, f64)>>::default);
+    let (at, on) = (last.clone(), widget.downgrade());
+    let motion = watch(widget, elements, move |i, entered| {
+        let (target, crosses) = targets[i];
+        let placed = || {
+            let widget = on.upgrade()?;
+            let r = aim::bounds(&shown(&widget, target)?)?;
+            Some((widget, r))
+        };
+        let placed = (entered.is_some() || crosses).then(placed).flatten();
+        if entered.is_some() && placed.is_none() {
+            return;
         }
+        let mouse = placed.as_ref().filter(|_| crosses).and_then(|(w, r)| {
+            let at = entered.or(at.as_ref().map(|at| at.get()))?;
+            aim::crossing(w, entered.is_some(), at, [r.x(), r.y()])
+        });
+        let bounds = placed.filter(|_| entered.is_some());
+        let bounds = bounds.map(|(_, r)| [r.x(), r.y(), r.width(), r.height()]);
+        let _ = tx.send(Action::Hover(target, bounds, mouse));
     });
+    if let Some(last) = last {
+        let moves = last.clone();
+        motion.connect_enter(move |_, x, y| last.set((x, y)));
+        motion.connect_motion(move |_, x, y| moves.set((x, y)));
+    }
 }
 
 /// What the widgets of each element share.

@@ -396,8 +396,11 @@ pub(super) fn project<const MOTION: bool>(
                 context: nearest(layers::asks_context),
                 hovers: path
                     .clone()
-                    .filter(|&id| companion.node(id).is_some_and(|m| m.has_hover))
-                    .filter_map(named)
+                    .filter_map(|id| {
+                        let meta = companion.node(id)?;
+                        let hears = meta.has_hover && !meta.pointer_ignored;
+                        hears.then_some((named(id)?, layers::crosses(meta)))
+                    })
                     .collect(),
             };
             around.hears().then(|| Box::new(around))

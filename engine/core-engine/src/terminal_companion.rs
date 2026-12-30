@@ -1109,7 +1109,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                     |_| true,
                                 );
                             }
-                            EventKind::Hover => meta.has_hover = true,
+                            EventKind::Hover => {
+                                meta.has_hover = true;
+                                #[cfg(feature = "pointer-events")]
+                                {
+                                    let handler = self.plan.handler(h);
+                                    meta.pointer.crosses = self.plan.hover_pointer(handler);
+                                }
+                            }
                             #[cfg(feature = "pointer-events")]
                             EventKind::Pointerdown => meta.pointer.down = true,
                             #[cfg(feature = "pointer-events")]

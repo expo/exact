@@ -319,6 +319,35 @@ fn a_scroller_with_edges_between_two_pixels_is_a_layer() {
     assert_eq!(still.tiles.iter().find(off), None);
 }
 
+/// The layout rounds to a 64th of a point, here to 256.014 pixels on a screen of 256.
+#[test]
+fn a_row_a_hair_wider_than_the_screen_is_in_one_column_of_tiles() {
+    let (scale, width) = (2.4375, 105.03125);
+    let row = |at| Drawing {
+        rectangle: (0., at as f32 * 50., width, 40.),
+        within: Some(5),
+        ..boxed(filled())
+    };
+    let page = lower(
+        &(0..40).map(row).collect::<Vec<_>>(),
+        &[clipper(5, (0., 0., width, 640. / scale), 2000.)],
+        &Pictures::default(),
+        &Vectors::default(),
+        Scheme::Light,
+        scale,
+    );
+    let mut window = Window::new(&page.unwrap());
+    assert_eq!(window.plan(0).0, [TILE as u32; 4]);
+    window.done();
+    window.rest(-10);
+    let tiles = &window.layers[0].tiles;
+    assert!(
+        tiles
+            .iter()
+            .all(|tile| (tile.edges[0], tile.edges[2]) == (0, 256))
+    );
+}
+
 #[test]
 fn a_host_is_told_which_layers_show_a_scroller() {
     let row = |at: f32, within| Drawing {
@@ -384,6 +413,29 @@ fn a_steady_scroll_draws_one_tile_at_a_time_before_it_shows() {
     }
     // Five that show and the next one.
     assert_eq!(most, 6);
+}
+
+#[test]
+fn a_packed_renderer_writes_the_places_of_all_tiles_before_the_first_pass() {
+    let page = rows(100, &[]);
+    let mut window = Window::new(&page);
+    let renderer = Renderer::new(ShaderKey([0; 32]), Format::Rgba8Unorm, 1);
+    window.tiles = Tiles::new(renderer.packed());
+    window.tiles.show(&page).unwrap();
+    let (drawn, frame) = window.plan(0);
+    let commands = frame.expect("a frame").commands;
+    let is_pass = |command: &Command| matches!(command, Command::BeginRenderPass(_));
+    let passes = commands
+        .split_at(commands.iter().position(is_pass).unwrap())
+        .1;
+    let writes = |command: &Command| matches!(command, Command::WriteBuffer { .. });
+    assert!(!passes.iter().any(writes));
+    let places = passes.iter().filter_map(|command| match command {
+        Command::SetBindGroupOffsets(0, _, from) => Some(from[0]),
+        _ => None,
+    });
+    assert!(drawn.len() > 2);
+    assert_eq!(places.collect::<HashSet<_>>().len(), drawn.len());
 }
 
 #[test]

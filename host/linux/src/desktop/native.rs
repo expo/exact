@@ -76,7 +76,8 @@ impl DialogWidgets {
             if meta.has_hover {
                 let content = self.content.downgrade();
                 let shown = move |_: &Widget, _| Some(content.upgrade()?.upcast());
-                watch_hover(widget, vec![(target, hovered.clone())], shown, tx.clone());
+                let over = (target, layers::crosses(meta));
+                watch_hover(widget, vec![(over, hovered.clone())], shown, tx.clone());
             }
             #[cfg(feature = "context-menus")]
             if layers::asks_context(meta) {
@@ -937,11 +938,13 @@ impl Native {
             forms::label_click(&widget);
         }
         let pointer = || mounts.pointer.get_or_init(Box::default);
-        let mut hovered: Vec<_> = c.meta.has_hover.then_some(target).into_iter().collect();
+        let own = c.meta.has_hover.then(|| (target, layers::crosses(&c.meta)));
+        let mut hovered: Vec<_> = own.into_iter().collect();
         hovered.extend(c.around.iter().flat_map(|around| &around.hovers));
         if !hovered.is_empty() {
             let hovers = &pointer().hovers;
-            let hovered = hovered.into_iter().map(|t| (t, hovers.of(t))).collect();
+            let hovered = hovered.into_iter().map(|over| (over, hovers.of(over.0)));
+            let hovered = hovered.collect();
             // A fixed box is not in the widget of an element that it is written in.
             let shown = move |widget: &Widget, over| match over == target {
                 true => Some(widget.clone()),
