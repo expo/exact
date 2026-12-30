@@ -551,6 +551,28 @@ fn dynamic_colour_hits_borrow_the_lookup_text() {
 }
 
 #[test]
+fn focus_and_hover_paint_need_no_resting_stacking_order() {
+    let p = plan(
+        r#"component App:
+  view:
+    button appearance="none":
+      :hover:
+        opacity=0.8
+      :focus-visible:
+        scale=1.02
+      text "Open card"
+"#,
+    );
+    let links = Links {
+        property_mask: DYNAMIC.property_mask & !PAINT_ORDER,
+        ..DYNAMIC
+    };
+    assert!(!needs_paint_order(&admit(&p).unwrap().used));
+    let missing = links.admit(&p).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+}
+
+#[test]
 fn computed_position_checks_each_choice_before_selecting_stacking() {
     let nested = |parent: &str, badge: &str| {
         plan(&format!(

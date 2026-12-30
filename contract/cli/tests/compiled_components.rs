@@ -10,6 +10,7 @@
 
 #[path = "support/core_runner.rs"]
 pub(crate) mod exact_runner;
+use crate::folder::Folder;
 use exact_kernel_style::{PropId, PropValue};
 use exact_plan::{EventKind, Plan, FORMAT_DIGEST};
 use exact_runner::{ControlValue, DataError, DataSource, Event, Runner, Value};
@@ -798,8 +799,7 @@ fn component_def_matches_inline_expansion() {
 
 #[test]
 fn local_module_comparison_keeps_front_end_and_lowering_refusals_distinct() {
-    let dir = std::env::temp_dir().join(format!("contract-module-parity-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = Folder::new();
     std::fs::create_dir(dir.join("modules")).unwrap();
     let path = dir.join("app.contract");
     let check = |attr| {
@@ -811,7 +811,6 @@ fn local_module_comparison_keeps_front_end_and_lowering_refusals_distinct() {
     };
     let front = check("color=");
     let lower = check("animation=\"missing 1s\"");
-    std::fs::remove_dir_all(dir).unwrap();
     assert!(front.unwrap_err().contains("syntax-expected-expression"));
     assert_both_refused(lower.unwrap(), "lower-animation-name");
 }

@@ -344,7 +344,7 @@ On Linux, write a literal `tabindex=0` on a box, as in `column tabindex=0 role="
 
 `exact check linux` refuses any other value, a computed value, and `tabindex` on a `dialog`, a popover or an element that is not a box, such as a `button`, `input`, `text`, `scroll` or `canvas`. Buttons and text fields take the focus without it.
 
-On Windows, `tabindex` lets an element take focus from a click, `focus("id")` or a screen reader. Tab visits positive values first, from lowest to highest. It then visits elements with `tabindex=0` and controls without `tabindex` together in page order. Tab skips negative values. Give a `scroll` or a list `tabindex=0` to scroll it with the arrow keys while it has focus.
+On Windows, `tabindex` lets an element take focus from a click, `focus("id")` or a screen reader. Tab visits positive values first, from lowest to highest. It then visits elements with `tabindex=0` and controls without `tabindex` together in page order. Tab skips negative values. A [toolbar or grid](controls.md#toolbars-and-grids) is one stop, whatever the `tabindex` of its buttons. Give a `scroll` or a list `tabindex=0` to scroll it with the arrow keys while it has focus.
 
 `exact check windows` refuses `tabindex` on a hint opened by `interestfor` or anything inside it. It also refuses it on a box, text or picture inside a button, link or element with `press`. An `option` cannot take it either: put it on the `select` or `input`. A `text` inside another `text` needs a `press` or a nonempty `href` to take focus.
 

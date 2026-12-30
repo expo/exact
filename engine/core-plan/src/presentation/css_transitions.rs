@@ -43,8 +43,18 @@ pub fn transition_properties(plan: &Plan, binding: &BindingsRow) -> u32 {
     let mut found = 0;
     let _ = crate::binding_closed_values(plan, binding, |value| {
         let list = transitions(transition_text(&value)?)?;
+        // The last transform declaration wins within one choice. Other properties
+        // reserve their clocks even when their duration is zero.
+        let mut moving = false;
         for row in list.0 {
-            found |= box_transition(row.property).unwrap_or(0);
+            if row.property == TransitionProperty::Transform {
+                moving = row.starts();
+            } else {
+                found |= box_transition(row.property).unwrap_or(0);
+            }
+        }
+        if moving {
+            found |= LIST_TRANSITION;
         }
         Some(())
     });
@@ -53,7 +63,8 @@ pub fn transition_properties(plan: &Plan, binding: &BindingsRow) -> u32 {
 
 pub fn uses_list_transition(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
-        node_bindings(plan, &node).any(|b| b.is_style(StyleId::Transform))
+        crate::vocab::NodeType::from_wire(node.node_type).is_some_and(|ty| ty.svg_tag().is_none())
+            && node_bindings(plan, &node).any(|b| b.is_style(StyleId::Transform))
             && node_bindings(plan, &node)
                 .any(|b| transition_properties(plan, &b) & LIST_TRANSITION != 0)
     })

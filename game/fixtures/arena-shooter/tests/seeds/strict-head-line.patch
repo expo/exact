@@ -1,4 +1,4 @@
-# test: --test hitscan grazing_capsule_miss_and_head_line
+# test: --test all hitscan::grazing_capsule_miss_and_head_line
 --- a/game/fixtures/arena-shooter/src/weapons.rs
 +++ b/game/fixtures/arena-shooter/src/weapons.rs
 @@ -94,3 +94,3 @@

@@ -100,6 +100,11 @@ pub(super) trait Backend {
     fn take_links(&mut self) -> Vec<String> {
         Vec::new()
     }
+    /// The seconds to which actions moved videos with `fastSeek`, each with its node.
+    #[cfg(feature = "videos")]
+    fn take_seeks(&mut self) -> Vec<(u32, f64)> {
+        Vec::new()
+    }
     /// The texts of `postMessage`, oldest first.
     #[cfg(feature = "surfaces")]
     fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
@@ -159,6 +164,16 @@ pub(super) trait Backend {
     #[cfg(feature = "transfers")]
     fn transfer(&mut self, _: &mut drag::Session, _: drag::Event) -> Result<(), String> {
         Ok(())
+    }
+    /// Whether the app has the files that were dropped on it. `None` reports a failed copy.
+    #[cfg(feature = "transfers")]
+    fn land(
+        &mut self,
+        _: &mut drag::Session,
+        _: &drag::Landing,
+        _: Option<&str>,
+    ) -> Result<bool, String> {
+        Ok(false)
     }
     fn blur(&mut self) -> Option<crate::host::Editor> {
         None
@@ -266,6 +281,10 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     fn take_links(&mut self) -> Vec<String> {
         std::mem::take(&mut self.links)
     }
+    #[cfg(feature = "videos")]
+    fn take_seeks(&mut self) -> Vec<(u32, f64)> {
+        self.take_seeks()
+    }
     #[cfg(feature = "surfaces")]
     fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
         std::mem::take(&mut self.messages)
@@ -322,6 +341,17 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             self.settle()
         }
     }
+    #[cfg(feature = "transfers")]
+    fn land(
+        &mut self,
+        session: &mut drag::Session,
+        landing: &drag::Landing,
+        copies: Option<&str>,
+    ) -> Result<bool, String> {
+        let taken = session.land(&mut self.engine, landing, copies)?;
+        self.settle()?;
+        Ok(taken)
+    }
     fn advance_height(&mut self, ms: f64) -> Result<(), String> {
         self.advance_height(ms)
     }
@@ -376,6 +406,11 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             }
             #[cfg(feature = "surfaces")]
             Action::Drawn(event) => {
+                event.apply(&mut self.engine)?;
+                self.settle()
+            }
+            #[cfg(feature = "videos")]
+            Action::Played(event) => {
                 event.apply(&mut self.engine)?;
                 self.settle()
             }

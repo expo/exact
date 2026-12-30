@@ -340,6 +340,7 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(fonts)
         .chain(placed)
         .chain(routes)
+        .chain(exact_core_plan::confirms_leave(plan).then(|| CONFIRM_LEAVE.into()))
         .chain(selection::glass_availability(plan).then(|| GLASS_AVAILABILITY.to_owned()))
         .chain(screen)
         .chain(controls)
@@ -427,6 +428,7 @@ const CONTROL: &str = "host.ios.v1.control:";
 const SECRET_STORE: &str = "host.ios.v1.exact:secrets";
 const GLASS_AVAILABILITY: &str = "host.ios.v1.glass_availability";
 const SCREEN_TURN: &str = "host.ios.v1.screen_turn";
+const CONFIRM_LEAVE: &str = "host.ios.v1.confirm_leave";
 const DELIVERY_REFUSALS: &str = "host.ios.v1.delivery-refusals";
 const SWIPE_TOGGLES: &str = "host.ios.v1.swipe_toggles";
 const FRAME_COUNTS: &str = "host.ios.v1.frame_counts";
@@ -486,6 +488,11 @@ pub fn check_ios_update(
     const COPY: &str = "Copy linked_capabilities from delivery.json and the assets from delivery-assets.json, both in the app that the candidate was built as.";
     let needs = ios_needs(plan);
     let listed = &manifest.linked_capabilities;
+    if needs.contains(CONFIRM_LEAVE) && !listed.contains(CONFIRM_LEAVE) {
+        return Err(format!(
+            "The update uses `-exact-confirm-leave`. Ship a binary with the departure prompt. {COPY}"
+        ));
+    }
     let has_table = |prefix: &str| {
         listed.iter().any(|name| {
             name.strip_prefix("host.ios.v1.")
@@ -809,6 +816,9 @@ pub fn target_archive(plan: &CoreArchivePlan) -> Result<PathBuf> {
 
 #[derive(Clone, Copy)]
 pub(super) struct AccountArchive<'a> {
+    pub opening_display: bool,
+    pub app_socket: bool,
+    pub restoration_state: bool,
     pub catalogue: &'a str,
     pub archive: crate::selection::OriginArchive,
     pub origin: &'a origin::Origin,
@@ -893,6 +903,7 @@ fn archive_variant(
         (account.is_some_and(|a| a.focus_pairs), "-focus-pairs"),
         (account.is_some_and(|a| a.list_rotors), "-list-rotors"),
         (account.is_some_and(|a| a.window_rotors), "-window-rotors"),
+        (account.is_some_and(|a| a.opening_display), "-display"),
         (account.is_some_and(|a| a.route_motion), "-route-motion"),
         (
             account.is_some_and(|a| a.access_disabled),
@@ -924,6 +935,7 @@ fn archive_variant(
             account.is_some_and(|a| a.archive.root_settings),
             "-settings",
         ),
+        (account.is_some_and(|a| a.restoration_state), "-restore"),
         (account.is_some_and(|a| a.archive.wall_clock), "-clock"),
         (account.is_some_and(|a| a.archive.page), "-page"),
         (
@@ -967,6 +979,7 @@ fn archive_variant(
             "-scroll-clip",
         ),
         (account.is_some_and(|a| a.archive.hover_look), "-hover-look"),
+        (account.is_some_and(|a| a.archive.focus_look), "-focus-look"),
         (
             account.is_some_and(|a| a.archive.scroll_zoom),
             "-scroll-zoom",
@@ -1011,6 +1024,9 @@ fn archive_variant(
         .map(|a| a.archive.colour_suffix())
         .unwrap_or_default();
     let mut name = format!("{catalogue}-{unit}{suffix}{streams}{colours}");
+    if account.is_some_and(|a| a.app_socket) {
+        name.push_str("-socket");
+    }
     let actor = account
         .filter(|a| !a.origin.account_actor.is_empty())
         .map(|a| a.origin.account_actor.join("\n"));
@@ -1034,13 +1050,8 @@ fn archive_variant(
     if let Some(account) = account {
         let app = account.origin;
         super::streams::archive(&app.account_streams, &mut args, &mut flags);
-        if let Some(sources) = actor {
-            args.extend([
-                "--config".into(),
-                format!("env.EXACT_DATA_ACTOR.value={sources:?}"),
-                "--config".into(),
-                "env.EXACT_DATA_ACTOR.force=true".into(),
-            ]);
+        if !app.account_actor.is_empty() {
+            origin_product::account_actor(&app.account_actor, account.app_socket, &mut args);
         }
         catalogue_flags(&mut flags, catalogue, app.account_images);
         flags.extend(cfgs([
@@ -1052,6 +1063,7 @@ fn archive_variant(
             (account.access_options, "exact_access_options"),
             (account.list_rotors, "exact_list_rotors"),
             (account.window_rotors, "exact_window_rotors"),
+            (account.opening_display, "exact_account_display"),
             (account.route_motion, "exact_route_motion"),
             (account.accessibility_actions, "exact_accessibility_actions"),
             (account.access_focus, "exact_access_focus"),
@@ -1075,6 +1087,7 @@ fn archive_variant(
             (account.live_options, "exact_live_options"),
             (account.search_tokens, "exact_search_tokens"),
             (account.archive.root_settings, "exact_root_settings"),
+            (account.restoration_state, "exact_restoration_state"),
             (account.archive.wall_clock, "exact_wall_clock"),
             (
                 account.archive.page || account.archive.frame_counts,
@@ -1089,6 +1102,7 @@ fn archive_variant(
             (account.archive.image_fade, "exact_image_fade"),
             (account.archive.scroll_clip, "exact_scroll_clip"),
             (account.archive.hover_look, "exact_hover_look"),
+            (account.archive.focus_look, "exact_focus_look"),
             (account.archive.scroll_zoom, "exact_scroll_zoom"),
             (account.archive.inset_clip, "exact_inset_clip"),
             (account.archive.button_subtitles, "exact_button_subtitles"),
@@ -1116,7 +1130,6 @@ fn archive_variant(
         for feature in selected([
             (clipboard, "exact-apple-session/clipboard-writer"),
             (app.account_gestures, "exact-apple-session/gestures"),
-            (!app.account_actor.is_empty(), "account-actor"),
             (app.account_files, "account-files"),
             (app.account_windows, "windows"),
             (app.account_sources && !app.account_files, "app-sources"),

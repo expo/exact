@@ -1,6 +1,7 @@
 //! D9's source sweep: imported components compile in their application, where
 //! their props and app-local native modules have meaning.
 
+use crate::folder::Folder;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -50,9 +51,7 @@ fn imported_sources(
 
 #[test]
 fn source_sweep_does_not_reload_completed_imports() {
-    let dir = std::env::temp_dir().join(format!("exact-sweep-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = dir.canonicalize().unwrap();
+    let dir = Folder::new();
     let app = dir.join("app.contract");
     let branch = dir.join("a-branch.contract");
     let leaf = dir.join("leaf.contract");
@@ -79,7 +78,6 @@ fn source_sweep_does_not_reload_completed_imports() {
         read.push(path.to_path_buf());
         contract::source_graph(path)
     });
-    std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(imported, BTreeSet::from([branch, leaf]));
     assert_eq!(
         read,
@@ -90,9 +88,7 @@ fn source_sweep_does_not_reload_completed_imports() {
 
 #[test]
 fn source_sweep_revisits_partial_import_graphs() {
-    let dir = std::env::temp_dir().join(format!("exact-sweep-partial-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = dir.canonicalize().unwrap();
+    let dir = Folder::new();
     let app = dir.join("app.contract");
     let broken = dir.join("broken.contract");
     let branch = dir.join("branch.contract");
@@ -111,7 +107,6 @@ fn source_sweep_revisits_partial_import_graphs() {
         read.push(path.to_path_buf());
         contract::source_graph(path)
     });
-    std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(imported, BTreeSet::from([broken.clone(), leaf]));
     assert_eq!(read, vec![app, broken, branch]);
 }

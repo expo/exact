@@ -72,6 +72,7 @@ impl Trace {
             geometry: self.geometry,
             displacement,
             reveal: false,
+            to_end: false,
         })
     }
 
@@ -576,6 +577,7 @@ fn reveal(mutant: Mutant) -> Checked {
         geometry: trace.geometry,
         displacement: 0.,
         reveal: true,
+        to_end: false,
     });
     ensure!(
         row.is_none() && trace.core.pending().is_none(),
@@ -794,6 +796,7 @@ fn three_x(_: Mutant) -> Checked {
         geometry,
         displacement: 0.,
         reveal: false,
+        to_end: false,
     });
     ensure!(!core.pinned(), "an overflowing page pinned the list");
     core.report(Report {
@@ -1121,6 +1124,30 @@ fn a_reveal_supersedes_follow_for_its_turn() {
 }
 
 #[test]
+fn a_reveal_to_the_end_keeps_the_pin_until_the_reader_moves() {
+    let mut trace = Trace::opened(Mutant::None).unwrap();
+    trace.core.turn(Turn {
+        geometry: trace.geometry,
+        displacement: 0.,
+        reveal: true,
+        to_end: true,
+    });
+    assert!(trace.core.pinned(), "a reveal that moved nothing let go");
+    // The keyboard shortens the port before the first report since the reveal.
+    let rest = trace.host.report(Origin::Directed);
+    trace.core.report(Report {
+        maximum: rest.maximum + 100.,
+        ..rest
+    });
+    assert!(trace.core.pinned(), "a new range let go");
+    trace.core.report(Report {
+        offset: rest.offset - 100.,
+        ..rest
+    });
+    assert!(!trace.core.pinned(), "a move away kept the pin");
+}
+
+#[test]
 fn unmount_retires_work_the_host_has_not_applied() {
     unmount(Mutant::None).unwrap();
 }
@@ -1191,18 +1218,28 @@ fn opposite_edits_before_publication_need_no_sequence() {
 }
 
 #[test]
-fn visible_survivors_choose_the_shift_before_rounding() {
+fn the_first_visible_row_that_keeps_its_place_chooses_the_shift() {
     use exact_scroll_placement::visible_shift;
-    for (tops, expected) in [
-        (&[4000., 0., 0., 0., 0.][..], 0.),
-        (&[-160., 40., 40.], 40.),
-        (&[-160., 1600., 1600.0001], 1600.),
-        (&[120., -40., -40., 0.], 120.),
-        (&[120., -40., 0.], 120.),
-        (&[], 0.),
+    // Six rows of 40 points, the first and the last of them out of view.
+    for (shifts, expected) in [
+        // A row unfolds: the rows under it move, the reader does not.
+        ([0., 0., 160., 160., 160., 160.], 0.),
+        ([80., 80., 240., 240., 240., 240.], 80.),
+        ([1600.0001; 6], 1600.),
+        // The top row leaves for the end, for the start, or for the place of the next one.
+        ([0., 4000., -40., -40., -40., -40.], -40.),
+        ([40., -40., 0., 0., 0., 0.], 0.),
+        ([0., 40., -40., 0., 0., 0.], 0.),
+        // The rows change ends, so that none keeps its place.
+        ([200., 120., 40., -40., -120., -200.], 120.),
     ] {
-        assert_eq!(visible_shift(tops.iter().copied()), expected);
+        let rows = (0..6).zip(shifts).map(|(i, shift)| {
+            let top = f64::from(i) * 40.;
+            (top + shift, shift, (1..5).contains(&i))
+        });
+        assert_eq!(visible_shift(rows), expected, "{shifts:?}");
     }
+    assert_eq!(visible_shift([].into_iter()), 0.);
 }
 
 #[test]
@@ -1265,6 +1302,7 @@ fn a_mixed_edit_renews_the_vote_even_when_the_total_stays_the_same() {
         geometry: t.geometry,
         displacement: 0.,
         reveal: false,
+        to_end: false,
     };
     assert!(t.core.turn(reorder).is_none());
     assert_eq!(t.core.pending(), Some(page));

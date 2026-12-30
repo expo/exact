@@ -47,11 +47,11 @@ final class MidiModule: ExactModule {
   }
 
   func readMidi(context: CallContext, args: LocalMidi_ReadMidiArgs) async throws -> MidiRead {
-    let (notes, missed) = inbox.take()
+    let (notes, controls, missed) = inbox.take()
     let inputs = sources.map {
       MidiInput(id: String($0.id), name: $0.name, connected: connected[$0.id] != nil)
     }
-    return MidiRead(inputs: inputs, notes: notes, missed: missed)
+    return MidiRead(inputs: inputs, notes: notes, controls: controls, missed: missed)
   }
 
   func closeMidi(context: CallContext, args: LocalMidi_CloseMidiArgs) async throws { close() }
@@ -95,12 +95,13 @@ final class MidiModule: ExactModule {
   }
 }
 
-/// The notes the app has yet to read. The input thread writes here, the main actor reads.
+/// The messages the app has yet to read. The input thread writes here, the main actor reads.
 private final class MidiInbox: @unchecked Sendable {
   private struct Key: Hashable { let channel: UInt8, note: UInt8 }
   private struct Source { let inbox: MidiInbox, id: Int32 }
   private let lock = NSLock()
   private var notes: [MidiNote] = []
+  private var controls: [MidiControl] = []
   private var missed: Int64 = 0
   private var held: [Int32: Set<Key>] = [:]
   private let ticksPerMs: Double = {
@@ -122,17 +123,19 @@ private final class MidiInbox: @unchecked Sendable {
     lock.withLock {
       held = [:]
       notes = []
+      controls = []
       missed = 0
     }
   }
 
-  func take() -> ([MidiNote], Int64) {
+  func take() -> ([MidiNote], [MidiControl], Int64) {
     lock.withLock {
       defer {
         notes = []
+        controls = []
         missed = 0
       }
-      return (notes, missed)
+      return (notes, controls, missed)
     }
   }
 
@@ -154,8 +157,18 @@ private final class MidiInbox: @unchecked Sendable {
   }
 
   private func hear(_ id: Int32, _ message: MIDIUniversalMessage, _ time: UInt64) {
+    guard message.type == .channelVoice1 else { return }
     let voice = message.channelVoice1
-    guard message.type == .channelVoice1, voice.status == .noteOn || voice.status == .noteOff
+    if voice.status == .controlChange {
+      guard hasRoom() else { return }
+      controls.append(
+        MidiControl(
+          input: String(id), channel: Int64(voice.channel) + 1,
+          controller: Int64(voice.controlChange.index), value: Int64(voice.controlChange.data),
+          clockMs: Double(time) / ticksPerMs, notesBefore: Int64(notes.count)))
+      return
+    }
+    guard voice.status == .noteOn || voice.status == .noteOff
     else { return }
     let key = Key(channel: voice.channel, note: voice.note.number)
     let down = voice.status == .noteOn && voice.note.velocity > 0
@@ -163,11 +176,14 @@ private final class MidiInbox: @unchecked Sendable {
     add(id, key, voice.note.velocity, down: down, time)
   }
 
+  private func hasRoom() -> Bool {
+    if notes.count + controls.count < 512 { return true }
+    missed += 1
+    return false
+  }
+
   private func add(_ id: Int32, _ key: Key, _ velocity: UInt8, down: Bool, _ time: UInt64) {
-    guard notes.count < 512 else {
-      missed += 1
-      return
-    }
+    guard hasRoom() else { return }
     notes.append(
       MidiNote(
         input: String(id), channel: Int64(key.channel) + 1, note: Int64(key.note),

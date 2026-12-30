@@ -35,16 +35,21 @@ component App:
         "    copyText(",
         "    openURL(\"https://help.example/\")\n    copyText(",
     );
-    for source in [module, copy, &*both] {
-        assert_eq!(check(source, &[]), (0, String::new()), "{source}");
-    }
-    let sends = module
-        .replace("  action", "  mutation more as shape number\n  action")
-        .replace("  view:", "    send more = articles(2)\n  view:");
     let opens = copy.replace(
         "copyText(count.toString())",
         "openURL(\"https://help.example/\")",
     );
+    for source in [module, copy, &*both, &*opens] {
+        assert_eq!(check(source, &[]), (0, String::new()), "{source}");
+    }
+    let grants = br#"fn grants(&self) -> &str { "secret.keep token\nfs.write app:/data" }"#;
+    for source in [module, copy] {
+        let kept = check(source, &[("data/src/lib.rs", &grants[..])]);
+        assert_eq!(kept, (0, String::new()), "{source}");
+    }
+    let sends = module
+        .replace("  action", "  mutation more as shape number\n  action")
+        .replace("  view:", "    send more = articles(2)\n  view:");
     let windows = module
         .replace("component App:", "routes nav:\n  home \"/\"\ncomponent App:")
         .replace(
@@ -62,19 +67,10 @@ component App:
             "in place of rust/answers.json",
         ),
         (copy, &[("app.json", uniform)], "uniform renderer draws no"),
-        (&*opens, &[], "openURL"),
         (
             module,
             &[("app.ts", &b"export const twice = (n: number) => n * 2;"[..])],
             "alongside a script",
-        ),
-        (
-            module,
-            &[(
-                "data/src/lib.rs",
-                &b"fn grants(&self) -> &str { \"secret.keep token\" }"[..],
-            )],
-            "secret.keep token",
         ),
     ] {
         let (code, message) = check(source, more);

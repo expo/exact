@@ -28,6 +28,7 @@ component App:
   state failure = ""
   state step = 1
   state more: number[4] = []
+  state typing = false
 
   action heard(text: string):
     said = text
@@ -41,16 +42,19 @@ component App:
     step = step + 1
   action add:
     more = [1, 2, 3, 4]
+  action type:
+    typing = !typing
 
   view:
     main height="100%" padding=40 box-sizing="border-box" gap=8 display="flex" flex-direction="column":
-      canvas surface=probe(step=step) message=heard error=failed width=WIDE height=HIGH aria-label="Cells"
+      canvas inputmode=(typing ? "text" : "none") surface=probe(step=step) message=heard error=failed width=WIDE height=HIGH aria-label="Cells"
       text `Said ${said}`
       text `Failed ${failure}`
       button "Ask" press=ask
       button "Grow" press=grow
       button "End" press=end
       button "Add" press=add
+      button "Type" press=type
       row gap=8:
         for id in more key=id:
           canvas surface=probe(step=step) error=failed width=30 height=30 aria-label=`More ${id}`
@@ -108,7 +112,7 @@ component Pane:
     column display=(covered ? "none" : "flex") flex-direction="column" flex="1 1 45%" min-width=0 min-height=0:
       text title
       button `Close ${id}` press=close min-height=30
-      canvas surface=terminal(name=`shell ${id}`, work=work) message=said error=said width="100%" flex-grow=1 min-height=0 aria-label=`Shell ${id}`
+      canvas inputmode="text" surface=terminal(name=`shell ${id}`, work=work) message=said error=said width="100%" flex-grow=1 min-height=0 aria-label=`Shell ${id}`
 """
 QUERY = """
 use exact_data_seam::{DataError, DataSource, Value};
@@ -201,6 +205,8 @@ impl Surface for Probe {
             Input::Pointer(p) if p.phase == Phase::Down => {
                 format!("press {:.0} {:.0} {} {:?}", p.at[0], p.at[1], p.button, p.kind)
             }
+            Input::Edit(Edit::Compose { text, marked }) => format!("draft {text} {marked:?}"),
+            Input::Edit(edit) => format!("{edit:?}"),
             Input::Message("draws") => {
                 let [width, height] = self.size;
                 format!("draws {} step {} size {width} {height}", self.draws, self.step)
@@ -417,6 +423,7 @@ def heard(cli):
             shown.send("click", 1)
             shown.get("Said press 30 20 0 Mouse")
             typed(shown)
+            composed(shown)
             shown.click(shown.get("Grow"))
             shown.click(shown.get("Ask"))
             before = shown.until("the draws", lambda: shown.says("Said draws"))
@@ -462,6 +469,33 @@ def typed(shown):
     shown.send("keyup", SHIFT)
     shown.get("Said ShiftLeft false Shift")
     subprocess.run(["setxkbmap", "us", "-option", ""], check=True)
+
+
+def composed(shown):
+    """The input method that GTK has built in writes a character by its number."""
+    shown.click(shown.get("Type"))
+    shown.click(shown.get("Cells"))
+    strokes(shown, KEYS[:6])
+    for key in ("ctrl", "shift", "u"):
+        shown.send("keydown", key)
+    shown.get("Said draft u [0, 1]")
+    for key in ("u", "shift", "ctrl"):
+        shown.send("keyup", key)
+    shown.send("key", "3")
+    shown.get("Said draft u3 [0, 2]")
+    shown.send("key", "Escape")
+    shown.get('Said Commit("")')
+    shown.send("key", "ctrl+shift+u", "3", "0", "4", "2")
+    shown.get("Said draft u3042 [0, 5]")
+    shown.send("key", "space")
+    shown.get('Said Commit("あ")')
+    subprocess.run(["setxkbmap", "us", "-variant", "intl"], check=True)
+    shown.send("key", 48)
+    shown.get("Said draft ´ [0, 1]")
+    shown.send("key", 26)
+    shown.get('Said Commit("é")')
+    subprocess.run(["setxkbmap", "us", "-variant", ""], check=True)
+    shown.click(shown.get("Type"))
 
 
 def strokes(shown, keys):
@@ -572,6 +606,15 @@ def drive_panes(shown):
         before = shown.picture(pane)
         shown.until(f"new lines in {pane}", lambda: shown.picture(pane) != before)
     press("Rest")
+    first, second = still("Shell 1", "Shell 2")
+    # What an input method writes comes once, so one Backspace takes it back.
+    press("Shell 2")
+    [plain] = still("Shell 2")
+    shown.send("key", "ctrl+shift+u", "3", "0", "4", "2", "space")
+    shown.until("a typed letter", lambda: shown.picture("Shell 2") != plain)
+    assert still("Shell 2") != [plain]
+    shown.send("key", "BackSpace")
+    shown.until("the prompt without it", lambda: still("Shell 2") == [plain])
     first, second = still("Shell 1", "Shell 2")
     # The wheel turns one of them alone.
     x, y, w, h = shown.bounds("Shell 2")

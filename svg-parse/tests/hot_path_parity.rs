@@ -2,7 +2,8 @@
 //! serialization hot paths.
 
 use exact_svg_parse::{
-    parse_d, parse_d_authored, parse_d_commands, parse_d_whole, Seg, TransformFn, TransformList,
+    parse_d, parse_d_authored, parse_d_commands, parse_d_whole, parse_view_box, Seg, TransformFn,
+    TransformList,
 };
 
 #[test]
@@ -122,6 +123,38 @@ fn transform_list_parse_css_and_case_folding_parity() {
     assert!(TransformList::parse("matrix(1, 2, 3, 4, 5, 6, 7)").is_none());
     assert!(TransformList::parse("unknownTransformFn(1)").is_none());
     assert!(TransformList::parse("translate(10px, 20px, 30px)").is_none());
+}
+
+/// Icon tools write the shortest list, where a sign or a decimal point starts
+/// the next number.
+#[test]
+fn a_sign_or_a_point_separates_two_numbers() {
+    for (joined, spaced) in [
+        ("translate(10-5)", "translate(10 -5)"),
+        ("translate(10+5)", "translate(10 5)"),
+        ("rotate(45-10-10)", "rotate(45 -10 -10)"),
+        ("scale(.5.5)", "scale(.5 .5)"),
+        ("matrix(1 0 0 1-3-4.5)", "matrix(1 0 0 1 -3 -4.5)"),
+        ("translate(1e1-2e-1)", "translate(10 -.2)"),
+    ] {
+        let list = TransformList::parse(joined).unwrap_or_else(|| panic!("{joined}"));
+        assert_eq!(Some(list), TransformList::parse(spaced), "{joined}");
+    }
+    for bad in [
+        "translate(10px-5px)",
+        "translate(10-5px)",
+        "translate(.5.5px)",
+        "skew(10-5deg)",
+        "translate(10--5)",
+        "translate(10-)",
+        "translate(1-2-3)",
+        "rotate(45-10)",
+    ] {
+        assert_eq!(TransformList::parse(bad), None, "{bad}");
+    }
+    assert_eq!(parse_view_box("-5-5 24 24"), parse_view_box("-5 -5 24 24"));
+    assert!(parse_view_box("-5-5 24 24").is_some());
+    assert_eq!(parse_view_box("-5-5-5 24 24"), None);
 }
 
 #[test]

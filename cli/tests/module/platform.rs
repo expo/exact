@@ -248,7 +248,8 @@ fn reading_editor_links_only_when_selected() {
         selected.surface.entries.first().unwrap().symbol_name,
         "reading-editor"
     );
-    for host in ["macos", "android", "linux", "windows", "web"] {
+    assert_eq!(release(app, "macos").surface.entries.len(), 1);
+    for host in ["android", "linux", "windows", "web"] {
         let out = run(app, &format!("check {host}"));
         assert!(
             out.findings.iter().any(|finding| {

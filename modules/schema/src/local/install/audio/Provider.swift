@@ -76,7 +76,8 @@ final class AudioModule: ExactModule {
     let ms = playing == nil ? duration : measure()
     return TransportPosition(
       take: Double(take), timeMs: looping ? max(0, ms) : min(duration, max(0, ms)),
-      startClockMs: startClockMs)
+      startClockMs: startClockMs,
+      clockMs: AVAudioTime.seconds(forHostTime: mach_absolute_time()) * 1000)
   }
 
   /// Returns the player's position, and notes when its first frame reached the output on the

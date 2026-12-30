@@ -89,7 +89,7 @@ engine agrees with the model. The acknowledgement and reply cancellation
 probes have their own recorded engine traces.
 
 ```sh
-cargo test -p exact-explore-engine --test census --test ordering -- --nocapture
+cargo test -p exact-explore-engine --test all -- census:: ordering:: --nocapture
 ```
 
 The search compares every driven press verdict with a model replay as it

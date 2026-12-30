@@ -37,7 +37,7 @@ private class PointerRig(create: (SceneState, (Int) -> Unit, PointerReport) -> E
     }
 
     val canvas = create(scene, { told += "press $it" }) { id, kind, value ->
-        if (kind in listOf(DOWN, MOVE, UP, CANCEL, PAN, CONTEXTMENU, INPUT, CHANGE)) told += "$id $kind $value"
+        if (kind in listOf(7, 8, DOWN, MOVE, UP, CANCEL, PAN, CONTEXTMENU, INPUT, CHANGE)) told += "$id $kind $value"
     }
 
     fun show(talk: Int = FLAG_PRESSABLE, card: Boolean = true) {
@@ -68,6 +68,22 @@ private class PointerRig(create: (SceneState, (Int) -> Unit, PointerReport) -> E
     fun update(talk: Int = FLAG_PRESSABLE, card: Boolean = true) {
         show(talk, card)
         canvas.onSceneUpdated()
+    }
+
+    fun hover(
+        action: Int, tool: Int = MotionEvent.TOOL_TYPE_MOUSE, keys: Int = 0, buttons: Int = 0, x: Float = 80f,
+    ): Boolean {
+        val event = MotionEvent.obtain(1L, 2L, action, x, 260f, keys)
+        event.set("setToolForTest", int to tool, float to 0.75f)
+        event.set("setButtonForTest", int to buttons)
+        val claimed = canvas.dispatchGenericMotionEvent(event)
+        event.recycle()
+        return claimed
+    }
+
+    fun finishHover() {
+        val waiting = canvas.javaClass.getField("waitingForTest").get(canvas) as MutableList<*>
+        if (waiting.remove(canvas.pointers)) canvas.pointers.run()
     }
 
     private fun MotionEvent.set(name: String, vararg values: Pair<Class<*>, Any>) {
@@ -114,6 +130,76 @@ private class PointerRig(create: (SceneState, (Int) -> Unit, PointerReport) -> E
 }
 
 internal fun testPointerInput(create: (SceneState, (Int) -> Unit, PointerReport) -> ExactCanvasView) = PointerRig(create).run {
+    val listens = FLAG_PRESSABLE or (1 shl 15)
+    show(listens)
+    hover(MotionEvent.ACTION_HOVER_ENTER, MotionEvent.TOOL_TYPE_FINGER)
+    expect("touch exploration")
+    scene.nodes.getValue(TALK).opacity = 0f
+    for (tool in listOf(MotionEvent.TOOL_TYPE_MOUSE, MotionEvent.TOOL_TYPE_STYLUS)) {
+        val flags = if (tool == MotionEvent.TOOL_TYPE_MOUSE) 1 else 33
+        for (action in listOf(MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_EXIT)) {
+            hover(action, tool, android.view.KeyEvent.META_SHIFT_ON)
+            canvas.syncGesturesFromScene()
+        }
+        finishHover()
+        expect("hover tool $tool", "$TALK 7 20.0,20.0,40.0,130.0,0,0,$flags", "$TALK 8 20.0,20.0,40.0,130.0,0,0,$flags")
+    }
+    scene.nodes.getValue(TALK).opacity = 1f
+    val sample = "20.0,20.0,40.0,130.0,0,0,0"
+    hover(MotionEvent.ACTION_HOVER_ENTER)
+    hover(MotionEvent.ACTION_HOVER_EXIT)
+    touch(MotionEvent.ACTION_DOWN, 40, 130, button = MotionEvent.BUTTON_PRIMARY)
+    finishHover()
+    touch(MotionEvent.ACTION_UP, 40, 130, button = MotionEvent.BUTTON_PRIMARY)
+    hover(MotionEvent.ACTION_HOVER_ENTER)
+    finishHover()
+    expect("mouse click keeps hover", "$TALK 7 $sample", "$TALK $DOWN 20.0,20.0,40.0,130.0,0.5,1,0",
+        "$TALK $UP $sample", "press $TALK")
+    val claimed = hover(MotionEvent.ACTION_HOVER_MOVE, x = 600f)
+    expect("leaving for a sibling", "$TALK 8 280.0,20.0,300.0,130.0,0,0,0")
+    requireHybridEquals(false, claimed, "the sibling gets this move")
+    for ((tool, buttons, mask) in listOf(
+        Triple(MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.BUTTON_STYLUS_PRIMARY, 2),
+        Triple(MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.BUTTON_STYLUS_SECONDARY, 4),
+        Triple(MotionEvent.TOOL_TYPE_ERASER, 0, 32),
+    )) {
+        hover(MotionEvent.ACTION_HOVER_ENTER, tool, buttons = buttons)
+        hover(MotionEvent.ACTION_HOVER_EXIT, tool, buttons = buttons)
+        finishHover()
+        val pen = "20.0,20.0,40.0,130.0,0.75,$mask,32"
+        expect("pen buttons $mask", "$TALK 7 $pen", "$TALK 8 $pen")
+    }
+    scene.nodes.getValue(CARD).flags = 1 shl 15
+    hover(MotionEvent.ACTION_HOVER_ENTER)
+    val page = scene.nodes.getValue(PAGE)
+    page.scrollY = 200f
+    canvas.scrolledLocally(page)
+    val parent = "40.0,30.0,40.0,130.0,0,0,0"
+    expect("scroll retires nested hover once", "$CARD 7 $parent", "$TALK 7 $sample", "$TALK 8 $sample", "$CARD 8 $parent")
+    canvas.syncGesturesFromScene()
+    page.scrollY = 0f
+    canvas.scrolledLocally(page)
+    expect("entry waits for the pointer")
+    show(listens)
+    hover(MotionEvent.ACTION_HOVER_ENTER)
+    update(card = false)
+    expect("removed", "$TALK 7 $sample")
+    fun interrupt(name: String, change: () -> Unit) {
+        show(listens)
+        hover(MotionEvent.ACTION_HOVER_ENTER)
+        change()
+        canvas.syncGesturesFromScene()
+        expect(name, "$TALK 7 $sample", "$TALK 8 $sample")
+        hover(MotionEvent.ACTION_HOVER_EXIT)
+        expect("late exit after $name")
+    }
+    interrupt("disabled") { update(listens or FLAG_DISABLED) }
+    interrupt("covered") { update(listens or FLAG_COVERED) }
+    interrupt("collapsed") { scene.nodes.getValue(TALK).width = 0f }
+    interrupt("dialog dismissal") { canvas.takeAwayPointers() }
+    interrupt("sheet") { canvas.onSurfaceActivityChanged(false) }
+    interrupt("hidden") { hideWindow() }
+    show()
     val held = "$TALK $DOWN 20.0,20.0,40.0,130.0,0.5,1,16"
     val taken = "$TALK $CANCEL 20.0,20.0,40.0,130.0,0,0,16"
     holds(held)
@@ -195,10 +281,7 @@ private fun PointerRig.interruptions(held: String, taken: String) {
         expect(name, *end)
     }
     interrupt("a sheet") { canvas.onSurfaceActivityChanged(false) }
-    interrupt("a window that goes away") {
-        ExactCanvasView::class.java.getDeclaredMethod("onWindowVisibilityChanged", Int::class.java)
-            .apply { isAccessible = true }.invoke(canvas, android.view.View.GONE)
-    }
+    interrupt("a window that goes away") { hideWindow() }
     interrupt("the system") { touch(MotionEvent.ACTION_CANCEL, 40, 130) }
     interrupt("the back gesture") { canvas.cancelActiveInteractionForPredictiveBack() }
     interrupt("an element that the app disables") { update(FLAG_DISABLED) }
@@ -278,4 +361,9 @@ private fun PointerRig.tools() {
     touch(MotionEvent.ACTION_DOWN, 40, 130, button = MotionEvent.BUTTON_TERTIARY)
     touch(MotionEvent.ACTION_CANCEL, 40, 130, button = MotionEvent.BUTTON_TERTIARY)
     expect("its other button")
+}
+
+private fun PointerRig.hideWindow() {
+    ExactCanvasView::class.java.getDeclaredMethod("onWindowVisibilityChanged", Int::class.java)
+        .apply { isAccessible = true }.invoke(canvas, android.view.View.GONE)
 }

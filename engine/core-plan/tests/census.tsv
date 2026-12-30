@@ -380,7 +380,7 @@ used	opcode.Unit	947
 used	opcode.Unwrap	988
 used	pool.code	339348
 used	pool.data	834
-used	pool.strings	21825
+used	pool.strings	21811
 used	prop.accessibilityBusy	3
 used	prop.accessibilityChecked	25
 used	prop.accessibilityControls	25

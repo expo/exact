@@ -784,3 +784,44 @@ component App:
     plan.module_events[0].budget = 1;
     assert!(!admitted(&plan));
 }
+
+#[test]
+fn notification_permission_reads_need_no_android_prompt_and_refusals_name_the_call() {
+    let app = App::new();
+    app.manifest(&json!({
+        "app": {"id": "example.alerts", "name": "Alerts"},
+        "packages": ["@exact/notifications"], "grants": ["notifications.deliver"]
+    }));
+    for (name, body) in [
+        (
+            "notificationStatus",
+            r#"  resource status = notificationStatus() as shape NotificationStatus
+  view:
+    text status.state"#,
+        ),
+        (
+            "requestNotificationPermission",
+            r#"  mutation status as shape NotificationStatus
+  action ask:
+    send status = requestNotificationPermission()
+  view:
+    button "Allow" press=ask"#,
+        ),
+    ] {
+        app.write("app.contract", &format!("use {name}, NotificationStatus from \"@exact/notifications\"\ncomponent App:\n{body}\n"));
+        let errors = contract::preflight(&app.0, Some("linux")).unwrap_err();
+        assert!(
+            errors.iter().any(|error| error.remedy.contains(name)),
+            "{errors:?}"
+        );
+        let android = contract::preflight(&app.0, Some("android"));
+        if name == "notificationStatus" {
+            android.unwrap();
+        } else {
+            assert!(android
+                .unwrap_err()
+                .iter()
+                .any(|error| error.code == "manifest-android-permission-missing"));
+        }
+    }
+}

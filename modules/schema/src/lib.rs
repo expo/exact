@@ -553,7 +553,7 @@ pub enum BundleContribution {
     },
     AndroidMetadata {
         name: String,
-        value: String,
+        value: android::Metadata,
     },
     /// An attribute of the application element, such as its layout direction.
     AndroidApplication {

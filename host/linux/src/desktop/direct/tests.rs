@@ -129,13 +129,14 @@ fn seeded_keyboard_uses_each_shared_keymap_from_the_start() {
 fn seeded_fields_keep_native_editing_requirements_on_gtk() {
     let field = |tag: &str, choice| {
         let source = format!(
-            r#"component Entry
+            r##"decoration mark color="#15803d"
+component Entry
   state draft = ""
   action edit(s: string)
     draft = s
   view
     {tag} value=draft input=edit aria-label="Draft"
-"#
+"##
         );
         let plan = contract::compile(&source).unwrap();
         let mut options = Options::default();
@@ -156,6 +157,7 @@ fn seeded_fields_keep_native_editing_requirements_on_gtk() {
         "textarea",
         "input readonly=true",
         r#"input autocomplete="off""#,
+        "input decorations=TextDecorations(value=draft, spans=[])",
     ] {
         assert_eq!(field(tag, Choice::Direct), (false, false), "{tag}");
     }
@@ -336,4 +338,17 @@ fn seeded_dialog_retains_native_presentation() {
             assert!(!supports(&contract::compile(&plan).unwrap()), "{command}");
         }
     }
+}
+
+#[test]
+fn an_app_that_reads_the_turn_of_its_display_opens_with_gtk() {
+    let page = |field: &str, kind: &str| {
+        let source = format!(
+            "type Screen = {{ {field}: {kind} }}\ncomponent App:\n  resource screen = exactViewport() as shape Screen\n  view:\n    text `${{screen.{field}}}`\n"
+        );
+        contract::compile(&source).unwrap()
+    };
+    assert!(supports(&page("width", "number")));
+    assert!(!supports(&page("orientationType", "string")));
+    assert!(!supports(&page("orientationAngle", "number")));
 }

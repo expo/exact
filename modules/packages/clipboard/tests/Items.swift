@@ -45,6 +45,13 @@ struct Items {
     precondition(writer.copy?.items == cards && writer.copy?.board == reader.name)
     precondition(writer.copy?.session == 1 && writer.copy?.generation == 2)
     precondition(writer.copy?.change == reader.changeCount)
+    func paste(_ session: UInt64 = 1) -> (generation: UInt64, wire: String)? {
+      writer.pastedItems(session: session, from: reader)
+    }
+    precondition(
+      paste()?.wire == "3:One12:x-exact/card11:Private One3:Two12:x-exact/card11:Private Two")
+    precondition(paste(2) == nil && paste()?.generation == 2)
+    precondition(writer.pastedItems(session: 1, from: .general) == nil)
     precondition(ExactClipboardModule(context: ExactModuleContext()).copy == nil)
 
     for excess in [
@@ -68,6 +75,13 @@ struct Items {
       }
     }
     precondition(writer.copy?.items == cards && reader.changeCount == writer.copy?.change)
+    #if os(macOS)
+      reader.clearContents()
+      reader.setString("One", forType: .string)
+    #else
+      reader.string = "One"
+    #endif
+    precondition(paste() == nil)
     try writer.write([.utf8PlainText: "Replacement"], for: call(), localOnly: true, to: board)
     precondition(writer.copy == nil)
     #if os(macOS)

@@ -188,7 +188,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             self.repeated_reads.set(self.repeated_reads.get() + 1);
             Self::kind(
                 &self.plan,
-                Site::with_styles(&self.plan, declared, None, self.clips),
+                Site::with_styles::<SELECT>(&self.plan, declared, None, self.clips, self.stacking),
                 None,
                 self.hidden_text,
             )
@@ -471,7 +471,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             if inputs.has_effect() {
                 return None;
             }
-            if crate::stacking::can_change(&self.plan, site) {
+            if site.dynamic_stacking {
                 fresh.push((id, inputs));
             }
         }

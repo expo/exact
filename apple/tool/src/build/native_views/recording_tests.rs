@@ -368,6 +368,7 @@ fn still_camera_links_only_the_view_and_shutter() {
     assert!(pkg.calls && pkg.views && !pkg.temporary_files);
     let bindings = &pkg.providers[0].bindings;
     assert!(bindings.contains("let facingMode:"));
+    assert!(!bindings.contains("CameraReport") && !bindings.contains("emitSettingschange"));
     assert!(!bindings.contains("object-fit") && !bindings.contains("let zoom:"));
     assert_eq!(pkg.providers.len(), 1);
     assert_eq!(pkg.providers[0].sources.len(), 1);

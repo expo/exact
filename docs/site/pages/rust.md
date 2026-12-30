@@ -1,6 +1,6 @@
 # Write app logic in Rust
 
-An app's `app.rs` holds Rust functions that Contract calls by name, as it calls the functions of [`app.ts`](typescript.md). Exact compiles the file to machine code on a Mac, an iPhone and Android, and to WebAssembly on the web. An app with `app.rs` and no `app.ts` contains no JavaScript engine.
+An app's `app.rs` holds Rust functions that Contract calls by name, as it calls the functions of [`app.ts`](typescript.md). Exact compiles the file to machine code on a Mac, an iPhone, Android, Linux and Windows, and to WebAssembly on the web. An app with `app.rs` and no `app.ts` contains no JavaScript engine.
 
 Use it when you want Rust's speed, its types or its crates, or when Rust is the language you prefer. An app can have both files, and each function lives in one of them.
 
@@ -247,7 +247,11 @@ impl App {
 - A reply has a `status`, `headers`, `header(name)` and `body`. A status such as 404 is a reply and not an error.
 - `reply.json()` uses the names and defaults of your Contract types. It skips fields that the type does not name. If a value does not fit, the error has the code `E_JSON` and says where, as in `at /items/1/title`.
 - A request to a server that `grants` does not list fails with the code `E_NETWORK`.
-- A request ends when its server is silent for 60 seconds. `timeout(duration)` limits the whole request instead, and `no_timeout()` waits for as long as it takes.
+- On a Mac, an iPhone and Android, plain HTTP reaches only the device itself and its local network, whatever you grant. Use HTTPS for any other server.
+- To reach one device on the local network, grant its address, as in `net.fetch http://[fd00::7]:1400`, and use the same address in the URL. On Android, a grant for plain HTTP must name the IP address, also for a server on the device itself: `127.0.0.1` and not `localhost`.
+- To reach any device on the local network, grant `net.fetch local-network`. The URL then needs a private or link-local IP address, or a name that ends in `.local`. This grant does not cover a server on the device itself. On Android, it also opens plain HTTP for the rest of the app, such as pictures and web views.
+- To send plain HTTP to another device from an iPhone, also write the reason that iOS shows the person in `host.ios.localNetworking`. On a Mac, set `host.macos.appTransportSecurity.allowsLocalNetworking` to `true`.
+- On a Mac, an iPhone and Android, a request ends when its server is silent for 60 seconds. `timeout(duration)` limits the whole request instead, and `no_timeout()` waits for as long as it takes. On the web, Exact sets no time limit unless you write `timeout(duration)`.
 
 ### Do several things at once
 
@@ -268,11 +272,15 @@ spawn(async {
 });
 ```
 
-All requests share the system's connections. A server with HTTP/2 answers any number of them on one connection. With HTTP/1.1, each request waits for a free connection: Exact opens up to 100 to a server on a Mac, an iPhone and Android 10 and 11, while later Android versions open 6. Work that you `spawn` ends when the app closes or the person signs out.
+All requests share the system's connections. A server with HTTP/2 answers any number of them on one connection. With HTTP/1.1, each request waits for a free connection: Exact opens up to 100 to a server on a Mac, an iPhone, Linux, Windows and Android 10 and 11, while later Android versions open 6. Work that you `spawn` ends when the app closes or the person signs out.
 
 ### Allow web pages
 
-On the web, the browser sends the request, so your server must [allow the page's origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS). A reply that redirects is an error there.
+On the web, the browser sends the request, so your server must [allow the page's origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS). Three more rules apply there:
+
+- A reply that redirects is an error. Request the final address.
+- A reply larger than 16 MiB is an error. Ask the server for the data in smaller parts.
+- The web refuses `net.fetch local-network` in an app with `app.rs`. List the origin of each server under `grants` instead.
 
 ## Report a failure
 
@@ -298,7 +306,7 @@ Exact adds the rest, so the file can hold only `[dependencies]` and dependencies
 
 ## Use threads and the system
 
-On a Mac, an iPhone and Android, `app.rs` is ordinary native code. It can start threads, open sockets and call the system's own libraries. `exact_app::thread(|| ..).await?` runs a closure on another thread and gives you its result, while other calls go on.
+On a Mac, an iPhone, Android, Linux and Windows, `app.rs` is ordinary native code. It can start threads, open sockets and call the system's own libraries. `exact_app::thread(|| ..).await?` runs a closure on another thread and gives you its result, while other calls go on.
 
 `grants` cover what the code asks Exact to do, such as `http::get`. They do not confine what native code or its crates do by themselves, so choose crates as you would for any native app.
 
@@ -374,17 +382,22 @@ The app shows **2 orders, 55**. `table.Order` fills a table once, and Rust reads
 
 ## Where it runs
 
-| Host | `app.rs` |
-| --- | --- |
-| Mac, iPhone, Android, web | Yes |
-| Linux, Windows | Not yet. Use [Rust data requests](rust-data.md) or `app.ts` |
-| Apple Watch | No |
-| `exact test`, `exact test web` | Yes |
+| Host | `app.rs` | What you need |
+| --- | --- | --- |
+| Mac, iPhone, Android, web | Yes | [Rust](https://rust-lang.org/tools/install) and the host's usual Exact tools |
+| Linux | Yes | Rust, a C compiler (`cc`), GTK 4 (`libgtk-4-1 >= 4.14`), and `libsoup-3.0-0` when `app.json` grants `net.fetch` (pre-installed on GNOME/GTK desktops and declared automatically in `.deb` packages) |
+| Windows | Yes | Rust and Visual Studio's "Desktop development with C++" build tools (MSVC). Standalone `app.rs` builds need no `clang-cl`; combining `app.rs` with `app.ts` also needs `clang-cl` (`CC_x86_64_pc_windows_msvc`) when building a host from source |
+| Apple Watch | No | — |
+| `exact test`, `exact test web` | Yes | Rust (hostless `exact test` builds and runs `app.rs` natively) |
+
+On Linux, requests use a pooled `libsoup-3.0` client (loaded dynamically only when `net.fetch` is granted) with HTTP/2, system certificates and GNOME/environment proxy settings. On Windows, requests use Windows' asynchronous WinHTTP client (linked only when `net.fetch` is granted) with HTTP/2 and HTTP/3, system certificates and Windows proxy settings.
 
 Some features do not work with `app.rs` yet, and `exact check` names the one that is in the way:
 
 - collections, signed updates, `dataActor`, and a crate in `rust.module.package`
 - on an iPhone, also `background_tasks`, a canvas that Rust draws, and a prebuilt host pack
 - on the web, a page that is rendered when you build it
+
+On Linux and Windows, apps with `app.rs` (or `app.c`) work with native modules, `copyText`, the uniform renderer, `surfaces`, `iframe`, `event_streams` (SSE and WebSocket), and on Linux also local reminders, live activities, `host.linux.store` document stores, and `host.linux.drawing` canvases; on Windows, single-file portable `--release --out Foo.exe` builds embed the compiled library and need no `clang-cl` when standalone.
 
 `exact dev` cannot run an app on an iPhone. Use the Simulator, or build for the phone.

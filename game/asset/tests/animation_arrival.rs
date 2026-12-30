@@ -200,7 +200,7 @@ fn a_catalogue_checks_the_size_of_a_models_targets() {
 }
 
 #[cfg(debug_assertions)]
-mod models;
+use crate::models;
 
 #[cfg(debug_assertions)]
 fn aliased_colour_and_data(

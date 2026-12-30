@@ -759,7 +759,7 @@ fn a_rest_notice_before_the_settled_report_still_breaks_the_pin() {
 }
 
 #[test]
-fn the_visible_majority_outvotes_a_single_reordered_row() {
+fn a_reordered_row_does_not_take_the_reader_along() {
     for (keys, shift) in [
         ("i == 10 ? 110 : i == 110 ? 10 : i", 0.),
         ("i == 10 ? 110 : i > 10 && i <= 110 ? i - 1 : i", 40.),
@@ -780,14 +780,27 @@ fn the_visible_majority_outvotes_a_single_reordered_row() {
 }
 
 #[test]
-fn a_prepend_remeasuring_position_dependent_rows_uses_the_visible_majority() {
+fn a_prepend_that_remeasures_the_rows_below_keeps_the_top_row() {
     let app = source("", 200)
         .replace("i == 180 && count > 200", "i >= 12")
         .replace("height=200", "height=240");
     let mut lab = Lab::from_source(&app, Some(0.5));
     lab.drag_to(400., 7800.);
     lab.press("prepend");
-    assert_eq!(lab.row().map(|row| row.total), Some(120.));
+    assert_eq!(lab.row().map(|row| row.total), Some(80.));
+}
+
+#[test]
+fn a_row_that_grows_near_the_top_of_the_list_stays_there() {
+    // Rows 10 to 14 are in view, and most of them move when row 11 grows.
+    let app = source("", 200).replace(
+        "i == 180 && count > 200 ? 60",
+        "i == 11 && count > 200 ? 100",
+    );
+    let mut lab = Lab::from_source(&app, Some(0.5));
+    lab.drag_to(400., 7800.);
+    lab.press("add");
+    assert_eq!(lab.row().map_or(0., |row| row.total), 0.);
 }
 
 #[test]
@@ -1091,6 +1104,29 @@ fn writing_the_current_end_does_not_release_following() {
         assert_eq!(lab.row().map(|row| row.kind), Some(0));
         assert!(lab.mounted("item-40"));
     }
+}
+
+/// A reveal that ends where the list stands moves nothing, so UIKit and Android send no report.
+#[cfg(not(exact_host_appkit))]
+#[test]
+fn a_list_follows_its_end_after_a_reveal_without_a_report() {
+    let mut wrong = Vec::new();
+    for (target, follows) in [
+        (r#""feed", 199, block="end""#, true),
+        (r#""feed", 199, block="end", behavior="smooth""#, true),
+        (r#""feed", 150, block="end""#, false),
+    ] {
+        let app =
+            source("scrollFollowEnd=true", 200).replace(r#""feed", 0, block="start""#, target);
+        let mut lab = Lab::from_source(&app, Some(0.));
+        lab.drag_to(7800., 7800.);
+        lab.press("jump");
+        lab.press("add");
+        if lab.row().is_some_and(|row| row.kind == 0) != follows {
+            wrong.push(target);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[cfg(all(target_os = "macos", not(exact_android_canvas)))]

@@ -155,9 +155,10 @@ fn parse_commit(
         ))]
         PointerDown | PointerMove | PointerUp | PointerCancel | Contextmenu | HoverEnter
         | HoverLeave => {
-            let hover =
-                cfg!(any(exact_hover_pointer, test)) && matches!(kind, HoverEnter | HoverLeave);
-            if hover && value.contains(';') {
+            let hover = cfg!(any(exact_hover_pointer, exact_android_canvas, test))
+                && matches!(kind, HoverEnter | HoverLeave);
+            let android_hover = cfg!(exact_android_canvas) && hover;
+            if hover && value.contains(';') || android_hover && value.matches(',').count() != 6 {
                 return None;
             }
             let mut moved = [0.; 2];
@@ -227,7 +228,7 @@ fn parse_commit(
             let [x, y, client_x, client_y, pressure, buttons, flags] = nums[..7] else {
                 return None;
             };
-            let at = if cfg!(exact_pointer_samples) && contact {
+            let at = if android_hover || cfg!(exact_pointer_samples) && contact {
                 [x - edge[0], y - edge[1]]
             } else {
                 [x, y]
@@ -241,7 +242,8 @@ fn parse_commit(
             }
             // Four modifier bits, then the device, then Caps Lock and Num Lock.
             let flags = flags as u8;
-            if !cfg!(exact_host_appkit) && flags > if hover { 111 } else { 47 } {
+            let max_flags = if hover && !android_hover { 111 } else { 47 };
+            if !cfg!(exact_host_appkit) && flags > max_flags {
                 return None;
             }
             let device = (flags >> 4) & 3;

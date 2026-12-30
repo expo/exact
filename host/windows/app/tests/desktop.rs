@@ -41,6 +41,9 @@ mod taskbar;
 #[cfg(feature = "standard")]
 #[path = "support/textarea.rs"]
 mod textarea;
+#[cfg(feature = "standard")]
+#[path = "support/toolbar.rs"]
+mod toolbar;
 #[cfg(feature = "web")]
 #[path = "support/web.rs"]
 mod web;

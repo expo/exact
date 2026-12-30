@@ -943,9 +943,8 @@ extension SessionView {
       MacTransitions.reset(view)
       if view.alphaValue != 1 { view.alphaValue = 1 }
       if view.isHidden { view.isHidden = false }
-      if let layer = view.layer, !CATransform3DIsIdentity(layer.transform) {
-        layer.transform = CATransform3DIdentity
-      }
+      // The layer keeps the transform that AppKit made from the frame and the bounds, which the
+      // view keeps too. AppKit makes it again only when a placement changes one of them.
       if let box = view as? SceneBoxView {
         box.resetForRecycle(newId: id)
       } else if let text = view as? SceneTextView {
@@ -1398,6 +1397,8 @@ struct MacTextMounts {
   var all = false, nodes = Set<UInt32>()
 }
 
+@inline(__always) private func previewFont(_: some NSView) -> Float? { nil }
+
 // A whole revision resets the system faces. The window resolves custom faces separately.
 struct MacUpdateFonts {
   private var faces: [(key: (CGFloat, UInt32, UInt32, UInt32, UInt32), font: NSFont)] = []
@@ -1407,7 +1408,8 @@ struct MacUpdateFonts {
     _ row: ExactSceneTextStyle?, _ style: MacTextStyleExtra?
   ) -> NSFont {
     let heading: ExactSceneHeading? = snapshot.row(id, .heading)
-    let size = CGFloat(heading?.size ?? snapshot.font(id) ?? Float(NSFont.systemFontSize))
+    let size = CGFloat(
+      heading?.size ?? snapshot.font(id) ?? previewFont(host) ?? Float(NSFont.systemFontSize))
     let weight = heading?.weight ?? row?.weight ?? 0
     let (family, slant, numeric) = (style?.family ?? 0, style?.slant ?? 0, style?.numeric ?? 0)
     return resolveMacCustomFont(host, family, size, weight, slant, numeric)

@@ -19,6 +19,8 @@ use std::{
 mod bundle;
 #[path = "world_message.rs"]
 mod message;
+#[path = "world_model.rs"]
+pub(crate) mod model;
 #[path = "world_permission.rs"]
 pub(crate) mod permission;
 #[path = "world_shader.rs"]
@@ -49,6 +51,8 @@ pub(crate) struct Worlds {
     /// The declarations of the colours that a canvas passes its surface, by its node, and what the
     /// colours say about the scheme of a page that has the canvas.
     colours: BTreeMap<usize, (String, Sides)>,
+    /// The nodes whose surface hears the drafts of an input method.
+    typed: BTreeSet<usize>,
     /// Whether a canvas is drawn from a worker of the page's origin.
     workers: bool,
     /// Whether a game compiles its sound mixer on the page.
@@ -58,6 +62,10 @@ pub(crate) struct Worlds {
 }
 
 impl Worlds {
+    pub(crate) fn types(&self, site: usize) -> bool {
+        self.typed.contains(&site)
+    }
+
     pub(crate) fn read(manifest: Option<&Value>, plan: &exact_plan::Plan) -> Result<Self, String> {
         let Some(manifest) = manifest else {
             return Ok(Self::default());
@@ -515,7 +523,12 @@ pub(crate) fn runtime(plan: &Plan, development: bool) -> String {
         );
         let mount = select_template(&mount, "frames", development);
         let selected = crate::commands::selected(plan);
-        let mount = select_template(&mount, "permission", selected.permission_send);
+        let mount = select_template(
+            &mount,
+            "ask",
+            selected.permission_send || selected.model_send,
+        );
+        let mount = select_template(&mount, "models", selected.model_send);
         let sending = selected.game_message;
         js.push_str(&select_template(&mount, "send", sending));
         js.push_if(sending, include_str!("world-send.js"));

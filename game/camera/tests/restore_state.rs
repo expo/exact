@@ -1,7 +1,5 @@
 //! View provenance preserves a shown state and cuts an abandoned one.
-#[macro_use]
-mod common;
-use common::same_camera_bits;
+use crate::common::same_camera_bits;
 use exact_game_camera::{Blend, Follow, Orbit};
 use exact_game_core::math::Pose;
 use exact_game_core::*;

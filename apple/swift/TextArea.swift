@@ -69,7 +69,9 @@ class SceneTextArea: UITextView, TextInputView {
       height: min(size.height, max(0, bounds.height - inset.top - inset.bottom)))
   }
 
-  func syncPlaceholderVisibility() {
+  func textDidChange() { syncPlaceholderVisibility() }
+
+  private func syncPlaceholderVisibility() {
     placeholderLabel.isHidden = hasText || (placeholderLabel.text?.isEmpty ?? true)
   }
   func setEditingActive(_ active: Bool) { editingActive = active }
@@ -182,7 +184,7 @@ extension SessionView: UITextViewDelegate {
   }
   func textViewDidChange(_ textView: UITextView) {
     guard let area = textView as? SceneTextArea else { return }
-    area.syncPlaceholderVisibility()
+    area.textDidChange()
     textAreaEdited(area)
     revealInputCaret(area)
     if listensToFieldEdits() { textInputDidEdit(area) }

@@ -171,7 +171,7 @@ fn build_ios_plan_classifies_in_process_without_download_or_checkout() {
     assert_eq!(env["result"]["module_link"], false);
     let mode = match Target::parse(TARGET).unwrap() {
         Target::LinuxX64 | Target::MacArm64 => serde_json::json!("local-stamp"),
-        Target::LinuxArm64 | Target::WindowsX64 => serde_json::Value::Null,
+        Target::LinuxArm64 | Target::WindowsX64 | Target::WindowsArm64 => serde_json::Value::Null,
     };
     assert_eq!(env["result"].get("build_mode"), Some(&mode));
     assert_eq!(env["result"]["host"]["host_id"], "dev-device");
@@ -824,13 +824,16 @@ fn ios_app_groups_follow_the_planned_bundle_id() {
         "{text}"
     );
 
-    fs::write(
-        dir.join("watch.contract"),
-        "component Wrist\n  view\n    text \"Notes\"\n",
-    )
-    .unwrap();
-    manifest["watch"] =
-        serde_json::json!({"source":"watch.contract","component":"Wrist","bundleIdSuffix":"wrist"});
+    for (file, component) in [("app.contract", "Editor"), ("watch.contract", "Wrist")] {
+        let source = format!(
+            "component {component}:\n  state count = 0 persist\n  view:\n    text `${{count}}`\n"
+        );
+        fs::write(dir.join(file), source).unwrap();
+    }
+    manifest["watch"] = serde_json::json!({
+        "source":"watch.contract","component":"Wrist","bundleIdSuffix":"wrist",
+        "sync":{"state":["count"]}
+    });
     write(&manifest);
     for args in [
         "check ios",
@@ -845,6 +848,18 @@ fn ios_app_groups_follow_the_planned_bundle_id() {
             }),
             "{args}: {report}"
         );
+        let watch = &report["result"]["bundle_requirements"]["org.example.editor.wrist"];
+        assert_eq!(
+            watch["info_plist"]["WKCompanionAppBundleIdentifier"],
+            "org.example.editor"
+        );
+        assert_eq!(watch["grants"], serde_json::json!(["storage.persist"]));
+        assert_eq!(watch["info_plist"]["ExactSend"], serde_json::json!([]));
+        assert_eq!(
+            watch["info_plist"]["ExactReceive"],
+            serde_json::json!(["count"])
+        );
+        assert_eq!(watch["info_plist"]["ExactApp"], "org.example.editor");
         let lines: Vec<_> = text
             .lines()
             .filter(|line| line.starts_with("App Groups for "))
@@ -879,4 +894,410 @@ fn ios_app_groups_start_on_the_first_line_with_a_warning() {
         text.starts_with("App Groups for org.example.editor  group.example.editor"),
         "{text:?}"
     );
+}
+
+#[test]
+fn standalone_plans_distinguish_the_app_and_widget_plists() {
+    use serde_json::json;
+    let app = TempDir::new().unwrap();
+    let root = app.path();
+    fs::write(
+        root.join("app.forma"),
+        "forma probe\n\ntheme\n  AccentColor = light-dark(#c8102e, #ff453a)\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.contract"),
+        r#"type Sample = { phase: number }
+type Entry = { date: number, props: Sample }
+component App:
+  state n = 0
+  derive samples = [Entry(date=0, props=Sample(phase=n))]
+  action tick:
+    n = n + 1
+  task t mount:
+    every(frame, tick)
+  view:
+    text `${n}`
+
+component Clock:
+  props:
+    phase: number
+  view:
+    text `${phase}`
+"#,
+    )
+    .unwrap();
+    let mut manifest = json!({
+        "app":{"id":"org.example.clock","name":"Clock"},
+        "widgets":[{"kind":"clock","title":"Clock","families":["systemSmall"],
+            "component":"Clock","props":"Sample","refresh":"samples","preview":{"phase":12}}]
+    });
+    for (minimum, widget) in [
+        (None, "17.0"),
+        (Some("16.0"), "17.0"),
+        (Some("18.2"), "18.2"),
+    ] {
+        if let Some(version) = minimum {
+            manifest["host"]["ios"]["minimumOS"] = version.into();
+        }
+        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+        for command in [
+            "check ios",
+            "build ios --sdk simulator --plan",
+            "build ios --release --unsigned --plan",
+        ] {
+            let out = mobile(root, command, false);
+            assert_eq!(out["exit_code"], 0, "{command}: {out}");
+            let rows = &out["result"]["bundle_requirements"];
+            let phone = &rows["org.example.clock"]["info_plist"];
+            let extension = &rows["org.example.clock.widgets"]["info_plist"];
+            assert_eq!(
+                phone["MinimumOSVersion"],
+                minimum.unwrap_or("16.0"),
+                "{command}: {phone}"
+            );
+            assert_eq!(
+                extension["MinimumOSVersion"], widget,
+                "{command}: {extension}"
+            );
+            assert_eq!(phone["CADisableMinimumFrameDurationOnPhone"], true);
+            assert_eq!(
+                phone["ExactAccentColor"],
+                json!([0xc8102eff_u32, 0xff453aff_u32])
+            );
+            assert!(extension.get("ExactAccentColor").is_none());
+            assert!(extension
+                .get("CADisableMinimumFrameDurationOnPhone")
+                .is_none());
+        }
+    }
+}
+
+#[test]
+fn ios_app_groups_include_only_a_selected_alarm_countdown() {
+    use serde_json::json;
+    let app = TempDir::new().unwrap();
+    let root = app.path();
+    make_host_pack(&root.join("pack"), SdkTarget::Device);
+    make_app(root);
+    let doc = json!({
+        "app":{"id":"org.example.practice","name":"Practice Timer"},
+        "packages":["local/alarms"], "grants":["device.alarms"],
+        "host":{"ios":{"appGroups":["group.org.example.practice"]}},
+        "apple":{"permissions":{"NSAlarmKitUsageDescription":"Ring when practice ends."}}
+    });
+    for (path, source) in exact_module_schema::local::install::files("alarms").unwrap() {
+        let dest = root.join("modules/alarms").join(path);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(dest, source).unwrap();
+    }
+    fs::write(root.join("app.json"), doc.to_string()).unwrap();
+    let check = "check ios --sdk device";
+    let widget = "org.example.practice.widgets";
+    assert!(mobile(root, check, false)["result"]["app_groups"]
+        .get(widget)
+        .is_none());
+    fs::write(
+        root.join("app.contract"),
+        r#"use scheduleAlarm from "local/alarms"
+component Practice:
+  action start:
+    scheduleAlarm(tag="practice", title="Practice", duration=60000, snooze=60000)
+  view:
+    button "Start" press=start
+"#,
+    )
+    .unwrap();
+    let mut expected = None;
+    for args in [
+        check,
+        "check ios --host-pack pack",
+        "check ios --sdk device --host-pack pack",
+        "build ios --sdk device --unsigned --plan --host-pack pack --allow-unpinned-host-pack",
+    ] {
+        let report = mobile(root, args, false);
+        assert_eq!(
+            report["result"]["app_groups"][widget],
+            json!([]),
+            "{report}"
+        );
+        let rows = &report["result"]["bundle_requirements"];
+        assert_eq!(rows, expected.get_or_insert_with(|| rows.clone()), "{args}");
+        let phone = &rows["org.example.practice"];
+        assert_eq!(
+            phone["info_plist"]["NSAlarmKitUsageDescription"],
+            "Ring when practice ends."
+        );
+        assert_eq!(phone["info_plist"]["ExactAlarmCountdown"], true);
+        if args.starts_with("build") {
+            assert_eq!(report["result"]["module_link"], true, "{report}");
+        }
+        assert_eq!(
+            phone["info_plist"]["CFBundleExecutable"], "PracticeTimer",
+            "{args}"
+        );
+        assert_eq!(phone["info_plist"]["MinimumOSVersion"], "17.0", "{args}");
+        assert!(phone["grants"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("device.alarms")));
+        assert_eq!(rows[widget]["grants"], json!([]));
+        assert!(rows[widget]["entitlements"]
+            .get("keychain-access-groups")
+            .is_none());
+    }
+    let module = root.join("modules/alarms/module.contract");
+    let source = fs::read_to_string(&module).unwrap();
+    fs::write(
+        module,
+        source.replace(
+            "module:",
+            "module:\n  requires group:group.org.example.practice/",
+        ),
+    )
+    .unwrap();
+    let mut doc = doc;
+    doc["grants"] = json!(["device.alarms", "group:group.org.example.practice/"]);
+    doc["host"]["ios"]["appGroups"] = json!([{
+        "id":"group.org.example.practice","module":"local/alarms","extensions":[widget]
+    }]);
+    fs::write(root.join("app.json"), doc.to_string()).unwrap();
+    let refused = mobile(root, check, false);
+    assert_ne!(refused["exit_code"], 0);
+    assert!(
+        refused["findings"].to_string().contains(widget),
+        "{refused}"
+    );
+}
+
+fn module_group_moves_between_extensions(dir: &Path, mut manifest: serde_json::Value) {
+    use serde_json::json;
+    let group = "group.example.editor";
+    let grant = "group:group.example.editor/";
+    let app = "org.example.editor";
+    let widget = "org.example.editor.widgets";
+    let keyboard = "org.example.editor.keyboard";
+    manifest["grants"] = json!([grant]);
+    manifest["packages"] = json!(["local/group-storage"]);
+    for (path, source) in exact_module_schema::local::install::group_files(&manifest).unwrap() {
+        let dest = dir.join("modules/group-storage").join(path);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(dest, source).unwrap();
+    }
+    fs::write(
+        dir.join("app.contract"),
+        r#"use writeText from "local/group-storage"
+component App:
+  mutation saved as shape bool
+  action save:
+    send saved = writeText(name="goal", value="405")
+  view:
+    button "Save" press=save
+"#,
+    )
+    .unwrap();
+    manifest["host"]["ios"]["associatedDomains"] = json!(["applinks:example.org"]);
+    manifest["host"]["ios"]["infoPlist"] = json!({"EditorMode":"local"});
+    let select = |extension| {
+        let mut doc = manifest.clone();
+        doc["host"]["ios"]["appGroups"] = json!([{
+            "id":group, "module":"local/group-storage", "extensions":[extension]
+        }]);
+        fs::write(dir.join("app.json"), doc.to_string()).unwrap();
+    };
+    let mut previous = None;
+    for extension in [widget, keyboard] {
+        select(extension);
+        for args in [
+            "check ios --sdk device",
+            "build ios --sdk device --unsigned --plan",
+        ] {
+            let (report, text) = mobile_with_text(dir, args, false);
+            assert_eq!(report["exit_code"], 0, "{args}: {report}");
+            let rows = &report["result"]["bundle_requirements"];
+            assert_eq!(rows.as_object().unwrap().len(), 3);
+            assert_eq!(rows[app]["info_plist"]["EditorMode"], "local");
+            assert_eq!(
+                rows[app]["entitlements"]["com.apple.developer.associated-domains"],
+                json!(["applinks:example.org"])
+            );
+            assert_eq!(
+                rows[keyboard]["info_plist"]["NSExtension"]["NSExtensionPointIdentifier"],
+                "com.apple.keyboard-service"
+            );
+            assert_eq!(
+                rows[widget]["info_plist"]["NSExtension"]["NSExtensionPointIdentifier"],
+                "com.apple.widgetkit-extension"
+            );
+            for id in [app, widget, keyboard] {
+                let shared = id == app || id == extension;
+                let row = &rows[id];
+                assert_eq!(
+                    row["grants"].as_array().unwrap().contains(&json!(grant)),
+                    shared
+                );
+                assert_eq!(
+                    row["entitlements"]["com.apple.security.application-groups"],
+                    if shared { json!([group]) } else { json!(null) }
+                );
+                assert_eq!(
+                    report["result"]["app_groups"][id],
+                    if shared { json!([group]) } else { json!([]) }
+                );
+                if id != app {
+                    assert!(row["info_plist"].get("EditorMode").is_none());
+                    assert!(row["entitlements"]
+                        .get("com.apple.developer.associated-domains")
+                        .is_none());
+                }
+            }
+            assert!(
+                text.contains(grant)
+                    && text.contains("EditorMode")
+                    && text.contains("com.apple.developer.associated-domains"),
+                "{text}"
+            );
+            if let Some((prior, before)) = previous.replace((extension, rows.clone())) {
+                let changed: Vec<_> = [app, widget, keyboard]
+                    .into_iter()
+                    .filter(|id| rows[*id] != before[*id])
+                    .collect();
+                if prior == extension {
+                    assert!(changed.is_empty(), "{changed:?}");
+                } else {
+                    assert_eq!(changed, [widget, keyboard]);
+                }
+            }
+        }
+    }
+    select("org.example.editor.missing");
+    for args in [
+        "check ios --sdk device",
+        "build ios --sdk device --unsigned --plan",
+    ] {
+        let refused = mobile(dir, args, false);
+        assert_ne!(refused["exit_code"], 0);
+        assert!(
+            refused["findings"]
+                .to_string()
+                .contains("org.example.editor.missing"),
+            "{refused}"
+        );
+    }
+    select(keyboard);
+    let path = dir.join("app.json");
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let refuses = |doc: &serde_json::Value, reason: &str| {
+        fs::write(&path, doc.to_string()).unwrap();
+        let refused = mobile(dir, "check ios --sdk device", false);
+        assert_ne!(refused["exit_code"], 0);
+        assert!(
+            refused["findings"].to_string().contains(reason),
+            "{refused}"
+        );
+    };
+    doc["host"]["ios"]["appGroups"][0]["module"] = json!("local/missing");
+    refuses(&doc, "local/missing");
+    doc["host"]["ios"]["appGroups"][0]["module"] = json!("local/group-storage");
+    doc["grants"] = json!([]);
+    refuses(&doc, grant);
+    let watch = "org.example.editor.wrist";
+    doc["grants"] = json!([grant]);
+    doc["host"]["ios"]["appGroups"][0]["extensions"] = json!([watch]);
+    doc["watch"] = json!({"source":"watch.contract","component":"Wrist","bundleIdSuffix":"wrist"});
+    fs::write(
+        dir.join("watch.contract"),
+        "component Wrist:\n  view:\n    text \"Notes\"\n",
+    )
+    .unwrap();
+    fs::write(&path, doc.to_string()).unwrap();
+    for args in [
+        "build ios --sdk device --unsigned --plan",
+        "build ios --sdk device --unsigned",
+    ] {
+        let refused = mobile(dir, args, false);
+        assert_ne!(refused["exit_code"], 0);
+        let reason = refused["findings"].to_string();
+        assert!(
+            reason.contains(watch) && reason.contains(group),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
+fn release_plans_keep_the_linked_push_entitlements() {
+    use serde_json::json;
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    let id = "dev.exact.fast";
+    let run = |args| {
+        let output = mobile(dir, args, false);
+        assert_eq!(output["exit_code"], 0, "{args}: {output}");
+        output["result"]["bundle_requirements"].clone()
+    };
+    for activities in [false, true] {
+        let mut doc = json!({"app":{"id":id,"name":"Fast"}});
+        let source = if activities {
+            doc["live_activities"] = json!([{
+                "kind":"fast", "state":"Fast","component":"Clock",
+                "push":true,"frequent":true,"preview":{"left":3}
+            }]);
+            r#"type Facts = { pushToStartToken: string? }
+type Fast = { left: number }
+component App:
+  resource facts = exactActivities() as shape Facts
+  view:
+    text `${facts.pushToStartToken ?? ""}`
+component Clock:
+  props:
+    left: number
+  view:
+    view slot="lockScreen":
+      text `${left}`
+    view slot="compactLeading":
+      text `${left}`
+    view slot="compactTrailing":
+      text `${left}`
+    view slot="minimal":
+      text `${left}`
+    view slot="expanded":
+      view slot="leading":
+        text `${left}`
+      view slot="trailing":
+        text `${left}`
+      view slot="center":
+        text `${left}`
+      view slot="bottom":
+        text `${left}`
+"#
+        } else {
+            doc["packages"] = json!(["@exact/notifications"]);
+            doc["grants"] = json!(["notifications.push"]);
+            r#"use PushSubscription, subscribePush from "@exact/notifications"
+component App:
+  mutation token as shape PushSubscription
+  action enable:
+    send token = subscribePush()
+  view:
+    button "Enable" press=enable
+"#
+        };
+        fs::write(dir.join("app.json"), doc.to_string()).unwrap();
+        fs::write(dir.join("app.contract"), source).unwrap();
+        let checked = run("check ios --sdk device --release");
+        assert_eq!(checked[id]["entitlements"]["aps-environment"], "production");
+        if activities {
+            assert_eq!(checked[id]["info_plist"]["NSSupportsLiveActivities"], true);
+            assert_eq!(
+                checked[id]["info_plist"]["NSSupportsLiveActivitiesFrequentUpdates"],
+                true
+            );
+        }
+        assert_eq!(
+            run("build ios --release --plan --profile app-store"),
+            checked
+        );
+    }
 }

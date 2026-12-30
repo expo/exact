@@ -397,6 +397,8 @@ pub(crate) struct Hooks {
     pub(crate) presses: bool,
     /// The document keeps early choices, which a text field's early edit takes its turn among.
     pub(crate) picks: bool,
+    /// An edit can start the page's script (`tx_lazy::can_start_late`).
+    starts_late: bool,
     pub(crate) text_node: Option<u32>,
     textarea: bool,
     managed_textarea: bool,
@@ -543,6 +545,8 @@ impl Hooks {
                 || any_prop(PropId::Inert),
             blocking: Inert::for_plan(plan),
             removable: fragment || plan.router.is_some(),
+            starts_late: !(fragment || plan.facts.development)
+                && crate::tx_lazy::can_start_late(plan),
             ..Self::default()
         };
         hooks.ordinary = admission::outside(plan);

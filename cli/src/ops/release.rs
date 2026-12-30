@@ -25,7 +25,7 @@ pub use store::publish;
 
 use super::check_admit::{self as admit, check_source_fix, source_finding};
 use exact_apple_stamp::classify::{
-    self, classify_with_manifest, ClassifyRequest, DevelopmentHost, NativeReason,
+    self, classify_and_compile, ClassifyRequest, DevelopmentHost, NativeReason,
 };
 use exact_apple_stamp::host_manifest::{HostPackManifest, HostPartPin, HOST_MANIFEST_REL_PATH};
 use exact_apple_stamp::plist::{ios_info_keys, BundleOverrides};
@@ -42,6 +42,7 @@ use exact_toolchain_api::{
     ReleasePlatform, Target, BETA_OS_SUPPORT_POLICY, STABILITY_INVENTORY, TARGET,
 };
 use serde_json::json;
+use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -209,14 +210,22 @@ fn pack_refusal(id: Id, reasons: &[NativeReason], app: &Path, sdk: &str) -> Diag
 }
 
 /// What the host pack that `exact check ios` names cannot hold of an app that iOS admits.
-pub(super) fn check_host_pack(request: &Request, app: &Path, pack: &str) -> Vec<Diagnostic> {
+pub(super) fn check_host_pack(
+    request: &Request,
+    app: &Path,
+    pack: &str,
+    requirements: &mut serde_json::Value,
+) -> Vec<Diagnostic> {
     let sdk = request.string("sdk").unwrap_or("device");
     let pack = request.cwd.join(pack).to_string_lossy().into_owned();
     let argv = ["build", "ios", "--plan", "--sdk", sdk, "--host-pack", &pack].map(String::from);
-    let planned = crate::parse::parse(&crate::grammar(), &argv, app)
+    let mut planned = crate::parse::parse(&crate::grammar(), &argv, app)
         .map_or_else(Outcome::refused, |(op, plan)| (op.handler)(&plan));
     match serde_json::from_value::<Vec<NativeReason>>(planned.result["native_reasons"].clone()) {
-        Ok(reasons) if reasons.is_empty() || planned.result["module_link"] == true => Vec::new(),
+        Ok(reasons) if reasons.is_empty() || planned.result["module_link"] == true => {
+            *requirements = planned.result["bundle_requirements"].take();
+            Vec::new()
+        }
         Ok(reasons) => vec![pack_refusal(ids::CHECK_FINDING, &reasons, app, sdk)],
         Err(_) => (planned.findings.into_iter())
             .map(|refused| Diagnostic::new(ids::CHECK_FINDING, refused.message))
@@ -255,6 +264,17 @@ fn link_whole(request: &Request) -> Outcome {
         }
         err.outcome_of(request.argv.clone())
     })
+}
+
+pub(super) fn ios_overrides(request: &Request) -> BundleOverrides<'_> {
+    if request.verb != "build" {
+        return BundleOverrides::default();
+    }
+    BundleOverrides {
+        bundle_id: request.string("bundle-id"),
+        version: request.string("version"),
+        build_number: request.string("build-number"),
+    }
 }
 
 fn build_ios(
@@ -309,13 +329,9 @@ fn build_ios(
         Err(e) => return refuse(e, pack_help, &help),
     };
 
-    let (classification, manifest) = match classify_with_manifest(&ClassifyRequest {
+    let compiled = match classify_and_compile(&ClassifyRequest {
         app_dir: &request.cwd,
-        overrides: BundleOverrides {
-            bundle_id: request.string("bundle-id"),
-            version: request.string("version"),
-            build_number: request.string("build-number"),
-        },
+        overrides: ios_overrides(request),
         sdk,
         host_target,
         host_env: env,
@@ -333,6 +349,8 @@ fn build_ios(
         Err(e) => return refuse(e.message, "Inspect app.contract and app.json", &plan),
     };
 
+    let manifest = &compiled.manifest;
+    let classification = &compiled.classification;
     if let Err(finding) = exact_apple_tool::build::check_worlds(&request.cwd, &manifest.json) {
         return Outcome::refused(vec![finding]);
     }
@@ -343,6 +361,21 @@ fn build_ios(
             DistributionProfile::AppDrop | DistributionProfile::Direct
         );
     let archive = sdk == SdkTarget::Device && profile == DistributionProfile::AppDrop;
+    use exact_apple_tool::build::extensions;
+    let requirements = if !release && (planning || extensions::scoped_groups(manifest)) {
+        match extensions::Bundles::for_host(&compiled, planning) {
+            Ok(rows) => rows,
+            Err(error) => {
+                return refuse(
+                    error.to_string(),
+                    "Check the iOS bundle requirements",
+                    &plan,
+                )
+            }
+        }
+    } else {
+        None
+    };
     if planning {
         let flavor = classification.flavor.as_str();
         let sdk = sdk.as_str();
@@ -385,18 +418,8 @@ fn build_ios(
             }),
             summary,
         );
-        if request.flag("plan") {
-            let groups = exact_apple_tool::build::extensions::app_groups(
-                &manifest,
-                request
-                    .string("bundle-id")
-                    .or_else(|| exact_apple_stamp::plist::bundle_id_override(&manifest))
-                    .unwrap_or(&manifest.id),
-                Vec::new(),
-            );
-            if !groups.is_empty() {
-                outcome.result["app_groups"] = json!(groups);
-            }
+        if let Some(rows) = requirements {
+            outcome.result["bundle_requirements"] = rows;
         }
         if cfg!(windows) && !release {
             block_ios(&mut outcome);
@@ -581,7 +604,7 @@ pub fn build(request: &Request) -> Outcome {
     let mut outcome = build_admitted(&mut input);
     let request = input.as_ref();
     if request.host == Some("ios") && request.flag("plan") {
-        super::check::show_app_groups(&mut outcome);
+        super::check::show_bundle_requirements(&mut outcome);
     }
     // A refused build leaves the earlier app, which is then easily tested by mistake.
     let refused = Verdict::of(&outcome.findings, false) != Verdict::Pass && !request.flag("plan");
@@ -786,9 +809,9 @@ fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
             };
             if request.flag("plan")
                 && result.result.is_object()
-                && checked.result["app_groups"].is_object()
+                && checked.result["bundle_requirements"].is_object()
             {
-                result.result["app_groups"] = checked.result["app_groups"].take();
+                result.result["bundle_requirements"] = checked.result["bundle_requirements"].take();
             }
             result.findings.extend(checked.findings);
             if let (true, Some(m)) = (result.result.is_object(), packages) {
@@ -1101,6 +1124,10 @@ fn build_mobile(
     if !outcome.findings.is_empty() {
         return outcome;
     }
+    // A release links the checked product, including its account and selected push providers.
+    if ios && request.flag("plan") && check.result["bundle_requirements"].is_object() {
+        outcome.result["bundle_requirements"] = check.result["bundle_requirements"].take();
+    }
     let format = match (platform, profile) {
         (ReleasePlatform::Ios, _) => "ipa",
         (_, DistributionProfile::Play) => "aab",
@@ -1176,7 +1203,11 @@ fn build_mobile(
         return package_refusal(host, profile, release, finding);
     }
     if blockers.is_empty() {
-        outcome.text = "Android local APK builder detected. Signing uses a test key.".into();
+        let key = match release_keystore(request, std::env::var_os("EXACT_STORE_KEYSTORE")) {
+            Some(store) => format!("the key in {}", store.display()),
+            None => "a test key".into(),
+        };
+        outcome.text = format!("Android local APK builder detected. Signing uses {key}.");
         outcome.result["state"] = json!("prepared");
     } else {
         outcome.text = format!(
@@ -1192,6 +1223,18 @@ fn build_mobile(
         outcome.result["distributable"] = json!(false);
     }
     outcome
+}
+
+fn development_apk(request: &Request) -> bool {
+    let profile = request.string("profile");
+    !request.flag("release") && profile.is_none_or(|name| name == "direct")
+}
+
+/// The keystore of the app's own key, which signs every APK but a development build. A relative
+/// path starts at the app, as it does for a Play bundle.
+fn release_keystore(request: &Request, store: Option<OsString>) -> Option<PathBuf> {
+    let store = store.filter(|path| !path.is_empty() && !development_apk(request))?;
+    Some(request.cwd.join(store))
 }
 
 fn build_android(
@@ -1212,11 +1255,8 @@ fn build_android(
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let staged = tempfile::tempdir_in(&out).map_err(|e| e.to_string())?;
     let apk = staged.path().join("app.apk");
-    let development = cfg!(unix)
-        && !request.flag("release")
-        && request
-            .string("profile")
-            .is_none_or(|name| name == "direct");
+    let development = cfg!(unix) && development_apk(request);
+    let keystore = release_keystore(request, std::env::var_os("EXACT_STORE_KEYSTORE"));
     #[cfg(windows)]
     package(&apk)?;
     #[cfg(unix)]
@@ -1240,6 +1280,7 @@ fn build_android(
                     .flat_map(|names| ["--abis", names]),
             )
             .envs(exact_android_tool::builder_java()?)
+            .envs(keystore.iter().map(|path| ("EXACT_STORE_KEYSTORE", path)))
             .env("EXACT_ANDROID_TOOLS", exact)
             // Show the steps as they start. Standard output carries only the result.
             .stdout(std::io::stderr());
@@ -1276,8 +1317,19 @@ fn build_android(
     std::fs::rename(&apk, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     let path = dest.display().to_string();
     outcome.result["bundle"] = json!(path);
-    outcome.result["signing"] = json!("local-test");
-    outcome.text = format!("Android APK for local testing (test key): {path}");
+    let signing = if keystore.is_some() {
+        "keystore"
+    } else {
+        "local-test"
+    };
+    outcome.result["signing"] = json!(signing);
+    outcome.text = match keystore {
+        Some(store) => format!(
+            "Android APK signed with the key in {}: {path}",
+            store.display()
+        ),
+        None => format!("Android APK for local testing (test key): {path}"),
+    };
     if development {
         outcome.text += "\nThis development build can carry features that the app does not use. For an APK to give to someone, run exact build android --profile app-drop.";
     }

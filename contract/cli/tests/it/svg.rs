@@ -1194,7 +1194,7 @@ component App
 
 #[test]
 fn box_transforms_report_independent_attribute_refusals() {
-    let app = super::diagnostics::App::new("box-transform-refusals");
+    let app = super::diagnostics::App::new();
     app.write(
         "app.json",
         r#"{"name":"Transform diagnostics","app":{"id":"com.exact.transformdiagnostics","name":"Transform diagnostics"},"modules":["step-strip"]}"#,

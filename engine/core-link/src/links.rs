@@ -95,9 +95,12 @@ pub const DYNAMIC: Links = Links {
     columns: Some(&exact_core_plan::ColumnLink {
         #[cfg(all(exact_core_dynamic, exact_inline_atoms))]
         atoms: crate::atoms::OPENED,
-        #[cfg(all(
-            any(not(exact_core_product), exact_core_dynamic),
-            exact_field_decorations
+        #[cfg(any(
+            all(
+                any(not(exact_core_product), exact_core_dynamic),
+                exact_field_decorations
+            ),
+            feature = "field-decorations"
         ))]
         decoration: crate::decorations::opened,
         ..exact_core_plan::TAB_COLUMNS
