@@ -740,6 +740,13 @@ pub(super) fn push_admission_missing(
         })) {
             let hint = "Keep `user-select=\"text\"` and put the action on a separate button on iOS. macOS and the web support both on the same paragraph.";
             (format!("On iOS, a context menu (`contextmenu` or `contextPopover`) and `user-select=\"text\"` need the same long press to open the context menu and the edit menu. {hint}"), Some(hint.into()))
+        } else if matches!(host, "macos" | "ios") && key == "value.style.user_select" && sites.is_some_and(|ids| ids.iter().any(|site| {
+            matches!(site, AdmissionSite::NodeBinding(id, binding)
+                if ctx.plan.node(*id).node_type == exact_schema::NodeType::View as u8
+                    && exact_core_plan::selection_binding(ctx.plan, &ctx.plan.binding(*binding)))
+        })) {
+            let hint = "Put `user-select=\"text\"` on a column or row around the paragraphs. Move press, hover and focus to a separate control.";
+            (format!("The {host} host cannot apply `user-select` to this box ({uses}). {hint}"), Some(hint.into()))
         } else if let Some(refusal) = (key == "theme.contextual")
             .then(|| exact_core_plan::modes::refusal(ctx.plan))
             .flatten()

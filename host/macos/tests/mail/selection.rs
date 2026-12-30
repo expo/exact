@@ -605,3 +605,29 @@ fn hover_reports_the_pointer() {
         );
     }
 }
+
+#[test]
+#[ignore = "drags across native text views in an AppKit window"]
+fn select_across_paragraphs_on_appkit() {
+    super::exercise_list_fixture(
+        false,
+        "SelectionGroup",
+        r#"component App:
+  state last = "The second paragraph."
+  action replace:
+    last = "Updated"
+  view:
+    column padding=24 gap=12 user-select="text":
+      text "The first paragraph." testId="first"
+      text "Excluded" user-select="none"
+      row user-select="text":
+        text "Nested" testId="nested"
+        text "group"
+      text "Independent" user-select="text" testId="own"
+      column:
+        text last testId="last"
+      button "Replace" testId="replace" press=replace
+"#,
+        include_str!("SelectionGroupWindow.swift"),
+    );
+}

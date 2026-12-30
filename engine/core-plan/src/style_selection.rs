@@ -206,9 +206,9 @@ impl<'p, const SELECT: u32> StyleOptOuts<'p, SELECT> {
                 );
             }
             let excluded = match (self.preview || matches!(self.host, AppKit | UIKit), kind) {
-                (true, Some(Text)) if self.host != UIKit => true,
+                (true, Some(Text)) if self.host != UIKit && self.host != AppKit => true,
                 (wide, Some(Text)) => {
-                    (wide || *passive) && !grouped_inline_run(&self.mounts, &node)
+                    (wide || *passive) && !grouped_inline_run(&self.mounts, &node, self.host)
                 }
                 (true, Some(View | Image | ScrollView | List | Pressable)) => true,
                 (_, Some(View)) => *passive,
@@ -219,9 +219,12 @@ impl<'p, const SELECT: u32> StyleOptOuts<'p, SELECT> {
     }
 }
 
-// UIKit collects a whole paragraph as one label. An exclusion on a run
-// cannot remove its substring from that label's selection document.
-fn grouped_inline_run<const SELECT: u32>(mounts: &Mounts<'_, SELECT>, node: &NodesRow) -> bool {
+// A native reader selects a whole paragraph. It cannot omit one run.
+fn grouped_inline_run<const SELECT: u32>(
+    mounts: &Mounts<'_, SELECT>,
+    node: &NodesRow,
+    host: AdmissionHost,
+) -> bool {
     let p = mounts.plan;
     use NodeType::{Control, List, Pressable, ScrollView, TextInput, View};
     let boundary = |id, _, _| {
@@ -237,7 +240,11 @@ fn grouped_inline_run<const SELECT: u32>(mounts: &Mounts<'_, SELECT>, node: &Nod
     mounts
         .ancestors_until(node.parent, node.arm, Some(&text), boundary)
         .into_iter()
-        .any(|at| selection_boundary(p, at, true) == Some(true))
+        .any(|at| {
+            selection_boundary(p, at, true) == Some(true)
+                && (host != AdmissionHost::AppKit
+                    || crate::literal_text(p, &p.node(at), PropId::SemanticTag) != Some("article"))
+        })
 }
 
 fn passive(p: &Plan, node: &NodesRow) -> bool {

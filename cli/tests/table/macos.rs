@@ -1225,6 +1225,26 @@ fn macos_helper_plans_require_a_signed_direct_release() {
 }
 
 #[test]
+fn selectable_box_needs_a_passive_owner() {
+    let source = r#"component App:
+  view:
+    column padding=24 gap=12 user-select="text":
+      text "The first paragraph."
+      text "The second paragraph."
+"#;
+    let focusable = source.replace("column", "column tabindex=0");
+    for command in ["exact check macos", "exact check ios"] {
+        let check = |app: &str| run(command, &[("app.contract", app.as_bytes())]).0;
+        let refused = check(&focusable);
+        let error = finding(&refused, "value.style.user_select").unwrap();
+        assert_eq!(error.range.as_ref().unwrap().line, 3);
+        assert!(error.expected.as_deref().unwrap().contains("focus"));
+        let repaired = check(source);
+        assert_eq!(repaired.verdict, Verdict::Pass, "{:?}", repaired.findings);
+    }
+}
+
+#[test]
 fn selectable_paragraph_context_menu_is_a_secondary_click_on_macos() {
     let app = r#"component App:
   state target = ""

@@ -697,6 +697,10 @@ selection_flags! {
         box_shadow: true [hint] from exact_core_link::plan_uses_box_shadow(plan),
         gradient: true from exact_core_link::plan_uses_gradient(plan),
         text_selection: true from exact_core_plan::uses_text_selection(plan),
+        selection_groups: true derived(base.text_selection && plan.nodes.iter().any(|node|
+            node.node_type == NodeType::View as u8
+                && exact_core_plan::literal_text(plan, &node, PropId::SemanticTag) != Some("article")
+                && node.bindings.iter().any(|id| exact_core_plan::selection_binding(plan, &plan.binding(id))))),
         selectable_articles: true derived(base.text_selection && selection::selectable_articles(plan)),
         paragraph_links: true derived(base.archive_plan.markdown_runs && presentation::uses_paragraph_links(plan, AdmissionHost::AppKit)),
         inline_paragraphs: true derived(base.archive_plan.markdown_runs || selection::inline_paragraphs(plan)),

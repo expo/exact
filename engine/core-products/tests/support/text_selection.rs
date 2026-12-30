@@ -28,10 +28,7 @@ fn generated_selection_groups_keep_keyed_exclusions_while_ancestors_change() {
         >::product(&plan, 7, inputs(), links)
     };
     let selected = product(WITH);
-    if matches!(
-        AdmissionHost::CURRENT,
-        AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
-    ) {
+    if AdmissionHost::CURRENT == AdmissionHost::AndroidCanvas {
         assert!(selected.err().unwrap().contains("value.style.user_select"));
         return;
     }
@@ -76,7 +73,6 @@ fn check_presenter<const SELECT: u32, const CONTROLS_SELECT: u32>(
     selectable: Links,
     group: bool,
 ) {
-    use exact_core_plan::AdmissionHost;
     let inputs = || HostInputs {
         column: StyleColumn::Ios,
         ..measured()
@@ -107,10 +103,6 @@ fn check_presenter<const SELECT: u32, const CONTROLS_SELECT: u32>(
     let index = plan.strings.iter().position(|s| s == "none").unwrap();
     plan.strings.set(index, "text");
     let changed = Plan::decode(&plan.encode()).unwrap();
-    if group && AdmissionHost::CURRENT == AdmissionHost::AppKit {
-        assert!(product(&changed, selectable).is_err());
-        return;
-    }
     assert_eq!(SELECT, selectable.selection());
     let report = selectable.admit_linked::<false, SELECT>(&changed).unwrap();
     assert_eq!(
