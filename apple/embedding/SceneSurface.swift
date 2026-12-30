@@ -65,10 +65,11 @@ import SwiftUI
   private func fit(_ proposal: CGFloat, _ session: UnsafeMutableRawPointer?) -> CGSize? {
     guard let session else { return nil }
     #if os(macOS)
-      let scale = view.window?.backingScaleFactor ?? 1
+      let displayScale = view.window?.backingScaleFactor ?? 1
     #else
-      let scale = max(1, view.traitCollection.displayScale)
+      let displayScale = view.traitCollection.displayScale
     #endif
+    let scale = displayScale.isFinite ? max(1, displayScale) : 1
     func ask(_ width: CGFloat) -> CGFloat? {
       let answer = CGFloat(exact_session_measure(session, Float(width)))
       return answer.isFinite ? ceil(answer * scale) / scale : nil

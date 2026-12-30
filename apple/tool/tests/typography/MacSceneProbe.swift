@@ -86,6 +86,29 @@ import SwiftUI
   }
 }
 
+private final class ProbeWindow: NSWindow {
+  var scale: CGFloat?
+  override var backingScaleFactor: CGFloat { scale ?? super.backingScaleFactor }
+}
+
+private struct Proposals: Layout {
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let scene = subviews[0]
+    let ideal = scene.sizeThatFits(.unspecified)
+    let minimum = scene.sizeThatFits(.zero)
+    let narrow = scene.sizeThatFits(ProposedViewSize(width: 180, height: nil))
+    precondition(ideal.width > 180 && minimum.width > 0 && minimum.width < 180)
+    precondition(ideal.height < narrow.height && minimum.height > narrow.height)
+    return narrow
+  }
+
+  func placeSubviews(
+    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+  ) {
+    subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+  }
+}
+
 @main @MainActor struct MacSceneProbe {
   static func main() {
     _ = NSApplication.shared
@@ -93,9 +116,29 @@ import SwiftUI
     defer { editor.close() }
     let surface = ExactSceneSurface(view: editor) { [weak editor] in editor?.session }
     editor.surface = surface
-    let window = NSWindow(
+    let raw = CGFloat(exact_session_measure(editor.session, .infinity))
+    let detached = surface.measure(width: nil)!
+    precondition(editor.window == nil && detached.width == ceil(raw))
+    let window = ProbeWindow(
       contentRect: editor.frame, styleMask: .titled, backing: .buffered, defer: false)
     window.contentView = editor
+    var changes = 0
+    let observer = surface.objectWillChange.sink { changes += 1 }
+    defer { observer.cancel() }
+    for scale in [CGFloat.zero, .infinity] {
+      window.scale = scale
+      surface.settled()
+      precondition(surface.measure(width: nil) == detached && changes == 0)
+    }
+    window.scale = 2
+    surface.settled()
+    let retina = surface.measure(width: nil)!
+    print("Scale", raw, detached, retina, changes)
+    precondition(retina.width == ceil(raw * 2) / 2 && retina != detached)
+    let scaleChanges = changes
+    window.scale = nil
+    surface.settled()
+    changes = 0
     let field = NSTextField(frame: CGRect(x: 10, y: 100, width: 200, height: 24))
     field.stringValue = "Half typed"
     editor.addSubview(field)
@@ -107,9 +150,6 @@ import SwiftUI
     scroll.contentView.scroll(to: CGPoint(x: 0, y: 40))
     let offset = scroll.contentView.bounds.origin
     precondition(offset.y > 0 && field.currentEditor() != nil)
-    var changes = 0
-    let observer = surface.objectWillChange.sink { changes += 1 }
-    defer { observer.cancel() }
     func fresh(_ width: CGFloat, font: Float = 17) -> CGFloat {
       let other = Editor(width: width, font: font)
       defer { other.close() }
@@ -136,22 +176,25 @@ import SwiftUI
     surface.settled()
     precondition(changes == 0)
     let host = NSHostingView(
-      rootView: VStack { ExactSceneView(surface: surface) }.frame(width: 180))
+      rootView: Proposals { ExactSceneView(surface: surface) }.fixedSize())
     window.contentView = host
-    func checkPlacement(_ expected: CGSize) {
-      host.setFrameSize(host.fittingSize)
-      host.layoutSubtreeIfNeeded()
+    func placedAt(_ expected: CGSize) -> Bool {
+      let deadline = Date().addingTimeInterval(5)
+      while editor.bounds.size != expected && Date() < deadline {
+        _ = RunLoop.main.run(mode: .default, before: deadline)
+      }
       print("Placed", editor.bounds.size, editor.height)
-      precondition(editor.bounds.size == expected && abs(editor.height - expected.height) < 1)
+      return editor.bounds.size == expected && abs(editor.height - expected.height) < 1
     }
-    checkPlacement(narrow)
-    precondition(changes == 0)
+    precondition(placedAt(narrow) && changes == 0)
     editor.resize(font: 28)
-    surface.settled()
-    let larger = surface.measure(width: 180)!
+    let larger = CGSize(width: 180, height: fresh(180, font: 28))
+    guard placedAt(larger) else {
+      print("No placement after font change")
+      exit(1)
+    }
     print(larger, changes)
-    precondition(
-      changes == 1 && larger.height > narrow.height && larger.height == fresh(180, font: 28))
-    checkPlacement(larger)
+    precondition(changes == 1 && larger.height > narrow.height)
+    precondition(scaleChanges == 1)
   }
 }
