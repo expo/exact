@@ -1172,6 +1172,35 @@ fn a_picture_of_a_canvas_needs_a_drawer_and_a_grant() {
         let out = surface(&drawn);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         if host == "windows" {
+            let mixed = drawn
+                .replace(
+                    "canvas surface",
+                    "canvas id=\"ink\" width=10 height=10\n      canvas surface",
+                )
+                .replace("marks=1) id=\"ink\"", "marks=1)");
+            let refusal = surface(&mixed);
+            let grants = app.replace(
+                "fs.write app:/tmp",
+                r#"fs.write app:/data/picture.png","fs.write screenshots:/"#,
+            );
+            let file = drawn.replace("app:/tmp/", "app:/data/");
+            let both = run(
+                "exact check windows",
+                &[
+                    ("app.contract", file.as_bytes()),
+                    ("app.json", grants.as_bytes()),
+                ],
+            )
+            .0;
+            assert_eq!(both.exit_code, 0, "{:?}", both.findings);
+            assert!(
+                refusal
+                    .findings
+                    .iter()
+                    .any(|f| f.message.contains("Windows") && f.message.contains("surfaces")),
+                "{:?}",
+                refusal.findings
+            );
             let denied = surface(&drawn.replace("app:/tmp/", "app:/data/"));
             assert!(
                 denied

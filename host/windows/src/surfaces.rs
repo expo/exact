@@ -549,6 +549,51 @@ mod tests {
 
     #[cfg(feature = "canvas-capture")]
     #[test]
+    fn closing_window_disconnects_pending_read() {
+        let (page,_)=mount("component App:\n  view:\n    canvas surface=meter() width=60 height=20 aria-label=\"Level\"\n");
+        let live = &page.view.surfaces.live[0];
+        let read = page.view.surfaces.read(live.node, live.generation).unwrap();
+        drop(page);
+        assert!(matches!(
+            read.try_recv(),
+            Err(mpsc::TryRecvError::Disconnected)
+        ));
+    }
+
+    #[cfg(feature = "canvas-capture")]
+    #[test]
+    fn clip_cannot_extend_to_a_rounded_control_edge() {
+        let (mut page, outputs) = mount(
+            r#"component App:
+  state result = "waiting"
+  action save(text: string):
+    captureScreenshot("meter", text, clip=DOMRect(x=40, y=0, width=20, height=10))
+  action saved(e: FrameCapture):
+    result = e.error == "" ? "saved" : e.error
+  view:
+    column:
+      canvas id="meter" surface=meter() message=save capture=saved width=59.75 height=20 aria-label="Level"
+      text result id="result"
+"#,
+        );
+        let live = &page.view.surfaces.live[0];
+        outputs[0].say(Said::Message(
+            live.inbox.message("app:/tmp/edge.png".into()),
+        ));
+        let dir = tempfile::tempdir().unwrap();
+        let finish = page
+            .view
+            .surfaces
+            .writer
+            .intercept(dir.path().canonicalize().unwrap());
+        send(&mut page, Input::Tick);
+        finish(false);
+        send(&mut page, Input::Tick);
+        assert_eq!(page.host.text("result").unwrap(), "IndexSizeError");
+    }
+
+    #[cfg(feature = "canvas-capture")]
+    #[test]
     fn capture_after_an_edit_returns_only_to_its_mount() {
         let (mut page, outputs) = mount(
             r#"component App:
@@ -556,9 +601,9 @@ mod tests {
   state result = "waiting"
   action save(text: string):
     level = 0.75
-    captureScreenshot("meter", text, clip=DOMRect(x=10, y=0, width=20, height=20))
+    captureScreenshot("meter", text, clip=DOMRect(x=16, y=3, width=20, height=10))
   action saved(e: FrameCapture):
-    result = e.error == "" && e.width == 40 && e.height == 40 ? e.path : e.error
+    result = e.error == "" && e.width == 40 && e.height == 20 ? e.path : e.error
   view:
     column:
       canvas id="meter" surface=meter(level=level) message=save capture=saved width=60 height=20 aria-label="Level"
@@ -587,8 +632,25 @@ mod tests {
         page.host.settle().unwrap();
         send(&mut page, Input::Tick);
         assert_eq!(page.host.text("result").unwrap(), "waiting");
-        finish();
-        assert!(dir.path().join("tmp/meter.png").is_file());
+        finish(true);
+        let file = std::fs::File::open(dir.path().join("tmp/meter.png")).unwrap();
+        let mut reader = png::Decoder::new(std::io::BufReader::new(file))
+            .read_info()
+            .unwrap();
+        let mut pixels = vec![0; 40 * 20 * 4];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        assert_eq!((info.width, info.height), (40, 20));
+        for (i, pixel) in pixels.chunks_exact(4).enumerate() {
+            assert_eq!(
+                pixel,
+                [
+                    if i % 40 < 28 { 10 } else { 20 },
+                    if i / 40 < 14 { 30 } else { 40 },
+                    0,
+                    255
+                ]
+            );
+        }
         send(&mut page, Input::Tick);
         assert_eq!(page.host.text("result").unwrap(), "app:/tmp/meter.png");
         let denied = page.view.surfaces.live[0]
@@ -596,7 +658,7 @@ mod tests {
             .message("app:/data/meter.png".into());
         outputs[0].say(Said::Message(denied));
         send(&mut page, Input::Tick);
-        finish();
+        finish(false);
         send(&mut page, Input::Tick);
         assert_eq!(page.host.text("result").unwrap(), "NotAllowedError");
     }

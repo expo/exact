@@ -659,6 +659,10 @@ impl Report<'_> {
         let canvas = kind == NodeType::Canvas && node.surface.is_some();
         #[cfg(not(feature = "surfaces"))]
         let canvas = false;
+        if kind == NodeType::Canvas && !canvas && exact_core_plan::uses_canvas_capture(self.plan) {
+            let message = "On Windows give `captureScreenshot` the id of a `canvas` with a Rust drawer listed in `surfaces` in app.json.";
+            return self.refuse(message.into(), Some(site));
+        }
         if !canvas && !NODES.contains(&kind) {
             let name = kind.name();
             return self.refuse(format!("Windows does not show `{name}` yet."), Some(site));

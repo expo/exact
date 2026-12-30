@@ -191,8 +191,8 @@ impl Sources for Standard {
             [data, cache, tmp],
             app.grants
                 .iter()
-                .filter(|line| line.starts_with("fs.write"))
-                .cloned()
+                .map(String::as_str)
+                .filter(|line| App::capture_write(line))
                 .collect::<Vec<_>>()
                 .join("\n"),
         ))
@@ -391,4 +391,41 @@ fn start(
         eprintln!("run {} on Windows", runner.program());
         std::process::exit(1);
     }
+}
+
+#[cfg(all(test, feature = "canvas-capture"))]
+#[test]
+fn capture_files_keeps_only_app_writes() {
+    if std::env::var_os("LOCALAPPDATA").is_none() {
+        let folder = tempfile::tempdir().unwrap();
+        assert!(std::process::Command::new(std::env::current_exe().unwrap())
+            .env("LOCALAPPDATA", folder.path())
+            .args(["--exact", "capture_files_keeps_only_app_writes"])
+            .status()
+            .unwrap()
+            .success());
+        return;
+    }
+    let page = Standard {
+        app: Some(App {
+            id: "org.example.ink".into(),
+            grants: [
+                "fs.write screenshots:/",
+                "fs.write app:/data/meter.png",
+                "fs.read app:/data",
+                "fs.write doc:/chosen",
+                "fs.write app:/tmp\nfs.write app:/data",
+            ]
+            .map(String::from)
+            .into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let ([data, cache, tmp], lines) = page.capture_files().unwrap();
+    assert!(data.ends_with("Exact/apps/org.example.ink"));
+    assert!(cache.ends_with("Exact/apps/cache/org.example.ink"));
+    assert!(tmp.ends_with("Exact/apps/tmp/org.example.ink"));
+    exact_grants::GrantSet::parse(&lines).unwrap();
+    assert_eq!(lines, "fs.write app:/data/meter.png");
 }

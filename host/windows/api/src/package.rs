@@ -174,6 +174,23 @@ impl App {
         Ok(())
     }
 
+    /// A native module can grant writes outside the app, such as screenshots:/.
+    #[cfg(feature = "preview")]
+    pub fn capture_write(line: &str) -> bool {
+        use exact_grants::{Grant, GrantSet};
+        if line.contains(['\n', '\r']) || line.split_whitespace().next() != Some("fs.write") {
+            return false;
+        }
+        GrantSet::parse(line).is_ok_and(|set| {
+            set.iter().any(|grant| {
+                let Grant::FsWrite(path) = grant else {
+                    return false;
+                };
+                path.components()[0] == "app:"
+            })
+        })
+    }
+
     /// Use the same read grants for admission and when the worker opens the file.
     #[cfg(feature = "preview")]
     pub fn preview_reads(&self) -> impl Iterator<Item = &str> {

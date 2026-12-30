@@ -98,28 +98,29 @@ struct Request {
     node: u32,
     generation: u32,
     path: String,
-    clip: Option<[u32; 4]>,
-    size: [f32; 2],
-    read: Option<CanvasRead>,
 }
-type Files = ([std::path::PathBuf; 3], String);
-type Outcome = Result<[u32; 2], (&'static str, String)>;
 
-fn files((roots, lines): &Files) -> Result<(AppDirectories, GrantSet), FsError> {
-    let grants = GrantSet::parse(lines).map_err(FsError::failed)?;
+type Files = ([std::path::PathBuf; 3], String);
+type Failure = (&'static str, String);
+type Outcome = Result<[u32; 2], Failure>;
+type Drawing = Result<(CanvasRead, Option<[f32; 4]>), Failure>;
+
+struct Destination {
+    roots: [std::path::PathBuf; 3],
+    grants: GrantSet,
+}
+
+fn files(roots: &[std::path::PathBuf; 3]) -> Result<AppDirectories, FsError> {
     let [root, cache, tmp] = roots;
     for folder in roots {
         std::fs::create_dir_all(folder).map_err(|e| FsError::from_io("canvas folder", e))?;
     }
-    Ok((AppDirectories::new(root, cache, tmp)?, grants))
+    AppDirectories::new(root, cache, tmp)
 }
 
-fn failure(e: FsError) -> (&'static str, String) {
+fn failure(e: FsError) -> Failure {
     let name = match e {
-        FsError::Denied { .. }
-        | FsError::OutsideRoot(_)
-        | FsError::InvalidArgument(_)
-        | FsError::PermissionDenied(_) => "NotAllowedError",
+        FsError::Denied { .. } => "NotAllowedError",
         FsError::Unavailable(_) => "InvalidStateError",
         _ => "UnknownError",
     };
@@ -127,32 +128,22 @@ fn failure(e: FsError) -> (&'static str, String) {
 }
 
 impl Request {
-    fn save(&mut self, folders: Option<&Files>) -> Outcome {
-        let folders =
-            folders.ok_or_else(|| ("InvalidStateError", "The app has no file folder.".into()))?;
-        let (files, grants) = files(folders).map_err(failure)?;
+    fn save(&self, destination: &Destination, drawing: Drawing) -> Outcome {
+        let (read, clip) = drawing?;
+        let files = files(&destination.roots).map_err(failure)?;
         let target = files
-            .prepare_atomic(&grants, &self.path)
-            .map_err(|e| ("NotAllowedError", e.to_string()))?;
-        let read = self
-            .read
-            .take()
-            .ok_or_else(|| ("InvalidStateError", "The canvas is not drawing.".into()))?;
-        let clip = if let Some(bits) = self.clip {
-            let [w, h] = self.size;
-            let [x, y, a, b] = bits.map(f32::from_bits);
-            if !(x >= 0. && y >= 0. && a > 0. && b > 0. && x + a <= w && y + b <= h) {
-                return Err((
-                    "IndexSizeError",
-                    "The clip must be inside the canvas.".into(),
-                ));
-            }
-            Some([x / w, y / h, a / w, b / h])
-        } else {
-            None
-        };
+            .prepare_atomic(&destination.grants, &self.path)
+            .map_err(|e| {
+                let folder = self
+                    .path
+                    .rsplit_once('/')
+                    .map_or(&*self.path, |(dir, _)| dir);
+                let (name, message) = failure(e);
+                (name, format!("Cannot save in {folder}. {message}"))
+            })?;
         read.write(target, clip).map_err(failure)
     }
+
     fn deliver<C: Sources>(self, host: &mut Host<C>, result: Outcome) -> Result<(), String> {
         let (size, error, message) = match result {
             Ok(size) => (size, "", String::new()),
@@ -171,25 +162,85 @@ impl Request {
 }
 
 pub(super) struct Writer {
-    send: mpsc::Sender<Request>,
+    destination: Result<Arc<Destination>, Failure>,
+    send: mpsc::Sender<(Request, Drawing)>,
     ready: mpsc::Receiver<(Request, Outcome)>,
 }
 
 impl Writer {
     pub fn new(folders: Option<Files>, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
-        let (send, requests) = mpsc::channel::<Request>();
+        let (send, requests) = mpsc::channel::<(Request, Drawing)>();
         let (done, ready) = mpsc::channel();
+        let destination = folders
+            .ok_or_else(|| ("InvalidStateError", "The app has no file folder.".into()))
+            .and_then(|(roots, lines)| {
+                let grants = GrantSet::parse(&lines).map_err(|e| ("UnknownError", e))?;
+                Ok(Arc::new(Destination { roots, grants }))
+            });
+        let writer = Self {
+            destination: destination.clone(),
+            send,
+            ready,
+        };
         std::thread::spawn(move || {
-            for mut request in requests {
-                let result = request.save(folders.as_ref());
+            for (request, drawing) in requests {
+                let result = destination
+                    .as_deref()
+                    .map_err(Clone::clone)
+                    .and_then(|d| request.save(d, drawing));
                 if done.send((request, result)).is_err() {
                     break;
                 }
                 wake();
             }
         });
-        Self { send, ready }
+        writer
     }
+
+    fn drawing(
+        &self,
+        path: &str,
+        clip: Option<[u32; 4]>,
+        size: [f32; 2],
+        read: impl FnOnce() -> Option<CanvasRead>,
+    ) -> Drawing {
+        let grants = &self.destination.as_ref().map_err(Clone::clone)?.grants;
+        if let Some(message) = exact_grants::app_path_refusal("captureScreenshot", path) {
+            return Err(("UnknownError", message));
+        }
+        if path.ends_with('/')
+            || !["app:/data/", "app:/tmp/", "app:/cache/"]
+                .iter()
+                .any(|root| path.starts_with(root))
+        {
+            return Err((
+                "UnknownError",
+                "Choose a file below app:/data, app:/cache or app:/tmp.".into(),
+            ));
+        }
+        exact_fs::admit(
+            grants,
+            &exact_grants::Operation::FsWrite { path: path.into() },
+        )
+        .map_err(failure)?;
+        let clip = if let Some(bits) = clip {
+            let [w, h] = size;
+            let [x, y, a, b] = bits.map(f32::from_bits);
+            if !(x >= 0. && y >= 0. && a > 0. && b > 0. && x + a <= w && y + b <= h) {
+                return Err((
+                    "IndexSizeError",
+                    "The clip must be inside the canvas.".into(),
+                ));
+            }
+            Some([x / w, y / h, a / w, b / h])
+        } else {
+            None
+        };
+        let read =
+            read().ok_or_else(|| ("InvalidStateError", "The canvas is not drawing.".into()))?;
+        Ok((read, clip))
+    }
+
     pub fn drain<C: Sources>(&self, host: &mut Host<C>) -> Result<(), String> {
         while let Ok((request, result)) = self.ready.try_recv() {
             request.deliver(host, result)?;
@@ -202,18 +253,18 @@ impl crate::surfaces::Canvases {
     pub fn capture<C: Sources>(&self, host: &mut Host<C>) {
         for (node, generation, capture) in host.take_captures() {
             let size = host
-                .presented()
-                .and_then(|p| p.controls.iter().find(|c| c.node == node))
-                .map_or([0., 0.], |c| [c.rect.w as f32, c.rect.h as f32]);
+                .snapshot()
+                .item(node)
+                .map_or([0., 0.], |i| [i.node.width, i.node.height]);
+            let drawing = self.writer.drawing(&capture.path, capture.clip, size, || {
+                self.read(node, generation).map(CanvasRead)
+            });
             let request = Request {
                 node,
                 generation,
                 path: capture.path,
-                clip: capture.clip,
-                size,
-                read: self.read(node, generation).map(CanvasRead),
             };
-            let _ = self.writer.send.send(request);
+            let _ = self.writer.send.send((request, drawing));
         }
     }
 }
@@ -221,7 +272,7 @@ impl crate::surfaces::Canvases {
 #[cfg(test)]
 impl Writer {
     /// Stand in for the Vulkan drawer. The real file writer signals each completion.
-    pub fn intercept(&mut self, root: std::path::PathBuf) -> impl Fn() {
+    pub fn intercept(&mut self, root: std::path::PathBuf) -> impl Fn(bool) {
         let (wake, woken) = mpsc::channel();
         *self = Self::new(
             Some((
@@ -232,17 +283,28 @@ impl Writer {
         );
         let (send, requests) = mpsc::channel();
         let writer = std::mem::replace(&mut self.send, send);
-        move || {
-            let mut request = requests.try_recv().expect("the command reached the writer");
-            assert!(request.read.is_some());
-            let (send, read) = mpsc::channel();
-            send.send(Snapshot {
-                size: [120, 40],
-                rgba: vec![255; 120 * 40 * 4].into(),
-            })
-            .unwrap();
-            request.read = Some(CanvasRead(read));
-            writer.send(request).unwrap();
+        move |expected| {
+            let (request, drawing) = requests.try_recv().expect("the command reached the writer");
+            assert_eq!(drawing.is_ok(), expected);
+            let drawing = drawing.map(|(_, clip)| {
+                let (send, read) = mpsc::channel();
+                send.send(Snapshot {
+                    size: [120, 40],
+                    rgba: (0..120 * 40)
+                        .flat_map(|i| {
+                            [
+                                if i % 120 < 60 { 10 } else { 20 },
+                                if i / 120 < 20 { 30 } else { 40 },
+                                0,
+                                255,
+                            ]
+                        })
+                        .collect(),
+                })
+                .unwrap();
+                (CanvasRead(read), clip)
+            });
+            writer.send((request, drawing)).unwrap();
             woken
                 .recv_timeout(std::time::Duration::from_secs(5))
                 .unwrap();
@@ -254,6 +316,58 @@ impl Writer {
 mod tests {
     use super::*;
     use std::io::{BufReader, Cursor};
+
+    fn outcome(path: &str, clip: Option<[f32; 4]>) -> Failure {
+        let dir = tempfile::tempdir().unwrap();
+        let writer = Writer::new(
+            Some((
+                ["data", "cache", "tmp"].map(|name| dir.path().join(name)),
+                "fs.write app:/tmp".into(),
+            )),
+            Arc::new(|| {}),
+        );
+        let (_, rx) = mpsc::channel();
+        let drawing = writer.drawing(path, clip.map(|v| v.map(f32::to_bits)), [60., 20.], || {
+            assert!(clip.is_none() && path.starts_with("app:/tmp/") && !path.contains(".."));
+            Some(CanvasRead(rx))
+        });
+        writer
+            .send
+            .send((
+                Request {
+                    node: 1,
+                    generation: 1,
+                    path: path.into(),
+                },
+                drawing,
+            ))
+            .unwrap();
+        writer
+            .ready
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .1
+            .unwrap_err()
+    }
+
+    #[test]
+    fn missing_folder_names_the_destination() {
+        let (name, message) = outcome("app:/tmp/sub/shot.png", None);
+        assert_eq!(name, "UnknownError", "{message}");
+        assert!(message.contains("app:/tmp/sub."), "{message}");
+    }
+
+    #[test]
+    fn invalid_clip_and_failed_frame_have_distinct_errors() {
+        let path = "app:/tmp/shot.png";
+        assert_eq!(outcome(path, Some([41., 0., 20., 20.])).0, "IndexSizeError");
+        assert_eq!(outcome(path, None).0, "InvalidStateError");
+        assert_eq!(outcome("app:/tmp/../shot.png", None).0, "UnknownError");
+        assert_eq!(
+            failure(FsError::PermissionDenied("disk".into())).0,
+            "UnknownError"
+        );
+    }
 
     #[test]
     fn png_keeps_physical_pixels_and_alpha_and_respects_the_write_grant() {

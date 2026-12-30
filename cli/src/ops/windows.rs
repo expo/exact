@@ -31,7 +31,10 @@ fn surfaces(map: &contract::SourceMap, plan: &Plan) -> Result<Option<Surfaces>, 
     }
     let surfaces = Surfaces::new(map, plan)?;
     if exact_core_plan::uses_canvas_capture(plan) {
-        let config = contract::Manifest::read(map.compiled_app_root())?;
+        let mut config = contract::Manifest::read(map.compiled_app_root())?;
+        if let Some(grants) = config.json["grants"].as_array_mut() {
+            grants.retain(|value| value.as_str().is_some_and(api::App::capture_write));
+        }
         exact_apple_tool::build::capture_folders(plan, &config.json, &surfaces.rows)?;
     }
     Ok(Some(surfaces))
