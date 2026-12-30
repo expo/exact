@@ -1109,8 +1109,6 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let esm_sweep = esm && crate::mutation::repeat_page_gates(plan);
     let client = plan.facts.app_module.client.is_some();
     let source = select_template(&source, "client", client);
-    let client_reset = client && crate::app_data::client::resets(plan);
-    let source = select_template(&source, "client-reset", client_reset);
     let source = select_template(&source, "esm-sweep", esm_sweep);
     let source = select_template(&source, "esm-batch", esm && !esm_sweep);
     let source = select_template(&source, "gate-sweep", sweep);
@@ -1142,7 +1140,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "asks", asks);
     let drop = plan.facts.route_options.restored.as_deref();
     let restored = drop.is_some();
-    let source = select_template(&source, "stays", asks || restored);
+    let source = select_template(&source, "stays", asks || restored || client);
     let source = select_template(&source, "asked", options.data_module && shell);
     let fresh = plan.facts.route_options.fresh.is_some();
     let source = select_template(&source, "fresh", fresh);

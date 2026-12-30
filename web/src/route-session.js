@@ -156,7 +156,7 @@ function routeFenceCommit(){
   routeAfStore(payload);
   /*guards{*/try{routeAfBc?.postMessage(payload);}catch{}/*}else{*//*}guards*/
 }
-/*}else{*//*}local-fence*//*guards{*/function routeFenceSync(gen,url,cleared/*asks{*/,wait/*}else{*//*}asks*/){const cur=Math.max(0,routeAfNum(routeAuthGen)),ng=cleared?Math.max(cur+1,Date.now()):routeAfNum(gen);if(ng<0||(!cleared&&ng<=cur))return;/*restored{*/routeEndRestored();/*}else{*//*}restored*/routeAuthGen=String(ng);/*client{*/$clientFence();/*}else{*//*}client*//*fresh{*/routeAfTab();/*}else{*//*}fresh*/if(cleared)routeCleared=routeAuthGen;
+/*}else{*//*}local-fence*//*guards{*/function routeFenceSync(gen,url,cleared/*asks{*/,wait/*}else{*//*}asks*/){const cur=Math.max(0,routeAfNum(routeAuthGen)),ng=cleared?Math.max(cur+1,Date.now()):routeAfNum(gen);if(ng<0||(!cleared&&ng<=cur))return;/*restored{*/routeEndRestored();/*}else{*//*}restored*/routeAuthGen=String(ng);/*fresh{*/routeAfTab();/*}else{*//*}fresh*/if(cleared)routeCleared=routeAuthGen;
   /*asks{*/routeSettled=new Set();routeAsk=wait?'later':'now';routeFenceWait(wait);/*}else{*//*}asks*/
   if(!published||routeFenceBusy)return;
   /*split-blur{*/if(turn.waits){
@@ -172,7 +172,7 @@ function routeFenceCommit(){
       return !redirected&&!held;
     })))/*stays{*/stays=true;/*}else{*/return;/*}stays*/
   }catch{}}
-  routeFenceBusy=true;try{turn(()=>{/*answers{*/$dropAnswers();/*}else{*//*}answers*/
+  routeFenceBusy=true;try{/*client{*/$clientFence/*}else{*/turn/*}client*/(()=>{/*answers{*/$dropAnswers();/*}else{*//*}answers*/
     /*refusable-tabs{*/routeRefused=true;/*}else{*//*}refusable-tabs*/
     /*stays{*/if(stays)return;/*}else{*//*}stays*/
     nav=routeMove('open',typeof routeShape==='function'?routeShape({tabs:[],tab:'',next:nav.next}):{stack:[],next:nav.next},safeUrl);

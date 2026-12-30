@@ -1009,6 +1009,7 @@ component App:
   view:
     main:
       text \`\${inbox}/\${pending(inbox)}/\${failed(inbox)}\` testId="items"
+      text (current(inbox) ? "ready" : "waiting") testId="current"
       text \`\${who}/\${pending(who)}/\${failed(who)}\` testId="who"
       button "Ada" press=enter("ada")
       button "Kit" press=enter("kit")
@@ -1062,7 +1063,10 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
       await shows('ada 2/false/false', 'kit/false/false');
 
       // A completed single answer is no longer a read of the client.
+      const current = () => page.getByTestId('current').textContent();
+      expect(await current()).toBe('ready');
       expect(await after('Leave')).toEqual(['/true/false', 'kit/false/false']);
+      expect(await current()).toBe('waiting');
       await page.getByText('Sign in', { exact: true }).waitFor();
       await press('Kit');
       await shows('kit 2/false/false', 'kit/false/false');
@@ -1078,6 +1082,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
       await press('Leave');
       await second.getByText('Sign in', { exact: true }).waitFor();
       expect(await second.getByTestId('items').textContent()).toBe('/true/false');
+      expect(await second.getByTestId('current').textContent()).toBe('waiting');
       expect(errors).toEqual([]);
     }, other).finally(() => other === browser || other.close());
   }, 30000);
@@ -1094,5 +1099,119 @@ test('a sign-out in another tab clears a page that has no reset of its own', asy
     expect(await items()).toBe('/true/false');
     await press('Kit');
     await until('the mail of the next person', async () => await items() === 'kit 1/false/false');
+    // A failed history write cannot undo another tab's sign-out.
+    const result = await page.evaluate(() => {
+      const update = navigation.updateCurrentEntry;
+      let refused = false;
+      navigation.updateCurrentEntry = () => {
+        navigation.updateCurrentEntry = update;
+        refused = true;
+        throw new DOMException('Refused', 'SecurityError');
+      };
+      dispatchEvent(new StorageEvent('storage', { key: null }));
+      return [refused, document.querySelector('[data-testid=items]').textContent];
+    });
+    expect(result).toEqual([true, '/true/false']);
+    await press('Ada');
+    await until('the new subscription', async () => await items() === 'ada 1/false/false');
+  });
+}, 15000);
+
+test('a field that takes back a reset keeps the subscription and its value', async () => {
+  site = published(app('cancel-reset', { dataActor: { scope: 'session-reset', sources: ['mail', 'signIn'] } }, {
+    'app.contract': `routes nav:
+  home "/"
+  detail "/detail"
+
+component App:
+  state saved = nav
+  state canceled = false
+  resource inbox = mail(1) as shape string else empty()
+  mutation entered as shape string
+  action enter(name: string):
+    send entered = signIn(name)
+  action visit:
+    nav = push(nav, "/detail")
+  action leave:
+    saved = nav
+    nav = reset(nav, "/")
+  action cancel:
+    canceled = true
+    nav = saved
+  view:
+    column:
+      text inbox testId="items"
+      text (canceled ? "kept" : top(nav).url) testId="route"
+      input blur=cancel aria-label="Draft"
+      button "Visit" press=visit
+      button "Ada" press=enter("ada")
+      button "Kit" press=enter("kit")
+      button "Leave" press=leave
+`,
+    'app.ts': mailbox.replace('answer("late")', 'console.log("unsubscribe")'),
+  }));
+  await open(async ({ page, press, items }) => {
+    const stops = [];
+    page.on('console', line => { if (line.text() === 'unsubscribe') stops.push(line.text()); });
+    await press('Ada');
+    await until('the mail', async () => await items() === 'ada 1');
+    await press('Visit');
+    await page.getByLabel('Draft').focus();
+    // A keyboard command can leave the field focused until the router commits.
+    const shown = await page.getByRole('button', { name: 'Leave' }).evaluate(button => {
+      button.click();
+      return document.querySelector('[data-testid=items]').textContent;
+    });
+    expect(await page.getByTestId('route').textContent()).toBe('kept');
+    expect(new URL(page.url()).pathname).toBe('/detail');
+    expect(shown).toBe('ada 1');
+    await press('Kit');
+    await until('the next value', async () => await items() === 'kit 1');
+    expect(stops).toEqual([]);
+  });
+}, 15000);
+
+test('a reset closes a gated iterator and reissues every item if one still waits', async () => {
+  site = published(app('reset-family', mailing, {
+    'app.contract': `routes nav:
+  home "/"
+
+component App:
+  state show = true
+  state rooms = ["one", "two"]
+  resource inbox = mail(1) when show as shape string else empty()
+  resource names = profile(room) for room in rooms key=room as shape string
+  mutation entered as shape string
+  action enter(name: string):
+    send entered = signIn(name)
+  action leave:
+    show = false
+    nav = reset(nav, "/")
+  action reopen:
+    show = true
+  view:
+    column:
+      text inbox testId="items"
+      text names.join("/") testId="names"
+      button "Reopen" press=reopen
+      button "Ada" press=enter("ada")
+      button "Kit" press=enter("kit")
+      button "Leave" press=leave
+`,
+    'app.ts': mailbox.replace('function profile() { return signedIn("") }', `async function profile(room: string) {
+  const name = await signedIn("")
+  return room === "two" && name === "ada" ? signedIn(name) : name
+}`),
+  }));
+  await open(async ({ page, press, items }) => {
+    const names = () => page.getByTestId('names').textContent();
+    await press('Ada');
+    await until('one answer and one waiting', async () => await items() === 'ada 1' && await names() === 'ada/');
+    await press('Leave');
+    expect(await items()).toBe('');
+    await press('Reopen');
+    expect(await items()).toBe('');
+    await press('Kit');
+    await until('both new answers', async () => await names() === 'kit/kit' && await items() === 'kit 1');
   });
 }, 15000);

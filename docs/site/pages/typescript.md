@@ -350,7 +350,7 @@ Every reset discards the client, even when returning home for another reason. Ca
 
 A reset discards pending replies from the old client. A resource still waiting for an answer asks the new client again if it stays open, even if the first call was still queued. In a resource declared with `for`, one waiting item makes every item ask again. Pending mutations and pages of results fail without a retry. Calls outside the actor still deliver their replies.
 
-A reset clears the last value of an active iterator even if its `when` condition becomes false in the same action. In a resource declared with `for`, one active iterator makes the reset clear every item and ask for each again.
+A reset clears the last value of an active iterator even if its `when` condition becomes false in the same action. For a live list, `current(list)` stays false until the new client answers. In a resource declared with `for`, one active iterator makes the reset clear every item and ask for each again.
 
 A single answer that has arrived, and the last value of an iterator that has finished, stay in the window that resets. If one belongs to the person who signs out, give the resource a `when` condition that becomes false in the same action, as `list` has above.
 
@@ -567,8 +567,8 @@ component App:
 - **`refused` is `SESSION_ENDED` when the server has ended the session.** The other words are those of Convex Auth, such as `INVALID_CREDENTIALS`. It is empty while someone is signed in.
 - **A sign-in fails after 15 seconds without an answer**, for example without a network, and `failed(entered)` shows it. A refresh waits until the network is back, so a long drop signs nobody out.
 - **`signIn`, `resume` and `signOut` return whether someone is signed in then.** Before that, `live`, `query`, `mutation` and `action` fail with `Sign in first`.
-- **The last call wins.** Without a connection, `signOut` waits up to 3 seconds for the server. A `signIn` during that wait stays signed in.
-- **Signing out closes the connection.** The `reset` in `then` also discards the last answers. Each window or tab has its own sign-in, unless you add [route guards](sign-in.md#show-screens-only-to-signed-in-people), whose reset ends it in all of them.
+- **You can sign in while `signOut` waits for the server.** The wait lasts up to 3 seconds. When it ends, it leaves the new sign-in alone.
+- **Signing out closes the connection.** The `reset` in `then` also clears the live list. Each window or tab has its own sign-in, unless you add [route guards](sign-in.md#show-screens-only-to-signed-in-people), whose reset ends it in all of them.
 
 ### Keep the Convex sign-in on iOS and macOS
 

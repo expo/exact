@@ -890,6 +890,12 @@ pub(super) fn guarded_turn(
         enforce.push_str(&note_answers(plan, fence, forgets)?);
     }
     enforce.push_if(guards, "routeGuardEnforce();");
+    enforce.push_if(
+        plan.facts.app_module.client.is_some()
+            && crate::app_data::client::resets(plan)
+            && !plan.resources.is_empty(),
+        "$clientGates(saved);",
+    );
     // A guard can refuse a tab and start a reset itself.
     enforce.push_if(forgets && fence, "saved.forget||=routeFenceNext;");
     // One fact decides whether the page hears of a `reset` and whether a turn acts on it.

@@ -122,32 +122,46 @@ function $clientOpen(){
   return client;
 }
 function $clientEnd(){$client?.end();$client=null;}
-/*restart{*/// The reads that end with the client ask the next one in the turn that follows. A turn that is refused
-// puts the rows back.
-function $clientRestart(){
+/*restart{*/// Invalidate the whole family if one member still depends on the client.
+function $clientRestart(readers=$readers){
   for(const [i,row]of resources.entries()){
-    const open=$readers.has(i);
+    const open=readers.has(i);
     if(!$clientSources.includes(row.source)||row.pageLimit||!open&&!row.pending)continue;
     for(const j of resources[row.family]?.members??[i]){
       const read=resources[j];
       read.lastKey=read.signature=read.previousArgs=null;
       // The values can belong to the person who signed out.
-      if(open)read.value=read.initial();
+      if(open){
+        read.value=read.initial();
+        read.answered=null;
+      }
     }
   }
 }
-/*}else{*//*}restart*//*guards{*/// Another tab has signed out, which no turn of this one can refuse.
-function $clientFence(){
-  if(!$client)return;
-  $clientRestart();
-  // Before the calls of the old client fail.
-  queueMicrotask(()=>turn(()=>{}));
+/*}else{*//*}restart*//*guards{*/// The other tab has signed out even if this one cannot change its history entry.
+function $clientFence(move){
+  if(!$client)return turn(move);
+  const readers=new Set($readers.keys());
   $clientEnd();
+  const restart=()=>$clientRestart(readers);
+  if(turn(()=>{restart();move();})==='CommitRefused')turn(restart);
 }
 /*}else{*//*}guards*//*reset{*/// A field can take back the reset of the turn around it, and then a visit from before it is still there.
 const $clientEnds=()=>$client&&$clientReset&&!(nav.tabs?.flatMap(([,stack])=>stack)??nav.stack).some(([id])=>id<$clientNext);
-// Before the gates ask.
-function $clientGates(){if($clientEnds())$clientRestart();}
+function $clientGates(saved){
+  if($clientEnds()){
+    /*blur{*/if(!routeBlur.field)$clientReset=saved.resources;
+    /*}else{*//*}blur*/$clientRestart();
+  }/*blur{*/else if(Array.isArray(saved.client)){
+    // Blur restored a visit. Run its gates from the outer turn's committed reads.
+    for(const [i,row]of resources.entries()){
+      const before=saved.client[i];
+      if($clientSources.includes(before?.source))resources[i]={...before};
+      else if($clientSources.includes(row.source))resources[i]={free:row.family};
+    }
+    $clientReset=false;
+  }/*}else{*//*}blur*/
+}
 // Before the committed turn sends, so that its own calls reach the next client.
 function $clientTurn(){
   if($clientEnds())$clientEnd();

@@ -62,6 +62,7 @@ impl Client {
         let source = select_template(include_str!("app-client.js"), "trusted", trusted);
         let source = select_template(&source, "restart", restarts(plan));
         let source = select_template(&source, "guards", !plan.route_guards.is_empty());
+        let source = select_template(&source, "blur", plan.facts.blur_redirects());
         let source = select_template(&source, "reset", resets(plan));
         let list = |names: &[String]| serde_json::json!(names).to_string();
         crate::events::compact_script(&source)
@@ -89,9 +90,6 @@ pub(super) fn wire(plan: &Plan, runtime: &mut String) -> Result<(), String> {
         return Ok(());
     }
     runtime.after("function release(){", "$clientTurn();")?;
-    if runtime.contains("function gates(){") {
-        runtime.after("function gates(){", "$clientGates();")?;
-    }
     runtime.after("function snapshot(){return {", "client:$clientReset,")?;
     runtime.after("function putBack(saved){", "$clientReset=saved.client;")
 }
