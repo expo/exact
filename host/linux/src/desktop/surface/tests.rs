@@ -1,4 +1,5 @@
-//! Canvases of the app's own types beside a collection.
+//! Canvases of the app's own types.
+use super::super::close_tests::page_worker;
 use super::super::origin::tests::{device, target, Pages};
 use super::*;
 use crate::desktop::wait_tests::wait;
@@ -230,5 +231,68 @@ fn seeded_a_message_waits_for_a_canvas_that_a_page_in_flight_holds_back() {
         assert_eq!(window.heard(), [""; 0]);
         assert!(window.next().is_none());
         assert_eq!(window.heard(), ["right go"]);
+    });
+}
+
+/// A message waits for its canvas in a window without a collection too.
+#[test]
+fn seeded_a_message_waits_for_its_canvas_in_a_plain_window() {
+    let source = r#"component App:
+  state turns = 0
+  state cued = false
+  state heard = "nothing"
+  action turn:
+    turns = turns + 1
+  action cue:
+    cued = true
+    postMessage("go", "right")
+    close()
+  action hear(text: string):
+    heard = text
+    postMessage(`heard ${text}`, "right")
+  task waiting when turns > 0:
+    after(20, cue)
+  view:
+    column:
+      button "Turn" press=turn
+      text `Turn ${turns}, heard ${heard}`
+      if cued:
+        canvas surface=right width=100 height=40 message=hear error=hear
+"#;
+    page_worker(source, |input, pages| {
+        let mut window = Window {
+            input,
+            pages,
+            page: Frame::default(),
+            passed: Vec::new(),
+        };
+        window.shows("Turn 0, heard nothing");
+        window.press("Turn");
+        let flying = loop {
+            let page = window.next().expect("no surface has a message yet");
+            if target(&page, "Turn 1, heard nothing").is_some() {
+                break page;
+            }
+            window.present(page);
+        };
+        // The timer runs before the window has painted the page. Its other command goes out at once.
+        while window.next().is_none_or(|page| !page.closes) {}
+        window.present(flying);
+        window.until(|page| page.controls.iter().any(|c| c.drawn.is_some()));
+        assert_eq!(window.heard(), [""; 0]);
+        assert!(window.next().is_none());
+        assert_eq!(window.heard(), ["right go"]);
+
+        // The actions of the canvas answer its surface.
+        let right = window.canvases().remove(0);
+        for (said, text) in [
+            (Said::Message(Message::new("tick")), "tick"),
+            (Said::Failed("tock".into()), "tock"),
+        ] {
+            window.says(&right, said);
+            window.shows(&format!("Turn 1, heard {text}"));
+            assert!(window.next().is_none());
+            assert_eq!(window.heard(), [format!("right heard {text}")]);
+        }
     });
 }

@@ -359,8 +359,14 @@ impl Lowerer<'_> {
         self.check_dialog_bind(tag, &mut expanded, arm)?;
         let bindings = self.resolve_properties(tag, &mut expanded, scope)?;
         let scope = bindings.as_deref().unwrap_or(scope);
-        let actions = swipe_rows::actions(tag, &mut expanded, children)?;
         let mut class_len = class_len;
+        let actions = swipe_rows::actions(
+            tag,
+            &mut expanded,
+            children,
+            (self.row_depth == 1 && parent_tag == Some("list")).then_some((&*self, &mut class_len)),
+            self.swipe_items(*span, *instance),
+        )?;
         let control_size =
             self.apply_control_size(tag, native_button, &mut expanded, &mut class_len)?;
         let expanded = &*expanded;
@@ -648,6 +654,8 @@ impl Lowerer<'_> {
         let expanded = relative.as_deref().unwrap_or(expanded);
         let back = self.nav_place.unnamed(first, expanded, *span);
         let expanded = back.as_deref().unwrap_or(expanded);
+        let keyed = self.keyed_by_visit(first, expanded, scope)?;
+        let expanded = keyed.as_deref().unwrap_or(expanded);
         controls::check_material_placement(tag, t.node_type, expanded)?;
         let has = |names: &[&str]| expanded.iter().any(|a| names.contains(&a.name.as_str()));
         if has(&["keyboardgeometrychange"]) && !(first && tag == "main") {

@@ -857,13 +857,47 @@ pub fn app_owned(id: &str) -> bool {
     provider_interface(id).starts_with("local/")
 }
 
+pub const GOOGLE_IOS_CLIENT: &str = "google.iosClientId";
+
+/// Only client IDs with a reversible scheme can receive the native callback.
+pub fn google_clients(manifest: &serde_json::Value) -> Result<(&str, &str), String> {
+    let config = &manifest["config"][SIGN_IN];
+    let client = |key: &str| config[key].as_str().unwrap_or_default();
+    let server = client("google.serverClientId");
+    let ios = client(GOOGLE_IOS_CLIENT);
+    for (key, id) in [("google.serverClientId", server), (GOOGLE_IOS_CLIENT, ios)] {
+        if !id
+            .strip_suffix(".apps.googleusercontent.com")
+            .is_some_and(|prefix| {
+                !prefix.is_empty()
+                    && prefix
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+        {
+            return Err(format!("Set config[{SIGN_IN}][{key}] in app.json to a Google client ID ending in .apps.googleusercontent.com."));
+        }
+    }
+    if ios == server {
+        return Err(format!("Set {GOOGLE_IOS_CLIENT} to the iOS client ID for this bundle, distinct from google.serverClientId."));
+    }
+    Ok((server, ios))
+}
+
+pub fn uses_sign_in(plan: &exact_plan::Plan, slice: &str) -> bool {
+    plan.modules.iter().any(|row| {
+        provider_interface(plan.str(row.package)) == SIGN_IN
+            && request_slice(plan.str(row.request)) == Some(slice)
+    })
+}
+
 /// Compare the token audience with the identifier selected for signing.
 pub fn check_apple_client(
     plan: &exact_plan::Plan,
     manifest: &serde_json::Value,
     bundle_id: &str,
 ) -> Result<bool, String> {
-    if !standalone_apple_calls(plan).any(|(_, id)| provider_interface(id) == SIGN_IN) {
+    if !uses_sign_in(plan, "apple") {
         return Ok(false);
     }
     let client = manifest["config"][SIGN_IN]["apple.clientId"]
@@ -900,8 +934,8 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | passkeys::PACKAGE_ID
             | photos::PACKAGE_ID
             | scanner::PACKAGE_ID
-            | translation::PACKAGE_ID => Some((name, id)),
-            SIGN_IN if request_slice(plan.str(m.request)) == Some("apple") => Some((name, id)),
+            | translation::PACKAGE_ID
+            | SIGN_IN => Some((name, id)),
             media::PACKAGE_ID
                 if media::VIDEO_CALLS.contains(&name)
                     || matches!(name, media::PLAYBACK_LEVEL | media::PHOTO) =>
@@ -976,19 +1010,19 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (SIGN_IN, "apple", "signInWithApple" | "getAppleCredentialState") => {
             matches!(target, "ios" | "macos")
         }
-        (SIGN_IN, "google", "signInWithGoogle") => target == "android",
+        (SIGN_IN, "google", "signInWithGoogle") => matches!(target, "android" | "ios" | "macos"),
         (background::PACKAGE_ID, background::SYNC, _) => target == "ios",
         (bluetooth::PACKAGE_ID, "core", _) | (sensors::PACKAGE_ID, "core", sensors::HINGE) => {
             matches!(target, "ios" | "android")
         }
-        (media::PACKAGE_ID, media::VIDEO, media::MUTE_VIDEO) => target == "ios",
+        (media::PACKAGE_ID, media::VIDEO, media::MUTE_VIDEO) => matches!(target, "ios" | "macos"),
         (language_model::PACKAGE_ID, language_model::DOWNLOAD, _)
         | (media::PACKAGE_ID, media::STILL, media::STILL_PHOTO) => target == "android",
-        (media::PACKAGE_ID, media::CAMERA, media::PHOTO)
-        | (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO) => {
+        (media::PACKAGE_ID, media::CAMERA, media::PHOTO) => {
             matches!(target, "ios" | "android")
         }
         (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
+        | (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO)
         | (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL)
         | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
         | (device::PACKAGE_ID, device::CORE, _)
@@ -1035,7 +1069,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "android" | "macos" | "linux" | "windows")
         }
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos" | "android" | "web"),
-        (login_item::PACKAGE_ID, _, _) => target == "macos",
+        (login_item::PACKAGE_ID, _, _) => matches!(target, "macos" | "windows"),
         (calls::PACKAGE_ID, _, _) => target == "ios",
         (vision::PACKAGE_ID | dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")

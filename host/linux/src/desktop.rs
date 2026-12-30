@@ -50,6 +50,7 @@ mod close_tests;
 mod gesture;
 mod ground;
 mod heif;
+mod recovery;
 #[cfg(feature = "reads")]
 pub(crate) use heif::decoded_size as heif_size;
 mod height;
@@ -359,6 +360,7 @@ impl WindowState {
             );
             card.update_property(&[Property::Modal(true), Property::Label(&modal.title)]);
             dialog.content.set_size_request(modal.rect.w, modal.rect.h);
+            dialog.listen(modal, &self.input);
             match &self.motion {
                 Some(player) if modal.motion.is_some() => player.fade(modal, card.upcast_ref()),
                 _ => card.set_opacity(modal.opacity.clamp(0., 1.).into()),
@@ -412,6 +414,10 @@ impl WindowState {
         } else {
             controls
         };
+        let recover = recovery::allowed(self.window.is_active(), &frame.aim, &controls);
+        let replacements = focused
+            .filter(|_| recover && !modal_changed)
+            .and_then(|t| recovery::replacements(&old, t, &controls));
         let aim = native::aim::bind(frame.aim, &controls, frame.dialog.is_some(), &self.input);
         let mut pending: Option<scroll::NewRow> = None;
         let mut controls = controls.into_iter();
@@ -496,6 +502,7 @@ impl WindowState {
                     }
                     self.editors.keep(&native);
                     home.put(&native.widget, 0., 0.);
+                    native.parent = c.parent;
                     // The controls in a box that moves into a button need their clicks too.
                     for n in old.values() {
                         if n.widget.is_ancestor(&native.widget) {
@@ -625,6 +632,7 @@ impl WindowState {
             // Restore the keyboard target when the authored node survives.
             if !modal_changed
                 && c.enabled
+                && (!c.hidden || replacements.is_none())
                 && !reuse
                 && focused.is_some_and(|old| {
                     old.node == target.node && old.generation == target.generation
@@ -648,7 +656,7 @@ impl WindowState {
             .present(&self.window, frame.projections, &self.widgets)?;
         #[cfg(feature = "commands")]
         if let Some(menus) = self.commands.as_mut() {
-            menus.update(frame.commands, &self.widgets, frame.dialog.is_some());
+            menus.update(frame.commands, &self.widgets);
         }
         #[cfg(feature = "commands")]
         self.unshown
@@ -741,11 +749,19 @@ impl WindowState {
             {
                 layers::refocus(&widget);
             }
-        } else if frame.dialog.is_none()
-            && focused.is_some_and(|old| !self.widgets.contains_key(&old))
-        {
-            if let Some(back) = self.back.as_ref().filter(|b| b.is_visible()) {
-                back.grab_focus();
+        } else {
+            let recovered = replacements.into_iter().flatten().any(|target| {
+                self.widgets.get(&target).is_some_and(|n| {
+                    !n.hidden() && n.widget.is_sensitive() && n.widget.grab_focus()
+                })
+            });
+            if !recovered
+                && frame.dialog.is_none()
+                && focused.is_some_and(|old| !self.widgets.contains_key(&old))
+            {
+                if let Some(back) = self.back.as_ref().filter(|b| b.is_visible()) {
+                    back.grab_focus();
+                }
             }
         }
         #[cfg(feature = "reader")]

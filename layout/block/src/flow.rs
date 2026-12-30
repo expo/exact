@@ -408,9 +408,10 @@ impl Child {
                 let metrics = Metrics::new(s, &measure, ctx.tree.calc_table())?;
                 let fit = if !shrink {
                     InlineFit::Child
-                } else if !float
-                    && metrics.grows[0]
-                    && (has_children(ctx, node) || ctx.tree.has_measured_leaf(node))
+                } else if metrics.grows[0]
+                    && (has_children(ctx, node)
+                        || ctx.tree.has_measured_leaf(node)
+                        || crate::has_tracks(s)[0])
                 {
                     InlineFit::Measure(metrics.size[1])
                 } else {

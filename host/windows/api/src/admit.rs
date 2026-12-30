@@ -7,14 +7,13 @@ use exact_core_plan::{
     native_tables::plan_uses_menu_placement, result_literals, AdmissionSite, BindingKey, Mounts,
     StyleColumn,
 };
-use exact_kernel_style::{style::theme::typeface, StyleValue};
-use exact_plan::{
-    BindingKind, BindingsRow, EventKind, FamiliesId, NodesId, NodesRow, Plan, StackMemberKind,
-    Value,
-};
+use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Plan, Value};
 use exact_schema::{NodeType, PositionArea, PropId, StyleId};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
+
+mod family;
+use family::draws_family;
 
 /// The smallest prebuilt program that covers a plan (LLP 1271.000 D1).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -1007,43 +1006,6 @@ fn css(style: StyleId) -> String {
     out
 }
 
-/// Whether a `font-family` value is drawn in the font it asks for. A literal is a stack of the
-/// plan (LLP 1019 D1). One read through a derive is still the text that was written.
-fn draws_family(plan: &Plan, value: &Value) -> bool {
-    use StackMemberKind::{SansSerif, SystemUi, UiRounded, UiSansSerif};
-    // The plan starts with one stack for each generic family. The painter draws a longer list
-    // in the system font, unless the app packs a font.
-    let system = |kind| matches!(kind, SystemUi | UiSansSerif | SansSerif | UiRounded);
-    let packed = |id: FamiliesId| plan.familie(id).faces.len != 0;
-    let drawn = |id: usize| {
-        let stack = plan.stacks.get(id);
-        let first = stack.and_then(|stack| stack.members.iter().next());
-        let first = first.map(|id| plan.stack_member(id));
-        id < 8 || first.is_some_and(|m| system(m.kind) || m.family.is_some_and(packed))
-    };
-    if let Value::Number(n) = value {
-        return drawn(*n as usize);
-    }
-    // No value and a CSS-wide word both leave the default font.
-    let Some(text) = value.as_str().map(str::trim) else {
-        return true;
-    };
-    // A design's token of kind 6 is a family. One of kind 5 is a `font` that can name one.
-    let mut theme = plan.theme.iter();
-    let token = theme.find(|row| matches!(row.kind, 5 | 6) && plan.str(row.name) == text);
-    let family = match token {
-        Some(row) if row.kind == 5 => typeface::parts(plan.str(row.value)).and_then(|p| p.family),
-        Some(row) => Some(plan.str(row.value)),
-        None => Some(text),
-    };
-    let word = |word: &&str| text.eq_ignore_ascii_case(word);
-    StyleValue::text_unsets(text, StyleId::FontFamily)
-        || ["initial", "revert", "revert-layer"].iter().any(word)
-        || family
-            .and_then(|family| exact_core_link::font_stack(plan, family.trim()))
-            .is_some_and(|id| drawn(id.into()))
-}
-
 const FONT: &str =
     "Windows draws the families that the app declares with `font`, and the generic font families, such as `sans-serif`, `serif` and `monospace`. Write one of them, or a list in `font-family` itself that starts with a declared family, `system-ui` or `sans-serif`.";
 
@@ -1396,6 +1358,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     }
     for request in plan.fetches.iter().filter(|_| app.local.is_none()) {
         let (method, url) = (plan.str(request.method), plan.str(request.url));
+        // A compile for Windows accepts this address only for a request that Windows never makes.
+        if plan.str(request.origin) == Plan::SERVING_ORIGIN
+            && plan.page_platform() == Some("windows")
+        {
+            continue;
+        }
         if exact_linux_api::socket_message(&app.streams, plan, &request) {
             continue;
         }
@@ -1409,10 +1377,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             ("POST" | "PATCH", "" | "json") => headers,
             _ => false,
         };
-        if !sent
-            || plan.str(request.origin) == Plan::SERVING_ORIGIN
-            || !exact_linux_api::declared_url(&app.streams, plan, &request)
-        {
+        if !sent || !exact_linux_api::declared_url(&app.streams, plan, &request) {
             if let Some(why) = exact_linux_api::invalid_socket_url(url) {
                 report.refuse(format!("Windows cannot open `{url}`. {why}"), None);
                 continue;

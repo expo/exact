@@ -72,7 +72,7 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot read a computed `accept` in a file input. On Android, write one list, or put a file input with its own list in each branch of an `if`",
     },
     AppleOnly {
-        hosts: IOS,
+        hosts: APPLE,
         used: |plan| exact_core_plan::bar_groups(plan, true),
         site: |sites| sites.compact_group,
         message: r#"cannot use toolbarPlacement="menu". Use a button with a popovertarget that opens a menu"#,
@@ -425,7 +425,7 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
             "android",
         )
     {
-        return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS. On `android`, `startVideoRecording` records with sound from start to end."));
+        return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS and macOS. On `android`, `startVideoRecording` records with sound from start to end."));
     }
     if package == local::background::PACKAGE_ID
         && local::background::CALLS.contains(&operation)

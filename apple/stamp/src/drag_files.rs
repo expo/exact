@@ -96,8 +96,7 @@ pub fn stage_ios_file_reads(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
 ) -> Result<(), String> {
-    let preview = exact_core_plan::show_file_required(plan);
-    stage_file_reads(bundle, plan, map, preview.then_some("ios"))
+    stage_file_reads(bundle, plan, map, Some("ios"))
 }
 
 /// Shared development hosts use the same executable for apps with different grants.
@@ -194,7 +193,7 @@ fn only_a_share_that_can_send_an_app_path_installs_manifest_reads() {
         );
         let (plan, map) =
             contract::compile_path_source_mapped(&root.join("app.contract"), &source).unwrap();
-        stage_file_reads(root, &plan, &map, Some("ios")).unwrap();
+        stage_ios_file_reads(root, &plan, &map).unwrap();
         assert!(!root.join("ExactDragReads.json").exists());
         if selected {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"["app:/data"]"#);

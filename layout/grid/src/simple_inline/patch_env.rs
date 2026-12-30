@@ -201,7 +201,7 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
             let (cid, crun, _) = cold.layout_child(
                 self.ctx,
                 (ch, cinfo),
-                mgeo.space,
+                &mgeo.space,
                 None,
                 Some(old_frag),
                 budget,
@@ -261,7 +261,7 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
                     cold.note_measured(measured, run);
                 }
                 let prev = Some(old_frag);
-                cold.layout_child(self.ctx, (ch, cinfo), fgeo.space, slot, prev, budget)?
+                cold.layout_child(self.ctx, (ch, cinfo), &fgeo.space, slot, prev, budget)?
             };
             (id, run, in_slot, arena.read_child(id, cs)?)
         } else {

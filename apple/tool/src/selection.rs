@@ -1,4 +1,4 @@
-pub use crate::build::sharing::share_html_required;
+pub use crate::build::sharing::{share_files_required, share_html_required};
 use crate::Result;
 pub use exact_apple_stamp::classify::uses_any_prop as native_property;
 use exact_apple_stamp::classify::{self, container_nodes, has_heading};
@@ -1188,6 +1188,10 @@ pub fn markdown_labels(plan: &Plan) -> bool {
 
 pub fn numerals(plan: &Plan) -> bool {
     selects_style(plan, |style| style == StyleId::ContentTransition)
+}
+
+pub(crate) fn vertical_text(plan: &Plan) -> bool {
+    selects_style(plan, |style| style == StyleId::WritingMode)
 }
 
 /// Optional typography fields select a separate catalogue; unused styles change no core records.

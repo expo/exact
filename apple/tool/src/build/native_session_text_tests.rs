@@ -1,6 +1,6 @@
 //! Optional text sources in standalone and embedded hosts.
 
-use super::{host_without, plan};
+use super::{host_without, plan, refusals};
 use crate::build::swift_link::text_sources;
 
 #[test]
@@ -79,6 +79,35 @@ fn only_a_plan_with_type_options_links_them() {
             swift.contains("name.hasSuffix(\"+fill\")"),
             variants,
             "{style}"
+        );
+    }
+}
+
+#[test]
+fn embedded_writing_mode_links_the_column_presenter() {
+    let paragraph = plan(r#"text "今日" writing-mode="vertical-rl" height=130"#);
+    assert!(refusals(host_without("typography"), &paragraph)
+        .iter()
+        .any(|(method, _)| method == "typography"));
+    for host in [host_without(""), host_without("").title_sizing()] {
+        let files = host.emit(&paragraph).unwrap().required_sources;
+        for name in ["VerticalText", "UIKitColumns", "FittingWidth"] {
+            let file = format!("{name}.swift");
+            let count = files.iter().filter(|p| p.ends_with(&file)).count();
+            assert_eq!(count, 1, "{file}");
+        }
+    }
+}
+
+#[test]
+fn embedded_writing_mode_refuses_unsupported_vertical_styles() {
+    for (name, value) in [("user-select", "text"), ("text-decoration", "underline")] {
+        let view = format!(r#"text "今日" writing-mode="vertical-rl" {name}="{value}""#);
+        let error = host_without("").emit(&plan(&view)).err().expect(&view);
+        let message = error.to_string();
+        assert!(
+            message.contains(name) && message.contains("Remove"),
+            "{message}"
         );
     }
 }
