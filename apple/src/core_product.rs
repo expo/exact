@@ -80,7 +80,7 @@ pub(super) const LINKS: exact_core_plan::Links = {
         .with_orientationlock(cfg!(test));
     // Hostless tests take the sound operations without a player.
     if cfg!(not(exact_core_product)) {
-        links.native = Some(&exact_core_plan::native_tables::NativeTables::COMMAND_OBSERVER);
+        links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_OBSERVER);
     }
     links
 };
@@ -239,7 +239,24 @@ fn product(
         any(test, exact_core_dynamic, exact_bundle_version)
     ))]
     let reads_version = exact_core_plan::host_facts::reads_bundle_version(plan.plan());
+    #[cfg(all(exact_share_files, target_vendor = "apple", not(exact_core_no_std)))]
+    let files = can_share_files(
+        plan.plan(),
+        core_foundation::bundle::CFBundle::main_bundle()
+            .bundle_resources_url()
+            .and_then(|url| url.to_path())
+            .is_some_and(|dir| dir.join("ExactShareReads.json").is_file()),
+    );
     let mut engine = Interim::product_with(plan, id, host, links, admit)?;
+    #[cfg(all(exact_share_files, target_vendor = "apple", not(exact_core_no_std)))]
+    if files {
+        engine.update_host_facts(|facts| {
+            facts
+                .window_page
+                .get_or_insert_with(Default::default)
+                .can_share_files = true;
+        });
+    }
     #[cfg(all(
         target_vendor = "apple",
         not(exact_core_no_std),
@@ -461,6 +478,19 @@ const fn launch_tables(links: &exact_core_plan::Links) -> u128 {
 
 #[cfg(all(test, not(exact_core_product)))]
 #[test]
+fn writing_mode_opens_in_the_development_archive() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    text "今日" height=130 writing-mode="vertical-rl"
+"#,
+    )
+    .unwrap();
+    Admission::new(&plan, LINKS.in_column(Column::Ios)).unwrap();
+}
+
+#[cfg(all(test, not(exact_core_product)))]
+#[test]
 fn launch_tables_follow_the_product() {
     use exact_core_plan::{Decoder, Links, Product, TEXT_ROOT};
     use exact_plan::table_id::ALL_MASK;
@@ -575,6 +605,28 @@ pub fn prepare_buttons(engine: &mut Interim) {
         // Only the runtime's choice of text style crosses to the layout worker.
         engine.set_small_subtitle_scaling(unsafe { exact_uikit_scales_small_subtitles() });
     }
+}
+
+#[cfg(all(
+    any(exact_share_files, test),
+    target_vendor = "apple",
+    not(exact_core_no_std)
+))]
+fn can_share_files(_plan: &exact_plan::Plan, installed: bool) -> bool {
+    // Quick Look needs the same read table, even when no action shares a file.
+    #[cfg(any(test, exact_core_dynamic))]
+    let installed = installed
+        && exact_core_plan::share_required(_plan)
+        && exact_plan_analysis::arguments::plan_shares_files(
+            _plan,
+            if cfg!(exact_host_appkit) {
+                "macos"
+            } else {
+                "ios"
+            },
+            true,
+        );
+    installed
 }
 
 fn prepare_apple(engine: &mut Interim) {

@@ -37,10 +37,14 @@ use std::process::Command;
 #[path = "jvm/links.rs"]
 mod links;
 
+#[path = "jvm/account.rs"]
+mod account;
 #[path = "jvm/app_files.rs"]
 mod app_files;
 #[path = "jvm/app_http.rs"]
 mod app_http;
+#[path = "jvm/app_library.rs"]
+mod app_library;
 #[path = "jvm/app_surface.rs"]
 mod app_surface;
 #[path = "jvm/event_streams.rs"]
@@ -158,8 +162,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             && !p.ends_with("world/ExactSurfaceHost.kt")
             && !p.ends_with("world/SurfaceNative.kt")
     });
-    // An app without inline atoms has the first of these two files.
-    full_kt.retain(|p| !p.ends_with("atoms/MarkdownLabels.kt"));
+    // A release has no AppCodeDev.kt, an app without inline atoms no MarkdownLabels.kt.
+    let left_out = ["appcode/AppCodeDev.kt", "atoms/MarkdownLabels.kt"];
+    full_kt.retain(|p| !left_out.iter().any(|name| p.ends_with(name)));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/RustSourcesStub.kt"));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/DeliveryStub.kt"));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/ExactProtocolStub.kt"));
@@ -447,17 +452,20 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(format!("-Xfriend-paths={}", surface_classes.display()))
             .arg(tests.join("surface/Surface.kt"))
             .arg(tests.join("SurfaceTouchTest.kt"))
+            .arg(tests.join("NativeSlotsTest.kt"))
             .arg("-d")
             .arg(&touch_classes),
-        "kotlinc SurfaceTouchTest",
+        "kotlinc SurfaceTouchTest and NativeSlotsTest",
     );
-    run_checked(
-        jdk.command("java")
-            .arg("-cp")
-            .arg(std::env::join_paths(touch_cp).unwrap())
-            .arg("exact.android.SurfaceTouchTest"),
-        "java SurfaceTouchTest",
-    );
+    for test in ["SurfaceTouchTest", "NativeSlotsTest"] {
+        run_checked(
+            jdk.command("java")
+                .arg("-cp")
+                .arg(std::env::join_paths(touch_cp).unwrap())
+                .arg(format!("exact.android.{test}")),
+            test,
+        );
+    }
     run_checked(
         // Compiled code keeps the first `SDK_INT` as a constant, and `SdkLevel` could not change it.
         jdk.command("java")
@@ -627,6 +635,21 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         r#"package exact.android
 
 import android.view.View
+
+object PlainEditorLines {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val edit = android.widget.TextView(null)
+        val field = SceneNode(1)
+        val natural = edit.lineHeight
+        for (line in listOf(20f, 60f, 0f)) {
+            field.lineHeight = line
+            syncFontLines(field, edit, 1.5f, 0)
+            val expected = if (line == 0f) natural else (line * 1.5f).toInt()
+            check(edit.lineHeight == expected) { "line height ${edit.lineHeight}, expected $expected" }
+        }
+    }
+}
 
 object PlainStubParityTest {
     @JvmStatic
@@ -849,6 +872,7 @@ object PlainStubParityTest {
         "AppSchemeStubKt.class",
         "AtomsStubKt.class",
         "BorderPatternStubKt.class",
+        "BoxListsStubKt.class",
         "BoxShadowStubKt.class",
         "ButtonValueStubKt.class",
         "UniformStubKt.class",
@@ -896,6 +920,7 @@ object PlainStubParityTest {
         "LayerPlacesStubKt.class",
         "LineRoomStubKt.class",
         "ListRevealsStubKt.class",
+        "ListStripStubKt.class",
         "LiveUpdateStubKt.class",
         "MarkdownFieldStubKt.class",
         "MaterialBackdropStubKt.class",
@@ -904,6 +929,8 @@ object PlainStubParityTest {
         "OpenUrlStubKt.class",
         "PageKeyframesStubKt.class",
         "PointerInputStubKt.class",
+        "NativeSlotsStubKt.class",
+        "SlottedChildStub.class",
         "PressDetailStubKt.class",
         "PressFeedbackStubKt.class",
         "ProgressStubKt.class",
@@ -956,6 +983,8 @@ object PlainStubParityTest {
     ] {
         fs::remove_file(android.join(file)).unwrap();
     }
+    assert!(!android.join("BoxListEntry.class").exists());
+    assert!(!android.join("RippleMatrices.class").exists());
     assert!(!android.join("MotionResults.class").exists());
     assert!(!android.join("TextureHolder.class").exists());
     assert!(!android.join("TextureHolderKt.class").exists());
@@ -972,6 +1001,7 @@ object PlainStubParityTest {
                 keyboard_callers.push(file.clone());
             }
             for name in [
+                "exact/android/BoxListsStubKt",
                 "motionTracks",
                 "readSceneCommands",
                 "applyFieldCommand",
@@ -1029,6 +1059,8 @@ object PlainStubParityTest {
                 "SharedElementsStub",
                 "ExitMotionStub",
                 "NodeViewsStubKt",
+                "\0\x1fexact/android/NativeSlotsStubKt",
+                "\0\x1eexact/android/SlottedChildStub",
                 "SpinbuttonStubKt",
                 "StateWordsStubKt",
                 "android/widget/CompoundButton",
@@ -1065,6 +1097,7 @@ object PlainStubParityTest {
                 "\0\u{1d}exact/android/BoxShadowStubKt",
                 "\0\u{19}exact/android/AtomsStubKt",
                 "\0\u{1e}exact/android/ScrollClipStubKt",
+                "\0\u{1d}exact/android/ListStripStubKt",
                 "\0\u{21}exact/android/DisplayCornerStubKt",
                 "\0\u{1e}exact/android/ScreenTurnStubKt",
                 "\0\u{1c}exact/android/PointersStubKt",
@@ -1303,6 +1336,22 @@ object PlainStubParityTest {
             .arg("exact.android.CanvasHandoffTest$PlainFling"),
         "java CanvasHandoffTest without list placement",
     );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(
+                std::env::join_paths([
+                    &gesture_classes,
+                    &plain_test_classes,
+                    &stub_classes,
+                    &android_jar,
+                    &stdlib,
+                ])
+                .unwrap(),
+            )
+            .arg("exact.android.PlainEditorLines"),
+        "java fixed editor without app fonts",
+    );
     host_classes::panel(&jdk, &java, &stub_kt, &gesture_classes, &android_jar);
     let press_classes = stage.0.join("press-classes");
     let mut press_kt = stub_kt.clone();
@@ -1352,34 +1401,7 @@ object PlainStubParityTest {
     // Compile and run VideoCanvasTest against a plain-video stub variant (real ExactVideoHost.kt +
     // ExactNativeViewHostStub.kt, EXACT_NATIVE_VIEWS_ENABLED = false) with ExactNativeViewHostStubKt.class
     // deleted to prove plain video apps keep full parity and zero native-view runtime dependencies.
-    let mut stub_video_kt: Vec<PathBuf> = stub_kt
-        .iter()
-        .filter(|p| {
-            !p.ends_with("ExactVideoHostStub.kt")
-                && !p.ends_with("GestureControllerStub.kt")
-                && !p.ends_with("ExactTransformsStub.kt")
-                && !p.ends_with("MaterialBackdropStub.kt")
-        })
-        .cloned()
-        .collect();
-    stub_video_kt.push(
-        root.join("android/hybrid/app/src/main/java/exact/android/video/ExactVideoControlsStub.kt"),
-    );
-    stub_video_kt
-        .push(root.join("android/hybrid/app/src/main/java/exact/android/video/VideoGeometry.kt"));
-    stub_video_kt
-        .push(root.join("android/hybrid/app/src/main/java/exact/android/video/VideoPositions.kt"));
-    stub_video_kt
-        .push(root.join("android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"));
-    stub_video_kt.push(java.join("media/PlaybackServiceStub.kt"));
-    stub_video_kt.push(java.join("media/MediaSource.kt"));
-    stub_video_kt.push(java.join("images/AppFiles.kt"));
-    stub_video_kt.push(java.join("GestureController.kt"));
-    stub_video_kt.push(java.join("GestureStyles.kt"));
-    stub_video_kt.push(java.join("transforms/ExactTransforms.kt"));
-    stub_video_kt.push(java.join("glass/MaterialBackdrop.kt"));
-    stub_video_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
-    stub_video_kt.sort();
+    let stub_video_kt = plain_video::sources(&java, &stub_kt);
     run_checked(
         kotlinc()
             .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])

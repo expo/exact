@@ -41,6 +41,10 @@
 //! and the paths at its two ends live beside it ([`crate::path`]). It is
 //! named by `transition` (never `@keyframes` yet), so it is outside
 //! [`Property::ALL`]; a `transition` row carries it by its own code.
+//!
+//! `visibility` is 1 for `visible` and 0 for `hidden`, and interpolates as a
+//! discrete step ([`Property::shown`]). It too is outside [`Property::ALL`],
+//! and `transition` and `@keyframes` rows carry it by a code of its own.
 
 /// One animatable property.
 #[repr(u8)]
@@ -110,6 +114,8 @@ pub enum Property {
     /// running transition's progress from one path to the next; the paths
     /// are [`crate::path::PathValue`]s the engine keeps beside it.
     D = 28,
+    /// CSS `visibility`: 1 is `visible` and 0 is `hidden`.
+    Visibility = 29,
 }
 
 macro_rules! property_names {
@@ -136,11 +142,12 @@ macro_rules! property_names {
 
 impl Property {
     /// The property numbered `slot` (its discriminant): every property,
-    /// [`Property::Layout`] and [`Property::D`] included.
+    /// those outside [`Property::ALL`] included.
     pub(crate) fn from_slot(slot: u32) -> Property {
         match slot {
             27 => Property::Layout,
             28 => Property::D,
+            29 => Property::Visibility,
             slot => Property::ALL[slot as usize],
         }
     }
@@ -190,8 +197,8 @@ impl Property {
     pub const COUNT: usize = 27;
 
     /// How many properties the engine has slots for: the wire's, then
-    /// [`Property::Layout`] and [`Property::D`].
-    pub const SLOTS: usize = Property::COUNT + 2;
+    /// [`Property::Layout`], [`Property::D`] and [`Property::Visibility`].
+    pub const SLOTS: usize = Property::COUNT + 3;
 
     /// The paint properties: repainted, never laid out. A native host's
     /// paint pass owns them (LLP 1062 D2): CSS's box colours and
@@ -238,6 +245,7 @@ impl Property {
         FontWeight => "font-weight",
         FontStretch => "font-stretch",
         FontVariationSettings => "font-variation-settings",
+        Visibility => "visibility",
     }
 
     /// The name a browser knows the property by: [`Property::name`], but
@@ -301,6 +309,15 @@ impl Property {
         )
     }
 
+    /// The value that an interpolated `value` shows. CSS steps `visibility`: whatever lies
+    /// between `hidden` and `visible` is visible (CSS Display 4 §4).
+    pub(crate) fn shown(self, value: Value) -> Value {
+        match self {
+            Property::Visibility => Value::scalar(f64::from(value.x > 0.0)),
+            _ => value,
+        }
+    }
+
     /// How many components the value carries: four for `translate` (its x
     /// and y lengths, then its x and y percentages of the box, which CSS
     /// interpolates componentwise as a `calc()`), two for `scale`, of which a gesture
@@ -323,7 +340,7 @@ impl Property {
     pub fn identity(self) -> Option<Value> {
         match self {
             Property::Translate => Some(Value::ZERO),
-            Property::Scale | Property::Opacity => Some(Value::scalar(1.0)),
+            Property::Scale | Property::Opacity | Property::Visibility => Some(Value::scalar(1.0)),
             Property::Rotate
             | Property::StrokeDashoffset
             | Property::R

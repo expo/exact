@@ -68,6 +68,7 @@ impl SourceMap {
         if selected {
             check_window_placement(plan, target, Some(self), &mut errors);
             check_sidebar(plan, target, Some(self), &mut errors);
+            check_templates(plan, target, Some(self), &mut errors);
         }
         check_node_features(full, target, Some(map), &mut errors);
         let refusal = |id, span, message| {
@@ -128,8 +129,6 @@ impl SourceMap {
         {
             errors.push(crate::module_targets::list_selection_refusal(target, span));
         }
-        let menu = sites.list_menu;
-        errors.extend(menu.and_then(|at| crate::module_targets::list_menu_refusal(target, at)));
         for only in crate::module_targets::APPLE_ONLY {
             errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));
         }
@@ -202,9 +201,13 @@ impl SourceMap {
         let reads = (apple || target == "windows")
             .then(|| map.share_reads(full, target))
             .unwrap_or_default();
-        if matches!(target, "ios" | "windows") {
+        // An Apple collection app has no file reader: its host's own refusal says so.
+        let collection = apple && map.collection_source().is_some();
+        if matches!(target, "ios" | "windows") && !sites.shown_files.is_empty() && !collection {
+            // Quick Look uses the same grants but does not enable file sharing.
+            let files = apple && !reads.is_empty() && map.shares_files_on(full, target);
             for (&call, (span, path)) in &sites.shown_files {
-                if !skips_share(full, call, target, false)
+                if !skips_share(full, call, target, files)
                     && (reads.is_empty()
                         || path.as_ref().is_some_and(|p| {
                             !crate::grants::share_permitted(&reads, p)
@@ -243,10 +246,12 @@ impl SourceMap {
             let mut unavailable = BTreeSet::new();
             let mut denied = BTreeSet::new();
             for (&call, paths) in &sites.share_files {
-                // A read grant alone cannot deliver a file to the native picker.
-                if !skips_share(full, call, target, false) {
+                if skips_share(full, call, target, !reads.is_empty()) {
+                    continue;
+                }
+                if !apple || map.collection_source().is_some() {
                     unavailable.extend(paths.iter().map(|(span, _)| *span));
-                } else if !reads.is_empty() && !skips_share(full, call, target, true) {
+                } else {
                     for (span, path) in paths {
                         if !crate::grants::share_permitted(&reads, path) {
                             denied.insert(*span);
@@ -255,6 +260,7 @@ impl SourceMap {
                 }
             }
             for span in unavailable {
+                let target = if apple { "a collection app" } else { target };
                 errors.push(refusal(
                     "share-file-target",
                     span,
@@ -327,18 +333,15 @@ impl SourceMap {
                 format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source, or target web, iOS, macOS or Android."),
             ));
         }
-        if let Some((span, name, font)) = sites.decoration_font.as_ref().filter(|_| target != "web")
+        if let Some((span, name, font)) = sites
+            .decoration_font
+            .as_ref()
+            .filter(|_| !matches!(target, "web" | "ios" | "macos" | "android"))
         {
-            let keep = match target {
-                "ios" | "macos" | "android" => {
-                    format!("`{font}` from the declaration to keep its colours")
-                }
-                _ => "`decorations` to keep the plain field".into(),
-            };
             errors.push(refusal(
                 "lower-decoration-style",
                 *span,
-                format!("`{target}` cannot draw the `{font}` of `decoration {name}` in a field. Remove {keep}, or target web."),
+                format!("`{target}` cannot draw the `{font}` of `decoration {name}` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS or Android."),
             ));
         }
         for (tag, uses) in &sites.svg_filters {
@@ -388,8 +391,17 @@ impl SourceMap {
                 .scale_pair
                 .and_then(|span| scale_pair_error(target, span)),
         );
-        if let Some((span, name)) = &sites.transform {
-            errors.extend(transform_list_error(target, name.as_deref(), *span));
+        if let Some((span, name)) = sites
+            .animated_transform
+            .as_ref()
+            .or(sites.transform.as_ref())
+        {
+            errors.extend(transform_list_error(
+                sites.animated_transform.is_some(),
+                target,
+                name.as_deref(),
+                *span,
+            ));
         }
         errors.extend(
             sites

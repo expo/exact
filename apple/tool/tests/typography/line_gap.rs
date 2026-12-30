@@ -9,10 +9,9 @@ const MEASURE: usize = 1;
 const LABELS: usize = 2;
 const WORKER: usize = 3;
 const HOOK: usize = 4;
+const EDITOR: usize = 6;
 
-#[test]
-#[ignore = "uses a dedicated iOS simulator for UIKit measurement and pixel readback"]
-fn every_line_has_the_height_that_its_fonts_give() {
+fn line_sources(entry: &str) -> [String; 8] {
     let read = |name: &str| fs::read_to_string(repo_root().join("apple").join(name)).unwrap();
     let worker = read("worker/CoreTextMeasure.swift");
     let host = worker
@@ -21,7 +20,7 @@ fn every_line_has_the_height_that_its_fonts_give() {
     let hooks = worker
         .find("@inline(__always) private func workerLabelText")
         .unwrap();
-    let sources = [
+    [
         ["TextMeasurement", "FittingWidth"]
             .map(|name| read(&format!("swift/{name}.swift")))
             .join("\n"),
@@ -32,6 +31,7 @@ fn every_line_has_the_height_that_its_fonts_give() {
             "swift/TextSelectionLayout",
             "fonts/LineHeight",
             "fonts/NormalBox",
+            "fonts/EditorLines",
             "fonts/NormalLine",
             "fonts/LineRoom",
         ]
@@ -46,11 +46,13 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ]
         .concat(),
         read("swift/TextStyle.swift"),
+        read("swift/GrowingTextArea.swift")
+            .split("extension SessionView")
+            .next()
+            .unwrap()
+            .to_owned(),
         [
-            &HARNESS.replace(
-                "static func main() {",
-                "static func main() {\n    lineGaps()",
-            ),
+            &HARNESS.replace("static func main() {", entry),
             include_str!("NaturalLines.swift"),
             include_str!("LineGap.swift"),
             include_str!("MixedLines.swift"),
@@ -58,7 +60,70 @@ fn every_line_has_the_height_that_its_fonts_give() {
             include_str!("../../../tests/swift/NarrowestWidths.swift"),
         ]
         .concat(),
-    ];
+    ]
+}
+
+#[test]
+#[ignore = "reads vertical columns from a UIKit label on the simulator"]
+fn vertical_japanese_preview() {
+    let mut sources = line_sources("static func main() {\n    verticalPreview()");
+    sources[7] += include_str!("VerticalPreview.swift");
+    let apple = repo_root().join("apple");
+    sources[HOOK] += &fs::read_to_string(apple.join("vertical/VerticalText.swift")).unwrap();
+    sources[HOOK] += &fs::read_to_string(apple.join("vertical/UIKitColumns.swift")).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let paths: Vec<_> = sources
+        .iter()
+        .enumerate()
+        .map(|(n, source)| {
+            let path = tmp.path().join(format!("Source{n}.swift"));
+            fs::write(&path, source).unwrap();
+            path
+        })
+        .collect();
+    let bin = tmp.path().join("columns");
+    let files: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
+    let sim = Simulator::fresh_named("w3-vertical-ios").unwrap();
+    let run = || {
+        compile_swift_with(&["TYPOGRAPHY", "FIELD"], &files, &bin);
+        simctl(&["spawn", &sim.id, bin.to_str().unwrap()])
+    };
+    let readings = run().unwrap();
+    assert!(readings.contains("VERTICAL_PASSED"), "{readings}");
+
+    for (at, find, replace, expected) in [
+        (
+            HOOK,
+            "layout.draw(ctx, in: rect, flush: flush)",
+            "",
+            "vertical column",
+        ),
+        (
+            WORKER,
+            "let vertical = usesColumns(paragraph)",
+            "let vertical = false",
+            "vertical size",
+        ),
+        (
+            LABELS,
+            "setColumns(label, 0, nil)",
+            "",
+            "recycled horizontal label",
+        ),
+    ] {
+        let seed = sources[at].replace(find, replace);
+        assert_ne!(seed, sources[at], "{find}");
+        fs::write(&paths[at], seed).unwrap();
+        let failure = run().expect_err(find).to_string();
+        assert!(failure.contains(&format!("FAIL: {expected}")), "{failure}");
+        fs::write(&paths[at], &sources[at]).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "uses a dedicated iOS simulator for UIKit measurement and pixel readback"]
+fn every_line_has_the_height_that_its_fonts_give() {
+    let sources = line_sources("static func main() {\n    lineGaps()");
     let tmp = tempfile::tempdir().unwrap();
     let sim = Simulator::fresh_named("line-gap").expect("owned simulator");
     let run = |flags: &[&str], changed: Option<(usize, String)>| {
@@ -82,6 +147,12 @@ fn every_line_has_the_height_that_its_fonts_give() {
 
     for (at, find, replace, expected) in [
         (
+            EDITOR,
+            "editorFallback(",
+            "ignoreFallback(",
+            "FAIL: text area",
+        ),
+        (
             LABELS,
             "CTFontGetLeading(font) > 0",
             "CTFontGetLeading(font) > 99",
@@ -95,13 +166,13 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             LABELS,
-            "strutted(paragraph, platformFont(id))",
+            "strutted(paragraph, platformFont(id), white)",
             "paragraph",
             "FAIL: mixed line",
         ),
         (
             LABELS,
-            "if line == nil { content = strutted(content, label.font) }",
+            "if line == nil && !section { content = strutted(content, label.font, white) }",
             "",
             "FAIL: mixed line",
         ),
@@ -113,13 +184,13 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             LABELS,
-            "fonts.contains(where: { CTFontGetLeading($0) > 0 })",
+            "fonts.contains(where: needsLineBox)",
             "false",
             "FAIL: mixed line",
         ),
         (
             LABELS,
-            "container.maximumNumberOfLines > 1, ",
+            "container.maximumNumberOfLines > 0, ",
             "false, ",
             "FAIL: mixed line",
         ),
@@ -149,7 +220,7 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             MEASURE,
-            "let own = p.field != 0",
+            "let own = p.field == 1",
             "let own = false",
             "FAIL: field 1",
         ),
@@ -168,19 +239,19 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             WORKER,
-            "field: paragraph.field != 0)\n          if",
-            "field: false)\n          if",
+            "field: paragraph.field)\n          if",
+            "field: 0)\n          if",
             "FAIL: field",
         ),
         (
             WORKER,
-            "ctFont, field: paragraph.field != 0",
+            "ctFont, field: paragraph.field == 1",
             "ctFont, field: false",
             "FAIL: field",
         ),
         (
             MEASURE,
-            "paragraph = strutted(paragraph, resolveFont(p.strut))",
+            "paragraph = strutted(\n          paragraph, resolveFont(p.strut), p.whitespace, editorWidth: p.field >= 2 ? width : nil)",
             "",
             "FAIL: mixed line",
         ),

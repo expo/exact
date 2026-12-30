@@ -299,10 +299,10 @@ impl<
             #[cfg(not(feature = "pointer-events"))]
             return self.release_slider(x);
             #[cfg(feature = "pointer-events")]
-            return self.pointer_lift(x, y, held);
+            return self.pointer_lift((x, y), at, held);
         }
         #[cfg(feature = "pointer-events")]
-        self.release_hold(x, y, held)?;
+        self.release_hold(at, held)?;
         match self.pressed.take() {
             Some(node) if !self.click_canceled && self.hit(x, y) == Some(node) => {
                 self.activate(node, (x, y), at, held)

@@ -138,7 +138,7 @@ impl CoreLayoutDriver {
                 continue;
             };
             #[cfg(exact_select_control)]
-            if button.kind == LayoutKind::Select {
+            if button.kind.is_select() {
                 self.refresh_select(id, key);
                 continue;
             }
@@ -379,7 +379,7 @@ impl CoreLayoutDriver {
                     self.nodes.find_mut(&key).unwrap().first_baseline = first;
                 }
             }
-            let mut any_moved = false;
+            let mut any_moved = core::mem::take(&mut self.refixed);
             let removals = res.receipts.iter().flat_map(|(_, _, receipt)| &receipt.ops);
             let removals = removals.map(|op| match *op {
                 ReceiptOp::Remove { key } => Some(key),
@@ -512,6 +512,10 @@ impl CoreLayoutDriver {
                         if let Some(child) = self.scene_slot((*child, 0)) {
                             dirty_seen.push(&mut dirty_emit, child);
                         }
+                    }
+                    // A fixed box further inside takes back what a box around it has moved.
+                    for &slot in &self.abs_nodes {
+                        dirty_seen.push(&mut dirty_emit, slot);
                     }
                 }
                 let output = delta.to_delta(slot);

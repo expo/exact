@@ -49,11 +49,23 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
   let turn = DispatchSpecificKey<Bool>()
   private var client: URLSession!, observer: CFRunLoopObserver?
   private var closed = false
-  public var picture: ((UnsafeMutableRawPointer) -> ((Data) -> Data?)?)?
+  #if CARRIER_DATA_ONLY
+    private var picture: ((UnsafeMutableRawPointer) -> ((Data) -> Data?)?)? { nil }
+    private struct Pending {
+      let raw: UnsafeMutableRawPointer
+      var picture: ((Data) -> Data?)? { nil }
+      init(raw: UnsafeMutableRawPointer, picture _: ((Data) -> Data?)?) {
+        self.raw = raw
+      }
+    }
+  #else
+    public var picture: ((UnsafeMutableRawPointer) -> ((Data) -> Data?)?)?
+    private typealias Pending = (raw: UnsafeMutableRawPointer, picture: ((Data) -> Data?)?)
+  #endif
   /// Runs after each pump, so after each turn, also one that sends and answers nothing.
   public var pumped: (() -> Void)?
   private var tasks: [UInt64: URLSessionDataTask] = [:]
-  private var requests: [Int: (raw: UnsafeMutableRawPointer, picture: ((Data) -> Data?)?)] = [:]
+  private var requests: [Int: Pending] = [:]
   private var bodies: [Int: Data] = [:], refusals: [Int: String] = [:]
   var responses: [Int: HTTPURLResponse] = [:]
   #if !CARRIER_CHECK && !DEVELOPMENT
@@ -501,7 +513,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
             }
             task.priority = 0.7
             tasks[ticket] = task
-            requests[task.taskIdentifier] = (raw, store)
+            requests[task.taskIdentifier] = Pending(raw: raw, picture: store)
             return true
           }
         }
@@ -532,7 +544,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       return false
     }
     tasks[ticket] = task
-    requests[task.taskIdentifier] = (raw, store)
+    requests[task.taskIdentifier] = Pending(raw: raw, picture: store)
     bodies[task.taskIdentifier] = Data()
     return true
   }
@@ -581,7 +593,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     _ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?
   ) {
     let id = task.taskIdentifier
-    guard let (raw, store) = requests.removeValue(forKey: id) else {
+    guard let pending = requests.removeValue(forKey: id) else {
       #if !CARRIER_CHECK && !DEVELOPMENT
         if let entry = preloadsByTask.removeValue(forKey: id) {
           entry.task = nil
@@ -595,6 +607,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       #endif
       return
     }
+    let raw = pending.raw
     let ticket = exact_carrier_ticket(raw)
     tasks.removeValue(forKey: ticket)
     let body = bodies.removeValue(forKey: id) ?? Data()
@@ -603,7 +616,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     let message = refusal ?? error?.localizedDescription
     let kind: UInt32 = refusal != nil ? 1 : (error as NSError?)?.code == NSURLErrorTimedOut ? 2 : 0
     let answer: Data?
-    if let store {
+    if let store = pending.picture {
       answer =
         message == nil && (200..<300).contains(response?.statusCode ?? 0) ? store(body) : Data()
     } else {

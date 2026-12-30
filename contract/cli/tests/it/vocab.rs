@@ -734,6 +734,11 @@ fn a_content_part_says_its_props_and_what_it_draws() {
 /// operations and the rules builders grepped for; `--all` is the full listing.
 #[test]
 fn no_name_prints_the_card_and_all_prints_every_table() {
+    let note = stdout(&vocab(&["template"]));
+    assert!(
+        note.contains("standalone iOS") && note.contains("scale"),
+        "{note}"
+    );
     let card = stdout(&vocab(&[]));
     assert!(card.len() <= 12 * 1024, "the card is {} bytes", card.len());
     for want in [
@@ -741,6 +746,7 @@ fn no_name_prints_the_card_and_all_prints_every_table() {
         "parseNumber(text) -> number?",
         "formatNumber(n,",
         "tags: attributes; on events",
+        "template: id width scale",
         "input: value type inputmode min max step",
         "parts: use X from \"exact:content\"",
         "EmptyState(symbol=\"symbol:sparkles\"",
@@ -1107,7 +1113,7 @@ fn transform_vocab_names_the_functions_and_the_individual_properties() {
             "at most 8 2D functions",
             "`skewX`",
             "translate=\"0px 25px\"",
-            "The web and Linux alone draw",
+            "The web, iOS, macOS and Linux draw",
         ] {
             assert!(note.contains(expected), "{expected}: {note}");
         }

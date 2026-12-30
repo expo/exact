@@ -683,7 +683,8 @@ component App:
             let drawn = matches!(lookup("style.transform"), Some(Lower::Paint(_)));
             assert_eq!(
                 drawn,
-                host == AdmissionHost::Gtk && cfg!(not(exact_core_product))
+                (matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || apple)
+                    && cfg!(not(exact_core_product))
             );
         } else {
             expected.remove("style.transform");
@@ -803,6 +804,8 @@ component App:
         }
         if host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.screencapture".into()));
+        }
+        if matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::UIKit) {
             assert!(expected.insert("prop.screenbrightness".into()));
         }
         if apple || host == AdmissionHost::AndroidCanvas {
@@ -811,8 +814,7 @@ component App:
             assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
         }
-        assert_eq!(lookup("style.text_decoration_color").is_some(), !apple);
-        assert!(!apple || expected.remove("style.text_decoration_color"));
+        assert!(lookup("style.text_decoration_color").is_some());
         let offset = matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Portable);
         assert_eq!(lookup("style.text_underline_offset").is_some(), offset);
         assert!(offset || expected.remove("style.text_underline_offset"));
@@ -823,6 +825,7 @@ component App:
             "style.font_variant_caps",
             "style.symbol_variant",
             "style.symbol_effect",
+            "style.symbol_scale",
             "style.symbol_value",
             "style.allows_tightening",
         ] {
@@ -898,7 +901,7 @@ component App:
         }
         assert!(expected.insert("table.restoration_state".into()));
         assert!(expected.insert("table.dials".into()));
-        if host == AdmissionHost::AndroidCanvas {
+        if apple || host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("table.surface_colors".into()));
         }
         if host == AdmissionHost::Portable {
@@ -1215,7 +1218,7 @@ fn wakelock_is_admitted_only_beside_a_linked_consumer() {
 }
 
 #[test]
-fn only_android_answers_what_an_element_asks_of_the_window() {
+fn each_host_answers_what_an_element_asks_of_the_window() {
     for (request, key) in [
         ("screencapture=\"none\"", "prop.screencapture"),
         ("screenbrightness=1", "prop.screenbrightness"),
@@ -1225,7 +1228,9 @@ fn only_android_answers_what_an_element_asks_of_the_window() {
         assert!(window_requests_required(&plan));
         for (name, host) in SCREEN_HOSTS {
             let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
-            let admitted = support::WINDOW_REQUESTS && host == AdmissionHost::AndroidCanvas;
+            let admitted = support::WINDOW_REQUESTS
+                && (host == AdmissionHost::AndroidCanvas
+                    || (key == "prop.screenbrightness" && host == AdmissionHost::UIKit));
             assert_eq!(!missing.contains_key(key), admitted, "{name} {key}");
         }
     }

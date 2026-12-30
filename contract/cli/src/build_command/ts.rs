@@ -90,12 +90,17 @@ pub(super) fn build(
     module: &Path,
     types: &str,
     secret_headers: std::collections::BTreeSet<String>,
+    excluding: &[String],
 ) -> Result<BuiltTs, CompileError> {
+    let manifest = map.admitted_manifest().map(|(manifest, _)| manifest);
+    if let Some(manifest) = manifest {
+        manifest
+            .admit_data_actor(true, options.dev || options.target == Some("web"))
+            .map_err(|why| error("contract-module-target-unsupported", why, module.to_str()))?;
+    }
     let driver = crate::ts_driver()
         .map_err(|missing| error(&missing.id, missing.message, module.to_str()))?;
-    let actor = map
-        .admitted_manifest()
-        .is_some_and(|(m, _)| !m.data_actor().is_empty());
+    let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
     let actor_native =
         actor && matches!(options.target, Some("ios" | "macos")) && options.map.is_none();
     let stateless_native = matches!(options.target, Some("ios" | "android" | "macos"))
@@ -124,6 +129,7 @@ pub(super) fn build(
         "contract_reads": map.api_bases().keys().collect::<Vec<_>>(),
         "sources": plan.sources.iter().map(|row| plan.str(row.name)).filter(|name|
             !exact_plan::host_owned_source(name)
+            && !excluding.iter().any(|own| own == name)
             && plan.module_named(name).is_none() && plan.fetch_named(name).is_none()
         ).collect::<Vec<_>>(),
         "dep_root": options.dep_root,

@@ -2,6 +2,10 @@ import UIKit
 
 private func variableSymbol<T>(_: String, _: T, _: UIImage.SymbolConfiguration?) -> UIImage? { nil }
 
+@inline(__always) private func scaledSymbol<T>(_ font: T, _: UInt32) -> T { font }
+
+@inline(__always) private func updateBorrowedPicture<T>(_: T) {}
+
 final class SceneImageView: UIImageView {
   #if IMAGE_CONTROL_HIT
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -16,7 +20,8 @@ final class SceneImageView: UIImageView {
   #endif
   var edgeBindings: [NSLayoutConstraint] = []
   private var backdrop: (UIView, UIImageView)?
-  private var symbolValue: UInt32 = 0
+  // The variable value uses 30 bits. The remaining two hold the optical scale.
+  private var symbolKey: UInt32 = 0
   var imageEdges: UInt32 = 0 {
     didSet { if imageEdges != oldValue { remountEdges() } }
   }
@@ -97,9 +102,11 @@ final class SceneImageView: UIImageView {
   var hasDeferredLazyLoad: Bool { deferredLazySize != nil }
   private var deferredLazySize: CGSize? { didSet { noteWait() } }
   private var waits = false
+  var waitsForPicture: Bool { interest != nil || assetInterest != nil }
   /// Keeps this view in the loader's list while it waits, so that a scroll need not look for it.
   private func noteWait() {
-    let now = interest != nil || assetInterest != nil || deferredLazySize != nil
+    if waits && !waitsForPicture { updateBorrowedPicture(self) }
+    let now = waitsForPicture || deferredLazySize != nil
     guard now != waits else { return }
     waits = now
     if now { loader?.waiting.add(self) } else { loader?.waiting.remove(self) }
@@ -111,7 +118,8 @@ final class SceneImageView: UIImageView {
   var symbolSource: String { source }
   var symbolFace: UIImageView { backdrop?.1 ?? self }
   private var symbolFont: UIFont?
-  private var pixels = CGSize.zero, natural = CGSize.zero
+  private var pixels = CGSize.zero
+  private(set) var natural = CGSize.zero
   var nearbySpec: (url: URL, pixels: CGSize, fit: UInt32, scale: CGFloat)? {
     guard kind == 0, !lazyLoading, pixels != .zero, let url = URL(string: source),
       url.scheme == "https" || url.scheme == "http", url.host != nil
@@ -186,8 +194,8 @@ final class SceneImageView: UIImageView {
     clearImageScopeTint()
     clearLoadFailure()
   }
-  func shows(symbol: String, _ font: UIFont?) -> Bool {
-    symbolFont == font && source.utf8.elementsEqual(symbol.utf8)
+  func shows(symbol: String, _ font: UIFont?, _ scale: UInt32) -> Bool {
+    symbolFont == font && symbolKey >> 30 == scale && source.utf8.elementsEqual(symbol.utf8)
   }
   /// UIKit draws a symbol again when its image or size changes. A view whose next item shows
   /// the same symbol keeps both and drops the rest of what the leaving item set. The entering
@@ -227,6 +235,7 @@ final class SceneImageView: UIImageView {
     cancelImageRequest()
     deferredLazySize = nil
     symbolFont = nil
+    symbolKey = 0
     (source, displayedImage, pixels, natural) = ("", nil, .zero, .zero)
   }
   func retireImage(keepingDisplay: Bool) {
@@ -258,7 +267,8 @@ final class SceneImageView: UIImageView {
   func configure(
     source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,
     loader: ImageLoader, initialSize: CGSize? = nil, lazy: Bool = false,
-    symbolFont: UIFont? = nil, symbolValue: UInt32 = 0, onNatural: ((CGSize?) -> Void)? = nil
+    symbolFont: UIFont? = nil, symbolValue: UInt32 = 0, symbolScale: UInt32 = 0,
+    onNatural: ((CGSize?) -> Void)? = nil
   ) {
     self.lazyLoading = lazy
     let refit = self.fit != fit
@@ -294,11 +304,14 @@ final class SceneImageView: UIImageView {
       }
       if source.isEmpty { onNatural?(nil) }
     }
-    let fontChanged = kind == 2 && self.symbolFont != symbolFont
-    if kind == 2, !source.isEmpty, changed || fontChanged || self.symbolValue != symbolValue {
+    let key = symbolValue | symbolScale << 30
+    let fontChanged =
+      kind == 2 && (self.symbolFont != symbolFont || symbolKey >> 30 != symbolScale)
+    if kind == 2, !source.isEmpty, changed || fontChanged || symbolKey != key {
       self.symbolFont = symbolFont
-      self.symbolValue = symbolValue
-      let configuration = symbolFont.map { UIImage.SymbolConfiguration(font: $0) }
+      symbolKey = key
+      let configuration = scaledSymbol(
+        symbolFont.map { UIImage.SymbolConfiguration(font: $0) }, symbolScale)
       func symbol() -> UIImage? {
         symbolNamed(source) {
           variableSymbol($0, symbolValue, configuration)
@@ -346,6 +359,7 @@ final class SceneImageView: UIImageView {
     #endif
     if kind != 2 { requestIfSized(false, in: bounds.size) }
     updateMode()
+    updateBorrowedPicture(self)
   }
   func refreshStandIn() {
     updateMode()

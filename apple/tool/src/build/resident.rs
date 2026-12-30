@@ -33,7 +33,7 @@ impl Resident {
         !super::has_shader(plan)
             && !publication::supports_multiple_scenes(plan)
             && !bundle.join("canvas-drawers.json").exists()
-            && !bundle.join("app.ibc").exists()
+            && (!bundle.join("app.ibc").exists() || bundle.join(app_code::IOS_BUNDLED).exists())
     }
 
     pub fn app_sources(bytes: &[u8]) -> Result<Vec<String>> {
@@ -41,8 +41,8 @@ impl Resident {
     }
     pub fn check(session: &str, app: &Path) -> Result<()> {
         Self::validate(session, app)?;
-        let (manifest, plan, map) = Self::source_plan(app, admit_manifest(app)?)?;
-        check_swift(app, &manifest, &plan, &map)
+        let (manifest, plan, map) = Self::source_plan(app, admit_manifest(app)?, None)?;
+        check_swift(app, &manifest, &plan, &map, true)
     }
     pub(super) fn validate(session: &str, app: &Path) -> Result<()> {
         let valid = session
@@ -55,8 +55,8 @@ impl Resident {
     }
     pub fn preflight(session: &str, app: &Path) -> Result<Option<PathBuf>> {
         Self::validate(session, app)?;
-        let (manifest, plan, map) = Self::source_plan(app, admit_manifest(app)?)?;
-        check_swift(app, &manifest, &plan, &map)?;
+        let (manifest, plan, map) = Self::source_plan(app, admit_manifest(app)?, None)?;
+        check_swift(app, &manifest, &plan, &map, true)?;
         let (_, mut admission) = Self::admission(app, &manifest, &plan, &map, false)?;
         let names = exact_core_plan::app_sources(&plan);
         if names.is_empty() {
@@ -76,14 +76,25 @@ impl Resident {
         Ok(worker.ok())
     }
     pub fn preflight_interactive(session: &str, app: &Path) -> Result<InteractivePreview> {
+        Self::preflight_selection(session, app, None)
+    }
+
+    pub fn preflight_selection(
+        session: &str,
+        app: &Path,
+        name: Option<&str>,
+    ) -> Result<InteractivePreview> {
         Self::validate(session, app)?;
         let manifest = read_manifest(app)?;
-        if super::keeps_secrets(app) {
+        if name.is_none() && super::keeps_secrets(app) {
             super::check_secret_owner(&manifest).map_err(Failure::check)?;
         }
-        let (manifest, plan, map) = Self::source_plan(app, manifest)?;
-        let host = match Self::prebuilt_host(app, &manifest, &plan, &map) {
-            Err(error) if links_whole_apps() && runs_standalone(&plan, &map, app) => {
+        let (manifest, plan, map) = Self::source_plan(app, manifest, name)?;
+        let uses_app_code = name.is_none() || exact_core_plan::has_app_sources(&plan);
+        let host = match Self::prebuilt_host(app, &manifest, &plan, &map, uses_app_code) {
+            Err(error)
+                if name.is_none() && links_whole_apps() && runs_standalone(&plan, &map, app) =>
+            {
                 InteractiveHost::Standalone(error.to_string())
             }
             host => host?,
@@ -101,17 +112,24 @@ impl Resident {
         manifest: &contract::Manifest,
         plan: &exact_plan::Plan,
         map: &contract::SourceMap,
+        uses_app_code: bool,
     ) -> Result<InteractiveHost> {
         check_manifest(manifest)?;
+        if uses_app_code {
+            app_code::check_ios(app, manifest, false, false).map_err(Failure::check)?;
+        }
         reject_if!(links_whole_apps() && manifest.watch()?.is_some_and(|entry| entry.syncs()) =>
             Failure::check("watch.sync needs the phone app’s WatchConnectivity delegate. Run exact dev ios from an Exact checkout on a Mac."));
         reject_if!(exact_core_plan::has_app_sources(plan) && queries::package(app, manifest).is_some() =>
             Failure::check("Live queries from rust.module.package need the app’s Rust crate. Run from an Exact checkout on a Mac."));
-        let host = match check_swift(app, manifest, plan, map) {
+        let host = match check_swift(app, manifest, plan, map, uses_app_code) {
             Ok(()) => {
                 let (draws, admission) = Self::admission(app, manifest, plan, map, true)?;
                 admission.finish()?;
                 if draws {
+                    if uses_app_code {
+                        app_code::check_ios(app, manifest, false, true).map_err(Failure::check)?;
+                    }
                     check_canvas(plan)?;
                 }
                 InteractiveHost::Resident
@@ -129,6 +147,7 @@ impl Resident {
     fn source_plan(
         app: &Path,
         manifest: contract::Manifest,
+        name: Option<&str>,
     ) -> Result<(contract::Manifest, exact_plan::Plan, contract::SourceMap)> {
         let id = &manifest.id;
         reject_if!(!id.split('.').all(|label| {
@@ -139,7 +158,8 @@ impl Resident {
         }) =>
             "open ios: invalid app.id; repair ASCII labels in app.json".into());
         let entry = app.join("app.contract");
-        let (plan, map) = origin::compile(&entry, origin::Target::Resident, |errors| {
+        let target = name.map_or(origin::Target::Resident, origin::Target::Preview);
+        let (plan, map) = origin::compile(&entry, target, |errors| {
             let findings = errors
                 .into_iter()
                 .map(|error| {
@@ -159,6 +179,11 @@ impl Resident {
                 .collect();
             Failure::Admission(findings)
         })?;
+        let manifest = if name.is_some() {
+            preview_manifest(&map)?
+        } else {
+            manifest
+        };
         Ok((manifest, plan, map))
     }
     /// Whether the app draws a canvas, and what its host cannot do.
@@ -193,6 +218,30 @@ impl Resident {
         interactive: bool,
         stage: impl FnMut(&str) -> Result<()>,
     ) -> Result<Publication> {
+        let mode = if interactive {
+            prebuilt::Mode::Live(None)
+        } else {
+            prebuilt::Mode::Session
+        };
+        Self::stamp_selection(session, out, app, mode, stage)
+    }
+
+    pub fn launch_selection(
+        session: &str,
+        out: &Path,
+        app: &Path,
+        name: Option<&str>,
+    ) -> Result<Publication> {
+        Self::stamp_selection(session, out, app, prebuilt::Mode::Live(name), |_| Ok(()))
+    }
+
+    fn stamp_selection(
+        session: &str,
+        out: &Path,
+        app: &Path,
+        mode: prebuilt::Mode<'_>,
+        stage: impl FnMut(&str) -> Result<()>,
+    ) -> Result<Publication> {
         Self::validate(session, app)?;
         let output = Output::claim(out)?;
         let source = out.join("source/app.contract");
@@ -200,15 +249,7 @@ impl Resident {
             fs::remove_dir_all(source.parent().unwrap())?;
         }
         copy(app, source.parent().unwrap())?;
-        prebuilt::stamp_with(
-            session,
-            || Ok(output),
-            &source,
-            app,
-            interactive,
-            stage,
-            None,
-        )
+        prebuilt::stamp_with(session, || Ok(output), &source, app, mode, stage, None)
     }
 }
 /// Whether the app runs when the checkout links it whole. A collection needs its server, and no
@@ -248,7 +289,7 @@ fn resident_links() -> exact_core_plan::Links {
         .with_clipboard_writer(true)
         .with_wakelock(true)
         .with_orientationlock(true);
-    links.native = Some(&exact_core_plan::native_tables::NativeTables::COMMAND_OBSERVER);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_OBSERVER);
     links
 }
 
@@ -366,7 +407,14 @@ pub(super) fn admit_manifest(app: &Path) -> Result<contract::Manifest> {
     Ok(manifest)
 }
 
-fn read_manifest(app: &Path) -> Result<contract::Manifest> {
+pub(super) fn preview_manifest(map: &contract::SourceMap) -> Result<contract::Manifest> {
+    let (manifest, _) = map
+        .admitted_manifest()
+        .ok_or("missing manifest for the selected preview")?;
+    Ok(manifest.clone())
+}
+
+pub(super) fn read_manifest(app: &Path) -> Result<contract::Manifest> {
     let manifest = contract::Manifest::read(app)?;
     if exact_apple_stamp::icons::has_alternates(&manifest.json) {
         exact_apple_stamp::icons::catalog(app, &manifest.json, false).map_err(Failure::check)?;
@@ -378,7 +426,7 @@ fn read_manifest(app: &Path) -> Result<contract::Manifest> {
 pub(super) const DRAWS_IN_RUST: &str = "The resident iOS host cannot mount the `worlds` or `surfaces` of app.json. Remove them, or build a standalone app from the root of an Exact checkout with `cargo run --locked -p exact-apple-tool -- build simulator --app PATH/app.contract core`.";
 
 /// What a host that is linked before it has seen the app cannot take from its manifest.
-fn check_manifest(manifest: &contract::Manifest) -> Result<()> {
+pub(super) fn check_manifest(manifest: &contract::Manifest) -> Result<()> {
     reject_if!(manifest.draws_in_rust() => Failure::check(DRAWS_IN_RUST));
     reject_if!(manifest.json.pointer("/host/ios/widgetBundle").is_some() =>
         Failure::check("The resident host cannot embed host.ios.widgetBundle. Run `exact build ios --sdk simulator` for a standalone app."));
@@ -423,9 +471,14 @@ pub(super) fn check_swift(
     manifest: &contract::Manifest,
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
+    uses_app_code: bool,
 ) -> Result<()> {
     use exact_apple_stamp::plist::{bundle_id_override, sanitize_bundle_stem};
-    check_kept_secrets(app)?;
+    reject_if!(exact_core_plan::host_facts::reads_frames(plan) =>
+        Failure::check("`exactFrames()` needs a window counter. Build a standalone iOS app from source."));
+    if uses_app_code {
+        check_kept_secrets(app)?;
+    }
     exact_apple_stamp::clipboard_writer(plan, &manifest.json).map_err(Failure::check)?;
     let packages = plan.package_extensions();
     if manifest.json.get("protocol_handlers").is_some()
@@ -574,6 +627,13 @@ fn inspect(
             admission.push(error, located(AdmissionSite::Node(node), &message));
         }
     }
+    for refusal in exact_core_link::uikit_vertical_refusals(plan) {
+        let message = format!("{}. {}", refusal.message, refusal.repair);
+        for site in refusal.sites {
+            let detail = located(site, &message);
+            admission.push(detail.clone().into(), detail);
+        }
+    }
     let live_core = live && canvas.drawers.is_empty();
     if !live_core && exact_core_plan::clipboard_writer_required(plan) {
         let message = if canvas.drawers.is_empty() {
@@ -584,19 +644,23 @@ fn inspect(
         admission.push(message.into(), message.into());
     }
     let checks = [
-        sharing::command_refusal(plan, !canvas.drawers.is_empty(), false),
+        sharing::command_refusal(plan, !canvas.drawers.is_empty(), false)
+            .or_else(|| classify::unlinked_template(plan)),
         classify::unlinked_list_strip(plan),
         classify::unlinked_list_placement(plan),
         classify::unlinked_list_pins(plan),
         classify::unlinked_list_selection(plan),
         classify::unlinked_geometry(plan),
         classify::unlinked_wakelock(plan),
+        classify::unlinked_brightness(plan),
+        classify::unlinked_scene_capture(plan),
         // Only the host that a person runs links the player.
         classify::unlinked_sounds(plan).filter(|_| !live_core),
         classify::unlinked_audio(plan),
         classify::unlinked_video_policy(plan),
         classify::unlinked_video_seek(plan),
         classify::unlinked_video_events(plan),
+        classify::unlinked_video_start(plan),
         classify::unlinked_video_poster(plan),
         classify::unlinked_video_part(plan),
         classify::unlinked_video_picture(plan),

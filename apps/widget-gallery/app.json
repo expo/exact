@@ -1,0 +1,43 @@
+{
+  "app": {
+    "name": "Widget Gallery",
+    "id": "org.example.widgetgallery"
+  },
+  "host": {
+    "macos": {
+      "minimumOS": "14.0",
+      "window": {
+        "width": 820,
+        "height": 720,
+        "minWidth": 400,
+        "minHeight": 380
+      }
+    }
+  },
+  "widgets": [
+    {"kind": "flight", "title": "Flight", "families": ["systemMedium"], "component": "Flight", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "pickup", "title": "Order pickup", "families": ["systemMedium"], "component": "Pickup", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "glucose", "title": "Glucose", "families": ["systemMedium"], "component": "Glucose", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "delivery", "title": "Delivery", "families": ["systemMedium"], "component": "Delivery", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "rail", "title": "Rail line", "families": ["systemMedium"], "component": "Rail", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "espresso", "title": "Espresso", "families": ["systemMedium"], "component": "Espresso", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "flyover", "title": "ISS flyover", "families": ["systemMedium"], "component": "Flyover", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "workout", "title": "Workout", "families": ["systemMedium"], "component": "Workout", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "daylight", "title": "Daylight", "families": ["systemMedium"], "component": "Daylight", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "pressure", "title": "Blood pressure", "families": ["systemMedium"], "component": "Pressure", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "parking", "title": "Parking meter", "families": ["systemMedium"], "component": "Parking", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "circuit", "title": "Lap times", "families": ["systemMedium"], "component": "Circuit", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "direction", "title": "Next turn", "families": ["systemSmall"], "component": "Direction", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "boarding", "title": "Boarding", "families": ["systemSmall"], "component": "Boarding", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "parcel", "title": "Parcel", "families": ["systemSmall"], "component": "Parcel", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "intervals", "title": "Intervals", "families": ["systemSmall"], "component": "Intervals", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "mountain", "title": "Mountain time", "families": ["systemSmall"], "component": "Mountain", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "drive", "title": "Driving route", "families": ["systemMedium"], "component": "Drive", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "reading", "title": "Glucose reading", "families": ["systemSmall"], "component": "Reading", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "cycling", "title": "Cycling", "families": ["systemSmall"], "component": "Cycling", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "transit", "title": "Next train", "families": ["systemSmall"], "component": "Transit", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "pulse", "title": "Heart rate", "families": ["systemSmall"], "component": "Pulse", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "dropoff", "title": "Ride drop-off", "families": ["systemMedium"], "component": "Dropoff", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}},
+    {"kind": "car", "title": "Car location", "families": ["systemSmall"], "component": "Car", "props": "Sample", "refresh": "samples", "preview": {"phase": 12}}
+  ]
+}

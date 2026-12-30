@@ -1,5 +1,8 @@
 [package]
 name = "exact-android"
+# Add new suites to tests/all.rs. Keep build_script, exit-77/JVM and self-re-executing suites separate,
+# and those that a scheduled command runs beside the library or another suite.
+autotests = false
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -48,8 +51,17 @@ exact-plan = { path = "../../plan" }
 exact-route = { path = "../../route" }
 exact-scene = { path = "../../scene" }
 
-[target.'cfg(target_os = "android")'.dependencies]
+[target.'cfg(any(target_os = "android", exact_app_library))'.dependencies]
 libc = { version = "0.2", default-features = false }
+
+[target.'cfg(all(exact_app_library, not(exact_app_http)))'.dependencies]
+exact-library-session = { path = "../../app-library/session" }
+
+[target.'cfg(all(exact_app_library, exact_app_http))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["http"] }
+
+[target.'cfg(exact_app_http)'.dependencies]
+exact-js-ibex = { path = "../../js/ibex", default-features = false }
 
 [target.'cfg(not(exact_core_product))'.dependencies]
 exact-core-link = { path = "../../engine/core-link" }
@@ -83,7 +95,7 @@ getrandom = "0.4"
 exact-origin-state = { path = "../../engine/origin-state" }
 
 [target.'cfg(exact_app_download)'.dependencies]
-exact-js-ibex = { path = "../../js/ibex", features = ["reply-files"] }
+exact-js-ibex = { path = "../../js/ibex", default-features = false, features = ["reply-files"] }
 
 [target.'cfg(exact_activities)'.dependencies]
 exact-js-value = { path = "../../js/value" }
@@ -98,6 +110,8 @@ exact-plan-observe = { path = "../../plan/observe" }
 [dev-dependencies]
 base64 = "0.23"
 exact-grants = { path = "../../grants" }
+exact-app = { path = "../../app-library/sdk" }
+exact-library-abi = { path = "../../app-library/abi" }
 exact-plan-observe = { path = "../../plan/observe" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 contract = { path = "../../contract/cli" }
@@ -218,6 +232,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_vector_loops)',
   'cfg(exact_dynamic_colours)',
   'cfg(exact_no_scene_colours)',
+  'cfg(exact_box_transforms)',
   'cfg(exact_transforms)',
   'cfg(exact_gradients)',
   'cfg(exact_background_layers)',
@@ -247,9 +262,12 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_swipe_rows)',
   'cfg(exact_swipe_toggles)',
   'cfg(exact_back_fence)',
+  'cfg(exact_native_slots)',
   'cfg(exact_native_views)',
   'cfg(exact_local_calls)',
   'cfg(exact_no_module_calls)',
+  'cfg(exact_app_library)',
+  'cfg(exact_app_code_dev)',
   'cfg(exact_app_http)',
   'cfg(exact_app_upload)',
   'cfg(exact_app_download)',
@@ -278,3 +296,99 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_geometry_observers)',
   'cfg(exact_viewport_scheme)',
 ] }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "collection"
+path = "tests/collection.rs"
+
+[[test]]
+name = "dashes"
+path = "tests/dashes.rs"
+
+[[test]]
+name = "defect_assistive_tree"
+path = "tests/defect_assistive_tree.rs"
+
+[[test]]
+name = "defect_control_writer_parity"
+path = "tests/defect_control_writer_parity.rs"
+
+[[test]]
+name = "defect_dropped_back_or_dismissal_focus"
+path = "tests/defect_dropped_back_or_dismissal_focus.rs"
+
+[[test]]
+name = "defect_ime_composition"
+path = "tests/defect_ime_composition.rs"
+
+[[test]]
+name = "defect_inactive_route_paint_through"
+path = "tests/defect_inactive_route_paint_through.rs"
+
+[[test]]
+name = "defect_quiet_scroll_wake"
+path = "tests/defect_quiet_scroll_wake.rs"
+
+[[test]]
+name = "defect_rtl_bidi_composition"
+path = "tests/defect_rtl_bidi_composition.rs"
+
+[[test]]
+name = "defect_spurious_history_entries"
+path = "tests/defect_spurious_history_entries.rs"
+
+[[test]]
+name = "dialogs"
+path = "tests/dialogs.rs"
+
+[[test]]
+name = "dynamic_colours"
+path = "tests/dynamic_colours.rs"
+
+[[test]]
+name = "flight_1247"
+path = "tests/flight_1247.rs"
+
+[[test]]
+name = "jvm_regressions"
+path = "tests/jvm_regressions.rs"
+
+[[test]]
+name = "list_reveals"
+path = "tests/list_reveals.rs"
+
+[[test]]
+name = "material"
+path = "tests/material.rs"
+
+[[test]]
+name = "native_views"
+path = "tests/native_views.rs"
+
+[[test]]
+name = "orientation_requests"
+path = "tests/orientation_requests.rs"
+
+[[test]]
+name = "predictive_back"
+path = "tests/predictive_back/main.rs"
+
+[[test]]
+name = "session"
+path = "tests/session.rs"
+
+[[test]]
+name = "uniform"
+path = "tests/uniform.rs"
+
+[[test]]
+name = "updates"
+path = "tests/updates.rs"
+
+[[test]]
+name = "vectors"
+path = "tests/vectors.rs"

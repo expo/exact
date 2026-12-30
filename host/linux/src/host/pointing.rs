@@ -1,7 +1,7 @@
 //! A mouse over a window: scroll bars, hover, the cursor and sideways travel (LLP 1271.005).
 use super::*;
 use crate::bars::{bars, Axis};
-use crate::snap::stops;
+use crate::snap::{stops, Stops};
 
 /// One notch of a wheel, which a snapping scroller takes as one step.
 const NOTCH: f32 = 48.;
@@ -240,6 +240,16 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
 
     /// Where `by` takes a scroller on one axis, if it moves that way.
     pub(super) fn destination(&self, node: u32, axis: Axis, by: f32) -> Option<f32> {
+        self.rests(node, axis, by, Stops::step)
+    }
+
+    fn rests(
+        &self,
+        node: u32,
+        axis: Axis,
+        by: f32,
+        rest: impl Fn(&Stops, f32, f32, f64, f64) -> Option<f32>,
+    ) -> Option<f32> {
         let (from, most, page) = self.extent(node, axis)?;
         let wanted = (from + by).clamp(0., most);
         if wanted == from {
@@ -249,7 +259,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         if stops.is_empty() {
             return Some(wanted);
         }
-        let next = stops.step(from, wanted, page.into(), (most + page).into());
+        let next = rest(stops, from, wanted, page.into(), (most + page).into());
         // A list that holds only the rows near its port may not know the next stop.
         next.or_else(|| self.engine.holds_window(node).then_some(wanted))
     }
@@ -257,6 +267,13 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     /// Move one pane by a distance, respecting its snap positions.
     pub fn travel(&mut self, node: u32, axis: Axis, by: f32) {
         if let Some(wanted) = self.destination(node, axis, by) {
+            self.place(node, axis, wanted);
+        }
+    }
+
+    /// Move one pane by the distance that an action asked for.
+    pub(super) fn move_by(&mut self, node: u32, axis: Axis, by: f32) {
+        if let Some(wanted) = self.rests(node, axis, by, Stops::moved) {
             self.place(node, axis, wanted);
         }
     }

@@ -227,6 +227,8 @@ enum Request {
     #[cfg(feature = "data-actor")]
     Reset(actor::Scope),
     #[cfg(feature = "data-actor")]
+    Pull(exact_js_ibex::actor::ActorTicket, bool),
+    #[cfg(feature = "data-actor")]
     Close,
     #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
     Complete(modules::Completion),
@@ -271,6 +273,8 @@ impl Worker {
     ) -> Result<Self, String> {
         let (requests, receive) = mpsc::channel();
         let (send, replies) = mpsc::channel();
+        #[cfg(feature = "data-actor")]
+        let (publish, reads) = mpsc::channel();
         #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
         let (dispatch, nested) = mpsc::channel();
         #[cfg(feature = "data-actor")]
@@ -386,6 +390,13 @@ impl Worker {
                             answers
                         }
                         #[cfg(feature = "data-actor")]
+                        Request::Pull(ticket, cancel) => {
+                            let (answers, dispatched) =
+                                jobs.actor.pull(ticket, cancel, &jobs.dispatch);
+                            wake_empty = dispatched;
+                            answers
+                        }
+                        #[cfg(feature = "data-actor")]
                         Request::Reset(scope) => jobs.actor.reset(scope),
                         #[cfg(feature = "data-actor")]
                         Request::Close => break,
@@ -426,7 +437,7 @@ impl Worker {
                         }
                     };
                     #[cfg(feature = "data-actor")]
-                    if answers.is_empty() && !wake_empty {
+                    if !jobs.actor.publish(&publish) && answers.is_empty() && !wake_empty {
                         continue;
                     }
                     if !answers.is_empty() && send.send(answers).is_err() {
@@ -460,7 +471,7 @@ impl Worker {
             #[cfg(exact_live_queries)]
             awaited,
             #[cfg(feature = "data-actor")]
-            issued: actor::Issued::new(sources),
+            issued: actor::Issued::new(sources, reads),
             #[cfg(feature = "data-actor")]
             scope,
             #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
@@ -546,6 +557,14 @@ impl Worker {
             .map(move |work| work.bind(self.requests.clone()))
     }
 
+    fn idle(&self) -> bool {
+        #[cfg(feature = "data-actor")]
+        let live = self.issued.live_reads();
+        #[cfg(not(feature = "data-actor"))]
+        let live = 0;
+        self.waiting == live
+    }
+
     fn pump(&mut self, session: &mut Session) -> Result<(), String> {
         #[cfg(exact_app_library)]
         {
@@ -568,6 +587,22 @@ impl Worker {
             let pending = session.modules.as_mut().ok_or("provider host missing")?;
             pending.inbox.push(work);
         }
+        #[cfg(feature = "data-actor")]
+        // A pull can answer immediately. Leave that value for the next wake.
+        for update in self.issued.reads.try_iter().collect::<Vec<_>>() {
+            let settle = session.settler();
+            let loaded = session.engine()?;
+            let before = loaded.engine.next_turn_index();
+            if self
+                .issued
+                .publish(&mut loaded.engine, update, &self.requests)?
+            {
+                self.waiting -= 1;
+            }
+            if before != loaded.engine.next_turn_index() {
+                settle(loaded);
+            }
+        }
         self.exchange(|_worker, answers| {
             for (ticket, reply) in answers {
                 // Only the engine can decide whether a reply still applies after navigation.
@@ -575,12 +610,21 @@ impl Worker {
                 let loaded = session.engine()?;
                 let before = loaded.engine.next_turn_index();
                 #[cfg(feature = "data-actor")]
+                let retry = _worker
+                    .issued
+                    .stale(ticket.info().ticket, loaded.engine.navigation_epoch())
+                    && loaded.engine.retry_actor_read(&ticket);
+                #[cfg(feature = "data-actor")]
                 let reply = _worker.issued.settle(
                     ticket.info().ticket,
                     loaded.engine.navigation_epoch(),
                     reply,
                 );
-                let _ = loaded.engine.deliver(&ticket, reply);
+                #[cfg(not(feature = "data-actor"))]
+                let retry = false;
+                if !retry {
+                    let _ = loaded.engine.deliver(&ticket, reply);
+                }
                 if before != loaded.engine.next_turn_index() {
                     settle(loaded);
                 }
@@ -590,6 +634,7 @@ impl Worker {
                 // A reply handler can itself reset navigation before issuing the next call.
                 let engine = &mut session.engine()?.engine;
                 engine.sync_auth_fence();
+                _worker.issued.cancel_left(engine, &_worker.requests)?;
                 let epoch = engine.navigation_epoch();
                 if epoch != _worker.scope.epoch {
                     _worker.scope.advance(epoch);
@@ -602,7 +647,7 @@ impl Worker {
             // With no query out, a source that wakes faster than it answers still gets its answers
             // shown.
             #[cfg(exact_live_queries)]
-            if _worker.waiting == 0 && _worker.woken.swap(false, Ordering::AcqRel) {
+            if _worker.idle() && _worker.woken.swap(false, Ordering::AcqRel) {
                 let settle = session.settler();
                 let loaded = session.engine()?;
                 if loaded.engine.refresh_app_sources() {
@@ -848,7 +893,9 @@ pub unsafe extern "C" fn exact_mac_calls_start(
         notify,
         release,
     };
-    if (!cfg!(exact_live_queries) && (plan.is_null() || plan_len == 0))
+    if (!(cfg!(exact_live_queries)
+        || (cfg!(exact_app_library) && !cfg!(feature = "ibex-carrier") && !cfg!(exact_mac_store)))
+        && (plan.is_null() || plan_len == 0))
         || (input_len != 0 && input.is_null())
         || !cfg!(exact_app_library) && cfg!(feature = "ibex-carrier") != (input_len > 0)
         || cfg!(exact_mac_store) != !library.is_null()
@@ -909,7 +956,7 @@ pub unsafe extern "C" fn exact_mac_calls_idle(raw: *mut c_void) -> bool {
         if !worker.libraries.idle() {
             return false;
         }
-        worker.waiting == 0
+        worker.idle()
     })
 }
 

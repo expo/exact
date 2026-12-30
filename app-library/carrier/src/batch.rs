@@ -70,12 +70,22 @@ impl Events {
         self.whole(id);
     }
 
-    pub fn reply(&mut self, request: u64, reply: Reply, handle: u64) {
+    pub fn reply(&mut self, request: u64, reply: Result<Reply, String>, handle: u64) {
         match reply {
-            Ok((status, body)) => {
-                self.begin(event::REPLY, 3);
+            Ok(Reply {
+                status,
+                headers,
+                body,
+            }) => {
+                self.begin(event::REPLY, 4);
                 self.whole(request);
                 self.whole(u64::from(status));
+                self.list(headers.len() as u32);
+                for (name, value) in &headers {
+                    self.list(2);
+                    self.put(Value::str(name));
+                    self.put(Value::str(value));
+                }
                 self.view(handle, body);
             }
             Err(reason) => {
@@ -193,6 +203,20 @@ fn whole(value: &Value) -> Option<u64> {
     }
 }
 
+fn headers_of(value: &Value) -> Option<Vec<(String, String)>> {
+    let Value::List(pairs) = value else {
+        return None;
+    };
+    let pair = |entry: &Value| match entry {
+        Value::List(fields) => match &fields[..] {
+            [name, value] => Some((name.as_str()?.to_owned(), value.as_str()?.to_owned())),
+            _ => None,
+        },
+        _ => None,
+    };
+    pairs.iter().map(pair).collect()
+}
+
 fn one(record: &Value, views: &[Table]) -> Option<Work> {
     let Value::List(record) = record else {
         return None;
@@ -206,7 +230,8 @@ fn one(record: &Value, views: &[Table]) -> Option<Work> {
         (work::FAIL, [call, code, message]) => {
             Work::Fail(whole(call)?, text(code)?, text(message)?)
         }
-        (work::SEND, [call, request, method, url, body]) => {
+        (work::SEND, [call, request, method, url, headers, body]) => {
+            let headers = headers_of(headers)?;
             let body = match body {
                 Value::Option(None) => None,
                 Value::Option(Some(at)) => {
@@ -215,7 +240,16 @@ fn one(record: &Value, views: &[Table]) -> Option<Work> {
                 _ => return None,
             };
             let (method, url) = (text(method)?, text(url)?);
-            Work::Send(whole(call)?, whole(request)?, Request { method, url, body })
+            Work::Send(
+                whole(call)?,
+                whole(request)?,
+                Request {
+                    method,
+                    url,
+                    headers,
+                    body,
+                },
+            )
         }
         (work::KEEP, [handle]) => Work::Keep(whole(handle)?),
         (work::RELEASE, [handle]) => Work::Release(whole(handle)?),

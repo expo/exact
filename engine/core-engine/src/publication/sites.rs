@@ -118,6 +118,13 @@ impl<const SELECT: u32> Sites<SELECT> {
         && SELECT & exact_core_plan::MOUNTED_STYLE != 0
         && SELECT & exact_core_plan::BOUND_STYLE != 0;
 
+    #[cfg(exact_native)]
+    pub(crate) fn has_dialogs(&self) -> bool {
+        exact_core_plan::DIALOG_ROWS
+            && SELECT & exact_core_plan::PROPERTY_WORDS != 0
+            && self.dialogs
+    }
+
     pub fn new(
         shared: exact_core_plan::PlanRef,
         _uses: &exact_core_plan::Counts,
@@ -133,9 +140,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         let hidden_text = SELECT & links.property_mask & exact_core_plan::HIDDEN_TEXT != 0
             && exact_core_plan::visibility::selected(_uses);
-        // An authored test carries `visibility`, so the node keeps its kind while hidden.
+        // A node that carries its `visibility` keeps its kind while hidden.
         #[cfg(not(exact_core_product))]
-        let hidden_text = hidden_text && !links.authored();
+        let hidden_text = hidden_text && !links.carries_visibility();
         let order = if links.mounts_scene() {
             exact_core_plan::mount_order(plan, links.regions)
         } else {
@@ -154,6 +161,15 @@ impl<const SELECT: u32> Sites<SELECT> {
         let has = |key: &str| _uses.contains_key(key);
         #[cfg(not(exact_core_no_std))]
         let focus_bubbles = has("handlers.event.focusin") || has("handlers.event.focusout");
+        #[cfg(exact_native)]
+        let dialogs =
+            SELECT & exact_core_plan::PROPERTY_WORDS != 0 && crate::native::needs_dialogs(plan);
+        #[cfg(exact_native)]
+        if dialogs && !exact_core_plan::DIALOG_ROWS {
+            return Err(
+                "dialog rows are missing. Regenerate the product links for this plan".into(),
+            );
+        }
         #[cfg(exact_native)]
         let navigation =
             has("prop.navigationKey") || has("prop.navigationBar") || has("prop.navigationScroll");
@@ -226,8 +242,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(all(exact_native, exact_host_appkit))]
             history_policy: has("prop.navigationHistory"),
             #[cfg(exact_native)]
-            dialogs: SELECT & exact_core_plan::PROPERTY_WORDS != 0
-                && crate::native::needs_dialogs(plan),
+            dialogs,
             #[cfg(exact_native)]
             submit: false,
             #[cfg(exact_native)]

@@ -1,6 +1,14 @@
 //! What a plan needs that a shared host does not link, with the way to get it.
 use super::*;
 
+pub fn unlinked_template(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    plan.nodes.iter().any(|node| exact_core_plan::presentation::template_scale(plan, &node).is_some())
+        .then_some((
+            "node.template",
+            "For a share `template`, build a standalone iOS app from source without a collection, Canvas or world. Otherwise use a visible `column` and share text where pictures are unavailable.",
+        ))
+}
+
 pub fn unlinked_delivery(plan: &Plan) -> Option<(&'static str, &'static str)> {
     let key = exact_core_plan::delivery_check_key(plan)?;
     Some((key, "To use deliveryCheck() or checkStatus on iOS, add a signed delivery.json beside app.contract and build a standalone app."))
@@ -127,6 +135,13 @@ pub fn unlinked_video_events(plan: &Plan) -> Option<(&'static str, &'static str)
     ))
 }
 
+pub fn unlinked_video_start(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::native_tables::video_start(plan).then_some((
+        "video.-exact-video-start",
+        "Remove `-exact-video-start` or build a standalone iOS app.",
+    ))
+}
+
 pub fn unlinked_video_poster(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::native_tables::video_poster(plan).then_some((
         "video.poster",
@@ -148,6 +163,26 @@ pub fn unlinked_video_picture(plan: &Plan) -> Option<(&'static str, &'static str
     exact_core_plan::native_tables::drives_picture(plan).then_some((
         "command.requestPictureInPicture",
         "Build a standalone UIKit app to float a video above other apps.",
+    ))
+}
+
+pub fn unlinked_scene_capture(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    plan.resources
+        .iter()
+        .any(|row| {
+            plan.str(row.source) == exact_plan::page::SOURCE
+                && plan.field_index(row.ty, "screenCaptured").is_some()
+        })
+        .then_some((
+            "resource.exactPage.screenCaptured",
+            "Build a standalone UIKit app to read `exactPage().screenCaptured`, or omit the field.",
+        ))
+}
+
+pub fn unlinked_brightness(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::binds_column(plan, exact_schema::PropId::Screenbrightness as u16).then_some((
+        "prop.screenbrightness",
+        "Omit `screenbrightness` or build a standalone UIKit app to set and restore screen brightness.",
     ))
 }
 

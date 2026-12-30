@@ -334,15 +334,21 @@ pub fn enable_plan_updates(links: &mut String) {
     }
     for marker in [
         FAMILY_HEADINGS,
+        SWIPE_GROUPS,
         INLINE_SIDES,
         GRID_ROWS,
         ITEM_ORDER,
         SAFE_ALIGNMENT,
         FIXED_BOXES,
+        OUT_OF_FLOW,
+        DIALOG_ROWS,
+        LAYOUT_READS,
+        LEAF_REFRESH,
         NATIVE_SLOTS,
         TEXT_FIT,
         NUMERALS,
         VIEW_TIMELINES,
+        KEYFRAME_WIRE,
         FACE_OPTIONS,
         TEXT_SIZE_LIMIT,
         DECORATION_INK,
@@ -742,6 +748,11 @@ pub(super) fn admit_product(
         sites.calculations.extend(length_refusals(plan, links));
     }
     let host = target.presenter();
+    if host == AdmissionHost::UIKit {
+        sites
+            .calculations
+            .extend(crate::appkit::uikit_vertical_refusals(plan));
+    }
     let providers = provider_mask(host, plan);
     links.property_mask |= providers;
     if with_images {
@@ -1188,6 +1199,58 @@ pub const MOTION_THEN_REPAIR: &str = "Remove `motion(…, then=…)` from this e
 /// What an app can do where the host does not report `compositionstart`.
 pub const COMPOSITION_START_REPAIR: &str = "Only the web, iOS, macOS and Android report `compositionstart`. Linux runs `input` only after a composition ends, so it needs no flag.";
 
+// A list owns the complete layer transform. A separate keyframe track cannot
+// scale or turn it about the same pivot, even when both use the same clock.
+fn check_apple_lists(p: &Plan, mac: bool) -> Result<(), String> {
+    use exact_core_plan::{node_bindings, vocab::NodeType};
+    use exact_motion::Property::{Rotate, Scale, Translate};
+    if !crate::plan_uses_box_lists(p) {
+        return Ok(());
+    }
+    for node in p.nodes.iter() {
+        let Some(kind) = NodeType::from_wire(node.node_type) else {
+            continue;
+        };
+        if kind.svg_tag().is_some() {
+            continue;
+        }
+        let rest = node_bindings(p, &node).any(|b| b.is_style(StyleId::Transform));
+        let mut listed = rest;
+        let mut conflict = false;
+        for b in node_bindings(p, &node)
+            .filter(|b| b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation))
+        {
+            let _ = exact_core_plan::binding_closed_values(p, &b, |v| {
+                let Some(animations) = v
+                    .as_str()
+                    .and_then(|s| exact_core_plan::paint::named_animations(p, s.trim()))
+                else {
+                    return Some(());
+                };
+                let frames = animations.0.iter().flat_map(|a| a.keyframes.0.iter());
+                let list = rest || frames.clone().any(|f| f.transform.is_some());
+                listed |= list;
+                conflict |= list
+                    && frames
+                        .flat_map(|f| &f.values)
+                        .any(|(property, _)| matches!(property, Rotate | Scale | Translate));
+                Some(())
+            });
+        }
+        if conflict {
+            return Err("On iOS and macOS a `transform` list cannot share a layer with `translate`, `rotate` or `scale` keyframes. Animate those properties on a surrounding `box`.".into());
+        }
+        if mac
+            && listed
+            && !matches!(kind, NodeType::View | NodeType::Pressable)
+            && !exact_core_plan::button(p, &node)
+        {
+            return Err("On macOS, put the `transform` list or its animation on a surrounding `box` so presses follow the drawing.".into());
+        }
+    }
+    Ok(())
+}
+
 /// Check that the selected native target can present every admitted style and control.
 pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Result<(), String> {
     use exact_core_plan::presentation::rotates;
@@ -1200,6 +1263,16 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         host,
         Some(AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas)
     );
+    if matches!(
+        host,
+        Some(AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)
+    ) && crate::animates_list(p)
+    {
+        return Err("A transform list in native keyframes needs the Apple presenter. Use translate, rotate and scale.".into());
+    }
+    if let Some(apple @ (AdmissionHost::UIKit | AdmissionHost::AppKit)) = host {
+        check_apple_lists(p, apple == AdmissionHost::AppKit)?;
+    }
     let reason = if !composes && super::plan_uses_composition_end(p) {
         "This host cannot report compositionend. Use submit on a single-line input."
     } else if !composes && super::plan_uses_composition_start(p) {

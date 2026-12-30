@@ -256,7 +256,8 @@ fn e14_multi_capability_app_per_artifact_containment_and_toolchain_manifest() {
         chosen_packages.push(schema.package_id.clone());
     }
     assert!(chosen_packages.iter().any(|id| id == "@exact/app-icon"));
-    assert_eq!(chosen_packages.len(), ROSTER_PACKAGE_COUNT - 2);
+    // All but `@exact/desktop-update`, which an App Store build cannot have.
+    assert_eq!(chosen_packages.len(), ROSTER_PACKAGE_COUNT - 1);
 
     let plan = AppModulePlan {
         app_id: "com.example.fortycap".into(),

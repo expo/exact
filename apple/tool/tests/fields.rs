@@ -504,12 +504,16 @@ fn run_checks(name: &str, suite: &str, source: &str, assets: &[(&str, &[u8])]) -
         development: false,
         reference: false,
     };
-    let app = if matches!(name, "measured" | "inline-keyboard") {
+    let app = if matches!(name, "measured" | "inline-keyboard" | "pointer-tips") {
         build::build_app_core_from(options, name, &path)?
     } else {
         build::build_app_from(options, name, &path)?
     };
-    let mut device = Simulator::named(name)?;
+    let mut device = if name == "pointer-tips" {
+        Simulator::pad(name)?
+    } else {
+        Simulator::named(name)?
+    };
     device.install(&app)?;
     let file = format!("{suite}.json");
     let report = device.documents(&app)?.join(&file);
@@ -699,4 +703,40 @@ fn vertical_input_submits_once() -> Result<()> {
 fn the_submit_ratchet_uses_only_a_line_field() {
     let plan = contract::compile(include_str!("fields/field_submit.contract")).unwrap();
     assert!(!exact_apple_tool::selection::textarea(&plan));
+}
+
+#[test]
+#[ignore = "edits italic comments on the iOS simulator"]
+fn comment_fonts_on_uikit() -> Result<()> {
+    // The shared decoration checks also exercise a navigation search field.
+    let source = include_str!("fields/comment.contract");
+    let source = format!("routes nav:\n  home \"/\"\n{source}").replace(
+        "    textarea",
+        r#"    main navigationKey=`${top(nav).id}`:
+      header:
+        input type="search" value=draft input=edit aria-label="Find"
+      textarea"#,
+    );
+    let assets = [
+        (
+            "Exeter-Regular.ttf",
+            include_bytes!("../../../fonts/exeter/Exeter-Regular.ttf").as_slice(),
+        ),
+        (
+            "Exeter-Italic.ttf",
+            include_bytes!("../../../fonts/exeter/Exeter-Italic.ttf").as_slice(),
+        ),
+        (
+            "Exeter-BoldItalic.ttf",
+            include_bytes!("../../../fonts/exeter/Exeter-BoldItalic.ttf").as_slice(),
+        ),
+    ];
+    run_checks("field-decorations", "decorations", &source, &assets).map(drop)
+}
+
+#[test]
+#[ignore = "rests an indirect pointer over adjacent days on an iPad simulator"]
+fn pointer_titles_follow_the_day_under_the_pointer() -> Result<()> {
+    let source = include_str!("fields/pointer-tips.contract");
+    run_checks("pointer-tips", "pointer-tips", source, &[]).map(drop)
 }

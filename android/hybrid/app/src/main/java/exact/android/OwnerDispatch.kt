@@ -2,6 +2,13 @@ package exact.android
 
 // A press, a scroll report and a gesture reach the session on its owner thread.
 
+/** The canvas that shows [node]: the page's, an open sheet's or that of a child in a native view. */
+internal fun ExactActivity.canvasOf(node: SceneNode): ExactCanvasView = scene.ownCanvasOf(node, dialogHost) ?: canvasView
+
+/** The canvas of the sheet or the slotted child around [node], or null on the page. */
+internal fun SceneState.ownCanvasOf(node: SceneNode, dialogs: ExactDialogHost?): ExactCanvasView? =
+    (if (NATIVE_SLOTS) slotOf(node.id)?.canvas else null) ?: dialogs?.sheetCanvasFor(node)
+
 /** Opens the picker of an input, for a press or `showPicker`. Returns whether [node] has one. */
 internal fun ExactActivity.openPicker(rev: Long, node: Int, gen: Int): Boolean {
     if (FILE_INPUTS && chooseFiles(node, gen)) return true
@@ -16,7 +23,7 @@ internal fun ExactActivity.openPicker(rev: Long, node: Int, gen: Int): Boolean {
     }
     if (DATE_PICKERS && scene.showPicker(this, node, gen, darkMode, commit)) return true
     if (!SELECT_MENUS) return false
-    val canvas = scene.nodes[node]?.let(dialogHost::sheetCanvasFor) ?: canvasView
+    val canvas = scene.nodes[node]?.let(::canvasOf) ?: canvasView
     return scene.showMenu(this, node, gen, darkMode, canvas, commit)
 }
 

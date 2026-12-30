@@ -137,6 +137,10 @@ pub fn video_repair(key: &str) -> Option<alloc::string::String> {
     Some(alloc::format!("Remove `{name}` from the video."))
 }
 
+pub fn video_start(plan: &Plan) -> bool {
+    crate::binds_property(plan, PropId::VideoStart)
+}
+
 /// Whether a video shows a picture before it plays.
 pub fn video_poster(plan: &Plan) -> bool {
     crate::binds_property(plan, PropId::Poster)

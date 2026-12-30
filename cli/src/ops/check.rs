@@ -468,7 +468,13 @@ fn check_web(
         .and_then(|_| request.integer("jobs"))
         .and_then(|n| usize::try_from(n).ok())
         .and_then(std::num::NonZeroUsize::new);
-    exact_static_web::check_session_with_jobs(path, session, &jobs)
+    let mut findings = exact_static_web::check_session_with_jobs(path, session, &jobs);
+    if request.flag("strict") {
+        findings.retain(|d| {
+            d.id != ids::CHECK_WARNING.name || d.actual.as_deref() != Some(exact_plan::FRAMES)
+        });
+    }
+    findings
 }
 
 fn check_report(
@@ -547,6 +553,14 @@ fn check_report(
         // Admission needs the same entry the editor checked, even before the first save.
         session.set_contract_overlay(&path, report.files[&report.file].as_str());
         if host == "web" {
+            let pack = (request.args.get("host-pack")).and_then(|_| request.string("host-pack"));
+            if pack.is_some() {
+                target_findings = vec![Diagnostic::new(
+                    ids::CHECK_FINDING,
+                    "Web builds do not use a host pack; omit --host-pack.",
+                )];
+                return None;
+            }
             target_findings = check_web(request, &path, session, Default::default());
             let manifest = (path.parent()).and_then(|app| contract::Manifest::read(app).ok());
             target_findings.extend(manifest.and_then(|m| widgets_elsewhere(host, &m.json)));
@@ -586,7 +600,14 @@ fn check_report(
                     "linux" => super::linux::check_collection(&coll.map, coll.envelope, &coll.plan),
                     "macos" => exact_macos::admit::admit_collection(&coll).map_err(Into::into),
                     "windows" => Err(super::windows::COLLECTION.into()),
-                    "android" => contract::check_android_collection(&coll.plan).map_err(Into::into),
+                    "android" => exact_android_tool::app_code::check_android(
+                        coll.map.compiled_app_root(),
+                        coll.plan.plan(),
+                        true,
+                        false,
+                    )
+                    .and_then(|()| contract::check_android_collection(&coll.plan))
+                    .map_err(Into::into),
                     _ => Ok(()),
                 };
                 match admission {
@@ -774,10 +795,10 @@ fn check_report(
                 Err(message) => {
                     manifest_file = app_dir.join("app.json");
                     let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
-                    finding.range =
-                        contract::Manifest::android_minimum_span(bytes).and_then(|span| {
-                            locate(&manifest_file, std::str::from_utf8(bytes).ok()?, span)
-                        });
+                    let at = contract::Manifest::ANDROID_MINIMUM;
+                    finding.range = contract::Manifest::span_of(bytes, at).and_then(|span| {
+                        locate(&manifest_file, std::str::from_utf8(bytes).ok()?, span)
+                    });
                     findings.push(finding);
                 }
             }
@@ -882,6 +903,15 @@ fn check_report(
             cwd: &request.cwd,
             host,
         };
+        if request.verb == "check"
+            && !request.flag("strict")
+            && exact_core_plan::host_facts::reads_frames(&plan)
+        {
+            findings.push(Diagnostic::new(
+                ids::CHECK_WARNING,
+                contract::frame_counts_note(host),
+            ));
+        }
         if host == "macos" && exact_core_plan::text_size_limit(&plan) {
             let key = "style.max_text_size";
             let message = "macOS ignores `-exact-max-text-size` because Exact uses a fixed body size there. Keep the limit for iOS or omit it on macOS.";
@@ -1170,6 +1200,21 @@ fn check_report(
                 );
             }
             let pack = request.args.get("host-pack").is_some_and(Option::is_some);
+            let has_app_code = exact_android_tool::app_code::present(app_dir);
+            if has_app_code {
+                let has_pack = pack
+                    || request.flags.get("export-host-pack") == Some(&true)
+                    || std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some()
+                    || (cfg!(windows) && request.verb == "build");
+                if let Err(message) = exact_android_tool::app_code::check_android(
+                    app_dir,
+                    &plan,
+                    map.collection_source().is_some(),
+                    has_pack,
+                ) {
+                    refuse(message, Some("app.rs".into()), None, Default::default());
+                }
+            }
             let queries = admit::android_queries(&ctx, request, pack, is_origin);
             let streams = (map.admitted_manifest())
                 .map_or(Ok(String::new()), |(m, _)| m.android_streams(&plan, !pack));
@@ -1187,7 +1232,7 @@ fn check_report(
                         Default::default(),
                     );
                 };
-                if queries.is_ok() && exact_core_plan::has_app_sources(&plan) {
+                if !has_app_code && queries.is_ok() && exact_core_plan::has_app_sources(&plan) {
                     unsupported("app sources");
                 }
                 if exact_core_link::plan_uses_native_views(&plan) {
@@ -1319,14 +1364,19 @@ fn check_report(
             refuse(r.message, r.key, r.guidance, sites);
         }
         findings.append(&mut in_app_module);
-        if release && !findings.iter().any(is_error) {
+        if (release || host == "ios" && exact_apple_tool::build::app_code::file(app_dir).is_some())
+            && !findings.iter().any(is_error)
+        {
             findings.extend(admit::release_inputs(&ctx, is_origin, android_queries));
         }
-        if let Some(Err(why)) = map.admitted_manifest().map(|(m, _)| {
+        let files = map.admitted_manifest().map(|(m, _)| {
             m.check_files(app_dir, host)
                 .and_then(|()| m.check_assets(app_dir, host, &plan))
-        }) {
+        });
+        if let Some(Err(why)) = files {
             findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
+        } else if matches!(host, "ios" | "macos" | "android") {
+            findings.extend(admit::missing_files(&ctx));
         }
         // Another command that runs this check has no such argument.
         let pack = (request.args.get("host-pack")).and_then(|_| request.string("host-pack"));
@@ -1414,7 +1464,10 @@ fn test_steps(
     target: &str,
     host: Option<&str>,
 ) -> (bool, Vec<(contract_syntax::Span, String)>) {
-    let host_step = host.is_some() && (text.contains("burst") || text.contains("fail"));
+    let host_step = host.is_some()
+        && (text.contains("burst")
+            || text.contains("fail")
+            || (text.contains("drag") && text.contains("release")));
     if !host_step && !text.contains("stored") {
         return (false, vec![]);
     }

@@ -13,6 +13,7 @@ const GROUPED: u8 = 3;
 
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
+    pub(super) control_size: Option<Box<Attr>>,
     pub(super) group: Option<Box<fieldset::Group>>,
     pub(super) children: std::borrow::Cow<'n, [Node]>,
     pub(super) tag: &'n str,
@@ -70,6 +71,10 @@ impl Lowerer<'_> {
                 *span,
             );
         }
+        let picture = (tag == "template")
+            .then(|| checks::picture_template(attrs, children, *span, &mut t))
+            .transpose()?;
+        let attrs = picture.as_ref().unwrap_or(attrs);
         let (player_attrs, player_children) = media::sources(
             (tag, parent_tag),
             !positional.is_empty() || attrs.iter().any(|a| a.name == "src"),
@@ -157,7 +162,7 @@ impl Lowerer<'_> {
         let cover = (tag == "list" || primary) && self.nav_place.may_cover(&self.root.view);
         let mut class_choices = std::collections::BTreeMap::new();
         let first = parent_tag.is_none() && arm.is_none() && order == 0;
-        let accent = (first && self.needs_root_accent()).then_some(&(StyleId::AccentColor, "auto"));
+        let accent = first.then(|| self.root_accent()).flatten();
         // A choice between a colour and bare `none` can infer as a string. Its empty
         // arm still reveals the accent underneath, just as an option does.
         if accent.is_some()
@@ -348,15 +353,26 @@ impl Lowerer<'_> {
             merged.extend(inherited_ws);
             std::borrow::Cow::Owned(merged)
         };
-        if accent.is_some() && expanded.iter().any(|a| a.name == "accent-color") {
+        if let Some((_, design)) =
+            accent.filter(|_| expanded.iter().any(|a| a.name == "accent-color"))
+        {
             let rows = expanded.to_mut().iter_mut();
             rows.filter(|a| a.name == "accent-color")
-                .for_each(|a| crate::theme::dials::root_accent(&mut a.value));
+                .for_each(|a| crate::theme::dials::inherit_accent(&mut a.value, design));
         }
         self.check_dialog_bind(tag, &mut expanded, arm)?;
         let bindings = self.resolve_properties(tag, &mut expanded, scope)?;
         let scope = bindings.as_deref().unwrap_or(scope);
-        let actions = swipe_rows::actions(tag, &mut expanded, children)?;
+        let mut class_len = class_len;
+        let actions = swipe_rows::actions(
+            tag,
+            &mut expanded,
+            children,
+            (self.row_depth == 1 && parent_tag == Some("list")).then_some((&*self, &mut class_len)),
+            self.swipe_items(*span, *instance),
+        )?;
+        let control_size =
+            self.apply_control_size(tag, native_button, &mut expanded, &mut class_len)?;
         let expanded = &*expanded;
         if matches!(tag.as_str(), "column" | "row" | "view" | "box") {
             if let Some(attr) = expanded.iter().find(|a| a.name == "disabled") {
@@ -642,6 +658,8 @@ impl Lowerer<'_> {
         let expanded = relative.as_deref().unwrap_or(expanded);
         let back = self.nav_place.unnamed(first, expanded, *span);
         let expanded = back.as_deref().unwrap_or(expanded);
+        let keyed = self.keyed_by_visit(first, expanded, scope)?;
+        let expanded = keyed.as_deref().unwrap_or(expanded);
         controls::check_material_placement(tag, t.node_type, expanded)?;
         let has = |names: &[&str]| expanded.iter().any(|a| names.contains(&a.name.as_str()));
         if has(&["keyboardgeometrychange"]) && !(first && tag == "main") {
@@ -1443,6 +1461,7 @@ impl Lowerer<'_> {
             menu_rows::Parent::step(self.menu_parent, tag, control, is_button, expanded);
         Ok(ElementStep {
             id,
+            control_size,
             group,
             children,
             tag,

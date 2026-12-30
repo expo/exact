@@ -497,8 +497,9 @@ impl Built {
                     nav.apply(node, update);
                 }
             }
-            let rebuild_dialogs = self.has_dialogs && self.staged_menus.is_none();
-            if self.has_dialogs {
+            let dialogs = exact_core_plan::DIALOG_ROWS && self.has_dialogs;
+            let rebuild_dialogs = dialogs && self.staged_menus.is_none();
+            if dialogs {
                 for &(_, node, _) in &self.removed {
                     last.dialogs.remove(node);
                 }
@@ -677,7 +678,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             removed: Vec::with_capacity(removed.len()),
             entries: entries.clone(),
             #[cfg(exact_native)]
-            has_dialogs: SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs,
+            has_dialogs: self.has_dialogs(),
             #[cfg(exact_native)]
             links: self.native.copied(),
             #[cfg(test)]
@@ -778,8 +779,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     }
                     (Vec::new(), alloc::vec![(came.len(), gone.len())])
                 } else {
-                    let was: BTreeMap<u32, usize> =
-                        gone.iter().enumerate().map(|(i, &g)| (g, i)).collect();
+                    let was = exact_core::small_map(gone.iter().enumerate().map(|(i, &g)| (g, i)));
                     let places: Vec<Option<usize>> =
                         came_numbers.iter().map(|n| was.get(n).copied()).collect();
                     let weight = |i: usize| {
@@ -1059,7 +1059,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             )?;
             built.nav_updates.push((node, update));
         }
-        if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
+        if self.has_dialogs() {
             let entry = self.dialog_entry(core, host, site)?;
             built.dialog_updates.push((node, entry));
         }

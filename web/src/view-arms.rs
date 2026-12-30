@@ -46,6 +46,8 @@ pub(super) fn initializers(
                     plan.str(slot.name),
                 );
                 format!("routeLocal({i},k,()=>{value})")
+            } else if plan.direct_local_defaults() {
+                format!("routeLocal({i},k,()=>s{i})")
             } else {
                 format!("routeLocal({i},k)")
             });

@@ -81,6 +81,8 @@ pub(super) fn style_entries<const EMIT: bool>(
     let styles = base_links.styles?;
     let palette =
         std::cell::LazyCell::new(|| exact_core_plan::theme_css_colours(p).collect::<Vec<_>>());
+    let box_lists = std::cell::LazyCell::new(|| crate::box_lists(p).collect::<BTreeSet<_>>());
+    let lists = std::cell::LazyCell::new(|| !box_lists.is_empty() || crate::animates_list(p));
     let rect_dims = std::cell::LazyCell::new(|| {
         p.nodes
             .iter()
@@ -308,6 +310,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                         (F::SymbolValue, V::Fit(i)) => format!("symbol_value({i})"),
                         (F::SymbolEffect, V::Fit(i)) => format!("symbol_replace({i})"),
                         (F::SymbolRendering, V::Fit(i)) => format!("symbol_rendering({i})"),
+                        (F::SymbolScale, V::Fit(i)) => format!("symbol_scale({i})"),
                         (F::ObjectFit, V::Fit(i)) => format!("fit({i})"),
                         (F::Corner(i), V::Em(n)) => format!("em({i}, {n})"),
                         (F::Corner(i), V::Rem(n)) => {
@@ -391,8 +394,10 @@ pub(super) fn style_entries<const EMIT: bool>(
                 Declaration::Palette(p) => format!("Palette(vec!{p:?}.into())"),
                 #[cfg(any(not(exact_core_product), exact_vectors))]
                 Declaration::Dashes(d) => format!("Dashes({d:?}.into())"),
-                #[cfg(not(exact_core_product))]
-                Declaration::TransformList(_) => unreachable!("no product draws a list"),
+                #[cfg(any(not(exact_core_product), exact_box_transforms))]
+                Declaration::TransformList(list) => format!(
+                    "TransformList(exact_core_plan::paint::BoxList {{ text: alloc::borrow::Cow::Borrowed({:?}), matrix: {:?} }}.into())", list.text, list.matrix
+                ),
                 Declaration::Transition(list) => format!(
                     "{{ use exact_core_plan::presentation::{{CssList, TransitionTiming}}; Transition(CssList(std::borrow::Cow::Borrowed(&{:?}))) }}", list.0
                 ),
@@ -404,7 +409,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                     };
                     format!("Timeline(exact_core_plan::paint::Timeline::{expr})")
                 }
-                Declaration::KeyframeAnims(a) => style::paint_values::render_anim_list(&a),
+                Declaration::KeyframeAnims(a) => style::paint_values::render_anim_list(&a, *lists),
                 Declaration::EmptyAnim(is_exit) => format!("EmptyAnim({is_exit})"),
                 Declaration::PlaceholderColour(pair) => format!("PlaceholderColour({pair:?})"),
                 Declaration::MalformedHeight => "MalformedHeight".into(),
@@ -431,8 +436,14 @@ pub(super) fn style_entries<const EMIT: bool>(
         {
             continue;
         }
-        let drawn =
-            matches!(id, StyleId::Cursor | StyleId::FontSmoothing) && host == AdmissionHost::AppKit;
+        let drawn = id == StyleId::Transform
+            && matches!(
+                host,
+                AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
+            )
+            && box_lists.contains(&index)
+            || matches!(id, StyleId::Cursor | StyleId::FontSmoothing)
+                && host == AdmissionHost::AppKit;
         if !drawn && exact_core_plan::unread_style(id)
             || exact_core_plan::implicit_control_size(&b)
             || exact_core_plan::visibility::declaration(&b)

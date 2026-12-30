@@ -64,6 +64,17 @@ private final class TestPan: LayoutPan {
   }
 }
 
+private final class SurfaceView: UIView {
+  var pans: UInt32 = 0
+  @objc func wheel(_ pan: UIPanGestureRecognizer) {}
+  // SurfaceView.leaves
+}
+
+private final class TestSurfacePan: SurfacePan {
+  var delta = CGPoint.zero
+  override func translation(in view: UIView?) -> CGPoint { delta }
+}
+
 @main struct PanProbe {
   @MainActor static func checkSelection() {
     let card = UIView()
@@ -241,6 +252,51 @@ private final class TestPan: LayoutPan {
     drag(from: 140, by: -12, bounces: false)
   }
 
+  @MainActor static func checkDirections() {
+    let gate = ScrollPolicyPan(target: nil, action: nil)
+    let card = UIView()
+    let strip = UIScrollView(frame: CGRect(x: 0, y: 0, width: 150, height: 80))
+    let hit = UIView()
+    strip.addSubview(hit)
+    card.addSubview(strip)
+    let pan = TestPan { _ in }
+    card.addGestureRecognizer(pan)
+    let ways = [
+      CGPoint(x: 30, y: 2), CGPoint(x: -30, y: 2),
+      CGPoint(x: 2, y: 30), CGPoint(x: 2, y: -30),
+    ]
+    // The order of the bits is left, right, up, down in page coordinates.
+    let policies: [UInt32] = [
+      1, 257, 258, 2, 513, 769, 770, 514, 515, 771, 768, 512, 3, 259, 256, 0,
+    ]
+    let canvas = SurfaceView()
+    let finger = TestSurfacePan(canvas)
+    for (open, policy) in policies.enumerated() {
+      canvas.pans = UInt32(open)
+      gate.policy = policy
+      for (index, way) in ways.enumerated() {
+        let blocked = open & (1 << index) == 0
+        precondition(gate.accepts(way) == blocked, "policy \(policy) for \(way)")
+        finger.delta = way
+        precondition(
+          finger.gestureRecognizerShouldBegin(finger) == blocked, "canvas \(open) for \(way)")
+        guard policy & 0x300 != 0 else { continue }
+        pan.policy = policy | 4
+        pan.touchDown(.zero, on: hit)
+        pan.touch.point = way
+        precondition(pan.gestureRecognizerShouldBegin(pan) == blocked)
+        pan.reset()
+      }
+    }
+    strip.contentSize.width = 300
+    pan.policy = 257 | 4
+    pan.touchDown(.zero, on: hit)
+    pan.touch.point = ways[1]
+    precondition(!pan.gestureRecognizerShouldBegin(pan), "inner strip owns horizontal moves")
+    pan.touch.point = ways[3]
+    precondition(pan.gestureRecognizerShouldBegin(pan), "the card still gates vertical moves")
+  }
+
   @MainActor static func checkInk() {
     let card = UIView()
     let box = SceneNativeViewContainer()
@@ -272,19 +328,31 @@ private final class TestPan: LayoutPan {
       }
     }
     precondition(ink.starts == 4)
+    ink.canvas.drawingPolicy = .pencilOnly
+    ink.canvas.isScrollEnabled = false
+    touch.kind = .direct
+    pan.policy = 259 | 4
+    precondition(receives(hit))
+    pan.touchDown(.zero, on: hit)
+    touch.point = CGPoint(x: -40, y: 0)
+    precondition(pan.gestureRecognizerShouldBegin(pan))
+    touch.point.x = 40
+    precondition(!pan.gestureRecognizerShouldBegin(pan))
+    pan.reset()
+    pan.policy = 4
     touch.point = .zero
     precondition(receives(card))
     pan.touchDown(.zero, on: card)
     touch.point = CGPoint(x: 200, y: 0)
     touch.target = hit
-    precondition(pan.accepts(touch.point) && ink.starts == 4)
+    precondition(pan.accepts(touch.point) && ink.starts == 5)
     box.addGestureRecognizer(pan)
     precondition(receives(hit) && receives(box))
     ink.canvas.addGestureRecognizer(pan)
     precondition(receives(hit))
     card.addGestureRecognizer(pan)
     box.removeFromSuperview()
-    precondition(receives(hit) && ink.starts == 4)
+    precondition(receives(hit) && ink.starts == 5)
     card.addSubview(box)
     box.teardown()
     precondition(receives(box))
@@ -293,6 +361,7 @@ private final class TestPan: LayoutPan {
 
   @MainActor static func main() {
     checkInk()
+    checkDirections()
     checkVerticalCard()
     checkScrollPolicy()
     checkSelection()

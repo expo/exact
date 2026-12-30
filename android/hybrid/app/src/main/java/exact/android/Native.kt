@@ -101,7 +101,7 @@ object Native {
     @JvmStatic external fun gestureCreate(scaledTouchSlopDp: Double): Long
     @JvmStatic external fun gestureDestroy(handle: Long)
     @JvmStatic external fun gestureRegisterDsl(handle: Long, nodeId: Long, dsl: String, heightHandle: Boolean): Int
-    @JvmStatic external fun gestureRetune(handle: Long, nodeId: Long, from: String, to: String): Boolean
+    @JvmStatic external fun gestureRetune(handle: Long, nodeId: Long, from: String, to: String, contactWidth: Double): Boolean
     @JvmStatic external fun gestureMeasure(handle: Long, nodeId: Long, width: Double)
     @JvmStatic external fun gestureSetBoxStyle(
         handle: Long, nodeId: Long, propCode: Int, x: Double, y: Double, z: Double, w: Double,
@@ -455,9 +455,14 @@ open class TextMeasurer(
         content: CharSequence, paint: TextPaint, widthPx: Int, lineHeight: Float, maxLines: Int, out: FloatArray,
         hang: Boolean = false, room: Float = 0f,
     ) {
+        val editor = EXACT_FIELD_SIZING_ENABLED && (maxLines and Int.MAX_VALUE) == Int.MAX_VALUE
+        if (FONT_LINES && editor && paint.hasLineGap) {
+            measureEditor(content, paint, density, widthPx, room, out)
+            return
+        }
         val fm = paint.fontMetrics
         // JNI uses the sign bit of the line limit to request an alphabetic end edge.
-        val limit = if (TEXT_BOX) maxLines and Int.MAX_VALUE else maxLines
+        val limit = if (editor) 0 else if (TEXT_BOX) maxLines and Int.MAX_VALUE else maxLines
         val layout = layout(content, paint, widthPx, lineHeight, limit, room = room)
         var widest = 0f
         for (i in 0 until layout.lineCount) {
@@ -521,6 +526,12 @@ internal fun Paint.tallGlyphs(text: CharSequence, start: Int, end: Int): Paint.F
     val all = Paint.FontMetricsInt()
     getFontMetricsInt(text, start, end - start, start, end - start, false, all)
     return all.takeIf { it.ascent < own.ascent || it.descent > own.descent }
+}
+
+internal fun TextPaint.fixedLineSpacing(line: Float, density: Float): Int {
+    if (line <= 0f) return 0
+    val natural = fontMetricsInt
+    return (line * density).roundToInt().coerceAtLeast(1) - (natural.descent - natural.ascent)
 }
 
 internal fun TextPaint.layoutAdvancePx(pitch: Int): Int {

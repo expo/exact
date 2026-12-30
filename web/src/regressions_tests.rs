@@ -413,6 +413,8 @@ component App:
     // A page that lost its connection after it opened can still copy.
     let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
     assert!(html.contains("function copyText(") && !html.contains("import("));
+    // Copies that take one way need no queue.
+    assert!(!html.contains("copyNext") && !html.contains("copyPlace"));
     assert!(crate::tests::addressed(&request.out, "exact-modules.*.mjs").is_none());
 
     let shared_source = format!(
@@ -433,10 +435,18 @@ component App:
     let html = std::fs::read_to_string(shared.out.join("index.html")).unwrap();
     assert_eq!(html.matches("import(\"./exact-pkg/clipboard/").count(), 1);
     assert_eq!(
-        html.matches("[moduleCommand,[\"clipboard\",\"writeText\",")
+        html.matches("[copyCommand,[\"clipboard\",\"writeText\",")
             .count(),
         1
     );
+
+    let (_only, only) = fixture(&shared_source.replace("copyText(title)\n    ", ""));
+    std::fs::write(only.app.join("app.json"), declared.to_string()).unwrap();
+    let result = build(&only);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(only.out.join("index.html")).unwrap();
+    assert!(html.contains("[moduleCommand,[\"clipboard\",\"writeText\","));
+    assert!(!html.contains("copyCommand") && !html.contains("copyPlace"));
 
     let (_quiet, quiet) = fixture(&source.replace("button \"Copy\" press=copy", "text title"));
     std::fs::write(quiet.app.join("app.json"), grant("clipboard.write")).unwrap();
@@ -1314,17 +1324,23 @@ component App:
 }
 
 #[test]
-fn translate_filter_and_transform_transitions_print_as_css() {
+fn translate_filter_transform_and_visibility_transitions_print_as_css() {
     let html = crate::expr_tests::build(
-        r#"component App:
+        r#"keyframes blink:
+  from visibility="hidden"
+
+component App:
   view:
     column translate="10px 0px" transition="translate 200ms ease":
       text "Hi" filter="blur(4px)" transition="filter 200ms ease"
       box transform="skewX(-3deg) scaleY(1.06)" transition="transform 300ms ease"
+      box visibility="hidden" transition="visibility 0s 600ms" animation="blink 1s"
 "#,
     )
     .unwrap();
     for css in [
+        "0%{visibility:hidden;}",
+        "transition:visibility 0s ease 0.6s;",
         "translate:10px 0px;",
         "transition:translate 0.2s ease 0s;",
         "filter:blur(4px);",

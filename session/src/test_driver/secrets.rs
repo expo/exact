@@ -1,5 +1,6 @@
 //! Kept credentials for one hostless test (LLP 1172.009 E5, E12): each test starts with its
 //! own empty store, which a reload keeps (LLP 1172.009.000 D6).
+use crate::test_faults::SUBJECT;
 use contract::SecretNames;
 use std::{cell::OnceCell, collections::BTreeMap, path::PathBuf};
 
@@ -9,6 +10,8 @@ pub(crate) struct Secrets {
     /// Read when the account or a request first needs a secret.
     names: OnceCell<Result<SecretNames, String>>,
     store: BTreeMap<String, String>,
+    /// Whether somebody is signed in to an app that names no `auth.secret`.
+    unnamed: bool,
 }
 
 /// Why a request was not signed.
@@ -58,12 +61,14 @@ impl Secrets {
 
     pub fn signed_in(&self) -> Result<bool, String> {
         let account = self.names()?.account.as_ref();
-        Ok(account.is_some_and(|name| self.present(name)))
+        Ok(account.map_or(self.unnamed, |name| self.present(name)))
     }
 
-    pub fn sign_out(&mut self) -> Result<(), String> {
-        if let Some(name) = self.names()?.account.clone() {
-            self.store.remove(&name);
+    pub fn set_signed_in(&mut self, signed_in: bool) -> Result<(), String> {
+        match (self.names()?.account.clone(), signed_in) {
+            (Some(name), true) => drop(self.store.entry(name).or_insert_with(|| SUBJECT.into())),
+            (Some(name), false) => drop(self.store.remove(&name)),
+            (None, _) => self.unnamed = signed_in,
         }
         Ok(())
     }

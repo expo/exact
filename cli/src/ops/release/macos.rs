@@ -164,6 +164,19 @@ pub(super) fn refused_options(request: &Request, profile: DistributionProfile) -
     let sign_identity = sign_identity(request);
     let notary = credentials(request, profile);
     let packaged = request.flag("dmg") || sign_identity.is_some() || matches!(notary, Ok(Some(_)));
+    let store = profile == DistributionProfile::AppStore;
+    let installer = request.string("installer-identity").map(str::trim);
+    if store && (request.flag("unsigned") || request.flag("dmg") || explicit_notary(request)) {
+        return Some(usage(
+            "Omit --unsigned, --dmg and notarization options for the Mac App Store.",
+        ));
+    }
+    if (installer.is_some() && !store)
+        || matches!(installer, Some("" | "-"))
+        || (store && !request.flag("release"))
+    {
+        return Some(usage(build::STORE_SIGNING));
+    }
     let reason = if packaged && !request.flag("release") {
         "packaging and signing require --release on macOS"
     } else if request.flag("allow-unpinned-host-pack")
@@ -202,6 +215,14 @@ pub(super) fn build_macos(
 ) -> Outcome {
     let plan_only = request.flag("plan");
     let sign_identity = sign_identity(request);
+    let installer_identity = request.string("installer-identity").map(str::trim);
+    let missing_store_signing = profile == DistributionProfile::AppStore
+        && (sign_identity.is_none()
+            || installer_identity.is_none()
+            || request.string("provisioning-profile").is_none());
+    if !plan_only && missing_store_signing {
+        return usage(build::STORE_SIGNING);
+    }
     let options = exact_macos::MacosBuildOptions {
         profile: Some(profile),
         release,
@@ -270,6 +291,9 @@ pub(super) fn build_macos(
                 Ok(step) => step,
                 Err(error) => return build_refusal(request, release, error),
             };
+        if missing_store_signing && options.provisioning_profile.is_some() {
+            blockers.push(build::STORE_SIGNING.into());
+        }
         let state = if blockers.is_empty() {
             "prepared"
         } else {
@@ -308,6 +332,7 @@ pub(super) fn build_macos(
     let mut artifacts = exact_macos::package::ReleaseOptions {
         dmg,
         notary,
+        installer_identity,
         host_pack: host_pack.as_deref(),
         export_host_pack,
         shares_caches: true,

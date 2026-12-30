@@ -1,0 +1,10 @@
+{
+  "name": "SlotsFixture",
+  "app": { "id": "dev.exact.slotsfixture", "name": "SlotsFixture" },
+  "packages": ["local/card"],
+  "android": {
+    "contributions": {
+      "androidx.graphics:graphics-path:1.0.1": ["jni/arm64-v8a/libandroidx.graphics.path.so"]
+    }
+  }
+}

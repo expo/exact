@@ -328,6 +328,8 @@ impl StyleSite {
             implied |= ALIGN;
         }
         style.finish_typography(parent, kind)?;
+        #[cfg(any(exact_grouped_labels, not(exact_core_product)))]
+        style.finish_section_font(kind);
         #[cfg(exact_decoration_ink)]
         style.resolve_line_inks(parent, |calculation, size| {
             let (insets, pane) = environment?;
@@ -340,9 +342,12 @@ impl StyleSite {
         }
         // A style that is not computed again when the body changes cannot rely on having its size.
         let at_body = style.named && style.text.size(style.font_size) == reader.points();
-        // A host draws a text without a size row at the reader's size, so a limit sends one.
+        // Only text and symbols need a font row for the limited body. Setting it
+        // on a container would give a pop-up its own font instead of UIKit's.
         #[cfg(exact_text_limit)]
-        if body != outer {
+        if (kind.is_text() || kind == crate::layout_seam::LayoutKind::Image)
+            && style.text_limit() != 0
+        {
             style.text.presence |= 1;
         }
         style.text.author(

@@ -252,7 +252,7 @@ pub(crate) struct TxnState {
     /// The walk that finds them: a stack of the fragments and child lists still to
     /// read, above the root each walk holds a reference to.
     pub(crate) retiring: Vec<Retiring>,
-    /// A removal whose box is out of the tree and whose children are being orphaned.
+    /// A removal in progress, before or after detaching the box.
     removing: Option<Removing>,
     /// A boundary's newly solved layout that changed its parent summary. The
     /// parent can take it from cache in this flush with the very same child observations.
@@ -320,9 +320,17 @@ impl Retiring {
 }
 
 struct Removing {
-    undo: Box<RemoveUndo>,
-    crossed: Vec<NodeKey>,
+    phase: Removal,
     given_heights: crate::leaf::GivenHeights,
+}
+
+enum Removal {
+    Reading {
+        key: NodeKey,
+        at: NodeKey,
+        next: usize,
+    },
+    Detached(Box<RemoveUndo>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -343,8 +351,12 @@ fn release_empty<T>(buffer: &mut Vec<T>) {
 impl TxnState {
     /// Leaves an unfinished removal as a record of the turn, for its job's retirement.
     pub(crate) fn abandon_removal(&mut self) {
-        if let Some(removing) = self.removing.take() {
-            self.undo.push(TxnUndo::Remove(removing.undo));
+        if let Some(Removing {
+            phase: Removal::Detached(undo),
+            ..
+        }) = self.removing.take()
+        {
+            self.undo.push(TxnUndo::Remove(undo));
         }
     }
     /// Whether the turn still has to save the record of `key`, once.
@@ -865,10 +877,14 @@ impl LayoutJob {
             count(Use::Attached, Lengths::Box(&style));
             count(Use::Detached, Lengths::Box(tree.style(key)));
         });
-        // An item with new lines or spans can move the others and change the implicit tracks, and
-        // one with a new alignment can take or leave the grid's baseline. Its grid counts as
-        // restyled, so that no patch keeps the cells and baselines of its earlier layout.
-        let in_grid = |s: &BoxStyle| (s.grid_item.placement, s.grid_item.align_self, s.align_self);
+        // An item with new lines or spans can move the others and change the implicit tracks, as
+        // can a positioned child that becomes an item, and one with a new alignment can take or
+        // leave the grid's baseline. Its grid counts as restyled, so that no patch keeps the cells
+        // and baselines of its earlier layout.
+        let in_grid = |s: &BoxStyle| {
+            let item = &s.grid_item;
+            (in_flow(s), item.placement, item.align_self, s.align_self)
+        };
         if in_grid(self.tree.style(key)) != in_grid(&style) {
             if let Some(grid) = self.tree.parent(key) {
                 self.save_fields(grid, false);
@@ -1112,13 +1128,23 @@ impl LayoutJob {
     pub fn txn_remove_begin(&mut self, key: NodeKey) {
         in_turn!(self, "txn_remove_begin");
         self.begin_edit();
+        self.state.txn.removing = Some(Removing {
+            phase: Removal::Reading {
+                key,
+                at: key,
+                next: 0,
+            },
+            given_heights: Default::default(),
+        });
+    }
+
+    fn detach_for_removal(&mut self, key: NodeKey) -> Box<RemoveUndo> {
         self.use_calculations(|tree, count| {
             count(Use::Detached, Lengths::Box(tree.style(key)));
             count(Use::Detached, Lengths::Text(tree.text_style(key)));
         });
         let parent = self.tree.parent(key);
         let mut crossed = Vec::new();
-        let given_heights = self.tree.given_heights_below(key);
         let removed = self
             .tree
             .remove_one_capturing(key, &mut crossed, self.state.txn.active);
@@ -1136,39 +1162,55 @@ impl LayoutJob {
         if let Some(p) = parent {
             self.state.txn.mark_dirty(p);
         }
-        self.state.txn.removing = Some(Removing {
-            undo: Box::new(RemoveUndo {
-                removed,
-                observed,
-                accepted_root,
-            }),
-            crossed,
-            given_heights,
-        });
+        for anc in crossed {
+            self.state.txn.mark_dirty(anc);
+        }
+        Box::new(RemoveUndo {
+            removed,
+            observed,
+            accepted_root,
+        })
     }
 
-    /// Orphans up to 64 of the removed box's children; whether the removal is complete.
+    /// Reads descendants, orphans children and rechecks measured leaves in
+    /// batches of at most 64 each. Returns whether the removal is complete.
     pub fn txn_remove_step(&mut self) -> bool {
         finished!(self, "txn_remove_step", "turn", "removal");
         let Some(mut removing) = self.state.txn.removing.take() else {
             return true;
         };
-        for &c in self.tree.orphan_children(&mut removing.undo.removed) {
+        let mut undo = match removing.phase {
+            Removal::Reading {
+                key,
+                ref mut at,
+                ref mut next,
+            } => {
+                if !self
+                    .tree
+                    .given_heights_below(key, at, next, &mut removing.given_heights)
+                {
+                    self.state.txn.removing = Some(removing);
+                    return false;
+                }
+                self.detach_for_removal(key)
+            }
+            Removal::Detached(undo) => undo,
+        };
+        for &c in self.tree.orphan_children(&mut undo.removed) {
             self.state.txn.moved = true;
             self.state.txn.mark_dirty(c);
         }
-        if !removing.undo.removed.orphaned() {
+        if !undo.removed.orphaned()
+            || !self
+                .tree
+                .recheck_orphans(&mut removing.given_heights, |node| {
+                    self.state.txn.mark_dirty(node)
+                })
+        {
+            removing.phase = Removal::Detached(undo);
             self.state.txn.removing = Some(removing);
             return false;
         }
-        let Removing {
-            undo,
-            mut crossed,
-            given_heights,
-        } = removing;
-        let mut on_crossed = |node| crossed.push(node);
-        self.tree
-            .asked_otherwise(given_heights, Some(&mut on_crossed));
         let key = undo.removed.key;
         if self.state.txn.active {
             self.state.txn.undo.push(TxnUndo::Remove(undo));
@@ -1182,9 +1224,6 @@ impl LayoutJob {
                 self.state.arena.release_space(s);
                 self.state.arena.release(f);
             }
-        }
-        for anc in crossed {
-            self.state.txn.mark_dirty(anc);
         }
         true
     }

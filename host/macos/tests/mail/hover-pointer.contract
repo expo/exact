@@ -1,0 +1,34 @@
+component App:
+  state report = ""
+  action over(inside: bool, e: PointerEvent):
+    report = `${inside} ${e.target} ${e.pointerType} ${e.width} ${e.height} ${e.shiftKey} ${e.isPrimary} ${e.offsetX} ${e.offsetY} ${e.clientX} ${e.clientY} ${e.movementX} ${e.movementY} ${e.button} ${e.buttons} ${e.pressure} ${e.pointerId} ${e.ctrlKey} ${e.altKey} ${e.metaKey} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")}`
+  action inspect(inside: bool, e: PointerEvent):
+    if inside:
+      report = `${e.target} ${e.characterRange?.start ?? -1}`
+  state mixed = ""
+  action pointer(inside: bool, e: PointerEvent):
+    mixed = `${inside} pointer ${e.width}`
+  action measure(inside: bool, e: HoverEvent):
+    mixed = `${inside} box ${e.width}`
+  action flag(inside: bool):
+    mixed = `${inside} flag`
+  view:
+    column:
+      scroll testId="list" width=240 height=80 aria-label="Pads":
+        column height=200 flex-shrink=0:
+          box id="pad" testId="pad" width=160 height=80 hover=over border-width=4 border-style="solid" border-color="blue" box-sizing="border-box" background-color="#eeeeee"
+      Pad(hear=pointer)
+      Pad(hear=measure)
+      Pad(hear=flag)
+      column id="parent" font-size=24:
+        box height=40 width=120 hover=inspect:
+          text "Hello"
+        text "Hello" hover=inspect height=40
+      Pad(hear=flag)
+      text mixed testId="mixed"
+      text report testId="report"
+
+component Pad(hear: action):
+  state size = 120
+  view:
+    column width=size height=40 hover=hear background-color="#cccccc"

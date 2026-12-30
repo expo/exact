@@ -129,6 +129,15 @@ impl LengthValue {
     pub fn is_auto(&self) -> bool {
         matches!(self, Self::Auto)
     }
+    /// An authored percentage, where 10,000 basis points are `100%`. `0%` and `100%` are exact as
+    /// fractions, and get the form that a solver compares with where it has a shorter way for them.
+    pub const fn from_basis_points(basis_points: i32) -> Self {
+        match basis_points {
+            0 => Self::Percent(0.),
+            10_000 => Self::Percent(1.),
+            _ => Self::AuthoredPercent(AuthoredPercentage::from_basis_points(basis_points)),
+        }
+    }
     fn has_nan(self, calc: &CalcTable) -> bool {
         match self {
             Self::Px(n) | Self::Percent(n) => n.is_nan(),
@@ -1029,6 +1038,11 @@ pub trait LayoutTree {
     fn natural_gen(&self) -> Option<u64> {
         None
     }
+    /// Whether some picture that [`SubtreeHints::intrinsic_depends_on_block`] may leave out can have
+    /// a height that follows the one of a box around it.
+    fn holds_row_pictures(&self) -> bool {
+        true
+    }
     /// Whether no box reads the baseline of the measured box, or how far its lines reach where they
     /// can reach past it. A tree that cannot tell says no.
     fn is_unread(&self, _node: NodeKey) -> bool {
@@ -1244,6 +1258,8 @@ pub struct SimpleTree {
     natural_gen: u64,
     /// Changes with what a box can read of the boxes in it, or of which boxes.
     readers_gen: u64,
+    /// Never taken back.
+    holds_row_pictures: bool,
     text_identity: core::cell::OnceCell<TextSourceId>,
     pub calc: CalcTable,
     /// Box-local summaries only. A weak key cannot alias a later style at the same address.

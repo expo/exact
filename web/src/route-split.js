@@ -122,10 +122,12 @@ function routeSplitSyncRail(host,activeCols,w,fold){
         }
       });
       sep.addEventListener('keydown',e=>{
-        const step=(e.shiftKey?64:16)*direction();
+        if(e.defaultPrevented||e.ctrlKey||e.altKey||e.metaKey||e.isComposing||e.keyCode===229)return;
         let next;
-        if(e.key==='ArrowLeft')next=sep._curW-step;
-        else if(e.key==='ArrowRight')next=sep._curW+step;
+        if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+          const step=(e.shiftKey?64:16)*direction();
+          next=sep._curW+(e.key==='ArrowLeft'?-step:step);
+        }else if(e.shiftKey)return;
         else if(e.key==='Home')next=col.spec[2];
         else if(e.key==='End')next=col.spec[3];
         else if(e.key==='Enter')next=col.spec[0];
@@ -275,6 +277,7 @@ routeSplitMedia.addEventListener('change',({matches})=>{
   routeSplitObserve(host);
   const w=routeSplitWidth(),fold=/*split-fold{*/routeFoldMedia.matches/*}else{*/false/*}split-fold*/;
   /*split-columns{*/routeSplitPlace(root,host,stack,w,fold);
+  /*split-covered{*/coverCheck();/*}else{*//*}split-covered*/
 }
 function routeSplitFold(){return /*split-fold{*/routeFoldMedia.matches/*}else{*/false/*}split-fold*/;}
 function routeSplitColumns(stack,w,fold/*field-panes{*/,panes/*}else{*//*}field-panes*/){
@@ -290,9 +293,15 @@ function routeSplitColumns(stack,w,fold/*field-panes{*/,panes/*}else{*//*}field-
 }
 /*split-field{*/function routeSplitKeepsField(field){
   if(nav.stack.length<=published.stack.length||!published.stack.every((v,i)=>v===nav.stack[i]))return false;
-  let row={children:prepared};
+  /*field-ranges{*/function findRow(rows,key){
+    if(rows)for(const child of rows){
+      const match=child.group?findRow(child.children,key):child.key===key?child:null;
+      if(match)return match;
+    }
+  }
+  /*}else{*//*}field-ranges*/let row={children:prepared};
   for(const key of routePath(field)){
-    row=row.children?.find(child=>child.key===key);
+    row=/*field-ranges{*/findRow(row.children,key)/*}else{*/row.children?.find(child=>child.key===key)/*}field-ranges*/;
     if(!row||row.attrs&&(row.attrs.disabled!=null||routeSplitExcluded(row.attrs)))return false;
   }
   if(row.attrs?.autofocus==null||row.attrs.readonly!=null)return false;

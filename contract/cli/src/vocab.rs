@@ -203,6 +203,7 @@ struct Event {
 /// `event_record` (one record a handler) does not say: the type checker's
 /// `payload` and `edits_text` rules.
 const CONTROL_RECORDS: &[(&str, &str, &str)] = &[
+    ("PointerEvent", "hover", "on the web and macOS, `hover=act` can call `action act(inside: bool, event: PointerEvent)`"),
     ("InputEvent", "select", "`select=act` on a text field calls `action act(event: InputEvent)`"),
     ("InputEvent", "selectionchange", "`selectionchange=act` on a text field or textarea hands its action the `InputEvent` as an optional last parameter"),
     ("TextRange", "selectionchange", "on the web, iOS and macOS, `selectionchange=act` on a text field or textarea can hand its action a `TextRange` in place of the `InputEvent`"),
@@ -442,7 +443,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
             println!("  the node follows a sideways drag in that direction (a node may have both), 64 points freely and then a fifth of the finger's travel; its action runs once, when the finger lifts at or past 64 points. The direction is the screen's, in a right-to-left layout too. A finger reaches it only with `touch-action=\"pan-y\"`. A list row's Delete is `delete=` (the concept `swipe`). docs/site/pages/motion.md");
         }
         if matches!(name, "pinch" | "pinchrelease") {
-            println!("  with `gesture=\"pinch(...)\"` on the element: `pinch` runs while two fingers move, at most once per frame, and `pinchrelease` once at the end. The action takes three numbers: the scale relative to the start and the midpoint's `x` and `y` in the viewport. A pinch that the system takes away ends at scale 1. Put buttons beside it for a mouse and a keyboard. For one photo use `-exact-max-zoom`. Web and Android. docs/site/pages/motion.md");
+            println!("  with `gesture=\"pinch(...)\"` on the element: `pinch` runs while two fingers move, at most once per frame, and `pinchrelease` once at the end. The action takes three numbers: the scale relative to the start and the midpoint's `x` and `y` in the viewport. A pinch that the system takes away ends at scale 1. Put buttons beside it for a mouse and a keyboard. For one photo use `-exact-max-zoom`. Web, iOS, macOS and Android. docs/site/pages/motion.md");
         }
         if matches!(name, "scrolldragstart" | "scrolldragend") {
             println!("  Android and standalone iOS apps report a finger dragging a `scroll` or `list`. Each `scrolldragstart` has one `scrolldragend` on release or cancellation while the scroller stays on the page. Its action may take `ScrollDragEvent(velocityX: number, velocityY: number, targetLeft: option<number>, targetTop: option<number>, settling: bool)`. Velocity is in CSS pixels per millisecond, positive as the offset grows. The targets give the projected stop. When momentum or a snap continues, `settling` is true and `scrollend` follows at rest. If you hold the list still after moving it, `settling` is false and `scrollend` can follow immediately. Cancellation has zero velocity and `settling` false. macOS also reports both events for trackpad gestures, wheel turns, scrollbar drags and keyboard paging. It reports zero velocity and uses the release position when the destination is unknown. Programmatic scrolling sends neither event.");
@@ -847,7 +848,7 @@ fn only_on(name: &str) -> Option<&'static str> {
         return Some("a `textarea` with `markup=\"markdown\"`: one HTML `dir` word per source line (a Markdown paragraph broken over three source lines takes three), in order, which the web, macOS and iOS draw as that line's base direction; a line past the last word takes the last, so one word sets every line. A list is bound to what the app derives from the value: a literal says one word (`lower-paragraph-dirs-literal`). Words stay with their lines through edits until the app's next words, and a line an edit adds takes the word above it. A line without a word takes the field's `direction`; `auto` is the line's first strong letter outside its syntax and atoms. Linux and Windows show the source as a plain field and ignore it. Android refuses Markdown fields (LLP 1045 D11).");
     }
     if name == "decorations" {
-        return Some("paint spans in a plain `textarea` or a text `input` with `value` and an `input` handler. Each span names a `decoration` declaration (color, background-color, text-decoration-line). On the web a `textarea` also takes `font-style` and `font-weight`, which change the letters of a range. Use a standalone app on iOS, macOS or Android, or a browser with `createValueRange` on the web (LLP 1114.007)");
+        return Some("paint spans in a plain `textarea` or a text `input` with `value` and an `input` handler. Each span names a `decoration` declaration (color, background-color, text-decoration-line). A `textarea` also takes `font-style` and `font-weight`, which change the letters of a range. Use a standalone app on iOS, macOS or Android, or a browser with `createValueRange` on the web (LLP 1114.007)");
     }
     // `title` is every element's, HTML's tooltip; `head`'s is the document's.
     if tags::HEAD_FIELDS.contains(&name) && name != "title" {

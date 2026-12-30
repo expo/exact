@@ -966,9 +966,10 @@ fn record_gesture(
         spec
     };
     let mut mask = 0u32;
-    if cfg!(exact_mac_swipes) {
-        let (swipe, pan, hold) = exact_core_plan::presentation::appkit_clauses(&spec);
-        if !swipe && !pan && !hold {
+    if cfg!(exact_host_appkit) {
+        use exact_core_plan::presentation::{appkit_clauses, pinch_threshold};
+        let mouse = cfg!(exact_mac_swipes) && appkit_clauses(&spec) != (false, false, false);
+        if !mouse && !(cfg!(exact_pinch) && pinch_threshold(&spec).is_some()) {
             return;
         }
     }

@@ -8,7 +8,7 @@ fn only_a_development_host_has_features_that_the_plan_does_not_use() {
         .unwrap();
     let probe = format!(
         r#"set -eu
-all_features=$1 profile=$2 tier=$3 root=$4 installed=0 drawn= export_kit=
+all_features=$1 profile=$2 tier=$3 root=$4 installed=0 drawn= export_kit= has_native_views=0
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 app_dir='app with spaces'
@@ -43,6 +43,8 @@ set | sed -n 's/^\(has_[a-z_0-9]*\)=.*1.*/\1/p'"#
     }
     // These change the manifest, which the plan alone decides.
     assert!(!has("has_share") && !has("has_background_playback"));
+    // Their host is a part of the one for native views, which this app lacks.
+    assert!(!has("has_native_slots"));
     assert_eq!(taken("0", "host-dev", "0"), "");
     assert_eq!(taken("1", "release", "0"), "");
     assert_eq!(taken("1", "host-dev", "1"), "has_tier2\n");
@@ -73,7 +75,7 @@ fn apk_builds_one_library_per_abi_and_shares_the_dex() {
 exec 3>/dev/null
 app_dir=$PWD root=$PWD installed=0 export_kit= play_input= all_features=0
 profile=host-dev rust_queries=0 android_lock= links= jni_map_file= cargo_feature_flags= rustflags=
-ndk=ndk ndk_host=host api_level=29 ar_bin=ar nv_stage=modules drawn= has_uniform=0 storage=$PWD compiled=compiled
+ndk=ndk ndk_host=host api_level=29 ar_bin=ar nv_stage=modules drawn= has_uniform=0 has_app_code=0 storage=$PWD compiled=compiled
 require_ndk() {{ :; }}
 run_locked_cdylib_build() {{
     case "$*" in

@@ -514,6 +514,35 @@ fn text_that_turns_horizontal_stays_in_the_middle_of_its_row() {
     assert_fresh(root, &[Edit::Style(4, horizontal)]);
 }
 
+/// On a vertical page, a grid at its maximum height follows horizontal text that gets a height.
+#[test]
+fn rows_at_a_maximum_follow_horizontal_text_on_a_vertical_page() {
+    let vertical = |display| {
+        let mut s = style(display);
+        s.writing.mode = WritingMode::VerticalRl;
+        s
+    };
+    let words = BoxStyle {
+        leaf_sizing: LeafSizing::BlockText,
+        ..style(Display::Block)
+    };
+    let mut high = words.clone();
+    high.size[1] = px(50.);
+    let mut item = vertical(Display::Block);
+    item.min_size[1] = px(20.);
+    let mut limit = vertical(Display::Grid);
+    limit.max_size[1] = px(40.);
+    let mut page = vertical(Display::Flex);
+    page.flex_direction = FlexDirection::Column;
+    let beside = node(sized(LengthValue::Auto, px(80.)), vec![]);
+    let item = node(item, vec![text(words.clone(), 3), beside]);
+    let root = block(vec![node(page, vec![node(limit, vec![item])])]);
+    assert_fresh(
+        root,
+        &[high.clone(), words, high].map(|s| Edit::Style(4, s)),
+    );
+}
+
 /// A column with a grid of twelve texts.
 fn tiles(columns: Vec<GridTrackSize>, tile: impl Fn(usize) -> BoxStyle) -> Node {
     in_grid(columns, (0..12).map(|i| text(tile(i), 3)).collect())
@@ -1202,5 +1231,150 @@ fn rows_share_the_free_space_anew_when_an_item_loses_its_minimum_height() {
         full.min_size[1] = LengthValue::Percent(1.);
         let edits = [&full, &bare, &full, &bare].map(|s| Edit::Style(4, s.clone()));
         assert_fresh(page, &edits);
+    }
+}
+
+pub(super) fn at(mut item: BoxStyle, line: i32, span: u32) -> BoxStyle {
+    item.grid_item.placement[0] = [GridLine::Line(line), GridLine::Span(span)];
+    item
+}
+
+/// Only the edited item stands in the column that its content widens. The items beside it keep
+/// their styles and their content, and move with the columns.
+#[test]
+fn columns_that_hold_no_unchanged_item_alone_move_the_others() {
+    let content = |width| sized(px(width), px(10.));
+    let (share, fixed) = (GridTrackSize::Fr(1.), GridTrackSize::Length(px(60.)));
+    let grids = [
+        // The others span two columns, which are narrower at first.
+        (vec![share.clone(); 3], [(2, 2); 3]),
+        // The others keep their widths and only move.
+        (
+            vec![share.clone(), fixed.clone(), fixed, share],
+            [(2, 1), (3, 1), (2, 1)],
+        ),
+    ];
+    for (columns, others) in grids {
+        for most in [LengthValue::Auto, px(100.)] {
+            let mut grid = style(Display::Grid);
+            grid.grid.columns = columns.clone();
+            grid.grid_container.auto_tracks[1] = vec![GridTrackSize::Length(px(20.))];
+            let mut item = at(style(Display::Block), 1, 1);
+            item.margin[3] = px(40.);
+            item.max_size[0] = most;
+            let mut items = others
+                .map(|(line, span)| node(at(style(Display::Block), line, span), vec![]))
+                .to_vec();
+            items.push(node(item, vec![node(content(120.), vec![])]));
+            let edits = [50., 120.].map(|width| Edit::Style(5, content(width)));
+            assert_fresh(node(grid, items), &edits);
+        }
+    }
+}
+
+/// The least width of the items over both columns goes to the one that is `1fr`, which is then 290
+/// wide and the other 10. The edited item stands alone in one of them.
+#[test]
+fn the_line_between_two_columns_stays_where_an_item_over_both_puts_it() {
+    let (share, least) = (GridTrackSize::Fr(1.), grid(Display::Grid, 1).grid.columns);
+    let columns = [least, vec![share]].concat();
+    for line in [1, 2] {
+        for reversed in [false, true] {
+            for width in [LengthValue::Auto, LengthValue::Percent(1.)] {
+                let mut grid = sized(px(300.), LengthValue::Auto);
+                grid.display = Display::Grid;
+                grid.grid.columns = columns.clone();
+                if reversed {
+                    grid.grid.columns.reverse();
+                }
+                grid.grid_container.auto_tracks[1] = vec![GridTrackSize::Length(px(40.))];
+                let content = |width| sized(px(width), px(10.));
+                let item = at(sized(width, LengthValue::Auto), line, 1);
+                let mut wide = at(style(Display::Block), 1, 2);
+                wide.min_size[0] = px(290.);
+                let mut items = vec![node(item, vec![node(content(5.), vec![])])];
+                items.extend(vec![node(wide, vec![]); 4]);
+                assert_fresh(node(grid, items), &[Edit::Style(2, content(8.))]);
+            }
+        }
+    }
+}
+
+/// One turn edits an item whose content widens its column and one whose margin is a part of the
+/// width of its own, in another row.
+#[test]
+fn a_row_is_as_tall_as_it_was_when_the_column_of_a_percentage_margin_moves() {
+    let block = || style(Display::Block);
+    let content = |width, height| sized(px(width), px(height));
+    let mut grid = grid(Display::Grid, 3);
+    grid.size[0] = px(360.);
+    grid.grid.columns[0] = GridTrackSize::Fr(1.);
+    grid.grid.columns.push(GridTrackSize::Length(px(60.)));
+    grid.grid_container.auto_tracks[1] = vec![GridTrackSize::Length(px(60.))];
+    let mut part = block();
+    part.margin[0] = LengthValue::Percent(0.1);
+    let holds = |s, width| node(s, vec![node(content(width, 10.), vec![])]);
+    let page = node(
+        grid,
+        vec![
+            holds(at(part, 2, 1), 10.),
+            holds(at(block(), 1, 3), 10.),
+            holds(at(block(), 1, 1), 150.),
+            holds(at(block(), 4, 1), 10.),
+            holds(at(block(), 1, 3), 10.),
+        ],
+    );
+    let edit = |width, height| {
+        Edit::AtOnce(vec![
+            Edit::Style(2, content(10., height)),
+            Edit::Style(6, content(width, 10.)),
+        ])
+    };
+    assert_fresh(page, &[edit(50., 12.), edit(150., 10.)]);
+}
+
+/// Whether a grid at its maximum height in a column sizes its rows for that height depends on its
+/// own height, though its `flex-basis` takes the place of it.
+#[test]
+fn an_edit_gives_a_grid_at_its_maximum_in_a_column_a_height() {
+    let half = LengthValue::Percent(0.5);
+    let limited = |height, most| {
+        let mut s = style(Display::Grid);
+        (s.size[1], s.max_size[1], s.flex_basis) = (height, px(most), half);
+        s
+    };
+    let mut clips = style(Display::Block);
+    clips.overflow = [Overflow::Hidden; 2];
+    let part = |height| sized(LengthValue::Auto, px(height));
+    let heights = [LengthValue::Auto, half, px(15.), px(120.)];
+    for first in heights {
+        for then in heights {
+            let items = vec![
+                node(clips.clone(), vec![node(part(40.), vec![])]),
+                node(part(10.), vec![]),
+            ];
+            let page = node(column(), vec![node(limited(first, 20.), items)]);
+            let edit = Edit::Style(1, limited(then, 20.));
+            let back = Edit::Style(1, limited(first, 20.));
+            let space = in_width(320);
+            let edited = turns(&space, &page, &[edit.clone()], Lay::Edited).0;
+            for (boxes, height) in edited.iter().zip([first, then]) {
+                let clipped = if matches!(height, LengthValue::Px(_)) {
+                    10
+                } else {
+                    40
+                };
+                assert_eq!(boxes[2].2.height, units(clipped));
+            }
+            for between in [
+                Edit::Style(1, limited(then, 200.)),
+                Edit::Style(3, part(5.)),
+                Edit::Style(3, part(30.)),
+                Edit::Style(4, part(15.)),
+            ] {
+                assert_fresh(page.clone(), &[edit.clone(), between.clone(), back.clone()]);
+                assert_fresh(page.clone(), &[between, edit.clone()]);
+            }
+        }
     }
 }

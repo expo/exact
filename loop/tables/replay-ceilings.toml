@@ -130,6 +130,12 @@ grow = [
   [75, "Five JVM tests of the Android host, measured at 69 s, run hourly: surface glyphs, a quiet push, the camera, the gallery and a live activity."],
   [6, "The script game tests, the browser test of a script game's page and the game API lookup tests add their rows to the cold replay."],
   [41, "The Convex reconnect and Rust browser checks bring the cold replay to 4175.299 seconds."],
+  [82, "The development loop of a Mac app with app.rs holds the shared build directory, and the Convex unit compiles its actor first, which brings the cold replay to 4257.785 seconds."],
+  [22, "The two browser rows of app.rs on the web, its carrier and its pages, extend the macOS cold replay."],
+  [44, "The Kotlin row of app libraries, through JNI and in a browser, extends the macOS cold replay."],
+  [1, "The build test of app.rs holds the shared build directory, which brings the cold replay to 4324.285 seconds."],
+  [6, "android-app-library and android-app-library-jvm run compiled app code in the Android host."],
+  [24, "The app code tests for the web compile each app.rs in the shared build directory, which brings the cold replay to 4354.986 seconds."],
 ]
 
 [shared_writers]
@@ -285,6 +291,11 @@ grow = [
   [1, "The shader canvas row builds the web compiler and the Android build tool in the shared build directory."],
   [3, "The script game tests, the browser test of a script game's page and the game API lookup tests are three rows."],
   [2, "The Convex client bundle and Rust browser fixtures each reserve the build directory."],
+  [1, "The development loop of a Mac app with app.rs builds its host and its library under the checkout's target directory."],
+  [2, "The two browser rows of app.rs on the web build WebAssembly in the shared build directory."],
+  [1, "The Kotlin row of app libraries compiles its fixture in the shared build directory."],
+  [1, "The build test of app.rs compiles one for WebAssembly."],
+  [2, "android-app-library and android-app-library-jvm build the Android host with compiled app code."],
 ]
 
 [measured_seconds]

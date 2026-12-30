@@ -1,7 +1,9 @@
 use super::captured_inputs::CapturedInputs;
 use super::SwiftFiles;
 use exact_core_plan::open_url_required as uses_open_url;
+pub(super) use exact_core_plan::{share_required as uses_share, uses_show_picker};
 use exact_plan::Plan;
+pub(super) use exact_plan_analysis::arguments::plan_shares_files as shares_files;
 use std::path::PathBuf;
 
 /// Both Apple hosts link the excerpt decoder for commands and mutation-bound shares.
@@ -11,12 +13,8 @@ pub fn share_html_required(plan: &Plan) -> bool {
             && exact_plan_analysis::arguments::sends_share_html(plan)
 }
 
-pub(super) fn uses_share(plan: &Plan) -> bool {
-    exact_core_plan::share_required(plan)
-}
-
-pub(super) fn uses_show_picker(plan: &Plan) -> bool {
-    exact_core_plan::any_command(plan, |name, _| name == "showPicker")
+pub fn share_files_required(plan: &Plan, host: &str) -> bool {
+    uses_share(plan) && plan.account_call().is_none() && shares_files(plan, host, true)
 }
 
 pub(super) const SCROLL_DRAG_END_REFUSAL: &str =
@@ -44,6 +42,10 @@ pub(super) fn select(
 ) -> Result<Commands, Refusal> {
     let limited = canvas || origin;
     let captured = reloadable && !limited;
+    let template = exact_apple_stamp::classify::unlinked_template(plan);
+    if let Some(refusal) = template.filter(|_| limited || reloadable) {
+        return Err(refusal);
+    }
     let [mut select_text, mut replace_text, mut format, mut range] = [captured; 4];
     let mut directed = false;
     let mut query = false;
@@ -183,7 +185,9 @@ pub(super) fn select(
         show_file,
         copy_image: captured || exact_core_plan::copy_image_required(plan),
         share_results: captured || exact_core_plan::share_results_required(plan),
+        share_files: !limited && (reloadable || share_files_required(plan, "ios")),
         share_html: captured || share_html_required(plan),
+        templates: template.is_some(),
         share_preview: captured || exact_core_plan::share_preview_required(plan),
         reveal_results: captured || reveal_results,
         restart: captured || restart,
@@ -274,7 +278,9 @@ pub(super) struct Commands {
     pub copy_image: bool,
     pub share_results: bool,
     pub share_html: bool,
+    pub share_files: bool,
     pub share_preview: bool,
+    pub templates: bool,
     pub reveal: bool,
     pub reveal_results: bool,
     pub restart: bool,
@@ -301,6 +307,7 @@ impl Commands {
         config.uikit.show_file = self.show_file;
         config.uikit.url_results = self.url_results;
         config.share_html = self.share_html;
+        config.share_files = self.share_files;
         config.share_preview = self.share_preview;
         config.show_picker = self.show_picker;
         config.restart_session = self.restart;
@@ -382,16 +389,26 @@ pub(super) fn emit(
         commands.share || commands.copy_image,
         "clipboard/MountedPicture",
     );
-    sources.swift(commands.show_file, "share-files/ShareCopies");
+    sources.swift(
+        commands.show_file || commands.share_files,
+        "share-files/ShareCopies",
+    );
+    sources.swift(commands.share_files, "share-files/ShareFiles");
+    sources.swift(commands.share_files, "share-files/ActivityFile");
+    sources.swift(
+        commands.share && !commands.share_files,
+        "share-files/NoFiles",
+    );
     sources.swift(commands.show_file, "share-files/ShownFile");
     sources.swift(commands.show_file, "share-files/ShowFile");
+    sources.swift(commands.templates, "share/Template");
     if commands.share {
         sources.push(crate::root().join("apple/swift/ShareRequest.swift"));
         sources.push(crate::root().join("apple/swift/Share.swift"));
         sources.swift(commands.share_results, "share-outcome/ShareAnswer");
         sources.swift(commands.share_results, "share-outcome/ActivityResult");
         sources.swift(commands.share_html, "excerpt/Excerpt");
-        sources.swift(commands.share_html, "excerpt/Sheet");
+        sources.swift(commands.share_html || commands.share_files, "excerpt/Sheet");
         sources.swift(!commands.share_html, "excerpt/Plain");
         sources.swift(commands.share_preview, "share-preview/Preview");
         sources.swift(!commands.share_preview, "share-preview/None");

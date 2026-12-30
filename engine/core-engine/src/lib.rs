@@ -30,6 +30,8 @@ mod covered;
 mod data;
 #[cfg(all(exact_native, any(exact_page_keyframes, not(target_os = "android"))))]
 mod page_motion;
+#[cfg(any(not(exact_core_product), exact_mac_key_groups, target_os = "linux"))]
+pub mod recovery;
 pub mod sounds;
 #[cfg(not(exact_core_no_std))]
 pub use data::stream;
@@ -874,6 +876,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         #[cfg(exact_core_no_std)]
         {
+            exact_engine_api::retire_waiting_edit(&mut self.queue, &event, |held| &held.event);
             if self.queue.len() == QUEUE_BOUND {
                 return Verdict::QueueFull;
             }

@@ -26,14 +26,21 @@ final class MacImportedFiles {
 
   /// Copies the files off the main thread, because they can be large or on a slow volume.
   func copy(_ urls: [URL]) async throws -> PickedFiles {
-    let directory = PickedFiles.directory(under: root)
-    directories.insert(directory)
-    do {
+    try await copy { directory in
       return try await Task.detached(priority: .userInitiated) {
         let accessed = urls.filter { $0.startAccessingSecurityScopedResource() }
         defer { for url in accessed { url.stopAccessingSecurityScopedResource() } }
         return try PickedFiles.copy(urls, to: directory)
       }.value
+    }
+  }
+
+  func copy(_ importFiles: @MainActor (URL) async throws -> PickedFiles) async throws -> PickedFiles
+  {
+    let directory = PickedFiles.directory(under: root)
+    directories.insert(directory)
+    do {
+      return try await importFiles(directory)
     } catch {
       directories.remove(directory)
       throw error

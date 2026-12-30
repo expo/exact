@@ -15,7 +15,7 @@ use std::sync::Arc;
 pub(crate) mod host_checks;
 mod selected;
 pub(crate) use host_checks::word;
-use host_checks::{alternates, multiple_selects, selection_actions, sidebar_tabs};
+use host_checks::{alternates, multiple_selects, selection_actions, serving_origin, sidebar_tabs};
 use selected::{compile_loaded_lowered_with_holes, declare_inferred_types};
 pub(crate) use selected::{infer_selected_types, CheckedSelection};
 
@@ -457,11 +457,12 @@ fn compile_loaded_once(
         let (manifest, file, errors, bytes) = Manifest::inspect(app_root);
         if !errors.is_empty() {
             let mut failures = invalid_manifest(Manifest::error_message(&errors), path);
-            if errors
+            // The message holds every error, and the first with a value in the file gives the place.
+            let mut spans = errors
                 .iter()
-                .any(|e| e.pointer == Manifest::ANDROID_MINIMUM)
-            {
-                failures[0].span = Manifest::android_minimum_span(&bytes).unwrap_or_default();
+                .filter_map(|e| Manifest::span_of(&bytes, &e.pointer));
+            if let Some(span) = spans.next() {
+                failures[0].span = span;
                 failures[0].file = Some(file.into_boxed_path());
             }
             return Err(failures);
@@ -518,10 +519,13 @@ fn compile_loaded_once(
         Some("ios" | "macos" | "android" | "linux" | "windows")
     );
     if manifest.json["renderer"] == "uniform"
-        && !matches!(host, None | Some("android" | "ios" | "linux" | "macos"))
+        && !matches!(
+            host,
+            None | Some("android" | "ios" | "linux" | "macos" | "windows")
+        )
     {
         return Err(invalid_manifest(
-            "Only the Mac, iOS, Android and Linux hosts draw with the uniform renderer yet. Remove `renderer` from app.json."
+            "Only the Mac, iOS, Android, Linux and Windows hosts draw with the uniform renderer yet. Remove `renderer` from app.json."
                 .into(),
             &app_root.join("app.json"),
         ));
@@ -555,20 +559,6 @@ fn compile_loaded_once(
             };
             let source = &file.sources[at];
             streamed.push(at);
-            let serving = source.lines.iter().find(|l| l.key == "origin");
-            if let (Some(line), Some(host)) = (serving, host.filter(|_| native)) {
-                let known = &exact_plan::page::PLATFORMS;
-                let closes =
-                    |gate| contract_syntax::platform_closes(&file, root, gate, host, known);
-                if !resource.gate.as_ref().is_some_and(closes) {
-                    let error = contract_lower::LowerError {
-                        id: "source-line",
-                        message: format!("Event stream `{}` cannot open `{}` on `{host}`, where no server serves the app. Remove `origin serving` and write an absolute `url`, such as `https://api.example.com/events`.", resource.name, source.name),
-                        span: line.span,
-                    };
-                    return Err(vec![sources.resolve(error.into())]);
-                }
-            }
             let live = contract_syntax::SourceForm::Live.word();
             if let Some(line) = source.lines.iter().find(|l| l.key == live) {
                 let error = contract_lower::LowerError {
@@ -969,10 +959,10 @@ fn compile_loaded_once(
     if !surface.is_empty() {
         return Err(surface);
     }
-    // Only an account partition can select the door that fills sealed headers.
+    // Check hosts without a partition before publishing the plan.
     let finish_without_account = |plan: &mut Plan| {
         if let Some(host) = host {
-            manifest::auth::check_unsealed_headers(host, &file, &sources)?;
+            manifest::auth::check_unsealed_headers(host, &file, &sources, manifest, plan)?;
         }
         finish(plan, false)
     };

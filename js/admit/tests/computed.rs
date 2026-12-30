@@ -193,7 +193,27 @@ fn an_actor_traps_only_a_packages_deferred_global_fetch() {
     assert!(package.contains("send(fetch) { fetch(url) }"));
     check_actor_globals(&package).unwrap();
     assert!(check_actor_globals(&run(AppAuthored)).is_err());
-    for src in ["fetch(url)", "new EventSource(url)"] {
+    for probe in ["typeof fetch", "typeof (fetch)", "typeof ((fetch))"] {
+        let src =
+            format!("const present = {probe} === 'function'; function has() {{ return {probe} }}");
+        let bundle = Bundle::confined_native(&src, true).unwrap();
+        for origin in [AppAuthored, NodeModules] {
+            let (text, _) = bundle
+                .admit_segment(0..src.len(), origin, Default::default())
+                .unwrap();
+            assert_eq!(text, src);
+            check_actor_globals(&text).unwrap();
+        }
+    }
+    for src in [
+        "fetch(url)",
+        "new EventSource(url)",
+        "typeof fetch(url)",
+        "typeof fetch.name",
+        "typeof (fetch).name",
+        "typeof (fetch(url))",
+        "typeof fetch && fetch(url)",
+    ] {
         let bundle = Bundle::confined_native(src, true).unwrap();
         let (text, _) = bundle
             .admit_segment(0..src.len(), NodeModules, Default::default())

@@ -1,5 +1,7 @@
 [package]
 name = "exact-cli"
+# Add new suites to tests/all.rs. Keep the arguments, panic-hook, table and static_web source suites separate.
+autotests = false
 description = "exact, the one command, generated from its operation table (LLP 1172.025 A4)."
 edition.workspace = true
 version.workspace = true
@@ -16,7 +18,7 @@ exact-native-cache = { path = "../js/native-cache" }
 exact-trust = { path = "../trust" }
 ring = "0.17"
 exact-android-tool = { path = "../android/tool" }
-exact-linux-api = { path = "../host/linux/api", features = ["local-photos","transfers","account","script","providers","query-clock","activity-compiler","signed-updates","signed-live","page-activities","tray","context-menus","collections","reader","surfaces","event-streams","socket-streams"] }
+exact-linux-api = { path = "../host/linux/api", features = ["picture-cache","local-photos","transfers","account","script","providers","query-clock","activity-compiler","signed-updates","signed-live","page-activities","tray","context-menus","collections","reader","surfaces","event-streams","socket-streams"] }
 same-file = "1"
 tempfile = "3"
 url = "2"
@@ -52,7 +54,7 @@ exact-macos = { path = "../host/macos" }
 exact-plan = { path = "../plan" }
 exact-schema = { path = "../kernel/schema" }
 exact-vector = { path = "../vector" }
-exact-windows-api = { path = "../host/windows/api", features = ["modules", "script", "surfaces"] }
+exact-windows-api = { path = "../host/windows/api", features = ["picture-cache", "modules", "script", "surfaces"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 getrandom = "0.3"
@@ -66,6 +68,7 @@ exact-filesystem = { path = "../filesystem" }
 exact-session = { path = "../session" }
 
 [target.'cfg(unix)'.dependencies]
+exact-session-host = { path = "../session/host" }
 exact-session-host-engine = { path = "../session/host/engine" }
 exact-session-verify = { path = "../session/verify" }
 exact-session-ios = { path = "../session/ios" }
@@ -78,10 +81,29 @@ signal-hook = "0.4"
 exact-static-web = { path = "../web", features = ["worker-counts"] }
 exact-js-ibex-compile = { path = "../js/ibex-compile" }
 exact-studio-api = { path = "../studio/api" }
-exact-session-host = { path = "../session/host" }
 wat = "1"
 
 [build-dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1"
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "arguments"
+path = "tests/arguments.rs"
+
+[[test]]
+name = "panic"
+path = "tests/panic.rs"
+
+[[test]]
+name = "table"
+path = "tests/table.rs"
+
+[[test]]
+name = "web_author_commands"
+path = "tests/web_author_commands.rs"

@@ -60,7 +60,7 @@ fn resident_preflight_admits_canvas_with_explicit_no_material_and_refuses_active
             || Err("captured Canvas reached publication".into()),
             &snapshot.join("app.contract"),
             &dir,
-            false,
+            prebuilt::Mode::Session,
             |_| Ok(()),
             None,
         );
@@ -279,6 +279,91 @@ fn only_a_live_resident_with_a_grant_can_copy_text() {
     }
     fs::write(entry, "component App:\n  view:\n    text \"Diary\"\n").unwrap();
     Resident::preflight("copy", app.path()).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn ios_preview_refuses_a_standalone_style_before_linking() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.heading","name":"Heading"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        r#"component App:
+  view:
+    text "Heading" text-wrap="balance"
+
+preview "Balanced":
+  App()
+"#,
+    )
+    .unwrap();
+    let preflight = |name| Resident::preflight_selection("heading", dir, name);
+    assert!(matches!(
+        preflight(None).unwrap().host,
+        InteractiveHost::Standalone(_)
+    ));
+    let error = preflight(Some("Balanced")).unwrap_err().to_string();
+    assert!(error.contains("balance"), "{error}");
+    let out = tempfile::tempdir().unwrap();
+    let error = Resident::launch_selection("heading", out.path(), dir, Some("Missing"))
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        error.contains("Missing") && error.contains("Balanced"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_preview_checks_secrets_only_when_it_calls_app_code() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.vault","name":"Vault"},
+            "background_tasks":[{"id":"sync","kind":"refresh","handler":"sync"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        r#"component App:
+  resource kept = load() as shape string else empty()
+  view:
+    text kept
+
+preview "Static":
+  text "Sample"
+
+preview "Reads":
+  App()
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.ts"),
+        r#"import { read } from "exact:secrets";
+export const grants = "secret.keep totp.entries";
+export async function load(): Promise<string> { return "" }
+void read;
+"#,
+    )
+    .unwrap();
+    let (manifest, _, _) =
+        Resident::source_plan(dir, read_manifest(dir).unwrap(), Some("Static")).unwrap();
+    assert!(manifest.json.get("background_tasks").is_none());
+    let preflight = |name| Resident::preflight_selection("vault", dir, Some(name));
+    let error = preflight("Reads").unwrap_err().to_string();
+    assert!(error.contains("exact:secrets"), "{error}");
+    assert!(matches!(
+        preflight("Static").unwrap().host,
+        InteractiveHost::Resident
+    ));
 }
 
 /// The prebuilt hosts keep no secrets, with or without the app's Swift, so a checkout links the
@@ -604,4 +689,33 @@ fn remote_notification_requires_a_standalone_app() {
         message.contains("remote-notification") && message.contains("standalone"),
         "{message}"
     );
+}
+
+#[test]
+fn resident_writing_mode_uses_the_column_presenter() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.preview","name":"Preview"}}"#,
+    )
+    .unwrap();
+    let check = |style: &str| {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl" {style}
+      text "Font size"
+"#
+        );
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        Resident::preflight("preview", app.path())
+    };
+    check("").unwrap();
+    for (name, value) in [("user-select", "text"), ("text-decoration", "underline")] {
+        let error = check(&format!(r#"{name}="{value}""#))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(name) && error.contains("Remove"), "{error}");
+    }
 }

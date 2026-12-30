@@ -27,6 +27,62 @@ extension DialogPopoverAnchorMain {
     check(host.clipboardPNG(78) == nil, "refuse a detached chart")
   }
 
+  static func checkFiles(in host: SessionView) throws {
+    let csv = Data("word,count\r\ncafé,3\r\n海,1\r\n".utf8)
+    let folder = URL(fileURLWithPath: NSHomeDirectory())
+      .appendingPathComponent("Library/Application Support/data")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let original = folder.appendingPathComponent("words.csv")
+    try csv.write(to: original)
+    defer { try? FileManager.default.removeItem(at: original) }
+    func path(_ name: String) -> [(UInt32, UInt32)] {
+      [(132, 0)] + name.unicodeScalars.map { (133, $0.value) }
+    }
+    let words = [(UInt32(53), UInt32(0))] + path("app:/data/words.csv")
+    let denied = request(words + path("app:/cache/words.csv"))
+    check(denied.activity(in: host) == nil, "a denied file cancels the whole share")
+    let share = request(words + path("app:/data/words.csv"))
+    let sheet = share.activity(in: host)!.1
+    check(sheet.completionWithItemsHandler != nil, "a plain share must release its files")
+    let sources = sheet.value(forKey: "activityItems") as! [UIActivityItemSource]
+    let providers = sources.compactMap {
+      $0.activityViewController(sheet, itemForActivityType: nil) as? NSItemProvider
+    }
+    let type = "public.comma-separated-values-text"
+    check(
+      providers.count == 2 && providers.allSatisfy { $0.suggestedName == "words.csv" },
+      "CSV filename")
+    check(providers[0].registeredTypeIdentifiers.contains(type), "CSV type")
+    let single = share.excerpt.configuration([providers[0]], "")
+    let metadata = single.metadataProvider?(.linkPresentationMetadata) as? LPLinkMetadata
+    check(metadata?.title == "words.csv", "show the filename for an untitled file")
+    try Data("changed".utf8).write(to: original, options: .atomic)
+    func read(_ provider: NSItemProvider) -> Data {
+      var received: Data?
+      provider.loadFileRepresentation(forTypeIdentifier: type) { file, _ in
+        let bytes = file.flatMap { url in
+          precondition(url.lastPathComponent == "words.csv")
+          return try? Data(contentsOf: url)
+        }
+        DispatchQueue.main.async { received = bytes ?? Data() }
+      }
+      let deadline = Date().addingTimeInterval(10)
+      while received == nil && Date() < deadline {
+        RunLoop.main.run(mode: .default, before: deadline)
+      }
+      return received!
+    }
+    check(providers.allSatisfy { read($0) == csv }, "the receiver gets both original CSVs")
+    sheet.completionWithItemsHandler?(nil, true, nil, nil)
+    var finished = false
+    DispatchQueue.main.async { finished = true }
+    let deadline = Date().addingTimeInterval(10)
+    while !finished && Date() < deadline {
+      RunLoop.main.run(mode: .default, before: deadline)
+    }
+    check(providers.allSatisfy { read($0).isEmpty }, "release both copies on completion")
+  }
+
   /// Reads both versions of a shared excerpt back from the items of its sheet.
   static func checkExcerpt(in host: SessionView) {
     var decoder = AppleShareDecoder()
@@ -121,6 +177,159 @@ extension DialogPopoverAnchorMain {
     check(
       request([(53, 0), (14, 78), (105, 80)]).activity(in: host) == nil,
       "a hidden preview refuses the entire request")
+  }
+
+  static func checkTemplate(in host: SessionView) {
+    let report = UIView()
+    host.views[81] = report
+    host.snapshot?.sizes[81] = (360, 1030)
+    defer {
+      host.views[81] = nil
+      host.snapshot?.sizes[81] = nil
+    }
+    let last = UIView(frame: CGRect(x: 0, y: 1000, width: 360, height: 30))
+    last.isAccessibilityElement = true
+    last.backgroundColor = .red
+    report.addSubview(last)
+    host.addSubview(report)
+    let scene = host.snapshot!
+    check(host.presentationTier(scene.node(81)!, scene) == .view, "give the report a view")
+    host.mount(81)
+    check(report.superview == nil, "place the report outside the window")
+    let share = request([(53, 0), (14, 81)])
+    guard let sheet = share.activity(in: host)?.1,
+      let item = (sheet.value(forKey: "activityItems") as? [UIActivityItemSource])?.first,
+      let sent = item.activityViewController(sheet, itemForActivityType: nil) as? UIImage,
+      let image = sent.cgImage
+    else { fatalError("share the detached report") }
+    check(image.width == 720 && image.height == 2060, "report at twice its point size")
+    check(last.window == nil && report.accessibilityElementsHidden, "no accessible copy")
+    let pixel = CGContext(
+      data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    pixel.draw(
+      image.cropping(to: CGRect(x: 719, y: 2059, width: 1, height: 1))!,
+      in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    check(pixel.data!.load(as: UInt8.self) > 240, "the last pixel of the last row")
+    let unloaded = UIImageView(frame: last.bounds)
+    last.addSubview(unloaded)
+    let preview = request([(53, 0), (12, 87), (105, 81)])
+    check(share.activity(in: host) == nil, "a nested image is still loading")
+    check(preview.activity(in: host) == nil, "a preview image is still loading")
+    unloaded.image = sent
+    guard let previewSheet = preview.activity(in: host)?.1,
+      let items = previewSheet.value(forKey: "activityItems") as? [UIActivityItemSource],
+      items.count == 1, let first = items.first,
+      first.activityViewController(previewSheet, itemForActivityType: nil) as? String == "W",
+      let shown = loadPreview(first.activityViewControllerLinkMetadata?(previewSheet))
+    else { return check(false, "the report previews the text without attaching a picture") }
+    check(shown.cgImage?.width == 67 && shown.cgImage?.height == 192, "the report preview")
+    last.removeFromSuperview()
+    for (width, height, reason) in [
+      (0, 10, "empty width"), (10, 0, "empty height"),
+      (8193, 1, "pixel width"), (1, 8193, "pixel height"), (2048, 2049, "pixel area"),
+    ] {
+      report.bounds.size = CGSize(width: width, height: height)
+      check(templateRenderer(host, 81, 2, ready: pictureReady) == nil, "refuse \(reason)")
+    }
+    report.bounds.size = CGSize(width: 8192, height: 512)
+    check(templateRenderer(host, 81, 2, ready: pictureReady) != nil, "allow the exact limits")
+    let frame = CGRect(x: 0, y: 0, width: 48, height: 24)
+    report.bounds = frame
+    let original = host.overrideUserInterfaceStyle
+    host.overrideUserInterfaceStyle = .dark
+    if #available(iOS 17, *) {
+      host.traitOverrides.preferredContentSizeCategory = .extraLarge
+      host.updateTraitsIfNeeded()
+    }
+    check(host.traitCollection.userInterfaceStyle == .dark, "dark host")
+    defer {
+      host.overrideUserInterfaceStyle = original
+      if #available(iOS 17, *) {
+        host.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
+        host.updateTraitsIfNeeded()
+      }
+    }
+    let label = UILabel(frame: frame)
+    label.text = "Today"
+    label.textColor = .label
+    label.backgroundColor = .systemBackground
+    report.addSubview(label)
+    let front = UIView(frame: CGRect(x: 40, y: 0, width: 8, height: 8))
+    front.layer.zPosition = 2
+    front.backgroundColor = .blue
+    report.addSubview(front)
+    let back = UIView(frame: front.frame)
+    back.backgroundColor = .red
+    report.addSubview(back)
+    let shadow = CALayer()
+    shadow.backgroundColor = UIColor.green.cgColor
+    shadow.frame = CGRect(x: 40, y: 12, width: 8, height: 8)
+    report.layer.addSublayer(shadow)
+    let clip = UIView(frame: CGRect(x: 40, y: 12, width: 4, height: 8))
+    clip.clipsToBounds = true
+    let fill = UIView(frame: front.bounds)
+    fill.backgroundColor = .blue
+    clip.addSubview(fill)
+    report.addSubview(clip)
+    for scale: UInt32 in [1, 3] {
+      host.snapshot?.reportScale = scale
+      label.contentScaleFactor = 1
+      guard let sheet = share.activity(in: host)?.1,
+        let item = (sheet.value(forKey: "activityItems") as? [UIActivityItemSource])?.first,
+        let picture = item.activityViewController(sheet, itemForActivityType: nil) as? UIImage,
+        let drawn = picture.cgImage
+      else { fatalError("draw the report") }
+      if #available(iOS 17, *) {
+        check(
+          label.traitCollection.preferredContentSizeCategory
+            == host.traitCollection.preferredContentSizeCategory, "text size follows the host")
+        check(label.traitCollection.displayScale == CGFloat(scale), "report display scale")
+      }
+      check(label.contentScaleFactor == 1, "restore the label scale")
+      let s = Int(scale)
+      check(drawn.width == 48 * s && drawn.height == 24 * s, "report scale \(s)")
+      func pixels(_ image: CGImage) -> [UInt8] {
+        let context = CGContext(
+          data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+          bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return Array(
+          UnsafeBufferPointer(
+            start: context.data!.assumingMemoryBound(to: UInt8.self),
+            count: image.width * image.height * 4))
+      }
+      let bytes = pixels(drawn)
+      check(bytes[0] < 10 && bytes[3] == 255, "dark report background")
+      func color(_ x: Int, _ y: Int) -> [UInt8] {
+        let start = (y * s * drawn.width + x * s) * 4
+        return Array(bytes[start..<(start + 3)])
+      }
+      check(color(44, 4) == [0, 0, 255], "paint the higher z-index last")
+      check(color(42, 16) == [0, 0, 255], "paint inside the clip")
+      check(color(46, 16) == [0, 255, 0], "the shadow shows outside the clip")
+      let reference = UILabel(frame: frame)
+      reference.text = label.text
+      reference.textColor = .white
+      reference.backgroundColor = .black
+      if #available(iOS 17, *) {
+        reference.traitOverrides.displayScale = CGFloat(s)
+        reference.updateTraitsIfNeeded()
+      }
+      reference.contentScaleFactor = CGFloat(s)
+      let format = UIGraphicsImageRendererFormat.preferred()
+      format.scale = CGFloat(s)
+      let expected = UIGraphicsImageRenderer(bounds: frame, format: format).image { context in
+        reference.layer.render(in: context.cgContext)
+      }
+      let glyphs = CGRect(x: 0, y: 0, width: 36 * s, height: 24 * s)
+      let ink = pixels(drawn.cropping(to: glyphs)!)
+      let wanted = pixels(expected.cgImage!.cropping(to: glyphs)!)
+      check(
+        ink == wanted && stride(from: 0, to: ink.count, by: 4).contains { ink[$0] > 200 },
+        "dark text at \(s)x")
+    }
   }
 
   /// A box without a view, 10 points from the corner of a page. Its children stand in the page.

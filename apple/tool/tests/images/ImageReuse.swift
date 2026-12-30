@@ -1,5 +1,12 @@
 import UIKit
 
+// Stand in for the shared picture layer in this loader-only build.
+@MainActor func updateBorrowedPicture(_ view: SceneImageView) {
+  if !view.waitsForPicture {
+    view.layer.sublayers?.first { $0.name == "thumbnail" }?.removeFromSuperlayer()
+  }
+}
+
 private final class Arrivals: @unchecked Sendable {
   var count: Int?
 }
@@ -134,6 +141,27 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
       while !condition() {
         if CACurrentMediaTime() > deadline { throw URLError(.timedOut) }
         try await Task.sleep(nanoseconds: 10_000_000)
+      }
+    }
+    // A scroll can defer the next size while the visible request is still running.
+    for path in ["/lazy/fast", "/lazy/fail"] {
+      let pending = SceneImageView(frame: box)
+      let thumbnail = CALayer()
+      thumbnail.name = "thumbnail"
+      var finished = false
+      pending.configure(
+        source: base + path, kind: 0, fit: 5, tint: nil, label: "", loader: loader, lazy: true
+      ) { size in
+        precondition((size == nil) == path.hasSuffix("fail"))
+        finished = true
+      }
+      pending.layer.addSublayer(thumbnail)
+      pending.setImagePriority(.behind)
+      pending.layoutSubviews()
+      precondition(pending.hasDeferredLazyLoad && thumbnail.superlayer != nil)
+      try await wait { finished }
+      guard !pending.waitsForPicture, thumbnail.superlayer == nil else {
+        throw NSError(domain: "thumbnail survived " + path, code: 1)
       }
     }
     show("/photo", base + "/fast")

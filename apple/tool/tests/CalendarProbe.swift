@@ -1,3 +1,4 @@
+import PhotosUI
 import UIKit
 
 func report(_ message: String) -> Never {
@@ -122,7 +123,10 @@ func isSystemPicker(_ host: SessionView, _ button: UIView) -> Bool { button is S
   func runPosted(shown: Bool, activation: Bool, completion: ((Bool) -> Void)? = nil) {
     turns += 1
     precondition(
-      shown && (events == ["filecancel"] || events == ["fileerror"] || events.count == 2))
+      shown
+        && (events == ["filecancel"] || events == ["fileerror"]
+          || events == ["fileerror too-many-files"] || events.count == 2)
+    )
     precondition(activation == (events.count == 2))
     if holdActions { finishAction = completion } else { completion?(true) }
   }
@@ -742,6 +746,124 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     scene.authority = NSObject()
     await wait { self.host.fileAuthority == nil }
     if !host.events.isEmpty { report("Took two files from a picker for one") }
+    await wait { sheet.presentedViewController == nil }
+    scene.limits = .init(flags: 1024 | 64, min: 0, max: 0)
+    scene.day = "image/*"
+    file.apply(host, 8)
+    host.fileAuthority = scene.authority
+    for swipe in [false, true] {
+      file.sendActions(for: .primaryActionTriggered)
+      await wait { sheet.presentedViewController?.isBeingPresented == false }
+      let photos = sheet.presentedViewController as! PHPickerViewController
+      precondition(photos.__delegate === file)
+      if swipe {
+        let presentation = photos.presentationController!
+        photos.dismiss(animated: false)
+        await wait { sheet.presentedViewController == nil }
+        presentation.delegate?.presentationControllerDidDismiss?(presentation)
+        if host.events != ["filecancel"] { report("Lost photo sheet cancellation") }
+      }
+      photos.__delegate!.picker(photos, didFinishPicking: [])
+      await wait { sheet.presentedViewController == nil }
+      precondition(host.events == ["filecancel"])
+      host.events.removeAll()
+    }
+    scene.limits = .init(flags: 1024 | 32, min: 0, max: 0)
+    file.apply(host, 8)
+    file.sendActions(for: .primaryActionTriggered)
+    await wait { sheet.presentedViewController?.isBeingPresented == false }
+    let multiple = sheet.presentedViewController as! PHPickerViewController
+    final class Photo: NSObject {
+      @objc let itemProvider: NSItemProvider
+      init(_ url: URL) { itemProvider = NSItemProvider(contentsOf: url)! }
+    }
+    let images = [bytes, Data([1, 2])]
+    let results = try images.enumerated().map { index, data in
+      let url = root.appendingPathComponent("\(index).png")
+      try data.write(to: url)
+      return Photo(url)
+    }
+    let partial = PickedFiles.directory(under: root)
+    let missing = NSItemProvider()
+    missing.registerFileRepresentation(
+      forTypeIdentifier: "public.png", fileOptions: [], visibility: .all
+    ) { done in
+      precondition(FileManager.default.fileExists(atPath: partial.appendingPathComponent("0").path))
+      done(nil, false, CocoaError(.fileReadUnknown))
+      return nil
+    }
+    do {
+      _ = try await PickedFiles.copyPickedPhotos(
+        [results[0].itemProvider, missing], as: .image, to: partial)
+      report("Accepted a partial photo import")
+    } catch {
+      if manager.fileExists(atPath: partial.path) { report("Kept a partial photo import") }
+    }
+    file.picker(multiple, didFinishPicking: results as NSArray)
+    scene.authority = NSObject()
+    await wait { self.host.fileAuthority == nil && sheet.presentedViewController == nil }
+    precondition(host.events.count == 2)
+    let payload = String(host.events[0].dropFirst("controlinput ".count))
+    precondition(host.events == ["controlinput " + payload, "controlchange " + payload])
+    let fields = payload.components(separatedBy: "\0")
+    precondition(fields.count == 8)
+    for (index, data) in images.enumerated() {
+      let path = fields[4 * index].dropFirst("app:/tmp/".count)
+      let copy = try Data(contentsOf: root.appendingPathComponent(String(path)))
+      if copy != data { report("Photos out of order") }
+    }
+    host.events.removeAll()
+    scene.limits = .init(flags: 1024 | 64, min: 0, max: 0)
+    scene.day = ".zip"
+    let zip = await openFile(from: sheet)
+    file.documentPickerWasCancelled(zip)
+    zip.dismiss(animated: false)
+    await wait { sheet.presentedViewController == nil }
+    precondition(host.events == ["filecancel"])
+    host.events.removeAll()
+    scene.day = "image/*"
+    scene.limits = .init(flags: 1024 | 512 | 32, min: 0, max: 0)
+    let folder = await openFile(from: sheet)
+    precondition(!folder.allowsMultipleSelection)
+    let albumURL = root.appendingPathComponent("album")
+    let nested = albumURL.appendingPathComponent("2026")
+    try manager.createDirectory(at: nested, withIntermediateDirectories: true)
+    try bytes.write(to: nested.appendingPathComponent("a.jpg"))
+    try bytes.write(to: albumURL.appendingPathComponent("b.txt"))
+    scene.day = ".txt"
+    scene.limits = nil
+    file.apply(host, 8)
+    file.documentPicker(folder, didPickDocumentsAt: [albumURL])
+    folder.dismiss(animated: false)
+    scene.authority = NSObject()
+    await wait { self.host.fileAuthority == nil }
+    precondition(host.events.count == 2)
+    for event in host.events {
+      let parts = event.components(separatedBy: "\0")
+      precondition(parts.count == 4 && parts[1] == "album/2026/a.jpg")
+    }
+    for index in 0..<10_000 {
+      try manager.linkItem(at: source, to: albumURL.appendingPathComponent("\(index).jpg"))
+    }
+    scene.day = "image/*"
+    for listener in [true, false] {
+      host.events.removeAll()
+      host.announcements.removeAll()
+      scene.limits = .init(flags: listener ? 512 | 256 : 512, min: 0, max: 0)
+      let large = await openFile(from: sheet)
+      file.documentPicker(large, didPickDocumentsAt: [albumURL])
+      large.dismiss(animated: false)
+      scene.authority = NSObject()
+      await wait { self.host.fileAuthority == nil }
+      if host.events != (listener ? ["fileerror too-many-files"] : []) {
+        report("Wrong folder error")
+      }
+      let message = "Choose a folder with at most 10,000 matching files."
+      if host.announcements != (listener ? [] : [message]) {
+        report("Wrong overflow announcement " + host.announcements.joined())
+      }
+    }
+    await wait { sheet.presentedViewController == nil }
     sheet.dismiss(animated: false)
   }
   func run() async {

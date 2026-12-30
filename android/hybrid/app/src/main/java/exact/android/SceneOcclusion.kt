@@ -4,6 +4,24 @@ import android.graphics.Matrix
 import android.graphics.Rect
 import kotlin.math.roundToInt
 
+internal fun ExactTransforms.preBox(matrix: Matrix, node: SceneNode, gt: GestureTransform?, height: Float): Boolean {
+    if (BOX_LISTS) {
+        val list = list(node.id)
+        if (list != null) {
+            if (!list.visible) return false
+            matrix.preConcat(list.matrix(gt, node.shownWidth, height))
+            return true
+        }
+    }
+    if (gt != null) {
+        val px = node.shownWidth * 0.5f
+        val py = height * 0.5f
+        if (gt.rotateDeg != 0f) matrix.preRotate(gt.rotateDeg, px, py)
+        if (gt.scaled) matrix.preScale(gt.scale, gt.scaleY, px, py)
+    }
+    return true
+}
+
 internal fun SceneState.hasOpaqueBackground(node: SceneNode, threshold: Int): Boolean {
     val color = if (MATERIAL_BACKDROPS) node.paintedBackground else node.bgColor
     return color ushr 24 >= threshold || (EXACT_GRADIENTS_ENABLED && gradients.isOpaque(node.id))
@@ -102,7 +120,7 @@ internal class AccessibilityOcclusion(
         val node = nodeById(id) ?: return false
         val solid = hasOpaqueBackground(node, OPAQUE_ALPHA_THRESHOLD)
         if (!solid && node.children.isEmpty()) return false
-        val y = if (top.isFinite() && transformFor(id) == null) {
+        val y = if (top.isFinite() && transformFor(id) == null && (!BOX_LISTS || transforms.list(id) == null)) {
             top + (node.shownY + transforms.dy(node))
         } else Float.NaN
         // Keep the same tolerance as the local-box check below.
@@ -248,17 +266,11 @@ internal fun SceneState.coveredByLaterSiblingWithScanner(
             cur.shownX + (columnOf(childId)?.colX ?: 0f) + transforms.dx(cur) + (gt?.tx ?: 0f),
             cur.shownY + transforms.dy(cur) + (gt?.ty ?: 0f),
         )
-        if (gt != null) {
-            if (gt.rotateDeg != 0f) {
-                parentMatrix.preRotate(gt.rotateDeg, cur.shownWidth * 0.5f, curH * 0.5f)
-            }
-            if (gt.scaled) {
-                parentMatrix.preScale(gt.scale, gt.scaleY, cur.shownWidth * 0.5f, curH * 0.5f)
-            }
-        }
+        if (!transforms.preBox(parentMatrix, cur, gt, curH)) return false
         if (cur.isScrollable) {
             val scrollY = shownScrollY(cur)
-            if (cur.scrollX != 0f || scrollY != 0f) parentMatrix.preTranslate(-wholePixels(cur.scrollX, density), -wholePixels(scrollY, density))
+            val scrollX = shownScrollX(cur)
+            if (scrollX != 0f || scrollY != 0f) parentMatrix.preTranslate(-wholePixels(scrollX, density), -wholePixels(scrollY, density))
         }
     }
     return false
@@ -367,14 +379,7 @@ private fun SceneState.subtreeCovers(
         n.shownX + (column?.colX ?: 0f) + transforms.dx(n) + (gt?.tx ?: 0f),
         n.shownY + transforms.dy(n) + (gt?.ty ?: 0f),
     )
-    if (gt != null) {
-        if (gt.rotateDeg != 0f) {
-            nodeMatrix.preRotate(gt.rotateDeg, n.shownWidth * 0.5f, effH * 0.5f)
-        }
-        if (gt.scaled) {
-            nodeMatrix.preScale(gt.scale, gt.scaleY, n.shownWidth * 0.5f, effH * 0.5f)
-        }
-    }
+    if (!transforms.preBox(nodeMatrix, n, gt, effH)) return false
     if (column != null && !rectInsideLocalBox(
             nodeMatrix, scratchInv, scratchPts, 0f, 0f, column.colW, maxOf(effH, viewHeightDp), l, t, r, b, 0f,
         )
@@ -414,7 +419,8 @@ private fun SceneState.subtreeCovers(
     }
     if (n.isScrollable) {
         val scrollY = shownScrollY(n)
-        if (n.scrollX != 0f || scrollY != 0f) nodeMatrix.preTranslate(-wholePixels(n.scrollX, density), -wholePixels(scrollY, density))
+        val scrollX = shownScrollX(n)
+        if (scrollX != 0f || scrollY != 0f) nodeMatrix.preTranslate(-wholePixels(scrollX, density), -wholePixels(scrollY, density))
     }
     val nextNonInertDepth = if (skipInert) nonInertDepth else nonInertDepth + 1
     for (c in n.children) {
