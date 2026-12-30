@@ -52,14 +52,17 @@ pub(crate) struct TableRows {
     pub contents: BTreeMap<NodeKey, LayoutUnit>,
     /// Whether the captions are part of the height to share out.
     captions_inside: bool,
+    /// How many row groups have no visible row.
+    pub empty_groups: usize,
     /// Row groups, and rows, in the order of the table's grid.
     pub holders: [Vec<Holder>; 2],
 }
 
 impl TableRows {
-    pub fn new(count: usize, captions_inside: bool) -> Self {
+    pub fn new(count: usize, captions_inside: bool, empty_groups: usize) -> Self {
         Self {
             captions_inside,
+            empty_groups,
             rows: vec![Row::default(); count],
             heights: vec![0; count],
             ..Self::default()
@@ -227,13 +230,15 @@ impl TableRows {
     }
 
     /// Share what `total` leaves among the groups: percentage groups up to their share, then
-    /// bodies before the head and foot, and those without a height before the rest.
+    /// bodies before the head and foot, and those without a height before the rest. A group
+    /// without a visible row takes only its spacing.
     fn stretch_groups(&mut self, mut total: i64, gap: i64) {
         if self.captions_inside {
             let captions = self.rows.iter().zip(&self.heights);
             let captions = captions.filter(|(row, _)| row.caption);
             total -= captions.map(|(_, height)| height + gap).sum::<i64>();
         }
+        total -= gap * self.empty_groups as i64;
         let groups = &self.groups;
         let mut heights: Vec<_> = groups.iter().map(|group| group.height).collect();
         let left = total - height(&heights, gap);

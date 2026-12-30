@@ -716,6 +716,73 @@ fn rows_share_the_height_of_a_table_and_of_wide_cells() {
     }
 }
 
+/// A row group without a visible row takes its spacing from a height that the table shares
+/// out, in Chromium and in Firefox. A hidden group does not. Each state is reached from
+/// each other one by an edit.
+#[test]
+fn a_row_group_without_a_visible_row_takes_its_spacing() {
+    use LayoutKind::{Container, Table, TableBody, TableCell, TableHead, TableRow};
+    let hidden = [rule(
+        StylePropId::DISPLAY,
+        StyleValue::Display(Display::None),
+    )];
+    let content = [px(StylePropId::WIDTH, 20), px(StylePropId::HEIGHT, 10)];
+    // The group beside the row, the row in it, and the height of the visible row.
+    let states: [(&[StyleRule], &[StyleRule], i32); 3] =
+        [(&[], &[], 37), (&[], &hidden, 74), (&hidden, &[], 76)];
+    let ratio = StyleValue::Ratio([1.0_f32.to_bits(), 2.0_f32.to_bits()]);
+    let ratio = rule(StylePropId::ASPECT_RATIO, ratio);
+    for height in [
+        vec![px(StylePropId::HEIGHT, 80)],
+        vec![px(StylePropId::MIN_HEIGHT, 80)],
+        vec![px(StylePropId::WIDTH, 40), ratio],
+    ] {
+        let build = |(group, row, _): (&[StyleRule], &[StyleRule], i32)| {
+            mounted(&[
+                (None, Table, &height, 1),
+                (Some(0), TableBody, group, 1),
+                (Some(1), TableRow, row, 1),
+                (Some(2), TableCell, &[], 1),
+                (Some(3), Container, &content, 1),
+                (Some(0), TableBody, &[], 1),
+                (Some(5), TableRow, &[], 1),
+                (Some(6), TableCell, &[], 1),
+                (Some(7), Container, &content, 1),
+            ])
+        };
+        for from in states {
+            for to in states {
+                let (mut session, slots) = build(from);
+                assert_eq!(rects(&session, &slots)[6].height, from.2 * 64, "{height:?}");
+                session
+                    .turn(|t| {
+                        t.set_layout_style(slots[1], site(to.0))?;
+                        t.set_layout_style(slots[2], site(to.1))
+                    })
+                    .unwrap();
+                let (fresh, new) = build(to);
+                assert_eq!(
+                    rects(&session, &slots),
+                    rects(&fresh, &new),
+                    "{from:?} {to:?}"
+                );
+            }
+        }
+        // The last item of a `for` goes, and the head has none.
+        let (mut session, slots) = build(states[0]);
+        session
+            .turn(|t| {
+                for part in [4, 3, 2] {
+                    t.remove(slots[part])?;
+                }
+                let none = Constraints::default();
+                t.layout_node("", Some(slots[0]), TableHead, none, StyleSite::default())
+            })
+            .unwrap();
+        assert_eq!(rects(&session, &slots)[6].height, 72 * 64, "{height:?}");
+    }
+}
+
 /// In a flex container, a grid or a cell, a table's content size leaves out its column
 /// percentages, but the table fits itself with them. An absolute or fixed box is in its
 /// containing block. One table goes through the parents below, and has Chromium's width under each. Its

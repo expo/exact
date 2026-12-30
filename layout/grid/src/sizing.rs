@@ -1049,8 +1049,8 @@ impl TrackFit {
         }
     }
 
-    /// Leaves the container's own height free below tracks of `extent`, which are captions
-    /// (CSS Tables 3 §3.2).
+    /// Leaves what the tracks do not fill free below them. The container's own height comes on
+    /// top of `extent`, the height of its captions (CSS Tables 3 §3.2).
     pub fn keep_below(&mut self, extent: LayoutUnit) {
         self.align = ContentAlign::Start;
         self.basis = self.basis.map(|basis| basis + extent);

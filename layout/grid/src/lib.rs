@@ -398,7 +398,7 @@ impl GridFrame {
             sizing.table = Some(TableTracks::new(
                 axis,
                 sizing.count(),
-                style,
+                ctx,
                 &self.kind,
                 retry.is_some(),
             ));

@@ -197,10 +197,11 @@ impl TableTracks {
     pub fn new(
         axis: usize,
         count: usize,
-        style: &BoxStyle,
+        ctx: &StepContext<'_>,
         kind: &QuestionKind,
         again: bool,
     ) -> Box<Self> {
+        let style = ctx.tree.style(ctx.node);
         Box::new(if axis == 0 {
             // A table as wide as its `max-content` leaves the percentages out, as in browsers.
             let shares = style.size[0] != LengthValue::Keyword(SizeKeyword::MaxContent)
@@ -215,7 +216,22 @@ impl TableTracks {
                 QuestionKind::Intrinsic(_) => None,
             };
             let inside = again || given.is_some();
-            Self::Rows(TableRows::new(count, inside))
+            // `TableArea::place` hides a row group without a visible row.
+            let is_empty_group = |&&child: &&NodeKey| {
+                let part = ctx.tree.style(child);
+                let group = matches!(
+                    part.part,
+                    Some(BoxPart::TableHead | BoxPart::TableBody | BoxPart::TableFoot)
+                );
+                group && part.display == Display::None && in_flow(part)
+            };
+            let sized = inside
+                || !style.size[1].is_auto()
+                || !style.min_size[1].is_auto()
+                || style.aspect_ratio.is_some();
+            let children = ctx.tree.children(ctx.node).iter();
+            let empty = children.filter(|_| sized).filter(is_empty_group).count();
+            Self::Rows(TableRows::new(count, inside, empty))
         })
     }
 
@@ -225,6 +241,9 @@ impl TableTracks {
             Self::Columns(columns) => columns.step(fit.gap, fit.basis, fit.min_content, tracks),
             Self::Rows(rows) => {
                 let done = rows.step(fit.gap, fit.basis.unwrap_or(fit.min), tracks);
+                if rows.empty_groups > 0 {
+                    fit.keep_below(LayoutUnit::ZERO);
+                }
                 if let Some(captions) = rows.captions_alone(fit.gap).filter(|_| done) {
                     fit.keep_below(captions);
                 }
