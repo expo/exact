@@ -734,10 +734,14 @@ fn build_admitted(request: &Request) -> Outcome {
     let manifest = manifest.as_ref().ok().filter(|_| !standalone);
     let mut warnings = super::check::build_source_warnings(request);
     warnings.extend(super::check::build_grant_warning(request));
-    // An ordinary macOS build skips the target check.
-    if host_str == "macos" {
-        warnings
-            .extend(packages.and_then(|m| super::check::icon_warning(m, &request.cwd, "macOS")));
+    // Ordinary macOS and Windows builds skip the target check.
+    let system = match host_str {
+        "macos" => Some("macOS"),
+        "windows" => Some("Windows"),
+        _ => None,
+    };
+    if let (Some(system), Some(m)) = (system, packages) {
+        warnings.extend(super::check::icon_warning(m, &request.cwd, system));
     }
     if request.flag("strict") && !warnings.is_empty() {
         return Outcome::refused(warnings);
