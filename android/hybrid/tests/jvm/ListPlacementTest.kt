@@ -161,10 +161,14 @@ object ListPlacementTest {
             sample(0, listOf(80f, 80f), moved = true),
             sample(0, listOf(4000f, 1600f, 1600.0002f)),
             sample(0, listOf(0f, 0f, 0f, 0f, 0f, 0f, 20f)),
+            // The second row unfolds, and most of the visible rows are below it.
+            sample(0, listOf(0f, 0f, 120f, 120f, 120f)),
+            // The top row leaves for the end.
+            sample(0, listOf(4000f, -40f, -40f, -40f)),
             // Rows moved inside a section, whose wrapper stands.
             sample(0, listOf(0f), kind = 2),
         )
-        check(samples == listOf(480f, 480f, 480f, 2000f, 400f, 500f)) { "delivery samples $samples" }
+        check(samples == listOf(480f, 480f, 480f, 2000f, 400f, 400f, 360f, 500f)) { "delivery samples $samples" }
     }
 
     // The Java fixture supplies Android's framework boundary and sends MotionEvents.
