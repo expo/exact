@@ -21,6 +21,9 @@ pub(crate) enum Mail {
     /// The app's data source asks for its live queries to be read again.
     #[cfg(any(feature = "queries", feature = "linked-queries"))]
     Reread,
+    /// A person clicked a reminder, which can name a page.
+    #[cfg(feature = "reminder-clicks")]
+    Reminder(Option<String>),
     /// What was typed on the system's keyboard, or nothing if it was put away.
     Typed(Option<String>),
 }

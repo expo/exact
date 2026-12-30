@@ -74,22 +74,56 @@ const LINKS: exact_core_plan::Links = {
 };
 #[cfg(any(not(exact_core_product), exact_apple_world))]
 pub(super) const LINKS: exact_core_plan::Links = {
-    let mut links = exact_core_link::dynamic_window(COLUMN, true)
-        .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
-        .with_wakelock(cfg!(any(exact_wakelock, test)))
-        .with_orientationlock(cfg!(test));
+    #[cfg(all(exact_core_product, any(exact_field_decorations, exact_inline_atoms)))]
+    let columns = {
+        let app: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
+        app.columns
+    };
+    #[cfg(not(all(exact_core_product, any(exact_field_decorations, exact_inline_atoms))))]
+    let columns = None;
+    let links = drawing_links(cfg!(any(exact_orientationlock, test)), columns);
     // Hostless tests take the sound operations without a player.
     #[cfg(not(exact_core_product))]
-    {
+    let links = {
         use exact_core_plan::native_tables::NativeTables;
+        let mut links = links;
         links.native = Some(if cfg!(all(exact_sounds, exact_page)) {
             &NativeTables::UIKIT_SEQUENCE_OBSERVER
         } else {
             &NativeTables::UIKIT_OBSERVER
         });
-    }
+        links
+    };
     links
 };
+
+#[cfg(any(not(exact_core_product), exact_apple_world))]
+const fn drawing_links(
+    orientationlock: bool,
+    columns: Option<&'static exact_core_plan::ColumnLink>,
+) -> exact_core_plan::Links {
+    let mut links = exact_core_link::dynamic_window(COLUMN, true)
+        .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
+        .with_wakelock(cfg!(any(exact_wakelock, test)))
+        .with_orientationlock(orientationlock);
+    // The GPU session uses dynamic links, but only the app knows its named text styles.
+    if columns.is_some() {
+        links.columns = columns;
+    }
+    links
+}
+
+#[cfg(all(test, not(exact_core_product)))]
+#[test]
+fn drawing_keeps_the_apps_text_columns_and_orientation_reader() {
+    use exact_core_plan::{COLUMNS, ORIENTATIONLOCK};
+    let plain = drawing_links(false, None);
+    assert!(plain.columns.is_some());
+    assert_eq!(plain.property_mask & ORIENTATIONLOCK, 0);
+    let app = drawing_links(true, Some(&const { COLUMNS.with_visibility() }));
+    assert!(app.columns.unwrap().visibility);
+    assert_ne!(app.property_mask & ORIENTATIONLOCK, 0);
+}
 
 /// The session's engine: the core, with what this plan's links select and nothing else.
 #[cfg(all(exact_core_product, not(exact_apple_world)))]
@@ -548,6 +582,52 @@ pub const PAGE_LINKED: bool = match LINKS.data {
 #[path = "utc_offset.rs"]
 mod local;
 
+#[cfg(any(test, all(exact_preview_clock, exact_wall_clock)))]
+fn preview_seconds(epoch: f64) -> i64 {
+    (epoch / 1000.).floor() as i64
+}
+
+#[test]
+fn preview_offset_uses_the_second_containing_the_instant() {
+    assert_eq!(preview_seconds(-86_400_000.), -86_400);
+    assert_eq!(preview_seconds(-0.5), -1);
+    #[cfg(unix)]
+    assert!(local::utc_offset(preview_seconds(-0.5))
+        .unwrap()
+        .is_finite());
+    assert_eq!(preview_seconds(999.5), 0);
+}
+
+#[cfg(any(test, all(exact_preview_clock, exact_wall_clock)))]
+fn parse_preview_clock(value: &str) -> Result<Option<f64>, &'static str> {
+    value
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| exact_core_plan::live_time::instant(*v))
+        .map(Some)
+        .ok_or("invalid preview.now")
+}
+
+#[test]
+fn preview_clock_reads_contract_dates() {
+    assert_eq!(parse_preview_clock("-1\n"), Ok(Some(-1.)));
+    assert_eq!(parse_preview_clock("1e30"), Err("invalid preview.now"));
+}
+
+#[cfg(all(exact_preview_clock, exact_wall_clock))]
+fn preview_clock() -> Result<Option<f64>, &'static str> {
+    let executable = std::env::current_exe().map_err(|_| "cannot locate preview executable")?;
+    let root = executable.parent().ok_or("cannot locate preview bundle")?;
+    #[cfg(target_os = "macos")]
+    let root = root.join("../Resources");
+    match std::fs::read_to_string(root.join("preview.now")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err("cannot read preview.now"),
+        Ok(value) => parse_preview_clock(&value),
+    }
+}
+
 #[cfg(any(exact_wall_clock, all(test, unix)))]
 pub fn wall_clock(
     facts: &mut exact_core_plan::host_facts::HostFacts,
@@ -560,9 +640,19 @@ pub fn wall_clock(
         }
         now.assume_init()
     };
-    let seconds =
-        u64::try_from(now.tv_sec).map_err(|_| "the system date precedes the Unix epoch")?;
+    if now.tv_sec < 0 {
+        return Err("the system date precedes the Unix epoch");
+    }
+    let seconds = i64::from(now.tv_sec);
     let epoch = seconds as f64 * 1_000. + now.tv_nsec as f64 / 1_000_000.;
+    #[cfg(all(exact_preview_clock, exact_wall_clock))]
+    let (epoch, seconds) = {
+        facts.preview_now = preview_clock()?;
+        match facts.preview_now {
+            Some(date) => (date, preview_seconds(date)),
+            None => (epoch, seconds),
+        }
+    };
     let offset = local::utc_offset(seconds)?;
     #[cfg(target_vendor = "apple")]
     {

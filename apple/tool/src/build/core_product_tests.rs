@@ -112,7 +112,11 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
                 Some("links.rs"),
             );
             assert!(!args.iter().any(|a| a.contains(DYNAMIC)), "{args:?}");
-            for cfg in [IOS_DEVELOPMENT, "exact_core_development"] {
+            for cfg in [
+                IOS_DEVELOPMENT,
+                "exact_core_development",
+                "exact_preview_clock",
+            ] {
                 assert_eq!(args.iter().any(|a| a.contains(cfg)), development, "{cfg}");
             }
         }
@@ -128,6 +132,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         SELECTS,
         DYNAMIC,
         IOS_DEVELOPMENT,
+        "exact_preview_clock",
         "exact_typography",
         "exact_pointer_samples",
         "exact_split_detail_bar",
@@ -1062,6 +1067,8 @@ component App:
         let host = canvas::Host::Standalone {
             declares_activities: false,
             ibex_carrier: false,
+            app_code: false,
+            app_direct: false,
             app_http: false,
             app_upload: false,
             app_download: false,
@@ -1341,7 +1348,9 @@ fn canvas_queries_use_the_drawers_archive() {
         panic!("expected an ordinary plan");
     };
     let mut product = Selected::of(&BuildAction::Link);
-    product.config.queries = queries::ios(&app, &manifest, &plan, false).unwrap();
+    let data = tempfile::tempdir().unwrap();
+    canvas::tests::write_query_crate(data.path());
+    product.config.queries = queries::ios(data.path(), &manifest, &plan, false).unwrap();
     assert!(product.config.queries.is_some());
     product
         .configure_plan_providers(&plan, &manifest.json, (true, false, false))

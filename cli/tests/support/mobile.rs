@@ -551,7 +551,7 @@ component Notes:
     let window = "supports plain windows";
     let inputs =
         "Remove delivery.json, worlds, surfaces, shader canvases and host.macos.store from";
-    let native = "supports plain text";
+    let native = "supports text, input";
     refuse(&[account[0], account[1], ("delivery.json", b"")], inputs);
     refuse(
         &[account[0], account[1], ("app.ts", b"")],

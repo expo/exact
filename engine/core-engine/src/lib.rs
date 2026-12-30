@@ -39,6 +39,8 @@ mod page_motion;
 ))]
 pub mod recovery;
 pub mod sounds;
+#[cfg(test)]
+mod table_decode_tests;
 #[cfg(not(exact_core_no_std))]
 pub use data::stream;
 pub use data::Capability;

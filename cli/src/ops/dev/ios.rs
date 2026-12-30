@@ -423,7 +423,7 @@ pub(super) fn edit(bundle: &Path, selections: bool) -> Result<Vec<u8>> {
 }
 
 #[cfg(unix)]
-fn exchange(dir: &Path, bytes: &[u8], binary: bool) -> Result<Vec<u8>> {
+pub(super) fn exchange(dir: &Path, bytes: &[u8], binary: bool) -> Result<Vec<u8>> {
     use std::{
         io::{BufRead, BufReader, Write},
         os::unix::net::UnixStream,
@@ -638,6 +638,16 @@ fn ios_app_code_restart_reads_the_running_url_over_the_edit_socket() {
         fs::read(base.join(app_code::IOS_BUNDLED)).unwrap(),
         b"new-bytes"
     );
+}
+
+#[test]
+fn ios_preview_reopens_when_only_the_date_changes() {
+    let bundle = tempfile::tempdir().unwrap();
+    let date = bundle.path().join("preview.now");
+    std::fs::write(&date, "1799999999999").unwrap();
+    let before = resources(bundle.path()).unwrap();
+    std::fs::write(date, "1800000000000").unwrap();
+    assert_ne!(before, resources(bundle.path()).unwrap());
 }
 
 #[test]

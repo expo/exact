@@ -397,7 +397,7 @@ color-profile = "color-profile" "--" NAME row ;
 
 ### decorations
 
-On the web and in standalone iOS and macOS apps, use `decorations` to highlight a match in a `text`. Give the `text` one string. It can be selectable. Use the string after Markdown formatting and before `text-transform` for both `value` and the offsets. Here the highlight covers “quick”. The four asterisks take no space in the count.
+On the web and in standalone iOS and macOS apps, use `decorations` to highlight a match in a `text`. Give the `text` one string. It can be selectable. Use the string after Markdown formatting and before `text-transform` for both `value` and the offsets. Here the highlight covers “quick” and the first three letters stay bold. Select and copy the word to get “quick”. The four asterisks take no space in the count.
 
 ```contract
 decoration found background-color="#ffe08a"
@@ -406,7 +406,7 @@ component App:
   derive line = "The quick brown fox"
   derive matchSpan = TextDecorationSpan(name="found", start=4, end=9)
   view:
-    text "The **qui**ck brown fox" markup="markdown" decorations=TextDecorations(value=line, spans=[matchSpan])
+    text "The **qui**ck brown fox" markup="markdown" user-select="text" decorations=TextDecorations(value=line, spans=[matchSpan])
 ```
 
 On iOS and macOS, use horizontal text with the default text renderer. Vertical text and the Tier-2 glyph renderer refuse highlights.
@@ -1823,7 +1823,7 @@ An element accepts `@media` with `min-width` or `max-width`. Put `prefers-reduce
 
 Each physical side in the table has a logical spelling. Replace `top` with `block-start`, `bottom` with `block-end`, `left` with `inline-start` and `right` with `inline-end` throughout a value, including after `span-`. Keep `span-all` as written. In a right-to-left document, `inline-start` is right and `inline-end` is left. Physical sides stay fixed.
 
-The web follows the document direction. Linux menus take a literal area and follow the root view’s direction. On iOS and macOS the first word gives an anchored panel its preferred side in the root view’s direction. The system centers the panel on that side and places menus itself. Omit the property or use `center` or `none` for the system default on Apple devices. Android places panels and menus in a literal area, in the root view’s direction, and centers those without a `position-area` or a `position-anchor` on the screen.
+The web follows the document direction. Linux and Windows menus take a literal area and follow the root view’s direction. On iOS and macOS the first word gives an anchored panel its preferred side in the root view’s direction. The system centers the panel on that side and places menus itself. Omit the property or use `center` or `none` for the system default on Apple devices. Android places panels and menus in a literal area, in the root view’s direction, and centers those without a `position-area` or a `position-anchor` on the screen.
 
 | Side | Values |
 | --- | --- |
@@ -1835,7 +1835,7 @@ The web follows the document direction. Linux menus take a literal area and foll
 | Over the button | `center` |
 | Not set | `none` |
 
-On the web, iOS, macOS, Linux and Android, use [`anchor-name` and `position-anchor`](interactions.md#popovers) to choose another box in place of the button. `span-right` starts the popover at the anchor’s left edge and extends it to the right. The other `span-` values follow the same pattern.
+On the web, iOS, macOS, Linux, Android and Windows, use [`anchor-name` and `position-anchor`](interactions.md#popovers) to choose another box in place of the button. `span-right` starts the popover at the anchor’s left edge and extends it to the right. The other `span-` values follow the same pattern.
 
 ## Events
 
@@ -2186,7 +2186,15 @@ To put text on the clipboard at another time, call `copyText` from any action.
 
 On Android, use `iframe id="credits" src="https://example.com/" width=300 height=200 load=loaded`. Omit `sandbox` or set `sandbox=""` to keep scripts off. Set `sandbox="allow-scripts"` to run the page’s JavaScript. The page scrolls inside its box. A failed request shows Android’s error page and leaves `loaded` uncalled. Call `reload("credits")` to try again.
 
-An HTML document in a `data:` URL loads nothing from the web in a [standalone iOS app](platforms/ios.md#build-a-standalone-simulator-app) or on macOS, Windows and Linux. On Android it can, as in a browser. A [content security policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP) in the document stops its pictures and requests there, but not WebRTC. The document can hold PNG, JPEG, WebP and GIF pictures as `data:` addresses. iOS and macOS show no SVG from such an address.
+An HTML document in a `data:` URL loads nothing from the web in a [standalone iOS app](platforms/ios.md#build-a-standalone-simulator-app) or on macOS, Windows and Linux. On Android it can, as in a browser. A [content security policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP) in the document stops its pictures and requests there, but not WebRTC.
+
+To include a picture without a network request, put a `data:` URL in the document’s `<img>` or CSS background. This frame shows a green circle. The SVG is a picture, so its scripts cannot run and it cannot fetch other files.
+
+```contract
+component App
+  view
+    iframe src="data:text/html,<img alt='Ready' src='data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCI+PGNpcmNsZSBjeD0iMTIiIGN5PSIxMiIgcj0iMTAiIGZpbGw9ImdyZWVuIi8+PC9zdmc+'>" sandbox="" aria-label="Status" width=48 height=48
+```
 
 To show a whole message in a scrolling page, let the frame take the height of its document. This example keeps scripts off on Android, macOS, Linux, Windows and standalone iOS. Leave `height` unset. If the message is taller than `max-height`, it scrolls inside the frame.
 
@@ -2693,7 +2701,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `selectText(id)` | Focuses a field and selects its text. | All five |
 | `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Android, Linux, Windows. iOS refuses the direction. On iOS, Android and Windows, call `focus(id)` first. Windows requires an `input` or `textarea` in the app and leaves marked text alone. In a Windows password field, a selection expands to whole bullets. A caret inside a bullet moves to its start. |
 | `setSelectionRange(…, then=selected(ticket))` | Selects as above, then runs `action selected(ticket: number, outcome: string, start: number, end: number)` once. See [learn what a field selected](#learn-what-a-field-selected). | Web, iOS, macOS, Linux |
-| `setRangeText(id, text[, start, end[, mode]])` | Focuses a field and [replaces a range of it](#replace-part-of-a-field). The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Linux, Windows |
+| `setRangeText(id, text[, start, end[, mode]])` | Focuses a field and [replaces a range of it](#replace-part-of-a-field). The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Android, Linux, Windows |
 | `removeAllRanges()` | Clears the text selected in the document. Fields keep theirs. On iOS, Canvas and Origin sessions do not support this command. | Web, iOS, macOS, Linux |
 
 In a list, the field of every row can have the same `id`. On the web, iOS, macOS and Android, a command from an action of a row then takes the field in that row. On Linux and Windows, give each field its own `id`, for example ``id=`note-${note.id}` ``.
@@ -2719,6 +2727,8 @@ component App:
 ```
 
 Without offsets it replaces the selection. The new text is then selected, and if nothing was selected the caret stays in front of it. With offsets, `"end"` puts the caret after the new text, `"start"` puts it in front, `"select"` selects the text and `"preserve"` leaves the selection on the words it was on. Offsets count UTF-16 units. An offset at or beyond the length of the text means its end.
+
+On Android, add `retainFocus=true` to the second button. Select `Milk` and press **Hide the selected words**. The ellipsis stays selected and the keyboard stays open. One Undo brings back `Milk` and its selection. In a Markdown textarea, offsets count the source, including markers such as `**`. The field finishes any word the keyboard is composing before it replaces the range. If the result would exceed `maxlength`, the field skips the edit.
 
 On Windows, a change to a plain input or textarea is one step of Undo. Undo restores the selection too. A password field keeps its selection when a button takes focus, but has no undo history. A read-only or disabled field ignores the command and keeps focus where it was.
 
@@ -2747,7 +2757,7 @@ component App:
       button "Add eggs" press=merge(0, 0, "Eggs\n")
 ```
 
-The field keeps the caret and what the person typed, and `input` then brings the new text, so do not assign it as well. `setRangeText` gives the field the focus, so assign the value while the field does not have it. Android refuses `setRangeText`, so assign the merged text there. Windows refuses the `focus` and `blur` events, so this example does not build for Windows. `start` and `end` count UTF-16 units in the text that the field holds when the command runs. If another edit is still on its way to the app, compare the next `input` with the text you expected before you send it on.
+The field keeps the caret and what the person typed, and `input` then brings the new text, so do not assign it as well. `setRangeText` gives the field the focus, so assign the value while the field does not have it. Windows refuses the `focus` and `blur` events, so this example does not build for Windows. `start` and `end` count UTF-16 units in the text that the field holds when the command runs. If another edit is still on its way to the app, compare the next `input` with the text you expected before you send it on.
 
 #### Learn what a field selected
 
@@ -2854,7 +2864,7 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `scrollIntoView(id[, block=, inline=, behavior=])` | Scrolls an element into view. `block` and `inline` are `"start"`, `"center"`, `"end"` or `"nearest"`. `behavior` is `"auto"`, `"instant"` or `"smooth"`. | All five, Windows |
-| `scrollIntoView(list, key[, block=, inline=, behavior=, row=, offset=])` | Scrolls a virtualized list to the row with this key. `list` is the list's `id`, written out or computed. | All five. The web refuses `row=`. |
+| `scrollIntoView(list, key[, block=, inline=, behavior=, row=, offset=])` | Scrolls a virtualized list to the row with this key. `list` is the list's `id`, written out or computed. | All five, Windows. The web refuses `row=`. |
 | `scrollIntoView(…, then=finished(ticket))` | Scrolls as above, then runs `action finished(ticket: number, outcome: string)` once. See [how a reveal ended](interactions.md#how-a-reveal-ended). | Web, iOS, macOS, Android |
 | `scrollBy(id, x, y)` | Scrolls by a distance in pixels. | All five, Windows |
 | `scrollBy(x, y)` | Scrolls the page by a distance in pixels. In a native app the page is the `scroll document` of the open screen. | Web, iOS without Canvas, Android, macOS, Linux, Windows |
@@ -2913,7 +2923,7 @@ On Android, only a file input opens while it has `display="none"`.
 | `openURL(url)` | Opens an address in the browser or another app. | Web, iOS, macOS, Android, Windows, Linux [in most apps](platforms/linux.md#show-a-page-in-an-iframe) |
 | `canOpenURL(url, id)` | Checks a scheme in `open_url.schemes` without opening the URL. The named element’s `change` receives `"available"` or `"unavailable"`. | Standalone iOS and macOS |
 | `openURL(url, id)` | Opens the URL. The named element’s `change` receives `"opened"` if the system accepted the handoff or `"failed"` otherwise. | Standalone iOS and macOS |
-| `share(title=, text=, html=, url=, files=, preview=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. `preview="#id"` shows that element in the sheet and does not send it, on iOS and macOS only. | Web, iOS, macOS, Android. The web and Android share `text` without `html`. In `files`, iOS, macOS and Android accept `"#id"` pictures of visible elements. Standalone iOS and macOS apps also accept [app files with a read grant](../../@main/modules/BUILTINS.md#open-a-link-and-share). The web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file). |
+| `share(title=, text=, html=, url=, files=, preview=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. `preview="#id"` shows that element in the sheet and does not send it, on iOS and macOS only. | Web, iOS, macOS, Android. The web and Android share `text` without `html`. In a browser without a share sheet nothing opens: call `copyText` where `canShare` of [`exactPage()`](../../@main/modules/BUILTINS.md#page-fields) is false. In `files`, iOS, macOS and Android accept `"#id"` pictures of visible elements. Standalone iOS and macOS apps also accept [app files with a read grant](../../@main/modules/BUILTINS.md#open-a-link-and-share). The web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file). |
 | `showFile(path, title=)` | Shows a file of the app in Quick Look, another app, a new tab or a download. The path starts with `app:/`. [Show a file](../../@main/modules/BUILTINS.md#show-a-file) explains the grant and the types. | Standalone iOS and macOS (without a collection, `surfaces`, `worlds` or, on iOS, a Canvas drawer), standalone Android, Windows from a press, and web with `shareFiles` in `app.ts` |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS, Windows |
 | `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app whose `app.ts` or [web module](../../@main/web/DATA.md) exports `saveFile` |

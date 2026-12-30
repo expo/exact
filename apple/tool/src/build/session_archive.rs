@@ -240,7 +240,10 @@ impl SessionArchive {
 
         let share = catalogue == "rust-share";
         if share {
-            features.push("share-handler".into());
+            features.push(format!("{prefix}share-handler"));
+            if piece == "account_origin" {
+                dir.push_str("-account");
+            }
         }
 
         let mut flags = super::session_readers([
@@ -378,6 +381,7 @@ impl SessionArchive {
             (self.app_secrets, "-secrets", "exact_app_secrets"),
             (self.markdown_runs, "-markdown", "exact_apple_markdown"),
             (self.development, "-development", super::IOS_DEVELOPMENT),
+            (self.development, "", "exact_preview_clock"),
             (self.key_routes, "-keys", "exact_key_routes"),
             (self.hover_pointer, "-hover-pointer", "exact_hover_pointer"),
             (self.pointer_events, "-pointer", "exact_pointer_events"),

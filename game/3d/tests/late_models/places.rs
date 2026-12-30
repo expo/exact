@@ -283,6 +283,8 @@ fn native_world_steps_uploads_and_restores_before_drawing() {
     assert!(models.unload_model(LEFT).is_err());
     assert_eq!(draw(&mut world, &mut gpu).0, Next::Frame);
     assert!(first.try_recv().is_err());
+    models.retry_draw();
+    assert!(wake.take_draw(), "the upload still needs another frame");
     let second = load(painted(LEFT, 1));
     draw(&mut world, &mut gpu);
     assert!(first.try_recv().unwrap().unwrap_err().starts_with("E0534:"));
@@ -299,6 +301,9 @@ fn native_world_steps_uploads_and_restores_before_drawing() {
         frames += 1;
         assert!(frames < 50);
     }
+    wake.take_draw();
+    models.retry_draw();
+    assert!(!wake.draw_requested(), "the replacement has been answered");
     let refused = load(converted(LEFT, &upload(512, 0)));
     draw(&mut world, &mut gpu);
     assert!(refused

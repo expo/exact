@@ -551,6 +551,7 @@ fn resident_rust_flags_match_the_uikit_host() {
             assert!(flags.contains("exact_advisory"));
             assert!(flags.contains("exact_access_focus"));
             assert_eq!(flags.contains("exact_ios_development"), development);
+            assert_eq!(flags.contains("exact_preview_clock"), development);
             assert_eq!(flags.contains("'exact_app_calls'"), kind.calls());
             assert_eq!(
                 flags.contains("'exact_wall_clock'"),
@@ -875,6 +876,15 @@ fn share_handler_has_its_own_archive_and_device_size_flags() {
             .windows(2)
             .any(|w| w == ["--features", "share-handler"]));
         assert_eq!(args.iter().any(|arg| arg.contains("mergefunc")), shipping);
+        let (package, _, args) =
+            SessionArchive::default().recipe("private", target, "rust-share", "account_origin");
+        assert_eq!(package, "exact-apple-account-origin");
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--target-dir", "private/rust-share-account"]));
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--features", "exact-apple-session/share-handler"]));
     }
 }
 

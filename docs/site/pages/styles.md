@@ -341,7 +341,7 @@ The inner radius is 16, the radius of the card less the 8 points between the two
 - A `dialog` or a popover does not follow the box that declares it. Transforms and scrolling change no radius.
 - `exact check` refuses the value on the web and in the terminal. Write the difference there, such as `border-radius=16`.
 
-On iOS 26 and later, use `viewport-fit="cover"` to extend the page to the window edges. A panel with no rounded box around it can then follow the window corners. This also works in standalone Mac windows on macOS 27 and later. Put the panel beside the list so it stays in place when the list scrolls.
+On iOS 26 and later, use `viewport-fit="cover"` to extend the page to the window edges. A panel with no rounded box around it can then follow the window corners. On macOS 27 and later, this works in Mac windows with or without a collection. Put the panel beside the list so it stays in place when the list scrolls.
 
 ```contract
 component App:
@@ -358,7 +358,7 @@ component App:
 
 With a 62-point window corner, the bottom corners of the glass and its child clip have a radius of 54. Press **Move** to lift the panel and all four corners take the 24-point minimum. Press again to return it to the edge.
 
-A window corner stays circular. When both edges reach the curve, iOS subtracts the larger gap and macOS subtracts the smaller one. A panel beyond the curve keeps its minimum. So does a panel in a host that takes no window measurements, including Mac apps with a local or account collection. On a Mac with a 16-point window radius, try a 4-point minimum to see the bottom corners change from 8 to 4.
+A window corner stays circular. When both edges reach the curve, iOS subtracts the larger gap and macOS subtracts the smaller one. A panel beyond the curve keeps its minimum. So does a panel in a host that takes no window measurements. On a Mac with a 16-point window radius, try a 4-point minimum to see the bottom corners change from 8 to 4.
 
 ### Follow the corners of the display
 
@@ -1263,8 +1263,8 @@ use { fit-actions, FitAction } from "local/fit-actions"
 component App:
   state picked = ""
   derive choices = [
-    FitAction(id="hard", titles=["Beaucoup trop difficile", "Trop\ndifficile"], symbol=some("minus")),
-    FitAction(id="easy", titles=["Trop facile", "Trop\nfacile"], symbol=none),
+    FitAction(id="hard", disabled=false, titles=["Beaucoup trop difficile", "Trop\ndifficile"], symbol=some("minus")),
+    FitAction(id="easy", disabled=false, titles=["Trop facile", "Trop\nfacile"], symbol=none),
   ]
   action choose(value: string):
     picked = value
@@ -1276,7 +1276,9 @@ component App:
 
 The row divides its width equally after spacing the buttons 8 points apart. Set `spacing` to change that distance. The row tries the first titles together, including symbols and button insets. If any button needs more room, the whole row tries the next titles. If the last set still needs more room, its titles wrap and the row grows to the tallest button. The gap disappears when it would take up the entire row. Use `\n` for an explicit line break.
 
-Widening the row restores the first set that fits. Each button keeps its focus and its first title as its accessible name. On macOS, Tab visits the buttons when Keyboard Navigation is enabled in the app or system settings. A press sends the action's `id` to `activated`.
+Set `disabled` on each action. For example, use `disabled=saving` on both grades while saving, or `disabled=(saving || !canUndo)` on Undo alone. A disabled button keeps its share of the row and still counts when the row chooses titles. The native button reports that it’s disabled and sends no `activated` event.
+
+Widening the row restores the first set that fits. Each button keeps its first title as its accessible name. A focused button keeps focus while it stays enabled. On macOS, Tab visits enabled buttons when Keyboard Navigation is enabled in the app or system settings. A press sends the action's `id` to `activated`.
 
 ## Pin a header or button to the window
 
@@ -1349,7 +1351,7 @@ On macOS and on iOS 26 and later, each side gets the part of the system margin t
 
 A vertical `scroll` around a row preserves the margins. In a horizontal `scroll`, each full-width page gets the margins. Narrower cards move across the screen, so they read zero. To inset the whole strip, put the style on the `scroll` itself.
 
-Each value needs a fallback in pixels. On iOS before 26, Android, Linux, Windows and the web, and in a Mac app with a `collection`, the fallback is fixed, so the nested row starts 10 pixels further in.
+Each value needs a fallback in pixels. On iOS before 26, Android, Linux, Windows and the web, the fallback is fixed, so the nested row starts 10 pixels further in.
 
 These apps pass `exact check` on the web, iOS, Android, macOS and Linux. iOS 26 and later report each region (earlier iOS versions fall back to the safe area). Android reports the window's insets as the safe area. On a host that reports no regions, every region is the safe area.
 

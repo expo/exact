@@ -411,6 +411,7 @@ pub(super) fn ios_dynamic_recipe(
             "exact_vector_gradients",
         ),
         (true, IOS_DEVELOPMENT),
+        (true, "exact_preview_clock"),
         (true, "exact_modal_blur"),
         (true, "exact_copy_image"),
         (true, "exact_share_results"),
@@ -662,6 +663,7 @@ pub struct CoreArchivePlan {
     pub reader_selection: bool,
     pub mac_sidebar_sections: bool,
     pub mac_sidebar_content: bool,
+    pub mac_custom_sidebar: bool,
     pub mac_table: bool,
     pub mac_save: bool,
     pub mac_meter: bool,
@@ -1099,6 +1101,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
             "exact_mac_sidebar_sections",
         ),
         (mac && plan.mac_sidebar_content, "exact_sidebar_content"),
+        (mac && plan.mac_custom_sidebar, "exact_custom_sidebar"),
         (mac && plan.mac_table, "exact_mac_table"),
         (mac && plan.mac_save, "exact_mac_save"),
         (mac && plan.mac_meter, "exact_mac_meter"),
@@ -1138,6 +1141,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
             || plan.queries.is_some());
     let mac = plan.appkit_host;
     cfgs([
+        (plan.development, "exact_preview_clock"),
         (!mac && plan.development, IOS_DEVELOPMENT),
         (plan.uikit.remote_tab_icons, "exact_tab_images"),
         (plan.mac_store.is_some(), "exact_mac_store"),

@@ -619,6 +619,7 @@ impl<'a> FlexPatch<'a, '_> {
         let last = dirty[dirty.len() - 1];
         // What the items above on the same line grew by.
         let mut cum_dy = ZERO;
+        let mut shrinks = false;
         let mut baselines = self.old_bl;
         let mut above = None;
         let mut i = dirty[0];
@@ -684,6 +685,7 @@ impl<'a> FlexPatch<'a, '_> {
                 budget,
             )?;
             cum_dy = cum_dy + item.size[1] - old_size.height;
+            shrinks |= item.size[1] < old_size.height;
             boxes[i].outer += i64::from((item.size[1] - old_size.height).raw());
             boxes[i].overflow = item.overflow;
             let new_h = old_h + cum_dy;
@@ -710,7 +712,7 @@ impl<'a> FlexPatch<'a, '_> {
                 height: old_h,
             };
             (old_h, Some(lines.bounds.border_overflow(size)))
-        } else if cum_dy < ZERO && !ctx.arena.holds_overflow(tree, &list, old_h + cum_dy) {
+        } else if shrinks && !ctx.arena.holds_overflow(tree, &list, old_h + cum_dy) {
             return None;
         } else {
             (old_h + cum_dy, None)

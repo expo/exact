@@ -406,6 +406,9 @@ pub fn group_files(manifest: &serde_json::Value) -> Result<Vec<(String, String)>
     .collect())
 }
 
+const SPEECH: &str = "local/speech-synthesis";
+const AUDIO_STATUS: &str = "speechSynthesisAudioStatus";
+
 const TEXT_DOCUMENTS: &str = "apple/TextDocuments.swift";
 const TEXT_CALLS: [&str; 3] = ["openDocuments", "readText", "writeText"];
 
@@ -418,7 +421,10 @@ fn text_only(schema: &crate::ModuleSchema, target: crate::Target) -> bool {
 }
 
 /// The adapter and the release record must agree on which calls the provider implements.
-pub(super) fn document_provider(schema: &mut crate::ModuleSchema, target: crate::Target) {
+pub(super) fn select_provider(schema: &mut crate::ModuleSchema, target: crate::Target) {
+    if schema.package_id == SPEECH && target != crate::Target::Ios {
+        schema.streams.retain(|s| s.name != AUDIO_STATUS);
+    }
     if text_only(schema, target) {
         schema
             .operations
@@ -427,9 +433,38 @@ pub(super) fn document_provider(schema: &mut crate::ModuleSchema, target: crate:
     }
 }
 
-/// Keep the full interface for Contract so an app can use folders on Android.
-pub(super) fn document_declaration(schema: &mut crate::ModuleSchema) {
-    use crate::{SupportPredicate, Target, SLICE_PREDICATE};
+fn restrict_to_core(row: &mut crate::TargetSupport, reason: String) {
+    row.predicates.push(crate::SupportPredicate {
+        field: crate::SLICE_PREDICATE.into(),
+        allowed_values: vec!["core".into()],
+    });
+    row.refusal_reason = Some(reason);
+}
+
+fn add_slice(schema: &mut crate::ModuleSchema, name: &str) {
+    let mut extra = schema.slices[0].clone();
+    extra.name = name.into();
+    extra.link_unit.push_str(&format!("_{name}"));
+    extra.contributions.clear();
+    schema.slices.push(extra);
+}
+
+/// Keep the full interface for Contract and refuse only the unsupported slice.
+pub(super) fn restrict_declaration(schema: &mut crate::ModuleSchema) {
+    use crate::Target;
+    if schema.package_id == SPEECH {
+        let Some(status) = schema.streams.iter_mut().find(|s| s.name == AUDIO_STATUS) else {
+            return;
+        };
+        status.slice = "ios".into();
+        add_slice(schema, "ios");
+        for row in &mut schema.providers[0].targets {
+            if row.target != Target::Ios && row.supported {
+                restrict_to_core(row, "Offer manual playback instead.".into());
+            }
+        }
+        return;
+    }
     if schema.package_id != "local/documents" {
         return;
     }
@@ -443,29 +478,24 @@ pub(super) fn document_declaration(schema: &mut crate::ModuleSchema) {
             .iter_mut()
             .find(|t| t.target == host)
             .unwrap();
-        row.predicates.push(SupportPredicate {
-            field: SLICE_PREDICATE.into(),
-            allowed_values: vec!["core".into()],
-        });
-        row.refusal_reason = Some(format!(
-            "Use {} for text files. The other document calls require Android.",
-            TEXT_CALLS.join(", ")
-        ));
+        restrict_to_core(
+            row,
+            format!(
+                "Use {} for text files. The other document calls require Android.",
+                TEXT_CALLS.join(", ")
+            ),
+        );
         restricted = true;
     }
     if restricted {
-        let mut extra = schema.slices[0].clone();
-        extra.name = "android".into();
-        extra.link_unit.push_str("_android");
-        extra.contributions.clear();
+        add_slice(schema, "android");
         for op in &mut schema.operations {
             if !TEXT_CALLS.contains(&op.name.as_str()) {
-                op.slice.clone_from(&extra.name);
+                op.slice = "android".into();
             }
         }
         for stream in &mut schema.streams {
-            stream.slice.clone_from(&extra.name);
+            stream.slice = "android".into();
         }
-        schema.slices.push(extra);
     }
 }

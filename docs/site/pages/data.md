@@ -305,7 +305,7 @@ That loop is the only way to read a collection. Reading it anywhere else, such a
 
 The list shows the first records in the collection's order: as many as fill the window's height at the estimated row height, and 128 more, up to 256.
 
-`pending(books)` is true while the store opens, and `failed(books)` is true when it cannot open.
+`pending(books)` is true while the store opens, and `failed(books)` is true when it cannot open. A write is refused until the store has answered its first read: a named one reports `collection-opening` through `failure`, and one without a name adds nothing. Linux and Android show the app after that answer. For the other hosts, show the controls that write under `if !pending(books)`.
 
 ### Check which hosts run it
 

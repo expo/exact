@@ -115,6 +115,9 @@ pub(in super::super) fn exercise_list_fixture(
             "documentField":"draft", "documentTitle":"find"
         });
     }
+    if case == "Sidebar" && worker {
+        manifest["start_url"] = "/deck/2/cards?q=owl".into();
+    }
     if case == "Restore" {
         manifest["start_url"] = "/library".into();
         manifest["protocol_handlers"] = serde_json::json!([

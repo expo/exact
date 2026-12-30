@@ -132,6 +132,21 @@ fn a_hundred_readers_share_a_computed_prop() {
     }
 }
 
+/// The only load is in a callback, so one binding reads it once for each item.
+#[test]
+fn a_lone_load_in_a_callback_runs_the_derive_once() {
+    for tier in TIERS {
+        let source = child(
+            &format!("component Child(n: number):\n  derive low = {LOW}\n  view:\n    text `${{sum(range(4).map(k => low + k))}}` testId=`total`\n"),
+            "      Child(n=n)",
+        );
+        let mut pair = Pair::new(&source, tier);
+        assert_eq!(pair.text("total"), "18");
+        assert_eq!(pair.action("more"), [1, 4], "{tier:?}");
+        assert_eq!(pair.text("total"), "22");
+    }
+}
+
 #[test]
 fn children_in_distinct_rows_share_a_derive_of_root_state() {
     let source = child(
@@ -480,5 +495,24 @@ component Child(n: number):
         assert!(pair.plan.component_def_frames.is_empty());
         assert_eq!(pair.sessions[0].journal().len(), usize::from(!shares));
         assert_eq!(exact_core_eval::shares(&pair.plan), shares, "{arg}");
+    }
+}
+
+#[test]
+fn rows_share_a_calculation_with_two_derived_inputs() {
+    let source = child(
+        "component Child(n: number, on: bool):\n  derive width = on ? n + 1 : 0\n  derive inset = width + 2\n  derive span = width + inset\n  view:\n    column:\n      for i in range(12) key=i:\n        text `${span + i}` testId=`t${i}`\n",
+        "      Child(n=n, on=on)",
+    );
+    for tier in TIERS {
+        let mut pair = Pair::new(&source, tier);
+        let [shared, plain] = pair.action("more");
+        assert!(shared * 12 <= plain, "{tier:?}: {shared} of {plain}");
+        assert_eq!(pair.text("t3"), "15");
+        pair.action("flip");
+        pair.action("more");
+        assert_eq!(pair.text("t3"), "5");
+        pair.action("flip");
+        assert_eq!(pair.text("t3"), "17");
     }
 }

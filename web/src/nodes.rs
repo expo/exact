@@ -568,6 +568,10 @@ impl LiveRows {
 
     pub fn helpers(self, plan: &crate::plan::Plan, shared: Self, defer_art: bool) -> String {
         let mut helpers = String::new();
+        // A session keeps one parsed copy of each drawing that it painted.
+        if self.has_artwork() && !shared.has_artwork() {
+            helpers.push_str(include_str!("paint-symbol.js"));
+        }
         if defer_art && self.has_artwork() {
             helpers.push_str(super::props::artwork::METHODS);
         }
@@ -624,7 +628,9 @@ pub(crate) fn insert_helpers(html: &mut String, helpers: &str) -> Result<(), Str
     Ok(())
 }
 
-const ART: &str = "else if(row.attrs['data-symbol']){if(node.innerHTML!==row.attrs['data-symbol'])node.innerHTML=row.attrs['data-symbol'];}";
+// A missing live symbol owns an empty drawing. Its paths are outside the list's row map.
+const ART: &str =
+    "else if(row.attrs['data-symbol']!=null)$paintSymbol(node,row.attrs['data-symbol']);";
 const CREATE_NS: &str = "row.ns?document.createElementNS(row.ns,row.tag):";
 
 // Reserve the branch before focus guards and ranges rewrite child traversal.

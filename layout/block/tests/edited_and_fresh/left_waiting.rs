@@ -97,6 +97,26 @@ fn an_undone_turn_leaves_the_rest_waiting() {
     assert_fresh(page(), &edits);
 }
 
+/// A resize leaves the record of a long scroller waiting. A text edit beside it asks the scroller
+/// again, which does not go on from the rows of its older record.
+#[test]
+fn a_scroller_whose_record_waits_does_not_go_on_from_its_rows() {
+    let words = |n| text(style(Display::Block), n);
+    let mut scrolls = style(Display::Block);
+    scrolls.size = [LengthValue::Percent(0.5), px(70.)];
+    scrolls.overflow = [Overflow::Auto; 2];
+    let rows = (0..ROWS).map(|_| block(vec![words(2)])).collect();
+    let list = node(column(), vec![node(scrolls, rows)]);
+    let page = block(vec![
+        block(vec![block(vec![words(2)])]),
+        list,
+        block(vec![words(4)]),
+    ]);
+    let last = 1 + 3 + 2 + 2 * ROWS + 1;
+    let edits = [Edit::Style(0, style(Display::Flex)), Edit::Text(last, 30)];
+    assert_fresh(page, &edits);
+}
+
 /// However often a page is resized, the records of the last time wait, and beside them those that
 /// an edit left before.
 #[test]
@@ -582,4 +602,40 @@ fn two_resizes_in_a_turn_keep_the_records_of_both() {
         let narrow = work(&[width(220.)], &last);
         assert_eq!(work(&[turn.clone(), width(220.)], &last), narrow);
     }
+}
+
+/// A turn lays out a resize, and then an edit, which records what it asked at once. The resize waits
+/// for the next turn, and finds a box measured by a run that came after all of its own.
+#[test]
+fn a_resize_waits_while_a_later_edit_of_its_turn_is_recorded() {
+    let words = |n| text(style(Display::Block), n);
+    let page_of = |width: f32, padding: f32| BoxStyle {
+        size: [px(width), LengthValue::Auto],
+        padding: [px(padding); 4],
+        ..grid(Display::Grid, 1)
+    };
+    // The fast path leaves this row to the general solver.
+    let last = BoxStyle {
+        align_items: AlignItems::LastBaseline,
+        ..flex(FlexDirection::Row)
+    };
+    let page = node(
+        page_of(300., 0.),
+        vec![
+            block(vec![block(vec![]), block(vec![words(2)])]),
+            row(vec![
+                row(vec![words(9), words(5)]),
+                node(last, vec![words(2)]),
+            ]),
+        ],
+    );
+    let resize = |width| Edit::Style(0, page_of(width, 0.));
+    let edits = [
+        Edit::Style(0, page_of(90., 4.)),
+        Edit::Undone(vec![resize(200.)]),
+        Edit::Together(vec![resize(280.), Edit::Text(4, 9)]),
+        Edit::Text(4, 5),
+    ];
+    assert_fresh(page.clone(), &edits);
+    assert_kept(&page, &edits);
 }

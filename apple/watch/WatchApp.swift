@@ -34,6 +34,11 @@ private final class WatchModel: ObservableObject {
     driver = WatchDriver(
       plan: Bundle.main.bundleURL.appendingPathComponent("watch.plan"), measure: measureText,
       size: size)
+    #if WATCH_APP_CODE
+      driver.onWake { [weak self] in
+        Task { @MainActor in self?.post(.library) }
+      }
+    #endif
     frame = driver.initial
   }
 
