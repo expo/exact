@@ -9,6 +9,14 @@ pub struct PurposeAdvice {
     pub short: Vec<(String, String)>,
 }
 
+pub(crate) fn push_wakes(plan: &Plan, standalone: bool) -> Result<bool, &'static str> {
+    let enabled = modules::push_messages(plan);
+    if enabled && (!standalone || exact_apple_stamp::plist::supports_multiple_scenes(plan)) {
+        return Err(modules::PUSH_MESSAGE_REFUSAL);
+    }
+    Ok(enabled)
+}
+
 /// Only a checked account partition has a door to fill stream headers.
 pub fn check_ios_product(
     plan: &Plan,
@@ -83,12 +91,10 @@ pub fn check_ios_product(
         refusals.push(app_error(Some(key), message, None));
     }
     let standalone = !is_origin && !canvas && !has_world;
-    if modules::push_messages(plan)
-        && (!standalone || exact_apple_stamp::plist::supports_multiple_scenes(plan))
-    {
+    if let Err(message) = push_wakes(plan, standalone) {
         refusals.push(app_error(
             Some(modules::PUSH_MESSAGE.into()),
-            modules::PUSH_MESSAGE_REFUSAL.into(),
+            message.into(),
             None,
         ));
     }

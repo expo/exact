@@ -627,19 +627,71 @@ fn remote_notification_requires_the_grant_and_mode_for_a_root_wake() {
     }
 }
 
-#[test]
-fn pushmessage_cannot_send_to_a_worker_that_needs_a_window() {
-    let app = tempfile::tempdir().unwrap();
-    let entry = app.path().join("app.contract");
+fn push_app() -> (tempfile::TempDir, String) {
     let fixture = root().join("modules/packages/notifications/tests/wake");
+    let app = tempfile::tempdir().unwrap();
     fs::copy(fixture.join("app.json"), app.path().join("app.json")).unwrap();
+    (
+        app,
+        fs::read_to_string(fixture.join("app.contract")).unwrap(),
+    )
+}
+
+fn push_plan(app: &Path, source: &str) -> Plan {
+    let entry = app.join("app.contract");
+    fs::write(&entry, source).unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    plan
+}
+
+#[test]
+fn pushmessage_needs_a_standalone_single_window_in_checks_and_builds() {
+    use crate::build::{core_product::Selected, BuildAction};
+    let (app, source) = push_app();
+    let single = push_plan(app.path(), &source);
+    let routes = "routes nav:\n  inbox \"/\"\n  visitor \"/visitor\" window=new\n  notfound\n";
+    let multi = push_plan(
+        app.path(),
+        &source.replace("component App:", &format!("{routes}component App:")),
+    );
+    let errors = crate::admit_ios_plan(&multi, app.path(), false).unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|e| e.message == local::PUSH_MESSAGE_REFUSAL));
+    let configure = |plan: &Plan, canvas, world, origin| {
+        let mut own = Selected::of(&BuildAction::Link);
+        own.set_worlds(world);
+        own.configure_plan_providers(plan, &serde_json::Value::Null, (canvas, false, origin))
+            .map(|()| own.config.uikit.push_wakes)
+    };
+    assert!(configure(&single, false, false, false).unwrap());
+    for (plan, canvas, world, origin) in [
+        (&multi, false, false, false),
+        (&single, true, false, false),
+        (&single, false, true, false),
+        (&single, false, false, true),
+    ] {
+        let error = configure(plan, canvas, world, origin).unwrap_err();
+        assert!(
+            error.to_string().contains(local::PUSH_MESSAGE_REFUSAL),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn pushmessage_refuses_window_workers_and_sends_from_reply_handlers() {
+    let (app, source) = push_app();
     fs::write(
         app.path().join("app.ts"),
         "export function save(id: string): string { return id; }",
     )
     .unwrap();
-    let source = fs::read_to_string(fixture.join("app.contract"))
-        .unwrap()
+    let source = source
         .replace(
             "  view:",
             "  action manual:\n    send result = save(seen)\n  view:",
@@ -648,15 +700,8 @@ fn pushmessage_cannot_send_to_a_worker_that_needs_a_window() {
             "      text seen",
             "      text seen\n      button \"Save\" press=manual",
         );
-    let check = |source: &str| {
-        fs::write(&entry, source).unwrap();
-        let contract::PortCompiled::Ordinary(plan, _) =
-            contract::compile_path_ported_for_target(&entry, "ios").unwrap()
-        else {
-            panic!()
-        };
-        crate::admit_ios_plan(&plan, app.path(), false)
-    };
+    let check =
+        |source: &str| crate::admit_ios_plan(&push_plan(app.path(), source), app.path(), false);
     check(&source).unwrap();
     let errors = check(&source.replace("refresh(e.data)", "save(e.data)")).unwrap_err();
     assert!(
@@ -665,6 +710,24 @@ fn pushmessage_cannot_send_to_a_worker_that_needs_a_window() {
             && e.message.contains("HTTP")),
         "{errors:?}"
     );
+    let follow = |handler: &str| source.replace("string queue", &format!("string queue{handler}"));
+    check(&follow(" then done\n  action done:\n    seen = \"done\"")).unwrap();
+    for (when, handler) in [
+        ("then", " then done\n  action done:\n    "),
+        ("on failed", "\n    on failed(e):\n      "),
+    ] {
+        for name in ["save", "refresh"] {
+            let body =
+                format!("{handler}send next = {name}(seen)\n  mutation next as shape string");
+            let errors = check(&follow(&body)).unwrap_err();
+            assert!(
+                errors.iter().any(|e| e.message.contains("pushmessage")
+                    && e.message.contains(when)
+                    && e.message.contains(name)),
+                "{errors:?}"
+            );
+        }
+    }
 }
 
 #[test]

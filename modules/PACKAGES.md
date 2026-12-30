@@ -3626,10 +3626,13 @@ and shows the updated state.
 
 Use a declared HTTP source to send a request before the window opens. The
 [example app](packages/notifications/tests/wake/app.contract) queues a POST
-to a local server for each delivery. Exact waits up to 25 seconds for that
-delivery's sends, including time spent in the queue, before answering iOS.
-A push handler cannot send to an app source such as an `app.ts` function.
-Its worker starts with the window. Other actions can still use it.
+to a local server for each delivery. Exact waits up to 25 seconds for the
+sends issued by the push action, including time spent in the queue, before
+answering iOS. A mutation sent by that action can update state in `then`
+or `on failed`. Those handlers run after the push action returns, so Exact
+refuses further sends from them. Start each request in the push action or
+wait for a window. Keep sends to `app.ts` in a window action because the
+worker starts with the window.
 Delivery is best effort, so refresh when the app opens too.
 
 #### Exchange a native token for an Expo push token

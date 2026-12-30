@@ -267,7 +267,7 @@ impl Selected {
         standalone: bool,
     ) -> std::result::Result<(), String> {
         self.select_vector_features(plan);
-        self.config.uikit.push_wakes = exact_module_schema::local::push_messages(plan);
+        self.config.uikit.push_wakes = crate::admit::push_wakes(plan, standalone)?;
         self.config.module_emissions = exact_core_plan::host_facts::foreground_events(plan);
         self.config.timer_delays = crate::selection::timer_delays(plan, self.config.any_expression);
         self.config.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
