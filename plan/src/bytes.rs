@@ -67,16 +67,17 @@ impl<'a> Reader<'a> {
     }
 
     /// Take `n` bytes.
-    #[inline]
+    #[inline(always)]
     pub fn bytes(&mut self, n: usize) -> Result<&'a [u8], PlanError> {
-        if self.remaining() < n {
+        // Overflow puts the end before the start, so get rejects the range.
+        let end = self.pos.wrapping_add(n);
+        let Some(out) = self.bytes.get(self.pos..end) else {
             return Err(PlanError::Truncated {
                 needed: n,
                 available: self.remaining(),
             });
-        }
-        let out = &self.bytes[self.pos..self.pos + n];
-        self.pos += n;
+        };
+        self.pos = end;
         Ok(out)
     }
 
@@ -142,9 +143,7 @@ impl<'a> Reader<'a> {
     #[inline]
     pub fn str(&mut self) -> Result<&'a str, PlanError> {
         let n = self.count()?;
-        let bytes = &self.bytes[self.pos..self.pos + n];
-        self.pos += n;
-        from_utf8(bytes).map_err(|_| PlanError::BadUtf8)
+        from_utf8(self.bytes(n)?).map_err(|_| PlanError::BadUtf8)
     }
 }
 
