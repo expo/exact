@@ -538,6 +538,19 @@ pub(super) fn plan_refusals(
             "On macOS, use showPicker with the id of a file input in a standalone app. For other controls, show the control itself.",
         ));
     }
+    if is_origin {
+        for (used, key) in [
+            (
+                exact_core_plan::calls_command(plan, "canOpenURL"),
+                "command.canOpenURL",
+            ),
+            (crate::select::url_replies(plan), "command.openURL.reply"),
+        ] {
+            if used {
+                out.push(keyed(key, format_refusal_guidance(key).1.unwrap()));
+            }
+        }
+    }
     if is_origin && crate::select::uses_page_zoom(plan) {
         out.push(keyed(
             format!("command.{}", exact_core_plan::PAGE_ZOOM_COMMAND),

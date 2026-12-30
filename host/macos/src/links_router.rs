@@ -1,7 +1,7 @@
 //! The Swift that a routed app links: its sheets, their owners, and its links to other apps.
 
 use crate::build::SelectedPlan;
-use crate::links::optional;
+use crate::links::{hooks, optional};
 use crate::links_optional::reading_order;
 use exact_apple_tool::swift_sources;
 use std::fmt::Write;
@@ -129,9 +129,18 @@ extension SessionView {
     swift_sources!(swift; selected.spring_links && hrefs => [include_str!("../swift/SpringLinks.swift")]
         else "typealias AppSceneControl = MacLinkControl\n\
              @inline(__always) func bindSpringLink(_ view: SceneControlView, _ node: ExactSceneNode, _ snapshot: Snapshot) {}\n");
-    swift_sources!(swift; hrefs || selected.open_url => [&r#"struct AppExternalLinks {
-  var open: (URL) -> Bool = { NSWorkspace.shared.open($0) }
-
+    let results = selected.archive_plan.url_results;
+    let commands = selected.open_url || results;
+    swift_sources!(swift; hrefs || commands => [
+        "struct AppExternalLinks {\n",
+        optional(selected.url_queries, "  @MainActor let queries = MacURLQueries()\n"),
+        optional(selected.url_replies, "  var handoff = openMacURL\n"),
+        if hrefs || selected.open_url {
+            "  var open: (URL) -> Bool = { NSWorkspace.shared.open($0) }\n"
+        } else {
+            "  @inline(__always) func open(_: URL) -> Bool { false }\n"
+        },
+        &r#"
   static func destination(_ text: String) -> URL? {
     guard !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }),
       let url = URL(string: text), let scheme = url.scheme?.lowercased(),
@@ -180,8 +189,26 @@ extension RangeClipView {
 }
 "#)
     ]);
-    swift_sources!(swift; selected.open_url => [include_str!("../swift/OpenURL.swift")]
+    hooks! { swift, selected.url_queries;
+        @MainActor "pruneMacURLQueries(_ host: SessionView, _ scene: Snapshot, _ removed: [UInt32], _ whole: Bool)" => "host.externalLinks.queries.prune(scene, removed, whole)";
+    }
+    swift_sources!(swift; commands => [
+        include_str!("../../../apple/url-result/URLPolicy.swift"),
+        include_str!("../swift/OpenURL.swift")
+    ]
         else "struct MacURLCommand { @MainActor @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false } }\n");
+    if commands {
+        swift_sources!(swift; results => [include_str!("../swift/URLResult.swift")]
+            else "@inline(__always) func answerMacURL(_: SessionView, _: UInt32, _: URL?, _: Bool) {}\n");
+    }
+    if results {
+        swift_sources!(swift; selected.url_queries => [include_str!("../swift/URLQueries.swift")]);
+        hooks! { swift, selected.url_queries;
+            @MainActor "checkMacURL(_ host: SessionView, _ id: UInt32, _ url: URL?, _ report: (String) -> Void)" => "host.externalLinks.queries.check(host, id, url, report)";
+        }
+        swift_sources!(swift; selected.url_replies => [include_str!("../swift/URLHandoff.swift")]
+            else "@inline(__always) func handoffMacURL(_: SessionView, _: URL, _: @escaping (String) -> Void) {}\n");
+    }
     swift_sources!(swift; hrefs => [r#"private func appHrefValue(_ snapshot: Snapshot, _ id: UInt32) -> String {
   snapshot.sideText(id, .href)
 }

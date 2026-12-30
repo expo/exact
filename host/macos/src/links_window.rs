@@ -23,6 +23,10 @@ struct MacWindowPage {
     let args = "void *, bool, bool, bool, uint16_t";
     writeln!(header, "int32_t {prefix}window_page({args});").unwrap();
     swift.push_str(include_str!("../swift/WindowPage.swift"));
+    let visibility = optional(
+        selected.url_queries,
+        "if status > 0 && page.hidden != host.windowPage.sent.hidden { host.externalLinks.queries.visibilityChanged(hidden: page.hidden) }",
+    );
     write!(
         swift,
         r#"
@@ -31,6 +35,7 @@ struct MacWindowPage {
   let page = host.windowPage.sample(host)
   guard let raw = host.session, page != host.windowPage.sent else {{ return }}
   let status = {prefix}window_page(raw, page.focused, page.hidden, page.kept, page.restores)
+  {visibility}
   if status > 0 {{ host.windowPage.sent = page }}
   if status < 0 {{
     // Retry only the current sample. A later restore supersedes an earlier hide.

@@ -1,5 +1,12 @@
 component App:
   state rows = range(80)
+  state result = ""
+  action answer(value: string):
+    result = value
+  action query(link: string):
+    canOpenURL(link, "link")
+  action follow(link: string):
+    openURL(link, "link")
   state ready = false
   action show(link: string):
     ready = true
@@ -8,12 +15,17 @@ component App:
   action again(link: string):
     openURL(link)
   view:
-    column width="100%" height="100%":
+    column id="link" change=answer width="100%" height="100%":
       button press=show("https://example.test/山") testId="show":
         text "Open"
       if ready:
         button press=again("tel:1234") testId="again":
           text "Again"
+      text result testId="result"
+      button "Check" press=query("reader://book/1") testId="check"
+      button "Open reader" press=follow("reader://book/1") testId="read"
+      button "Undeclared" press=query("https://example.test/") testId="undeclared"
+      button "Blocked" press=follow("file:///tmp") testId="blocked"
       list id="messages" virtualized=true listStyle="none" width=320 height=200 estimated-item-height=40:
         for i in rows key=`r${i}`:
           row height=40:

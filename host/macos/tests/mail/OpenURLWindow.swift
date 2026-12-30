@@ -16,7 +16,7 @@ extension ExactMacAppDelegate {
       while !ready() {
         window.layoutIfNeeded()
         precondition(Date() < deadline, "waiting for the scene or URL")
-        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
     }
     until { find("show") != nil }
@@ -44,5 +44,53 @@ extension ExactMacAppDelegate {
     host.applyMacHostCommands(partial + [(58, 0xD800)] + end)
     host.applyMacHostCommands(partial + [(0, 0)] + end)
     precondition(opened == expected)
+
+    var installed = false
+    var checks = 0
+    var handoffs = 0
+    host.externalLinks.queries.canOpen = { url in
+      precondition(url.absoluteString == "reader://book/1")
+      checks += 1
+      return installed
+    }
+    host.externalLinks.handoff = { url, complete in
+      precondition(url.absoluteString == "reader://book/1")
+      handoffs += 1
+      complete(installed)
+    }
+    func press(_ name: String) {
+      precondition(host.performAccessiblePress(find(name)!))
+    }
+    func expect(_ value: String) {
+      until { find("result").flatMap { host.snapshot?.text($0) } == value }
+    }
+    func returnToApp(_ available: Bool) {
+      let center = NotificationCenter.default
+      center.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+      installed = available
+      center.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+    }
+    press("check")
+    expect("unavailable")
+    host.externalLinks.queries.visibilityChanged(hidden: true)
+    returnToApp(true)
+    host.externalLinks.queries.visibilityChanged(hidden: false)
+    precondition(checks == 1)
+    returnToApp(true)
+    expect("available")
+    installed = false
+    press("read")
+    expect("failed")
+    installed = true
+    press("read")
+    expect("opened")
+    returnToApp(false)
+    expect("unavailable")
+    press("blocked")
+    expect("failed")
+    press("undeclared")
+    expect("unavailable")
+    returnToApp(true)
+    precondition(checks == 3 && handoffs == 2 && opened == expected)
   }
 }

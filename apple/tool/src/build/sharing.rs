@@ -301,7 +301,7 @@ impl Commands {
         config.copy_image = self.copy_image;
         config.share_results = self.share_results;
         config.uikit.show_file = self.show_file;
-        config.uikit.url_results = self.url_results;
+        config.url_results = self.url_results;
         config.share_html = self.share_html;
         config.share_files = self.share_files;
         config.share_preview = self.share_preview;
@@ -378,6 +378,7 @@ pub(super) fn emit(
     }
     sources.swift(commands.canvas_capture, "surface/swift/CanvasCapture");
     sources.swift(commands.open_url, "swift/OpenURL");
+    sources.swift(commands.open_url, "url-result/URLPolicy");
     sources.swift(commands.url_results, "url-result/URLResult");
     sources.swift(commands.flash, "scroll/IndicatorFlash");
     sources.swift(commands.show_picker, "controls/ShowPicker");

@@ -275,8 +275,8 @@ impl Selected {
         self.config.focus_pairs = plan.reads_focus_pairs();
         self.config.uikit.access_disabled = selection::access_disabled(plan);
         self.config.show_picker = super::sharing::uses_show_picker(plan);
-        self.config.uikit.url_results = exact_apple_stamp::classify::url_results(plan);
-        reject_if!(standalone && self.own == Some(Own::Seed) && self.config.uikit.url_results =>
+        self.config.url_results = exact_apple_stamp::classify::url_results(plan);
+        reject_if!(standalone && self.own == Some(Own::Seed) && self.config.url_results =>
             "canOpenURL and openURL(url, id) require a UIKit archive with URL results. Build with core.".into());
         reject_if!(standalone && self.own == Some(Own::Seed) && self.config.show_picker =>
             "showPicker requires a per-app UIKit archive. Build with core instead of core-seed.".into());
@@ -361,7 +361,7 @@ impl Selected {
             && !self.config.inline_atoms
             && !hatches
             && !(standalone && self.config.clipboard_writer)
-            && !(per_app && (self.config.show_picker || self.config.uikit.url_results))
+            && !(per_app && (self.config.show_picker || self.config.url_results))
             && !(standalone && self.config.geometry_observers)
             && !(standalone
                 && (self.config.list_selection || self.config.list_pins || self.config.list_strip))
