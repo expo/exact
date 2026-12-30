@@ -74,11 +74,14 @@ pub(super) fn supports(p: &Plan) -> bool {
         && p.timers.is_empty()
         && !p.has_live_sources()
         && !p.has_timeouts()
+        // Only a GTK window follows the turns of its display.
+        && !exact_core_plan::plan_reads_orientation(p)
         && p.keyframes.is_empty()
         && !exact_core_plan::hover_looks(p)
         && !exact_core_plan::focus_looks(p)
         && !shows_presses(p)
         && !entry::may_show_dialog(p)
+        && !exact_core_plan::lists::uses_strip(p)
         && !exact_core_plan::any_command(p, |name, _| {
             matches!(
                 name,
@@ -188,6 +191,7 @@ fn binding(p: &Plan, kind: Option<NodeType>, b: &Binding) -> bool {
                 | AccessibilityBusy
                 | AccessibilityControls
                 | AccessibilityElementsHidden
+                | AccessibilityOrientation
                 | ListStyle
                 | EstimatedItemHeight
                 | Virtualized

@@ -122,11 +122,15 @@ fn seeded_macos_native_view_requires_swift_and_selects_only_its_own_host() {
         assert!(selected.native_hints && selected.captured.is_some_and(|c| c.shown));
         let (_, swift) = emit_links(&selected);
         assert!(swift.contains("SceneNativeViewContainer"));
+        assert!(swift.contains("MacNativePictures"));
+        assert_eq!(swift.contains("captureControlPage"), !release);
         assert!(selected.multi_window && swift.contains("extension SessionView: ExactRouteHost"));
         let (_, unrelated_swift) = emit_links(&select_for_plan(&unrelated, &cfg, release));
         assert!(!unrelated_swift.contains("extension SessionView: ExactRouteHost"));
         let (_, plain_swift) = emit_links(&select_for_plan(&plain, &cfg, release));
         assert!(!plain_swift.contains("ExactRouteHost"));
+        assert!(!plain_swift.contains("MacNativePictures"));
+        assert_eq!(plain_swift.contains("captureControlPage"), !release);
         assert!(!plain_swift.contains("exactModule") && !plain_swift.contains("NativeViewHost"));
     }
 }
@@ -248,7 +252,13 @@ fn menu_presentation_requires_a_module_and_an_authored_menu_or_control() {
     let plain = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let choices = contract::compile(include_str!("select/app.contract")).unwrap();
     let menu = contract::compile(include_str!("menus/context.contract")).unwrap();
-    for (plan, eligible) in [(&plain, false), (&choices, true), (&menu, true)] {
+    let page = contract::compile(include_str!("menus/page.contract")).unwrap();
+    for (plan, eligible) in [
+        (&plain, false),
+        (&choices, true),
+        (&menu, true),
+        (&page, true),
+    ] {
         let mut selected = select_for_plan(plan, &cfg, true);
         assert!(!emit_links(&selected).1.contains("ExactMenuPresenter"));
         selected.archive_plan.app_modules = true;
@@ -386,7 +396,7 @@ fn finder_books_belong_to_the_receiving_session() -> exact_apple_tool::Result<()
 }
 
 #[test]
-fn swift_preview_setup_is_mac_only() {
+fn swift_preview_setup_is_for_mac_and_simulator_launches() {
     let app = tempfile::tempdir().unwrap();
     let entry = app.path().join("app.contract");
     fs::write(
@@ -409,11 +419,14 @@ preview "Three words"(setup="words/threeWords"):
         |target| contract::CompileSession::new().compile_dev_preview(&entry, target, "Three words");
     fs::write(&entry, sample).unwrap();
     compile("macos").unwrap();
-    assert!(compile("ios").err().unwrap()[0]
+    compile("ios").unwrap();
+    assert!(compile("android").err().unwrap()[0]
         .to_string()
-        .contains("exact dev macos"));
+        .contains("exact dev ios"));
     fs::write(&entry, sample.replace("words/threeWords", "../threeWords")).unwrap();
-    assert!(compile("macos").err().unwrap()[0]
-        .to_string()
-        .contains("setup"));
+    for host in ["macos", "ios"] {
+        assert!(compile(host).err().unwrap()[0]
+            .to_string()
+            .contains("setup"));
+    }
 }

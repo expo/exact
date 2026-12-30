@@ -487,6 +487,11 @@ impl CoreSession {
     pub fn modes(&self) -> &crate::layout_seam::Modes {
         &self.layout.modes
     }
+    /// The mode of a mounted box, whether or not it has a place on the page.
+    #[cfg(exact_theme_modes)]
+    pub fn mode_at(&self, id: SlotId) -> Option<u8> {
+        self.layout.style(id).map(|style| style.mode)
+    }
 
     /// Link the declarations whose paint reads the body, including repeated mounts.
     pub fn link_body_paint(&mut self, reads: impl Fn(u32, Option<u32>) -> bool + 'static) {
@@ -577,6 +582,9 @@ impl CoreSession {
     pub fn geometry_box(&self, id: SlotId) -> Option<(Rect, Option<SlotId>)> {
         let row = self.layout.row(id).ok()?;
         Some((row.rect, row.parent.filter(|_| !row.kind.is_top_layer())))
+    }
+    pub fn is_top_layer(&self, id: SlotId) -> bool {
+        matches!(self.layout.row(id), Ok(row) if row.kind.is_top_layer())
     }
     /// Whether a host scrolls this node.
     pub fn is_scroller(&self, id: SlotId) -> bool {
@@ -1333,7 +1341,7 @@ impl Turn<'_> {
 
     /// Bound declarations are validated and journaled in order. Only the
     /// resulting cascade can be observed by the following field or child.
-    pub(crate) fn with_style_run(
+    pub fn with_style_run(
         &mut self,
         id: SlotId,
         peer: Option<SlotId>,

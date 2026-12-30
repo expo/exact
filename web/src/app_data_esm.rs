@@ -12,13 +12,20 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+#[path = "app_data_esm_admit.rs"]
+mod admit;
 #[path = "app_data_erase.rs"]
 mod erase;
+use admit::{
+    check_object_pattern_purity, check_top_const_decls, is_forbidden_prop_name, is_math_ident,
+    is_object_or_reflect_ident, key_name, restricted_object, static_string_expr,
+};
 
 const MAX_ESM_BYTES: usize = 256 * 1024;
 
 const FORBIDDEN_GLOBALS: &[&str] = &[
     "__exactNativeCall",
+    "__exactDirect",
     "Date",
     "localStorage",
     "sessionStorage",
@@ -175,9 +182,22 @@ fn relative_module(
     })
 }
 
+/// Direct-function linking context passed to [`prepare_with_direct`].
+pub(crate) struct DirectLink<'a> {
+    pub(crate) surface: &'a exact_js_ts_build::direct::DirectSurface,
+    pub(crate) build: Box<
+        dyn FnOnce(
+                &BTreeSet<String>,
+                bool,
+            ) -> Result<(String, BTreeMap<String, Vec<u8>>, String), String>
+            + 'a,
+    >,
+}
+
 /// Link native ESM imports by module index. Hashing the linked group allows
 /// shared and cyclic imports to retain their ordinary browser module identity.
-pub(crate) fn prepare(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare_with_direct(
     root: &Path,
     entry: &Path,
     entry_bytes: Vec<u8>,
@@ -186,7 +206,10 @@ pub(crate) fn prepare(
     plan: &exact_plan::Plan,
     resolve: &mut crate::ResolveInput,
     private: Option<&mut PrivateMaps>,
+    direct: Option<DirectLink<'_>>,
 ) -> Result<(Inputs, AppModule), Refused> {
+    // 31 bytes matches `"./exact-direct.<12hex>.mjs"` so non-bundled column offsets stay aligned.
+    const DIRECT_SENTINEL: &str = "./__exact_direct_module_spec__!";
     let mut files = vec![entry.to_owned()];
     let mut indices = BTreeMap::from([(entry.to_owned(), 0usize)]);
     let mut entry_bytes = Some(entry_bytes);
@@ -195,9 +218,12 @@ pub(crate) fn prepare(
     let mut maps = private.as_ref().map(|_| Vec::new());
     let mut grants = GrantedCapabilities::default();
     let mut local = false;
+    let mut direct_fns = BTreeSet::new();
+    let mut direct_table = false;
     let mut required = vec![(0, required_exports.to_vec())];
     // Finish the runtime graph first. A file reached both ways still gets one ESM index.
     let mut types = BTreeSet::new();
+    let direct_surface = direct.as_ref().map(|d| d.surface);
     while let Some(file) = files
         .get(modules.len())
         .cloned()
@@ -238,6 +264,33 @@ pub(crate) fn prepare(
         let mut imports = parsed.module_record.requested_modules;
         let link = |specifier: &str, names: Vec<String>| {
             imports.remove(specifier);
+            if specifier == "exact:app" {
+                for fn_name in &names {
+                    let offered = direct_surface
+                        .is_some_and(|s| s.functions.iter().any(|f| f.name == *fn_name));
+                    if !offered {
+                        return Err(format!(
+                            "app.ts imports direct function `{fn_name}`, which app.rs does not offer."
+                        ));
+                    }
+                    direct_fns.insert(fn_name.clone());
+                }
+                return Ok(DIRECT_SENTINEL.to_owned());
+            }
+            if specifier == "exact:table" {
+                if direct_surface.is_none_or(|s| s.functions.is_empty()) {
+                    return Err(exact_js_api::direct::NO_DIRECT_TABLE_REFUSAL.to_owned());
+                }
+                for imported in &names {
+                    if imported != "table" {
+                        return Err(format!(
+                            "exact:table only exports `table`, not `{imported}`"
+                        ));
+                    }
+                }
+                direct_table = true;
+                return Ok(DIRECT_SENTINEL.to_owned());
+            }
             if specifier.starts_with("local/") || specifier.starts_with("@exact/") {
                 for name in names {
                     if !plan.modules.iter().any(|m| {
@@ -311,12 +364,38 @@ pub(crate) fn prepare(
             "dataActor on the web cannot call a package from app.ts. Call it from Contract".into(),
         );
     }
+    let has_direct_imports = !direct_fns.is_empty() || direct_table;
+    let bundled_with_direct = has_direct_imports && (local || account || client.is_some());
+    if bundled_with_direct {
+        // Esbuild wraps `local` in an IIFE (`bind`) and `account`/`client` in an async factory
+        // (`create`) where nested ES imports are illegal; route through a virtual bridge module
+        // reading `__exactDirect` and prepend the static ES import at the top of the output.
+        let bridge_idx = modules.len();
+        let bridge_rel = format!("./m{bridge_idx}.mjs");
+        for (js, _) in &mut modules {
+            replace_import_specifier(js, DIRECT_SENTINEL, &bridge_rel);
+        }
+        let mut bridge = String::new();
+        for name in &direct_fns {
+            bridge.push_str(&format!("export const {name}=__exactDirect.{name};\n"));
+        }
+        if direct_table {
+            bridge.push_str("export const table=__exactDirect.table;\n");
+        }
+        if let Some(maps) = &mut maps {
+            let mut w = MapWriter::default();
+            w.copy(&bridge);
+            maps.push(w.finish("__exact_direct_bridge.mjs"));
+        }
+        modules.push((bridge, BTreeSet::new()));
+    }
     if local {
         use exact_js_ts_build::{bundle_local_esm, BuildMode, BuildRequest};
+        let contract_dts = contract::typescript(plan)?;
         let req = BuildRequest {
             app_dir: root,
             entry_file: super::MODULE,
-            contract_dts: &contract::typescript(plan)?,
+            contract_dts: &contract_dts,
             expected_sources: required_exports,
             dep_root: None,
             grants,
@@ -327,7 +406,13 @@ pub(crate) fn prepare(
             .map(|(js, _)| js.as_str())
             .collect::<Vec<_>>();
         let tools = super::types::required(root)?;
-        let bundle = bundle_local_esm(&tools, &req, &linked, maps.as_mut())?;
+        let bundle = bundle_local_esm(
+            &tools,
+            &req,
+            &linked,
+            maps.as_mut(),
+            direct_surface.filter(|_| has_direct_imports),
+        )?;
         modules.truncate(1);
         modules[0].0 = bundle;
     } else if account || client.is_some() {
@@ -347,6 +432,38 @@ pub(crate) fn prepare(
             exact_js_ts_build::factory_esm(&tools, factory, "m0.mjs", graph, maps.as_mut())?;
         modules.truncate(1);
         modules[0].0 = String::from_utf8(bundle).map_err(|e| e.to_string())?;
+    }
+    let mut direct_assets = BTreeMap::new();
+    let mut direct_extra_modules = Vec::new();
+    let mut direct_wasm_path = None;
+    if has_direct_imports {
+        let Some(direct) = direct else {
+            return Err("exact:app requires app.rs in the app directory".into());
+        };
+        let (direct_file, extra, wasm_path) =
+            (direct.build)(&direct_fns, direct_table).map_err(Refused::from)?;
+        let rel = if grouped {
+            format!("../{direct_file}")
+        } else {
+            format!("./{direct_file}")
+        };
+        if bundled_with_direct {
+            modules[0].0 = format!("import * as __exactDirect from {rel:?};\n{}", modules[0].0);
+            if let Some(maps) = &mut maps {
+                maps[0].mappings.insert(0, ';');
+            }
+        } else {
+            for (js, _) in &mut modules {
+                replace_import_specifier(js, DIRECT_SENTINEL, &rel);
+            }
+        }
+        for path in extra.keys() {
+            if path.ends_with(".mjs") {
+                direct_extra_modules.push(path.clone());
+            }
+        }
+        direct_assets = extra;
+        direct_wasm_path = Some(wasm_path);
     }
     let mut digest = Sha256::new();
     for (js, _) in &modules {
@@ -372,6 +489,12 @@ pub(crate) fn prepare(
             private.insert(path(i), serde_json::json!({ "sha256": sha256, "map": map }));
         }
     }
+    let mut assets: BTreeMap<String, Vec<u8>> = modules
+        .into_iter()
+        .enumerate()
+        .map(|(i, (js, _))| (path(i), js.into_bytes()))
+        .collect();
+    assets.extend(direct_assets);
     Ok((
         inputs,
         AppModule {
@@ -379,187 +502,38 @@ pub(crate) fn prepare(
             local_imports: local,
             client,
             exports: required_exports.iter().cloned().collect(),
-            assets: modules
-                .into_iter()
-                .enumerate()
-                .map(|(i, (js, _))| (path(i), js.into_bytes()))
-                .collect(),
+            assets,
+            wasm_path: direct_wasm_path,
+            extra_modules: direct_extra_modules,
             ..AppModule::default()
         },
     ))
 }
 
-/// The names of the consts declared above, each checked already.
-type Known = BTreeSet<String>;
-
-fn check_pure_top_const_init(expr: &ast::Expression<'_>, known: &Known) -> Result<(), String> {
-    let expr = expr.get_inner_expression();
-    match expr {
-        ast::Expression::BooleanLiteral(_)
-        | ast::Expression::NullLiteral(_)
-        | ast::Expression::NumericLiteral(_)
-        | ast::Expression::BigIntLiteral(_)
-        | ast::Expression::StringLiteral(_)
-        | ast::Expression::RegExpLiteral(_)
-        | ast::Expression::ArrowFunctionExpression(_)
-        | ast::Expression::FunctionExpression(_) => Ok(()),
-        ast::Expression::Identifier(id) if id.name == "undefined" || known.contains(id.name.as_str()) => Ok(()),
-        ast::Expression::Identifier(id) => Err(format!("a top-level const in app.ts reads `{}`, which is not a const declared above it in this file; declare it above, or compute the value inside a function", id.name)),
-        ast::Expression::TemplateLiteral(tpl) => tpl.expressions.iter().try_for_each(|e| check_pure_top_const_init(e, known)),
-        ast::Expression::UnaryExpression(u) => check_pure_top_const_init(&u.argument, known),
-        ast::Expression::BinaryExpression(b) => {
-            check_pure_top_const_init(&b.left, known)?;
-            check_pure_top_const_init(&b.right, known)
-        }
-        ast::Expression::ConditionalExpression(c) => {
-            check_pure_top_const_init(&c.test, known)?;
-            check_pure_top_const_init(&c.consequent, known)?;
-            check_pure_top_const_init(&c.alternate, known)
-        }
-        ast::Expression::CallExpression(call) => {
-            if let ast::Expression::StaticMemberExpression(m) = call.callee.get_inner_expression() {
-                if matches!(m.object.get_inner_expression(), ast::Expression::Identifier(id) if id.name == "Object")
-                    && m.property.name == "freeze"
-                    && call.arguments.len() == 1
-                {
-                    if let Some(arg) = call.arguments[0].as_expression() {
-                        return check_frozen_literal(arg, known);
-                    }
-                }
+/// Replace only exact top-level `import ... from "<from>"` specifier spans, never user strings or
+/// comments.
+fn replace_import_specifier(js: &mut String, from: &str, to: &str) {
+    if !js.contains(from) {
+        return;
+    }
+    let alloc = oxc_allocator::Allocator::default();
+    let parsed = oxc_parser::Parser::new(&alloc, js, SourceType::mjs()).parse();
+    let mut spans: Vec<Span> = parsed
+        .program
+        .body
+        .iter()
+        .filter_map(|stmt| match stmt {
+            ast::Statement::ImportDeclaration(imp) if imp.source.value.as_str() == Some(from) => {
+                Some(imp.source.span)
             }
-            Err("top-level mutable or stateful initializer is forbidden in app.ts; use primitives, pure functions, or Object.freeze(...) literals".into())
-        }
-        _ => Err("top-level mutable collection/object is forbidden in app.ts; wrap constant literals in Object.freeze(...) or construct them inside functions".into()),
+            _ => None,
+        })
+        .collect();
+    spans.sort_by_key(|s| std::cmp::Reverse(s.start));
+    let replacement = quote(to);
+    for span in spans {
+        js.replace_range(span.start as usize..span.end as usize, &replacement);
     }
-}
-
-fn check_frozen_literal(expr: &ast::Expression<'_>, known: &Known) -> Result<(), String> {
-    const SPREAD: &str = "spread inside top-level Object.freeze literal is forbidden in app.ts";
-    match expr.get_inner_expression() {
-        ast::Expression::ArrayExpression(arr) => {
-            for elem in &arr.elements {
-                if matches!(elem, ast::ArrayExpressionElement::SpreadElement(_)) {
-                    return Err(SPREAD.into());
-                }
-                if let Some(e) = elem.as_expression() {
-                    check_pure_top_const_init(e, known)?;
-                }
-            }
-        }
-        ast::Expression::ObjectExpression(obj) => {
-            for prop in &obj.properties {
-                let ast::ObjectPropertyKind::ObjectProperty(p) = prop else {
-                    return Err(SPREAD.into());
-                };
-                if p.computed {
-                    return Err("computed key inside top-level Object.freeze literal is forbidden in app.ts".into());
-                }
-                if matches!(p.kind, ast::PropertyKind::Get | ast::PropertyKind::Set) {
-                    return Err(
-                        "accessors inside top-level Object.freeze literal are forbidden in app.ts"
-                            .into(),
-                    );
-                }
-                check_pure_top_const_init(&p.value, known)?;
-            }
-        }
-        other => return check_pure_top_const_init(other, known),
-    }
-    Ok(())
-}
-
-fn check_top_const_decls(
-    v: &ast::VariableDeclaration<'_>,
-    known: &mut Known,
-) -> Result<(), String> {
-    if v.kind != ast::VariableDeclarationKind::Const {
-        return Err("top-level mutable state (`let`/`var`) is forbidden in app.ts".into());
-    }
-    for d in &v.declarations {
-        let init = d
-            .init
-            .as_ref()
-            .ok_or_else(|| "top-level const in app.ts needs an initializer".to_owned())?;
-        check_pure_top_const_init(init, known)?;
-        if let ast::BindingPattern::BindingIdentifier(id) = &d.id {
-            known.insert(id.name.to_string());
-        }
-    }
-    Ok(())
-}
-
-fn static_string_expr(expr: &ast::Expression<'_>) -> Option<String> {
-    match expr.get_inner_expression() {
-        ast::Expression::StringLiteral(s) => s.value.as_str().map(ToOwned::to_owned),
-        ast::Expression::TemplateLiteral(tpl) if tpl.expressions.is_empty() => tpl
-            .quasis
-            .first()?
-            .value
-            .cooked
-            .as_ref()?
-            .as_str()
-            .map(str::to_owned),
-        ast::Expression::BinaryExpression(b) if b.operator == ast::BinaryOperator::Addition => {
-            Some(static_string_expr(&b.left)? + &static_string_expr(&b.right)?)
-        }
-        _ => None,
-    }
-}
-
-fn is_forbidden_prop_name(name: &str) -> bool {
-    matches!(
-        name,
-        "constructor"
-            | "__proto__"
-            | "prototype"
-            | "__defineGetter__"
-            | "__defineSetter__"
-            | "__lookupGetter__"
-            | "__lookupSetter__"
-    )
-}
-
-fn is_math_ident(expr: &ast::Expression<'_>) -> bool {
-    matches!(expr.get_inner_expression(), ast::Expression::Identifier(id) if id.name == "Math")
-}
-
-fn is_object_or_reflect_ident(expr: &ast::Expression<'_>) -> bool {
-    matches!(
-        expr.get_inner_expression(),
-        ast::Expression::Identifier(id) if matches!(id.name.as_str(), "Object" | "Reflect")
-    )
-}
-
-fn restricted_object(expr: &ast::Expression<'_>) -> bool {
-    is_math_ident(expr) || is_object_or_reflect_ident(expr)
-}
-
-fn key_name<'a>(key: &'a ast::PropertyKey<'_>) -> Option<&'a str> {
-    match key {
-        ast::PropertyKey::StaticIdentifier(id) => Some(id.name.as_str()),
-        ast::PropertyKey::StringLiteral(s) => s.value.as_str(),
-        _ => None,
-    }
-}
-
-fn check_object_pattern_purity(
-    pat: &ast::ObjectPattern<'_>,
-    rhs_is_math: bool,
-) -> Result<(), String> {
-    for prop in &pat.properties {
-        if prop.computed {
-            return Err("computed destructuring key is forbidden in app.ts".into());
-        }
-        if let Some(name) = key_name(&prop.key) {
-            if is_forbidden_prop_name(name) {
-                return Err(format!("app.ts cannot destructure property `{name}`"));
-            }
-            if rhs_is_math && name == "random" {
-                return Err("app.ts cannot access `Math.random`".into());
-            }
-        }
-    }
-    Ok(())
 }
 
 fn transpile_and_admit(
@@ -578,7 +552,24 @@ fn transpile_and_admit(
     {
         return Err("app.ts reads `import.meta`; add \"modules\": [\"app-sources\"] to app.json, which runs app.ts in the page".into());
     }
-    let (mut exports, mut consts) = (BTreeSet::new(), BTreeSet::new());
+    let (mut exports, mut consts, mut table_bindings) =
+        (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    for stmt in &semantic.nodes().program().body {
+        if let ast::Statement::ImportDeclaration(import) = stmt {
+            if !import.import_kind.is_type() && import.source.value.as_str() == Some("exact:table")
+            {
+                if let Some(specs) = &import.specifiers {
+                    for spec in specs {
+                        if let ast::ImportDeclarationSpecifier::ImportSpecifier(spec) = spec {
+                            if !spec.import_kind.is_type() && spec.imported.name() == "table" {
+                                table_bindings.insert(spec.local.name.as_str().to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     let mut edits = Vec::new();
 
     for stmt in &semantic.nodes().program().body {
@@ -625,7 +616,7 @@ fn transpile_and_admit(
             }
             ast::Statement::VariableDeclaration(_) if client => {}
             ast::Statement::VariableDeclaration(decl) => {
-                check_top_const_decls(decl, &mut consts)?;
+                check_top_const_decls(decl, &mut consts, &table_bindings)?;
             }
             ast::Statement::ExportDeclaration(decl) => match &decl.declaration {
                 ast::Declaration::TSTypeAliasDeclaration(_)
@@ -646,7 +637,7 @@ fn transpile_and_admit(
                         // Its value has been read, so it is constant.
                         consts.insert("grants".to_owned());
                     } else if !client {
-                        check_top_const_decls(v, &mut consts)?;
+                        check_top_const_decls(v, &mut consts, &table_bindings)?;
                     }
                     for d in &v.declarations {
                         if let ast::BindingPattern::BindingIdentifier(id) = &d.id {
@@ -1197,9 +1188,16 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     } else {
         (String::new(), "", "settle(true,v)")
     };
+    let wasm = module.links_wasm();
     let call = choose(owned, "$sourceCall(fn,args)", "fn(...args)");
     let live = "{read:seq,live:()=>resources[i]?.seq===seq&&resources[i].pending}";
+    let release_inner = if wasm {
+        "m['exact:with']?m['exact:with']($ac.signal,()=>fn(...args)):fn(...args)"
+    } else {
+        call
+    };
     let call = crate::test_hooks::source_call(plan, "fnName", "args", call, live);
+    let release_call = crate::test_hooks::source_call(plan, "fnName", "args", release_inner, live);
     let id = request_id(plan);
     let counter = pick(!account, "$appSeq=0,");
     let retired = if account { "null" } else { id };
@@ -1240,7 +1238,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         )
     } else {
         (
-            if module.client.is_some() {
+            if module.client.is_some() || wasm {
                 "false"
             } else if owned {
                 "$appMod&&$appMod[fnName]?.pure===true"
@@ -1288,11 +1286,25 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     } else {
         ("", "const args=row.args(),key=JSON.stringify(args);")
     };
+    let wasm_decl = pick(wasm, "const $appAborts=new Map();");
+    let wasm_retire = pick(
+        wasm,
+        "for(const [i,[seq,ac]]of $appAborts)if(hidden||!resources[i]?.pending||resources[i].seq!==seq){$appAborts.delete(i);ac.abort();}",
+    );
+    let wasm_start = pick(
+        wasm,
+        "const $ac=new AbortController();$appAborts.set(i,[seq,$ac]);",
+    );
+    let wasm_done = pick(
+        wasm,
+        "if($appAborts.get(i)?.[0]===seq)$appAborts.delete(i);",
+    );
+    let wasm_aborted = pick(wasm, "||$ac.signal.aborted");
     // Rollback replaces the pending row. Mark its spent answer before the recovery snapshot.
     format!(
         "{stream}{fields}function $appMessage(e){{try{{return String(e?.message??e)}}catch{{return 'module failure'}}}}\
          function $appCode(e){{try{{for(let o=e,n=0;o&&(typeof o==='object'||typeof o==='function')&&n<32;n++,o=Object.getPrototypeOf(o)){{const d=Object.getOwnPropertyDescriptor(o,'code');if(d)return 'value' in d&&typeof d.value==='string'&&/^[\\x21-\\x7e]{{1,64}}$/.test(d.value)?d.value:'error';}}}}catch{{}}return 'error';}}\
-         let $appMod=null,$appModP=null,{counter}$appPending=[];\
+         let $appMod=null,$appModP=null,{counter}$appPending=[];{wasm_decl}\
          {dispatch}{loader}\
          function appEsmSync(clear=true{selection}){{\
            if(clear)$appPending=[];\
@@ -1322,11 +1334,11 @@ pub(crate) fn runtime(plan: &Plan) -> String {
            return esmChanged;\
          }}\
          function appEsmRelease(){{\
-           {retire}const jobs=$appPending;$appPending=[];{retire_stream}\
+           {retire}{wasm_retire}const jobs=$appPending;$appPending=[];{retire_stream}\
            {release}\
              if(!prom&&({stale}hidden||resources[i]?.seq!==seq))continue;\
-             const settle=(ok,val)=>{{\
-               const cur=resources[i];if({stale}hidden||!cur||cur.seq!==seq)return;\
+             {wasm_start}const settle=(ok,val)=>{{\
+               {wasm_done}const cur=resources[i];if({stale}hidden||!cur||cur.seq!==seq)return;\
                const verdict=turn(()=>{{\
                  cur.pending=false;\
                  if(ok){{\
@@ -1341,8 +1353,8 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                }}\
              }};\
              (prom||$appLoad(fnName{owner}).then(m=>{{\
-               if({stale}hidden||resources[i]?.seq!==seq)return;\
-               const fn=m[fnName];if(typeof fn!=='function')throw Error('missing export '+fnName);return {call};\
+               if({stale}hidden||resources[i]?.seq!==seq{wasm_aborted})return;\
+               const fn=m[fnName];if(typeof fn!=='function')throw Error('missing export '+fnName);return {release_call};\
              }})).then(v=>{start},e=>settle(false,e));\
            }}\
          }}"
@@ -1386,13 +1398,25 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
         }
         let exports = &plan.facts.app_module.exports;
         let packages = exports.iter().any(|name| plan.module_named(name).is_some());
-        if packages && runtime.contains("async function appMutationStart(") {
-            // A cancelled mutation aborts its package call.
-            runtime.patch(
-                "const call = module[appSource];",
-                "const run=module[appSource],\
-                 call=Object.hasOwn($packageCalls,appSource)?options=>run(options,(entry.controller??=new AbortController()).signal):run;",
-            )?;
+        let wasm = plan.facts.app_module.links_wasm();
+        if (packages || wasm) && runtime.contains("async function appMutationStart(") {
+            // A cancelled mutation aborts its package or compiled app call.
+            let patched = match (packages, wasm) {
+                (true, true) => {
+                    "const run=module[appSource],sig=(entry.controller??=new AbortController()).signal,\
+                     call=Object.hasOwn($packageCalls,appSource)?options=>run(options,sig):(...a)=>module['exact:with']?module['exact:with'](sig,()=>run(...a)):run(...a);"
+                }
+                (true, false) => {
+                    "const run=module[appSource],\
+                     call=Object.hasOwn($packageCalls,appSource)?options=>run(options,(entry.controller??=new AbortController()).signal):run;"
+                }
+                (false, true) => {
+                    "const run=module[appSource],sig=(entry.controller??=new AbortController()).signal,\
+                     call=(...a)=>module['exact:with']?module['exact:with'](sig,()=>run(...a)):run(...a);"
+                }
+                (false, false) => unreachable!(),
+            };
+            runtime.patch("const call = module[appSource];", patched)?;
         }
         if crate::resource::sources::app_records(plan)
             && runtime.contains("function appMutationReply(")

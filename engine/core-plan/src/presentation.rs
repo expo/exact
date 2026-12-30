@@ -45,7 +45,7 @@ pub struct Presentation {
     pub layout: TransitionTiming,
     /// Bit 6 animates the native layer that paints the background.
     pub background: TransitionTiming,
-    /// Bit 7 animates the layer’s planar rotation.
+    /// Bit 7 animates planar rotation and bit 8 the mutually exclusive function list.
     pub rotate: TransitionTiming,
     /// A handle carries the distance to its ancestor, never a global id.
     pub depth: u32,
@@ -258,10 +258,24 @@ pub fn planar_degrees(([x, y, z], angle): ([f32; 3], f32)) -> Option<f32> {
     (x == 0. && y == 0.).then_some(if z < 0. { -angle } else { angle })
 }
 
-/// The matrix of a `transform` list.
-#[cfg(not(exact_core_product))]
-pub fn list_matrix(text: &str) -> Option<[f32; 6]> {
-    exact_motion::transform::TransformList::parse(text).map(|list| list.matrix())
+/// A box whose resting style can move its pixels away from its layout.
+/// A shape inside an SVG applies its own transform in the drawing.
+pub fn transforms_box(plan: &Plan, node: &NodesRow) -> bool {
+    !crate::sites::svg_part(node) && node_bindings(plan, node).any(|b| transform_binding(&b))
+}
+
+/// Whether a binding can move a box without changing layout.
+pub fn transform_binding(b: &BindingsRow) -> bool {
+    matches!(
+        b.style_id(),
+        Some(
+            StyleId::Scale
+                | StyleId::Translate
+                | StyleId::TranslatePercent
+                | StyleId::Rotate
+                | StyleId::Transform
+        )
+    )
 }
 
 impl Presentation {
@@ -576,7 +590,8 @@ pub(crate) fn transition_supported(
         policy.style(plan, binding, None)
     };
     valid.is_some()
-        && (host != AdmissionHost::AppKit || policy.transitions & !(128 | 64 | 16 | 0b1111) == 0)
+        && (host != AdmissionHost::AppKit
+            || policy.transitions & !(LIST_TRANSITION | 128 | 64 | 16 | 0b1111) == 0)
 }
 
 pub fn drag(plan: &Plan, handle: NodesId, photo: bool) -> Option<(NodesId, u32)> {
@@ -813,7 +828,7 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
         }
         let mut row = Presentation::default();
         let mut transition = None;
-        if uikit {
+        if uikit || host == AdmissionHost::AppKit {
             if let Some(scale) = template_scale(plan, &node) {
                 row.grouped_edges = scale << 14;
             }
@@ -941,6 +956,13 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
         if selection {
             let id = NodesId(i as u32);
             row.selection = crate::style_selection::selection_boundary(plan, id, uikit);
+            // An explicit AppKit reader owns its text even inside a selectable box.
+            if host == AdmissionHost::AppKit
+                && node.node_type == exact_schema::NodeType::Text as u8
+                && node_bindings(plan, &node).any(|b| crate::selection_binding(plan, &b))
+            {
+                row.selection = Some(true);
+            }
         }
         if row.styled()
             || row.smooth_scroll
@@ -967,9 +989,9 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
     rows.into_iter().collect()
 }
 
-// The list presenter carries the pivot even when the resting list is identity.
-// Every choice must select it, or the scale correction could replace a translation.
-fn list_pivot(plan: &Plan, node: &NodesRow) -> bool {
+/// The list presenter carries the pivot even when the resting list is identity.
+/// Every choice must select it, or the scale correction could replace a translation.
+pub fn list_pivot(plan: &Plan, node: &NodesRow) -> bool {
     node_bindings(plan, node).any(|b| {
         b.is_style(StyleId::Transform)
             || (b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation))

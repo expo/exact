@@ -251,7 +251,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         owner.scroll_drag_end |= reloadable && !canvas && origin.is_none();
         owner.snap_changes |= reloadable && !canvas && origin.is_none();
         owner.scroll_drag_start |= owner.scroll_drag_end;
-        owner.element_scroll = (owner.element_scroll || reloadable) && !canvas && origin.is_none();
+        owner.element_scroll = !canvas && (owner.element_scroll || reloadable && origin.is_none());
         let display_corner = enabled(exact_core_plan::uses_display_corner);
         sources.swift(display_corner, "display-corner/DisplayCorner");
         hooks.viewport = is_resident
@@ -277,6 +277,11 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         sources.swift(hooks.hrefs, "controls/LinkFeedbackControl");
         sources.swift(hooks.hrefs, "swift/Href");
         sources.swift(hooks.viewport, "swift/Viewport");
+        // A safe-area session can draw concentric cards without reading the window.
+        sources.swift(
+            hooks.viewport && enabled(selection::window_corners),
+            "display-corner/WindowCorners",
+        );
         if fold_env {
             sources.push(root().join("apple/fold/FoldHost.swift"));
             let preferences = enabled(selection::viewport_preferences);
@@ -391,6 +396,10 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         own.config.event_facts = reloadable || plan.reads_event_facts();
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
+        hooks.surface_editor = hooks.surfaces && given.editor;
+        hooks.canvas_keyboard |= hooks.surface_editor;
+        sources.swift(hooks.surface_editor, "surface/swift/SurfaceDraft");
+        sources.swift(hooks.surface_editor, "surface/swift/TouchEditor");
         hooks.surface_colours = reloadable || plan.has_surface_colors();
         hooks.shaders = has_shader(&plan);
         hooks.surface_events =
@@ -410,6 +419,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
                 || keys
                 || hooks.gesture_commits
                 || search
+                || own.config.uikit.inline_cancel
                 || own.config.composition
                 || hooks.paste
                 || own.config.selection_events
@@ -521,8 +531,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets),
         )?;
         own.config.uikit.delivery_check = delivery_json.is_some();
-        own.config.uikit.update_refusals =
-            exact_core_plan::host_facts::reads_delivery_refusal(&plan);
+        own.config.update_refusals = exact_core_plan::host_facts::reads_delivery_refusal(&plan);
         if let Some(archive) = &mut session_archive {
             archive.update_script = ibex_carrier && delivery_json.is_some();
         }
@@ -650,6 +659,12 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             &mut header,
             &mut registry,
         )?;
+        if flags.nav_chrome && (reloadable || crate::selection::split_detail_bar(&plan)) {
+            registry += r#"@MainActor func toolbarPage(_ scene: Snapshot, _ route: UInt32, _ header: UInt32) -> UInt32 {
+  header == 0 ? route : UInt32(exactly: scene.parent(header)) ?? route
+}
+"#;
+        }
         if let Some(folders) =
             capture_folders(&plan, &manifest.json, &app_worlds).map_err(Failure::check)?
         {
@@ -674,6 +689,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         hooks = swift_hooks::SwiftHooks {
             owner,
             text_styles,
+            scene_content: navigation || hooks.alerts,
             row_recycle: reports,
             clock,
             worlds: !app_worlds.is_empty(),
@@ -716,7 +732,9 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             && !is_resident
             && origin.is_none()
             && !main_thread_host
+            && !own.config.uikit.push_wakes
             && !flags.nav_chrome
+            && !own.config.confirm_leave
             && !owner.element_scroll
             && !canvas
             && !companion
@@ -752,6 +770,10 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             registry += &format!("\nlet readsFirstSectionTop = {opening}\n");
             sources.sdk_swift(opening, "swift/ControllerBar", &sdk)?;
             sources.swift(owner.samples_bands(), "swift/NativeChain");
+        }
+        if own.config.confirm_leave {
+            header += "uint64_t exact_session_departure(void *);\nbool exact_session_answer_departure(void *, uint64_t, bool);\n";
+            sources.swift(true, "departure/Departure");
         }
         if worker_engine {
             header += swift_hooks::WORKER_ENGINE_C_HEADER;
@@ -791,10 +813,15 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             scroll_zoom::emit(companion, &mut header, &mut registry);
             sources.swift(true, "scroll/ScrollZoom");
         }
-        if own.config.hover_look {
-            hover_look::emit(companion, &mut header, &mut registry);
-            sources.swift(true, "hover/HoverLook");
-        }
+        hover_look::emit_uikit(
+            own.config.hover_look,
+            own.config.focus_look,
+            companion,
+            hooks.scene_content,
+            &mut sources,
+            &mut header,
+            &mut registry,
+        );
         if own.config.scroll_clip {
             scroll_clip::emit(companion, &mut header, &mut registry);
             sources.swift(true, "clip/ScrollPaint");
@@ -808,7 +835,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         reader::emit(&hooks, selected_inputs, &mut header, &mut registry);
         let captured_inputs = selected_inputs.filter(|_| origin.is_none());
         let captured = captured_inputs.is_some();
-        let placement = list_placement::select(&plan, captured, is_resident, &mut sources)?;
+        let placement = list_placement::select(&plan, captured, reloadable, &mut sources)?;
         if let Some(selected) = captured_inputs {
             if !app_worlds.is_empty() {
                 selected.emit_worlds(hooks.surfaces, &mut header, &mut registry);
@@ -867,7 +894,12 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         };
         let origin_prefix = origin.as_ref().map(origin::Origin::view_prefix);
         if let Some(prefix) = origin_prefix {
-            let host = origin::HostCalls::of(native_input, native_hints, development && observed);
+            let host = origin::HostCalls::of(
+                native_input,
+                native_hints,
+                development && observed,
+                hooks.state_only_scene,
+            );
             host.bind(prefix, &mut header, &mut registry);
         }
         if let Some(mut dialogs) = dialogs {
@@ -922,6 +954,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         sources.swift(
             hooks.button
                 || hooks.field
+                || hooks.field_decorations
                 || hooks.select_control
                 || hooks.colour_scopes
                 || hooks.hrefs
@@ -933,7 +966,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         sharing::emit(
             selected_inputs,
             sharing::Commands {
-                origin: origin_prefix.filter(|_| account),
+                origin: origin_prefix,
                 companion,
                 reveal: owner.element_scroll,
                 scheme: (scheme || reloadable) && !canvas && origin.is_none(),
@@ -1024,7 +1057,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             &mut sources,
             &mut registry,
         );
-        if app_http {
+        if app_http && (ibex_carrier || !app_code) {
             registry += http_reader_link(!own.config.data_actor.is_empty());
         }
         hooks.attach_optional_bridges(
@@ -1054,7 +1087,6 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             image_companion: companion,
             app_modules: own.packages.calls,
             background_calls: own.packages.background_calls,
-            scene_content: navigation || hooks.alerts,
             scroll_only_automation_seed: matches!(
                 action,
                 BuildAction::LinkScrollOnlyAutomationSeed
@@ -1129,9 +1161,15 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         );
         push_answers::link(&manifest, &identifier, &mut registry, &mut sources)?;
         sources.applier_sources(&hooks, app == "notes");
+        if own.phone {
+            reject_if!(worker_engine || piece != "inputs" => "Phone saves require the direct clock and shown-input session.");
+            sources.swift(true, "phone/PhoneSaves");
+            header += "bool exact_phone_save(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n";
+        }
         if hooks.checks_script() {
             header += "bool exact_ibex_update_loads(const uint8_t *, size_t, uint8_t *, size_t);\n";
         }
+        hooks.link_control_focus(&mut sources, &mut header, &mut registry);
         hooks.emit(&mut registry);
         if origin.as_ref().is_some_and(|o| o.archive.widget_values) {
             header.push_str("int32_t exact_origin_view_widget_values(void *, const uint8_t *, size_t, const uint8_t **, size_t *);\n");
@@ -1151,9 +1189,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
                 };
                 registry += &format!("private let deliveryCanvasKinds = {kinds:?}\n");
             }
-            own.config
-                .uikit
-                .link_checks(prefix, &mut header, &mut registry);
+            own.config.link_checks(prefix, &mut header, &mut registry);
         }
         hooks.select_foreground_blur(&plan, reloadable, &mut registry, &mut sources);
         if own.config.clipboard_writer {
@@ -1197,6 +1233,11 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         let launch_transport = transport::should_link(transport, reloadable, &plan);
         let live_reads = reloadable || plan.has_live_sources();
         let account_live = live_reads && account;
+        sources.swift(
+            origin.as_ref().is_some_and(|o| !o.account_actor.is_empty())
+                && super::app_http(app_bytecode.as_deref()),
+            "account-origin/swift/ActorHTTP",
+        );
         sources.swift(account_live, "transport/ReplyProtocol");
         sources.swift(account_live, "account-origin/swift/AccountOriginProtocol");
         if hooks.source_pictures {

@@ -29,8 +29,12 @@ use std::path::Path;
 
 mod links;
 mod nodes;
+mod selection;
 pub use links::*;
 pub use nodes::*;
+use selection::classify_and_compile;
+pub use selection::classify_selection;
+pub(crate) use selection::compile_selection;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NativeReason {
@@ -42,10 +46,12 @@ pub struct NativeReason {
     pub key: Option<String>,
 }
 
+pub const STANDALONE_BUILD: &str = "For a standalone build use `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. To sign a development build locally on macOS, use `exact build ios --sdk device --sign-identity ID --provisioning-profile FILE` with one profile per bundle.";
+
 pub fn standalone_sdk(sdk: Option<&str>, device_build: bool) -> Result<SdkTarget, String> {
     let sdk = SdkTarget::parse(sdk.unwrap_or("simulator")).map_err(|e| e.message)?;
     if (sdk == SdkTarget::Device) != device_build {
-        return Err("For a standalone build use `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. To sign a development build with WidgetKit or a share extension, use `exact build ios --sdk device --sign-identity ID --provisioning-profile FILE` with one profile per bundle.".into());
+        return Err(STANDALONE_BUILD.into());
     }
     Ok(sdk)
 }
@@ -70,7 +76,9 @@ pub fn standalone_plan(
     .any(|key| request.arg(key).is_some())
         || request.flag("dmg")
     {
-        return Err("Standalone builds use the app.json identity. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device bundle separately.".into());
+        return Err(format!(
+            "Standalone builds use the app.json identity. {STANDALONE_BUILD}"
+        ));
     }
     let release = request.flag("release");
     let flavor = if release { "release" } else { "development" };
@@ -227,49 +235,6 @@ pub fn alarm_countdown(app: &Path, plan: &Plan, module_host: bool) -> Result<boo
         return Err(ALARM_HOST_REQUIRED.into());
     }
     Ok(selected)
-}
-
-pub(crate) fn classify_and_compile(
-    req: &ClassifyRequest<'_>,
-) -> Result<ClassifiedCompiled, StampError> {
-    let contract_path = req.app_dir.join("app.contract");
-    if !contract_path.is_file() {
-        return Err(StampError::new(
-            "stamp.no-contract",
-            format!("no app.contract found at `{}`", contract_path.display()),
-        ));
-    }
-    let manifest = contract::Manifest::read(req.app_dir)
-        .map_err(|e| StampError::new("stamp.manifest-invalid", format!("invalid app.json: {e}")))?;
-    manifest
-        .admit_data_actor(false, true)
-        .map_err(|why| StampError::new("stamp.manifest-invalid", why))?;
-    let mut reasons = Vec::new();
-    if crate::icons::has_alternates(&manifest.json) {
-        crate::icons::catalog(req.app_dir, &manifest.json, false)
-            .map_err(|why| StampError::new("stamp.manifest-invalid", why))?;
-        if req.development_host.is_some()
-            && (req.host_target != Target::MacArm64 || !req.host_env.has_xcode)
-        {
-            push(
-                &mut reasons,
-                "icon_compiler_required",
-                "Build alternate_icons on macOS with Xcode or remove alternate_icons.",
-                Some("app.json"),
-                Some("/alternate_icons".into()),
-            );
-        }
-    }
-    let compiled = contract::CompileSession::new()
-        .compile_path_ported_for_target(&contract_path, "ios")
-        .map_err(|errors| {
-            let messages = contract::format_compile_errors(&errors);
-            StampError::new(
-                "stamp.compile-failed",
-                format!("Contract compile failed: {messages}"),
-            )
-        })?;
-    classify_compiled(req, manifest, compiled, reasons)
 }
 
 fn classify_compiled(
@@ -467,12 +432,10 @@ fn classify_compiled(
     }
     let local_push = local_push_registration(req.app_dir, &manifest, &plan)
         .map_err(|e| StampError::new("stamp.compile-failed", e))?;
-    if remote_notification
-        || local_push
-        || packages
-            .values()
-            .any(|id| local::provider_interface(id) == local::calls::PACKAGE_ID)
-    {
+    let incoming_calls = packages
+        .values()
+        .any(|id| local::provider_interface(id) == local::calls::PACKAGE_ID);
+    if remote_notification || local_push || incoming_calls {
         entitlements.enable_push(development || req.sdk == SdkTarget::Simulator);
     }
     if packages
@@ -535,6 +498,9 @@ fn classify_compiled(
         if manifest.maps_spotlight() {
             standalone("spotlight_unsupported", "app.spotlight support");
         }
+        if incoming_calls {
+            standalone("push_unsupported", "windowless delivery for `callEvents`");
+        }
         if local_push {
             standalone(
                 "push_unsupported",
@@ -546,6 +512,11 @@ fn classify_compiled(
         }
         if local::subscribes_to_push(&plan) {
             standalone("push_unsupported", "support for `subscribePush`");
+        } else if plan.modules.iter().any(|row| {
+            local::provider_interface(plan.str(row.package)) == local::NOTIFICATIONS
+                && plan.str(row.declared) == local::PUSH_SUBSCRIPTION
+        }) {
+            standalone("push_unsupported", "support for `pushSubscription`");
         }
         if local::hears_reminders(&plan).is_some() {
             standalone(
@@ -983,10 +954,10 @@ fn scan_dir(
             }
         } else if meta.is_file() {
             if s == "app.kt" {
-                refuse(
-                    "kotlin_app_code_unsupported",
-                    "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS.".into(),
-                );
+                let refusal = exact_library_build::Language::Kotlin
+                    .check_host(exact_library_build::Host::Ios)
+                    .expect_err("app.kt refused on iOS in capabilities.toml");
+                refuse("kotlin_app_code_unsupported", refusal);
                 continue;
             }
             if matches!(s, "app.rs" | "app.c" | "app.swift") {
@@ -1173,6 +1144,13 @@ fn classify_plan(
             "For scroll.phase or flashScrollIndicators, update the iOS host pack or build the app from source.",
         );
     }
+    if !template.list_placement && exact_core_plan::lists::starts_at_end(plan) {
+        contract_reason(
+            reasons,
+            "list_placement_unlinked",
+            "For scroll-start=\"end\" on a list, update the iOS host pack or build the app from source.",
+        );
+    }
     if !template.url_results && url_results(plan) {
         contract_reason(
             reasons,
@@ -1216,7 +1194,6 @@ fn classify_plan(
         ("video_part_unlinked", unlinked_video_part(plan)),
         ("video_picture_unlinked", unlinked_video_picture(plan)),
         ("list_placement_unlinked", unlinked_list_strip(plan)),
-        ("list_placement_unlinked", unlinked_list_placement(plan)),
         ("list_pins_unlinked", unlinked_list_pins(plan)),
         ("list_selection_unlinked", unlinked_list_selection(plan)),
         (

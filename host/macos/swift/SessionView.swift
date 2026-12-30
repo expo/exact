@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
 
+@inline(__always) private func previewFont(_: some NSView) -> Float? { nil }
+
 @MainActor private func readyForClicks(_: some NSView) {}
 
 @inline(__always) private func refreshSelectionColours<T>(_: T) {}
@@ -186,6 +188,7 @@ final class SessionView: SessionViewBase {
   func retireWindow() {
     guard !retired else { return }
     retired = true
+    stopMacUpdates(self)
     closeMacWakelock(self)
     closeSounds(self)
     closeEventStreams(self)
@@ -373,7 +376,7 @@ final class SessionView: SessionViewBase {
     }
     let w = Float(max(1, bounds.width))
     let h = Float(max(1, bounds.height))
-    let font = Float(NSFont.systemFontSize)
+    let font = previewFont(self) ?? Float(NSFont.systemFontSize)
     let raw: UnsafeMutableRawPointer? =
       if let appHandle {
         createAppSessionInApp(
@@ -404,6 +407,7 @@ final class SessionView: SessionViewBase {
     } else {
       _ = exact_session_run(raw)
     }
+    restoreMacValues(self, raw)
     sessionOpened(startControl: isPrimaryWindow)
   }
 
@@ -412,15 +416,11 @@ final class SessionView: SessionViewBase {
     attachRangeReader(self, raw)
     updateWindowTextScale()
     viewport.start(self, raw)
-    installAppClock(self, raw)
-    let opened = Array(startURL.utf8).withUnsafeBufferPointer {
-      exact_session_open(raw, $0.baseAddress, $0.count)
-    }
-    guard opened else { return presentRefusal(sessionError()) }
-    sessionOpened(startControl: true)
+    if viewport.opening { resizeViewport(raw) } else { finishBoot(raw) }
   }
 
   private func sessionOpened(startControl: Bool) {
+    observeMacUpdates(self)
     paneChoice.restore(self)
     publishWindowPage(self)
     if startControl { startMacControlServerIfRequested(self) }
@@ -500,6 +500,7 @@ final class SessionView: SessionViewBase {
     guard windowUpdates.drain(self, session) else { return }
     pumpMacCalls(self)
     defer {
+      syncMacDeparture(self)
       syncMacWakelock(self)
       protocolOpens.finish(self)
       if macCoreOffMain {
@@ -576,7 +577,10 @@ final class SessionView: SessionViewBase {
         defer { CATransaction.commit() }
         try apply(revision)
         let accepted = acknowledgeAppRevision(self, session, &ack)
-        if accepted { finishSelectPicks() }
+        if accepted {
+          invalidateMacValues(self)
+          finishSelectPicks()
+        }
         geometryObservers.applied(self, revision, accepted)
         MacImageResults.finish(self, accepted)
         completeMacModuleCommands(self, accepted)
@@ -928,6 +932,12 @@ final class SessionView: SessionViewBase {
       return
     }
     if let error = macProbeSettingsError(self) { return presentRefusal(error) }
+    withNativePictures(for: png) {
+      self.writeProbe(report: report, png: png, scriptMetrics: scriptMetrics)
+    }
+  }
+
+  private func writeProbe(report: URL, png: URL?, scriptMetrics: [String: Any]) {
     var payload = probeMetrics()
     if !scriptMetrics.isEmpty { payload["script"] = scriptMetrics }
     if let png {
@@ -1058,13 +1068,17 @@ final class SessionView: SessionViewBase {
     if bare { content.layer?.backgroundColor = nil }
   }
 
+  var snapshotContent: NSView {
+    let front = macInputWindow(self)
+    return (front === window ? frontAppDialog(self) : front?.contentView) ?? self
+  }
+
   struct MissingWorldFrame: Error {}
 
   /// Whether the picture holds the pixels of every Metal world. With `complete`, a visible world
   /// without a frame at its size throws and leaves the file alone.
   func captureSnapshotPNG(to url: URL, complete: Bool = false) throws -> Bool {
-    let front = macInputWindow(self)
-    let content = (front === window ? frontAppDialog(self) : front?.contentView) ?? self
+    let content = snapshotContent
     content.layoutSubtreeIfNeeded()
     guard let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
       throw CocoaError(.fileWriteUnknown)

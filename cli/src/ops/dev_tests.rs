@@ -715,7 +715,7 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
 
     let base_manifest = r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"grants":["net.fetch http://127.0.0.1:9"]}"#;
     let contract = "component App:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting\n";
-    let rust = "use exact_app::{Answering, App, Table, Value};\nuse std::rc::Rc;\nstruct Notes;\nexact_app::export!(Notes: greeting);\nimpl App for Notes {\n  fn open(_: bool) -> Self { Notes }\n  fn call(self: Rc<Self>, _: &str, _: Vec<Value>, _: Vec<Table>) -> Answering { Box::pin(async { Ok(Value::Text(\"hi\".into())) }) }\n}\n";
+    let rust = "use exact_app::Error;\n#[derive(Default)]\nstruct Notes;\nexact_app::export!(Notes: greeting);\nimpl Notes {\n  async fn greeting(&self) -> Result<String, Error> { Ok(\"hi\".into()) }\n}\n";
     write("app.json", base_manifest);
     write("app.contract", contract);
     write("app.rs", rust);
@@ -738,12 +738,12 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
         assert_eq!(env.verdict, Verdict::Pass, "{args:?}: {}", messages(&env));
     }
 
-    // Refused: host pack, non-direct profile, signed device build.
+    // A device build needs a signing choice.
     let ios_standalone = exact_apple_tool::build::app_code::ios_standalone("app.rs");
     for (args, expected) in [
         (
             &["check", "ios", "--host-pack", "pack"][..],
-            ios_standalone.as_str(),
+            "--sign-identity",
         ),
         (
             &["build", "ios", "--host-pack", "pack", "--plan"][..],

@@ -41,7 +41,7 @@ pub(super) fn compile_loaded_once(
         .and_then(|()| alternates(&file))
         .and_then(|()| crate::text_ranges::refuse(&file, host))
         .map_err(|e| vec![sources.resolve(e.into())])?;
-    if let Some(host) = host.filter(|h| *h != "web") {
+    if let Some(host) = host.filter(|h| !matches!(*h, "web" | "windows")) {
         let mut steps = file
             .tests
             .iter()
@@ -52,7 +52,7 @@ pub(super) fn compile_loaded_once(
         {
             let error = contract_lower::LowerError {
                 id: "screenshot-target",
-                message: format!("`{host}` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`."),
+                message: format!("`{host}` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`, or `on windows` and run `exact test windows`."),
                 span: step.span(),
             };
             return Err(vec![sources.resolve(error.into())]);
@@ -127,15 +127,19 @@ pub(super) fn compile_loaded_once(
             related: Box::new([]),
         }]);
     }
-    // The whole program still has a stream target before platform branches are selected.
-    let stream_host = host.or(cx.page_target.as_deref());
-    if let Err(error) = manifest.check_sockets(&file, stream_host, sources.allow_web_options) {
+    // Manifest admission knows the requested host even when checking all platform branches.
+    let requested_host = host.or(cx.page_target.as_deref());
+    if let Err(error) = manifest.check_sockets(&file, requested_host, sources.allow_web_options) {
         return Err(vec![sources.resolve(error.into())]);
     }
     let tests = host.is_none() && (cx.authored_test || capture == CaptureSites::Verification);
+    let checking = holes_out.is_some();
+    // An untargeted check validates the common plan before checking each named host.
+    let account_actor =
+        matches!(requested_host, Some("ios" | "macos")) || (requested_host.is_none() && checking);
     let streams = manifest.json.get("event_streams").is_some();
     let native = matches!(
-        stream_host,
+        requested_host,
         Some("ios" | "macos" | "android" | "linux" | "windows")
     );
     if manifest.json["renderer"] == "uniform"
@@ -264,6 +268,13 @@ pub(super) fn compile_loaded_once(
         .iter()
         .map(|v| (v.tag.clone(), v.declared.clone()))
         .collect();
+    if declared_views
+        .values()
+        .flat_map(|view| view.props.values())
+        .any(|ty| contract_types::native_view::has_list_maximum(ty))
+    {
+        file.names.vnext_mut().bounded_view_props = true;
+    }
     picker::check_manifest(&file, manifest)
         .and(orientationlock::check_manifest(&file, manifest))
         .and(reminders::check_manifest(&file, manifest))
@@ -295,7 +306,6 @@ pub(super) fn compile_loaded_once(
         ret.keep_paths(sources.paths());
     }
     let strings = strings::load_with_manifest(&app_root, manifest).map_err(joined)?;
-    let checking = holes_out.is_some();
     let answers = host.or(sources.hostless.then_some("web"));
     let finish = |plan: &mut Plan, account: bool| -> Result<(), Vec<CompileError>> {
         if manifest.json["renderer"] == "uniform"
@@ -471,7 +481,15 @@ pub(super) fn compile_loaded_once(
                 .map_err(|e| vec![sources.resolve(e.into())])?;
         }
         native::implementation_imports(path, &app_root, plan, &manifest.json)?;
-        reach::from_manifest(path, &app_root, &file, plan, manifest, &sources)
+        reach::from_manifest(
+            path,
+            &app_root,
+            &file,
+            plan,
+            manifest,
+            &sources,
+            account && account_actor,
+        )
     };
     let mut finalization_errors = None;
     const ACCOUNT_REFUSED: &str = "lower-account-admission";

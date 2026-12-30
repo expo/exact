@@ -153,10 +153,16 @@
 -keep class exact.android.ExitNative {
     public static native <methods>;
 }
+-keep class exact.android.FocusNative {
+    public static native <methods>;
+}
 -keep class exact.android.KeyNative {
     public static native <methods>;
 }
 -keep class exact.android.KeyframesNative {
+    public static native <methods>;
+}
+-keep class exact.android.ListNative {
     public static native <methods>;
 }
 -keep class exact.android.LayoutNative {
@@ -173,6 +179,9 @@
     public static <methods>;
 }
 -keep class exact.android.DynamicPaletteNative {
+    public static native <methods>;
+}
+-keep class exact.android.AtomNative {
     public static native <methods>;
 }
 -keep class exact.android.MarkdownNative {
@@ -215,6 +224,9 @@
     private static native <methods>;
     private void onNativeMessage();
     private byte[] onNativeGlyph(java.lang.String, int, boolean, float, java.lang.String);
+}
+-keep class exact.android.WorldMotionNative {
+    public static native <methods>;
 }
 -keep class exact.android.SurfaceNative {
     public static native <methods>;

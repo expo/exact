@@ -1,4 +1,4 @@
-mod support;
+use crate::support::*;
 use exact_game_arena_shooter::{
     place,
     weapons::{self, Rocket, Weapon},
@@ -9,7 +9,6 @@ use exact_game_core::{
     *,
 };
 use exact_game_physics_3d as rigid;
-use support::*;
 fn slot(w: &World, s: u8) -> Entity {
     w.query::<&Fighter>()
         .iter()

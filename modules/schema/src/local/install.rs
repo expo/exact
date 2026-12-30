@@ -44,6 +44,8 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ("android/Audio.kt".into(), include_str!("install/audio/Audio.kt").into()),
             ("web/index.mjs".into(), include_str!("install/audio/index.mjs").into()),
         ],
+        "face-tracking" => apple!("face-tracking", "ios"),
+        "fit-actions" => apple!("fit-actions"),
         "gallery" => vec![
             ("module.contract".into(), include_str!("install/gallery/module.contract").into()),
             ("ios/Provider.swift".into(), include_str!("install/gallery/Provider.swift").into()),
@@ -74,7 +76,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         }
         "midi" => vec![
             ("module.contract".into(), include_str!("install/midi/module.contract").into()),
-            ("ios/Provider.swift".into(), include_str!("install/midi/Provider.swift").into()),
+            ("apple/Provider.swift".into(), include_str!("install/midi/Provider.swift").into()),
             ("android/Midi.kt".into(), include_str!("install/midi/Midi.kt").into()),
             ("web/index.mjs".into(), include_str!("install/midi/index.mjs").into()),
         ],
@@ -187,12 +189,20 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 include_str!("install/reading-editor/module.contract").into(),
             ),
             (
-                "ios/ReadingDocument.swift".into(),
-                include_str!("install/reading-editor/ios/ReadingDocument.swift").into(),
+                "apple/ReadingDocument.swift".into(),
+                include_str!("install/reading-editor/ReadingDocument.swift").into(),
             ),
             (
-                "ios/ReadingEditor.swift".into(),
-                include_str!("install/reading-editor/ios/ReadingEditor.swift").into(),
+                "apple/ReadingEditor.swift".into(),
+                include_str!("install/reading-editor/ReadingEditor.swift").into(),
+            ),
+            (
+                "ios/ReadingView.swift".into(),
+                include_str!("install/reading-editor/ios/ReadingView.swift").into(),
+            ),
+            (
+                "macos/ReadingView.swift".into(),
+                include_str!("install/reading-editor/macos/ReadingView.swift").into(),
             ),
         ],
         "reading-text" => vec![
@@ -284,7 +294,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         _ => {
             return Err(
-                "Choose alarms, audio, camera, contacts, desktop-accessibility, desktop-window, documents, gallery, gamepad, global-pointer, global-shortcuts, group-storage, kv-storage, live-text, login-item, maps, microphone, midi, process, reading-editor, reading-text, reminders, scanner, scenes, screen-capture, screenshots, shortcut-holds, speech, speech-synthesis, storage, system-audio, watch-pulse, watch-workout, window-capture or window-resize."
+                "Choose alarms, audio, camera, contacts, desktop-accessibility, desktop-window, documents, face-tracking, fit-actions, gallery, gamepad, global-pointer, global-shortcuts, group-storage, kv-storage, live-text, login-item, maps, microphone, midi, process, reading-editor, reading-text, reminders, scanner, scenes, screen-capture, screenshots, shortcut-holds, speech, speech-synthesis, storage, system-audio, watch-pulse, watch-workout, window-capture or window-resize."
                     .into(),
             )
         }

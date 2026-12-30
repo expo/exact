@@ -23,6 +23,8 @@ mod fitting;
 mod gestures;
 #[path = "ground_fills.rs"]
 mod ground_fills;
+#[path = "groups.rs"]
+mod groups;
 #[path = "held.rs"]
 mod held;
 #[path = "hints.rs"]
@@ -852,6 +854,7 @@ fn worker_frames(
         streams: String::new(),
         settings: options.settings,
         seen: Default::default(),
+        turns: None,
         entry: Default::default(),
         #[cfg(feature = "commands")]
         commands: options.commands.is_some(),

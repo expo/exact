@@ -278,13 +278,14 @@ typedef struct {
 int32_t exact_session_resize_with_insets(void *, float, float, float, ExactSafeAreaInsets);
 int32_t exact_session_resize_with_sample(void *, const ExactViewportSample *);
 int32_t exact_session_display_corner(void *, float);
+int32_t exact_session_window_corners(void *, float, float, float, float, float, float, float, float);
 int32_t exact_session_keyboard_settled(void *, float);
 int32_t exact_session_resize_placed(void *, const ExactViewportSample *, float);
 int32_t exact_session_resize_native(void *, const ExactViewportSample *, float, const ExactNativeBand *, size_t, const ExactReservedRegions *);
 int32_t exact_session_resize_placed_chain(void *, const ExactViewportSample *, float, const ExactNativeBand *, size_t);
 size_t exact_session_column_rects(void *, ExactColumnRect *, size_t);
 typedef struct {
-    bool routed, controller, regions, padding, scroll_credit, dynamic_padding, reserved, keyboard, below_bar, glass;
+    bool routed, controller, regions, padding, scroll_credit, dynamic_padding, reserved, keyboard, below_bar, opening_display;
 } ExactInsetReaders;
 ExactInsetReaders exact_session_inset_readers(void *);
 void exact_session_sheet_preferences(void *, void *, void (*)(void *, uint32_t, bool, double), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t), void (*)(void *, uint32_t, int32_t));

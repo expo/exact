@@ -22,8 +22,6 @@ import { defaultVersionLabel, imageSource, localImagePath, repoPath, versionIdPr
 const { agentRows, headTitles: latestHeadTitles, searchSuggestions, sections: latestSections, tabs: latestTabs } = navigation;
 const homeCards = navigation.homeCards ?? [];
 
-const movedPaths = Object.fromEntries(Object.entries(redirects).map(([from, to]) => [from, to.split('#')[0]]));
-
 const SITE = resolve(import.meta.dir, '..');
 const DOCS = resolve(SITE, '..');
 const REPO = resolve(DOCS, '..');
@@ -790,8 +788,8 @@ function renderPage(page: SitePage, built: BuiltVersion): { blocks: Block[]; toc
 
 const movedHeadings = new Map<string, [string, AnchorTarget][]>();
 for (const doc of latestBuilt.docs) {
-  const { path, source, split, movedSectionsFrom: from } = doc.nav;
-  if (split && mainPath(source)) {
+  const { path, split, movedSectionsFrom: from } = doc.nav;
+  if (split) {
     const sectionPaths = new Set(doc.sections.map(({ anchor }) => `${path}/${anchor}`));
     movedHeadings.set(path, [...doc.anchors].filter(([, target]) => sectionPaths.has(target.path)));
   }
@@ -875,7 +873,7 @@ for (const built of builtVersions) {
       tab: pageTab,
       path: page.path,
       canonical: ORIGIN ? ORIGIN + page.path : '',
-      movedFrom: Object.entries(movedPaths).filter(([, to]) => to === page.path).map(([from]) => from),
+      movedFrom: Object.entries(redirects).filter(([, to]) => to.split('#')[0] === page.path).map(([from]) => from),
       section: built.input.sections.find(x => x.pages.some(n => n.source === page.source))?.title ?? '',
       crumbs: built.trailOf(page).map(({ title, path, icon }) => ({ title, href: path, icon })),
       title: page.title,
@@ -1046,12 +1044,12 @@ const archivedWithoutRedirect = allPages
   .map(({ archived, old }) => `archived page ${archived}: no page lives at its Latest path ${old}, and constants/redirects.ts has no redirect for it. Add one to the Latest page that covers it, or to ${archived}.`);
 badRedirects.push(...archivedWithoutRedirect);
 for (const e of badRedirects) console.error(e);
-const movedPayload = { origin: ORIGIN, redirects: movedPaths, pages: allListed.map(p => ({ path: p.path, title: p.title, route: p.route })) };
+const movedPayload = { origin: ORIGIN, redirects, pages: allListed.map(p => ({ path: p.path, title: p.title, route: p.route })) };
 writeFileSync(join(OUT, 'redirects.ts'), `const moved: { origin: string; redirects: Record<string, string>; pages: { path: string; title: string; route: string }[] } = ${JSON.stringify(movedPayload)};\nexport default moved;\n`);
 writeFileSync(join(OUT, 'pages.json'), JSON.stringify(listedPages, null, 2));
 writeFileSync(join(siteAssetsDir, 'site-data.json'), JSON.stringify({
   origin: ORIGIN,
-  redirects: movedPaths,
+  redirects,
   pages: allListed.map(p => ({ path: p.path, title: p.title, route: p.route })),
   tabs: nav.tabs,
   groups: nav.groups,

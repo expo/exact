@@ -11,26 +11,16 @@ const SIMPLE_CONTRACT: &str = r#"component App:
     text greeting
 "#;
 
-const SIMPLE_APP_RS: &str = r#"use exact_app::{Answering, App, Error, Table, Value};
-use std::rc::Rc;
+const SIMPLE_APP_RS: &str = r#"use exact_app::Error;
 
+#[derive(Default)]
 struct Simple;
 
 exact_app::export!(Simple: greeting);
 
-impl App for Simple {
-    fn open(_: bool) -> Self {
-        Simple
-    }
-
-    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {
-        let source = source.to_owned();
-        Box::pin(async move {
-            match (source.as_str(), &args[..]) {
-                ("greeting", []) => Ok(Value::Text("hello from rust".into())),
-                _ => Err(Error::code("E_ARGUMENTS", source)),
-            }
-        })
+impl Simple {
+    async fn greeting(&self) -> Result<String, Error> {
+        Ok("hello from rust".into())
     }
 }
 "#;
@@ -129,7 +119,7 @@ fn check_wasm_accepts_valid_library_and_refuses_bad_imports_or_exports() {
         None,
     );
     let CompiledCode::Plain(wasm) =
-        compile_code(&app, false, None, &mut Path::canonicalize).unwrap()
+        compile_code(&app, None, false, None, &mut Path::canonicalize).unwrap()
     else {
         panic!("expected plain wasm for app.rs");
     };
@@ -664,12 +654,9 @@ component App:
   resource pairVal = makePair() as shape Pair
   resource oddVal = odd() as shape Odd
   resource echoed = echo(42, flag, textVal, optVal, nums, pairVal) as shape Bundle
-  mutation wrongShape as shape number
   mutation slowWrite as shape string
   mutation crashNow as shape string
   mutation blockedNet as shape string
-  action runBad:
-    send wrongShape = badShape()
   action runWrite:
     send slowWrite = writeSlow()
   action runCrash:
@@ -679,54 +666,66 @@ component App:
   view:
     text echoed.s
 "#;
-    let app_rs = r#"use exact_app::{http, Answering, App, Error, Table, Value};
-use std::rc::Rc;
+    let app_rs = r#"use exact_app::{http, Error};
+use exact_types::{Bundle, Odd, Pair};
 
+#[derive(Default)]
 struct TypesApp;
 
-exact_app::export!(TypesApp: makePair, odd, echo, badShape, writeSlow, crash, blocked);
+exact_app::export!(TypesApp: makePair, odd, echo, writeSlow, crash, blocked);
 
-impl App for TypesApp {
-    fn open(_: bool) -> Self {
-        TypesApp
+impl TypesApp {
+    async fn make_pair(&self) -> Result<Pair, Error> {
+        Ok(Pair {
+            label: "init".into(),
+            count: 1.0,
+        })
     }
 
-    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {
-        let source = source.to_owned();
-        Box::pin(async move {
-            match (source.as_str(), &args[..]) {
-                ("makePair", []) => Ok(Value::Record(vec![
-                    Value::Text("init".into()),
-                    Value::Number(1.0),
-                ])),
-                ("odd", []) => Ok(Value::Record(vec![Value::Text("own".into())])),
-                ("echo", [n, b, s, opt, items, pair]) => Ok(Value::Record(vec![
-                    n.clone(),
-                    b.clone(),
-                    s.clone(),
-                    opt.clone(),
-                    items.clone(),
-                    pair.clone(),
-                ])),
-                ("badShape", []) => Ok(Value::Text("not a number".into())),
-                ("writeSlow", []) => {
-                    let reply = http::post("http://allowed.test/write", "payload")
-                        .send()
-                        .await?;
-                    Ok(Value::Text(format!(
-                        "{}:{}",
-                        reply.status,
-                        String::from_utf8_lossy(&reply.body)
-                    )))
-                }
-                ("crash", []) => panic!("boom"),
-                ("blocked", []) => {
-                    let _ = http::get("http://denied.test/secret").send().await?;
-                    Ok(Value::Text("unreachable".into()))
-                }
-                _ => Err(Error::code("E_ARGUMENTS", source)),
-            }
+    async fn odd(&self) -> Result<Odd, Error> {
+        Ok(Odd {
+            _proto_: "own".into(),
         })
+    }
+
+    async fn echo(
+        &self,
+        n: f64,
+        b: bool,
+        s: String,
+        opt: Option<String>,
+        items: Vec<f64>,
+        pair: Pair,
+    ) -> Result<Bundle, Error> {
+        Ok(Bundle {
+            n,
+            b,
+            s,
+            opt,
+            items,
+            pair,
+        })
+    }
+
+    async fn write_slow(&self) -> Result<String, Error> {
+        let reply = http::post("http://allowed.test/write")
+            .body("payload")
+            .send()
+            .await?;
+        Ok(format!(
+            "{}:{}",
+            reply.status,
+            String::from_utf8_lossy(&reply.body)
+        ))
+    }
+
+    async fn crash(&self) -> Result<String, Error> {
+        panic!("boom")
+    }
+
+    async fn blocked(&self) -> Result<String, Error> {
+        let _ = http::get("http://denied.test/secret").send().await?;
+        Ok("unreachable".into())
     }
 }
 "#;
@@ -757,7 +756,7 @@ impl App for TypesApp {
         .unwrap();
 
     // Request only the three sources `account` calls (`writeSlow`, `odd`, `crash`), while passing
-    // all 7 sources `app.rs` offers so the open-time check compares against what the library offers.
+    // all 6 sources `app.rs` offers so the open-time check compares against what the library offers.
     let module = build_code_module(
         &contract::compile(contract).unwrap(),
         &["writeSlow".into(), "odd".into(), "crash".into()],
@@ -765,7 +764,6 @@ impl App for TypesApp {
             "makePair".into(),
             "odd".into(),
             "echo".into(),
-            "badShape".into(),
             "writeSlow".into(),
             "crash".into(),
             "blocked".into(),
@@ -852,18 +850,7 @@ if (JSON.stringify(r2) !== JSON.stringify({{ n: 0, b: false, s: '', opt: null, i
   throw new Error('r2 mismatch: ' + JSON.stringify(r2));
 }}
 
-// 2. Shape mismatch fails with code === 'shape'.
-let shapeErr = null;
-try {{
-  await mod.badShape();
-}} catch (e) {{
-  shapeErr = e;
-}}
-if (!shapeErr || shapeErr.code !== 'shape') {{
-  throw new Error('expected shape error, got ' + JSON.stringify({{ code: shapeErr?.code, msg: shapeErr?.message }}));
-}}
-
-// 3. Denied origin fails with E_NETWORK without touching network.
+// 2. Denied origin fails with E_NETWORK without touching network.
 let netErr = null;
 try {{
   await mod.blocked();
@@ -972,45 +959,37 @@ component App:
   view:
     text "ok"
 "#;
-    let app_rs = r#"use exact_app::{http, Answering, App, Error, Table, Value};
-use std::rc::Rc;
+    let app_rs = r#"use exact_app::{http, Error};
+use exact_types::Sent;
 
+#[derive(Default)]
 struct HeadersApp;
 
 exact_app::export!(HeadersApp: put);
 
-impl App for HeadersApp {
-    fn open(_: bool) -> Self {
-        HeadersApp
-    }
-
-    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {
-        let source = source.to_owned();
-        Box::pin(async move {
-            match (source.as_str(), &args[..]) {
-                (
-                    "put",
-                    [Value::Text(method), Value::Text(name), Value::Text(value), Value::Text(body)],
-                ) => {
-                    let reply = http::request(method.as_str(), "http://allowed.test/item")
-                        .header(name.as_str(), value.as_str())
-                        .header("X-Tag", "a")
-                        .header("X-Tag", "b")
-                        .body(body.as_str())
-                        .send()
-                        .await?;
-                    let etag = reply.header("ETAG").unwrap_or("").to_owned();
-                    let location = reply.header("location").unwrap_or("").to_owned();
-                    let body = String::from_utf8_lossy(&reply.body).into_owned();
-                    Ok(Value::Record(vec![
-                        Value::Number(f64::from(reply.status)),
-                        Value::Text(body),
-                        Value::Text(etag),
-                        Value::Text(location),
-                    ]))
-                }
-                _ => Err(Error::code("E_ARGUMENTS", source)),
-            }
+impl HeadersApp {
+    async fn put(
+        &self,
+        method: String,
+        name: String,
+        value: String,
+        body: String,
+    ) -> Result<Sent, Error> {
+        let reply = http::request(&method, "http://allowed.test/item")
+            .header(&name, &value)
+            .header("X-Tag", "a")
+            .header("X-Tag", "b")
+            .body(body)
+            .send()
+            .await?;
+        let etag = reply.header("ETAG").unwrap_or("").to_owned();
+        let location = reply.header("location").unwrap_or("").to_owned();
+        let body = String::from_utf8_lossy(&reply.body).into_owned();
+        Ok(Sent {
+            status: f64::from(reply.status),
+            body,
+            etag,
+            location,
         })
     }
 }
@@ -1120,5 +1099,122 @@ console.log('HEADERS_OK');
     assert_eq!(String::from_utf8_lossy(&output).trim(), "HEADERS_OK");
 }
 
+#[test]
+fn flat_record_list_matches_golden_bytes_and_calls_app_rs_table_view() {
+    let layout = exact_slab::RowLayout::new(&[
+        ("price", exact_slab::ColKind::F64, false),
+        ("active", exact_slab::ColKind::Bool, false),
+        ("name", exact_slab::ColKind::Str, false),
+    ])
+    .unwrap();
+    let direct_rt = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("app-library/web/direct.mjs");
+    let golden_js = format!(
+        "import {{ pathToFileURL }} from 'node:url';\n\
+         const {{ encodeIbsl }} = await import(pathToFileURL({}).href);\n\
+         const got = encodeIbsl([{{price:12.5,active:true,name:'hi'}},{{price:4.0,active:false,name:'ok'}}],\
+         {},{},{},{},[['price',1,0,{}],['active',4,0,{}],['name',5,0,{}]]);\n\
+         console.log(Buffer.from(got).toString('hex'));",
+        serde_json::to_string(&direct_rt.to_string_lossy().as_ref()).unwrap(),
+        layout.schema_id as u32,
+        (layout.schema_id >> 32) as u32,
+        layout.stride,
+        u8::from(layout.has_null_mask),
+        layout.cols[0].offset,
+        layout.cols[1].offset,
+        layout.cols[2].offset,
+    );
+    let hex = String::from_utf8_lossy(&crate::tests::run_js(&golden_js))
+        .trim()
+        .to_owned();
+    let expected: String = exact_slab::GOLDEN_ORDER_BYTES
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(hex, expected, "web JS $ibsl must match GOLDEN_ORDER_BYTES");
+
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("screen-list");
+    let contract = r#"type Order = { price: number, quantity: number, active: bool, name: string }
+component App:
+  state cart: Order[] = [
+    Order(price=12.5, quantity=2, active=true, name="coffee"),
+    Order(price=4.0, quantity=5, active=true, name="tea"),
+    Order(price=30.0, quantity=1, active=false, name="kettle"),
+    Order(price=18.0, quantity=3, active=true, name="beans"),
+  ]
+  resource total = sumScreen(cart, 10) as shape number
+  view:
+    text `Total: ${total}`
+"#;
+    let app_rs = r#"use exact_app::{Error, Table};
+use exact_types::Order;
+
+#[derive(Default)]
+struct Orders;
+exact_app::export!(Orders: sumScreen);
+
+impl Orders {
+    async fn sum_screen(&self, orders: Table<Order>, min_price: f64) -> Result<f64, Error> {
+        Ok(orders.rows(|rows| {
+            rows.iter()
+                .filter(|r| r.active() && r.price() >= min_price)
+                .map(|r| r.price() * r.quantity())
+                .sum::<f64>()
+        }))
+    }
+}
+"#;
+    write_app(&app, SIMPLE_MANIFEST, contract, Some(app_rs), None);
+    let out = temp.path().join("out");
+    let built = crate::build(&Build {
+        app,
+        out: out.clone(),
+        development: true,
+        fragment: None,
+    });
+    assert_eq!(built.verdict, Verdict::Pass, "{built:?}");
+    let assets = out.join("assets");
+    let entry = fs::read_dir(&assets)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            let n = p.file_name().unwrap().to_str().unwrap();
+            n.starts_with("app.") && n.ends_with(".mjs")
+        })
+        .unwrap();
+    let wasm = fs::read_dir(&assets)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "wasm"))
+        .unwrap();
+    let call_js = format!(
+        r#"
+import {{ readFileSync }} from 'node:fs';
+import {{ pathToFileURL }} from 'node:url';
+const wasmBytes = readFileSync({wasm_path});
+globalThis.fetch = async () => new Response(wasmBytes, {{ status: 200, headers: {{ 'Content-Type': 'application/wasm' }} }});
+const mod = await import(pathToFileURL({entry_path}).href);
+const total = await mod.sumScreen([
+  {{ price: 12.5, quantity: 2, active: true, name: 'coffee' }},
+  {{ price: 4.0, quantity: 5, active: true, name: 'tea' }},
+  {{ price: 30.0, quantity: 1, active: false, name: 'kettle' }},
+  {{ price: 18.0, quantity: 3, active: true, name: 'beans' }},
+], 10);
+console.log(String(total));
+"#,
+        wasm_path = serde_json::to_string(&wasm.to_string_lossy().as_ref()).unwrap(),
+        entry_path = serde_json::to_string(&entry.to_string_lossy().as_ref()).unwrap(),
+    );
+    let got = crate::tests::run_js(&call_js);
+    assert_eq!(String::from_utf8_lossy(&got).trim(), "79");
+}
+
+#[path = "app_data_direct_tests.rs"]
+mod direct_tests;
 #[path = "app_data_code_languages_tests.rs"]
 mod languages;
+#[path = "app_data_typed_tests.rs"]
+mod typed_tests;

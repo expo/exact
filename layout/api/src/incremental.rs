@@ -12,7 +12,7 @@ mod children;
 mod deferred;
 pub(crate) use children::Bookmarks;
 pub use children::{ChildAnswers, ChildResume, CompletedChildren, SavedChildren};
-pub(crate) use deferred::Deferred;
+pub(crate) use deferred::{Deferred, Runs};
 mod observe;
 #[doc(hidden)]
 pub use observe::RENEWED_CHILDREN;
@@ -26,6 +26,7 @@ mod rollback;
 mod standing;
 mod state;
 mod unfinished;
+pub use state::compare::baseline_is_read;
 pub(crate) use unfinished::{finished, in_turn};
 
 /// Summary of one incremental revalidation pass.
@@ -165,7 +166,7 @@ const CHUNK: usize = 64;
 
 /// The levels a revalidation walks above a box for one charge, and the boxes of a held
 /// boundary's chain a commit or a rollback takes back or puts back for one record.
-/// Each of the five charged walks keeps its place across the checkpoint, so none
+/// Each of the six charged walks keeps its place across the checkpoint, so none
 /// grows a poll with the depth of the tree; a refusal of the chain is one walk with
 /// no charge, in the poll that asks the root (LLP 1186 §3.4). A tree less deep takes
 /// no charge for a walk.
@@ -848,6 +849,16 @@ impl LayoutJob {
         self.state.txn.undo.push(TxnUndo::Fields { key, snapshot });
     }
 
+    /// Boxes whose layouts have old baselines count as restyled, so that no patch takes those from
+    /// their earlier layouts. A resumed column reads its items' baselines again.
+    fn lay_out_read_anew(&mut self) {
+        while let Some(node) = self.tree.read_anew.pop() {
+            self.save_fields(node, false);
+            self.tree.touch_style(node);
+            self.state.txn.mark_dirty(node);
+        }
+    }
+
     pub fn txn_set_style(&mut self, key: NodeKey, style: BoxStyle) {
         self.txn_set_shared_style(key, alloc::rc::Rc::new(style));
     }
@@ -905,6 +916,7 @@ impl LayoutJob {
             prev_size,
             Some(&mut |anc| txn.mark_dirty(anc)),
         );
+        self.lay_out_read_anew();
         if change != crate::style::StyleChangeKind::SelfOnly {
             self.child_changed(key);
         }
@@ -943,7 +955,9 @@ impl LayoutJob {
         }
         self.begin_edit_in(key);
         self.state.bookmarks.remove(&self.state.arena, &key);
-        let is_image = self.tree.style(key).is_image_of_auto_width();
+        // One that filled its width before was laid out at a given one, on record around it.
+        let can_begin_to_fill =
+            self.tree.style(key).is_image_of_auto_width() && !self.fills_its_width(key);
         // Its epoch tells it from the memo of the new source: see `keeps_widths`.
         if self.tree.epoch(key) == self.tree.turn() {
             self.state.leaf_memos.remove(&key);
@@ -976,7 +990,7 @@ impl LayoutJob {
                 self.state.txn.mark_dirty(p);
             }
         }
-        if is_image {
+        if can_begin_to_fill {
             self.mark_around_filling_image(key);
         }
     }
@@ -1111,6 +1125,7 @@ impl LayoutJob {
         let txn = &mut self.state.txn;
         self.tree
             .reparent_inner(key, parent, index, Some(&mut |anc| txn.mark_dirty(anc)));
+        self.lay_out_read_anew();
         self.state.txn.mark_dirty(parent);
         if let Some(op) = old_parent {
             if op != parent {
@@ -1260,6 +1275,14 @@ impl LayoutJob {
         room == 0
     }
 
+    /// Whether the image `node` of automatic width has a ratio alone.
+    #[inline(never)]
+    fn fills_its_width(&self, node: NodeKey) -> bool {
+        (self.tree.measured_leaf(node))
+            .and_then(|source| source.measure([None; 2]).ok())
+            .is_some_and(|natural| natural.has_only_a_ratio(self.tree.style(node)))
+    }
+
     /// Marks every box around the image `node` of automatic width if it has a ratio alone and so
     /// fills the width it is given. Its content width is zero, so a box as wide as its content can
     /// come out as before when it is asked without a width, while its layout at that width is
@@ -1267,9 +1290,7 @@ impl LayoutJob {
     #[cold]
     #[inline(never)]
     fn mark_around_filling_image(&mut self, mut node: NodeKey) {
-        let fills = (self.tree.measured_leaf(node))
-            .and_then(|source| source.measure([None; 2]).ok())
-            .is_some_and(|natural| natural.has_only_a_ratio(self.tree.style(node)));
+        let fills = self.fills_its_width(node);
         while let Some(parent) = self.tree.parent(node).filter(|_| fills) {
             self.mark_dirty_unchecked(parent);
             node = parent;

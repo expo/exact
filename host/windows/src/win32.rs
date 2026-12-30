@@ -1,6 +1,8 @@
 //! The window thread owns the STA and posts input, including during native
 //! move and resize loops. It neither calls the engine nor borrows its state.
 use crate::{Animation, Display, Frame, Held, Input, Message, Program, Quad, Targets, TextLayer};
+#[cfg(feature = "tray")]
+use display::keymap::Value;
 use exact_plan::Plan;
 use std::{
     ptr::{null, null_mut},
@@ -348,6 +350,26 @@ struct Port {
     tx: Sender<Message>,
 }
 
+#[cfg(feature = "surfaces")]
+impl Port {
+    /// Tells the canvases before a mouse message when its device or its modifiers are new.
+    unsafe fn points(&self, message: u32) {
+        if !matches!(
+            message,
+            WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEWHEEL | WM_MOUSEHWHEEL
+        ) {
+            return;
+        }
+        let flags = crate::surfaces::pointing(GetMessageExtraInfo() as u32, modifiers());
+        if self.moved.points(flags) {
+            let event = self.targets.capture(Input::Pointing(flags));
+            if let Err(TrySendError::Full(_)) = self.tx.try_send(event) {
+                PostQuitMessage(2);
+            }
+        }
+    }
+}
+
 impl Drop for Port {
     fn drop(&mut self) {
         // Free the chord first, while the window can still answer it.
@@ -554,12 +576,18 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let platform_events = cfg!(feature = "system-theme");
     #[cfg(feature = "player")]
     let platform_events = platform_events || app.calls.media().is_some();
+    #[cfg(feature = "controls")]
+    let platform_events =
+        platform_events || exact_core_plan::needs_file_picker(app.program.app.plan());
     let notifier = app.program.notifier(&port.tx, platform_events);
     let sender = notifier.as_ref().map(std::sync::Arc::downgrade);
     #[cfg(feature = "system-theme")]
     let _theme = theme::watch(targets.clone(), sender.clone().unwrap());
     #[cfg(feature = "appearance")]
-    let _look = targets.look.watch(hwnd);
+    let _look = targets.look.watch(
+        hwnd,
+        exact_core_plan::plan_reads_orientation(app.program.app.plan()),
+    );
     #[cfg(feature = "dialog-blur")]
     let _effects = (!cfg!(feature = "uniform")
         && exact_core_plan::backdrops::has_blur(app.program.app.plan()))
@@ -685,7 +713,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     if sender.is_null() {
         return DefWindowProcW(hwnd, message, wparam, lparam);
     }
-    #[cfg(feature = "clipboard-image")]
+    #[cfg(any(
+        feature = "clipboard-image",
+        feature = "clipboard-read-image",
+        feature = "clipboard-rgba"
+    ))]
     if hwnd == (*sender).hwnd
         && (matches!(message, WM_KILLFOCUS | WM_CLOSE | WM_ENDSESSION)
             || message == WM_ACTIVATE && wparam as u32 & 0xffff == WA_INACTIVE)
@@ -695,6 +727,10 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     #[cfg(feature = "hints")]
     if hwnd == (*sender).hwnd {
         hints::handle(&*sender, message);
+    }
+    #[cfg(feature = "surfaces")]
+    if hwnd == (*sender).hwnd {
+        (*sender).points(message);
     }
     #[cfg(feature = "shell")]
     if hwnd == (*sender).hwnd {
@@ -808,6 +844,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         GetForegroundWindow() == hwnd && focused && IsWindowVisible(hwnd) != 0
     };
     #[cfg(feature = "controls")]
+    if message == options::FAILED {
+        options::report(hwnd, wparam);
+        return 0;
+    }
+    #[cfg(feature = "controls")]
     if message == options::SHOW {
         #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
         if let Some(mut event) = options::show(hwnd, &targets) {
@@ -916,7 +957,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
     }
     #[cfg(feature = "appearance")]
-    if hwnd == (*sender).hwnd && targets.look.message(message, wparam) {
+    if hwnd == (*sender).hwnd && targets.look.message(hwnd, message, wparam) {
         post(Input::Tick);
     }
     let x = lparam as i16 as i32;
@@ -947,6 +988,16 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             // DirectComposition retains the visual across exposure.
             #[cfg(not(feature = "warp"))]
             post(Input::Expose);
+        }
+        #[cfg(feature = "authored-tests")]
+        observations::HOLD => {
+            // Paint what a removed field uncovered. The engine reads the request after that.
+            RedrawWindow(hwnd, null(), null_mut(), RDW_UPDATENOW | RDW_ALLCHILDREN);
+            let mut event = targets.capture(Input::Tick);
+            event.hold = Some(wparam);
+            if let Err(TrySendError::Full(_)) = tx.try_send(event) {
+                PostQuitMessage(2);
+            }
         }
         WM_SIZE if wparam == SIZE_MINIMIZED as usize => post(Input::Size(0, 0)),
         #[cfg(feature = "appearance")]
@@ -1066,17 +1117,22 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
         #[cfg(feature = "surfaces")]
         WM_KEYUP | WM_SYSKEYUP => {
-            if let Some(code) = crate::surfaces::physical(lparam) {
-                post(Input::Physical(code, false));
+            if let Some(key) = crate::surfaces::physical(lparam) {
+                let held = modifiers();
+                let graph = || keys::layout(wparam as u16, held, true).is_some();
+                post(crate::surfaces::release(key, held, graph));
             }
             return DefWindowProcW(hwnd, message, wparam, lparam);
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
-            #[cfg(feature = "surfaces")]
-            if let Some(code) = crate::surfaces::physical(lparam) {
-                post(Input::Physical(code, true));
-            }
             let held = modifiers();
+            #[cfg(any(feature = "surfaces", feature = "tray"))]
+            let typed = keys::typed(hwnd);
+            #[cfg(feature = "surfaces")]
+            if let Some(key) = crate::surfaces::physical(lparam) {
+                let layout = || keys::layout(wparam as u16, held, false);
+                post(crate::surfaces::press(key, typed, held, layout));
+            }
             let repeat = lparam & (1 << 30) != 0;
             #[cfg(feature = "full-screen")]
             if message == WM_KEYDOWN && held == Held::default() && hwnd == (*sender).hwnd {
@@ -1087,13 +1143,13 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 }
             }
             #[cfg(feature = "tray")]
-            match keys::typed(hwnd, held) {
-                Some(keys::Typed::Character(typed)) => {
+            match typed.filter(|_| held.types()) {
+                Some(Value::Character(' ')) | None => {}
+                Some(Value::Character(typed)) => {
                     post(Input::Typed(typed, held, repeat));
                     return 0;
                 }
-                Some(keys::Typed::Accent) => return 0,
-                None => {}
+                Some(Value::Name(_)) => return 0,
             }
             let Some(name) = keys::name(message, wparam as u16, held) else {
                 return DefWindowProcW(hwnd, message, wparam, lparam);

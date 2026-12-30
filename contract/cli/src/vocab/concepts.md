@@ -2147,8 +2147,8 @@ component App:
       button "Share Link" press=shareLink
 ```
 
-In a standalone iOS app, use a `template` to share a report without
-displaying it. Put the report component inside the template and style
+In a standalone iOS or macOS app, use a `template` to share a report
+without displaying it. Put the report component inside the template and style
 the component itself.
 
 ```contract
@@ -2165,8 +2165,9 @@ component Results:
 component Report(count: number):
   view:
     column background-color="white":
-      text `${count} completed`
-      text "Last row"
+      text `${count} completed` height=30 color="black"
+      view height=970 background-color="blue"
+      text "Last row" height=30 background-color="red" color="black"
 ```
 
 The report follows the current data and takes its height from its children.
@@ -2175,7 +2176,7 @@ in a scroller. You can share it even when a parent is hidden.
 
 Give the template a literal ID and width in points (1 to 8192).
 Set `scale` to 1 (the default), 2 or 3 pixels per point. Here the picture
-is 720 pixels wide. The width times the scale must fit in 16,384 pixels.
+is 720 × 2060 pixels. The width times the scale must fit in 16,384 pixels.
 The share fails if the report is empty, an image is still loading, or the
 picture exceeds 16,384 pixels in height or 16,777,216 pixels in total.
 Use `preview="#report"` to show the report while sharing text or a link.
@@ -2184,11 +2185,13 @@ On iOS 17 and later the report inherits the app’s appearance and text
 size. On iOS 16, use explicit colours and font sizes if they must match
 the screen.
 
-Build from source without a collection, Canvas or world. To introduce a
-template in an update, first ship a binary that includes one. Prebuilt
-hosts and other platforms refuse `template`. In a shared view, guard it
-with `if page.platform == "ios":`. On macOS and Android, share a visible
-element instead.
+On macOS the report uses the window’s appearance. Use the default AppKit
+renderer. Build from source without a collection. On iOS, also leave out
+Canvas and world. To introduce a template in an update, first ship a
+binary that includes one. In a view shared with other platforms, guard
+the template and its share action with
+`if page.platform == "ios" || page.platform == "macos":`. On Android,
+share a visible element instead.
 
 With `mutation outcome as shape string`, use `send outcome = share(url=link)` to
 learn how the share ended. iOS and macOS give `"completed"` or `"cancelled"`.
@@ -2294,7 +2297,8 @@ Contract has no camera tag. A camera is a view of a package.
   `android.permissions`.
 - To show the camera and take a photo on iOS, Android or the web, list `@exact/media` in
   `packages` and write `use Viewfinder as camera-view, takePhoto from "@exact/media"`.
-  Set `facingMode="user"` for the front camera.
+  Set `facingMode="user"` for the front camera. `startVideoRecording` and
+  `stopVideoRecording` record a video with sound from the same view.
 - To read a QR code or barcode from the live picture on iOS, Android and the web, list
   `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`. `facing="user"`
   scans with the front camera.
@@ -2726,7 +2730,7 @@ component App:
         text name
 ```
 
-- To send the file on iOS, macOS or Linux, pass its `path` to a function in `app.ts` that calls
+- To send the file on Android, iOS, macOS, Linux or Windows, pass its `path` to a function in `app.ts` that calls
   `fetch(url, { method: "PUT", exactBodyFrom: path })`, with the grant `fs.read app:/tmp`
   (`docs/site/pages/typescript.md#send-an-app-file`).
 - `app.ts` cannot read the bytes there. To compute a SHA-256 or read a header on iOS or macOS,
@@ -2734,4 +2738,5 @@ component App:
   (`modules/AUTHORING.md#hash-a-picked-file`).
 - On the web, `pickFiles(files)` in the page module receives the browser's `File` objects, which
   `crypto.subtle.digest` can hash (`web/DATA.md#trusted-browser-sources`).
-- Android and Windows refuse `input type="file"`. Pick the file in a module there.
+- On Windows, `multiple` takes up to 64 files at once. To take every matching file of a folder, use
+  `webkitdirectory=true`, on every host but Android.

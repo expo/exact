@@ -64,6 +64,12 @@ An app with [drag and drop](../interactions.md#drag-and-drop) needs presenters w
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,transfers,wayland-desktop --bins
 ```
 
+An app that reads [`orientationType` or `orientationAngle`](../../../@main/modules/BUILTINS.md) needs presenters with the `orientation` feature, which adds up to 170 KB to every app you build. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,orientation,wayland-desktop --bins
+```
+
 An app that [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream) needs presenters with the `event-streams` feature. For a [WebSocket](../../../@main/contract/reference/docs/recipes/socket-ticket.md), write `socket-streams` in its place, which reads both. Install the core presenters again with it:
 
 ```sh
@@ -96,6 +102,96 @@ To [save a small value](../data.md#save-a-small-value) with `persist`, set `app.
 Collections, canvas drawers, game trials and signed updates use separate runners that start with the declared value on each launch. With a collection, a language chosen with [`setLocale`](../contract.md#translated-text) lasts for the session. Canvas drawers, game trials and signed updates refuse that command.
 
 An app with [a canvas that its own Rust and shaders draw](../../../../contract/reference/docs/recipes/gpu-module.md#build-for-linux) needs presenters with the `surfaces` feature. `exact build linux` then writes `surface.so` beside `app`; keep the two together.
+
+## Play a video
+
+A window plays the `.mp4`, `.m4v`, `.mov` and `.webm` files of the app, and [streams and files from the web](#play-a-stream). This one keeps two moves of a character in one file. Press Wave, and the wave starts on the frame after the last one of the waiting move:
+
+```contract
+component App:
+  state from = 0
+  state to = 2.5
+  state repeats = true
+  action idle:
+    from = 0
+    to = 2.5
+    repeats = true
+  action wave:
+    from = 2.5
+    to = 5
+    repeats = false
+  view:
+    column:
+      video "assets/character.mp4" muted=true autoplay=true startTime=from endTime=to loop=repeats ended=idle width=240 height=320
+      button "Wave" press=wave
+```
+
+[Play video and audio](../../../@main/modules/BUILTINS.md#play-video-and-audio) explains the parts of a file. On Linux:
+
+- Write `src` as a literal or a choice of literals. Each is a file below `assets/` or an `https` address. For tests, `http://127.0.0.1` and `http://[::1]` work too. `exact build linux` copies the files beside `app`, so keep them together.
+- `exact check linux` refuses an address from data, `controls`, `poster` and `playbackRate`. Put Play and Pause on buttons that change `paused`.
+- A video hears `play`, `playing`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. `fastSeek` and `currentTime` move it.
+- An app with live activities, signed updates, server regions, a game or `"renderer": "uniform"` plays no video.
+
+The app needs presenters with the `videos` feature, which need the development files of GStreamer. Install the core presenters again with it:
+
+```sh
+sudo apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,videos,wayland-desktop --bins
+```
+
+For an app with [a collection](../data.md), add `origin` to the features, and for one with an account add `account`. This app keeps a row for each wave, and the video plays on while the row is saved:
+
+```contract
+type Move = { id: string, name: string }
+collection moves: Move key id origin:
+  order (id)
+
+component App:
+  state from = 0
+  state to = 2.5
+  state repeats = true
+  action idle:
+    from = 0
+    to = 2.5
+    repeats = true
+  action wave:
+    from = 2.5
+    to = 5
+    repeats = false
+    write moves.add(Move(name="Wave"))
+  view:
+    column:
+      video "assets/character.mp4" muted=true autoplay=true startTime=from endTime=to loop=repeats ended=idle width=240 height=320
+      button "Wave" press=wave
+      list virtualized=true height=200 estimated-item-height=24:
+        for move in moves:
+          text move.name height=24
+```
+
+An app with native modules or `copyText` needs no other presenter. `exact build linux` compiles its window, and adds the video player only if the app has a video. The computer that builds such an app needs the development files above.
+
+Every app that you build with presenters that have `videos` needs the GStreamer libraries, and its `.deb` installs them. The `.deb` of an app with a video also installs what plays H.264 and VP9. `exact build linux --release --plan` does not run the presenters, so its `debian_depends` leaves out the libraries that only they link. The result of the build itself has the whole list. To run the app in another way, install these packages:
+
+```sh
+sudo apt install gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
+```
+
+Without `gstreamer1.0-libav`, GStreamer can choose OpenH264, which leaves out the last frame of a part. `ended` then comes half a second late.
+
+### Play a stream
+
+Give the video an `https` address. An HLS stream starts at the rendition that its playlist lists first. To start at the sharpest one that fits the box, add `-exact-video-start="best"`:
+
+```contract
+component App:
+  view:
+    video "https://example.com/clip/master.m3u8" -exact-video-start="best" autoplay=true muted=true loop=true width=640 height=360 object-fit="contain"
+```
+
+After the start, the player measures the connection and can switch to any rendition. If the data runs out, the picture stops until more has come, and `playing` runs again. A repeat or a new part of a web video loads that part first, so the picture can rest for a moment there and `playing` runs each time.
+
+The `.deb` of such an app also installs `gstreamer1.0-plugins-bad`, which reads the segments of most streams. To run the app in another way, install that package too.
 
 ## Put an icon in the panel
 
@@ -228,7 +324,7 @@ A new build is in a new folder. For the builds of a project in the folder `notes
 
 A service on the same computer can require a header, so that an ordinary web page cannot use it. Give the app's request the `X-Exact-Loopback-Client` header:
 
-```text
+```contract
 source inbox() -> string:
   url "http://127.0.0.1:4100/inbox"
   header "X-Exact-Loopback-Client" "mail-reader"
@@ -239,9 +335,11 @@ component App:
     text letters
 ```
 
-Linux and Windows send it with `GET`, `POST` and `PATCH`, only to `http://127.0.0.1` or `http://[::1]`. The value is fixed text of up to 64 letters, digits, dots, hyphens and underscores. `exact check` refuses it at any other address, and refuses other headers except on an event stream.
+Linux and Windows send it with `GET`, `POST` and `PATCH`, only to `http://127.0.0.1` or `http://[::1]`. The value is fixed text of up to 64 letters, digits, dots, hyphens and underscores. `exact check` refuses it at any other address.
 
 The service must refuse a request without the header, allow no other site to send it through CORS, and check that `Host` is its own address. The header is no password: any program on the computer can send it.
+
+For a [page read](../contract.md#read-a-resource) over HTTPS or loopback HTTP, a `GET` can also send headers such as `header "Authorization" "Bearer {token}"`. Declare `token: string` on the source and pass the token when you call it. The window supplies `Accept` and follows no redirects. `exact check` refuses `{secret:…}` on an ordinary read and refuses these extra headers with `POST` and `PATCH`.
 
 ## Draw an app into your own program's picture
 
@@ -297,7 +395,9 @@ An `image` can show a JPEG straight from a phone or a camera, from the web, from
 
 A picture above 4 megapixels uses at most 8 megapixels in the window, so a larger box stretches it. The build reduces a photo in the app's package to at most 4 megapixels, and all packaged pictures share 16 MiB and 8 megapixels.
 
-When a picture cannot be shown, its `error` action runs once. The action's `string` parameter names the limit that the picture exceeds, and `exact dev linux` prints the same reason.
+With the default renderer, Linux also reduces a PNG, a WebP or a smaller JPEG from the web or from a file that the person chose, when it has at least twice the pixels of its box along each side. A long page can then show many photos. Linux reads the picture again when the box outgrows the reduced one. [A picture that a module saved](#show-a-picture-that-a-module-saved) follows the same rule, and that section says when Linux keeps every pixel.
+
+When a picture cannot be shown, its `error` action runs once. If the picture exceeds a limit, the action's `string` parameter names that limit. `exact dev linux` prints the same reason, except for the limit that all pictures in a window share.
 
 ## Show a picture that a module saved
 
@@ -321,7 +421,53 @@ component App:
         image shot alt="Camera still"
 ```
 
-The file can be a PNG, a JPEG or a still WebP of up to 32 MiB, 16 megapixels and 8192 pixels on a side, or a [HEIC or AVIF photo](#show-heic-and-avif-photos) within the limits of a packaged one. All pictures in a window share 16 megapixels, and one that gives way to another counts until the other is there. Save small copies for a grid, and pictures of up to 8 megapixels for a viewer. Finish writing the file before you answer, and give each new picture a new name, because the page does not notice a change under the same name. When a file is missing or too large, the `error` action runs and `exact dev linux` prints the reason.
+The file can be a PNG, a JPEG or a still WebP of up to 32 MiB, 16 megapixels and 8192 pixels on a side, or a [HEIC or AVIF photo](#show-heic-and-avif-photos) within the limits of a packaged one. A baseline JPEG can have [64 megapixels](#show-large-photos).
+
+With the default renderer, Linux reduces a PNG, JPEG or WebP that has at least twice the pixels of its box along each side, and reads it again when the box outgrows the reduced one. It keeps every pixel while the box has no size, with `object-fit="none"`, and where a gesture, an animation or a `scale` above 1 can show the picture larger.
+
+A baseline JPEG above 4 megapixels, 8192 pixels on a side or 8 MiB is [reduced as it is read](#show-large-photos), to 1/8 of its size while the box has no size. In the other cases above it keeps every pixel up to 16 megapixels and 8192 pixels on a side, and a larger one keeps at most 8 megapixels. A HEIC or AVIF photo that the computer decodes is reduced only to [its own limit](#show-heic-and-avif-photos), whatever its box.
+
+With that renderer, the pictures in a window share 256 MiB of decoded pixels, which is 64 megapixels, and one that gives way to another counts until the other is there. A new picture that does not fit runs its `error` action.
+
+Finish writing the file before you answer, and give each new picture a new name, because the page does not notice a change under the same name. When a file is missing or too large, the `error` action runs and `exact dev linux` prints the reason.
+
+**Use your own decoder on Linux.** If the computer cannot read a format, the Rust provider can decode the original file directly. For example, a photo library can save a decrypted HEIC under `data_dir()` and return its address. Linux tries the installed codec first. The module can then use a crate to read the photo without writing a second file as PNG.
+
+Here is a small format to try with the page above. Every file contains the three bytes `DOT` and describes a blue picture of 4000 by 3000 pixels. Put this in `modules/snapshots/rust/lib.rs` and set the image’s `width=100 height=100`.
+
+```rust
+use super::api::{Context, Operations, StillArgs};
+
+#[derive(Default)]
+pub struct Provider;
+
+impl Operations for Provider {
+    fn still(&mut self, context: &Context, _: StillArgs) -> Result<String, String> {
+        let dir = context.data_dir()?;
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("blue.dot"), b"DOT").map_err(|e| e.to_string())?;
+        Ok("app:/data/modules/snapshots/blue.dot".into())
+    }
+
+    #[cfg(target_os = "linux")]
+    const IMAGE_DECODER: Option<super::api::picture::ImageDecoder> = Some(|file, (width, height)| {
+        use super::api::picture::Srgb;
+        if file != b"DOT" {
+            return None;
+        }
+        let width = width.clamp(1, 4000);
+        let height = height.clamp(1, 3000);
+        let rgba = [0, 0, 255, 255].repeat((width * height) as usize);
+        Some(Ok(Srgb { natural: (4000, 3000), width, height, rgba }))
+    });
+}
+```
+
+Only Linux has `IMAGE_DECODER` and `api::picture`. The `#[cfg(target_os = "linux")]` lets the same `rust/lib.rs` compile for the app's other platforms.
+
+The worker calls the decoder only for files under this module’s folder after a call has opened the module. Return `None` for an unknown signature and `Some(Err(reason))` for a damaged still. The image’s `error` action gets the reason. A panic or a wrong buffer length also runs the `error` action.
+
+The target is the box in device pixels, or `u32::MAX` on both axes for original size. It is 2048 on both axes while the page does not know the box yet, as with `height="auto"`, and always with the uniform renderer. A decoder can return fewer pixels than the target. When the box outgrows the target and the original has more pixels, the worker asks again. Return the whole upright picture, with four bytes per pixel in RGBA order, straight alpha and sRGB colour, top row first. Give the original upright dimensions in `natural` so that fit and layout use the right proportions. Two images of the same address share one result. The example uses 40,000 bytes of the window’s pixel budget.
 
 ## Show HEIC and AVIF photos
 
@@ -340,10 +486,10 @@ A photo can have 8 MiB and 16 megapixels. Its longer side is reduced to 1024 pix
 
 Place the release operator's [`delivery.json`](../../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates) in the app directory. For the first build, match `domain` to `app.id`, set `target` to `"linux"` and omit `embedded_bundle_id`. Use runtime ABI 1, the current plan format, schema version 1 and empty grants and linked capabilities.
 
-For an ordinary GTK app, run this command from the clone to install the update presenter beside `exact`. The presenter requires `signed-live` and `signed-network` even for next-launch updates. They enable `signed-updates` automatically.
+For an ordinary GTK app, run this command from the clone to install the update presenter beside `exact`. The presenter requires `signed-live`, `signed-network` and `orientation` even for next-launch updates, because an update can use more than the first release. The first two enable `signed-updates` automatically.
 
 ```sh
-cargo install --locked --profile linux --path host/linux --bin exact-linux-updates --features signed-live,signed-network
+cargo install --locked --profile linux --path host/linux --bin exact-linux-updates --features signed-live,signed-network,orientation
 ```
 
 Choose one mode under `host.linux.updates` in `app.json`. In `nextLaunch` mode, the app uses a verified update the next time it starts.

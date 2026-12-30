@@ -30,7 +30,7 @@ material-tabs = []
 tier2-text = ["dep:exact-text-android", "dep:exact-layout"]
 # The uniform renderer draws the page, so layout measures its font (LLP 1172.023.007 D4).
 uniform = ["tier2-text", "dep:exact-uniform-text"]
-ibex-carrier = ["exact-core-engine/ibex-carrier", "dep:exact-js-api"]
+ibex-carrier = ["exact-core-engine/ibex-carrier", "dep:exact-js-api", "dep:exact-js-ibex"]
 
 [dependencies]
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
@@ -38,6 +38,7 @@ exact-uniform-text = { path = "../../uniform/text", optional = true }
 exact-text-android = { path = "../../text/android", optional = true }
 exact-layout = { path = "../../layout/api", optional = true }
 exact-js-api = { path = "../../js/api", optional = true }
+exact-js-ibex = { path = "../../js/ibex", optional = true }
 exact-core = { path = "../../engine/core" }
 exact-core-engine = { path = "../../engine/core-engine" }
 exact-core-eval = { path = "../../engine/core-eval" }
@@ -60,8 +61,11 @@ exact-library-session = { path = "../../app-library/session" }
 [target.'cfg(all(exact_app_library, exact_app_http))'.dependencies]
 exact-library-session = { path = "../../app-library/session", features = ["http"] }
 
+[target.'cfg(exact_app_direct)'.dependencies]
+exact-js-ibex = { path = "../../js/ibex", features = ["direct"] }
+
 [target.'cfg(exact_app_http)'.dependencies]
-exact-js-ibex = { path = "../../js/ibex", default-features = false }
+exact-service-http = { path = "../../services/http" }
 
 [target.'cfg(not(exact_core_product))'.dependencies]
 exact-core-link = { path = "../../engine/core-link" }
@@ -69,7 +73,7 @@ exact-core-link = { path = "../../engine/core-link" }
 [target.'cfg(all(exact_vectors, not(exact_core_product)))'.dependencies]
 exact-vector = { path = "../../vector" }
 
-[target.'cfg(any(exact_canvas_images, exact_dynamic_colours, exact_text_box, not(exact_native)))'.dependencies]
+[target.'cfg(any(exact_canvas_images, exact_dynamic_colours, exact_text_box, exact_file_input, not(exact_native)))'.dependencies]
 exact-schema = { path = "../../kernel/schema" }
 
 [target.'cfg(any(exact_android_shortcuts, not(target_os = "android")))'.dependencies]
@@ -95,7 +99,7 @@ getrandom = "0.4"
 exact-origin-state = { path = "../../engine/origin-state" }
 
 [target.'cfg(exact_app_download)'.dependencies]
-exact-js-ibex = { path = "../../js/ibex", default-features = false, features = ["reply-files"] }
+exact-service-http = { path = "../../services/http", features = ["reply-files"] }
 
 [target.'cfg(exact_activities)'.dependencies]
 exact-js-value = { path = "../../js/value" }
@@ -128,6 +132,7 @@ exact-core-link = { path = "../../engine/core-link" }
 exact-schema = { path = "../../kernel/schema" }
 exact-vector = { path = "../../vector" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
+exact-service-http = { path = "../../services/http" }
 serde_json = "1"
 tempfile = "3"
 
@@ -196,6 +201,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_audio_level)',
   'cfg(exact_video_alpha)',
   'cfg(exact_video_part)',
+  'cfg(exact_video_start)',
   'cfg(exact_video_poster)',
   'cfg(exact_dialogs)',
   'cfg(exact_dialog_backdrop)',
@@ -216,6 +222,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_option_groups)',
   'cfg(exact_option_lines)',
   'cfg(exact_android_toggles)',
+  'cfg(exact_focus_groups)',
   'cfg(exact_key_routes)',
   'cfg(exact_android_shortcuts)',
   'cfg(exact_keyboard_dismissal)',
@@ -241,6 +248,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_dynamic_colours)',
   'cfg(exact_no_scene_colours)',
   'cfg(exact_box_transforms)',
+  'cfg(exact_list_transitions)',
   'cfg(exact_transforms)',
   'cfg(exact_gradients)',
   'cfg(exact_background_layers)',
@@ -254,6 +262,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_android_keyframes)',
   'cfg(exact_android_drag_timelines)',
   'cfg(exact_android_canvas)',
+  'cfg(exact_android_world)',
   'cfg(exact_android_diagnostics)',
   'cfg(exact_list_reveals)',
   'cfg(exact_forget)', 'cfg(exact_reveal_results)',
@@ -275,6 +284,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_local_calls)',
   'cfg(exact_no_module_calls)',
   'cfg(exact_app_library)',
+  'cfg(exact_app_direct)',
   'cfg(exact_app_code_dev)',
   'cfg(exact_app_http)',
   'cfg(exact_app_upload)',

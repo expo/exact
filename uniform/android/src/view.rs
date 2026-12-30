@@ -1,14 +1,15 @@
 //! One view: the scene it is given, and what is drawn of it.
 use crate::{
     bitmap::Bitmap,
+    fields::Fields,
     letters::{Drawn, Font},
     pace::Due,
     screen::Screen,
-    surface::{Gpu, Look, Surface},
+    surface::{Gpu, Look, Surface, hurry},
 };
 use exact_gpu_device::Size;
 use exact_gpu_vulkan::LayerMemory;
-use exact_painted::{APART, Part};
+use exact_painted::{APART, Part, Read};
 use exact_scene::{KeyframeAnim, Kind, Placed, Revision, Snapshot, Transform, exgl};
 use exact_uniform::{
     Again, Bytes, Encoded, Face, Letter, LetterKey, Manner, Picture, Pictures, Port, Pull,
@@ -112,14 +113,34 @@ pub struct Moved {
     pub fill: u32,
 }
 
+/// A whole scene and what the page shows of it, which a thread reads while the host takes the scene.
+pub struct First {
+    scene: Snapshot,
+    texts: Texts,
+    page: Read,
+}
+
+impl First {
+    pub fn read(revision: &Revision) -> Option<Self> {
+        hurry();
+        let (mut scene, mut texts) = (Snapshot::default(), Texts::default());
+        scene.apply(revision).ok()?;
+        let page = texts.read(&scene, Part::default()).ok()?;
+        Some(Self { scene, texts, page })
+    }
+}
+
 pub struct View {
     scene: Snapshot,
+    /// What a thread has read of this scene for the page, if no box in it moves.
+    first: Option<Read>,
     vectors: Vectors,
     pictures: Pictures,
     texts: Texts,
     workers: Workers<Kept>,
     /// The sources of the pictures that the host can give again, by their numbers.
     given: QuickMap<u32, String>,
+    fields: Fields,
     /// The engine's faces of Android's fonts, by their index, and those that were opened.
     faces: Vec<String>,
     fonts: QuickMap<u32, Option<Font>>,
@@ -157,15 +178,22 @@ pub struct View {
 }
 
 impl View {
+    /// Begins what [`Self::open`] waits for.
+    pub fn prepare(cache: PathBuf) {
+        Gpu::prepare(cache);
+    }
+
     /// Opens a view that keeps its compiled shaders in a file, which only this app can write.
     pub fn open(cache: PathBuf) -> Result<Self, String> {
         Ok(Self {
             scene: Snapshot::default(),
+            first: None,
             vectors: Vectors::default(),
             pictures: Pictures::default(),
             texts: Texts::default(),
             workers: Workers::start(|| ()),
             given: QuickMap::default(),
+            fields: Fields::default(),
             faces: vec![],
             fonts: QuickMap::default(),
             own: HashMap::new(),
@@ -296,9 +324,12 @@ impl View {
         self.again();
     }
 
-    pub fn apply(&mut self, revision: &Revision) {
+    pub fn apply(&mut self, revision: &Revision, first: Option<First>) {
         self.letters(revision);
-        if let Err(why) = self.scene.apply(revision) {
+        self.first = None;
+        if let Some(First { scene, texts, page }) = first {
+            (self.scene, self.texts, self.first) = (scene, texts, Some(page));
+        } else if let Err(why) = self.scene.apply(revision) {
             self.scene = Snapshot::default();
             self.faded.clear();
             log(&format!(
@@ -319,6 +350,7 @@ impl View {
             moved |= self.scene.place(placed);
         }
         if moved {
+            self.first = None;
             self.changed();
         }
     }
@@ -337,12 +369,12 @@ impl View {
     }
 
     /// Gives the picture that the scene names by `source`, a new one of it, or the same one again after
-    /// [`Self::missing`] named it.
+    /// it was let go of.
     pub fn picture(&mut self, source: &str, bitmap: Bitmap) {
         let mut given = self.given.iter();
         let before = given.find_map(|(number, of)| (of == source).then_some(*number));
         let same = before.filter(|number| {
-            self.workers.waits(*number) && self.pictures.size(source) == Some(bitmap.size)
+            !self.workers.holds(*number) && self.pictures.size(source) == Some(bitmap.size)
         });
         let number = same.unwrap_or_else(|| {
             // A surface lowers its page again for one that it lacks.
@@ -354,6 +386,32 @@ impl View {
         });
         self.given.insert(number, source.into());
         self.workers.insert(number, Kept::Bitmap(bitmap));
+    }
+
+    /// Takes the nodes of all text fields in scrollers.
+    pub fn set_fields(&mut self, nodes: &[u32]) {
+        if self.fields.set(nodes, &mut self.pictures) {
+            self.again();
+        }
+    }
+
+    /// Whether the host is to draw a text field for whole frames.
+    pub fn lacks_field(&self, node: u32) -> bool {
+        self.fields.lacks(node, |surface, key| {
+            let surface = self.surfaces.get(&surface);
+            surface.is_some_and(|surface| surface.tiles.has(key))
+        })
+    }
+
+    /// Takes a picture of a text field in a scroller.
+    pub fn draw_field(&mut self, node: u32, bitmap: &Bitmap) {
+        let pixels = bitmap.pixels();
+        if self
+            .fields
+            .draw(node, bitmap.size, pixels, &mut self.pictures)
+        {
+            self.again();
+        }
     }
 
     /// Lets go of what only the next scroll could use, once nothing was drawn for a while. Says whether
@@ -371,6 +429,7 @@ impl View {
             // The next frame draws again what this one stretched, as that is gone.
             self.stands.clear();
         }
+        self.workers.age();
         let surfaces = self.surfaces.values_mut();
         let ended = self.ended.iter_mut().map(|(_, surface)| surface);
         surfaces.chain(ended).for_each(|it| self.gpu.rest(it));
@@ -378,11 +437,20 @@ impl View {
     }
 
     /// Lets go of a picture that all was made of that is wanted, and gives its source, so that the host
-    /// can too.
+    /// can too. After the last one it gives none, and those that were made since are for the next time.
     pub fn let_go(&mut self) -> Option<&String> {
         let given = &self.given;
-        let number = self.workers.let_go(|number| given.contains_key(number))?;
+        let Some(number) = self.workers.let_go(|number| given.contains_key(number)) else {
+            self.workers.age();
+            return None;
+        };
         self.given.get(&number)
+    }
+
+    /// Lets go of a picture that the host has no room for. Whether no thread reads its pixels.
+    pub fn drop(&mut self, source: &str) -> bool {
+        let given = self.given.iter().find(|(_, of)| *of == source);
+        given.is_none_or(|(&number, _)| self.workers.release(number))
     }
 
     /// Gives the source of a picture that is wanted again.
@@ -445,6 +513,7 @@ impl View {
             scale,
             by,
             fill: None,
+            fields: false,
         };
         loop {
             let busy = self.show(top, [0; 2], size, ground, look);
@@ -490,6 +559,7 @@ impl View {
             scale,
             by: [0.; 2],
             fill: None,
+            fields: !self.fields.is_empty(),
         };
         let screen = [0, 0, size.width as i32, size.height as i32];
         let mut stands = vec![];
@@ -503,6 +573,12 @@ impl View {
                 break;
             }
         }
+        self.fields.give(|surface, key, pixels| {
+            let surface = self.surfaces.get_mut(&surface);
+            if let Some(surface) = surface.filter(|surface| !surface.tiles.has(&key)) {
+                surface.tiles.give(key, pixels);
+            }
+        });
         let port = pulled.and_then(|(node, _)| self.port(node, PAGE, [0; 2], screen, scale));
         if port.is_some_and(|port| port.round.is_some()) {
             return None;
@@ -838,6 +914,9 @@ impl View {
 
     /// Asks for pictures. The host gives again what is missing, and has this drawn then.
     fn ask(&mut self, surface: &mut Surface, wanted: Vec<RasterKey>) {
+        // The host draws a field when it shows.
+        let wanted = wanted.into_iter().filter(|key| !self.fields.has(key));
+        let wanted: Vec<RasterKey> = wanted.collect();
         let there = wanted.iter().filter(|key| self.workers.has(key));
         surface.asked.extend(there);
         self.workers.ask(wanted);
@@ -847,12 +926,15 @@ impl View {
     fn update(&mut self, node: u32, surface: &mut Surface, look: Look, size: Size, at: [i32; 2]) {
         if surface.changed {
             let others = self.surfaces.keys().copied().filter(|&other| other != PAGE);
+            let others: Vec<_> = others.collect();
             let part = Part {
                 top: (node != PAGE).then_some(node),
-                apart: &others.collect::<Vec<_>>(),
+                apart: &others,
                 ..Part::default()
             };
-            match self.texts.read(&self.scene, part) {
+            let first = self.first.take();
+            let first = first.filter(|_| node == PAGE && others.is_empty());
+            match first.map_or_else(|| self.texts.read(&self.scene, part), Ok) {
                 Ok(read) => surface.read = Some(read),
                 Err(why) => self.say(why),
             }
@@ -885,8 +967,16 @@ impl View {
                 self.faded.extend(faded.map(|faded| faded.node));
             }
         }
-        let (pictures, vectors) = (&self.pictures, &self.vectors);
         let mut display = Cow::Borrowed(&read.display);
+        if look.fields
+            && display
+                .iter()
+                .any(|drawing| self.fields.holds(drawing.node))
+        {
+            let display = display.to_mut().iter_mut();
+            self.fields.show(display, look.scale, &mut self.pictures);
+        }
+        let (pictures, vectors) = (&self.pictures, &self.vectors);
         if let Some(fill) = look.fill {
             let own = display.to_mut().iter_mut().filter(|it| it.node == node);
             for drawing in own {
@@ -907,6 +997,9 @@ impl View {
             },
         );
         refused.into_iter().for_each(|why| self.say(why));
+        if look.fields {
+            self.fields.place(node, &page.images);
+        }
         if let Err(why) = surface.tiles.show(&page) {
             self.say(why);
         }

@@ -125,31 +125,51 @@ pub(super) fn select_scroll_views(root: &Path, map: &contract::SourceMap, plan: 
 
 /// The bytecode of app.ts.
 fn functions(map: &contract::SourceMap, plan: &Plan, release: bool) -> Result<Vec<u8>, String> {
-    super::linux::compile_script(calls::compile_windows, map, plan, &[], release)
+    let compile = |dir: &Path,
+                   declarations: &str,
+                   sources: &[String],
+                   release,
+                   env: &exact_js_ts_build::PublicEnv| {
+        calls::compile_windows(dir, declarations, sources, release, env, api::sends)
+    };
+    super::linux::compile_script(compile, map, plan, &[], release)
 }
 
 /// What the runner would decline, in the order of the plan.
-pub(super) fn check(root: &Path, map: &contract::SourceMap, plan: &Plan) -> Vec<api::Refusal> {
+pub(super) fn check(
+    root: &Path,
+    map: &contract::SourceMap,
+    plan: &Plan,
+    pack: bool,
+) -> Vec<api::Refusal> {
     let described = api::describe(root, false);
     let unnamed = described.as_ref().err().cloned();
     let mut app = described.unwrap_or_default();
     let streams = streams(root, plan, false).map(|rows| app.streams = rows);
+    let modules = providers::collect(root, plan, &mut app);
+    let provider_error = match modules {
+        Ok(Some(stage)) if pack && stage.queries.is_some() => {
+            let names = exact_core_plan::app_sources(plan).join(", ");
+            Some(format!("A prebuilt Windows runner cannot link rust.module.package for {names}. Omit --host-pack to build a standalone program."))
+        }
+        Err(reason) => Some(reason),
+        _ => None,
+    };
     let mut refusals = match api::admit(plan, &app) {
         Ok(_) => {
-            let script = exact_core_plan::has_app_sources(plan);
+            let script = app.script && exact_core_plan::has_app_sources(plan);
             let script =
                 script.then(|| functions(map, plan, false).map(|bytes| app.module = bytes));
-            let modules = providers::collect(root, plan, &mut app).err();
             let errors = script
                 .and_then(Result::err)
                 .into_iter()
-                .chain(modules)
                 .chain(app.check_id(plan).err())
                 .chain(surfaces(map, plan).err());
             errors.map(api::Refusal::from).collect()
         }
         Err(refusals) => refusals,
     };
+    refusals.extend(provider_error.map(api::Refusal::from));
     if let Some((manifest, _)) = map.admitted_manifest() {
         let errors = resources::read(root, manifest).err();
         refusals.extend(errors.into_iter().flatten().map(api::Refusal::from));
@@ -246,18 +266,19 @@ fn compile_for(root: &Path, dev: bool, testing: bool) -> Result<Package, String>
     if let Some((full, map)) = map.unpruned() {
         let mut full = full.clone();
         select_scroll_views(root, map, &mut full);
-        api::admit(&full, &app).map_err(listed)?;
+        let mut full_app = app.clone();
+        providers::collect(root, &full, &mut full_app)?;
+        api::admit(&full, &full_app).map_err(listed)?;
         surfaces(map, &full)?;
         api::Art::collect(root, &full).map_err(listed)?;
-        providers::collect(root, &full, &mut app.clone())?;
     }
+    let modules = providers::stage(root, &plan, &mut app, testing)?;
     let runner = api::admit(&plan, &app).map_err(listed)?;
-    if exact_core_plan::has_app_sources(&plan) {
+    if app.script && exact_core_plan::has_app_sources(&plan) {
         app.module = functions(&map, &plan, !dev)?;
     }
     app.surfaces
         .retain(|name| plan.surfaces.iter().any(|s| plan.str(s.name) == name));
-    let modules = providers::stage(root, &plan, &mut app, testing)?;
     let art = api::Art::collect(root, &plan).map_err(listed)?;
     let bytes = api::encode(&app, &plan, &art)?;
     let keeps = api::keeps(&app, &plan);
@@ -591,7 +612,7 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
         "host": {"runner": runner, "protocol": api::protocol(package.runner)},
     });
     if portable && (!release || package.modules.is_none()) {
-        return Err("A single .exe needs --release and an app compiled with Cargo (a surface, native module or uniform renderer). Use a folder for --out instead.".into());
+        return Err("A single .exe needs --release and an app compiled with Cargo (a surface, native module, Rust query or uniform renderer). Use a folder for --out instead.".into());
     }
     let name = package.app.file_name();
     let bundle = output.join(&name);
@@ -608,7 +629,7 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
         result["state"] = json!(blocker.as_ref().map_or("prepared", |_| "blocked"));
         result["blockers"] = json!(blocker.as_slice());
         let text = match blocker {
-            None => "Windows x64 plan admitted".into(),
+            None => "Windows plan admitted".into(),
             Some(why) => format!("The app passes the Windows check. This build is blocked. {why}"),
         };
         return Ok(Outcome::new(result, text));
@@ -760,6 +781,13 @@ fn develop(request: &Request) -> Result<(u64, Option<PathBuf>), String> {
 fn watch(root: &Path) -> InputWatch {
     let mut inputs = InputWatch::new(root);
     inputs.watch_typescript();
+    if root.join("data").is_dir() {
+        inputs.watch_data(|app| {
+            let mut files = super::providers::query_files(app)?;
+            files.extend([app.join("logic"), app.join("data")]);
+            Ok(files)
+        });
+    }
     inputs
 }
 
@@ -877,7 +905,7 @@ export function ask(token: string): string {
         let contract::PortCompiled::Ordinary(plan, map) = compiled else {
             panic!()
         };
-        let found = check(root, &map, &plan);
+        let found = check(root, &map, &plan, false);
         assert!(
             found.iter().any(|r| r.message.contains("Set app.id")),
             "{found:?}"
@@ -887,7 +915,7 @@ export function ask(token: string): string {
             r#"{"app":{"id":"org.example.photos","name":"Photos"}}"#,
         )
         .unwrap();
-        let found = check(root, &map, &plan);
+        let found = check(root, &map, &plan, false);
         assert!(found.is_empty(), "{found:?}");
     }
 
@@ -913,6 +941,8 @@ export function ask(token: string): string {
             "exact-windows/0.1.0/script/ae220522f665294a",
             "exact-windows/0.1.0/script/ee57c7e01193c027",
             "exact-windows/0.1.0/script/d9fb127578d5d4e2",
+            "exact-windows/0.1.0/script/a6109ab78a520d91",
+            "exact-windows/0.1.0/script/72c0a08c4cdc3e7e",
         ] {
             let error = verify_runner(runner, false, path.clone(), Some(old.into())).unwrap_err();
             assert!(error.contains("from another version"), "{error}");

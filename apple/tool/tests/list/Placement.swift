@@ -505,7 +505,7 @@ insertInCard()
   }
   var shown: CGFloat { scroll.contentOffset.y - row.layer.position.y }
   scroll.adjustedContentInset.top = 98
-  apply(1, [0, 0, 0, 20, 20], 0)
+  apply(1, [0, 0, 20, 20, 20], 0)
   check(shown == 420, "the first delivery counted rows under the bar")
   apply(2, Array(repeating: 104, count: 5), 80, paid: 24)
   check(shown == 524, "the native padding adjustment ran twice")
@@ -515,7 +515,7 @@ insertInCard()
   scroll.adjustedContentInset.top = 0
   beginListGestureHook(view, scroll)
   apply(5, [4000, 1600, 1600.00025, 1600.0005, 1600.00075], 1680)
-  check(abs(shown - 2124) < 0.01, "fractional rows split a majority")
+  check(abs(shown - 2124) < 0.01, "a row that left for the end took the reader along")
   scroll.contentOffset.y = -1620
   boundListDragHook(view, scroll)
   check(abs(shown + 20) < 0.01, "a prepend suppressed native overscroll")
@@ -532,6 +532,32 @@ insertInCard()
   check(shown == 0, "the reveal failed to settle at the start")
 }
 delivery()
+
+// Most of the visible rows are below one that unfolds near the top.
+@MainActor func unfold() {
+  let view = SessionView()
+  let clip = view.views[7] as! UIScrollView
+  let snapshot = view.snapshot!
+  let row = UIView(10)
+  clip.subviews = [row]
+  view.views[10] = row
+  clip.bounds.size.height = 200
+  clip.contentSize.height = 8000
+  clip.contentOffset.y = 400
+  for i in 0..<5 {
+    snapshot.wrappers[UInt32(i + 10)] = .init(y: 400 + 40 * Float(i), height: 40)
+  }
+  beginListGestureHook(view, clip)
+  let next = ExactSceneScrollPlacement(sequence: 1, kind: 1, input_epoch: 1, run: 1, total: 0)
+  captureListPlacementsHook(view, Revision(scroll_placements: [next]))
+  snapshot.row = next
+  for id: UInt32 in 12...14 { snapshot.wrappers[id]!.y += 120 }
+  noteListPlacementsHook(view, Revision())
+  stageListPlacementsHook(view)
+  applyListPlacementsHook(view)
+  check(clip.contentOffset.y - row.layer.position.y == 400, "a row that unfolded left the view")
+}
+unfold()
 
 // Deceleration can meet an edit that shortens the list below the clip.
 @MainActor func coast(total: Float, height: CGFloat) -> (SessionView, UIScrollView, UIView) {

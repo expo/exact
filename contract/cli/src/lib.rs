@@ -83,6 +83,7 @@ pub mod previews;
 pub use previews::{previews_path_json, verify_previews_path_json};
 mod fact_enums;
 mod frames;
+mod game_sends;
 pub use frames::frame_counts_note;
 mod image_sources;
 mod map;
@@ -132,7 +133,6 @@ mod pins;
 pub use pins::offers_widgets;
 mod placed;
 pub use placed::{placed_widgets, PLACED_ON_IOS};
-mod permission;
 mod pictures;
 mod share;
 mod symbols;
@@ -186,7 +186,8 @@ pub use map::{
 pub use module_rust::module_rust;
 pub use resolve::Origin;
 pub use rust::{
-    compile_path_for_rust, rust, rust_json, rust_with_options, RustOptions, ValueCrate,
+    app_code_plans, compile_path_for_rust, rust, rust_json, rust_with_options, RustOptions,
+    ValueCrate,
 };
 pub use sources::{
     code_beside, design_path, environment_settings, GraphBase, Package, Source, SourceGraph,
@@ -454,7 +455,7 @@ fn prepared(
     let mut file = contract_syntax::parse(src)?;
     contract_syntax::resolve_clock_timelines(&mut file)?;
     share::name_sends(&mut file, |_| "app.contract".into()).map_err(first)?;
-    permission::name_sends(&mut file);
+    game_sends::name_sends(&mut file);
     placed::name_kinds(&mut file).map_err(first)?;
     params(&mut file)?;
     warned.extend(vars(&mut file)?);

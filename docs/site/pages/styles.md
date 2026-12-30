@@ -99,6 +99,14 @@ To end a long title with dots, put `white-space="nowrap" overflow="hidden" text-
 
 For a wrapping paragraph, use `line-clamp=2` to show at most two lines. Exact supplies the clipping and ellipsis. Leave out `overflow="visible"` so the browser keeps that clipping.
 
+On iOS, adding `user-select="text"` keeps the ellipsis on the last visible line. Set `line-height` to reserve the same height for each line even when an emoji uses another font. Here each line gets 60 px (40 × 1.5). The font determines how many letters fit before the ellipsis.
+
+```contract
+component App:
+  view:
+    text "H H H H H 😀" width=110 font-size=40 line-height=1.5 line-clamp=2 user-select="text"
+```
+
 The number can change with state. Here the text shows as many whole lines as the card has room for:
 
 ```contract
@@ -189,6 +197,21 @@ A choice can have up to 16 arms, including repeated names and `none`. The compil
 Use `style=[Badge(urgent)]` to pass state to a parameterized style. iOS, Android, macOS and Linux accept both forms. On the web, run `exact check web` to see which rows can change with state.
 
 ### Set the height of a line
+
+Omit `line-height` to let each line use the heights of its fonts, including the gap the font reserves between lines. Making the text selectable keeps the same baselines on iOS and macOS. An inline button contributes the height of its label. A [symbol](#put-a-symbol-in-front-of-a-word) beside a word leaves the line height alone on those hosts.
+
+With Poppins Regular in `assets/Poppins-Regular.ttf`, the middle line here grows to 48 px. The other two stay at 25 px each.
+
+```contract
+font "Poppins" = "assets/Poppins-Regular.ttf"
+
+component App:
+  view:
+    text user-select="text" white-space="pre-line" font-family="Poppins" font-size=16:
+      text "One\n"
+      text "two" font-size=32
+      text "\nthree"
+```
 
 A bare number in `line-height` is a multiple that each element applies to its own font size. `em` and a percentage are a length of the element that has the property, and the elements inside inherit that length, as in CSS.
 
@@ -313,10 +336,29 @@ component App:
 The inner radius is 16, the radius of the card less the 8 points between the two edges. It changes with the padding and with the card.
 
 - The nearest box around with a round corner counts, also the card of a grouped list. Boxes between the two only add distance.
-- Each corner has its own distance to the two sides that meet there. Where they differ, the corner is an ellipse.
+- Inside a card, each corner has its own distance to the two sides that meet there. Where they differ, the corner is an ellipse.
 - A corner as far away as the radius is square. For a least radius, write `border-radius="max(6px, -exact-concentric)"`.
 - A `dialog` or a popover does not follow the box that declares it. Transforms and scrolling change no radius.
 - `exact check` refuses the value on the web and in the terminal. Write the difference there, such as `border-radius=16`.
+
+On iOS 26 and later, use `viewport-fit="cover"` to extend the page to the window edges. A panel with no rounded box around it can then follow the window corners. This also works in standalone Mac windows on macOS 27 and later. Put the panel beside the list so it stays in place when the list scrolls.
+
+```contract
+component App:
+  state away = false
+  action move:
+    away = !away
+  view:
+    column viewport-fit="cover" height="100%":
+      view height=96
+      button "Move" press=move
+      view position="absolute" left=8 right=8 bottom=(away ? 96 : 8) height=140 backgroundMaterial="glass" overflow="hidden" border-radius="max(24px, -exact-concentric)":
+        text "Playing"
+```
+
+With a 62-point window corner, the bottom corners of the glass and its child clip have a radius of 54. Press **Move** to lift the panel and all four corners take the 24-point minimum. Press again to return it to the edge.
+
+A window corner stays circular. When both edges reach the curve, iOS subtracts the larger gap and macOS subtracts the smaller one. A panel beyond the curve keeps its minimum. So does a panel in a host that takes no window measurements, including Mac apps with a local or account collection. On a Mac with a 16-point window radius, try a 4-point minimum to see the bottom corners change from 8 to 4.
 
 ### Follow the corners of the display
 
@@ -546,11 +588,17 @@ component App:
       text "Cut"
 ```
 
-All five hosts draw the button's `light-dark()` background under a pointer. A tap on a touchscreen leaves the resting colour in place. You don't need a [`hover` action](interactions.md#gestures-and-pointer-events). Only the web draws the outline in this `:focus-visible` block. macOS and Linux keep the system focus ring when you change the background.
+With the default renderer, all five hosts in the table below draw the button's `light-dark()` background under a pointer. A tap on a touchscreen leaves the resting colour in place. You don't need a [`hover` action](interactions.md#gestures-and-pointer-events). The web and iPadOS draw the outline in this `:focus-visible` block. macOS and Linux keep the system focus ring when you change the background.
 
 On Android and Linux, `:hover` shows while a pointer is over the element or anything inside it, and none of your app's code runs for it. On Android the pointer is a mouse, a trackpad or a stylus, so a tap never leaves the look on. The look follows the content: when a list scrolls under a still pointer, the row that arrives takes it. A disabled element doesn't show one. While the element is pressed, its `:active` rows go over its `:hover` rows. On Linux, `:focus-visible` rows go between the two.
 
-On macOS, press Tab or Shift-Tab to move to a custom button or focusable tile. Each property in the box’s `:focus-visible` block overrides the same property in `:hover`. Enable Keyboard Navigation in System Settings or set `host.macos.keyboardNavigation` to `true` to include ordinary buttons. The focus style disappears while another window has the keyboard. Pressing any mouse button in the window clears the look even when the control keeps focus. While you hold the button down, `:active` overrides `:hover`. The background takes the same colours as `:hover`. This button turns blue under the pointer and gold on keyboard focus.
+On an iPad with a hardware keyboard or on a Mac, press Tab or Shift-Tab to move to a custom button or focusable tile. Each property in the box’s `:focus-visible` block overrides the same property in `:hover`. On macOS, enable Keyboard Navigation in System Settings or set `host.macos.keyboardNavigation` to `true` to include ordinary buttons. The focus style disappears while another window has the keyboard. Pressing any mouse button in the window clears the look even when the control keeps focus. While you hold the button down, `:active` overrides `:hover`.
+
+On iPad, a touch anywhere in the window clears the keyboard style. If the control becomes hidden, disabled or inert, the next control keeps its resting style until you navigate with the keyboard again. For a focus background, use a literal colour or a `light-dark()` pair.
+
+On iPad, leave out `outline` to keep the system ring. With `outline="2px solid"`, the line uses the card’s text colour (`currentcolor`) and follows its corners even with `overflow="hidden"`. You can also specify a literal colour, a `light-dark()` pair or `AccentColor` to follow the control’s tint. Set `outline-offset=4` to leave a four-pixel gap. To size the line with the text, use `outline-style="solid"` with `outline-width="0.2em"` and `outline-offset="0.2em"`. Use `rem` for the root font size. Use `outline="none"` only if the control has another clear focus indicator.
+
+This button turns blue under the pointer and gold on keyboard focus. On iPad it also draws a two-pixel outline in the accent colour.
 
 ```contract
 component App:
@@ -564,6 +612,7 @@ component App:
         background-color="light-dark(#9ac6ff, #264160)"
       :focus-visible:
         background-color="light-dark(#facc15, #854d0e)"
+        outline="2px solid AccentColor"
         scale=1.02
       text "Open card"
 ```
@@ -581,15 +630,24 @@ On the web, Android and Linux it changes at once unless the element has a [`tran
 | `:hover` with `color` or `border-color` | Yes | Not yet | Not yet | Yes | Yes |
 | `:hover` with `box-shadow` or `outline` | Yes | Not yet | Not yet | Not yet | Not yet |
 | `:hover` with `#name:`, a child's rows | Yes | Not yet | Not yet | Yes | Yes |
-| `:focus-visible` with `background-color`, `opacity` or `scale` | Yes | Not yet | Yes, with the same colour limits as `:hover` | Not yet | Yes |
+| `:focus-visible` with `background-color`, `opacity` or `scale` | Yes | Yes, with a literal colour or `light-dark()` | Yes, with the same colour limits as `:hover` | Not yet | Yes |
 | `:focus-visible` with `color`, `border-color` or `#name:` | Yes | Not yet | Not yet | Not yet | Yes |
-| `:focus-visible` with `box-shadow` or `outline` | Yes | Not yet | Not yet | Not yet | Not yet |
+| `:focus-visible` with `outline` | Yes | Solid or `none` | Not yet | Not yet | Not yet |
+| `:focus-visible` with `box-shadow` | Yes | Not yet | Not yet | Not yet | Not yet |
 | `:active` with `background-color` | Yes | Yes | Yes | Yes | Yes |
 | `:active` with `opacity` or `scale` | Yes | Yes | Yes | Yes | Yes |
 | `:active` with `color` or `cursor` | Yes | Refused | Refused | Refused | Refused |
 | `:active` with `#name:`, a child's rows | Yes | Yes | Not yet | Yes | Yes |
 | `:has(:active)` | Yes | Yes | Refused | Refused | Refused |
 | `:disabled`, `:checked`, `:destructive` | Yes | Yes | Yes | Yes | Yes |
+
+The table describes the default renderer and leaves out Windows:
+
+- **With either renderer,** Windows draws `:disabled`, `:checked` and `:destructive`. It refuses `:has(:active)`, and `#name:` in `:active`.
+- **With the default renderer,** Windows accepts `:hover` and `:focus-visible` without drawing them, and refuses `:active`.
+- **With the [uniform renderer](platforms/windows.md#before-you-ship),** Windows draws `background-color`, `color`, `border-color` and `opacity` in `:hover` and `:focus-visible`, also under `#name:`, and refuses `scale` there. In `:active` it draws `background-color` and refuses the other rows.
+
+With the uniform renderer, Android leaves out `:hover`, and Linux leaves out `scale` in `:hover`, `:focus-visible` and `:active`.
 
 To highlight a whole row while either button is held, put `:has(:active)` on the row. Use `appearance="none"` so the buttons let the background show through. They keep their own actions and accessibility labels.
 
@@ -1017,7 +1075,7 @@ component App:
       image "symbol:icon.split" aria-label="Split view" width=24 height=24 color="AccentColor"
 ```
 
-With a template SVG at `assets/icons/split.svg`, this app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. A template SVG holds filled `<path>` elements in one opaque colour under the `<svg>`'s `viewBox`, all with one `fill-rule` (`nonzero` or `evenodd`), and no stroke, transform, opacity or other element. It is at most 64 KiB. When `app.json` lists hosts under `host`, `exact check` refuses an icon that one of them cannot draw (`forma-icon-missing`): an icon with `sf` needs a `role` or `svg` for the web, Android, Linux and Windows.
+With a template SVG at `assets/icons/split.svg`, this app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. A template SVG holds filled `<path>` elements in one opaque colour under the `<svg>`'s `viewBox`, all with one `fill-rule` (`nonzero` or `evenodd`), and no stroke, transform, opacity or other element. It is at most 64 KiB. When `app.json` lists hosts under `host`, `exact check` refuses an icon that one of them cannot draw (`forma-icon-missing`): an icon with `sf` needs a `role` or `svg` for the web, Android, Linux and Windows. A check or a build that names Android also refuses an `svg` that is no template (`forma-icon-svg`), because Android would leave it blank. For an icon drawn with strokes, outline the strokes into filled paths.
 
 | Source | Web | iOS | macOS | Android | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -1197,6 +1255,29 @@ component App:
 
 If either button needs more than its half, the second button moves to the next line. Each button then grows to fill its line. Resizing keeps both buttons in place in the view tree, so there is only one copy of each action. A title wider than the whole row still needs more room.
 
+To keep the buttons side by side on standalone iOS and macOS, run `exact module install fit-actions` in the app directory. Give each action a distinct `id` and the same number of titles, in order of preference.
+
+```contract
+use { fit-actions, FitAction } from "local/fit-actions"
+
+component App:
+  state picked = ""
+  derive choices = [
+    FitAction(id="hard", titles=["Beaucoup trop difficile", "Trop\ndifficile"], symbol=some("minus")),
+    FitAction(id="easy", titles=["Trop facile", "Trop\nfacile"], symbol=none),
+  ]
+  action choose(value: string):
+    picked = value
+  view:
+    column:
+      fit-actions items=choices activated=choose width="100%" min-height=1
+      text picked
+```
+
+The row divides its width equally after spacing the buttons 8 points apart. Set `spacing` to change that distance. The row tries the first titles together, including symbols and button insets. If any button needs more room, the whole row tries the next titles. If the last set still needs more room, its titles wrap and the row grows to the tallest button. The gap disappears when it would take up the entire row. Use `\n` for an explicit line break.
+
+Widening the row restores the first set that fits. Each button keeps its focus and its first title as its accessible name. On macOS, Tab visits the buttons when Keyboard Navigation is enabled in the app or system settings. A press sends the action's `id` to `activated`.
+
 ## Pin a header or button to the window
 
 Use `position="fixed"` to keep a box in view while the page, or a `scroll` around it, moves. It works on the web and in Linux windows. The header takes no space in the page, so give `main` enough top padding to show the first line below it.
@@ -1231,7 +1312,7 @@ iOS, Android, macOS and Windows refuse `position="fixed"`. There, use `position=
 | `titlebar-area-x`, `-y`, `-width`, `-height` | The title bar's area beside the window's controls. |
 | `-exact-display-corner-radius` | The largest corner radius of the display. See [below](#follow-the-corners-of-the-display). |
 
-An unknown name is refused with `lower-attr-value`, which lists the names. There is no `env(keyboard-inset-height)`: `exactViewport()` reports the keyboard's height as `keyboardHeight`, and the safe area as `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft`. On an iPhone these are 0 without `viewport-fit="cover"`, because the page and its dialogs already start inside the safe area.
+An unknown name is refused with `lower-attr-value`, which lists the names. There is no `env(keyboard-inset-height)`: `exactViewport()` reports the keyboard's height as `keyboardHeight`, and the safe area as `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft`. On an iPhone these are 0 without `viewport-fit="cover"`, because the page and its dialogs already start inside the safe area. With `cover`, the page and [a dialog with a background of its own](interactions.md#dialogs-menus-and-sheets) start at the edges of the window.
 
 Do not add `keyboardHeight` to an iOS or Android page as padding. The page already ends at the keyboard, and `keyboardHeight` still counts the whole keyboard, so the space would be there twice. On iOS only a `modal` route needs it: in an app that reads `keyboardHeight`, that page keeps its height. To make the room yourself, write `interactive-widget="resizes-visual"` on the app's root. The page then keeps its height on iOS and Android, as in a browser, and `padding-bottom=viewport.keyboardHeight` lifts what stands at its end. Linux refuses that value. On an iPhone without `viewport-fit="cover"` that leaves 34 points more than needed, because the page ends above the home indicator.
 

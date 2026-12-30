@@ -11,10 +11,19 @@ fn standalone_reminders_and_badges_link_only_the_calls_they_make() {
         let links = |name| sources.iter().any(|path| path.ends_with(name));
         assert_eq!(links("ExactNotifications.swift"), calls("scheduleLocal"));
         assert!(!links("ReminderShows.swift"));
+        assert!(!links("NotificationActions.swift"));
         assert_eq!(links("CancelProvider.swift"), calls("cancelLocal"));
         assert_eq!(
             links("SettingsProvider.swift"),
             calls("notificationSettings")
+        );
+        assert_eq!(
+            links("NotificationStatus.swift"),
+            calls("notificationStatus")
+        );
+        assert_eq!(
+            links("RequestPermission.swift"),
+            calls("requestNotificationPermission")
         );
         let badge = calls("setAppBadge");
         assert_eq!(links("BadgeProvider.swift"), badge && host == "ios");
@@ -77,6 +86,12 @@ fn check_reminder_providers(check: impl Fn(&str, &Packages)) {
     let schedule = r#"scheduleLocal(id="review", title="Read", body="Chapter 3", at=due, requestPermission=true)"#;
     let cancel = r#"cancelLocal(id="review")"#;
     let (show, clear) = ("setAppBadge(count=3)", "clearAppBadge()");
+    check_calls("notificationStatus", &["refresh permission"], &check);
+    check_calls(
+        "requestNotificationPermission",
+        &["send answer = requestNotificationPermission()"],
+        &check,
+    );
     check_calls(
         "notificationSettings",
         &["send settings = notificationSettings()"],
@@ -107,8 +122,17 @@ fn check_calls(names: &str, calls: &[&str], check: &impl Fn(&str, &Packages)) {
     use exact_pkg_notifications::PACKAGE_ID;
     let app = tempfile::tempdir().unwrap();
     let entry = app.path().join("app.contract");
-    let settings = names.contains("notificationSettings");
-    let (shape, mutation) = if settings {
+    let (shape, mutation) = if names == "notificationStatus" {
+        (
+            "NotificationStatus, ",
+            "  resource permission = notificationStatus() as shape NotificationStatus\n",
+        )
+    } else if names == "requestNotificationPermission" {
+        (
+            "NotificationStatus, ",
+            "  mutation answer as shape NotificationStatus\n",
+        )
+    } else if names.contains("notificationSettings") {
         (
             "NotificationSettings, ",
             "  mutation settings as shape NotificationSettings\n",
@@ -250,7 +274,11 @@ component App:
         registry.clear();
         package.link_notifications(true, &plan, false, true, &mut registry, &mut Vec::new());
         assert!(registry.contains("view.modals.group(of: controller)"));
-        assert_eq!(package.operations.len(), if local { 3 } else { 2 });
+        assert_eq!(package.operations.len(), if local { 4 } else { 3 });
+        assert!(package
+            .operations
+            .iter()
+            .any(|op| op.name == "pushSubscription"));
         assert!(package
             .operations
             .iter()
@@ -261,6 +289,42 @@ component App:
             .err()
             .unwrap()
             .contains("notifications.push"));
+    }
+}
+
+#[test]
+fn reading_the_push_subscription_links_the_registration() {
+    use exact_pkg_notifications::PACKAGE_ID;
+    let app = tempfile::tempdir().unwrap();
+    let entry = app.path().join("app.contract");
+    let source = format!(
+        r#"use PushSubscription, pushSubscription from "{PACKAGE_ID}"
+component App:
+  resource current = pushSubscription() as shape PushSubscription?
+  view:
+    text "Settings"
+"#
+    );
+    fs::write(&entry, source).unwrap();
+    let json = serde_json::json!({
+        "app":{"name":"Reader","id":"dev.exact.reader"},
+        "packages":[PACKAGE_ID], "grants":["notifications.push"]
+    });
+    fs::write(app.path().join("app.json"), json.to_string()).unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let package = ios(&plan, app.path()).unwrap();
+    let mut sources = package.providers[0].sources.clone();
+    package.link_notifications(true, &plan, false, false, &mut String::new(), &mut sources);
+    for name in [
+        "PushProvider.swift",
+        "PushRequest.swift",
+        "PushDelegate.swift",
+    ] {
+        assert!(sources.iter().any(|path| path.ends_with(name)), "{name}");
     }
 }
 
@@ -309,6 +373,136 @@ fn quiet_push_requires_routes_and_push_registration() {
 }
 
 #[test]
+fn reply_buttons_need_an_immediate_apple_reminder_and_a_click_handler() {
+    let app = root().join("modules/packages/notifications/tests/replies");
+    let entry = app.join("app.contract");
+    for host in ["ios", "macos"] {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&entry, host).unwrap()
+        else {
+            panic!()
+        };
+        let packages = if host == "ios" {
+            ios(&plan, &app)
+        } else {
+            macos(&plan, &app)
+        }
+        .unwrap();
+        assert!(packages.providers[0]
+            .sources
+            .iter()
+            .any(|p| p.ends_with("NotificationActions.swift")));
+    }
+    for (host, fix) in [
+        ("web", "Remove actions"),
+        ("android", "Remove actions"),
+        ("linux", "Remove actions"),
+        ("windows", "no notification provider"),
+    ] {
+        let errors = contract::compile_path_ported_for_target(&entry, host)
+            .err()
+            .unwrap();
+        assert!(format!("{errors:?}").contains(fix), "{host}: {errors:?}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    fs::copy(app.join("app.json"), dir.path().join("app.json")).unwrap();
+    let source = fs::read_to_string(entry).unwrap();
+    let entry = dir.path().join("app.contract");
+    let (_, actions) = source.split_once("actions=").unwrap();
+    let (buttons, _) = actions.split_once(']').unwrap();
+    let wrapped = format!("some({buttons}])");
+    let list = format!("{buttons}]");
+    for (from, to, fix) in [
+        (list.as_str(), "some([])", "type-option-option"),
+        (list.as_str(), wrapped.as_str(), "type-option-option"),
+        (" notificationclick=receive", "", "Bind notificationclick"),
+        (
+            r#"some("Where did you find it?")"#,
+            "none",
+            "textInputButtonTitle",
+        ),
+        (r#"some("Send")"#, r#"some(" ")"#, "textInputButtonTitle"),
+        (r#"title="Reply""#, "title=heard", "literal fields"),
+        (r#"action="reply""#, r#"action="""#, "distinct"),
+        (
+            r#"action="reply""#,
+            r#"action="com.apple.UNNotificationDefaultActionIdentifier""#,
+            "reserved",
+        ),
+        (
+            r#"action="reply""#,
+            r#"action="com.apple.UNNotificationDismissActionIdentifier""#,
+            "reserved",
+        ),
+        ("actions=", "at=1000, actions=", "Omit at"),
+        ("actions=", r#"daily="08:30", actions="#, "Omit at"),
+        ("actions=", r#"tapUrl="/", actions="#, "Omit at"),
+    ] {
+        fs::write(&entry, source.replace(from, to)).unwrap();
+        let errors = contract::compile_path_ported_for_target(&entry, "ios")
+            .err()
+            .unwrap();
+        assert!(format!("{errors:?}").contains(fix), "{errors:?}");
+    }
+}
+
+#[test]
+fn empty_reply_buttons_keep_the_plain_reminder_provider() {
+    use exact_pkg_notifications::PACKAGE_ID;
+    let app = root().join("modules/packages/notifications/tests/replies");
+    let dir = tempfile::tempdir().unwrap();
+    fs::copy(app.join("app.json"), dir.path().join("app.json")).unwrap();
+    let entry = dir.path().join("app.contract");
+    for actions in ["none", "[]"] {
+        fs::write(
+            &entry,
+            format!(
+                r#"use scheduleLocal from "{PACKAGE_ID}"
+component App:
+  action post:
+    scheduleLocal(id="gate", title="Visitor", actions={actions})
+  view:
+    button "Post" press=post
+"#
+            ),
+        )
+        .unwrap();
+        for host in ["android", "linux", "web", "ios", "macos"] {
+            let contract::PortCompiled::Ordinary(plan, _) =
+                contract::compile_path_ported_for_target(&entry, host).unwrap()
+            else {
+                panic!()
+            };
+            let packages = match host {
+                "ios" => ios(&plan, dir.path()),
+                "macos" => macos(&plan, dir.path()),
+                _ => continue,
+            }
+            .unwrap();
+            assert!(!packages.providers[0]
+                .sources
+                .iter()
+                .any(|p| p.ends_with("NotificationActions.swift")));
+        }
+    }
+}
+
+#[test]
+fn reply_buttons_accept_static_templates() {
+    let app = root().join("modules/packages/notifications/tests/replies");
+    let dir = tempfile::tempdir().unwrap();
+    fs::copy(app.join("app.json"), dir.path().join("app.json")).unwrap();
+    let entry = dir.path().join("app.contract");
+    let source = fs::read_to_string(app.join("app.contract")).unwrap();
+    let source = source.replace(r#""Reply""#, "`Reply`").replace(
+        "  action post:",
+        "  action post:\n    scheduleLocal(id=\"later\", title=\"Later\", at=1000, actions=[])",
+    );
+    fs::write(&entry, source).unwrap();
+    contract::compile_path_ported_for_target(&entry, "ios").unwrap();
+}
+
+#[test]
 fn reminder_click_links_the_delegate_without_a_route() {
     let app = root().join("modules/packages/notifications/tests/clicks");
     let entry = app.join("app.contract");
@@ -331,7 +525,7 @@ fn reminder_click_links_the_delegate_without_a_route() {
             .iter()
             .any(|s| s.ends_with("NotificationClicks.swift")));
     }
-    let errors = contract::compile_path_ported_for_target(&entry, "web")
+    let errors = contract::compile_path_ported_for_target(&entry, "android")
         .err()
         .unwrap();
     assert!(format!("{errors:?}").contains("notificationclick"));
@@ -362,14 +556,35 @@ fn only_declared_push_buttons_link_their_sender() {
 }
 
 #[test]
-fn remote_notification_follows_the_mode_or_the_root_event() {
+fn remote_notification_requires_the_grant_and_mode_for_a_root_wake() {
     use exact_apple_stamp::plist::{render_info_plist, PlistOptions};
     use exact_apple_stamp::SdkTarget;
     let app = tempfile::tempdir().unwrap();
     let path = app.path().join("app.json");
     let mut doc = serde_json::json!({"app":{"id":"org.example.sync","name":"Sync"},"grants":["notifications.push"]});
-    let base = contract::compile("component App:\n  view:\n    text \"Sync\"\n").unwrap();
-    let mut builder = exact_plan::builder::PlanBuilder::from_plan(base);
+    let plain = contract::compile("component App:\n  view:\n    text \"Sync\"\n").unwrap();
+    let entry = root().join("modules/packages/notifications/tests/wake/app.contract");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let [event] = plan.module_events.as_slice() else {
+        panic!()
+    };
+    assert_eq!(
+        (plan.str(event.raised), event.hold, event.budget),
+        ("wake", 1, 25000)
+    );
+    for host in ["macos", "android", "web", "linux", "windows"] {
+        let Err(error) = contract::compile_path_ported_for_target(&entry, host) else {
+            panic!("pushmessage was accepted on {host}")
+        };
+        assert!(
+            format!("{error:?}").contains("pushmessage"),
+            "{host}: {error:?}"
+        );
+    }
     let check = |plan: &Plan, doc: &serde_json::Value, enabled: bool| {
         fs::write(&path, doc.to_string()).unwrap();
         let packages = ios(plan, app.path()).unwrap();
@@ -388,27 +603,131 @@ fn remote_notification_follows_the_mode_or_the_root_event() {
         );
         assert_eq!(signing.plist(false).contains("aps-environment"), enabled);
     };
-    check(builder.plan(), &doc, false);
+    check(&plain, &doc, false);
     doc["host"]["ios"]["backgroundModes"] = serde_json::json!(["remote-notification"]);
-    check(builder.plan(), &doc, true);
-    doc["host"]["ios"]["backgroundModes"] = serde_json::json!([]);
-    builder.module_event(
-        ("", exact_pkg_notifications::PACKAGE_ID),
-        "pushmessage",
-        exact_plan::ActionsId(0),
-        "wake",
-        1,
-        25000,
+    check(&plain, &doc, true);
+    check(&plan, &doc, true);
+    let errors = crate::admit_ios_plan(&plan, app.path(), true).unwrap_err();
+    assert!(errors.iter().any(|e| e.message.contains("pushmessage")));
+    for missing in ["notifications.push", "remote-notification"] {
+        let mut broken = doc.clone();
+        if missing == "notifications.push" {
+            broken["grants"] = serde_json::json!([]);
+        } else {
+            broken["host"]["ios"]["backgroundModes"] = serde_json::json!([]);
+        }
+        fs::write(&path, broken.to_string()).unwrap();
+        let errors = ios(&plan, app.path()).err().unwrap();
+        assert!(format!("{errors:?}").contains(missing), "{errors:?}");
+        let errors = crate::admit_ios_plan(&plan, app.path(), false).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.message.contains(missing)),
+            "{errors:?}"
+        );
+    }
+}
+
+fn push_app() -> (tempfile::TempDir, String) {
+    let fixture = root().join("modules/packages/notifications/tests/wake");
+    let app = tempfile::tempdir().unwrap();
+    fs::copy(fixture.join("app.json"), app.path().join("app.json")).unwrap();
+    (
+        app,
+        fs::read_to_string(fixture.join("app.contract")).unwrap(),
+    )
+}
+
+fn push_plan(app: &Path, source: &str) -> Plan {
+    let entry = app.join("app.contract");
+    fs::write(&entry, source).unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    plan
+}
+
+#[test]
+fn pushmessage_needs_a_standalone_single_window_in_checks_and_builds() {
+    use crate::build::{core_product::Selected, BuildAction};
+    let (app, source) = push_app();
+    let single = push_plan(app.path(), &source);
+    let routes = "routes nav:\n  inbox \"/\"\n  visitor \"/visitor\" window=new\n  notfound\n";
+    let multi = push_plan(
+        app.path(),
+        &source.replace("component App:", &format!("{routes}component App:")),
     );
-    check(builder.plan(), &doc, true);
-    doc["grants"] = serde_json::json!([]);
-    fs::write(path, doc.to_string()).unwrap();
-    let errors = ios(builder.plan(), app.path()).err().unwrap();
-    assert!(format!("{errors:?}").contains("notifications.push"));
-    let errors = crate::admit_ios_plan(builder.plan(), app.path(), false).unwrap_err();
+    let errors = crate::admit_ios_plan(&multi, app.path(), false).unwrap_err();
     assert!(errors
         .iter()
-        .any(|e| e.message.contains("notifications.push")));
+        .any(|e| e.message == local::PUSH_MESSAGE_REFUSAL));
+    let configure = |plan: &Plan, canvas, world, origin| {
+        let mut own = Selected::of(&BuildAction::Link);
+        own.set_worlds(world);
+        own.configure_plan_providers(plan, &serde_json::Value::Null, (canvas, false, origin))
+            .map(|()| own.config.uikit.push_wakes)
+    };
+    assert!(configure(&single, false, false, false).unwrap());
+    for (plan, canvas, world, origin) in [
+        (&multi, false, false, false),
+        (&single, true, false, false),
+        (&single, false, true, false),
+        (&single, false, false, true),
+    ] {
+        let error = configure(plan, canvas, world, origin).unwrap_err();
+        assert!(
+            error.to_string().contains(local::PUSH_MESSAGE_REFUSAL),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn pushmessage_refuses_window_workers_and_sends_from_reply_handlers() {
+    let (app, source) = push_app();
+    fs::write(
+        app.path().join("app.ts"),
+        "export function save(id: string): string { return id; }",
+    )
+    .unwrap();
+    let source = source
+        .replace(
+            "  view:",
+            "  action manual:\n    send result = save(seen)\n  view:",
+        )
+        .replace(
+            "      text seen",
+            "      text seen\n      button \"Save\" press=manual",
+        );
+    let check =
+        |source: &str| crate::admit_ios_plan(&push_plan(app.path(), source), app.path(), false);
+    check(&source).unwrap();
+    let errors = check(&source.replace("refresh(e.data)", "save(e.data)")).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.message.contains("pushmessage")
+            && e.message.contains("save")
+            && e.message.contains("HTTP")),
+        "{errors:?}"
+    );
+    let follow = |handler: &str| source.replace("string queue", &format!("string queue{handler}"));
+    check(&follow(" then done\n  action done:\n    seen = \"done\"")).unwrap();
+    for (when, handler) in [
+        ("then", " then done\n  action done:\n    "),
+        ("on failed", "\n    on failed(e):\n      "),
+    ] {
+        for name in ["save", "refresh"] {
+            let body =
+                format!("{handler}send next = {name}(seen)\n  mutation next as shape string");
+            let errors = check(&follow(&body)).unwrap_err();
+            assert!(
+                errors.iter().any(|e| e.message.contains("pushmessage")
+                    && e.message.contains(when)
+                    && e.message.contains(name)),
+                "{errors:?}"
+            );
+        }
+    }
 }
 
 #[test]

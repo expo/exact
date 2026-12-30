@@ -290,6 +290,7 @@ class ExactCanvasView(
         if (INTEREST) followHint()
         if (SNAP_CHANGES) snaps?.noteStarts()
         if (PULL_REFRESH) scene.showRefreshing()
+        if (FOCUS_GROUPS) recoverGroup()
         if (KEY_SURFACES) syncKeys()
         invalidate()
         ax.onSceneUpdated()
@@ -298,6 +299,7 @@ class ExactCanvasView(
     }
 
     internal fun scrolledLocally(node: SceneNode, syncOverlays: Boolean = true) {
+        if (POINTER_EVENTS) pointers.recheck()
         if (SCROLL_ZOOM) node.rememberZoomOffset()
         if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
         if (ripple.targetId != 0) ripple.cancel()
@@ -305,6 +307,7 @@ class ExactCanvasView(
         if (syncOverlays) onLocalScroll()
         // Also a move along the axis that `scroll` does not report.
         if (SNAP_CHANGES) snaps?.moved(node)
+        if (FOCUS_GROUPS && node.canScrollX) groupScrolled(node)
         ax.scrolled(node)
     }
 
@@ -333,7 +336,10 @@ class ExactCanvasView(
 
     /** Neither an element nor a GPU surface hears more of the touch. */
     internal fun takeAwayPointers() {
-        if (POINTER_EVENTS) pointers.takeAway()
+        if (POINTER_EVENTS) {
+            pointers.clearHover()
+            pointers.takeAway()
+        }
         if (APP_SURFACES) cancelSurfaces()
     }
 
@@ -941,8 +947,9 @@ class ExactCanvasView(
         }
         if (ax.dispatchHoverEvent(event)) return true
         if (EXACT_NATIVE_VIEWS_ENABLED && ax.lastHoverWasNativePassthrough) return false
+        val crossing = POINTER_EVENTS && pointers.hover(event)
         if (INTEREST) hoverHint(event)
-        if (super.dispatchHoverEvent(event) || INTEREST && hintAnchor != null) return true
+        if (super.dispatchHoverEvent(event) || crossing || INTEREST && hintAnchor != null) return true
         if (EXACT_NATIVE_VIEWS_ENABLED && ax.isTouchExplorationActive() && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return false
         return EXACT_NATIVE_VIEWS_ENABLED && isPointOverContractOverlay(event)
     }

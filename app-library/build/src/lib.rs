@@ -1,12 +1,23 @@
 //! Shared package builder for compiled app code (`app.rs`, `app.c`, `app.swift`, `app.kt`) beside
 //! `app.contract` (LLP 1279 D2, D5, D6).
 mod c;
+pub mod capabilities;
+mod cargo_toml;
+pub mod codegen;
+pub mod direct;
+mod host_test;
 mod kotlin;
+pub mod rust_naming;
 mod swift;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod typed_tests;
 
 pub use c::c_headers;
+pub use capabilities::Host;
+pub use codegen::{ContractPlans, StringEnumDecl, TaggedEnumDecl, TaggedVariantDecl};
+pub use host_test::{build_host_library, BuiltHostLibrary};
 pub use kotlin::{check_kotlin_tools, check_kotlin_wasm_tools, KotlinDevCompiler};
 
 use oxc_allocator::Allocator;
@@ -21,14 +32,6 @@ use std::{
 };
 
 pub const FILE: &str = "app.rs";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Host {
-    Macos,
-    Ios,
-    Android,
-    Web,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
@@ -49,6 +52,15 @@ struct ExportForm {
 
 impl Language {
     pub const ALL: [Self; 4] = [Self::Rust, Self::C, Self::Swift, Self::Kotlin];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Rust => "rust",
+            Self::C => "c",
+            Self::Swift => "swift",
+            Self::Kotlin => "kotlin",
+        }
+    }
 
     pub const fn file_name(self) -> &'static str {
         match self {
@@ -96,29 +108,18 @@ impl Language {
         }
     }
 
-    /// Refuses a language on a host that does not support it with one actionable sentence.
+    /// Refuses a language on a host that does not support it with the sentence from
+    /// `app-library/tables/capabilities.toml` (P15).
     pub fn check_host(self, host: Host) -> Result<(), String> {
-        let (host_name, alt) = match (self, host) {
-            (Self::Kotlin, Host::Macos) => ("macOS", "app.swift, app.rs, app.c or app.ts"),
-            (Self::Kotlin, Host::Ios) => ("iOS", "app.swift, app.rs, app.c or app.ts"),
-            (Self::Swift, Host::Android) => ("Android", "app.kt, app.rs, app.c or app.ts"),
-            (Self::Swift, Host::Web) => ("The web", "app.kt, app.rs, app.c or app.ts"),
-            _ => return Ok(()),
-        };
-        let file = self.file_name();
-        let on = if host == Host::Web {
-            "the web"
-        } else {
-            host_name
-        };
-        Err(format!(
-            "{host_name} cannot build {file} yet; remove {file} or use {alt} on {on}."
-        ))
+        capabilities::check_capability("resource", self.id(), host)
     }
 
     /// The exported source names declared in the text of this language's app file. The export
     /// line must start in column 0 and appear exactly once.
     pub fn sources_in(self, text: &str) -> Result<Vec<String>, String> {
+        if self == Self::Rust {
+            return Ok(direct::parse_export_header(text)?.sources);
+        }
         let form = self.export_form();
         let file = self.file_name();
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -279,7 +280,7 @@ fn scan_call_items(rest: &str, after_colon: bool) -> Option<Vec<String>> {
     None
 }
 
-fn is_ident(arg: &str) -> bool {
+pub(crate) fn is_ident(arg: &str) -> bool {
     let mut chars = arg.chars();
     let Some(first) = chars.next() else {
         return false;
@@ -339,6 +340,11 @@ pub fn sources(app: &Path) -> Result<Vec<String>, String> {
     lang.sources_in(&text)
 }
 
+/// The sources that an `app.rs` text names.
+pub fn sources_in(text: &str) -> Result<Vec<String>, String> {
+    Language::Rust.sources_in(text)
+}
+
 /// Value export names declared by `app.ts`, following relative `export * from '...'` re-exports
 /// inside `app`.
 pub fn ts_exported_names_in(app: &Path) -> Result<BTreeSet<String>, String> {
@@ -346,6 +352,68 @@ pub fn ts_exported_names_in(app: &Path) -> Result<BTreeSet<String>, String> {
     let mut exports = BTreeSet::new();
     collect_ts_exports(app, &app.join("app.ts"), &mut visited, &mut exports)?;
     Ok(exports)
+}
+
+/// Whether `app.ts` (or a relative local module it imports) imports `"exact:app"` or
+/// `"exact:table"`. Syntax errors return `Ok(false)` so the TypeScript build reports them.
+pub fn ts_imports_direct(app: &Path) -> Result<bool, String> {
+    let entry = app.join("app.ts");
+    if !entry.is_file() {
+        return Ok(false);
+    }
+    let mut visited = BTreeSet::new();
+    collect_ts_direct_imports(app, &entry, &mut visited)
+}
+
+/// Whether `app` has an `app.rs` exporting direct functions imported by `app.ts`.
+pub fn uses_direct(app: &Path) -> bool {
+    matches!(detect(app), Ok(Some((Language::Rust, _))))
+        && ts_imports_direct(app).unwrap_or(false)
+        && direct::inspect(app).is_ok_and(|surface| !surface.functions.is_empty())
+}
+
+pub(crate) fn refuse_non_rust_direct(lang: Language) -> String {
+    capabilities::check_capability("direct", lang.id(), Host::Hostless)
+        .expect_err("non-Rust direct capability is refused in capabilities.toml")
+}
+
+fn collect_ts_direct_imports(
+    root: &Path,
+    file: &Path,
+    visited: &mut BTreeSet<PathBuf>,
+) -> Result<bool, String> {
+    let key = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    if !visited.insert(key) {
+        return Ok(false);
+    }
+    let source = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let allocator = Allocator::default();
+    let st = SourceType::from_path(file).unwrap_or_else(|_| SourceType::ts());
+    let parsed = OxcParser::new(&allocator, &source, st).parse();
+    if !parsed.diagnostics.is_empty() {
+        return Ok(false);
+    }
+    let Some(dir) = file.parent() else {
+        return Ok(false);
+    };
+    let root_canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    for spec in parsed.module_record.requested_modules.keys() {
+        let spec = spec.as_str();
+        if matches!(spec, "exact:app" | "exact:table") {
+            return Ok(true);
+        }
+        if !(spec.starts_with("./") || spec.starts_with("../")) {
+            continue;
+        }
+        if let Some(target) = resolve_local_ts(dir, spec) {
+            let canon = target.canonicalize().unwrap_or_else(|_| target.clone());
+            if canon.starts_with(&root_canon) && collect_ts_direct_imports(root, &target, visited)?
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn collect_ts_exports(
@@ -429,9 +497,10 @@ fn resolve_local_ts(dir: &Path, spec: &str) -> Option<PathBuf> {
     None
 }
 
-/// Shared source-ownership check for all hosts: refuses sibling `.swift`/`.kt` files and refuses
-/// any source in `plan_sources` that both `app.<lang>` and `app.ts` export. Extra sources exported
-/// by `app.<lang>` for another host, preview, or widget are allowed.
+/// Shared source-ownership check for all hosts: refuses sibling `.swift`/`.kt` files, refuses
+/// `exact:app` / `exact:table` imports beside non-Rust app code, and refuses any source in
+/// `plan_sources` that both `app.<lang>` and `app.ts` export. Extra sources exported by
+/// `app.<lang>` for another host, preview, or widget are allowed.
 pub fn check_sources(
     app: &Path,
     lang: Language,
@@ -462,6 +531,9 @@ pub fn check_sources(
                 ));
             }
         }
+    }
+    if lang != Language::Rust && ts_imports_direct(app)? {
+        return Err(refuse_non_rust_direct(lang));
     }
     let path = app.join(file);
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -501,15 +573,14 @@ pub fn grants(manifest: &serde_json::Value) -> Result<String, String> {
     Ok(lines.join("\n"))
 }
 
-/// Whether the requests of the code can use plain HTTP to this machine or the local network
-/// (LLP 1133.036 D5).
-pub fn sends_plain_http(manifest: &serde_json::Value) -> Result<bool, String> {
+/// Where the requests of the code can use plain HTTP (LLP 1133.036 D5).
+pub fn plain_http(manifest: &serde_json::Value) -> Result<exact_grants::PlainHttp, String> {
     let grants = grants(manifest)?;
     let fetch = grants
         .lines()
         .filter(|line| capability(line) == "net.fetch");
     let fetch = fetch.collect::<Vec<_>>().join("\n");
-    Ok(exact_grants::GrantSet::parse(&fetch)?.allows_plain_http())
+    Ok(exact_grants::GrantSet::parse(&fetch)?.plain_http())
 }
 
 /// Writes the C file that names the libraries of this app, its grants, and the source names the
@@ -735,6 +806,36 @@ pub(crate) fn write_depfile<'a>(
     fs::write(&dep, line.as_bytes()).map_err(|e| format!("{}: {e}", dep.display()))
 }
 
+/// The shared build folder that `exact check` and `exact test` reuse for compiled app code
+/// (LLP 1279 D5, LLP 1279.000 D6).
+pub fn check_work_dir(app: &Path) -> PathBuf {
+    for apps in app.ancestors().filter(|p| p.ends_with("apps")) {
+        let Some(root) = apps.parent() else { continue };
+        if root.join("loop/tables/units.toml").is_file()
+            && root.join("cli/tables/operations.toml").is_file()
+        {
+            if let Ok(rel) = app.strip_prefix(root) {
+                return root.join("target/app-code-check").join(rel);
+            }
+        }
+    }
+    app.join(".exact/app-code-check")
+}
+
+/// The Rust/Clang target triple for the machine running `exact check` or `exact test`.
+pub fn host_target() -> String {
+    format!(
+        "{}-{}",
+        std::env::consts::ARCH,
+        match std::env::consts::OS {
+            "macos" => "apple-darwin",
+            "linux" => "unknown-linux-gnu",
+            "windows" => "pc-windows-msvc",
+            _ => "unknown-unknown",
+        }
+    )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CrateType {
     StaticLib,
@@ -769,12 +870,23 @@ pub struct Package<'a> {
     pub target: &'a str,
     pub crate_type: CrateType,
     pub env: &'a [(&'a str, &'a str)],
+    /// Whole-Contract and per-host plans for typed `app.rs` (`exact_types`). Required for `app.rs`.
+    pub plans: Option<&'a ContractPlans>,
 }
 
 pub struct Built {
     pub library: PathBuf,
     /// Every file that it was compiled from.
     pub files: Vec<PathBuf>,
+}
+
+struct PreparedRust {
+    manifest: PathBuf,
+    work: PathBuf,
+    app: PathBuf,
+    package: PathBuf,
+    author: cargo_toml::AuthorManifest,
+    extra_files: Vec<PathBuf>,
 }
 
 impl Package<'_> {
@@ -798,7 +910,28 @@ impl Package<'_> {
         }
     }
 
-    fn build_rust(&self, release: bool) -> Result<Built, String> {
+    /// Type-checks `app.rs` with `cargo check` (and validates `Cargo.toml`/`Cargo.lock`).
+    /// Updates `Cargo.lock` in non-release checks and requires `--locked` in release checks.
+    pub fn check(&self, release: bool) -> Result<(), String> {
+        let lock = lock_work(self.work)?;
+        self.check_with_lock(release, &lock)
+    }
+
+    pub fn check_with_lock(&self, release: bool, _lock: &WorkLock) -> Result<(), String> {
+        let Some((Language::Rust, _)) = detect(self.app)? else {
+            return Ok(());
+        };
+        let prep = self.prepare_rust(release)?;
+        let cargo = self.cargo_command(&prep, "check", release);
+        let res = run(cargo, "check app.rs");
+        if res.is_ok() {
+            prep.author
+                .sync_lock_after(&prep.app, &prep.package, release)?;
+        }
+        res
+    }
+
+    fn prepare_rust(&self, release: bool) -> Result<PreparedRust, String> {
         // Cargo runs in another folder.
         let absolute = |path: &Path| {
             path.canonicalize()
@@ -807,34 +940,77 @@ impl Package<'_> {
         fs::create_dir_all(self.work.join("package")).map_err(|e| e.to_string())?;
         let (app, work) = (absolute(self.app)?, absolute(self.work)?);
         let package = work.join("package");
-        let path = |path: &Path| toml::Value::try_from(path).map_err(|e| e.to_string());
+        let path_toml = |path: &Path| toml::Value::try_from(path).map_err(|e| e.to_string());
         let release_profile = if self.target.starts_with("wasm32") {
             "opt-level = \"z\"\nlto = true\ncodegen-units = 1\npanic = \"abort\"\nstrip = true"
         } else {
             "opt-level = 3\nlto = true\ncodegen-units = 1"
         };
-        let manifest = format!(
+        let sdk_path = self.root.join("app-library/sdk");
+        let plans = self
+            .plans
+            .ok_or_else(|| "app.rs requires compiled Contract plans for exact_types.".to_owned())?;
+        let rs_text = fs::read_to_string(app.join(FILE))
+            .map_err(|e| format!("{}: {e}", app.join(FILE).display()))?;
+        let decl = direct::parse_export_header(&rs_text)?;
+        let direct_surface = direct::inspect_for_build(&app, &rs_text)?;
+
+        // Generate `package/types` (`exact_types` crate).
+        let types_dir = package.join("types");
+        fs::create_dir_all(types_dir.join("src")).map_err(|e| e.to_string())?;
+        let sdk_toml = path_toml(&sdk_path)?;
+        write_changed(
+            &types_dir.join("Cargo.toml"),
+            &format!(
+                "[package]\nname = \"exact-types\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n\
+                 [dependencies]\nexact-app = {{ path = {sdk_toml} }}\n"
+            ),
+        )?;
+        let types_src = codegen::render_types_crate(plans, &decl, &direct_surface)?;
+        write_changed(&types_dir.join("src/lib.rs"), &types_src)?;
+
+        // Validate and merge optional `<app>/Cargo.toml` and sync `<app>/Cargo.lock`.
+        let author = cargo_toml::load(&app)?;
+        author.sync_lock_before(&app, &package, release)?;
+        let deps_section = author.render_dependencies(&sdk_path)?;
+
+        let manifest_text = format!(
             "[package]\nname = \"exact-app-code\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n\
              [lib]\npath = {}\ncrate-type = [\"{}\"]\n\n\
-             [dependencies]\nexact-app = {{ path = {} }}\n\n\
+             {deps_section}\n\
              [profile.dev]\ndebug = \"line-tables-only\"\n\n\
              [profile.release]\n{release_profile}\n\n[workspace]\n",
-            path(&app.join(FILE))?,
+            path_toml(&app.join(FILE))?,
             self.crate_type.as_str(),
-            path(&self.root.join("app-library/sdk"))?,
         );
-        let file = package.join("Cargo.toml");
-        write_changed(&file, &manifest)?;
+        let manifest = package.join("Cargo.toml");
+        write_changed(&manifest, &manifest_text)?;
+
+        let extra_files = author.files.clone();
+        Ok(PreparedRust {
+            manifest,
+            work,
+            app,
+            package,
+            author,
+            extra_files,
+        })
+    }
+
+    fn cargo_command(&self, prep: &PreparedRust, subcommand: &str, release: bool) -> Command {
         let mut cargo = Command::new("cargo");
         // The checkout names the compiler.
         cargo
             .current_dir(self.root)
-            .args(["build", "--offline", "--quiet", "--target", self.target])
+            .arg(subcommand)
+            .args((!prep.author.present).then_some("--offline"))
+            .args((prep.author.present && release).then_some("--locked"))
+            .args(["--quiet", "--target", self.target])
             .args(release.then_some("--release"))
             .arg("--manifest-path")
-            .arg(&file)
+            .arg(&prep.manifest)
             .arg("--target-dir")
-            .arg(work.join("cargo"))
+            .arg(prep.work.join("cargo"))
             // Cargo then takes no flag or wrapper from the author's own configuration, such as one
             // that ends the app at a panic.
             .env("CARGO_ENCODED_RUSTFLAGS", "")
@@ -843,8 +1019,32 @@ impl Package<'_> {
         for &(key, value) in self.env {
             cargo.env(key, value);
         }
+        cargo
+    }
+
+    fn build_rust(&self, release: bool) -> Result<Built, String> {
+        let prep = self.prepare_rust(release)?;
+        let cargo = self.cargo_command(&prep, "build", release);
         run(cargo, "compile app.rs")?;
-        self.built_in("cargo", release)
+        prep.author
+            .sync_lock_after(&prep.app, &prep.package, release)?;
+        let mut extra = prep.extra_files;
+        let author_lock = prep.app.join("Cargo.lock");
+        if author_lock.is_file() && !extra.contains(&author_lock) {
+            extra.push(author_lock);
+        }
+        let extra_list: String = extra
+            .iter()
+            .map(|p| format!("{}\n", p.to_string_lossy()))
+            .collect();
+        write_changed(&prep.package.join("extra-files.txt"), &extra_list)?;
+        let mut built = self.built_in("cargo", release)?;
+        for file in extra {
+            if !built.files.contains(&file) {
+                built.files.push(file);
+            }
+        }
+        Ok(built)
     }
 
     /// What the last build made.
@@ -875,7 +1075,17 @@ impl Package<'_> {
             .join(self.crate_type.artifact(self.target));
         let record = library.with_extension("d");
         let text = fs::read_to_string(&record).map_err(|e| format!("{}: {e}", record.display()))?;
-        let files = depends(&text);
+        let mut files = depends(&text);
+        if dir == "cargo" {
+            if let Ok(extra) = fs::read_to_string(self.work.join("package/extra-files.txt")) {
+                for line in extra.lines().filter(|l| !l.is_empty()) {
+                    let path = PathBuf::from(line);
+                    if !files.contains(&path) {
+                        files.push(path);
+                    }
+                }
+            }
+        }
         Ok(Built { library, files })
     }
 }

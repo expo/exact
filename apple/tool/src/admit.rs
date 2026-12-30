@@ -112,10 +112,10 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.toggle-target", "Only the web and macOS report `toggle` on a popover. Change your state in the action that shows or hides this popover."),
         ("handlers.scrolldragend-target", "attach `scrolldragend=` to a `scroll` or `list`"),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
-        ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a filter such as `text/csv,.csv`."),
+        ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On Linux and on standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a filter such as `text/csv,.csv`."),
         ("handlers.dragend-event", "Take no `DragEvent` in this action. On iOS, macOS and Linux it carries `dropEffect`. Here, let the `drop` action record what happened."),
         ("value.prop.dataTransfer", "Only iOS, macOS and Linux keep a dragged item inside the app. Add `text` to `DataTransfer` and remove `effectAllowed` for a copy that other apps can also take, or offer a Move button here."),
-        ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a list such as `text/csv,.csv`. Only the web takes dragged text and links."),
+        ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On Linux and on standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a list such as `text/csv,.csv`. Only the web takes dragged text and links."),
         ("handlers.seeked-target", "Put `seeked` on a `video` in a standalone iOS or macOS app."),
         ("handlers.ratechange-target", "Put `ratechange` on a `video`. The speed of an `audio` changes only when the app binds another `playbackRate`."),
         ("handlers.audio-target", AUDIO_BUFFER_HINT),
@@ -173,12 +173,7 @@ fn transition_guidance(plan: &Plan, bindings: impl Iterator<Item = BindingsRow>)
         return TRANSITION_HINT.into();
     }
     let list = Vec::from_iter(names.iter().map(|name| format!("`{name}`"))).join(", ");
-    let instead = if names.contains("transform") {
-        " Instead of `transform`, set and transition `translate`, `scale` or `rotate`."
-    } else {
-        ""
-    };
-    format!("This host cannot transition {list}. It can transition `translate`, `scale`, `rotate`, `opacity`, `background-color` and a numeric `height`. Remove the other properties from the list.{instead}")
+    format!("This host cannot transition {list}. It can transition `transform`, `translate`, `scale`, `rotate`, `opacity`, `background-color` and a numeric `height`. Remove the other properties from the list.")
 }
 
 /// The iOS archive omits the scene colour table, even when the build host has one.
@@ -288,7 +283,8 @@ fn minute_picker_supported(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 pub const SPINBUTTON_REPAIR: &str = "Write the role on a `column`, `row` or `view` with `tabindex=0` and a `keydown` handler for `ArrowUp` and `ArrowDown`, and without `press`.";
-pub const OWN_SET_REPAIR: &str = "On iOS, use a plain `row` inside `role=\"grid\"` or `role=\"treegrid\"` and put `role=\"gridcell\"` on each cell.";
+pub const OWN_SET_REPAIR: &str =
+    "Put `role=\"row\"` on a layout row and `press` on a button inside it.";
 pub const DATE_TIME_REPAIR: &str =
     "Write literal values as YYYY-MM-DDTHH:mm and put min before max.";
 
@@ -768,7 +764,7 @@ struct SceneAdmission {
 }
 
 /// What to do about an `iframe` that iOS cannot show.
-const FRAME_HINT: &str = "iOS shows documents of the app without scripts. For scripts, messages or hosted pages, use an app-owned widget, see “Build a widget” in `modules/AUTHORING.md`. To keep the `iframe` on other platforms, move it to a component file that you import `by platform`, and add an `.ios.contract` file without it.";
+const FRAME_HINT: &str = "iOS shows documents of the app. To run scripts, use sandbox=\"allow-scripts\" with `navigate=`. For messages or hosted pages, use an app-owned widget, see “Build a widget” in `modules/AUTHORING.md`. To keep the `iframe` on other platforms, move it to a component file that you import `by platform`, and add an `.ios.contract` file without it.";
 
 /// A field reports a paste only where the app links its own editor for it.
 fn paste_refusals(
@@ -786,7 +782,10 @@ fn paste_refusals(
         }
         if canvas || is_origin {
             unlinked.push(id);
-        } else if !exact_core_plan::hears_paste(plan, &node) || alerts.contains(&id) {
+        } else if (!exact_core_plan::hears_paste(plan, &node)
+            && exact_core_plan::lists::selection(plan, &node).is_none())
+            || alerts.contains(&id)
+        {
             other.push(id);
         }
     }
@@ -802,8 +801,8 @@ fn paste_refusals(
         ),
         (
             other,
-            "`paste=` needs a `textarea` or a one-line text `input` on iOS",
-            "Move `paste=` to the `textarea` or `input` that takes the keyboard. Password, search and `multiple` inputs and the fields of an alert keep UIKit's paste.",
+            "`paste=` needs a bound `list`, a `textarea` or a one-line text `input` on iOS",
+            "Add `bind=` to the virtualized list or move `paste=` to the `textarea` or `input` that takes the keyboard. Password, search and `multiple` inputs and the fields of an alert keep UIKit's paste.",
         ),
     ]
     .into_iter()
@@ -1033,6 +1032,10 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
         }
         if let Some(ref rb) = role_binding {
             let presented = |role| match role {
+                Role::Row => {
+                    node.node_type == NodeType::View as u8
+                        && !exact_core_plan::has_press_action(plan, &node)
+                }
                 Role::Toolbar => {
                     last_prop(plan, &node, PropId::ToolbarPlacement)
                         .and_then(|b| single_constant_word(plan, &b))

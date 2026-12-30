@@ -56,7 +56,7 @@ final class SessionView: NSView {
   var samples: [ExactSafeAreaInsets] = []
   var schemes: [Bool] = []
   var ready = false
-  var started = false
+  var session: UnsafeMutableRawPointer?
   var openingCover = false
   var openings = 0
   func finishBoot(_ session: UnsafeMutableRawPointer) {
@@ -79,8 +79,8 @@ final class SessionView: NSView {
   override func layout() {
     super.layout()
     guard ready else { return }
-    if !started {
-      started = true
+    if session == nil {
+      session = raw
       viewport.start(self, raw)
     }
     _ = viewport.resize(self, raw)

@@ -49,6 +49,7 @@ pub use facts::run_facts;
 mod close_tests;
 mod gesture;
 mod ground;
+mod groups;
 mod heif;
 mod recovery;
 #[cfg(feature = "reads")]
@@ -77,6 +78,19 @@ mod scroll;
 mod text;
 #[cfg(feature = "tray")]
 mod tray;
+#[cfg(feature = "orientation")]
+mod turn;
+/// The build gives an app that reads the orientation to no presenter without the feature.
+#[cfg(not(feature = "orientation"))]
+mod turn {
+    pub(super) enum Door {}
+
+    impl Door {
+        pub fn follow(&self) -> u32 {
+            match *self {}
+        }
+    }
+}
 #[cfg(feature = "uniform")]
 mod uniform;
 #[cfg(feature = "signed-updates")]
@@ -91,6 +105,7 @@ pub use vector::draw_static;
 mod entry;
 #[cfg(any(feature = "wall-clock", feature = "origin"))]
 pub(crate) mod wall;
+mod widgets;
 #[cfg(feature = "commands")]
 mod windows;
 mod worker;
@@ -127,41 +142,8 @@ use std::{
     sync::mpsc::{self, Sender},
     thread,
 };
+use widgets::{drawing_area, recycle, refill, Widgets};
 use worker::{Action, Background, Control, Frame, Receipt, Target};
-
-fn drawing_area(widget: &Widget) -> DrawingArea {
-    #[cfg(feature = "canvas-trial")]
-    if let Some(overlay) = widget.downcast_ref::<gtk4::Overlay>() {
-        return overlay.child().and_downcast().unwrap();
-    }
-    if let Some(button) = widget.downcast_ref::<Button>() {
-        button
-            .child()
-            .and_downcast::<DrawingArea>()
-            .unwrap_or_else(|| {
-                let child = DrawingArea::new();
-                child.set_accessible_role(gtk4::AccessibleRole::Presentation);
-                button.set_child(Some(&child));
-                child
-            })
-    } else {
-        widget.clone().downcast::<DrawingArea>().unwrap()
-    }
-}
-
-type Widgets = HashMap<Target, Native>;
-
-fn refill(map: &mut Widgets, spare: Option<Widgets>, count: usize) -> Widgets {
-    let n = map.len().min(count);
-    let next = spare.filter(|s| (n..=n * 2).contains(&s.capacity()));
-    std::mem::replace(map, next.unwrap_or_else(|| Widgets::with_capacity(n)))
-}
-
-fn recycle(mut old: Widgets, live: usize) -> Option<Widgets> {
-    let retired = !old.is_empty();
-    old.clear();
-    (retired && old.capacity() <= live * 2).then_some(old)
-}
 
 struct WindowState {
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
@@ -192,6 +174,7 @@ struct WindowState {
     pins: Rc<scroll::Pins>,
     layers: layers::Display,
     editors: Rc<native::Editors>,
+    groups: groups::Keys,
     body: gtk4::ScrolledWindow,
     card: Rc<native::DialogSlot>,
     card_background: native::Background,
@@ -393,7 +376,7 @@ impl WindowState {
             .find_map(|(t, n)| n.widget.has_focus().then_some(*t));
         let mut focus = None;
         let mut held = None;
-        let mut autofocus = None;
+        let mut autofocus = Vec::new();
         let mut siblings = native::Siblings::new();
         let mut headers = Vec::new();
         #[cfg(feature = "showcase")]
@@ -419,6 +402,10 @@ impl WindowState {
         } else {
             controls
         };
+        let groups = (frame.groups)
+            .then(|| self.groups.groups.facts(&controls))
+            .unwrap_or_default();
+        self.groups.groups.hold(&controls, frame.dialog.is_some());
         let recover = recovery::allowed(self.window.is_active(), &frame.aim, &controls);
         let replacements = focused
             .filter(|_| recover && !modal_changed)
@@ -531,9 +518,12 @@ impl WindowState {
             if let Some(layer) = &native.scroll {
                 let allow = self.widgets.is_empty()
                     && old.is_empty()
-                    && c.port.as_ref().is_some_and(|p| p.rows.is_some())
+                    && c.port
+                        .as_ref()
+                        .is_some_and(|p| p.rows.is_some() && !p.across)
                     && !ordering
                     && !c.modal
+                    && c.keys.is_none()
                     && c.parent.is_none();
                 let program = c.port.as_ref().and_then(|p| p.program.as_ref());
                 layer.project_rows(target, &mut controls, &self.input, allow, program, &mut old);
@@ -543,6 +533,9 @@ impl WindowState {
                 child.apply(c.child_data()?.1)?;
             }
             if popup {
+                if let Some(motion) = &self.motion {
+                    motion.place(&c, &native.widget);
+                }
                 self.widgets.insert(target, native);
                 continue;
             }
@@ -570,7 +563,8 @@ impl WindowState {
                         disabled: false,
                         ..
                     })
-                ) || matches!(c.kind, Kind::Pressable | Kind::Button | Kind::Field)
+                ) || recovery::member(c.kind)
+                    || c.kind == Kind::Field
                     || c.kind == Kind::Box && c.meta.tab_index == Some(0))
             {
                 order.push((u64::from(target.node), native.widget.clone()));
@@ -619,15 +613,13 @@ impl WindowState {
                 extent.1 = extent.1.max(c.rect.y.saturating_add(c.rect.h));
             }
             if !reuse
-                && autofocus.is_none()
                 && c.enabled
                 && !c.hidden
                 && c.modal == frame.dialog.is_some()
                 && c.kind == Kind::Field
                 && c.meta.preferences.as_ref().is_some_and(|p| p.autofocus)
-                && !native::concealed(&native.widget)
             {
-                autofocus = Some(
+                autofocus.push(
                     native::editor(&native.widget)
                         .map_or_else(|| native.widget.clone(), |view| view.upcast()),
                 );
@@ -717,10 +709,13 @@ impl WindowState {
             disclosure::reselect(selected);
         }
         self.mounts.retire(&old, &self.widgets);
+        self.groups.show(&self.window, groups, &self.widgets);
         if let Some(motion) = &self.motion {
             motion.lift(frame.lifted, &self.widgets);
             motion.commit(frame.receipt.revision);
         }
+        // The window can place a control before the box that hides it, so ask now.
+        let autofocus = autofocus.into_iter().find(|w| !native::concealed(w));
         self.spare = recycle(old, self.widgets.len());
         self.sources.retire();
         for header in headers {
@@ -785,6 +780,14 @@ impl WindowState {
                 native.ask(ask);
             }
         }
+        #[cfg(feature = "videos")]
+        for (node, second) in frame.seeks {
+            let mut shown = self.widgets.iter();
+            let shown = shown.find(|(target, _)| target.node == node);
+            if let Some(view) = shown.and_then(|(_, n)| n.widget.downcast_ref::<video::View>()) {
+                view.seek(second);
+            }
+        }
         for (target, urgent, message) in frame.live {
             use gtk4::AccessibleAnnouncementPriority::{High, Medium};
             if let Some(native) = self.widgets.get(&target) {
@@ -840,6 +843,8 @@ pub use origin::run_script_product as run_origin_script;
 mod start;
 #[cfg(feature = "surfaces")]
 mod surface;
+#[cfg(feature = "videos")]
+mod video;
 #[cfg(feature = "queries")]
 pub use start::run_queries;
 #[cfg(feature = "sends")]
@@ -1094,6 +1099,10 @@ async fn session(
             system,
             ..Default::default()
         },
+        #[cfg(feature = "orientation")]
+        turns: Some(turn::Door::new(&window, &input)),
+        #[cfg(not(feature = "orientation"))]
+        turns: None,
         entry: options.entry,
         #[cfg(feature = "commands")]
         commands: commands.is_some(),
@@ -1119,6 +1128,7 @@ async fn session(
     {
         mounts.pages = options.pages;
     }
+    let groups = groups::Keys::default();
     let mut state = WindowState {
         #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
         projected,
@@ -1139,7 +1149,7 @@ async fn session(
         }),
         reorder: options
             .reorder
-            .then(|| reorder::install(&root, input.clone())),
+            .then(|| reorder::install(&root, groups.groups.clone(), input.clone())),
         receipt: Rc::default(),
         url: String::new(),
         name,
@@ -1153,6 +1163,7 @@ async fn session(
         pins: scroll::Pins::watch(&scroll),
         layers: layers::Display::new(&root, &window, input.clone(), options.hint_delays),
         editors,
+        groups,
         body: scroll,
         card,
         card_background: native::Background::default(),

@@ -30,7 +30,9 @@ component Label
     .unwrap();
     let compiled = ["Card".into(), "Label".into()].into();
     for retained in [None, Some(false), Some(true)] {
-        let keep = |name: &str, _, popover| name == "Card" || retained == Some(popover);
+        let keep = |name: &str, _, popover, _: &[super::Instance], _| {
+            name == "Card" || retained == Some(popover)
+        };
         let (_, bodies, errors) = super::expand_selective_sites(
             &file,
             &compiled,
@@ -48,6 +50,77 @@ component Label
             .collect();
         assert_eq!(calls, [retained == Some(false), retained == Some(true)]);
     }
+}
+
+#[test]
+fn call_chain_interner_distinguishes_distinct_ancestries_and_matches_across_reordered_interners() {
+    let s_a = Span::point(10, 5);
+    let s_b = Span::point(20, 5);
+    let s_inner = Span::point(30, 7);
+
+    let mut i1 = super::CallChainInterner::new();
+    let a1 = i1.intern(super::CallChainInterner::ROOT, s_a);
+    let a_in1 = i1.intern(a1, s_inner);
+    let b1 = i1.intern(super::CallChainInterner::ROOT, s_b);
+    let b_in1 = i1.intern(b1, s_inner);
+    assert_ne!(
+        a_in1, b_in1,
+        "distinct parents with same inner span get distinct IDs"
+    );
+    assert!(!i1.same_chain(a_in1, &i1, b_in1));
+
+    // Second interner inserts in reverse order so numeric IDs swap, yet same_chain is exact.
+    let mut i2 = super::CallChainInterner::new();
+    let b2 = i2.intern(super::CallChainInterner::ROOT, s_b);
+    let b_in2 = i2.intern(b2, s_inner);
+    let a2 = i2.intern(super::CallChainInterner::ROOT, s_a);
+    let a_in2 = i2.intern(a2, s_inner);
+    assert_ne!(
+        a_in1, a_in2,
+        "numeric IDs differ when interned in opposite order"
+    );
+    assert!(i1.same_chain(a_in1, &i2, a_in2));
+    assert!(i1.same_chain(b_in1, &i2, b_in2));
+    assert!(!i1.same_chain(a_in1, &i2, b_in2));
+
+    // lookup_instance / matches_instance verify exact ancestry against Instance tables.
+    let instances = vec![
+        super::Instance {
+            component: "App".into(),
+            parent: None,
+            call: Span::point(1, 1),
+            span: None,
+        },
+        super::Instance {
+            component: "Outer".into(),
+            parent: Some(0),
+            call: s_a,
+            span: None,
+        },
+        super::Instance {
+            component: "Inner".into(),
+            parent: Some(1),
+            call: s_inner,
+            span: None,
+        },
+        super::Instance {
+            component: "Outer".into(),
+            parent: Some(0),
+            call: s_b,
+            span: None,
+        },
+        super::Instance {
+            component: "Inner".into(),
+            parent: Some(3),
+            call: s_inner,
+            span: None,
+        },
+    ];
+    assert_eq!(i1.lookup_instance(&instances, 2), Some(a_in1));
+    assert_eq!(i1.lookup_instance(&instances, 4), Some(b_in1));
+    assert_eq!(i2.lookup_instance(&instances, 2), Some(a_in2));
+    assert!(i1.matches_instance(a_in1, &instances, 2));
+    assert!(!i1.matches_instance(a_in1, &instances, 4));
 }
 
 #[test]
@@ -1382,4 +1455,36 @@ component Card(side: Side)
     let (pruned, errors) = super::expand_pruned(&file, true, &checked);
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(arms(&pruned), [(0, 1), (1, 0), (1, 1), (1, 1)]);
+}
+
+#[test]
+fn repeated_uses_place_reads_before_substituting_each_argument() {
+    let source = r#"component App
+  state n = 3
+  state items = [1, 2]
+  view
+    column
+      Counted(left=range(n), right=items)
+      Counted(left=range(n + 1), right=items)
+      Counted(left=items, right=range(n + 2))
+component Counted(left: number[], right: number[])
+  view
+    text `${left.length + left.length}/${right.length + right.length}`
+"#;
+    let view = super::inline(&crate::parse(source).unwrap()).unwrap();
+    let calls: Vec<_> = crate::Node::walk(&view)
+        .flat_map(crate::Node::exprs)
+        .flat_map(Expr::walk)
+        .filter_map(|e| match e {
+            Expr::Call(f, args, _) if f == "range" => Some(&args[0]),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls.len(), 3);
+    assert!(matches!(calls[0], Expr::Ident(name, _) if name == "n"));
+    for (i, arg) in calls.iter().enumerate().skip(1) {
+        assert!(
+            matches!(arg, Expr::Binary(_, _, b, _) if matches!(**b, Expr::Number(n, _) if n == i as f64))
+        );
+    }
 }

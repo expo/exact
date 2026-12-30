@@ -88,8 +88,10 @@ pub struct Packages {
     pub reminder_paths: bool,
     notification_clicks: bool,
     notification_shows: bool,
+    push_wakes: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
+    call_launch: String,
     push_handlers: String,
     /// The only package allowed to resolve a Spotlight selection.
     pub(super) spotlight: Option<String>,
@@ -150,10 +152,23 @@ pub fn shows_definitions(plan: &Plan) -> bool {
         .any(|m| plan.str(m.package) == PROVIDER && plan.str(m.declared) == LOOK_UP)
 }
 
+pub fn pastes_private_items(plan: &Plan) -> bool {
+    exact_core_plan::paste_items_required(plan)
+        && exact_core_plan::lists::uses_paste(plan)
+        && calls(plan).any(|m| {
+            local::provider_interface(plan.str(m.package)) == local::clipboard::PACKAGE_ID
+                && plan.str(m.declared) == local::clipboard::WRITE_ITEMS
+        })
+}
+
 pub fn needs_clipboard_sanitizer(plan: &Plan) -> bool {
-    [local::clipboard::WRITE_HTML, local::clipboard::WRITE_PNG]
-        .into_iter()
-        .any(|call| local::sanitizes_clipboard(plan, call))
+    [
+        local::clipboard::WRITE_HTML,
+        local::clipboard::WRITE_PNG,
+        local::clipboard::READ_IMAGE,
+    ]
+    .into_iter()
+    .any(|call| local::sanitizes_clipboard(plan, call))
 }
 
 /// The engine of a collection has no entry for the commands of a browser tab.
@@ -319,6 +334,7 @@ pub(crate) fn check_with_requests(
         views: has_views(plan) || !uses.is_empty(),
         reminder_paths: local::routed_reminders(plan) || local::notification_clicks(plan),
         notification_clicks: local::notification_clicks(plan),
+        push_wakes: local::push_messages(plan),
         notification_shows: local::hears_reminders(plan).is_some(),
         ..Packages::default()
     };
@@ -728,7 +744,7 @@ impl Packages {
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
         reject_if!(!self.can_register() =>
-            "the installed host supports only local providers without slot, background tasks, launch files, temporary files, notificationshow, reminder paths, push registration, playback levels or app.spotlight");
+            "the installed host supports only local providers without slot, background tasks, launch files, temporary files, notificationshow, reminder paths, push registration, callEvents, playback levels or app.spotlight");
         fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
         let mode = Composition::Installed(sdk_dir);
         let mut flags = development_flags(ctx.sdk_name, ctx.cache, "");
@@ -1156,7 +1172,11 @@ impl Packages {
             )
             .unwrap();
             if !separate {
-                registry.push_str(LAUNCH_HOST);
+                if self.call_launch.is_empty() {
+                    registry.push_str(LAUNCH_HOST);
+                } else {
+                    writeln!(registry, "@MainActor func launchAppModules(_ host: AppModuleHost) {{\n  let resolve = host.module\n  launchRegisteredModules(resolve)\n{}}}", self.call_launch).unwrap();
+                }
             }
         }
         if self.push_registration() {
@@ -1355,6 +1375,8 @@ impl Packages {
             }
             if mac && !mac_release {
                 sdk_flags.extend(strings(&["-D", "EXACT_MAC_DEVELOPMENT"]));
+            } else if self.installed_abi && ctx.sdk_name == "iphonesimulator" {
+                sdk_flags.extend(strings(&["-D", "EXACT_SIMULATOR_DEVELOPMENT"]));
             }
             ctx.compile("ExactAppModules", &runtime, &[], sdk_product, &sdk_flags)?;
             args.extend(strings(&["-L", &ctx.out.display().to_string()]));

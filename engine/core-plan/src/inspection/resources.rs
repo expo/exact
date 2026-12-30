@@ -77,9 +77,7 @@ pub(super) fn inspect<const SELECT: u32>(
             projector.filter(|&project| !sampled_surface && host_facts::samples(p, r, project));
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         if project.is_none()
-            && links
-                .native
-                .is_some_and(|t| t.preview && t.sequence_observer)
+            && links.silent_sequence()
             && matches!(src, "exactTransport" | "exactMIDI")
         {
             missing_resource("resources.host-fact-fields");
@@ -96,10 +94,9 @@ pub(super) fn inspect<const SELECT: u32>(
             }
             #[cfg(not(exact_core_product))]
             {
-                use AdmissionHost::{Gtk, UIKit};
+                use AdmissionHost::UIKit;
                 // A test turns its own device. A preview's device reports nothing.
                 let preview = links.preview(host) && links.native.is_some_and(|t| !t.unpainted);
-                let silent = preview || host == Gtk;
                 if (preview
                     || terminal_surface.is_some()
                     || !matches!(host, UIKit | AdmissionHost::Portable))
@@ -107,7 +104,7 @@ pub(super) fn inspect<const SELECT: u32>(
                 {
                     missing_resource("resources.viewport-resource-usage");
                 }
-                if (silent || terminal_surface.is_some()) && crate::reads_orientation(p, &r) {
+                if (preview || terminal_surface.is_some()) && crate::reads_orientation(p, &r) {
                     missing_resource("resources.viewport-orientation");
                 }
             }
@@ -120,11 +117,6 @@ pub(super) fn inspect<const SELECT: u32>(
             facts.delivery.production = (host == AdmissionHost::UIKit).then_some(true);
             if project(p, r, &facts).is_none() {
                 missing_resource("resources.host-fact-fields");
-            }
-            // An installed host refuses the unknown fields themselves.
-            #[cfg(not(any(exact_core_product, exact_android_delivery)))]
-            if host == AdmissionHost::AppKit && host_facts::reads_refusal(p, r) {
-                missing_resource("resources.delivery-refusal");
             }
         }
         if signature.is_some_and(|s| {

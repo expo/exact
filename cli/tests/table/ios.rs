@@ -1377,27 +1377,16 @@ component App:
 "#;
     let manifest = serde_json::json!({"app":{"id":"test.app","name":"Example"}}).to_string();
     let files: &[(&str, &[u8])] = &[("app.contract", source), ("app.json", manifest.as_bytes())];
-    for host in ["android", "linux", "ios"] {
+    for host in ["android", "linux", "ios", "macos"] {
         let (out, _) = run(&format!("exact check {host}"), files);
         assert_eq!(out.exit_code, 0, "{host} {:?}", out.findings);
     }
-    let (mac, _) = run("exact check macos", files);
-    assert_ne!(mac.exit_code, 0);
-    assert!(
-        mac.findings.iter().any(|finding| {
-            ["refusedReason", "refusedSeq", "buildNumber"]
-                .iter()
-                .all(|name| finding.message.contains(name))
-        }),
-        "{:?}",
-        mac.findings
-    );
     let (web, _) = run("exact check web", files);
     assert_ne!(web.exit_code, 0);
 }
 
 #[test]
-fn apple_collections_refuse_page_scroll_without_command_delivery() {
+fn apple_collections_scroll_the_open_page() {
     let local = r#"type Note = { id: string, title: string }
 collection notes: Note key id origin:
   order (id)
@@ -1430,13 +1419,7 @@ component App:
         let files = [("app.contract", source.as_bytes()), ("app.json", manifest)];
         for host in ["ios", "macos"] {
             let (out, _) = run(&format!("exact check {host}"), &files);
-            assert!(
-                out.findings
-                    .iter()
-                    .any(|f| f.message.contains("scrollBy(x, y)")),
-                "{host}: {:?}",
-                out.findings
-            );
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }
     }
 }

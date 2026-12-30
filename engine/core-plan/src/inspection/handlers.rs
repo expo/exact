@@ -12,6 +12,7 @@ pub(super) struct Handlers<'a> {
     pub(super) apple: bool,
     pub(super) preview: bool,
     pub(super) file_targets: bool,
+    pub(super) file_errors: bool,
     pub(super) reports: bool,
     pub(super) surfaces: bool,
     pub(super) no_images: bool,
@@ -54,6 +55,8 @@ impl Handlers<'_> {
             #[cfg_attr(exact_core_product, allow(unused_variables))]
             preview,
             file_targets,
+            #[cfg_attr(exact_core_product, allow(unused_variables))]
+            file_errors,
             reports,
             surfaces,
             no_images,
@@ -99,12 +102,17 @@ impl Handlers<'_> {
                 {
                     Some("handlers.contextmenu-conditional")
                 }
-                E::Hover
-                    if !matches!(host, AppKit | AdmissionHost::Gtk)
-                        && p.hover_pointer(p.handler(id)) =>
-                {
-                    Some("handlers.hover-pointer")
-                }
+                E::Hover if p.hover_pointer(p.handler(id)) => match host {
+                    UIKit | AppKit | AdmissionHost::Gtk => None,
+                    AndroidCanvas
+                        if matches!(name, Some("TextInput" | "NativeView" | "WebView"))
+                            || name == Some("Text") && runs::in_text(mounts, n) =>
+                    {
+                        Some("handlers.pointer-source")
+                    }
+                    AndroidCanvas => None,
+                    _ => Some("handlers.hover-pointer"),
+                },
                 E::Hover
                     if !matches!(host, UIKit | AppKit | AdmissionHost::Gtk)
                         && p.takes_record(core::iter::once(p.handler(id)), 1, |_| true) =>
@@ -210,11 +218,11 @@ impl Handlers<'_> {
                 }
                 #[cfg(any(not(exact_core_product), target_os = "linux", exact_file_error))]
                 E::Error if sites::file_input(p, n) => {
-                    (host == AdmissionHost::Portable && !preview).then_some("handlers.file-error")
+                    (!file_errors).then_some("handlers.file-error")
                 }
                 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_file_drops))]
                 E::Error if handles(p, n, E::Drop) => {
-                    let files = host == AppKit
+                    let files = matches!(host, AppKit | AdmissionHost::Gtk)
                         && file_targets
                         && literal_text(p, n, PropId::DropAccept).is_some_and(file_drop_filter);
                     (!files && !preview).then_some("handlers.drop-error")

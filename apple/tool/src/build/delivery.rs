@@ -340,6 +340,7 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(fonts)
         .chain(placed)
         .chain(routes)
+        .chain(exact_core_plan::confirms_leave(plan).then(|| CONFIRM_LEAVE.into()))
         .chain(selection::glass_availability(plan).then(|| GLASS_AVAILABILITY.to_owned()))
         .chain(screen)
         .chain(controls)
@@ -427,6 +428,7 @@ const CONTROL: &str = "host.ios.v1.control:";
 const SECRET_STORE: &str = "host.ios.v1.exact:secrets";
 const GLASS_AVAILABILITY: &str = "host.ios.v1.glass_availability";
 const SCREEN_TURN: &str = "host.ios.v1.screen_turn";
+const CONFIRM_LEAVE: &str = "host.ios.v1.confirm_leave";
 const DELIVERY_REFUSALS: &str = "host.ios.v1.delivery-refusals";
 const SWIPE_TOGGLES: &str = "host.ios.v1.swipe_toggles";
 const FRAME_COUNTS: &str = "host.ios.v1.frame_counts";
@@ -486,6 +488,11 @@ pub fn check_ios_update(
     const COPY: &str = "Copy linked_capabilities from delivery.json and the assets from delivery-assets.json, both in the app that the candidate was built as.";
     let needs = ios_needs(plan);
     let listed = &manifest.linked_capabilities;
+    if needs.contains(CONFIRM_LEAVE) && !listed.contains(CONFIRM_LEAVE) {
+        return Err(format!(
+            "The update uses `-exact-confirm-leave`. Ship a binary with the departure prompt. {COPY}"
+        ));
+    }
     let has_table = |prefix: &str| {
         listed.iter().any(|name| {
             name.strip_prefix("host.ios.v1.")
@@ -642,8 +649,8 @@ pub(crate) fn configured(app_dir: &Path) -> Result<bool> {
     read(app_dir).map(|cfg| cfg.is_some())
 }
 
-impl core_archive::UIKitFeatures {
-    pub(super) fn link_checks(&self, prefix: &str, header: &mut String, swift: &mut String) {
+impl CoreArchivePlan {
+    pub fn link_checks(&self, prefix: &str, header: &mut String, swift: &mut String) {
         use std::fmt::Write;
         let status = if self.update_refusals {
             header.push_str("typedef struct { uint64_t sequence; uint8_t code; uint8_t reason[12]; } ExactDeliveryStatus;\n");
@@ -797,11 +804,21 @@ pub(super) fn link(
 
 /// Build the same delivery runtime on a non-UIKit Apple target.
 pub fn target_archive(plan: &CoreArchivePlan) -> Result<PathBuf> {
-    build_archive(&plan.target, "delivery", None, plan.development)
+    let (cargo, flags) = archive_variant(
+        &plan.target,
+        "delivery",
+        None,
+        plan.development,
+        plan.update_refusals,
+    )?;
+    core_product::run_archive(cargo, &flags, "exact_apple_delivery")
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct AccountArchive<'a> {
+    pub opening_display: bool,
+    pub app_socket: bool,
+    pub restoration_state: bool,
     pub catalogue: &'a str,
     pub archive: crate::selection::OriginArchive,
     pub origin: &'a origin::Origin,
@@ -810,6 +827,7 @@ pub(super) struct AccountArchive<'a> {
     pub pointer_titles: bool,
     pub access_options: bool,
     pub list_rotors: bool,
+    pub window_rotors: bool,
     pub route_motion: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
@@ -818,6 +836,7 @@ pub(super) struct AccountArchive<'a> {
     pub link_moves: bool,
     pub drag_results: bool,
     pub press_detail: bool,
+    pub hover_pointer: bool,
     pub pointer_events: bool,
     pub pointer_samples: bool,
     pub context_events: bool,
@@ -826,6 +845,7 @@ pub(super) struct AccountArchive<'a> {
     pub popover_anchor: bool,
     pub popover_rect: bool,
     pub box_transforms: bool,
+    pub list_transitions: bool,
     pub background_layers: bool,
     pub live_options: bool,
     pub search_tokens: bool,
@@ -874,6 +894,7 @@ fn archive_variant(
         (account.is_some_and(|a| a.link_moves), "-link-moves"),
         (account.is_some_and(|a| a.drag_results), "-drag-results"),
         (account.is_some_and(|a| a.press_detail), "-press-detail"),
+        (account.is_some_and(|a| a.hover_pointer), "-hover-pointer"),
         (account.is_some_and(|a| a.pointer_events), "-pointer"),
         (account.is_some_and(|a| a.pointer_samples), "-samples"),
         (account.is_some_and(|a| a.context_events), "-context"),
@@ -881,6 +902,8 @@ fn archive_variant(
         (account.is_some_and(|a| a.access_focus), "-access-focus"),
         (account.is_some_and(|a| a.focus_pairs), "-focus-pairs"),
         (account.is_some_and(|a| a.list_rotors), "-list-rotors"),
+        (account.is_some_and(|a| a.window_rotors), "-window-rotors"),
+        (account.is_some_and(|a| a.opening_display), "-display"),
         (account.is_some_and(|a| a.route_motion), "-route-motion"),
         (
             account.is_some_and(|a| a.access_disabled),
@@ -901,6 +924,10 @@ fn archive_variant(
         (account.is_some_and(|a| a.search_tokens), "-tokens"),
         (account.is_some_and(|a| a.box_transforms), "-box-transforms"),
         (
+            account.is_some_and(|a| a.list_transitions),
+            "-list-transitions",
+        ),
+        (
             account.is_some_and(|a| a.background_layers),
             "-background-layers",
         ),
@@ -908,6 +935,7 @@ fn archive_variant(
             account.is_some_and(|a| a.archive.root_settings),
             "-settings",
         ),
+        (account.is_some_and(|a| a.restoration_state), "-restore"),
         (account.is_some_and(|a| a.archive.wall_clock), "-clock"),
         (account.is_some_and(|a| a.archive.page), "-page"),
         (
@@ -951,6 +979,7 @@ fn archive_variant(
             "-scroll-clip",
         ),
         (account.is_some_and(|a| a.archive.hover_look), "-hover-look"),
+        (account.is_some_and(|a| a.archive.focus_look), "-focus-look"),
         (
             account.is_some_and(|a| a.archive.scroll_zoom),
             "-scroll-zoom",
@@ -994,7 +1023,17 @@ fn archive_variant(
     let colours = account
         .map(|a| a.archive.colour_suffix())
         .unwrap_or_default();
-    let name = format!("{catalogue}-{unit}{suffix}{streams}{colours}");
+    let mut name = format!("{catalogue}-{unit}{suffix}{streams}{colours}");
+    if account.is_some_and(|a| a.app_socket) {
+        name.push_str("-socket");
+    }
+    let actor = account
+        .filter(|a| !a.origin.account_actor.is_empty())
+        .map(|a| a.origin.account_actor.join("\n"));
+    if let Some(sources) = &actor {
+        let key = exact_apple_stamp::host_manifest::sha256_hex(sources.as_bytes());
+        name.push_str(&format!("-actor-{}", &key[..12]));
+    }
     let target_dir = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET")
         .map(|target| PathBuf::from(target).join(&name))
         .or_else(|| {
@@ -1011,6 +1050,9 @@ fn archive_variant(
     if let Some(account) = account {
         let app = account.origin;
         super::streams::archive(&app.account_streams, &mut args, &mut flags);
+        if !app.account_actor.is_empty() {
+            origin_product::account_actor(&app.account_actor, account.app_socket, &mut args);
+        }
         catalogue_flags(&mut flags, catalogue, app.account_images);
         flags.extend(cfgs([
             (
@@ -1020,6 +1062,8 @@ fn archive_variant(
             (account.pointer_titles, "exact_pointer_titles"),
             (account.access_options, "exact_access_options"),
             (account.list_rotors, "exact_list_rotors"),
+            (account.window_rotors, "exact_window_rotors"),
+            (account.opening_display, "exact_account_display"),
             (account.route_motion, "exact_route_motion"),
             (account.accessibility_actions, "exact_accessibility_actions"),
             (account.access_focus, "exact_access_focus"),
@@ -1028,6 +1072,7 @@ fn archive_variant(
             (account.link_moves, "exact_link_drags"),
             (account.drag_results, "exact_drag_results"),
             (account.press_detail, "exact_press_detail"),
+            (account.hover_pointer, "exact_hover_pointer"),
             (account.pointer_events, "exact_pointer_events"),
             (account.pointer_samples, "exact_pointer_samples"),
             (account.context_events, "exact_context_events"),
@@ -1037,10 +1082,12 @@ fn archive_variant(
             (account.popover_anchor, "exact_popover_anchor"),
             (account.popover_rect, "exact_popover_rect"),
             (account.box_transforms, "exact_box_transforms"),
+            (account.list_transitions, "exact_list_transitions"),
             (account.background_layers, "exact_background_layers"),
             (account.live_options, "exact_live_options"),
             (account.search_tokens, "exact_search_tokens"),
             (account.archive.root_settings, "exact_root_settings"),
+            (account.restoration_state, "exact_restoration_state"),
             (account.archive.wall_clock, "exact_wall_clock"),
             (
                 account.archive.page || account.archive.frame_counts,
@@ -1055,6 +1102,7 @@ fn archive_variant(
             (account.archive.image_fade, "exact_image_fade"),
             (account.archive.scroll_clip, "exact_scroll_clip"),
             (account.archive.hover_look, "exact_hover_look"),
+            (account.archive.focus_look, "exact_focus_look"),
             (account.archive.scroll_zoom, "exact_scroll_zoom"),
             (account.archive.inset_clip, "exact_inset_clip"),
             (account.archive.button_subtitles, "exact_button_subtitles"),

@@ -38,6 +38,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         WidgetFacts::read(self.properties(node)?.carried()?.as_ref())
     }
 
+    /// Whether the lines of an element run from right to left.
+    #[cfg(any(not(exact_core_product), target_os = "linux"))]
+    pub fn is_rtl(&self, node: u32) -> bool {
+        let reader = self.session.as_ref().map(|session| session.reader());
+        reader.is_some_and(|reader| {
+            let id = self.view.numbers.id(node).or_else(|| reader.resolve(node));
+            let layout = id.and_then(|id| reader.get(id)?.layout);
+            layout.is_some_and(|l| l.direction() == exact_core_plan::Direction::Rtl)
+        })
+    }
+
     /// The name that ties a mounted node to its place in another layout (LLP 1013.000).
     pub fn shared_element(&self, node: u32) -> Option<String> {
         owned_text(&self.properties(node)?, PropId::SharedElement)
@@ -384,6 +395,8 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
     let continues = cfg!(any(test, exact_video_policy))
         && column_text(set, PropId::AudiovisualBackgroundPlaybackPolicy)
             .is_some_and(|word| word == &"continuesIfPossible");
+    let automatic = cfg!(any(test, exact_video_picture))
+        && enabled(PropId::CanStartPictureInPictureAutomaticallyFromInline);
     let stays = cfg!(any(test, exact_video_picture)) && enabled(PropId::Disablepictureinpicture);
     let stacked = cfg!(any(test, exact_video_alpha)) && column_text(set, PropId::Alpha).is_some();
     let best = cfg!(any(test, exact_video_start)) && column_text(set, PropId::VideoStart).is_some();
@@ -397,6 +410,7 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
         | (u32::from(stays) << 8)
         | (u32::from(stacked) << 9)
         | (u32::from(best) << 11)
+        | (u32::from(automatic) << 12)
 }
 
 #[cfg(test)]
@@ -504,6 +518,17 @@ impl<const SELECT: u32> crate::publication::Sites<SELECT> {
     }
 }
 
+#[cfg(all(exact_native, exact_box_transforms))]
+fn box_list(p: &exact_core_plan::paint::PaintInputs<'_>) -> Option<[f32; 6]> {
+    p.matrix().or_else(|| {
+        p.animations
+            .iter()
+            .flat_map(|entries| entries.iter())
+            .any(|a| !a.transforms.is_empty())
+            .then_some([1., 0., 0., 1., 0., 0.])
+    })
+}
+
 /// An identity transform still needs a row when it carries a presentation policy.
 #[cfg(exact_native)]
 pub(super) fn transform_row(
@@ -542,15 +567,7 @@ pub(super) fn transform_row(
     }
     let [mut tx_pct, mut ty_pct] = paint.and_then(|p| p.translate_percent).unwrap_or_default();
     #[cfg(exact_box_transforms)]
-    let list = paint.and_then(|p| {
-        p.matrix.or_else(|| {
-            p.animations
-                .iter()
-                .flat_map(|entries| entries.iter())
-                .any(|a| !a.transforms.is_empty())
-                .then_some([1., 0., 0., 1., 0., 0.])
-        })
-    });
+    let list = paint.and_then(box_list);
     let pivot = paint.and_then(|p| p.scale_origin);
     #[cfg(exact_box_transforms)]
     let pivot = pivot.filter(|_| list.is_none());
@@ -770,6 +787,10 @@ pub(super) fn keyframe_anim_row(
                 .collect(),
         ),
     };
+    #[cfg(exact_android_canvas)]
+    let pivot = paint.scale_origin;
+    #[cfg(all(exact_android_canvas, exact_box_transforms))]
+    let pivot = pivot.filter(|_| box_list(paint).is_none());
     let map_entries = |slice: &[AnimEntry]| -> Vec<WireAnim> {
         slice
             .iter()
@@ -778,7 +799,7 @@ pub(super) fn keyframe_anim_row(
                 transform_stops: e.transform_stops,
                 #[cfg(exact_box_transforms)]
                 transforms: e
-                    .samples(paint.transform_list)
+                    .samples(paint.transform_list.map(|list| list.text.as_ref()))
                     .iter()
                     .map(|s| s.map(f32::from_bits))
                     .collect(),
@@ -798,10 +819,9 @@ pub(super) fn keyframe_anim_row(
                         offset: f32::from_bits(s.offset),
                         easing: s.easing.as_ref().map(map_easing),
                         opacity: s.opacity.map(f32::from_bits),
-                        // The offset is linear in the scale, so it keeps the pivot still between
-                        // two stops too. Admission refuses a pivot beside a `translate` track.
+                        // A list already carries the pivot. Only a standalone scale needs the offset.
                         #[cfg(exact_android_canvas)]
-                        translate: match (paint.scale_origin, s.scale) {
+                        translate: match (pivot, s.scale) {
                             (Some(pivot), Some(factors)) => {
                                 Some(pivot_offset(pivot, factors.map(f32::from_bits)))
                             }

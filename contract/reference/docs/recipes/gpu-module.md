@@ -357,7 +357,7 @@ small events such as a new title or an ended session.
 
 ### Pass a colour of the design
 
-On the web, Android, iOS and macOS a canvas can pass a colour with `color("…")`, which takes a token of
+On the web, Android, iOS, macOS and Linux a canvas can pass a colour with `color("…")`, which takes a token of
 `app.forma`, a colour role such as `-exact-label`, or a CSS colour:
 
 ```text
@@ -373,29 +373,59 @@ self.background = args.color("background")?.map(|channel| f32::from(channel) / 2
 gpu.pass(self.background, |pass| { /* … */ })?;
 ```
 
-The app resolves the token at the canvas. `light-dark()`, the nearest `color-scheme` and
-`setScheme` all count. When one of them changes the colour, `args` runs once
-with the new values and the surface draws once. A colour outside sRGB is clipped to it. `AccentColor`
-is the nearest `accent-color`, else the design's colour for it, else the system's. On macOS a
-surface reads the system accent from `NSColor.controlAccentColor`. A box can show the fallback
-blue instead. Give both an explicit token to match them.
+The app resolves the token at the canvas, as it does for a box there. `light-dark()`, the nearest
+`color-scheme` and `setScheme` all count, and so do the modes and the run-time dials of the design:
+the nearest `-exact-mode`, `setMode` and `setDial`. When one of them changes the colour, `args` runs
+once with the new values and the surface draws once. It stays mounted.
+
+A colour outside sRGB is clipped to it. `AccentColor` is the nearest `accent-color`, else the
+design's colour for it, else the system's. On macOS a surface reads the system accent from `NSColor.controlAccentColor`. A box can show the fallback
+blue instead. Give both an explicit token to match them. On Linux a surface and a box take the
+desktop's accent only inside `accent-color="auto"`, and elsewhere show the fallback blue. On Android
+and Linux, a box whose design sets `AccentColor` keeps that colour inside an `accent-color`, while
+the surface takes the nearest `accent-color`.
+
+A chart then needs no colour of its own for dark mode or for another look. The design has them all:
+
+```text
+axes
+  palette = calm | vivid
+
+dials
+  hue: number = 250 in 0..360 step=1 runtime
+
+theme
+  chart.ground = light-dark(#ffffff, oklch(0.3 0.04 250))
+    when palette=vivid: light-dark(#ffffff, #000000)
+  chart.line = light-dark(oklch(0.54 0.11 hue), oklch(0.8 0.1 hue))
+```
+
+```text
+component App:
+  action brighten:
+    setMode("palette", "vivid")
+  view:
+    column:
+      canvas surface=chart(ground=color("chart.ground"), line=color("chart.line")) height=120
+      button "Vivid" press=brighten
+```
 
 `color(…)` takes one literal, and belongs only in the arguments of a surface. To choose while the app
 runs, pass each colour and a boolean that says which one to draw. An app's own `fn color` keeps its
-meaning. A token that follows a mode or a run-time dial is refused.
+meaning.
 
-`exact check` refuses `color(…)` for Linux and Windows. Keep the colours in the crate
-there, and pass a boolean that picks one.
+`exact check` refuses `color(…)` for Windows. Keep the colours in the crate there, and pass a boolean
+that picks one. For the other native hosts it refuses a token with a `-exact-platform-color()`.
 
 ## Hear fingers, the mouse and keys
 
 | `Input` | What it says |
 |---|---|
-| `Pointer(p)` | A finger or the mouse: `p.phase`, `p.at` in points, `p.contact` for each finger, `p.button` and `p.modifiers`. The mouse also sends `Hover` while no button is down, and `Leave`. |
-| `Wheel(w)` | Points to scroll by in `w.delta`. `w.precise` tells a trackpad from a wheel with steps, and `w.momentum` marks a scroll that runs out by itself on a Mac. Android fills `w.modifiers`. |
+| `Pointer(p)` | A finger, a pen or the mouse: `p.kind`, `p.phase`, `p.at` in points, `p.contact` for each finger, `p.button` and `p.modifiers`. The mouse also sends `Hover` while no button is down, and `Leave`. |
+| `Wheel(w)` | Points to scroll by in `w.delta`. `w.precise` tells a trackpad from a wheel with steps, and `w.momentum` marks a scroll that runs out by itself on a Mac. `w.modifiers` has the keys held with it. |
 | `Pinch(p)` | Two fingers: multiply your zoom by `p.scale`, around `p.at`. The fingers' own contacts end with `Cancel`. |
-| `Key(k)` | A physical key: `k.code` is its place on the keyboard, `k.down` tells a press from a release, and `k.repeat` marks a press that a held key repeats. Android fills `k.key` and `k.modifiers`. |
-| `Edit(edit)` | On Android, a draft, committed text or a deletion from the software keyboard. |
+| `Key(k)` | A physical key: `k.code` is its place on the keyboard, `k.down` tells a press from a release, and `k.repeat` marks a press that a held key repeats. `k.key` is its text or its name, and `k.modifiers` the keys held with it. |
+| `Edit(edit)` | Except on Windows, a draft, committed text or a deletion from an [input method](#write-japanese-chinese-and-accents) or a software keyboard. |
 | `Focus(on)` | Whether the window takes input. |
 | `Visibility(shown)` | Whether the host shows the surface. |
 
@@ -429,8 +459,41 @@ Input::Key(key) if key.down => match key.text() {
 },
 ```
 
-On iOS, macOS, Linux, Windows and the web `k.key` is empty, no modifier is set and `k.text()`
-gives nothing. Read `k.code` there.
+Tap the canvas on iOS or click it on macOS to give it the hardware keyboard.
+Without Shift, Control+C and Command+C both give `k.key == "c"`. The corresponding
+`control` or `meta` flag stays set and `k.text()` returns `None`. Named keys such as Home and
+F1 also give no text. When Option selects a character such as `ø`, `k.modifiers.alt` is false
+so `k.text()` returns that character. On iOS, UIKit removes Shift from the comparison text.
+Exact uses uppercase letters and the US shifted symbols to distinguish Shift from Option.
+Moving the keyboard to another view releases held keys. A late key-up passes on.
+
+An accent key arrives as `Dead`, and the next character has the accent, such as `é`. A character
+that AltGr chose, or Option on a Mac, has `alt` unset, so it is not taken for a shortcut.
+
+For a terminal, use `p.kind` to choose what a drag does. The first finger and the mouse can
+both have `p.contact == 0`. Handle `Unknown` when the device cannot identify the tool.
+Control and the wheel can zoom even if a plain scroll arrives in the same frame.
+
+```rust
+use exact_gpu_surface::{Input, Phase, PointerKind};
+
+fn action(input: Input<'_>) -> &'static str {
+    match input {
+        Input::Pointer(p) if p.phase == Phase::Move && p.button == 0 => match p.kind {
+            PointerKind::Touch => "scroll",
+            PointerKind::Pen | PointerKind::Mouse => "select",
+            PointerKind::Unknown => "drag",
+        },
+        Input::Wheel(w) if w.modifiers.control => "zoom",
+        Input::Wheel(_) => "scroll",
+        _ => "ignore",
+    }
+}
+```
+
+Shift turns a wheel with steps sideways, so that turn is in `w.delta[0]`. In a browser a wheel with
+Control arrives as `Pinch`, because a trackpad's pinch looks the same there. Handle both to zoom
+everywhere.
 
 A gesture that starts on the canvas is yours, also inside a page that scrolls. To leave scrolls up
 and down to the page, write `touch-action="pan-y"` on the `canvas`; `pan-x` leaves the ones to the
@@ -446,6 +509,93 @@ leaves it, and the browser keeps its own shortcuts, so do not count on a key wit
 A pinch comes from two fingers, or from a trackpad in a browser that sends it as a wheel with
 `ctrlKey`; Safari on a Mac does not. A browser does not say which device scrolled, so there `w.precise`
 is a guess from the size of the step: a mouse wheel on a Mac or on a zoomed page counts as a trackpad.
+
+## Write Japanese, Chinese and accents
+
+An input method shows a draft while a person types, and then commits a word. A phone's keyboard
+writes in the same way. To let them write into a drawer, add `inputmode="text"` to its `canvas`. This
+works on every host except Windows:
+
+```contract
+component Editor:
+  view:
+    canvas surface=line() inputmode="text" aria-label="Line" height=48
+```
+
+The drawer owns its text and its cursor. It keeps the draft apart, and draws it at the cursor:
+
+```rust
+use exact_gpu_surface::{Edit, Input};
+
+/// A line that ends at its cursor.
+#[derive(Default)]
+struct Line {
+    text: String,
+    draft: String,
+}
+
+impl Line {
+    fn input(&mut self, input: Input<'_>) {
+        match input {
+            Input::Edit(Edit::Compose { text, .. }) => self.draft.clone_from(text),
+            Input::Edit(Edit::Commit(text)) => {
+                self.draft.clear();
+                self.text.push_str(text);
+            }
+            Input::Edit(Edit::Delete { before, code_points, .. }) => {
+                let mut left = *before;
+                while left > 0 {
+                    let Some(letter) = self.text.pop() else { break };
+                    let length = if *code_points { 1 } else { letter.len_utf16() as u32 };
+                    left = left.saturating_sub(length);
+                }
+            }
+            Input::Key(key) if key.down => match key.text() {
+                Some(text) => self.text.push_str(text),
+                None if key.key == "Backspace" => drop(self.text.pop()),
+                None => {}
+            },
+            _ => {}
+        }
+    }
+}
+```
+
+- `Edit::Compose { text, marked: [start, end] }` replaces the previous draft. Underline the marked
+  part of `text`. The offsets count UTF-16 units and exclude the end. On macOS, the input method can
+  mark one part of a word. Linux and the web mark the whole draft.
+- `Edit::Commit(text)` clears the draft and inserts the string once. An empty string cancels the
+  draft. The Enter key of a software keyboard sends `"\n"`.
+- `Edit::Delete { before, after, code_points }` removes text on either side of the cursor or draft.
+  Count Unicode scalar values when `code_points` is true and UTF-16 units otherwise.
+
+Each character arrives once, as an edit or as a key, so handle `Input::Key` too. A key that the input
+method takes is not sent as a key. Keys and edits keep their order. Losing the focus, leaving the page
+or setting `inputmode="none"` cancels an unfinished draft. Without `inputmode="text"` the canvas gets
+keys alone, as a game wants them.
+
+Say where your cursor is, so that the input method opens its list of words there. Keep `cx.waker()`
+from `new`, and call this when the cursor moves, with the top left corner of the cursor and the height
+of its line, in points from the top left of the canvas. If you draw in pixels, divide all three by
+`view.scale`:
+
+```rust
+self.waker.set_text_cursor([x, y], line_height);
+```
+
+- On iOS and Android a tap opens the software keyboard, and the page makes room for it as for a field.
+  On iOS, `inputmode="none"` hides it, and a hardware keyboard keeps the canvas.
+- On a Mac, click the canvas to give it the input method. While a draft is open, the input method can
+  take shortcuts with Control to convert it.
+- On Linux the input method of the desktop hears every key first, chords too. An accent key is a draft
+  there, such as `´`, and the next key commits `é`.
+- In a browser a hidden text field at the cursor takes the text. A tap opens the keyboard of a phone,
+  and a drag or a pinch does not. Tab still leaves the canvas. A shortcut such as Ctrl+V is a key
+  alone, so the browser pastes nothing into the drawer.
+- On Android the input method's list keeps its own place.
+
+[The terminal](../../../../apps/surface-terminal/src/lib.rs) does all of this, with the draft underlined
+at its prompt. It does not run on the web.
 
 ## Say what the picture shows
 
@@ -611,26 +761,19 @@ that `device` makes everything again.
   the canvas and mount it again. Resizing it alone leaves it stopped.
 - The surface gets its arguments and `postMessage`, and sends messages, errors and `exactSurface`
   values. Use `Pointer`, `Pinch` and `Wheel` for gestures.
+- In [the terminal](../../../../apps/surface-terminal), drag with a finger to scroll or with
+  the main mouse button or a pen tip to select text. Both ends of a stylus give `PointerKind::Pen`.
+  Its primary and secondary barrel buttons give `p.button` values of 2 and 1, like the right
+  and middle mouse buttons. A right drag with Shift starts with `p.button == 2 && p.modifiers.shift`.
+  The button stays the same through release. Hover and leave carry zero.
+  The modifiers follow each event.
 - A press on the canvas gives it the keys of a hardware keyboard, Tab too. `Ctrl+Tab` moves the
   focus to the next control and `Ctrl+Shift+Tab` to the one before. Back and the volume keys stay
   with Android, and a press with Meta reaches both. An accent key is `Dead`, and the next
-  character has the accent, such as `é`; a chord in between leaves it. When AltGr chose a character, `k.modifiers.alt` is false.
-- To type into a drawer, add `inputmode="text"` to its `canvas`, as in
-  [the terminal](../../../../apps/surface-terminal). Tap the canvas to open the software keyboard.
-  The page makes room as it does for a field. A drag or pinch leaves the keyboard closed.
-  The drawer owns its document and cursor. Handle `Input::Edit(edit)` in `Surface::input`.
-  - `Edit::Compose { text, marked: [start, end] }` replaces the previous draft. Underline
-    the marked part of `text`. The offsets count UTF-16 units and exclude the end.
-  - `Edit::Commit(text)` clears the draft and inserts the string once. An empty string
-    cancels the draft. Enter and the editor action send `"\n"`.
-  - `Edit::Delete { before, after, code_points }` removes text on either side of the cursor
-    or draft. Count Unicode scalar values when `code_points` is true and UTF-16 units otherwise.
-
-  Handle `Input::Key` too. Each character arrives once: as an edit from the software keyboard, or
-  as a key from a hardware one. Keys and edits keep their order.
-
-  Losing focus, leaving the page or setting `inputmode="none"` ends the editor and cancels
-  any unfinished draft.
+  character has the accent, such as `é`. A chord in between leaves the accent waiting.
+  Backspace, Escape and Enter clear it. When AltGr chose a character, `k.modifiers.alt` is false.
+- With [`inputmode="text"`](#write-japanese-chinese-and-accents) a tap opens the software keyboard. A
+  drag or pinch leaves it closed. Enter and the editor action commit `"\n"`.
 - Back, a hidden window, and a page, dialog or sheet over the canvas end each contact with
   `Cancel`. A key that is down when the focus leaves the surface ends then too.
 - Give the canvas an `aria-label`. TalkBack reads that name and the latest `cx.describe`
@@ -659,7 +802,7 @@ that `device` makes everything again.
 | `surface terminal takes frame and font, not fnt.` | Correct the name, or declare it in `ARGS`. |
 | `surface terminal takes font as a number, not a string.` | Pass a number, or declare `Arg::string`. |
 | ``color("board.dt")`: `board.dt` is no colour token …` | Correct the name. The message ends with the nearest one. |
-| ``dot=color(…)` passes a colour to a surface, which macos does not do yet. …` | Pass a boolean or a number for that host. |
+| ``dot=color(…)` passes a colour to a surface, which windows does not do yet. …` | Pass a boolean or a number for that host. |
 | `surface "garden" takes no color(…). …` | Only a type under `surfaces` gets a colour, not a game, a shader or a 2D drawer. |
 | `terminal_view must also build on this machine, which bakes its shaders. …` | Move device-only dependencies under `[target.…dependencies]`. |
 | `terminal_view PIPELINES[0], cells.wgsl:14: …` | Fix the shader at that line. |

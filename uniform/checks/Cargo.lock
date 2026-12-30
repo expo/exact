@@ -762,6 +762,7 @@ dependencies = [
  "exact-engine-api",
  "exact-js-value",
  "exact-plan",
+ "exact-slab",
  "sha2",
 ]
 
@@ -771,6 +772,7 @@ version = "0.1.0"
 dependencies = [
  "exact-num",
  "exact-plan",
+ "exact-slab",
  "exact-sort",
  "serde_json",
 ]
@@ -838,11 +840,17 @@ dependencies = [
 name = "exact-library-build"
 version = "0.1.0"
 dependencies = [
+ "contract-syntax",
  "exact-grants",
+ "exact-js-api",
+ "exact-plan",
+ "exact-slab",
  "oxc_allocator",
  "oxc_parser",
  "oxc_span",
+ "serde",
  "serde_json",
+ "syn 2.0.119",
  "toml",
 ]
 
@@ -1003,6 +1011,13 @@ name = "exact-scroll-placement"
 version = "0.1.0"
 
 [[package]]
+name = "exact-slab"
+version = "0.1.0"
+dependencies = [
+ "exact-plan",
+]
+
+[[package]]
 name = "exact-sort"
 version = "0.1.0"
 
@@ -1067,6 +1082,7 @@ dependencies = [
  "exact-scene",
  "exact-uniform-text",
  "exact-vector",
+ "fearless_simd",
  "memmap2",
 ]
 
@@ -1208,6 +1224,12 @@ checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
 dependencies = [
  "simd-adler32",
 ]
+
+[[package]]
+name = "fearless_simd"
+version = "1.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a7107516a8be9a4ffe92495f3dbfe04348be0ad18f17c67a1d846511f99e599"
 
 [[package]]
 name = "find-msvc-tools"

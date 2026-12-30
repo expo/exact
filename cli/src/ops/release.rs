@@ -42,6 +42,7 @@ use exact_toolchain_api::{
     ReleasePlatform, Target, BETA_OS_SUPPORT_POLICY, STABILITY_INVENTORY, TARGET,
 };
 use serde_json::json;
+use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -385,6 +386,19 @@ fn build_ios(
             }),
             summary,
         );
+        if request.flag("plan") {
+            let groups = exact_apple_tool::build::extensions::app_groups(
+                &manifest,
+                request
+                    .string("bundle-id")
+                    .or_else(|| exact_apple_stamp::plist::bundle_id_override(&manifest))
+                    .unwrap_or(&manifest.id),
+                Vec::new(),
+            );
+            if !groups.is_empty() {
+                outcome.result["app_groups"] = json!(groups);
+            }
+        }
         if cfg!(windows) && !release {
             block_ios(&mut outcome);
         }
@@ -403,7 +417,9 @@ fn build_ios(
         let own = links_whole_apps()
             && profile == DistributionProfile::Direct
             && request.string("host-pack").is_none();
-        if own && classify::standalone_sdk(request.string("sdk"), unsigned).is_ok() {
+        if own
+            && classify::standalone_sdk(request.string("sdk"), unsigned || device_signing).is_ok()
+        {
             return link_whole(request);
         }
         let refusal = pack_refusal(id, reasons, &request.cwd, sdk.as_str());
@@ -439,15 +455,7 @@ fn build_ios(
             Err(e) => return refuse(e, pack_help, &help),
         };
 
-    let destination = if device_signing {
-        "device-signed"
-    } else {
-        sdk.as_str()
-    };
-    let out_dir = request
-        .string("out")
-        .map(|p| request.cwd.join(p))
-        .unwrap_or_else(|| request.cwd.join(".exact/build/ios").join(destination));
+    let out_dir = sign::ios_output(request, sdk);
     let prepare = |entitlements: &_| {
         sign::prepare(
             request,
@@ -570,14 +578,36 @@ fn profile_refusal(raw: &str, refusal: Refusal) -> Outcome {
 
 /// `exact build [host] [--release] [--plan] [--unsigned] ...`: classifies or builds a target artifact.
 pub fn build(request: &Request) -> Outcome {
-    let mut outcome = build_admitted(request);
+    let mut input = std::borrow::Cow::Borrowed(request);
+    let mut outcome = build_admitted(&mut input);
+    let request = input.as_ref();
+    if request.host == Some("ios") && request.flag("plan") {
+        super::check::show_app_groups(&mut outcome);
+    }
     // A refused build leaves the earlier app, which is then easily tested by mistake.
     let refused = Verdict::of(&outcome.findings, false) != Verdict::Pass && !request.flag("plan");
-    let default = format!(".exact/build/{}", request.host.unwrap_or("web"));
-    let out = request.cwd.join(request.string("out").unwrap_or(&default));
-    let built = |p: &PathBuf| matches!(p.extension(), Some(e) if e == "apk" || e == "app");
+    if !refused {
+        return outcome;
+    }
+    let out = if request.host == Some("ios") {
+        let Ok(sdk) = ios_sdk(request) else {
+            return outcome;
+        };
+        sign::ios_output(request, sdk)
+    } else {
+        let default = format!(".exact/build/{}", request.host.unwrap_or("web"));
+        request.cwd.join(request.string("out").unwrap_or(&default))
+    };
+    // The Apple build writes its property list last: a bundle without one was never finished.
+    let built = |p: &PathBuf| match p.extension() {
+        Some(e) if e == "app" => {
+            p.join("Info.plist").is_file() || p.join("Contents/Info.plist").is_file()
+        }
+        Some(e) => e == "apk",
+        None => false,
+    };
     let files = std::fs::read_dir(out).into_iter().flatten().flatten();
-    let old = files.map(|f| f.path()).find(|p| refused && built(p));
+    let old = files.map(|f| f.path()).find(built);
     let note = |p: PathBuf| format!("{} is from an earlier build.", p.display());
     let warning = old.map(|p| Diagnostic::new(ids::CHECK_WARNING, note(p)));
     outcome.findings.extend(warning);
@@ -637,7 +667,8 @@ fn links_queries(request: &Request, manifest: &contract::Manifest) -> bool {
         && ios_plan(request).is_some_and(|plan| exact_core_plan::has_app_sources(&plan))
 }
 
-fn build_admitted(request: &Request) -> Outcome {
+fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
+    let request = input.as_ref();
     if let Err(reason) = sign::check_inputs(request) {
         return usage(reason);
     }
@@ -691,9 +722,6 @@ fn build_admitted(request: &Request) -> Outcome {
         .as_ref()
         .ok()
         .filter(|_| request.string("store-input").is_none());
-    if let Some(Err(why)) = packages.map(|m| m.check_files(&request.cwd, host_str)) {
-        return Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, why)]);
-    }
     // The prebuilt iOS hosts keep no secrets (LLP 1172.009.000 P9).
     let standalone = contract::Manifest::needs_standalone_build(&manifest, host_str, release)
         || host_str == "ios"
@@ -702,6 +730,22 @@ fn build_admitted(request: &Request) -> Outcome {
                 || manifest
                     .as_ref()
                     .is_ok_and(|m| links_queries(request, m) || links_drawing(request, m)));
+    // A fallback link and the earlier-build warning must keep the original SDK.
+    // A store export takes no SDK.
+    if host_str == "ios"
+        && request.string("sdk").is_none()
+        && request.string("store-input").is_none()
+    {
+        let sdk = if standalone { "simulator" } else { "device" };
+        input
+            .to_mut()
+            .args
+            .insert("sdk", Some(exact_op::Arg::String(sdk.into())));
+    }
+    let request = input.as_ref();
+    if let Some(Err(why)) = packages.map(|m| m.check_files(&request.cwd, host_str)) {
+        return Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, why)]);
+    }
     // A command to correct comes before anything about the app.
     if let Some(refusal) = refused_options(request, host_str, standalone) {
         return refusal;
@@ -709,7 +753,7 @@ fn build_admitted(request: &Request) -> Outcome {
     if standalone {
         let mut target = request.clone();
         target.host = Some(host_str);
-        let (checked, tools) = super::check::check_source(&target, "app.contract", false, None);
+        let (mut checked, tools) = super::check::check_source(&target, "app.contract", false, None);
         let refused = |strict| Verdict::of(&checked.findings, strict) != Verdict::Pass;
         if refused(false) {
             return Outcome::refused(checked.findings);
@@ -741,6 +785,12 @@ fn build_admitted(request: &Request) -> Outcome {
             } else {
                 link_whole(request)
             };
+            if request.flag("plan")
+                && result.result.is_object()
+                && checked.result["app_groups"].is_object()
+            {
+                result.result["app_groups"] = checked.result["app_groups"].take();
+            }
             result.findings.extend(checked.findings);
             if let (true, Some(m)) = (result.result.is_object(), packages) {
                 let keys = ios_info_keys(&m.json).unwrap_or_default();
@@ -1127,7 +1177,11 @@ fn build_mobile(
         return package_refusal(host, profile, release, finding);
     }
     if blockers.is_empty() {
-        outcome.text = "Android local APK builder detected. Signing uses a test key.".into();
+        let key = match release_keystore(request, std::env::var_os("EXACT_STORE_KEYSTORE")) {
+            Some(store) => format!("the key in {}", store.display()),
+            None => "a test key".into(),
+        };
+        outcome.text = format!("Android local APK builder detected. Signing uses {key}.");
         outcome.result["state"] = json!("prepared");
     } else {
         outcome.text = format!(
@@ -1143,6 +1197,18 @@ fn build_mobile(
         outcome.result["distributable"] = json!(false);
     }
     outcome
+}
+
+fn development_apk(request: &Request) -> bool {
+    let profile = request.string("profile");
+    !request.flag("release") && profile.is_none_or(|name| name == "direct")
+}
+
+/// The keystore of the app's own key, which signs every APK but a development build. A relative
+/// path starts at the app, as it does for a Play bundle.
+fn release_keystore(request: &Request, store: Option<OsString>) -> Option<PathBuf> {
+    let store = store.filter(|path| !path.is_empty() && !development_apk(request))?;
+    Some(request.cwd.join(store))
 }
 
 fn build_android(
@@ -1163,11 +1229,8 @@ fn build_android(
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let staged = tempfile::tempdir_in(&out).map_err(|e| e.to_string())?;
     let apk = staged.path().join("app.apk");
-    let development = cfg!(unix)
-        && !request.flag("release")
-        && request
-            .string("profile")
-            .is_none_or(|name| name == "direct");
+    let development = cfg!(unix) && development_apk(request);
+    let keystore = release_keystore(request, std::env::var_os("EXACT_STORE_KEYSTORE"));
     #[cfg(windows)]
     package(&apk)?;
     #[cfg(unix)]
@@ -1191,6 +1254,7 @@ fn build_android(
                     .flat_map(|names| ["--abis", names]),
             )
             .envs(exact_android_tool::builder_java()?)
+            .envs(keystore.iter().map(|path| ("EXACT_STORE_KEYSTORE", path)))
             .env("EXACT_ANDROID_TOOLS", exact)
             // Show the steps as they start. Standard output carries only the result.
             .stdout(std::io::stderr());
@@ -1227,8 +1291,19 @@ fn build_android(
     std::fs::rename(&apk, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     let path = dest.display().to_string();
     outcome.result["bundle"] = json!(path);
-    outcome.result["signing"] = json!("local-test");
-    outcome.text = format!("Android APK for local testing (test key): {path}");
+    let signing = if keystore.is_some() {
+        "keystore"
+    } else {
+        "local-test"
+    };
+    outcome.result["signing"] = json!(signing);
+    outcome.text = match keystore {
+        Some(store) => format!(
+            "Android APK signed with the key in {}: {path}",
+            store.display()
+        ),
+        None => format!("Android APK for local testing (test key): {path}"),
+    };
     if development {
         outcome.text += "\nThis development build can carry features that the app does not use. For an APK to give to someone, run exact build android --profile app-drop.";
     }

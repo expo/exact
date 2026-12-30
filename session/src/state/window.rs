@@ -40,11 +40,19 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         let answer = answer.and_then(|bytes| Value::from_bytes(bytes).ok());
         let plan = self.engine.read_engine().plan();
         let read = |name| field(plan, "exactAccount", name, answer.as_ref()?)?.as_str();
+        let account_state = read("state").unwrap_or_default().to_owned();
         let subject = read("subject").or_else(|| {
-            let signed_in = read("state") == Some("signed-in");
+            let signed_in = account_state == "signed-in";
             signed_in.then_some(crate::test_faults::SUBJECT)
         });
         let subject = subject.unwrap_or_default().to_owned();
+        let identity = (account_state, subject.clone());
+        if let Some(prev) = &self.last_account {
+            if prev != &identity {
+                self.account_epoch += 1;
+            }
+        }
+        self.last_account = Some(identity);
         self.engine.name_window_account(&subject);
     }
 }

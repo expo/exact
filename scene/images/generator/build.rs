@@ -637,6 +637,7 @@ fn main() {
         "mac_meter",
         "shared_labels",
         "route_motion",
+        "split_detail_bar",
         "box_edges",
         "scroll_clip",
         "hover_look",
@@ -714,7 +715,8 @@ fn main() {
     fs::write(out.join("ShadowWire.kt"), shadow_kotlin).unwrap();
     let motion_table = read_table("tables/motion.json");
     let (motion_rust, motion_swift, view_swift) = codegen_motion::generate(&motion_table, false);
-    let (_, lists, views) = codegen_motion::generate(&motion_table, true);
+    let (list_rust, lists, views) = codegen_motion::generate(&motion_table, true);
+    fs::write(out.join("list_motion.rs"), list_rust).unwrap();
     fs::write(out.join("ListMotionWire.swift"), lists).unwrap();
     fs::write(out.join("ViewListMotionWire.swift"), views).unwrap();
     fs::write(out.join("motion.rs"), motion_rust).unwrap();
@@ -722,6 +724,15 @@ fn main() {
     fs::write(out.join("MotionWire.swift"), motion_swift).unwrap();
     fs::copy("src/revision.rs", out.join("body-images.rs")).unwrap();
     let mut table = read_table("tables/scene.json");
+    // The Apple build tool needs the record layouts before it selects the app's sparse tables.
+    if !images && env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_some() {
+        for name in ["HoverFeedback", "FocusFeedback"] {
+            let row = list(&table["tables"]).iter().find(|row| row["name"] == name).unwrap();
+            let mut header = String::new();
+            record(&mut String::new(), &mut header, name, list(&row["fields"]), &[], &[]);
+            fs::write(out.join(format!("{name}.h")), header).unwrap();
+        }
+    }
     if !optional::named("inset_clip") {
         omit(&mut table, &["tables"], "inset_clip");
     }
@@ -1243,7 +1254,6 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
     let presented = lines(presented, |(r, h)| {
         let on = match s(&h["roles"]) {
             "every" => true,
-            column if r[column] == "implicit" => implicit(r),
             column => {
                 let present_own = !r[column].is_null();
                 let present_base = host_inherits(h).is_some_and(|base| !r[base].is_null());
@@ -1330,7 +1340,7 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
     revision(table, native, &mut rust, &mut swift);
     raises(table, &mut rust, &mut swift);
     let hidden = list(&table["states"]).iter().position(|st| s(st) == "hidden").unwrap();
-    w!(swift, "private let sceneHidden: UInt32 = 1 << {hidden}\n");
+    w!(swift, "let sceneHidden: UInt32 = 1 << {hidden}\n");
     swift.push_str(
         r#"@inline(__always)
 func sceneTableMask(_ tables: UInt64) -> UInt64 {
@@ -1343,7 +1353,8 @@ func sceneLiveTables(_ header: UnsafePointer<ExactSceneHeader>) -> UInt64 {
 }
 @inline(__always)
 func sceneApplyHiddenRoots<R: SceneRevision>(
-    _ revision: R, _ header: UnsafePointer<ExactSceneHeader>, into hiddenRoots: inout Set<UInt32>
+    _ revision: R, _ header: UnsafePointer<ExactSceneHeader>, into hiddenRoots: inout Set<UInt32>,
+    hidesChildren: (ExactSceneAuthored) -> Bool = { _ in false }
 ) -> [UInt32] {
     let whole = header.pointee.whole != 0
     let mask = sceneTableMask(header.pointee.tables)
@@ -1359,7 +1370,7 @@ func sceneApplyHiddenRoots<R: SceneRevision>(
     }
     if mask & SceneTable.authoredBit != 0 {
         for r in revision.roles {
-            if r.state & sceneHidden != 0 {
+            if r.state & sceneHidden != 0 || hidesChildren(r) {
                 if hiddenRoots.insert(r.node).inserted && !whole { changed.append(r.node) }
             } else if hiddenRoots.remove(r.node) != nil {
                 changed.append(r.node)

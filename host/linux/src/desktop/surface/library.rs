@@ -1,5 +1,6 @@
 //! The C interface of an app's surface library, as `game/surface/linux/src/ffi.rs` defines it.
 use super::Inbox;
+use crate::keymap::Value;
 #[cfg(not(windows))]
 use std::ffi::{c_char, c_int, CStr, CString};
 use std::{ffi::c_void, path::Path, ptr, sync::Arc};
@@ -94,6 +95,7 @@ const OPEN: &CStr = c"exact_linux_surface_open_v1";
 library! {
     open = OPEN(*const u8, usize, Host) -> Handle;
     pass = c"exact_linux_surface_pass_v1"(Handle, u64, u8, *const u8, usize);
+    key = c"exact_linux_surface_key_v1"(Handle, u64, bool, u8, *const u8, usize, *const u8, usize);
     point = c"exact_linux_surface_point_v1"(Handle, u64, u8, u8, u8, u8, u8, f32, f32, f32, f32);
     state = c"exact_linux_surface_state_v1"(Handle, u64, u8);
     frame = c"exact_linux_surface_frame_v1"(Handle, u32, u32, f32, u64, u64, *mut *const u8) -> u64;
@@ -106,8 +108,8 @@ library! {
 pub(super) enum Text {
     Args = 0,
     Message = 1,
-    KeyDown = 2,
-    KeyUp = 3,
+    Draft = 2,
+    Commit = 3,
 }
 #[derive(Clone, Copy)]
 pub(super) enum Told {
@@ -115,6 +117,7 @@ pub(super) enum Told {
     Record = 1,
     Description = 2,
     Error = 3,
+    Caret = 4,
 }
 
 /// When to ask for the next frame.
@@ -123,6 +126,26 @@ pub(super) enum Again {
     Rest,
     Frame,
     At(u64),
+}
+
+/// A key, whose flags are those of [`Point`]. A release needs no `key`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Key {
+    pub code: &'static str,
+    pub key: Value,
+    pub flags: u8,
+    pub down: bool,
+}
+impl Key {
+    pub fn up(code: &'static str, flags: u8) -> Self {
+        let (key, down) = (Value::Name(""), false);
+        Self {
+            code,
+            key,
+            flags,
+            down,
+        }
+    }
 }
 
 /// A pointer (0), a turn of the wheel (1) or a pinch (2), in the numbers of the interface.
@@ -177,6 +200,23 @@ impl Session {
     pub fn pass(&mut self, at: u64, kind: Text, bytes: &[u8]) {
         let (ptr, len) = (bytes.as_ptr(), bytes.len());
         unsafe { (self.library.pass)(self.handle, at, kind as u8, ptr, len) }
+    }
+    pub fn key(&mut self, at: u64, key: Key) {
+        let (code, mut buffer) = (key.code, [0; 4]);
+        let value = key.key.text(&mut buffer);
+        let pass = self.library.key;
+        unsafe {
+            pass(
+                self.handle,
+                at,
+                key.down,
+                key.flags,
+                code.as_ptr(),
+                code.len(),
+                value.as_ptr(),
+                value.len(),
+            )
+        }
     }
     pub fn point(&mut self, at: u64, p: Point) {
         let ([x, y], [dx, dy]) = (p.at, p.delta);

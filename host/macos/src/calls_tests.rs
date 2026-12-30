@@ -319,6 +319,7 @@ EXACT_EXPORT(app_open, app_turn, app_release, app_close, "greeting");
         work: work_dir.clone(),
         target: &target,
         minimum: "14.0",
+        plan: None,
     };
 
     // 1. Broken external header fails the first build, yet `c_headers` already records it.
@@ -343,4 +344,64 @@ EXACT_EXPORT(app_open, app_turn, app_release, app_close, "greeting");
         inputs.iter().any(|p| p == &canon_header),
         "external header must remain watched after successful build: {inputs:?}"
     );
+}
+
+#[test]
+fn direct_only_and_unused_source_app_rs_stay_used_and_non_rust_direct_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| fs::write(dir.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.macdirect","name":"MacDirect"},"host":{"macos":{"minimumOS":"15.0"}}}"#,
+    );
+    write(
+        "app.contract",
+        "component App:\n  resource s = score() as shape number\n  view:\n    text `${s}`\n",
+    );
+    let plan = crate::build::compile_app_plan(dir.path()).unwrap().0;
+
+    for header in [
+        "exact_app::export!(direct: best);\nfn best() -> f64 { 1.0 }\n",
+        "exact_app::export!(App: iosOnly; best);\nfn best() -> f64 { 1.0 }\n",
+    ] {
+        write("app.rs", header);
+        write("app.ts", "export function score(): number { return 1; }\n");
+        let config = MacosAppConfig::load(dir.path()).unwrap();
+        let unused = compile_mapped(&plan, dir.path(), None, &config, false, false, None).unwrap();
+        assert!(
+            !unused.uses_app_code,
+            "unused app.rs without direct import should be skipped"
+        );
+
+        write(
+            "app.ts",
+            "import { best } from 'exact:app';\nexport function score(): number { return best(); }\n",
+        );
+        let used = compile_mapped(&plan, dir.path(), None, &config, false, false, None).unwrap();
+        assert!(
+            used.uses_app_code && used.ibc.is_some(),
+            "app.rs whose direct function app.ts imports must stay built and linked"
+        );
+    }
+    fs::remove_file(dir.path().join("app.rs")).unwrap();
+
+    for (file, body) in [
+        ("app.c", "EXACT_EXPORT(a, b, c, d, \"iosOnly\");\n"),
+        (
+            "app.swift",
+            "let exactApp = exactExport(App.self, \"iosOnly\")\n",
+        ),
+    ] {
+        write(file, body);
+        let config = MacosAppConfig::load(dir.path()).unwrap();
+        let err = compile_mapped(&plan, dir.path(), None, &config, false, false, None)
+            .err()
+            .expect("non-Rust direct import must fail");
+        assert!(
+            err.message.contains(file) && err.message.contains("exact:app"),
+            "{file}: {}",
+            err.message
+        );
+        fs::remove_file(dir.path().join(file)).unwrap();
+    }
 }

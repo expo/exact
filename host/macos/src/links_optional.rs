@@ -235,7 +235,13 @@ let macKeyFlags = SceneFlag.fieldKey
 "#] else r#"struct MacKeyListeners { var order: [UInt32] { [] } }
 @inline(__always) func syncMacKeyListeners(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, _ changed: Set<UInt32>, _ removed: [UInt32], _ reordered: Bool) {}
 "#);
-    if selected.viewport && !selected.origin {
+    if selected.viewport && (!selected.origin || selected.reads_screen()) {
+        if selected.origin {
+            let prefix = selected.view_prefix();
+            bindings! { header, swift, prefix;
+                true, "bool", "viewport_cover", "void *" => "let exact_session_viewport_cover";
+            }
+        }
         let opening = if selected.worker_engine {
             selected.opening_cover.to_string()
         } else {
@@ -250,7 +256,7 @@ let macKeyFlags = SceneFlag.fieldKey
             || selected.screen_insets
         {
             swift_sources!(swift; selected.archive_plan.mac_margins => [include_str!("../swift/ContainerMargins.swift")]);
-            let prefix = selected.session_prefix();
+            let prefix = selected.view_prefix();
             let scheme = optional(selected.system_scheme, "_and_preferences");
             let flags = optional(
                 selected.system_scheme,
@@ -292,7 +298,9 @@ let macKeyFlags = SceneFlag.fieldKey
                 writeln!(swift, "private let readsDisplay: UInt32 = {display}").unwrap();
             }
             if selected.native_chain
-                && (selected.route_sheets || selected.dialog_sheets)
+                && (selected.route_sheets
+                    || selected.dialog_sheets
+                    || selected.archive_plan.mac_sidebar_content)
                 && selected.captured.is_some()
             {
                 header.push_str("typedef struct { ExactWindowRect pane, presenter, session, display; ExactSafeAreaInsets pane_safe, presenter_safe, session_safe, content, screen; uint32_t has_screen; ExactWindowRect auxiliary[2]; bool reads_auxiliary; } ExactSheetGeometry;\n");
@@ -309,6 +317,15 @@ let macKeyFlags = SceneFlag.fieldKey
             swift_sources!(swift; selected.archive_plan.screen_turn => [include_str!("../swift/ScreenOrientation.swift")]);
             swift_sources!(swift; selected.system_scheme => [include_str!("../swift/SystemScheme.swift")]
                 else include_str!("../swift/GeometryOnly.swift"));
+            swift_sources!(swift; selected.account.is_some() && selected.reads_screen() => [r#"@MainActor @_cdecl("exact_account_display") func accountDisplay(_ id: UInt64) -> UInt32 {
+  var reading = SchemeReading()
+  reading.read(fullscreen: false)
+  if let window = NSApp.windows.first(where: { ($0 as? ExactWindow)?.sessionView?.sessionId == id }) {
+    sampleOrientation(window, &reading)
+  }
+  return reading.display
+}
+"#]);
             swift_sources!(swift; display != 0 => [include_str!("../swift/DisplayPreferences.swift")]);
             swift_sources!(swift; display == 0 && selected.system_scheme => [r#"extension WindowSource { @inline(__always) func followDisplay() {} }
 "#]);
@@ -317,6 +334,15 @@ let macKeyFlags = SceneFlag.fieldKey
 "#]);
         } else {
             swift.push_str(include_str!("../swift/ViewInsets.swift"));
+        }
+        if selected.window_corners {
+            if selected.worker_engine {
+                bindings! { header, swift, "exact_worker_";
+                    true, "int32_t", "window_corners",
+                        "void *, float, float, float, float, float, float, float, float" => "let exact_session_window_corners";
+                }
+            }
+            swift.push_str(include_str!("../swift/WindowCorners.swift"));
         }
         swift.push_str(include_str!("../swift/Viewport.swift"));
     } else {
@@ -336,12 +362,14 @@ let macKeyFlags = SceneFlag.fieldKey
 
   mutating func resize(_ view: SessionView, _ session: UnsafeMutableRawPointer) -> Int32 {
     let size = view.bounds.size
-    guard size.width > 0, size.height > 0, size != lastSize else { return 0 }
-    guard exact_session_resize(session, Float(size.width), Float(size.height), Float(NSFont.systemFontSize)) else { return -1 }
+    guard size.width > 0, size.height > 0, size != lastSize || previewFontChanged(view) else { return 0 }
+    guard exact_session_resize(session, Float(size.width), Float(size.height), previewFont(view) ?? Float(NSFont.systemFontSize)) else { return -1 }
     lastSize = size
     return 1
   }
 }
+@inline(__always) private func previewFont(_: some NSView) -> Float? { nil }
+@inline(__always) private func previewFontChanged(_: some NSView) -> Bool { false }
 "#,
         );
     }
@@ -392,14 +420,7 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
         include_str!("../swift/AccessSets.swift")
     ] else include_str!("../swift/NoAccessSets.swift"));
     if selected.archive_plan.mac_key_groups {
-        header.push_str(
-            r#"typedef struct {
-    uint32_t row, count;
-    double left, right;
-} ExactFocusCell;
-size_t exact_mac_recovery_order(const ExactFocusCell *, size_t, size_t, size_t *, size_t);
-"#,
-        );
+        header.push_str(exact_apple_tool::selection::FOCUS_HEADER);
     }
     swift_sources!(swift; selected.archive_plan.mac_key_groups => [
         &format!("private let macGroupSelected: UInt32 = {}\n", exact_scene::state::SELECTED),
@@ -409,6 +430,7 @@ private func macVerticalToolbar(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   return hints.map { $0.flags & (1 << 6) != 0 } ?? false
 }
 "#,
+        include_str!("../../../apple/scene/FocusGroup.swift"),
         include_str!("../swift/GroupKeys.swift")
     ] else r#"struct MacKeyGroups {
   static let enabled = false

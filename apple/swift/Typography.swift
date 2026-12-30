@@ -98,6 +98,10 @@ func applyEditorLineMetrics(
   editor.typingAttributes.removeValue(forKey: .baselineOffset)
 }
 
+func prewrapJoins(_ previous: UInt16, _ unit: UInt16) -> Bool {
+  (0x21...0x7E).contains(unit) && (previous == 0x2F || (previous == 0x3A && unit == 0x2B))
+}
+
 // Keep soft break hints in the layout copy. The published string still owns
 // accessibility, inline attributes, selection and copy offsets.
 func prewrappedLayout(
@@ -109,19 +113,17 @@ func prewrappedLayout(
   var before: UInt16 = 0
   for (offset, unit) in text.string.utf16.enumerated() {
     defer { (before, previous) = (previous, unit) }
-    guard (0x21...0x7E).contains(unit) else { continue }
     let hint: String
-    switch (previous, unit) {
-    case (0x2F, _), (0x3A, 0x2B):
+    if prewrapJoins(previous, unit) {
       // Keep ASCII path segments and option pairs such as :+ together.
       hint = "\u{2060}"
-    case (0x2D, _):
+    } else if previous == 0x2D {
       // Permit a break in release-123, but leave a negative number whole.
       func letter(_ value: UInt16) -> Bool { (0x61...0x7A).contains(value | 0x20) }
       func digit(_ value: UInt16) -> Bool { (0x30...0x39).contains(value) }
       guard letter(unit) || (digit(unit) && (letter(before) || digit(before))) else { continue }
       hint = "\u{200B}"
-    default:
+    } else {
       continue
     }
     if result == nil { result = NSMutableAttributedString() }
@@ -136,8 +138,8 @@ func prewrappedLayout(
   return result
 }
 
-private func needsPrewrapHints(_ text: String) -> Bool {
-  text.utf8.contains { $0 == 0x2F || $0 == 0x2D || $0 == 0x3A }
+func needsPrewrapHints(_ text: String, includeHyphens: Bool = true) -> Bool {
+  text.utf8.contains { $0 == 0x2F || $0 == 0x3A || (includeHyphens && $0 == 0x2D) }
 }
 
 extension SessionView {
@@ -209,6 +211,10 @@ extension SessionView {
 
 @MainActor @inline(__always) private func setColumns<T>(_: T, _: UInt32, _: CGFloat?) {}
 @MainActor @inline(__always) private func drawColumns<T>(_: T) -> Bool { false }
+
+@inline(__always) func labelHighlights<T>(_: T, _: UInt32)
+  -> ((NSAttributedString) -> NSAttributedString)?
+{ nil }
 
 class PlainTypographyLabel: UILabel {
   fileprivate var applied: ((ObjectIdentifier, TypographyAttrKey, UInt32), String)?
@@ -403,12 +409,13 @@ extension SessionView {
     defer { presentNumber(label, (row?.numeric ?? 0) >> 6) }
     let hyphenate = row?.hyphens == SceneKernelHyphens.auto.rawValue
     let prewrap = white == SceneKernelWhiteSpace.prewrap.rawValue
+    let highlight = labelHighlights(self, id)
     func styled(_ height: CGFloat?) -> NSAttributedString? {
       inlineParagraph(self, id, label, height, dir, hyphenate, white)
         ?? markdownText(
           self, id, text, label, height, dir, hyphenate, spacing, languageAttributes(self, id)
         )
-        .map { paragraphText($0, white) }
+        .map { paragraphText(highlight?($0) ?? $0, white) }
     }
     if var paragraph = styled(height) {
       if height == nil {
@@ -433,7 +440,8 @@ extension SessionView {
       font: label.font, height: Double(authored ?? 0).bitPattern,
       spacing: Double(spacing).bitPattern, packed: packed)
     let next = (ObjectIdentifier(cache), key, white)
-    if let (key, old) = cached?.applied, key == next, old.utf8.elementsEqual(text.utf8),
+    if highlight == nil, let (key, old) = cached?.applied, key == next,
+      old.utf8.elementsEqual(text.utf8),
       keepsLineInk(self, id, label), keepsLanguage(self, id, label)
     {
       return
@@ -445,7 +453,8 @@ extension SessionView {
     typo?.skipKernScan = true
     defer { typo?.skipKernScan = false }
     let line = height ?? (section ? nil : normalLineHeight(label.font, text))
-    let platform = line == nil && (section || normalLineHeight(label.font) == nil)
+    let platform =
+      highlight == nil && line == nil && (section || normalLineHeight(label.font) == nil)
     if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural
       && typo?.projectsText != true && !hasLanguage(self, id) && !text.contains("\t")
       && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)
@@ -470,6 +479,10 @@ extension SessionView {
     markLanguage(&attributes, self, id)
     var content = NSAttributedString(string: text, attributes: attributes)
     if line == nil && !section { content = strutted(content, label.font, white) }
+    if let highlight {
+      cached?.applied = nil
+      content = highlight(content)
+    }
     label.attributedText = spaceLines(paragraphText(content, white), gap)
   }
   func resetRecycledTypography(_ view: UIView) {

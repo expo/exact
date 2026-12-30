@@ -33,7 +33,7 @@ pub(super) fn inline_each(
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
+) {
     let Node::Each {
         var,
         index,
@@ -106,7 +106,7 @@ pub(super) fn inline_each(
     } else {
         Gate::Row
     };
-    let body = ctx.in_arm(tag, 0, gate, |ctx| inline_nodes(body, subst, ctx));
+    let mut body = ctx.in_arm(tag, 0, gate, |ctx| inline_nodes(body, subst, ctx));
     if receiver {
         ctx.slot_keys.pop();
     }
@@ -114,7 +114,6 @@ pub(super) fn inline_each(
         index = ctx.row.take().and_then(|row| row.index);
     }
     ctx.tabs = tabs;
-    let mut body = body?;
     local_ids::bind_key(&mut body, capture);
     let mut each = Node::Each {
         tag,
@@ -127,7 +126,6 @@ pub(super) fn inline_each(
     };
     local_ids::bind_source(&mut each, source);
     out.push(each);
-    Ok(())
 }
 
 impl Ctx<'_> {
@@ -483,7 +481,8 @@ pub(super) fn lift(
     value_names: &BTreeSet<String>,
     span: crate::Span,
     routed: bool,
-    state_owner: Owner,
+    // A task keeps the state at the root, but not the mutations.
+    (state_owner, request_owner): (Owner, Owner),
     ctx: &mut Ctx<'_>,
 ) -> Option<Vec<Action>> {
     let name = &c.name;
@@ -534,7 +533,7 @@ pub(super) fn lift(
         framed.extend(c.states.iter().map(|s| lifted(&s.name, n)));
     }
     framed.extend(arm_mutations(&ctx.extra_mutations, &ctx.requests).cloned());
-    if matches!(state_owner, Owner::Arm { .. }) {
+    if matches!(request_owner, Owner::Arm { .. }) {
         framed.extend(c.mutations.iter().map(|m| owned[&m.name].clone()));
     }
     let mut renamed = Subst::new(subst, ctx.records).with_value_only(value_names);
@@ -600,7 +599,7 @@ pub(super) fn lift(
     let mut wrappers = Vec::new();
     for m in &c.mutations {
         if routed
-            || (matches!(state_owner, Owner::Arm { .. })
+            || (matches!(request_owner, Owner::Arm { .. })
                 && ctx.gates.iter().any(|g| !matches!(g, Gate::Shown(_))))
         {
             ctx.instance_mutations.insert(owned[&m.name].clone());

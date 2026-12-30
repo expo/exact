@@ -70,6 +70,10 @@ impl CapturedInputs {
             *header += &super::surface_args_header(prefix);
             *swift += &format!("let exact_session_surface_args = {prefix}surface_args\n");
         }
+        *header += &super::world::motion_header(prefix);
+        *swift += &format!(
+            "let exact_session_motion_target = {prefix}motion_target\nlet exact_session_answer_motion = {prefix}answer_motion\n"
+        );
         *header += &format!(
             "bool {prefix}set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n             bool {prefix}take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n"
         );
@@ -378,6 +382,7 @@ impl super::swift_hooks::SwiftHooks {
             self.window_host
                 && (self.owner.inspector
                     || self.owner.split_sidebar
+                    || self.owner.split_detail_bar
                     || resize
                     || self.hides_panes()),
             "panes/Inspector",
@@ -402,7 +407,10 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.textarea, "swift/TextArea");
         sources.swift(self.decoration_checks, "tool/tests/fields/DecorationChecks");
         sources.swift(self.field_decorations, "controls/FieldSpans");
-        sources.swift(self.field_decorations, "controls/DecoratedField");
+        sources.swift(
+            self.field_decorations && self.field,
+            "controls/DecoratedField",
+        );
         sources.swift(
             self.field_decorations && self.textarea,
             "controls/DecoratedTextArea",
@@ -412,10 +420,14 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.field_presses, "fonts/FieldPress");
         sources.swift(self.field_presses, "selection/PressTextArea");
         sources.swift(self.growing_textarea, "swift/GrowingTextArea");
-        sources.swift(
-            self.growing_textarea && self.font_lines,
-            "fonts/EditorLines",
-        );
+        if self.font_lines {
+            let reader = sources
+                .iter()
+                .any(|p| p.ends_with("selection/SelectableParagraph.swift"));
+            sources.swift(self.growing_textarea || reader, "fonts/LayoutLines");
+            sources.swift(self.growing_textarea, "fonts/EditorLines");
+            sources.swift(reader, "fonts/ReaderLayout");
+        }
         sources.swift(self.field_selection, "swift/TextAreaSelection");
         sources.swift(self.padded_fields, "swift/InsetTextField");
         sources.swift(self.spaced_fields, "swift/FieldSpacing");

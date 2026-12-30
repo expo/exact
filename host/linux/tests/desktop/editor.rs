@@ -416,3 +416,112 @@ fn seeded_maxlength_reaches_the_native_editor() {
     host.frame().unwrap();
     assert_eq!(limit(&host, "field"), Some(9));
 }
+
+/// GTK paints ranges in its editors. A `text` has no place for them.
+#[cfg(feature = "commands")]
+#[test]
+fn seeded_decorations_are_admitted_on_fields_alone() {
+    let describe = |view: &str| {
+        let area = view.starts_with("textarea");
+        let style = if area { " font-style=\"italic\"" } else { "" };
+        let source = format!(
+            r##"decoration comment color="#15803d"{style}
+component App
+  state draft = "// note"
+  derive marks = TextDecorations(value=draft, spans=[TextDecorationSpan(name="comment", start=0, end=7)])
+  action edit(next: string)
+    draft = next
+  view
+    {view} aria-label="Source"
+"##
+        );
+        let plan = contract::compile(&source).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        exact_linux_api::describe(root.path(), &plan, false).map(drop)
+    };
+    describe("textarea value=draft input=edit decorations=marks").unwrap();
+    describe("input value=draft input=edit decorations=marks").unwrap();
+    // A field that Linux draws is no place of the refusal beside it.
+    let field = "textarea value=draft input=edit decorations=marks aria-label=\"Good\"\n      ";
+    for (view, reason) in [
+        (
+            "text draft decorations=marks",
+            "Linux draws `decorations` only on fields",
+        ),
+        ("textarea value=draft decorations=marks", "`input` handler"),
+    ] {
+        let alone = describe(view).unwrap_err();
+        assert!(alone.contains(reason), "{}", &*alone);
+        assert_eq!(alone.list()[0].sites.len(), 1);
+        let beside = describe(&format!("column\n      {field}{view}")).unwrap_err();
+        assert_eq!(beside.list()[0].sites.len(), 1, "{view}");
+    }
+}
+
+/// Each file has its own `decoration` declarations. A style that Linux cannot draw is wrong for
+/// the fields of its file alone.
+#[cfg(feature = "commands")]
+#[test]
+fn seeded_a_decoration_style_is_refused_where_a_field_can_name_it() {
+    let field = |name: &str, style: &str| {
+        format!(
+            r##"decoration comment {style}
+component {name}:
+  state draft = "// note"
+  action edit(next: string):
+    draft = next
+  view:
+    textarea aria-label="{name}" value=draft input=edit decorations=TextDecorations(value=draft, spans=[TextDecorationSpan(name="comment", start=0, end=7)])
+"##
+        )
+    };
+    let root = tempfile::tempdir().unwrap();
+    let bad = r#"background-color="currentcolor""#;
+    std::fs::write(root.path().join("Bad.contract"), field("Bad", bad)).unwrap();
+    let good = field("Good", r##"color="#15803d""##);
+    std::fs::write(root.path().join("Good.contract"), good).unwrap();
+    let app = root.path().join("app.contract");
+    let source = "use Bad from \"./Bad.contract\"\nuse Good from \"./Good.contract\"\ncomponent App:\n  view:\n    column:\n      Bad()\n      Good()\n";
+    std::fs::write(&app, source).unwrap();
+    let plan = contract::compile_path(&app).unwrap();
+    let refused = exact_linux_api::describe(root.path(), &plan, false)
+        .map(drop)
+        .unwrap_err();
+    assert!(
+        refused.contains("needs an explicit `color`"),
+        "{}",
+        &*refused
+    );
+    assert_eq!(refused.list()[0].sites.len(), 1);
+}
+
+/// Only a presenter with commands links what paints ranges.
+#[test]
+fn seeded_decorations_select_the_command_presenter() {
+    use exact_linux_api::{decode_desktop, describe, encode, Provider};
+    let dir = tempfile::tempdir().unwrap();
+    for (decorations, expected) in [
+        ("", Provider::Plain),
+        (
+            " decorations=TextDecorations(value=draft, spans=[])",
+            Provider::Commands,
+        ),
+    ] {
+        let source = format!(
+            r##"decoration comment color="#15803d"
+component App:
+  state draft = "// note"
+  action edit(next: string):
+    draft = next
+  view:
+    textarea aria-label="Source" value=draft input=edit{decorations}
+"##
+        );
+        let plan = contract::compile(&source).unwrap();
+        let app = describe(dir.path(), &plan, false).unwrap();
+        assert_eq!(app.provider(&plan), expected);
+        let bytes = encode(&app, &plan).unwrap();
+        let (app, loaded) = decode_desktop::<false, false>(&bytes).unwrap();
+        assert_eq!(app.provider(&loaded), expected);
+    }
+}

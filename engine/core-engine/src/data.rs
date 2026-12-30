@@ -16,6 +16,7 @@ use exact_core_plan::{
     host_facts::HostFacts, kept, ActionError, Due, TicketState, WorkCapability, WorkTarget,
 };
 use exact_plan::page::Page;
+pub(super) use surfaces::SurfaceCommand;
 
 #[derive(Clone, Debug)]
 pub struct Capability {

@@ -802,7 +802,7 @@ func groupedMargin(_ view: SessionView) -> UInt32 {
 }
 "#];
         policy.keep_height => [&reader("keepsViewportHeight", true)];
-        live || insets.glass => [&inset_reader("readsGlassAvailability", "glass", true)];
+        live || insets.opening_display => [&inset_reader("readsOpeningDisplay", "opening_display", true)];
         live || insets.keyboard => [&inset_reader("readsKeyboardHeight", "keyboard", true)];
         hooks.snap => [include_str!("../../../swift/SnapAreas.swift")];
         hooks.snap && policy.snap_changes => [
@@ -1313,6 +1313,7 @@ pub(crate) fn attach_effect_hosts(
     );
     let timing = hooks.transform || hooks.vector_motion;
     sources.swift(timing, "transform/TransitionTiming");
+    sources.swift(hooks.list_transitions, "transform/ListTransition");
     sources.swift(hooks.vector_motion, "vectors/Timing");
     sources.swift(hooks.scroll_edge, "scroll-edge/ScrollEdgeHost");
 }

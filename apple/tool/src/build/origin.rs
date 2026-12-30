@@ -1,5 +1,8 @@
 //! Apple build admission for a compiled collection envelope.
 
+#[path = "origin_records.rs"]
+mod origin_records;
+
 use super::{Failure, Result};
 use crate::selection::OriginArchive;
 use contract::{CompileError, CompiledCollection, PortCompiled, SourceMap};
@@ -26,6 +29,7 @@ pub(super) struct Origin {
     pub(super) account: Option<String>,
     pub(super) account_images: bool,
     pub(super) account_sources: bool,
+    pub(super) account_actor: Vec<String>,
     pub(super) account_secrets: bool,
     pub(super) account_gestures: bool,
     pub(super) account_modal_panels: bool,
@@ -199,6 +203,13 @@ pub(super) fn select_collection(
         origin.account_modal_panels = crate::selection::modal_panels(&plan.0);
         origin.account_clipboard = exact_core_plan::clipboard_writer_required(&plan.0);
         origin.account_images = crate::selection::native(&plan.0, "Image");
+        if let Some((manifest, _)) = plan.1.admitted_manifest() {
+            origin.account_actor = manifest.data_actor();
+            if !origin.account_actor.is_empty() && (origin.account_windows || origin.account_files)
+            {
+                return Err(refusal(source, origin.range, "An iOS account dataActor requires a single window without local/storage. Remove dataActor or use a single window and the account collection.".into()));
+            }
+        }
         origin.account_sources = !exact_core_plan::app_sources(&plan.0).is_empty()
             && plan.1.compiled_app_root().join("app.ts").is_file();
     } else {
@@ -335,6 +346,7 @@ impl Origin {
                             account: None,
                             account_images: false,
                             account_sources: false,
+                            account_actor: Vec::new(),
                             account_secrets: false,
                             account_files: false,
                             account_windows: false,
@@ -375,19 +387,24 @@ pub(super) struct HostCalls {
     pub(super) measures: bool,
     /// Why each node was drawn, for the log of a development build.
     pub(super) explains: bool,
+    records: bool,
 }
 
 impl HostCalls {
-    pub(super) fn of(inputs: bool, native_hints: bool, explains: bool) -> Self {
+    pub(super) fn of(inputs: bool, native_hints: bool, explains: bool, records: bool) -> Self {
         Self {
             native: inputs || native_hints,
             measures: native_hints,
             explains,
+            records,
         }
     }
 
     /// Bind each entry of `prefix` to the name that the host calls.
     pub(super) fn bind(&self, prefix: &str, header: &mut String, registry: &mut String) {
+        if self.records {
+            origin_records::bind(prefix, header, registry);
+        }
         if self.native {
             header.push_str(&format!("bool {prefix}native(void *, const ExactSceneTarget *, uint32_t, uint64_t, const uint8_t *, size_t);\nbool {prefix}native_decision(void *, ExactSceneNativeDecision *);\n"));
             registry.push_str(&format!("let exact_session_native = {prefix}native\nlet exact_session_native_decision = {prefix}native_decision\n"));

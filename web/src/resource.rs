@@ -206,9 +206,9 @@ impl<'a> NodeContext<'a> {
         node: exact_plan::NodesRow,
         part: grouped::Part,
     ) -> Checked<(
-        Option<Scope>,
+        Option<Box<Scope>>,
         Option<String>,
-        impl FnOnce(&mut Census, &Scope, Content) -> Checked<Option<String>> + 'a,
+        Box<impl FnOnce(&mut Census, &Scope, Content) -> Checked<Option<String>> + 'a>,
     )> {
         let Self {
             view,
@@ -426,6 +426,9 @@ impl<'a> NodeContext<'a> {
             root_background: view.parent.is_none(),
             document_root,
         };
+        if plan.marked_scroller(node_site) {
+            attrs.push("'data-exact-scroll':''".into());
+        }
         if crate::scroll_start::opens_at_end(plan, node_site, &node) {
             attrs.push(format!("'{}':''", crate::scroll_start::ATTRIBUTE));
         }
@@ -436,13 +439,18 @@ impl<'a> NodeContext<'a> {
             attrs.push(format!("'{}':{node_site}", crate::scroll_clip::ATTRIBUTE));
         }
         let label = range_rows::plain_label(plan, node_id, tag);
-        for id in node.bindings.iter().chain(label.map(|l| l.text)) {
+        for (owner, id) in node
+            .bindings
+            .iter()
+            .map(|id| (node_id, id))
+            .chain(label.map(|l| (l.node, l.text)))
+        {
             let b = plan.binding(id);
             if props::inert_binding(&b)
                 || label.is_some_and(|l| l.omits(&b))
                 || crate::markup::row::source_binding(row_markup.is_some(), &b)
             {
-                census.record(format!("binding {}", id.0), "script");
+                census.record(crate::census::binding_key(owner, id), "script");
                 continue;
             }
             let site = format!("binding:{}", id.0);
@@ -589,6 +597,13 @@ impl<'a> NodeContext<'a> {
                     if census.refusals.keys().any(|(owner, _, _)| owner == &site) {
                         return Ok(());
                     }
+                    // Attribute printers inspect literal strings before choosing a runtime helper.
+                    // Routed views can move to separate modules, where a shared label needs a getter.
+                    let value = if prop != PropId::Text || plan.router.is_some() {
+                        crate::expr::fns::shared_string(plan, &value).unwrap_or(value)
+                    } else {
+                        value
+                    };
                     if prop == PropId::NavigationDetent && split::limits_stops(plan, node_site) {
                         sheet_limit = format!(",{}", keep(census, value.clone())?);
                     }
@@ -719,7 +734,7 @@ impl<'a> NodeContext<'a> {
             if census.refusals.keys().any(|(owner, _, _)| owner == &site) {
                 continue;
             }
-            let key = format!("binding {}", id.0);
+            let key = crate::census::binding_key(owner, id);
             if !census.drops(&key) {
                 census.record(key, "script");
             }
@@ -1224,7 +1239,7 @@ impl<'a> NodeContext<'a> {
                 None => row,
             }))
         };
-        Ok((node_scope, content, finish))
+        Ok((node_scope.map(Box::new), content, Box::new(finish)))
     }
 }
 
@@ -1398,6 +1413,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     let view_fns = census.view_functions.take();
     js.push_str(&view_body);
     js.push_str(if turned { ";" } else { ")} " });
+    plan.facts.append_actions(&mut js);
     js.push_str(&view_fns);
     let mut template = runtime(simple_get, dependent, turned || sources::can_reask(plan));
     let embedded = census.fragment.is_some() || census.embed.is_some();
@@ -1463,7 +1479,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         maximum_start,
         &crate::list_maximum::runtime(plan, false, crate::list_maximum::Carrier::Resource),
     );
-    page.activation = crate::expr::script(plan, js, false, false, census, &[])?.into();
+    page.activation = crate::expr::script(plan, js, false, false, census, None)?.into();
     Ok(())
 }
 

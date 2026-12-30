@@ -610,6 +610,41 @@ fn selection_count_uses_includes_equality_and_charges_each_visited_item_once() {
 }
 
 #[test]
+fn whole_lists_keep_their_storage_and_charge_their_steps() {
+    let (plan, s0, s1) = test_plan();
+    let xs = Value::list(vec![Value::Number(-0.0), Value::Number(f64::NAN)]);
+    let empty = Value::list(Vec::new());
+    let call = |op, left, right| {
+        let mut a = Asm::new();
+        a.load_slot(s0);
+        match op {
+            Stdlib::Slice => a.number(-2.0).number(f64::MAX),
+            Stdlib::Concat => a.load_slot(s1),
+            _ => &mut a,
+        };
+        a.call(op);
+        run(
+            &lower(&a.finish()).unwrap(),
+            &plan,
+            &mut TestScope::new(vec![left, right]),
+        )
+    };
+    for (op, left, right) in [
+        (Stdlib::Slice, xs.clone(), Value::Unit),
+        (Stdlib::Concat, xs.clone(), empty.clone()),
+        (Stdlib::Concat, empty.clone(), xs.clone()),
+        (Stdlib::Flat, Value::list(vec![xs.clone()]), Value::Unit),
+    ] {
+        assert!(exact_core_eval::same(&call(op, left, right).unwrap(), &xs));
+    }
+    let too_many = vec![Value::Unit; exact_plan::bytecode::MAX_LIST_STEPS as usize + 1];
+    assert_eq!(
+        call(Stdlib::Concat, empty, Value::list(too_many)),
+        Err(Trap::IterationLimit { pc: 10 })
+    );
+}
+
+#[test]
 fn short_circuit_reads_only_the_needed_slots_without_binding_a_local() {
     let plan = contract::compile(
         r#"component App:

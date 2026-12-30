@@ -164,7 +164,8 @@ impl swift_hooks::SwiftHooks {
             || self.transform
             || self.gestures
             || exact_core_plan::shared_elements(plan)
-            || selection::appearance(plan);
+            || selection::appearance(plan)
+            || selection::focus_look(plan);
         sources.swift(enabled, "swift/Style");
         sources.swift(enabled && self.scroll_edge, "scroll-edge/ScrollGround");
         enabled
@@ -333,7 +334,7 @@ pub(super) fn link_label_layout(sources: &mut Vec<PathBuf>) {
     }
 }
 
-/// Links the sender of `contextmenu`, with a text layout only for an app that reads the character.
+/// A menu or hover over text needs layout only if the app reads the character.
 pub(super) fn context_sources(
     sources: &mut Vec<PathBuf>,
     hooks: &swift_hooks::SwiftHooks,
@@ -347,7 +348,7 @@ pub(super) fn context_sources(
     );
     sources.swift(hooks.context_events, "swift/ContextClick");
     sources.swift(hooks.context_events && hooks.gestures, "motion/OwnHold");
-    if hooks.context_events && character {
+    if (hooks.context_events || hooks.hover_pointer) && character {
         sources.swift(true, "selection/CharacterRange");
         sources.swift(tier2, "selection/GlyphCharacter");
         link_label_layout(sources);
@@ -438,6 +439,8 @@ impl swift_hooks::SwiftHooks {
             || self.native_views
             || self.material
             || self.transform
+            // Keyboard and pointer paint both read the resting transform.
+            || selection::focus_look(plan)
             || exact_core_link::plan_uses_button_face(plan)
     }
 }
@@ -458,6 +461,16 @@ pub(super) fn select_opt_in_hosts(
         Ok(!canvas && (resident || used))
     };
     sources.swift(own.config.list_selection, "list-selection/ListSelection");
+    let edit = selection::list_edit(plan);
+    sources.swift(edit, "list-selection/ListEdit");
+    sources.swift(
+        edit || exact_core_plan::lists::uses_paste(plan),
+        "list-selection/ListClipboard",
+    );
+    sources.swift(
+        native_views::local::pastes_private_items(plan),
+        "scene/PrivatePaste",
+    );
     sources.swift(own.config.modal_panels, "controls/ModalPanels");
     let material = dynamic_core || link::plan_uses_material(plan);
     let video = host(link::plan_uses_video(plan), "<video>")?;
@@ -481,6 +494,10 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.part, "video/VideoPart");
     sources.swift(own.config.playback.picture, "video/VideoPicture");
     sources.swift(own.config.playback.picture, "video/VideoPictureUIKit");
+    sources.swift(
+        own.config.playback.picture && exact_core_plan::native_tables::automatic_picture(plan),
+        "video/VideoAutomatic",
+    );
     sources.swift(controls, "video/PlaybackControls");
     let app_accent = link::app_accent(plan);
     let button = reloadable || selection::native(plan, "Button");
@@ -499,6 +516,7 @@ pub(super) fn select_opt_in_hosts(
         popover_rect: own.config.popover_rect,
         popover_range: reloadable || exact_core_plan::native_tables::popover_range(plan),
         box_transforms: own.config.box_transforms,
+        list_transitions: own.config.list_transitions,
         background_layers: own.config.background_layers,
         pane_choice: own.config.pane_choice,
         button,
@@ -787,6 +805,9 @@ pub(super) fn presenter_bridge(
     hooks.link_dialog_fields(&mut bridge, sources);
     if hooks.box_transforms {
         bridge += "#define EXACT_BOX_TRANSFORMS 1\n";
+        if hooks.list_transitions {
+            bridge += "#define EXACT_LIST_TRANSITIONS 1\n";
+        }
         sources.swift(true, "transform/BoxList");
         sources.swift(true, "transform/ListHit");
     }
@@ -1046,11 +1067,21 @@ pub(super) fn compile_and_link(
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
     }
+    if ctx.own.config.uikit.push_wakes {
+        bridge +=
+            "bool exact_push_wake(void *, const uint8_t *, size_t, uint64_t *, uint64_t *);\n";
+        bridge += "bool exact_push_pending(void *, uint64_t, uint64_t);\n";
+        sources.push(root().join("modules/packages/notifications/swift/PushWake.swift"));
+    }
     if ctx.own.tools.is_some() {
         reject_if!(hooks.worker_engine || !ctx.own.config.uikit.app_intents => "App Intents require the window session archive");
         bridge += "uint8_t exact_session_tool(void *, uint32_t, uint32_t, uint32_t, const uint8_t *, size_t, double *, bool *);\n";
     }
     bridge += "#include \"Clock.h\"\n";
+    if ctx.resident.is_some_and(|recipe| recipe.preview) {
+        sources.push(root().join("apple/preview/PreviewDisplay.swift"));
+        sources.push(root().join("apple/preview/PreviewFrame.swift"));
+    }
     if ctx.resident.is_some() {
         bridge += &format!(
             "#include \"{}\"\n",
@@ -1098,6 +1129,9 @@ pub(super) fn compile_and_link(
         &mut bridge,
         &mut sources,
     );
+    if hooks.surface_editor {
+        bridge += surface::EDITOR_HEADER;
+    }
     if hooks.canvas_capture {
         bridge += surface::CAPTURE_HEADER;
     }
@@ -1256,7 +1290,7 @@ pub(super) fn compile_and_link(
         }
         args.extend(["-I".into(), ctx.out.display().to_string()]);
     }
-    if ctx.own.config.uikit.update_refusals && ctx.delivery_json.is_some() {
+    if ctx.own.config.update_refusals && ctx.delivery_json.is_some() {
         args.extend(strings(&["-D", "EXACT_UPDATE_REFUSALS"]));
     }
     if ctx.flags.field_change && per_app {
@@ -1306,7 +1340,7 @@ pub(super) fn compile_and_link(
     )]));
     args.extend(swift_defines(captured_defines(captured)));
     sources.swift(ctx.observed || hooks.notes_acceptance, "swift/Observation");
-    if simulator && !ctx.own.module_host {
+    if ctx.own.simulator_checks(ctx.options) {
         if hooks.nested_paging_fixture {
             sources.group("tool/tests/nested_paging", &["Witness", "PlacementWitness"]);
         }

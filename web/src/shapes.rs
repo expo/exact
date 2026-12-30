@@ -31,11 +31,37 @@ pub(crate) struct Shapes {
 /// the values they had when the view prepared the record.
 #[derive(Default)]
 pub(crate) struct ViewFunctions {
+    prefix: String,
     bodies: Vec<String>,
     interned: HashMap<(String, String), String>,
     action_uses: Option<HashMap<exact_plan::Code, usize>>,
     retained: bool,
     literals: bool,
+}
+
+/// Share a literal or callback only when its uses pay for the declaration.
+pub(crate) fn shared_constants<'a>(
+    values: impl Iterator<Item = &'a str>,
+    prefix: &str,
+    offset: usize,
+) -> (Vec<String>, HashMap<String, String>) {
+    let mut counts = BTreeMap::new();
+    for value in values {
+        *counts.entry(value).or_insert(0usize) += 1;
+    }
+    let mut names = HashMap::new();
+    let mut declarations = Vec::new();
+    for (value, count) in counts {
+        if count < 2 {
+            continue;
+        }
+        let name = format!("{prefix}{}", offset + declarations.len());
+        if (count - 1) * value.len() > (count + 1) * name.len() + "const =;".len() {
+            declarations.push(format!("const {name}={value};"));
+            names.insert(value.to_owned(), name);
+        }
+    }
+    (declarations, names)
 }
 
 impl ViewFunctions {
@@ -50,21 +76,12 @@ impl ViewFunctions {
         if !std::mem::take(&mut self.literals) {
             return;
         }
-        let mut counts = BTreeMap::new();
-        for body in self.bodies.iter().chain([&*view]) {
-            for value in body.split('\0').skip(1).step_by(2) {
-                *counts.entry(value).or_insert(0usize) += 1;
-            }
-        }
-        let mut names = HashMap::new();
-        let mut declarations = Vec::new();
-        for (value, count) in counts {
-            let name = format!("j{}", self.bodies.len() + declarations.len());
-            if (count - 1) * value.len() > (count + 1) * name.len() + "const =;".len() {
-                declarations.push(format!("const {name}={value};"));
-                names.insert(value.to_owned(), name);
-            }
-        }
+        let literals = self
+            .bodies
+            .iter()
+            .chain([&*view])
+            .flat_map(|body| body.split('\0').skip(1).step_by(2));
+        let (declarations, names) = shared_constants(literals, "j", self.bodies.len());
         for body in self.bodies.iter_mut().chain([view]) {
             if body.contains('\0') {
                 *body = body
@@ -83,9 +100,33 @@ impl ViewFunctions {
         self.bodies.extend(declarations);
     }
 
+    pub fn with_prefix(prefix: String) -> Self {
+        Self {
+            prefix,
+            ..Self::default()
+        }
+    }
+
+    pub fn merge_from(&mut self, other: Self) {
+        if other.retained && !self.retained {
+            self.retained = true;
+            self.bodies.extend(other.bodies);
+        } else if other.retained && self.retained {
+            let retained_decl = crate::tokens::retained(true);
+            for b in other.bodies {
+                if b != retained_decl {
+                    self.bodies.push(b);
+                }
+            }
+        } else {
+            self.bodies.extend(other.bodies);
+        }
+        self.literals |= other.literals;
+    }
+
     pub fn constant(&mut self, value: &str, template: Option<&mut String>) -> String {
         let prefix = template.as_ref().map_or("j", |_| "routeMemberTable");
-        let name = format!("{prefix}{}", self.bodies.len());
+        let name = format!("{prefix}{}{}", self.prefix, self.bodies.len());
         let declaration = format!("const {name}={value};");
         if let Some(template) = template {
             template.push_str(&declaration);
@@ -99,7 +140,7 @@ impl ViewFunctions {
         if let Some(existing) = self.interned.get(&key) {
             return existing.clone();
         }
-        let name = format!("j{}", self.bodies.len());
+        let name = format!("j{}{}", self.prefix, self.bodies.len());
         self.declare_named(&name, params, body);
         self.interned.insert(key, name.clone());
         name
@@ -122,9 +163,11 @@ impl ViewFunctions {
         // A page without regions has no outer row to capture.
         let root =
             plan.regions.is_empty() && plan.router.is_none() && scope.component_def.is_none();
-        if body.len() <= 64 || !(scope.flat || root) {
+        let bytes = crate::expr::fns::written_len(plan, &body);
+        if bytes <= 64 || !(scope.flat || root) {
             return Ok(body);
         }
+        let large = bytes >= crate::chunk_api::HOIST_THRESHOLD_BYTES;
         let action = plan.action(action);
         let uses = self.action_uses.get_or_insert_with(|| {
             let mut uses = HashMap::new();
@@ -137,12 +180,12 @@ impl ViewFunctions {
             uses
         });
         let count = uses.get(&action.body).copied().unwrap_or(0);
-        if count < 2 && (!scope.flat || body.len() < crate::chunk_api::HOIST_THRESHOLD_BYTES) {
+        if count < 2 && (!scope.flat || !large) {
             return Ok(body);
         }
         let names = action_names(plan, scope, action);
         let required: Vec<_> = names.iter().map(String::as_str).collect();
-        let (params, args, body) = crate::chunk_api::action_call(&body, &required)?;
+        let (params, args, body) = crate::chunk_api::action_call(&body, &required, large)?;
         Ok(format!("{}({args});", self.declare(&params, &body)))
     }
 
@@ -264,7 +307,35 @@ pub(crate) fn inputs(plan: &Plan, scope: &crate::expr::Scope, mut deps: Vec<Stri
     if scope.flat {
         deps.extend(environment(plan, scope));
     }
-    format!("[{}]", deps.join(","))
+    if deps.len() < 4 || !deps.iter().any(|dep| dep.starts_with("$bv[")) {
+        return format!("[{}]", deps.join(","));
+    }
+    // Membership reads can move versions to a suffix. Preserve that order and
+    // the lexical frame while replacing consecutive indices with a snapshot.
+    fn index(dep: &str) -> Option<usize> {
+        dep.strip_prefix("$bv[")?.strip_suffix(']')?.parse().ok()
+    }
+    use std::fmt::Write;
+    let mut inputs = String::from("[");
+    for run in
+        deps.chunk_by(|a, b| matches!((index(a), index(b)), (Some(i), Some(j)) if j == i + 1))
+    {
+        if run.len() < 4 {
+            for dep in run {
+                inputs.push_if(inputs.len() > 1, ",");
+                inputs.push_str(dep);
+            }
+        } else {
+            let start = index(&run[0]).unwrap();
+            let end = start + run.len();
+            if run.len() == deps.len() {
+                return format!("$bv.slice({start},{end})");
+            }
+            inputs.push_if(inputs.len() > 1, ",");
+            let _ = write!(inputs, "...$bv.slice({start},{end})");
+        }
+    }
+    inputs + "]"
 }
 
 pub(crate) fn capture(plan: &Plan, scope: &crate::expr::Scope) -> String {

@@ -1,5 +1,7 @@
 //! An `input` names suggestions in a `datalist` (LLP 1258.001 D1).
 
+use crate::folder::Folder;
+
 const GOAL: &str = r#"component App:
   state goal = 15
   view:
@@ -284,8 +286,7 @@ fn only_ios_binds_multiple_dates() {
 fn a_markdown_link_that_cannot_be_pressed_is_named_on_ios_and_macos() {
     let on = "user-select=\"text\" data-markdown-links=\"true\"";
     let written = "\"Read [it](https://example.org/).\"";
-    let dir = std::env::temp_dir().join(format!("exact-dead-links-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     std::fs::write(
         dir.join("app.json"),
         r#"{"app":{"id":"org.example.read","name":"Read"},"data":["markdown-links"]}"#,
@@ -318,6 +319,11 @@ fn a_markdown_link_that_cannot_be_pressed_is_named_on_ios_and_macos() {
         }
         assert_eq!(warnings(written, "", host), 0, "plain text");
     }
+    let grouped = format!(
+        "component App:\n  view:\n    column user-select=\"text\":\n      text {written} {markdown} data-markdown-links=\"true\"\n"
+    );
+    let (plan, _) =
+        contract::compile_path_source_mapped(&dir.join("app.contract"), &grouped).unwrap();
+    assert!(contract::unheeded_uses(&plan, "macos").is_empty());
     assert_eq!(warnings(written, markdown, "android"), 0);
-    std::fs::remove_dir_all(dir).unwrap();
 }

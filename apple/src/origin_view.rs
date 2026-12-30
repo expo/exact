@@ -88,6 +88,41 @@ struct Reached<'a> {
     engine: &'a exact_apple_session::CoreEngine,
 }
 
+type CommandReceiver = unsafe extern "C" fn(*mut c_void, u32, u32);
+
+impl View {
+    unsafe fn commands(
+        &mut self,
+        ack: Option<Acknowledgement>,
+        context: *mut c_void,
+        emit: CommandReceiver,
+    ) -> u32 {
+        let Some(commands) = self.call(|engine| {
+            let commands = engine.take_host_commands(ack);
+            exact_apple_session::log_limits(engine);
+            Ok(commands)
+        }) else {
+            return 0;
+        };
+        let count = commands.len() as u32;
+        for (kind, arg) in commands
+            .into_iter()
+            .flat_map(exact_apple_session::window::host_command_wire)
+        {
+            emit(context, kind, arg);
+        }
+        count
+    }
+}
+
+entry!(exact_origin_view_take_host_commands | exact_account_view_take_host_commands(v, context: *mut c_void, emit: CommandReceiver) -> u32 {
+    v.commands(None, context, emit)
+});
+
+entry!(exact_origin_view_acknowledge_host_commands | exact_account_view_acknowledge_host_commands(v, ack: *const Acknowledgement, context: *mut c_void, emit: CommandReceiver) -> u32 {
+    v.commands(Some(*ack), context, emit)
+});
+
 fn read<'a>(bytes: *const u8, len: usize) -> Result<&'a str, String> {
     let bytes = match len {
         0 => &[],
@@ -126,8 +161,42 @@ entry!(exact_origin_view_delivery_checked | exact_account_view_delivery_checked(
     s.verdict("check the delivery state", |engine| engine.delivery_checked(status, seq, staged), &[Verdict::Accepted])
 });
 
+#[cfg(any(test, exact_restoration_state))]
+entry!(exact_origin_view_export_nav | exact_account_view_export_nav(s, len: *mut usize) -> *const u8 {
+    *len = 0;
+    if !s.can_save_window() {
+        return ptr::null();
+    }
+    let Some(record) = s.engine().ok().and_then(|view| view.engine.export_nav_snapshot()) else {
+        return ptr::null();
+    };
+    s.output = record;
+    *len = s.output.len();
+    s.output.as_ptr()
+});
+
+#[cfg(any(test, exact_restoration_state))]
+entry!(exact_origin_view_restore_nav | exact_account_view_restore_nav(s, bytes: *const u8, len: usize) -> bool {
+    if !s.can_save_window() || bytes.is_null() || len == 0 {
+        return false;
+    }
+    let mut ran = false;
+    let result = s.shown().and_then(|engine| {
+        let before = engine.next_turn_index();
+        let result = engine.engine_mut().restore_nav_snapshot(slice::from_raw_parts(bytes, len));
+        engine.settle(before);
+        ran = engine.next_turn_index() != before;
+        result
+    });
+    if ran {
+        s.prune();
+        s.post_released();
+    }
+    s.remember(result).is_some()
+});
+
 entry!(exact_origin_view_error | exact_account_view_error(s, len: *mut usize) -> *const u8 {
-    s.output = std::mem::take(&mut s.error);
+    s.output = std::mem::take(&mut s.error).into();
     *len = s.output.len();
     s.output.as_ptr()
 });
@@ -223,6 +292,8 @@ macro_rules! measured_entries {
                 export_name = concat!($prefix, "update_scroll_geometry")
             );
             exact_apple_session::viewport_entries!(@shared $prefix, View, all());
+            #[cfg(all(target_os = "macos", exact_native))]
+            exact_apple_session::appkit_inset_entry!(@window $prefix, View);
             exact_apple_session::controller_entry!($prefix, View, all());
 
             /// # Safety

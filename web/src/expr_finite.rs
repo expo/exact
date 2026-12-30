@@ -585,6 +585,7 @@ pub(super) fn unfold(
         let body = plan.derives[id as usize].body;
         let mut expanded = lower_checked(plan, body, &scope, None, traps, None)?;
         expanded.js = std::mem::take(&mut value.js);
+        expanded.const_literal = value.const_literal;
         expanded
             .condition_key
             .get_or_insert_with(|| expanded.js.clone());
@@ -765,7 +766,7 @@ pub(super) fn finite_lower(
         visit(&value, false, &mut BTreeMap::new(), &mut cx, map)?
     };
     if let Some(pending) = scope.pending_derives {
-        crate::derive::define_used(plan, pending, &js)?;
+        crate::derive::flush_pending_in_js(plan, &pending, &js)?;
     }
     Ok((js, traps))
 }

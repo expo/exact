@@ -812,6 +812,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "syn 2.0.119",
+ "tempfile",
  "toml",
  "url",
 ]
@@ -1537,6 +1538,7 @@ dependencies = [
  "exact-route",
  "exact-scene",
  "exact-schema",
+ "exact-service-http",
  "exact-stdlib",
  "exact-store-api",
  "exact-store-file-host",
@@ -1644,6 +1646,7 @@ dependencies = [
  "exact-core-plan",
  "exact-delivery",
  "exact-engine-carrier",
+ "exact-grants",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-library-build",
@@ -1706,6 +1709,7 @@ version = "0.1.0"
 dependencies = [
  "exact-library-abi",
  "exact-plan",
+ "exact-slab",
 ]
 
 [[package]]
@@ -1723,17 +1727,22 @@ dependencies = [
  "exact-auth-test-idp",
  "exact-core-engine",
  "exact-engine-api",
+ "exact-js-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
  "exact-module-schema",
+ "exact-origin-start",
  "exact-plan",
  "exact-scene",
  "exact-secrets",
+ "exact-service-http",
  "exact-store-api",
  "exact-store-file-host",
  "getrandom 0.4.4",
+ "libc",
  "serde_json",
+ "socket2",
  "tempfile",
  "ureq",
  "url",
@@ -1909,6 +1918,8 @@ dependencies = [
  "exact-plan-observe",
  "exact-scene",
  "exact-schema",
+ "exact-service-authority",
+ "exact-service-http",
  "exact-text",
  "exact-text-coretext",
  "exact-text-typeset",
@@ -1945,6 +1956,7 @@ dependencies = [
  "exact-core-plan",
  "exact-grants",
  "exact-js-admit",
+ "exact-library-build",
  "exact-module-schema",
  "exact-op",
  "exact-plan",
@@ -2204,6 +2216,7 @@ dependencies = [
  "exact-grants",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
+ "exact-library-build",
  "exact-linux-api",
  "exact-location",
  "exact-macos",
@@ -2399,6 +2412,7 @@ dependencies = [
  "exact-route",
  "exact-scene",
  "exact-schema",
+ "exact-service-http",
  "exact-stdlib",
  "exact-text",
  "exact-vector",
@@ -2992,6 +3006,7 @@ dependencies = [
  "exact-engine-api",
  "exact-js-value",
  "exact-plan",
+ "exact-slab",
  "sha2 0.10.9",
 ]
 
@@ -3002,7 +3017,6 @@ dependencies = [
  "base64",
  "exact-data-crypto",
  "exact-engine-api",
- "exact-fs",
  "exact-grants",
  "exact-js-admit",
  "exact-js-api",
@@ -3010,7 +3024,12 @@ dependencies = [
  "exact-js-intl-catalogue",
  "exact-js-intl-pack",
  "exact-js-value",
+ "exact-library-abi",
+ "exact-library-carrier",
  "exact-plan",
+ "exact-service-authority",
+ "exact-service-http",
+ "exact-slab",
  "getrandom 0.4.4",
  "ibex-bc",
  "ibex-compile",
@@ -3122,6 +3141,7 @@ dependencies = [
  "contract",
  "exact-grants",
  "exact-js-admit",
+ "exact-js-api",
  "exact-js-ibex-compile",
  "exact-js-prelude",
  "exact-module-schema",
@@ -3144,6 +3164,7 @@ version = "0.1.0"
 dependencies = [
  "exact-num",
  "exact-plan",
+ "exact-slab",
  "exact-sort",
  "serde_json",
 ]
@@ -3287,11 +3308,17 @@ version = "0.1.0"
 name = "exact-library-build"
 version = "0.1.0"
 dependencies = [
+ "contract-syntax",
  "exact-grants",
+ "exact-js-api",
+ "exact-plan",
+ "exact-slab",
  "oxc_allocator",
  "oxc_parser",
  "oxc_span",
+ "serde",
  "serde_json",
+ "syn 2.0.119",
  "tempfile",
  "toml",
 ]
@@ -3325,10 +3352,12 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "exact-app",
+ "exact-engine-api",
  "exact-js-value",
  "exact-library-abi",
  "exact-library-carrier",
  "exact-library-fixtures",
+ "exact-library-session",
  "exact-plan",
  "ibex-compile",
  "ibex-seam",
@@ -3341,10 +3370,15 @@ dependencies = [
 name = "exact-library-session"
 version = "0.1.0"
 dependencies = [
+ "exact-app",
  "exact-engine-api",
  "exact-grants",
- "exact-js-ibex",
  "exact-library-carrier",
+ "exact-plan",
+ "exact-service-authority",
+ "exact-service-http",
+ "exact-slab",
+ "libloading",
 ]
 
 [[package]]
@@ -3398,6 +3432,7 @@ dependencies = [
  "exact-image-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
+ "exact-js-ts-build",
  "exact-js-value",
  "exact-layout",
  "exact-linux",
@@ -3421,6 +3456,7 @@ dependencies = [
  "exact-sdui-server",
  "exact-sdui-wire",
  "exact-secrets",
+ "exact-service-http",
  "exact-stdlib",
  "exact-store-api",
  "exact-store-file-host",
@@ -3435,6 +3471,7 @@ dependencies = [
  "getrandom 0.4.4",
  "gstreamer",
  "gstreamer-app",
+ "gstreamer-video",
  "gtk4",
  "image",
  "libloading",
@@ -3456,6 +3493,7 @@ dependencies = [
  "url",
  "wayland-client",
  "wayland-protocols",
+ "x11rb",
  "xcursor",
 ]
 
@@ -3490,6 +3528,8 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "url",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -3587,6 +3627,7 @@ dependencies = [
  "icu_casemap",
  "icu_normalizer",
  "libc",
+ "png",
  "ring",
  "rustix",
  "serde",
@@ -4223,6 +4264,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-service-authority"
+version = "0.1.0"
+dependencies = [
+ "exact-grants",
+]
+
+[[package]]
+name = "exact-service-http"
+version = "0.1.0"
+dependencies = [
+ "exact-fs",
+ "exact-grants",
+ "exact-service-authority",
+ "url",
+]
+
+[[package]]
 name = "exact-session"
 version = "0.1.0"
 dependencies = [
@@ -4252,6 +4310,8 @@ dependencies = [
  "exact-js-ibex-compile",
  "exact-js-value",
  "exact-kernel-style",
+ "exact-library-build",
+ "exact-library-session",
  "exact-location",
  "exact-op",
  "exact-origin-start",
@@ -4260,6 +4320,7 @@ dependencies = [
  "exact-plan",
  "exact-plan-observe",
  "exact-scene",
+ "exact-service-http",
  "exact-session-api",
  "exact-session-host",
  "exact-session-host-engine",
@@ -4433,6 +4494,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-slab"
+version = "0.1.0"
+dependencies = [
+ "exact-plan",
+]
+
+[[package]]
 name = "exact-sort"
 version = "0.1.0"
 
@@ -4465,6 +4533,7 @@ dependencies = [
  "exact-filesystem",
  "exact-forma",
  "exact-grants",
+ "exact-js-api",
  "exact-js-ts-build",
  "exact-kernel-style",
  "exact-library-build",
@@ -4482,6 +4551,7 @@ dependencies = [
  "exact-scene",
  "exact-session-host",
  "exact-shader-build",
+ "exact-slab",
  "exact-stdlib",
  "exact-style",
  "exact-style-api",
@@ -4489,6 +4559,7 @@ dependencies = [
  "exact-web-sdui",
  "icu_casemap",
  "icu_normalizer",
+ "jobserver",
  "oxc_allocator",
  "oxc_ast",
  "oxc_parser",
@@ -4887,6 +4958,7 @@ dependencies = [
  "exact-scene",
  "exact-uniform-text",
  "exact-vector",
+ "fearless_simd",
  "memmap2",
 ]
 
@@ -5034,6 +5106,7 @@ dependencies = [
  "exact-js-ts-build",
  "exact-linux",
  "exact-linux-api",
+ "exact-pkg-clipboard",
  "exact-pkg-screen-capture",
  "exact-plan",
  "exact-scene",
@@ -5083,6 +5156,7 @@ dependencies = [
  "base64",
  "contract",
  "exact-core-plan",
+ "exact-engine-carrier",
  "exact-grants",
  "exact-js-ibex",
  "exact-js-ibex-compile",
@@ -5092,6 +5166,9 @@ dependencies = [
  "exact-plan",
  "exact-plan-observe",
  "exact-scene",
+ "exact-secrets",
+ "exact-service-authority",
+ "exact-service-http",
  "exact-windows",
  "exact-windows-api",
  "exact-windows-editor",
@@ -5114,6 +5191,7 @@ dependencies = [
  "exact-layout",
  "exact-layout-unit",
  "exact-markdown",
+ "exact-schema",
  "exact-text",
  "exact-text-tables",
  "ropey",
@@ -5530,6 +5608,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gethostname"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
+dependencies = [
+ "rustix",
+ "windows-link 0.2.1",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5831,6 +5919,36 @@ dependencies = [
  "cfg-if",
  "glib-sys",
  "gobject-sys",
+ "libc",
+ "system-deps",
+]
+
+[[package]]
+name = "gstreamer-video"
+version = "0.24.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72d9ba5295b206563a990a087c6541d57f650dcd4be4ca8a5a149a758e8df8a0"
+dependencies = [
+ "cfg-if",
+ "futures-channel",
+ "glib",
+ "gstreamer",
+ "gstreamer-base",
+ "gstreamer-video-sys",
+ "libc",
+ "thiserror",
+]
+
+[[package]]
+name = "gstreamer-video-sys"
+version = "0.24.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20236fa412d7a50e59aa234b46828a99e3e5f06c4f80d271a49ecd2a1d3bfcbe"
+dependencies = [
+ "glib-sys",
+ "gobject-sys",
+ "gstreamer-base-sys",
+ "gstreamer-sys",
  "libc",
  "system-deps",
 ]
@@ -6842,6 +6960,7 @@ dependencies = [
  "image-webp",
  "moxcms",
  "num-traits",
+ "png",
  "zune-core",
  "zune-jpeg",
 ]
@@ -10593,6 +10712,23 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 dependencies = [
  "either",
 ]
+
+[[package]]
+name = "x11rb"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a8885a854a8bfdf87a301e53e41b17c5f8f33639903131338b997b1eb614f44"
+dependencies = [
+ "gethostname",
+ "rustix",
+ "x11rb-protocol",
+]
+
+[[package]]
+name = "x11rb-protocol"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "acf4d1bc32aa46eec18caa634ec3cf4c05bfa151f12b93b510b15190f69a1ca8"
 
 [[package]]
 name = "x509-cert"

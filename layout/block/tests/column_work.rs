@@ -1,6 +1,6 @@
 #![cfg(debug_assertions)]
 
-mod common;
+use crate::common;
 
 use common::{block, px, sized, space};
 use exact_layout::*;

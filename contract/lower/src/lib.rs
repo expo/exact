@@ -42,12 +42,16 @@ mod class;
 mod collection;
 mod components;
 mod components_admit;
+mod components_admit_sites;
 mod components_census;
 pub use components_admit::preview_types;
 pub use components_census::{ComponentCensus, FramingCensus, FramingStage};
 mod components_drawings;
+mod components_empty;
 mod components_frames;
+mod components_frames_exprs;
 mod components_inputs;
+mod components_slots;
 mod components_styles;
 mod components_svg_tint;
 pub use collection::{check_collection_port, strip_reorder_refusal};
@@ -286,6 +290,8 @@ pub(crate) struct Lowerer<'a> {
     field_defaults: Option<&'a contract_syntax::FieldDefaults>,
     pub theme: Vec<theme::ThemeEntry>,
     inherited_dials: Vec<(String, exact_forma::Kind)>,
+    /// Whether a state can hold an event with fields that only some handlers fill.
+    saves_events: std::cell::OnceCell<bool>,
     /// Boxed, since unoptimised code copies a lowerer on the stack.
     sites: Option<Box<Sites>>,
     origin: Option<&'a mut origin::OriginState>,
@@ -391,6 +397,7 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) svg_depth: u32,
     /// The node's parent is a `div` (`view`, `column`, `row`) in a `dl`: one of its groups.
     pub(crate) in_dl_group: bool,
+    pub(crate) in_radio_row: bool,
     /// A `header` encloses the node being lowered.
     pub(crate) in_header: bool,
     /// A row that iOS shows as its bottom toolbar does.
@@ -459,6 +466,7 @@ struct Inside {
     row_depth: u8,
     site_parent: Option<u32>,
     in_dl_group: bool,
+    in_radio_row: bool,
     in_header: bool,
     in_bottom_toolbar: bool,
     in_window_toolbar: bool,
@@ -549,6 +557,7 @@ fn lower_with_sites(
         text_styles,
         origin: origin.map(|origin| &mut origin.state),
         types,
+        saves_events: Default::default(),
         sharing: sharing::Sharing::new(ex),
         root,
         reveal_view: &full_ex.root.view,
@@ -590,6 +599,7 @@ fn lower_with_sites(
         fn_budget: expr::FnBudget::new(file, root, selective, &types.shapes),
         svg_depth: 0,
         in_dl_group: false,
+        in_radio_row: false,
         in_header: false,
         in_bottom_toolbar: false,
         in_window_toolbar: false,
@@ -1065,6 +1075,7 @@ fn lower_body<'a>(
             &prep.site_contexts,
             &ex.body_instances,
             &ex.owners,
+            &prep.keyed,
         )?;
     }
     let view = l.scene_view(view);
@@ -1411,6 +1422,7 @@ impl<'a> Lowerer<'a> {
                 n => n,
             },
             site_parent: Some(step.id.0),
+            in_radio_row: step.radio_group && step.horizontal_flex == Some(true),
             in_dl_group: parent_tag == Some("dl") && tables::is_div(step.tag),
             in_header: self.in_header || step.tag == "header",
             in_bottom_toolbar: self.in_bottom_toolbar || button_spinner::toolbar(n, "bottom"),
@@ -1438,6 +1450,7 @@ impl<'a> Lowerer<'a> {
         );
         swap(&mut self.row_depth, &mut inside.row_depth);
         swap(&mut self.site_parent, &mut inside.site_parent);
+        swap(&mut self.in_radio_row, &mut inside.in_radio_row);
         swap(&mut self.in_dl_group, &mut inside.in_dl_group);
         swap(&mut self.in_header, &mut inside.in_header);
         swap(&mut self.in_bottom_toolbar, &mut inside.in_bottom_toolbar);

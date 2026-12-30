@@ -2,7 +2,7 @@
 use super::*;
 use exact_core::scene_delta::columns::Set;
 
-type Columns<'a> = Option<&'a dyn Set>;
+pub(super) type Columns<'a> = Option<&'a dyn Set>;
 
 pub(super) fn text(columns: Columns<'_>, key: PropId) -> Option<String> {
     carried::column_text(columns?, key)?.try_string().ok()
@@ -26,6 +26,21 @@ pub struct FieldPreferences {
     pub read_only: bool,
     pub invalid: Option<String>,
     pub placeholder_colour: Option<[u32; 2]>,
+    /// The painted ranges of the text. Later ones win.
+    #[cfg(feature = "field-decorations")]
+    pub decorations: Option<Box<[FieldDecoration]>>,
+}
+
+/// A range of a field's text and its paint (LLP 1114.007).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FieldDecoration {
+    /// UTF-16 offsets. The range stops before the second.
+    pub range: [u32; 2],
+    /// As in the scene's `FieldSpan`.
+    pub flags: u32,
+    /// The light and the dark colour, each 0xRRGGBBAA.
+    pub colour: [u32; 2],
+    pub background: [u32; 2],
 }
 
 /// The start of `inserted` that a field's `maxlength` leaves room for between the two parts
@@ -76,6 +91,8 @@ pub(super) fn preferences(
         read_only: flag(PropId::Editable) == Some(false),
         invalid: text(columns, PropId::AccessibilityInvalid),
         placeholder_colour: colour,
+        #[cfg(feature = "field-decorations")]
+        decorations: None,
     };
     (prefs != FieldPreferences::default()).then(|| Box::new(prefs))
 }
@@ -295,6 +312,8 @@ pub struct TerminalNodeMeta {
     pub hears_selection: bool,
     pub sticky: bool,
     pub has_key: bool,
+    /// A `keydown`, `keycapture` or `keyup` action, which turns off the keys of the group around it.
+    pub supplies_keys: bool,
     pub has_submit: bool,
     #[cfg(feature = "contact-input")]
     pub has_select: bool,
@@ -374,6 +393,9 @@ pub struct DesktopCommand<K> {
     pub checked: bool,
     /// The shortcuts this owner can actually use, in declaration order.
     pub keys: Vec<K>,
+    /// Its shortcuts that an earlier command owns. It can answer them while keyframes hide that
+    /// one, which only the presenter knows.
+    pub shared: Vec<K>,
 }
 
 impl TerminalNodeMeta {
@@ -542,6 +564,9 @@ pub struct TerminalCompanion {
     /// Requested speed for elements with an explicit playbackRate.
     #[cfg(feature = "desktop-audio")]
     pub audio_rate: BTreeMap<u32, f64>,
+    /// What the app asks of the player of each video.
+    #[cfg(feature = "gtk-video")]
+    pub videos: BTreeMap<u32, super::VideoFacts>,
     /// Each Markdown text. Its `Text` row holds the words it shows without their looks.
     #[cfg(feature = "markdown-pieces")]
     pub markdown: BTreeMap<u32, MarkdownText>,

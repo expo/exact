@@ -83,10 +83,7 @@ impl SwiftHooks {
         let reloadable = self.resident || dynamic_core;
         let sheets = navigation && selection::route_sheets(plan);
         self.window_host = navigation;
-        self.state_only_scene = !navigation
-            && !self.account_view
-            && !self.local_collection
-            && plan.has_restoration_state();
+        self.state_only_scene = (!navigation || self.account_view) && plan.has_restoration_state();
         self.handoff = plan.publishes_handoff();
         self.restoration_lookup = navigation
             && !self.account_view
@@ -124,6 +121,7 @@ impl SwiftHooks {
         self.button_hints = reloadable || selection::control_hints(plan);
         self.access_options = reloadable || exact_core_plan::access_options(plan);
         self.list_rotors = reloadable || exact_core_plan::list_rotors(plan);
+        self.window_rotors = reloadable || exact_core_plan::window_rotors(plan);
         self.select_system_actions(plan, reloadable);
         self.access_focus = reloadable || selection::accessibility_focus(plan);
         self.access_disabled = reloadable || selection::access_disabled(plan);
@@ -183,11 +181,18 @@ impl SwiftHooks {
             "restoration/SceneRecord",
         );
         sources.swift(
+            (self.local_collection || self.account_view) && self.state_only_scene,
+            "restoration/OriginRecord",
+        );
+        sources.swift(
             self.canvas && self.state_only_scene,
             "restoration/CanvasLaunch",
         );
         if self.window_host {
-            sources.group("swift", &["Navigation", "BackStack", "ModalPresent"]);
+            sources.group(
+                "swift",
+                &["Navigation", "BackStack", "ModalPresent", "PageOrigin"],
+            );
             sources.swift(self.back_history, "swift/HistoryPop");
             sources.swift(!self.account_view, "swift/WindowHost");
             if self.restoration_lookup {
@@ -278,10 +283,11 @@ impl SwiftHooks {
             || self.native_tab_bar && selection::tab_menus(plan)
             || self.context_events && selection::context_menu_actions(plan);
         self.select_menus(out, sources, chrome, menus, contexts);
-        sources.swift(
-            menus && contexts && (reloadable || exact_core_plan::lists::uses_menu(plan)),
-            "list-selection/ListMenu",
-        );
+        self.list_menus =
+            menus && contexts && (reloadable || exact_core_plan::lists::uses_menu(plan));
+        if self.list_menus {
+            sources.group("list-selection", &["ListMenu", "ListActionRows"]);
+        }
         let previews = menus
             && contexts
             && self.hrefs
@@ -353,7 +359,7 @@ impl SwiftHooks {
         if self.accessibility_acceptance {
             sources.group(
                 "tool/tests/accessibility",
-                &["Checks", "Reading", "Reference", "Tree"],
+                &["Checks", "Reading", "Reference", "RotorChecks", "Tree"],
             );
         }
         Ok(())
@@ -433,6 +439,7 @@ impl SwiftHooks {
         self.hover = shared
             || exact_core_plan::hover_looks(plan)
             || selection::listens(plan, exact_plan::EventKind::Hover);
+        self.hover_pointer = shared || super::super::hover_look::pointer(plan);
         self.pointer_events = shared || exact_core_plan::pointer_events(plan);
         self.pointer_samples = shared || plan.names_samples();
         self.context_events = shared || selection::context_events(plan);
@@ -467,6 +474,14 @@ impl SwiftHooks {
         if self.appearance_acceptance {
             sources.group("tool/tests/appearance", &["Checks", "WindowPaint"]);
         }
+        sources.swift(
+            development && app == "list-menu",
+            "tool/tests/gestures/list-menu/ListActions",
+        );
+        sources.swift(
+            simulator && development && app == "keyboard-focus",
+            "tool/tests/accessibility/KeyboardFocus",
+        );
         let accessibility_fixture = matches!(
             app,
             "product-tabs"
@@ -476,14 +491,19 @@ impl SwiftHooks {
                 | "editor-hints"
                 | "disclosure-access"
                 | "sidebar-disclosure"
+                | "keyboard-focus"
                 | "collection-items"
+                | "radio-size"
                 | "system-actions"
+                | "list-menu"
                 | "page-turn"
                 | "page-turn-manual"
                 | "page-turn-delay"
                 | "page-turn-routes"
                 | "a-rotor"
                 | "a-rotor-pages"
+                | "a-rotor-window"
+                | "a-rotor-quiet"
                 | "input-labels"
                 | "access-focus"
                 | "button-value"

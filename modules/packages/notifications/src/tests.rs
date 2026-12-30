@@ -511,6 +511,43 @@ fn queued_calls_resume_once_cancel_cleanly_and_push_is_refused_in_real_host() {
         request_id: cancelled
     }));
 
+    for empty in [json!(null), json!([])] {
+        let mut plain = args("runs");
+        plain.insert("actions".into(), empty);
+        host.call_through_door(
+            &mut door,
+            &mut coords,
+            "scheduleLocal",
+            plain,
+            1,
+            CallOrigin::App,
+        )
+        .unwrap();
+    }
+
+    let mut buttons = args("visitor");
+    buttons.insert(
+        "actions".into(),
+        json!([{
+            "action": "reply", "title": "Reply", "placeholder": "Where did you find it?",
+            "textInputButtonTitle": "Send"
+        }]),
+    );
+    let refused = host.call_through_door(
+        &mut door,
+        &mut coords,
+        "scheduleLocal",
+        buttons,
+        1,
+        CallOrigin::App,
+    );
+    assert!(
+        matches!(&refused, Err(DoorError::Custom { code, message })
+            if code == "UnsupportedOperation" && message.contains("actions")),
+        "{refused:?}"
+    );
+    assert_eq!(host.scheduled_ids(), ["runs"]);
+
     // The native host serves local notifications only.
     for op in ["subscribePush", "unsubscribePush"] {
         let refused = host.call_through_door(
@@ -1335,4 +1372,63 @@ fn settings_double_reads_the_current_choices_without_writes() {
             }]
         );
     }
+}
+
+#[test]
+fn passive_reads_leave_permission_and_registration_alone() {
+    let schema = schema();
+    let linked = solve_closure(&[&schema], &plan_for(local::STATUS, Target::Android)).unwrap();
+    assert!(linked.contributions.is_empty());
+    let env = StepEnv {
+        now_ms: 0,
+        target: Target::Ios,
+        provider: "default".into(),
+        grants: BTreeSet::from(["notifications.deliver".into(), "notifications.push".into()]),
+        binding: exact_module_door::Binding::Double,
+    };
+    let call = |state: &ReducerState, name: &str| {
+        NotificationsReducer.step(
+            state,
+            &ReducerInput::Call {
+                request_id: 1,
+                operation: name.into(),
+                args: BTreeMap::new(),
+            },
+            &env,
+        )
+    };
+    let read = |state: &ReducerState, name, expected| {
+        let (next, effects) = call(state, name);
+        assert_eq!(next, *state);
+        assert_eq!(
+            effects,
+            [ReducerEffect::Reply {
+                request_id: 1,
+                result: Ok(expected)
+            }]
+        );
+    };
+    let mut state = NotificationsReducer.initial_state();
+    for (choice, expected) in [
+        ("undetermined", "prompt"),
+        ("authorized", "granted"),
+        ("provisional", "granted"),
+        ("ephemeral", "granted"),
+        ("denied", "denied"),
+    ] {
+        state.durable["settings"]["authorizationStatus"] = json!(choice);
+        read(
+            &state,
+            local::STATUS,
+            json!({"available":true,"state":expected}),
+        );
+    }
+    read(&state, local::PUSH_SUBSCRIPTION, Json::Null);
+    let (active, token) = call(&state, local::SUBSCRIBE);
+    assert_eq!(
+        call(&active, local::PUSH_SUBSCRIPTION),
+        (active.clone(), token)
+    );
+    let (removed, _) = call(&active, "unsubscribePush");
+    read(&removed, local::PUSH_SUBSCRIPTION, Json::Null);
 }

@@ -12,6 +12,9 @@ mod fixed_tests;
 pub(super) mod keyed_tests;
 #[cfg(all(test, feature = "context-menus"))]
 mod point_tests;
+#[cfg(all(test, feature = "context-menus"))]
+#[path = "scroll/strip_tests.rs"]
+mod strip_tests;
 pub(super) mod surface;
 use crate::host::reveal::{Align, Edge, RowAim};
 use exact_engine_api::ScrollPosition;
@@ -82,19 +85,29 @@ pub(super) fn follow_page(port: &ScrolledWindow, tx: &Sender<Action>) {
 
 #[derive(Clone, Copy)]
 pub(super) struct MountedRows {
+    /// Where the rows start and end along the scroll.
     pub bounds: (i32, i32),
     pub shift: f64,
 }
 
 // Each unmounted prefix or suffix is one spacer. At the real document
 // edges keep the list's own padding available for scrolling.
-pub(super) fn mounted_rows(scene: &exact_scene::Snapshot, children: &[u32]) -> Option<(i32, i32)> {
+pub(super) fn mounted_rows(
+    scene: &exact_scene::Snapshot,
+    children: &[u32],
+    across: bool,
+) -> Option<(i32, i32)> {
     let spacer = |node| {
-        let item = scene.item(node)?;
-        (scene.role(node) != Some(exact_scene::Role::Listitem)).then_some(item.node)
+        let n = scene.item(node)?.node;
+        let span = if across {
+            (n.x, n.width)
+        } else {
+            (n.y, n.height)
+        };
+        (scene.role(node) != Some(exact_scene::Role::Listitem)).then_some(span)
     };
-    let start = spacer(*children.first()?).map_or(0, |n| (n.y + n.height).round() as i32);
-    let end = spacer(*children.last()?).map_or(i32::MAX, |n| n.y.round() as i32);
+    let start = spacer(*children.first()?).map_or(0, |(at, size)| (at + size).round() as i32);
+    let end = spacer(*children.last()?).map_or(i32::MAX, |(at, _)| at.round() as i32);
     (start < end).then_some((start, end))
 }
 
@@ -147,6 +160,9 @@ struct Rows {
     local: Cell<bool>,
     joins_press: Cell<bool>,
     history: RefCell<Option<History>>,
+    /// The axis that the engine hears of, which is the one that a list window scrolls along.
+    across: Cell<bool>,
+    /// How far the control layer is moved along that axis.
     shift: Cell<i32>,
     pins: RefCell<Vec<Pin>>,
 }
@@ -203,18 +219,24 @@ impl Rows {
             .get()
             .filter(|_| !self.local.get())
             .map_or(0, |rows| {
-                let (top, bottom) = rows.bounds;
-                let y = axis.value() as i32;
-                let last = (bottom - axis.page_size() as i32).max(top);
-                y - y.clamp(top, last)
+                let (start, end) = rows.bounds;
+                let at = axis.value() as i32;
+                let last = (end - axis.page_size() as i32).max(start);
+                at - at.clamp(start, last)
             });
         if self.shift.replace(shift) != shift {
             document.queue_allocate();
         }
     }
 
-    fn visible(&self, axis: &Adjustment) -> f64 {
-        axis.value() - f64::from(self.shift.get())
+    /// The offset on display along the width (`across`) or the height.
+    fn visible(&self, axis: &Adjustment, across: bool) -> f64 {
+        let shift = if self.across.get() == across {
+            self.shift.get()
+        } else {
+            0
+        };
+        axis.value() - f64::from(shift)
     }
 }
 
@@ -225,7 +247,6 @@ pub(super) struct Scroll {
     document: Overlay,
     snap: Rc<RefCell<[Stops; 2]>>,
     quiet: Rc<Cell<Option<(f64, f64)>>>,
-    across: Rc<Cell<bool>>,
 }
 
 fn report(axis: &Adjustment, target: Target, tx: &Sender<Action>) {
@@ -261,25 +282,34 @@ impl Scroll {
             .collect();
         let placed = rows.clone();
         document.connect_get_child_position(move |view, _| {
-            let y = placed.shift.get();
-            Some(gdk::Rectangle::new(0, y, view.width(), view.height()))
+            let shift = placed.shift.get();
+            let (x, y) = if placed.across.get() {
+                (shift, 0)
+            } else {
+                (0, shift)
+            };
+            Some(gdk::Rectangle::new(x, y, view.width(), view.height()))
         });
-        let live = rows.clone();
-        let layer = document.downgrade();
-        let place = move |axis: &Adjustment| {
-            if live.bounds.get().is_some() {
-                if let Some(doc) = layer.upgrade() {
-                    live.place(axis, &doc);
+        for (across, axis) in [(true, window.hadjustment()), (false, window.vadjustment())] {
+            let live = rows.clone();
+            let layer = document.downgrade();
+            let place = move |axis: &Adjustment| {
+                if live.across.get() == across && live.bounds.get().is_some() {
+                    if let Some(doc) = layer.upgrade() {
+                        live.place(axis, &doc);
+                    }
                 }
-            }
-            for pin in live.pins.borrow().iter() {
-                pin.update(live.visible(axis));
-            }
-        };
-        window.vadjustment().connect_value_changed(place.clone());
-        window.vadjustment().connect_page_size_notify(place);
+                if !across {
+                    for pin in live.pins.borrow().iter() {
+                        pin.update(live.visible(axis, false));
+                    }
+                }
+            };
+            axis.connect_value_changed(place.clone());
+            axis.connect_page_size_notify(place);
+        }
         let quiet = Rc::new(Cell::new(None));
-        let across = Rc::new(Cell::new(false));
+        let moved = Rc::new(Cell::new(false));
         let snap = Rc::new(RefCell::new([Stops::default(), Stops::default()]));
         for (i, axis) in [window.hadjustment(), window.vadjustment()]
             .into_iter()
@@ -288,8 +318,7 @@ impl Scroll {
             let snap = snap.clone();
             let timer = Rc::new(RefCell::new(None::<glib::SourceId>));
             let tx = tx.clone();
-            let quiet = quiet.clone();
-            let across = across.clone();
+            let (quiet, moved) = (quiet.clone(), moved.clone());
             let port = window.downgrade();
             let wheels = wheels.clone();
             let live = rows.clone();
@@ -347,12 +376,17 @@ impl Scroll {
                     timer.replace(Some(settle));
                 }
                 // The engine holds one offset, along the axis that it names.
-                if live.local.get()
-                    || across.get() != (i == 0)
+                if live.local.get() {
+                    return;
+                }
+                if live.across.get() != (i == 0)
                     || quiet
                         .get()
                         .is_some_and(|(lo, hi)| lo <= offset && offset < hi)
                 {
+                    if !moved.replace(true) {
+                        let _ = tx.send(Action::Scrolled(target));
+                    }
                     return;
                 }
                 // A reversal may enter the old interval before the new window
@@ -367,7 +401,6 @@ impl Scroll {
             document,
             rows,
             quiet,
-            across,
             snap,
         }
     }
@@ -378,7 +411,7 @@ impl Scroll {
             rect,
             sticky,
         };
-        pin.update(self.rows.visible(&self.window.vadjustment()));
+        pin.update(self.rows.visible(&self.window.vadjustment(), false));
         self.rows.pins.borrow_mut().push(pin);
     }
 
@@ -404,19 +437,24 @@ impl Scroll {
                 view.set_direction(direction);
             }
         }
-        let axis = self.window.vadjustment();
+        self.rows.across.set(port.across);
+        let (axis, extent) = if port.across {
+            (self.window.hadjustment(), port.extent.0)
+        } else {
+            (self.window.vadjustment(), port.extent.1)
+        };
         self.rows.local.set(false);
         self.rows.joins_press.set(port.joins_press);
         let next = port.rows.as_deref().copied();
         let old = self.rows.bounds.replace(next);
-        if let Some(top) = crate::host::scroll::corrected_top(
+        if let Some(start) = crate::host::scroll::corrected_top(
             old.map(|rows| rows.shift),
             next.map(|rows| rows.shift),
             axis.value(),
         ) {
-            let upper = f64::from(port.extent.1).max(axis.page_size());
+            let upper = f64::from(extent).max(axis.page_size());
             axis.configure(
-                top,
+                start,
                 axis.lower(),
                 upper,
                 axis.step_increment(),
@@ -425,10 +463,9 @@ impl Scroll {
             );
         }
         self.rows.place(&axis, &self.document);
-        self.across.set(port.across);
-        let y = axis.value();
+        let at = axis.value();
         self.quiet
-            .set(port.quiet.filter(|&(lo, hi)| lo <= y && y < hi));
+            .set(port.quiet.filter(|&(lo, hi)| lo <= at && at < hi));
         self.snap.replace(port.snap.clone());
         self.document.set_size_request(port.extent.0, port.extent.1);
     }
@@ -866,8 +903,8 @@ fn reveal_area(field: &Widget, area: graphene::Rect, marked: Option<(f32, f32)>)
         // Carry the displayed point through each enclosing viewport,
         // including the shift that holds mounted rows during a refill.
         cursor = graphene::Point::new(
-            x - horizontal.value().trunc() as f32,
-            y - rows.visible(&vertical).trunc() as f32,
+            x - rows.visible(&horizontal, true).trunc() as f32,
+            y - rows.visible(&vertical, false).trunc() as f32,
         );
         child = port.upcast();
     }
@@ -925,12 +962,21 @@ pub(super) fn scroll_within(port: &ScrolledWindow, aim: RowAim) {
         return;
     };
     stop_kinetic(&view);
-    let axis = port.vadjustment();
+    let axis = if aim.across {
+        port.hadjustment()
+    } else {
+        port.vadjustment()
+    };
     let [least, greatest] = aim.within.map(f64::from_bits);
     axis.set_value(axis.value().clamp(least, greatest));
     let shown = |edge| (f64::from_bits(edge) - axis.value()).clamp(0., axis.page_size()) as f32;
-    let [top, bottom] = aim.row.map(shown);
-    let row = graphene::Rect::new(0., top, view.width() as f32, bottom - top);
+    let [start, end] = aim.row.map(shown);
+    let (width, height) = (view.width() as f32, view.height() as f32);
+    let row = if aim.across {
+        graphene::Rect::new(start, 0., end - start, height)
+    } else {
+        graphene::Rect::new(0., start, width, end - start)
+    };
     align_area(view.upcast(), row, aim.around);
 }
 

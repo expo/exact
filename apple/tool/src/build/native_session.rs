@@ -185,6 +185,11 @@ impl Host {
                 "Use `::view-transition-new` and `::view-transition-old` in a standalone UIKit app or remove both blocks from the embedded view.",
             ));
         }
+        if selection::inline_cancel(plan) {
+            return Err(Failure::check(
+                "Remove `cancel` from the embedded search field or use a standalone UIKit app.",
+            ));
+        }
         if selection::tab_presentation(plan) {
             return Err(Failure::check("Read `tabBarPlacement` and `isTabBarShowingSections` in a standalone app or always show the page shortcuts."));
         }
@@ -212,6 +217,7 @@ impl Host {
         }
         let mut own = Selected::default();
         own.config.box_transforms = self.hooks.box_transforms;
+        own.config.list_transitions = self.hooks.list_transitions;
         if own.config.box_transforms && exact_core_link::plan_uses_animations(plan) {
             return Err(Failure::check(
                 "The embedded UIKit host can draw a `transform` list at rest. Remove element animations or use a standalone UIKit app.",
@@ -241,6 +247,11 @@ impl Host {
             .any(|node| super::bridge_events(plan, &node).next().is_some());
         let commands = sharing::select(plan, false, false, false)
             .map_err(|(_, reason)| Failure::check(reason))?;
+        if exact_core_plan::confirms_leave(plan) {
+            return Err(Failure::check(
+                "Use the standalone UIKit app builder to present `-exact-confirm-leave`.",
+            ));
+        }
         if commands.show_picker {
             return Err(Failure::check(
                 "command.showPicker requires the iOS product builder to link the native picker controls",
@@ -344,6 +355,7 @@ impl Host {
         flags.prompt_fields = need.alerts && need.field && selection::prompt_fields(plan);
         flags.image_control_hit = need.images && selection::image_control_hit(plan);
         let drains = commands.field_drain
+            || commands.clear_selection
             || commands.documents
             || commands.share
             || commands.show_file
@@ -410,6 +422,8 @@ impl Host {
     pub fn emit(mut self, plan: &Plan) -> Result<Bindings> {
         self.hooks.select_event_fields(plan, false);
         self.hooks.box_transforms = exact_core_link::plan_uses_box_lists(plan);
+        self.hooks.list_transitions =
+            self.hooks.box_transforms && exact_core_plan::presentation::uses_list_transition(plan);
         let (needs, commands, flags) = self.needs(plan)?;
         let missing: Vec<_> = needs
             .into_iter()
@@ -431,6 +445,7 @@ impl Host {
         hooks.field_length = selection::field_length(plan);
         hooks.vertical_input = exact_core_link::plan_uses_vertical_input(plan);
         hooks.list_rotors = exact_core_plan::list_rotors(plan);
+        hooks.window_rotors = exact_core_plan::window_rotors(plan);
         hooks.keyboard_context = selection::keyboard_context(plan);
         hooks.select_typing(plan, false);
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
@@ -505,10 +520,13 @@ impl Host {
                 (hooks.destructive_button, "exact_destructive_button"),
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
                 (hooks.box_transforms, "exact_box_transforms"),
+                (hooks.list_transitions, "exact_list_transitions"),
                 (hooks.popover_side, "exact_popover_side"),
                 (hooks.popover_rect, "exact_popover_rect"),
                 (scroll_clip, "exact_scroll_clip"),
                 (exact_core_plan::hover_looks(plan), "exact_hover_look"),
+                (super::hover_look::pointer(plan), "exact_hover_pointer"),
+                (selection::focus_look(plan), "exact_focus_look"),
                 (hooks.scroll_zoom, "exact_scroll_zoom"),
                 (hooks.image_fade, "exact_image_fade"),
                 (hooks.inset_clip, "exact_inset_clip"),
@@ -519,8 +537,10 @@ impl Host {
                 (hooks.text_line_ink, "exact_text_line_ink"),
                 (hooks.vertical_input, "exact_vertical_input"),
                 (hooks.list_rotors, "exact_list_rotors"),
+                (hooks.window_rotors, "exact_window_rotors"),
                 (hooks.keyboard_context, "exact_keyboard_context"),
                 (hooks.focus_pairs, "exact_focus_pairs"),
+                (hooks.control_focus, "exact_control_focus"),
                 (number, "exact_number_field"),
                 (editor_find, "exact_editor_find"),
                 (exact_core_plan::pinches(plan), "exact_pinch"),
@@ -541,6 +561,10 @@ impl Host {
             (flags.scene_admission, SWIFT_SCENE_ADMISSION),
             (hooks.apple_backdrop, SWIFT_APPLE_BACKDROP),
             (hooks.box_transforms, &["-Xcc", "-DEXACT_BOX_TRANSFORMS"]),
+            (
+                hooks.list_transitions,
+                &["-Xcc", "-DEXACT_LIST_TRANSITIONS"],
+            ),
             (hooks.popover_side, &["-Xcc", "-DEXACT_POPOVER_SIDE"]),
         ] {
             if selected {
@@ -554,9 +578,14 @@ impl Host {
         swift_link::vertical_sources(files, vertical);
         if hooks.box_transforms {
             files.group("transform", &["BoxList", "ListHit"]);
+            files.swift(hooks.list_transitions, "transform/ListTransition");
         }
         let display_corner = exact_core_plan::uses_display_corner(plan);
         files.swift(display_corner, "display-corner/DisplayCorner");
+        files.swift(
+            hooks.viewport && selection::window_corners(plan),
+            "display-corner/WindowCorners",
+        );
         if hooks.vectors {
             selected.select_vector_features(plan);
             let uikit = &selected.config.uikit;
@@ -616,6 +645,8 @@ impl Host {
         hooks.gesture_companions(plan, false, files);
         files.element_actions();
         files.swift(hooks.list_rotors, "accessibility/ListRotors");
+        files.swift(hooks.window_rotors, "accessibility/RotorWindow");
+        files.swift(hooks.window_rotors, "accessibility/WindowRotors");
         // A later plan can restrict scrolling above a nested scroll view.
         let scroll = flags.back_guards || (hooks.transform && hooks.scroll);
         hooks.scroll_policy(plan, scroll, files, swift);
@@ -646,10 +677,22 @@ impl Host {
             ];
             *swift += &super::moments::moments(sources.into_iter().flatten());
         }
-        if exact_core_plan::hover_looks(plan) {
-            super::hover_look::emit(false, header, swift);
-            files.swift(true, "hover/HoverLook");
+        if hooks.hover {
+            super::hover_look::link_records(plan, false, files);
+            if super::hover_look::pointer(plan) && plan.names_character() {
+                files.swift(true, "selection/CharacterRange");
+                super::swift_link::link_label_layout(files);
+            }
         }
+        super::hover_look::emit_uikit(
+            exact_core_plan::hover_looks(plan),
+            selection::focus_look(plan),
+            false,
+            hooks.scene_content,
+            files,
+            header,
+            swift,
+        );
         if scroll_clip {
             super::scroll_clip::emit(false, header, swift);
             files.swift(true, "clip/ScrollPaint");
@@ -662,6 +705,7 @@ impl Host {
         let key_surface = selection::key_box(plan);
         files.swift(key_surface, "keyboard/KeySurface");
         files.focus(key_surface);
+        hooks.link_control_focus(files, header, swift);
         if separator {
             *swift += selection::separator_base(key_surface);
         }

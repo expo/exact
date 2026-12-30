@@ -206,38 +206,6 @@ pub(super) fn keys(
     })
 }
 
-/// A toolbar or a grid without keys of its own, for a target that supplies none. UIKit
-/// refuses both roles itself.
-pub(crate) fn unsupplied(view: &[Node], target: Option<&str>) -> Vec<LowerError> {
-    let Some(host) = target.filter(|host| !matches!(*host, "web" | "macos" | "ios")) else {
-        return Vec::new();
-    };
-    let controlled = controlled(view);
-    let mut out = Vec::new();
-    let mut seen = BTreeSet::new();
-    elements(view, &mut |attrs, children, span| {
-        let Some(role @ ("toolbar" | "grid")) = literal(attrs, "role") else {
-            return;
-        };
-        if role == "toolbar" && has(attrs, "toolbarPlacement")
-            || !unkeyed(attrs, children, span, &controlled)
-            || !seen.insert(span)
-        {
-            return;
-        }
-        let host_word = host;
-        let host = crate::control_roles::host_name(host);
-        out.push(LowerError {
-            id: "lower-role-keys",
-            message: format!(
-                "Only the web and macOS give `role=\"{role}\"` one Tab stop and arrow keys. On {host}, write the keys in a `keydown` action, or write `role=(page.platform == \"{host_word}\" ? \"group\" : \"{role}\")` to leave each control to the Tab order"
-            ),
-            span,
-        });
-    });
-    out
-}
-
 /// `lower-nested-button`: a `button` inside a `button`, at the inner one. HTML allows
 /// no interactive content in a button (HTML § 4.10.6). Every host gives a press to the
 /// innermost button alone, but the outer button's accessible name takes in the inner

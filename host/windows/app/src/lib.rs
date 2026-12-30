@@ -62,6 +62,15 @@ pub(crate) fn folder(app: &App) -> Result<PathBuf, String> {
     Ok(data.join("Exact").join(space).join(&app.id))
 }
 
+#[cfg(any(feature = "canvas-capture", feature = "query-files"))]
+fn file_roots(app: &App) -> Result<[PathBuf; 3], String> {
+    let data = folder(app)?;
+    // App ids contain a dot, so these siblings cannot be another app's data.
+    let cache = data.with_file_name("cache").join(&app.id);
+    let tmp = data.with_file_name("tmp").join(&app.id);
+    Ok([data, cache, tmp])
+}
+
 /// What the standard program gives a page: its pictures, its requests and what
 /// it keeps on this computer.
 #[derive(Default)]
@@ -87,6 +96,8 @@ pub struct Standard {
     pub script: Option<exact_windows::Script<std::sync::Arc<exact_windows::AppFiles>>>,
     #[cfg(feature = "modules")]
     pub modules: Option<exact_windows::modules::Services>,
+    #[cfg(feature = "queries")]
+    queries: Option<Box<modules::Provider>>,
     #[cfg(feature = "web")]
     pub web: Option<std::sync::Arc<exact_windows::frames::Web>>,
 }
@@ -134,7 +145,28 @@ impl Standard {
     }
 }
 
+#[cfg(feature = "script")]
+impl Drop for Standard {
+    fn drop(&mut self) {
+        if let Some(script) = &self.script {
+            script.revoke_files();
+        }
+    }
+}
+
 impl Calls for Standard {
+    #[cfg(feature = "script")]
+    fn picked(
+        &self,
+        name: &str,
+        copy: &std::sync::Arc<std::fs::File>,
+        bytes: std::ops::Range<u64>,
+    ) {
+        if let Some(script) = &self.script {
+            script.picked(name, copy, bytes);
+        }
+    }
+
     #[cfg(any(feature = "modules", feature = "script"))]
     fn cancellable() -> bool {
         true
@@ -146,6 +178,10 @@ impl Calls for Standard {
         if let Some(modules) = &mut self.modules {
             modules.cancel(key);
         }
+        #[cfg(feature = "queries")]
+        if let Some(worker) = self.queries.as_mut().and_then(|q| q.worker.as_mut()) {
+            worker.cancel(key);
+        }
         #[cfg(feature = "script")]
         if let Some(script) = &mut self.script {
             script.cancel(key);
@@ -154,7 +190,13 @@ impl Calls for Standard {
 
     fn call(&mut self, source: &str, args: &[Value], answer: Answer) {
         #[cfg(feature = "modules")]
-        if let Some(modules) = self.modules.as_mut().filter(|m| m.answers(source)) {
+        if let Some(modules) = self.modules.as_mut().filter(|m| {
+            #[cfg(feature = "script")]
+            if m.runs_script() {
+                return true;
+            }
+            m.answers(source)
+        }) {
             modules
                 .foreground
                 .set(modules::foreground(std::process::id()));
@@ -163,6 +205,10 @@ impl Calls for Standard {
         #[cfg(feature = "script")]
         if let Some(script) = &mut self.script {
             return script.call(source, args, answer);
+        }
+        #[cfg(feature = "queries")]
+        if let Some(worker) = self.queries.as_mut().and_then(|q| q.worker.as_mut()) {
+            return worker.call(source, args, answer);
         }
         ().call(source, args, answer);
     }
@@ -187,12 +233,8 @@ impl Sources for Standard {
     #[cfg(feature = "canvas-capture")]
     fn capture_files(&self) -> Option<([PathBuf; 3], String)> {
         let app = self.app.as_ref()?;
-        let data = folder(app).ok()?;
-        // App ids contain a dot, so these siblings cannot be another app's data.
-        let cache = data.with_file_name("cache").join(&app.id);
-        let tmp = data.with_file_name("tmp").join(&app.id);
         Some((
-            [data, cache, tmp],
+            file_roots(app).ok()?,
             app.grants
                 .iter()
                 .map(String::as_str)
@@ -209,10 +251,21 @@ impl Sources for Standard {
     const NAMES: &'static [&'static str] = &[];
     const DATA: bool = true;
 
-    #[cfg(feature = "script")]
-    fn answers(&self, _: &str) -> bool {
-        // Loading compared the page's functions with the bytecode's exports.
-        self.script.is_some()
+    #[cfg(any(feature = "queries", feature = "script"))]
+    fn answers(&self, _name: &str) -> bool {
+        #[cfg(feature = "queries")]
+        if let Some(queries) = &self.queries {
+            return queries.names.contains(&_name);
+        }
+        #[cfg(feature = "script")]
+        if self.script.is_some() {
+            return true;
+        }
+        #[cfg(all(feature = "modules", feature = "script"))]
+        if self.modules.as_ref().is_some_and(|m| m.runs_script()) {
+            return true;
+        }
+        false
     }
 
     #[cfg(feature = "modules")]
@@ -351,11 +404,22 @@ pub fn check_linked(
     link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
 ) -> Result<(App, Plan, Standard), String> {
     let (app, plan, _art) = exact_windows_api::decode(bytes, runner)?;
+    #[cfg(feature = "script")]
+    let script = app.script && exact_core_plan::has_app_sources(&plan);
+    // The worker of the modules runs app.ts too, so that it can call them. It has no HTTP client.
+    #[cfg(all(feature = "modules", feature = "script"))]
+    let joined = script && app.providers.is_some() && !exact_windows_api::sends(&app.module);
+    #[cfg(all(not(feature = "modules"), feature = "script"))]
+    let joined = false;
     let mut page = Standard {
         #[cfg(feature = "surfaces")]
         surface: None,
         #[cfg(feature = "standard")]
-        artwork: match exact_windows::Artwork::needed(&plan) || cfg!(feature = "clipboard-image") {
+        artwork: match exact_windows::Artwork::needed(&plan)
+            || cfg!(any(
+                feature = "clipboard-image",
+                feature = "clipboard-read-image"
+            )) {
             true => Some(
                 exact_windows::Artwork::read(_art.pictures, &_art.symbols, &_art.vectors)?.into(),
             ),
@@ -375,12 +439,14 @@ pub fn check_linked(
         #[cfg(feature = "standard")]
         place: None,
         #[cfg(feature = "script")]
-        script: match exact_core_plan::has_app_sources(&plan) {
+        script: match script && !joined {
             true => Some(exact_windows::Script::sending(&plan, app.module.clone())?),
             false => None,
         },
         #[cfg(feature = "modules")]
         modules: None,
+        #[cfg(feature = "queries")]
+        queries: None,
         #[cfg(feature = "web")]
         web: Some(web(&app, _art.documents)?),
     };
@@ -389,6 +455,11 @@ pub fn check_linked(
         page.script_files(folder(&app));
     }
     link(&app, &plan, &mut page)?;
+    #[cfg(all(feature = "modules", feature = "script"))]
+    if let Some(modules) = page.modules.as_mut().filter(|_| joined) {
+        exact_js_ibex::IbexAppCarrier::verify_partition(&plan, &app.module, &[])?;
+        modules.run_script(&plan, app.module.clone())?;
+    }
     match runner {
         Runner::Plain => Program::admit(plan.clone(), &app.start)?,
         _ => Program::admit_with(plan.clone(), &app.start, &page)?,
@@ -446,22 +517,20 @@ fn capture_files_keeps_only_app_writes() {
             .success());
         return;
     }
-    let page = Standard {
-        app: Some(App {
-            id: "org.example.ink".into(),
-            grants: [
-                "fs.write screenshots:/",
-                "fs.write app:/data/meter.png",
-                "fs.read app:/data",
-                "fs.write doc:/chosen",
-                "fs.write app:/tmp\nfs.write app:/data",
-            ]
-            .map(String::from)
-            .into(),
-            ..Default::default()
-        }),
+    let mut page = Standard::default();
+    page.app = Some(App {
+        id: "org.example.ink".into(),
+        grants: [
+            "fs.write screenshots:/",
+            "fs.write app:/data/meter.png",
+            "fs.read app:/data",
+            "fs.write doc:/chosen",
+            "fs.write app:/tmp\nfs.write app:/data",
+        ]
+        .map(String::from)
+        .into(),
         ..Default::default()
-    };
+    });
     let ([data, cache, tmp], lines) = page.capture_files().unwrap();
     assert!(data.ends_with("Exact/apps/org.example.ink"));
     assert!(cache.ends_with("Exact/apps/cache/org.example.ink"));

@@ -198,6 +198,12 @@ pub fn uses_pins(p: &Plan) -> bool {
         .any(|id| enabled(p, id) && bindings(p, id).any(|b| b.is_prop(PropId::KeepMounted)))
 }
 
+pub fn uses_paste(p: &Plan) -> bool {
+    p.nodes
+        .iter()
+        .any(|n| selection(p, &n).is_some() && crate::handles(p, &n, EventKind::Paste))
+}
+
 pub fn uses_selection(p: &Plan) -> bool {
     p.nodes.iter().any(|n| selection(p, &n).is_some())
 }
@@ -327,9 +333,9 @@ pub fn plain_follow_end(p: &Plan, node: &exact_plan::NodesRow) -> Result<bool, &
     Ok(false)
 }
 
-/// Only a host with a placement consumer can open a list at its end (LLP 1172.002.001).
+/// Strips and lists that open at their end require placement (LLP 1070, LLP 1172.002.001).
 /// UIKit and AppKit also check that the selected product links the consumer.
-pub(crate) fn places_end(host: AdmissionHost) -> bool {
+fn has_placement(host: AdmissionHost) -> bool {
     match host {
         AdmissionHost::UIKit | AdmissionHost::AppKit => true,
         #[cfg(any(not(exact_core_product), exact_android_placement))]
@@ -340,17 +346,6 @@ pub(crate) fn places_end(host: AdmissionHost) -> bool {
 
 /// Whether this build can window a horizontal list.
 pub const ACROSS: bool = exact_list_index::GAPS;
-
-fn windows_across(p: &Plan, id: NodesId, links: &crate::Links, host: AdmissionHost) -> bool {
-    let presents = match host {
-        AdmissionHost::UIKit => true,
-        AdmissionHost::AppKit => crate::handles(p, &p.node(id), EventKind::Reorderdrop),
-        #[cfg(any(not(exact_core_product), exact_android_placement))]
-        AdmissionHost::AndroidHybrid => true,
-        _ => false,
-    };
-    ACROSS && (presents || links.regions.is_some_and(|r| r.hostless_lists()))
-}
 
 pub fn uses_strip(p: &Plan) -> bool {
     (0..p.nodes.len() as u32)
@@ -388,7 +383,16 @@ fn window_gap<'a>(
     end: bool,
 ) -> impl Fn(&BindingsRow) -> Option<&'static str> + 'a {
     let across = runs_across(p, id);
-    let unsupported = across && !windows_across(p, id, links, host);
+    #[cfg(not(exact_core_product))]
+    let desktop =
+        host == AdmissionHost::Gtk || host == AdmissionHost::Portable && links.windows_display();
+    let presents = match host {
+        #[cfg(not(exact_core_product))]
+        _ if desktop => !crate::handles(p, &p.node(id), EventKind::Reorderdrop),
+        _ => has_placement(host),
+    };
+    let windows_across = ACROSS && (presents || links.regions.is_some_and(|r| r.hostless_lists()));
+    let unsupported = across && !windows_across;
     let padding = places_vertical_padding(host, links);
     move |b| {
         if unsupported {
@@ -502,7 +506,7 @@ fn places_vertical_padding(host: AdmissionHost, links: &crate::Links) -> bool {
 pub(crate) fn fallback_eager(p: &Plan, id: NodesId, links: &crate::Links) -> bool {
     let hostless = links.regions.is_some_and(|r| r.hostless_lists());
     let host = links.admission_host();
-    let end = hostless || places_end(host);
+    let end = hostless || has_placement(host);
     let gap = window_gap(p, id, links, host, end);
     bindings(p, id).any(|b| gap(&b).is_some())
 }
@@ -1041,7 +1045,7 @@ pub(super) fn inspect<const SELECT: u32>(
         count("list.nested-window".into(), AdmissionSite::Node(id));
     }
     if !crate::theme::contextual(links) {
-        let gap = window_gap(p, id, &links, host, places_end(host));
+        let gap = window_gap(p, id, &links, host, has_placement(host));
         for (site, b) in binding_sites(p, id) {
             if let Some(r) = gap(&b) {
                 count(r.into(), site);
@@ -1116,7 +1120,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("stdlib.scrollMetrics", "The web, iOS, macOS, Android, Linux and Windows answer `scrollMetrics`. Here, use `reachend` on a virtualized list to act near its end"),
         #[cfg(not(exact_core_product))]
-        ("resources.viewport-orientation", "The web, Android, iOS and macOS answer `orientationType` and `orientationAngle` so far. Remove both from the type that this entry reads. `width > height` tells landscape from portrait"),
+        ("resources.viewport-orientation", "This target has no display that turns. Remove `orientationType` and `orientationAngle` from the type that this entry reads. `width > height` tells landscape from portrait"),
         #[cfg(not(exact_core_product))]
         ("resources.viewport-resource-usage", RESOURCE_USAGE),
         #[cfg(not(exact_core_product))]
@@ -1128,9 +1132,9 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("prop.writingSuggestions", "Only the web, iOS, macOS and Windows read `writingsuggestions`. Omit it from this entry. `spellcheck` and `autocorrect` work here."),
         #[cfg(not(exact_core_product))]
-        ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. Android, iOS, Linux and macOS report a failed import to the app."),
+        ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. Android, iOS, Linux, macOS and Windows report a failed import to the app."),
         #[cfg(not(exact_core_product))]
-        ("handlers.drop-error", "Remove `error` from this drop target. Only macOS reports a failed Finder import. Use a file filter such as `dropAccept=\"text/csv,.csv\"` on macOS."),
+        ("handlers.drop-error", "Remove `error` from this drop target. Only macOS and Linux report a failed import of dropped files. Use a file filter such as `dropAccept=\"text/csv,.csv\"` there."),
         #[cfg(not(exact_core_product))]
         ("prop.keyboardContext", "Only iOS remembers keyboards by role. Omit `-exact-keyboard-context` on this host."),
         #[cfg(not(exact_core_product))]
@@ -1152,7 +1156,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("handlers.gesture.swiperight", r#"Add `gesture="swipe(right)"` to the element with `swiperight`. Use `swipe(both)` for both directions"#),
         #[cfg(not(exact_core_product))]
-        ("handlers.hover-pointer", "Only the web, macOS and Linux send a `PointerEvent` on `hover`. Take `inside: bool` alone, or add `e: HoverEvent` on iOS for the element’s size and position."),
+        ("handlers.hover-pointer", "Only the web, iOS, macOS, Android and Linux send a `PointerEvent` on `hover`. Take `inside: bool` alone."),
         #[cfg(not(exact_core_product))]
         ("handlers.pointer-target", "Linux sends no pointer events from an element inside a button or a link. Put the handlers on the button"),
         #[cfg(not(exact_core_product))]
@@ -1186,7 +1190,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.root-inset", "Place the list inside a positioned container and move that container"),
         ("list.root-direction", "Put the right-to-left list inside a full-width container"),
         ("list.percentage-box", "Give the list fixed lengths for percentage flex basis, horizontal flex padding and rounded corners"),
-        ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` so that the strip builds every item. Use one unwrapped row in key order. Only standalone iOS and macOS apps reorder a strip. On macOS, a virtualized strip requires `reorderdrop`"),
+        ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` and `estimated-item-width` to build every item. A virtualized strip needs one unwrapped row in key order from left to right. Only a reorderable strip on standalone iOS or macOS can run from right to left"),
         ("list.window-insets", "Put padding and spacing inside each row"),
         ("list.keep-mounted", "Omit `keep-mounted` on this host. For a bounded collection, use a keyed loop in a `scroll` to keep every row mounted."),
         ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS or in standalone macOS and Android apps, and omit `scroll-restoration` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),

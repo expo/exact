@@ -181,7 +181,7 @@ fn try_answer_cold_block_inner(
         cold.mark_transient_decline();
         return None;
     }
-    let shrink_to_fit = s.position == Position::Static
+    let shrink_to_fit = in_flow(s)
         && sp.fixed[0].is_none()
         && sp.available[0] == Available::MaxContent
         && s.size[0].is_auto()
@@ -260,10 +260,10 @@ fn try_answer_cold_block_inner(
         kids.iter().filter(shown).count()
     };
     let (my_serial, keeps_run) = cold.start_run(ctx, (node, info), sp, &shown);
-    let mut can_bookmark = kids.len() > 1
-        && rec_obs
+    // A scrollport's only child can be the column holding all its rows.
+    let mut can_bookmark = rec_obs
         && !shrink_to_fit
-        && (super::resume::container(&metrics, s, sp, separate)
+        && (kids.len() > 1 && super::resume::container(&metrics, s, sp, separate)
             || super::resume::scroll_container(tree, node, &metrics, s, sp));
 
     let mut leading = sp.margin_strut;
@@ -947,5 +947,6 @@ fn solve_childless(
             child.proof,
         )
     };
+    cold.show_lines(ctx, (ch, cinfo), id, &mut child.overflow);
     Some((id, cold.alloc_serial(), child))
 }

@@ -67,6 +67,38 @@ fn command_sources(plan: &Plan) -> Vec<PathBuf> {
 }
 
 #[test]
+fn remove_all_ranges_drains_without_a_field() {
+    let plan = contract::compile(
+        r#"component App:
+  action clear:
+    removeAllRanges()
+  view:
+    column:
+      text "Select some of this text" user-select="text"
+      button "Clear" press=clear
+"#,
+    )
+    .unwrap();
+    exact_core_link::admit_ios(&plan, false).unwrap();
+    for (canvas, origin) in [(true, false), (false, true)] {
+        assert_eq!(
+            command_refusal(&plan, canvas, origin).unwrap().0,
+            "command.removeAllRanges"
+        );
+    }
+    let commands = select(&plan, false, false, false).unwrap();
+    let mut sources = Vec::new();
+    emit(
+        None,
+        commands,
+        &mut sources,
+        &mut String::new(),
+        &mut String::new(),
+    );
+    assert_sources(&sources, &["FieldCommands.swift", "ClearSelection.swift"]);
+}
+
+#[test]
 fn seeded_capture_keys_select_editor_commands_in_order() {
     let plan = contract::compile(
         r#"component App:
@@ -540,7 +572,7 @@ fn a_reveal_without_fields_or_sharing_selects_the_session_drain() {
 }
 
 #[test]
-fn a_focus_command_links_the_drain_only_for_a_canvas_or_box_with_keys() {
+fn a_focus_command_links_the_drain_for_named_controls_and_key_surfaces() {
     for (command, view, selected) in [
         (
             "focus(\"it\")",
@@ -554,6 +586,7 @@ fn a_focus_command_links_the_drain_only_for_a_canvas_or_box_with_keys() {
             false,
         ),
         ("focus(\"it\")", "view id=\"it\" keydown=hear", false),
+        ("focus(\"it\")", "button \"Done\" id=\"it\"", true),
     ] {
         let plan = contract::compile(&format!(
             r#"component App:
@@ -997,7 +1030,7 @@ fn only_a_canvas_capture_links_the_png_writer() {
 }
 
 #[test]
-fn page_scroll_requires_a_session_that_delivers_reveals() {
+fn page_scroll_is_available_outside_canvas() {
     let plan = contract::compile(
         r#"component App:
   action down:
@@ -1007,12 +1040,30 @@ fn page_scroll_requires_a_session_that_delivers_reveals() {
 "#,
     )
     .unwrap();
-    assert_eq!(command_refusal(&plan, false, false), None);
-    for (canvas, origin) in [(true, false), (false, true)] {
-        let refusal = command_refusal(&plan, canvas, origin).unwrap();
+    for prefix in ["exact_origin_view_", "exact_account_view_"] {
+        let mut commands = select(&plan, false, true, false).unwrap();
+        commands.origin = Some(prefix);
+        commands.reveal = crate::build::swift_hooks::owner_policy(&plan).element_scroll;
+        let (mut sources, mut header, mut swift) = Default::default();
+        emit(None, commands, &mut sources, &mut header, &mut swift);
+        assert_sources(
+            &sources,
+            &["FieldCommands.swift", "Reveal.swift", "RevealOffset.swift"],
+        );
+        for entry in ["take_host_commands", "acknowledge_host_commands"] {
+            let symbol = format!("{prefix}{entry}");
+            assert!(header.contains(&format!("{symbol}(")), "{symbol}");
+            assert!(swift.contains(&format!("= {symbol}\n")), "{symbol}");
+        }
+    }
+    for origin in [false, true] {
+        assert_eq!(command_refusal(&plan, false, origin), None);
+        assert!(select(&plan, false, origin, true).is_ok());
+        let refusal = command_refusal(&plan, true, origin).unwrap();
         assert_eq!(refusal.0, "command.scrollBy.page");
+        assert!(refusal.1.contains("Canvas") && !refusal.1.contains("collection"));
         assert!(refusal.1.contains("scrollBy(x, y)"));
-        assert_eq!(select(&plan, canvas, origin, true).err(), Some(refusal));
+        assert_eq!(select(&plan, true, origin, true).err(), Some(refusal));
     }
 }
 

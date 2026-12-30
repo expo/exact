@@ -7,7 +7,7 @@ use exact_library_build::{
     CrateType, Package, WorkLock,
 };
 pub use exact_library_build::{
-    check_sources, detect, detect_for, file, sends, sources, Host, Language,
+    capabilities, check_sources, detect, detect_for, direct, file, sends, sources, Host, Language,
 };
 use std::{process::Command, result::Result};
 
@@ -24,7 +24,7 @@ pub fn standalone(file: &str) -> String {
 
 pub fn ios_standalone(file: &str) -> String {
     format!(
-        "An app with {file} needs a standalone iOS build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source without a host pack, and add `--release` for a release."
+        "An app with {file} needs a standalone iOS build with the direct profile. Build from source without a host pack. {} Add `--release` for an unsigned release.", exact_apple_stamp::classify::STANDALONE_BUILD
     )
 }
 
@@ -60,7 +60,10 @@ pub fn uses_any(app: &Path, plan: &exact_plan::Plan) -> bool {
     let Ok(own) = sources(app) else {
         return false;
     };
-    exact_core_plan::app_source_names(plan).any(|name| own.iter().any(|source| source == name))
+    if exact_core_plan::app_source_names(plan).any(|name| own.iter().any(|source| source == name)) {
+        return true;
+    }
+    exact_core_plan::has_app_sources(plan) && exact_library_build::uses_direct(app)
 }
 
 pub fn c_headers(app: &Path, target: &str, minimum: &str) -> Vec<PathBuf> {
@@ -131,11 +134,10 @@ pub fn check_ios(
         return Ok(Vec::new());
     };
     let file = lang.file_name();
-    if lang == Language::Swift {
+    if let Some(req) = capabilities::minimum_os(lang.id(), Host::Ios) {
         let below = manifest.json.pointer("/host/ios/minimumOS").is_none()
-            || exact_apple_stamp::plist::minimum_os(manifest, Some("18.0")).is_err();
-        reject_if!(below =>
-            "app.swift requires iOS 18.0 or later; set host.ios.minimumOS to \"18.0\" or later in app.json.".into());
+            || exact_apple_stamp::plist::minimum_os(manifest, Some(req.version)).is_err();
+        reject_if!(below => req.refusal.into());
     }
     reject_if!(origin => no_collections(file));
     reject_if!(app.join("delivery.json").exists() => no_delivery(file));
@@ -161,6 +163,8 @@ pub struct Build<'a> {
     pub work: PathBuf,
     pub target: &'a str,
     pub minimum: &'a str,
+    /// Pre-compiled host plan, avoiding a duplicate Contract compile on edits.
+    pub plan: Option<&'a exact_plan::Plan>,
 }
 
 impl<'a> Build<'a> {
@@ -176,6 +180,7 @@ impl<'a> Build<'a> {
             work,
             target: catalogue::target(true),
             minimum,
+            plan: None,
         }
     }
 
@@ -283,16 +288,32 @@ impl<'a> Build<'a> {
     }
 
     fn compile(&self, release: bool, lock: &WorkLock) -> Result<Built, String> {
-        self.package(|package| package.build_with_lock(release, lock))
+        let plans = if self.app.join("app.rs").is_file() {
+            let host = if self.target.ends_with("-darwin") {
+                "macos"
+            } else {
+                "ios"
+            };
+            Some(contract::app_code_plans(self.app, self.plan, Some(host))?)
+        } else {
+            None
+        };
+        self.package(plans.as_ref(), |package| {
+            package.build_with_lock(release, lock)
+        })
     }
 
     /// The files that the last development library was compiled from.
     pub fn files(&self) -> Vec<PathBuf> {
-        let built = self.package(|package| package.built(false));
+        let built = self.package(None, |package| package.built(false));
         built.map_or_else(|_| Vec::new(), |built| built.files)
     }
 
-    fn package<T>(&self, act: impl Fn(Package) -> Result<T, String>) -> Result<T, String> {
+    fn package<T>(
+        &self,
+        plans: Option<&exact_library_build::ContractPlans>,
+        act: impl Fn(Package) -> Result<T, String>,
+    ) -> Result<T, String> {
         act(Package {
             app: self.app,
             root: &root(),
@@ -301,6 +322,7 @@ impl<'a> Build<'a> {
             target: self.target,
             crate_type: CrateType::StaticLib,
             env: &[(apple_target(self.target)?.min_env, self.minimum)],
+            plans,
         })
     }
 }

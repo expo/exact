@@ -185,17 +185,17 @@ pub const FIRST_DAY: bool = cfg!(exact_first_day);
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, binds_dialog, calls_command,
-    closes_bound_dialog, delivery_check_key, dialog_commands_required,
+    closes_bound_dialog, confirms_leave, delivery_check_key, dialog_commands_required,
     direct_dialog_commands_required, document_command, document_commands_required, frame_command,
     frame_partition, frame_veto, haptic_commands_required, has_app_sources, has_focus_stops,
     hears_paste, list_seek_required, lossless_changes, lossless_stream, modal_back_required,
     music_without_host, needs_dialogs, never_wakes, open_url_required, opens_find,
-    paste_html_required, reads_points, root_font_command_required, route_sheets, routes_keys,
-    secret_header_names, share_html_required, share_preview_required, share_required,
-    share_results_required, shares_stream, shares_streams, show_file_required, shows_time,
-    sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture, uses_media_seek,
-    uses_motion_results, uses_motion_transaction, uses_range_frame, uses_scroll_metrics,
-    uses_show_picker, FRAME_EVENTS,
+    paste_html_required, paste_items_required, reads_points, root_font_command_required,
+    route_sheets, routes_keys, secret_header_names, share_html_required, share_preview_required,
+    share_required, share_results_required, shares_stream, shares_streams, show_file_required,
+    shows_time, sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture,
+    uses_media_seek, uses_motion_results, uses_motion_transaction, uses_range_frame,
+    uses_scroll_metrics, uses_show_picker, workspace_save, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -222,11 +222,11 @@ pub use sites::{
     is_own_spinbutton, key_surfaces, keyboard_dismissal, load_sizes, markdown_field, mount_parents,
     names_shortcut, needs_checkbox, needs_clips, needs_date_picker, needs_popup, needs_slider_text,
     needs_switch, needs_time_picker, needs_toggle, node_bindings, own_spinbutton, permanent_title,
-    pinches, plain_line, pointer_events, popup_button, pressed_look, pressed_row, pressed_rows,
-    range_input, range_inputs, reads_orientation, reads_pointers, relative_paths, scales_font,
-    scroll_drags, selection_events, shrinking_titles, shrinks_one_line, sizing_titles,
-    snap_changes, takes_load_size, text_fields, unkept_date_step, uses_display_corner,
-    vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
+    pinches, plain_line, plan_reads_orientation, pointer_events, popup_button, pressed_look,
+    pressed_row, pressed_rows, range_input, range_inputs, reads_orientation, reads_pointers,
+    relative_paths, scales_font, scroll_drags, selection_events, shrinking_titles,
+    shrinks_one_line, sizing_titles, snap_changes, takes_load_size, text_fields, unkept_date_step,
+    uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -366,8 +366,8 @@ pub use theme::{
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
     fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
     linked_colour as theme_linked_colour, paint_value as theme_paint_value, scheme_colour,
-    surface_colour, surface_colour_value, takes_number as theme_takes_number, SurfaceColour,
-    FULL_THEME,
+    surface_colour, surface_colour_value, surface_colours, surface_role,
+    takes_number as theme_takes_number, SurfaceColour, FULL_THEME,
 };
 mod theme;
 use columns::rule_of;
@@ -733,6 +733,11 @@ impl Links {
             .is_some_and(|tables| tables.windows_display.is_some())
     }
 
+    pub fn windows_forms(self) -> bool {
+        self.native
+            .is_some_and(|tables| tables.windows_display == Some(true))
+    }
+
     pub const fn with_clipboard_writer(self, linked: bool) -> Self {
         self.with_provider(CLIPBOARD_WRITER, linked)
     }
@@ -934,10 +939,7 @@ impl Links {
                 return Some(Lower::Metadata);
             }
             let selected = SELECT & self.property_mask;
-            let windows_fields = host == AdmissionHost::Portable
-                && self
-                    .native
-                    .is_some_and(|tables| tables.windows_display == Some(true));
+            let windows_fields = host == AdmissionHost::Portable && self.windows_forms();
             if host == AdmissionHost::Portable
                 && self.windows_display()
                 && matches!(
@@ -957,7 +959,9 @@ impl Links {
             if windows_fields
                 && matches!(
                     key,
-                    "command.setSelectionRange" | "handlers.event.compositionstart"
+                    "command.setSelectionRange"
+                        | "command.setRangeText"
+                        | "handlers.event.compositionstart"
                 )
             {
                 return Some(Lower::Metadata);
@@ -1020,7 +1024,11 @@ impl Links {
             }
             #[cfg(exact_surface_colors)]
             if key == "table.surface_colors" {
-                return metadata(authored || apple || host == AdmissionHost::AndroidCanvas);
+                return metadata(
+                    authored
+                        || apple
+                        || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk),
+                );
             }
             #[cfg(exact_dials)]
             if key == "table.dials" {
@@ -1039,7 +1047,7 @@ impl Links {
             }
             support::lookup_for(key, uikit, host, windows_fields)
                 .filter(|rule| {
-                    (canvas_styles || host == AdmissionHost::Gtk && matches!(key, "style.rotate" | "style.rotate_axis") || !matches!(key, "style.rotate" | "style.rotate_axis" | "style.background_image" | "style.layout_transition"))
+                    (canvas_styles || (windows_fields || host == AdmissionHost::Gtk) && matches!(key, "style.rotate" | "style.rotate_axis") || !matches!(key, "style.rotate" | "style.rotate_axis" | "style.background_image" | "style.layout_transition"))
                         && (!matches!(rule, Lower::Style(exact_core::style_ir::StylePropId::WRITING_MODE)) || self.native.is_some_and(|n| n.vertical_text))
                         // A terminal cell has one size.
                         && (!cfg!(exact_text_fit) || !terminal || key != "style.fit")
@@ -1056,7 +1064,7 @@ impl Links {
                 .or_else(|| metadata(FORGETS && key == "command.forget"))
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.accessibilityfocuschange" | "handlers.event.-exact-detent-change")))
                 .or_else(|| metadata((uikit || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)) && key == "handlers.event.selectionchange"))
-                .or_else(|| metadata(host == AdmissionHost::Gtk && key == "command.removeAllRanges"))
+                .or_else(|| metadata((uikit || host == AdmissionHost::Gtk) && key == "command.removeAllRanges"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
@@ -1103,8 +1111,9 @@ impl Links {
                     "command.scrollIntoView.then" => (apple || host == AdmissionHost::AndroidCanvas) && REVEAL_RESULTS,
                     "command.setSelectionRange.then" => apple && REVEAL_RESULTS,
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
-                    // A test answers it. `contract` refuses each one that a native host could run.
-                    "send.@requestPermission" | "completion.@requestPermission" => true,
+                    // Contract checks the target. A game host or an authored test answers.
+                    "send.@requestPermission" | "completion.@requestPermission" | "send.@loadModel" | "completion.@loadModel"
+                    | "send.@unloadModel" | "completion.@unloadModel" => true,
                     "send.@share" | "completion.@share" => apple && cfg!(any(not(exact_core_product), exact_share_results)) || authored && !cfg!(exact_native),
                     "command.scrollIntoView" | "command.selectText" | "command.setSelectionRange" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" => apple || host == AdmissionHost::AndroidCanvas,
@@ -1282,8 +1291,9 @@ pub use style_selection::{
     paragraph_context_menu, paragraph_menu_veto, paragraph_readers, position_choices, reads_runs,
     selectable_group, selectable_text, selection_binding, style_operand, suppress_focus_ring,
     text_context_menu, typography_style, unread_rows, unread_style, unsupported_blocks,
-    uses_focus_ring_override, uses_selectable_paragraph, uses_selection_group, uses_text_selection,
-    OffsetLink, StyleOptOuts, OFFSET_BASES, PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
+    uses_appkit_selection_group, uses_focus_ring_override, uses_selectable_paragraph,
+    uses_selection_group, uses_text_selection, OffsetLink, StyleOptOuts, OFFSET_BASES,
+    PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{
     linked_declaration, linked_literal, marks_search_tab, names_text_style, opens_browser,

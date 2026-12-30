@@ -110,13 +110,14 @@ impl Hasher for BodyHasher {
     }
 
     fn finish(&self) -> u64 {
-        self.0
+        // As in CodeSlice::digest, select buckets with the high bits.
+        self.0.rotate_left(16)
     }
 }
 
 impl BodyHasher {
     fn mix(&mut self, word: u64) {
-        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+        self.0 = (self.0.rotate_left(32) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
 }
 
@@ -222,15 +223,29 @@ impl PlanBuilder {
 
     /// Append an assembled code body, or return the identical one already
     /// in the pool.
-    pub fn code(&mut self, mut asm: Asm) -> Code {
+    pub fn code(&mut self, asm: Asm) -> Code {
+        self.code_if(asm, |_, _| true)
+            .expect("unconditional accept")
+    }
+
+    /// Finish `asm` once and intern it into the code pool only when `accept(&bytes, &plan)` holds.
+    /// Rejected bodies leave the code pool and dedup map untouched.
+    pub fn code_if(
+        &mut self,
+        mut asm: Asm,
+        accept: impl FnOnce(&[u8], &Plan) -> bool,
+    ) -> Option<Code> {
         let expansions = std::mem::take(&mut asm.expansions);
         let bytes = asm.finish();
+        if !accept(&bytes, &self.plan) {
+            return None;
+        }
         use std::collections::hash_map::Entry;
         let mut key = self.bodies.hasher().hash_one(&bytes);
         // The pool is append-only. Compare the bytes there even on a hash hit.
         let entry = loop {
             match self.bodies.entry(key) {
-                Entry::Occupied(e) if self.plan.code(*e.get()) == bytes => return *e.get(),
+                Entry::Occupied(e) if self.plan.code(*e.get()) == bytes => return Some(*e.get()),
                 Entry::Occupied(_) => key = key.wrapping_add(1),
                 Entry::Vacant(e) => break e,
             }
@@ -245,7 +260,7 @@ impl PlanBuilder {
             self.expansions.insert(bytes, expansions);
         }
         entry.insert(code);
-        code
+        Some(code)
     }
 
     /// A one-value code body: the value's literal, then `Return`.
@@ -1337,4 +1352,14 @@ fn colliding_bodies_keep_distinct_ranges_and_reuse_each_one() {
     assert_eq!(builder.plan().code(second), bytes);
     assert_eq!(builder.constant(&Value::Number(1.)), first);
     assert_eq!(builder.constant(&Value::Number(2.)), second);
+}
+
+#[test]
+fn rejected_code_leaves_the_pool_and_interner_empty() {
+    let mut builder = PlanBuilder::new(0, 0);
+    let mut asm = Asm::new();
+    asm.number(1.);
+    assert!(builder.code_if(asm, |_, _| false).is_none());
+    assert!(builder.bodies.is_empty());
+    assert_eq!(builder.constant(&Value::Number(2.)).offset, 0);
 }

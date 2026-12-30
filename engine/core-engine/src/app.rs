@@ -913,7 +913,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// A reset is local unless the app broadcasts an authentication fence.
-    #[cfg(all(not(exact_core_no_std), any(exact_data_actor, not(exact_core_product))))]
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(exact_data_actor, exact_app_library, not(exact_core_product))
+    ))]
     pub fn navigation_epoch(&self) -> u64 {
         self.window.navigation_epoch + self.window.app.as_ref().map_or(0, |app| app.auth_epoch())
     }
@@ -1141,6 +1144,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             };
             let text = format!("EXWS1 {} {record}", self.window.seen_auth_epoch);
             if text.len() > exact_plan::WINDOW_STATE_LIMIT {
+                #[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
+                eprintln!("Exact could not save the window because its state exceeds 16 KiB.");
                 return None;
             }
             let mut bytes = text.into_bytes();

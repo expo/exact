@@ -214,9 +214,25 @@ pub fn contract_revision_label(revision: &[u8; 32]) -> String {
 }
 
 impl SourceMap {
+    /// The selected example's environment stays out of the app plan.
+    pub fn preview_launch(&self) -> Option<&crate::previews::PreviewLaunch> {
+        self.sources.preview.as_deref()
+    }
+
     /// Swift fixture selected for a native preview. Never encoded in the plan.
     pub fn preview_setup(&self) -> Option<&str> {
-        self.sources.preview_setup.as_deref()
+        self.preview_launch()?.setup()
+    }
+
+    /// Contract file, line and column of the selected setup option.
+    pub fn preview_setup_location(&self) -> Option<String> {
+        let (_, span) = self.preview_launch()?.setup.as_deref()?;
+        Some(format!(
+            "{}:{}:{}",
+            self.sources.path(*span).display(),
+            span.line,
+            span.col
+        ))
     }
 
     pub(crate) fn parts(&self) -> (&Sites, &Sources) {
@@ -727,6 +743,15 @@ impl SourceMap {
             out.push(b'}');
         }
         out.push(b'}');
+    }
+
+    pub(crate) fn motion_game(&self, action: exact_plan::ActionsId, pc: usize) -> bool {
+        let Some(canvas) = self.sites.motion_canvases.get(&(action, pc)) else {
+            return false;
+        };
+        self.admitted_manifest()
+            .and_then(|(manifest, _)| manifest.json["worlds"][canvas].as_str())
+            .is_some_and(|package| !package.trim().is_empty())
     }
 
     /// The authored command or send source at an offset in this action's bytecode.

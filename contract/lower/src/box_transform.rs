@@ -61,8 +61,7 @@ pub(crate) fn lower(
             message: format!("{}; here {clause}", crate::vocab::BOX_TRANSFORM_REFUSAL),
             span: transform.span,
         })?;
-        let moves = transitions(attrs, TransitionProperty::Transform)
-            || transitions(attrs, TransitionProperty::All);
+        let moves = transitions(attrs, TransitionProperty::All);
         lists.retain(|l| !l.0.is_empty());
         if moves && lists.iter().any(|l| !l.matches(&lists[0])) {
             return err(
@@ -390,7 +389,7 @@ fn each(text: &str, mut visit: impl FnMut(&str, &str) -> Result<(), String>) -> 
         let Some(open) = rest.find('(') else {
             return Err(format!("`{rest}` is not a transform function"));
         };
-        let name = rest[..open].trim();
+        let name = &rest[..open];
         let mut depth = 0i32;
         let close = rest[open..].find(|c| {
             depth += i32::from(c == '(') - i32::from(c == ')');

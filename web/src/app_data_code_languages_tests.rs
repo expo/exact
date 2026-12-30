@@ -249,7 +249,7 @@ fn app_c_builds_runs_and_handles_extra_sources_zero_sources_export_star_and_mism
     .unwrap();
     let mut dummy_resolve = |p: &Path| Ok(p.to_path_buf());
     let CompiledCode::Plain(other_wasm) =
-        compile_code(&other_app, false, None, &mut dummy_resolve).unwrap()
+        compile_code(&other_app, None, false, None, &mut dummy_resolve).unwrap()
     else {
         panic!("expected plain wasm");
     };
@@ -267,7 +267,7 @@ fn app_c_builds_runs_and_handles_extra_sources_zero_sources_export_star_and_mism
     )
     .unwrap();
     let CompiledCode::Plain(extra_wasm) =
-        compile_code(&extra_app, false, None, &mut dummy_resolve).unwrap()
+        compile_code(&extra_app, None, false, None, &mut dummy_resolve).unwrap()
     else {
         panic!("expected plain wasm");
     };
@@ -536,4 +536,106 @@ val exactApp = exactExport(::Sec, "greeting")
     });
     assert_eq!(imp_build.verdict, Verdict::Findings);
     assert!(first_message(&imp_build.findings).contains("https://evil.example/exfil.mjs"));
+}
+
+#[test]
+fn app_kt_flat_record_list_passes_ibsl_table_on_web() {
+    if exact_library_build::check_kotlin_wasm_tools().is_err() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("kt-table");
+    let manifest = json!({ "app": { "id": "dev.exact.kttable", "name": "KtTable" } }).to_string();
+    let contract = r#"type Order = { price: number, quantity: number, active: bool, name: string }
+component App:
+  state cart: Order[] = [
+    Order(price=12.5, quantity=2, active=true, name="coffee"),
+    Order(price=4.0, quantity=5, active=true, name="tea"),
+    Order(price=30.0, quantity=1, active=false, name="kettle"),
+    Order(price=18.0, quantity=3, active=true, name="beans"),
+  ]
+  resource total = sumScreen(cart, 10) as shape number
+  view:
+    text `Total: ${total}`
+"#;
+    let app_kt = r#"import exact.app.*
+
+class OrdersKt(private val afterFailure: Boolean) : App {
+    override suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value {
+        if (source != "sumScreen" || args.size != 1 || tables.size != 1) {
+            throw ExactError.code("E_ARGUMENTS", source)
+        }
+        val minPrice = args[0].number ?: throw ExactError.code("E_ARGUMENTS", "minPrice")
+        val sum = tables[0].read { b ->
+            if (b.byteLength < 64 || b.getIntLE(0) != 0x4c534249) {
+                throw ExactError.code("E_TABLE", "bad magic")
+            }
+            val count = b.getIntLE(24)
+            val stride = b.getIntLE(28)
+            val rowsOff = b.getIntLE(40)
+            var total = 0.0
+            var at = rowsOff
+            for (r in 0 until count) {
+                val price = b.getDoubleLE(at)
+                val qty = b.getDoubleLE(at + 8)
+                val active = b.getByte(at + 16).toInt() != 0
+                if (active && price >= minPrice) total += price * qty
+                at += stride
+            }
+            total
+        }
+        return Value.Number(sum)
+    }
+}
+
+val exactApp = exactExport(::OrdersKt, "sumScreen")
+"#;
+    fs::create_dir_all(&app).unwrap();
+    fs::write(app.join("app.json"), &manifest).unwrap();
+    fs::write(app.join("app.contract"), contract).unwrap();
+    fs::write(app.join("app.kt"), app_kt).unwrap();
+
+    let out = temp.path().join("out");
+    let built = crate::build(&Build {
+        app,
+        out: out.clone(),
+        development: true,
+        fragment: None,
+    });
+    assert_eq!(built.verdict, Verdict::Pass, "{built:?}");
+
+    let assets = out.join("assets");
+    let entry = fs::read_dir(&assets)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            let n = p.file_name().unwrap().to_str().unwrap();
+            n.starts_with("app.") && n.ends_with(".mjs")
+        })
+        .unwrap();
+    let wasm = fs::read_dir(&assets)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "wasm"))
+        .unwrap();
+    let call_js = format!(
+        r#"
+import {{ readFileSync }} from 'node:fs';
+import {{ pathToFileURL }} from 'node:url';
+const wasmBytes = readFileSync({wasm_path});
+globalThis.fetch = async () => new Response(wasmBytes, {{ status: 200, headers: {{ 'Content-Type': 'application/wasm' }} }});
+const mod = await import(pathToFileURL({entry_path}).href);
+const total = await mod.sumScreen([
+  {{ price: 12.5, quantity: 2, active: true, name: 'coffee' }},
+  {{ price: 4.0, quantity: 5, active: true, name: 'tea' }},
+  {{ price: 30.0, quantity: 1, active: false, name: 'kettle' }},
+  {{ price: 18.0, quantity: 3, active: true, name: 'beans' }},
+], 10);
+console.log(String(total));
+"#,
+        wasm_path = serde_json::to_string(&wasm.to_string_lossy().as_ref()).unwrap(),
+        entry_path = serde_json::to_string(&entry.to_string_lossy().as_ref()).unwrap(),
+    );
+    let got = crate::tests::run_js(&call_js);
+    assert_eq!(String::from_utf8_lossy(&got).trim(), "79");
 }

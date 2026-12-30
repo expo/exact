@@ -543,9 +543,8 @@ preferred languages, in order. Android tries its display language first. For
 each language, Exact tries the full tag and then shorter prefixes, so someone who
 prefers `de-AT` and then `fr` reads a `de` table before an `fr` one. The first
 match ends the search, even when it is the base table. If no language matches,
-Exact uses the base table. Some apps do not read this list yet: terminal apps
-and macOS apps with an account collection. Their texts and formats use the base
-table.
+Exact uses the base table. Terminal apps do not read this list yet. Their texts
+and formats use the base table.
 
 In native apps and live standalone web pages, `setLocale("de-AT")` chooses the
 first available table among `de-AT`, `de` and the base table. In a native app
@@ -574,9 +573,10 @@ plan; a host carries none.
 - **The viewer's 12- or 24-hour choice applies**: `exactTime().formatLocale`'s
   `-u-hc-h12` or `-u-hc-h23`. On iOS, macOS, Android and a GNOME desktop the tag has it
   when the person's setting differs from the hours of the locale: `en-US-u-hc-h23` on a
-  phone in the United States that is set to 24-hour time. Other Linux desktops, Windows,
-  the web and a macOS app with an account collection leave it out. The viewer's region
-  does not otherwise change a format.
+  phone in the United States that is set to 24-hour time. That choice still applies after
+  `setLocale` switches languages. Other Linux desktops, Windows and the web leave it out,
+  and so does a macOS app with an account collection and no strings tables.
+  The viewer's region does not otherwise change a format.
 - **Digits are the locale's own** (`ar-EG` and `fa` print their digits, `ar` Latin
   ones), as `Intl` and Apple choose them. **Dates are Gregorian** in every locale
   (`Intl`'s `-u-ca-gregory`): `th`, `fa` and `ar-SA` print Gregorian years where
@@ -845,7 +845,8 @@ A check that names a box not yet remembered in its test is a syntax error. The t
 
 ### Steps that need a host
 
-Use `exact test web` to compare two regions of the presented page in one test.
+Use `exact test web` or [`exact test windows`](../../../docs/site/pages/testing.md) to compare two
+regions of the presented page in one test.
 Here the stage stays mounted while a drawing replaces the input.
 
 ```contract-test
@@ -859,9 +860,10 @@ test "The label stays in place" on web:
 
 `at X Y` gives nonnegative offsets from the top left of the target’s bounding box.
 `size WIDTH HEIGHT` gives positive dimensions. Use whole CSS pixels. The browser
-runs at 1× and rounds the crop’s origin to the nearest pixel. Keep both the
+runs at 1×. A Windows app runs at the scale of the display, and the comparison covers each
+physical pixel. Both round the crop’s origin to the nearest pixel. Keep both the
 requested and rounded regions inside the visible part of the target. For a box
-at a fractional position, leave a pixel of space at each edge.
+at a fractional position or a display at a fractional scale, leave a pixel of space at each edge.
 Give the first crop a unique name with `as NAME`.
 `matches NAME` compares an equally sized crop with that earlier one pixel by pixel.
 Optional `within N` permits a difference of up to N in each 8-bit channel, from 0

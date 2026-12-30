@@ -67,8 +67,8 @@ pub fn bubbling_keys(
         .collect()
 }
 
-/// Distinct action bodies that native hosts can invoke. Contract inlines calls
-/// between actions. Component action arguments retain their target row.
+/// Distinct action bodies that native hosts can invoke. An action that only another action
+/// calls has no commands or requests. Component action arguments retain their target row.
 pub fn native_action_entries(
     plan: &exact_plan::Plan,
 ) -> impl Iterator<Item = exact_plan::ActionsId> + '_ {
@@ -756,6 +756,27 @@ mod domain {
     }
 
     #[test]
+    fn a_choice_can_end_with_a_negated_number_before_local_cleanup() {
+        let p = contract::compile(
+            "fn shift(on: bool) -> number = on ? 3 : -2\n\
+             component App:\n  state on = true\n  view:\n    view margin-left=shift(on)\n",
+        )
+        .unwrap();
+        let b = p
+            .bindings
+            .iter()
+            .find(|b| b.is_style(StyleId::MarginLeft))
+            .unwrap();
+        let mut values = Vec::new();
+        super::binding_closed_values(&p, &b, |v| {
+            values.push(v);
+            Some(())
+        })
+        .unwrap();
+        assert_eq!(values, [Value::Number(3.), Value::Number(-2.)]);
+    }
+
+    #[test]
     fn shared_derive_is_expanded_once_per_depth() {
         let p =
             contract::compile("component App:\n  derive label = \"a\"\n  view:\n    text label\n")
@@ -794,6 +815,24 @@ mod domain {
         Some(expr)
     }
 
+    fn decode_choice(b: &BindingsRow, code: &[u8]) -> Option<(Vec<Step>, u64)> {
+        // Even a nested choice jumps over its last arm. Before local cleanup
+        // the longest ending is Jump (5 bytes), Number (9) and Neg (1).
+        // Position can wrap the result in another binding. An operand that
+        // resembles a jump merely keeps the full check.
+        const END: usize = 5 + 9 + 1;
+        if code.len() > END + 1 && !b.is_style(StyleId::PositionType) {
+            let mut body = &code[..code.len() - 1];
+            while let Some(rest) = body.strip_suffix(&[Opcode::DropLocal as u8]) {
+                body = rest;
+            }
+            if body.len() > END && !body[body.len() - END..].contains(&(Opcode::Jump as u8)) {
+                return None;
+            }
+        }
+        decode(code)
+    }
+
     pub(crate) fn values<const SELECT: u32>(
         p: &Plan,
         b: &BindingsRow,
@@ -805,7 +844,7 @@ mod domain {
         let expr = value_expr(p, b)?;
         let slot = nested_slot.or_else(|| direct(&p.code_at(expr), Opcode::LoadSlot).map(SlotsId));
         let Some(slot) = slot else {
-            let (steps, ret) = decode(&p.code_at(expr))?;
+            let (steps, ret) = decode_choice(b, &p.code_at(expr))?;
             if const { SELECT & crate::OPTIONAL_DISPLAY != 0 } && expr == b.expr && display(b) {
                 if let Some(pair) = optional_display(p, b, &steps, ret) {
                     return pair.into_iter().try_for_each(add);

@@ -3,6 +3,7 @@ import Foundation
 
 class UIResponder: NSObject {}
 final class AppDelegate: UIResponder {
+  var modules: AppModuleHost?
   var count: UInt64 = 0
   func allocateSessionId() -> UInt64 {
     count += 1
@@ -25,17 +26,30 @@ final class ScreenController: UIViewController {
   var rootedLaunch = true
   let isPrimaryScene = true
   var view: ScreenController { self }
-  func addSubview(_: SessionView) {}
   var location = "/"
   var restorationActivity: String? = "previous"
   func handled(_ location: String) {}
   var sessions: [SessionView] = []
   var soleSession: SessionView? { sessions.first }
 }
+func mountPreview(_: ScreenController, _: SessionView) {}
 func installAppTransport(_: ScreenController, _ view: SessionView) {
   view.transport = TransportOwner()
 }
-func installIbexCarrier(_: ScreenController, _: SessionView) {}
+func installIbexCarrier(_: ScreenController, _ view: SessionView) { view.carrier = true }
+
+func defersAppSession(_: SessionView.Type) -> Bool {
+  ![.standalone, .failed].contains(UIApplication.shared.startup)
+}
+
+final class AppModuleHost {
+  static func attached(to app: AppDelegate) -> AppModuleHost? { app.modules }
+  static func move(from owner: AnyObject, to view: SessionView) {
+    guard let app = owner as? AppDelegate, let host = app.modules else { return }
+    app.modules = nil
+    view.modules = host
+  }
+}
 func followPage(_: ScreenController, _: SessionView) {}
 func followPlacedWidgets(_: SessionView) {}
 func followWatchState(_: SessionView) {}
@@ -64,6 +78,7 @@ func exact_session_deadline(
   return true
 }
 func exact_session_wake(_: UnsafeMutableRawPointer, _ now: Double) -> Bool {
+  engine.next = "timer"
   engine.fired = now
   engine.due = nil
   return true
@@ -76,7 +91,7 @@ final class UIApplication {
   let applicationState = State.inactive
   static let willResignActiveNotification = Notification.Name("resign")
   static let didEnterBackgroundNotification = Notification.Name("background")
-  enum Startup { case standalone, origin, account, canvas }
+  enum Startup { case standalone, origin, account, canvas, failed }
   var startup = Startup.standalone
   var requests = 0
 }
@@ -97,6 +112,15 @@ final class SessionView {
   var font: Float = 17
   var window: AnyObject?
   var transport: TransportOwner?
+  var carrier = false
+  var modules: AppModuleHost?
+  var actions = [String]()
+  @MainActor func pumpAppModules() {
+    if modules != nil, let action = engine.next {
+      actions.append(action)
+      engine.next = nil
+    }
+  }
   let session: UnsafeMutableRawPointer?
   init(
     frame: CGRect, identity: UInt64, openAtCreation: Bool, exactApp: Int?, isPrimary: Bool = true,
@@ -104,7 +128,7 @@ final class SessionView {
     screen: UIViewController? = nil
   ) {
     switch UIApplication.shared.startup {
-    case .canvas: session = nil
+    case .canvas, .failed: session = nil
     case .origin, .account: session = nil
     case .standalone: session = raw
     }
@@ -126,6 +150,7 @@ final class Engine {
   var clock: () -> Double = { 0 }
   var boot = 0.0
   var due: Double?
+  var next: String?
   var fired = 0.0
   var url = ""
   var kept: Data?
@@ -201,21 +226,31 @@ func exact_session_widget_values(
     let scene = SceneDelegate()
     let screen = scene.rootViewController as! ScreenController
     ui.connectedScenes = [scene]
-    guard toolHost() == nil else { exit(1) }
+    guard wakeSession() == nil else { exit(1) }
+    let modules = AppModuleHost()
+    app.modules = modules
     let before = hostNow()
-    guard toolHost(start: true) != nil else {
+    guard wakeSession(start: true) != nil else {
       print("connected scene before layout")
       exit(1)
     }
+    ui.connectedScenes = []
     let (time, _) = try await Intent().callTool(1, 2, 3, ToolArguments())
     let first = app.pendingSession!
     check(
       before <= engine.boot && engine.boot <= time && time <= hostNow(), "live clock before open")
+    check(first.transport == nil && !first.carrier, "carriers before mount")
     if first.wake.timer != nil {
       let limit = ContinuousClock.now + .seconds(2)
       while engine.fired == 0 && ContinuousClock.now < limit { await Task.yield() }
     }
     check(engine.fired >= time + 1, "timer after tool")
+    check(first.actions == ["timer"], "timer pump")
+    engine.next = "answer"
+    first.publish()
+    engine.next = "decline"
+    first.reply()
+    check(engine.frames.isEmpty, "pending frame")
     check(engine.kept == data, "cold kept read")
     for (name, value) in [("note.values", "1"), ("list.rows", "Book")] {
       let saved = try? Data(contentsOf: folder.appendingPathComponent(name))
@@ -224,7 +259,7 @@ func exact_session_widget_values(
     check(
       WidgetCenter.shared.kinds.sorted() == ["list", "note"] && engine.frames.isEmpty, "reload")
     ui.connectedScenes = [SceneDelegate(), SceneDelegate()]
-    check(toolHost() == nil, "multiple scenes")
+    check(wakeSession() == nil, "multiple scenes")
     ui.connectedScenes = [scene]
     screen.open("/note")
     check(
@@ -236,11 +271,18 @@ func exact_session_widget_values(
     screen.mountSessions(0..<1, location: screen.location) { _ in frame }
     check(screen.soleSession === first && first.frame == frame && app.count == 1, "handoff")
     check(app.pendingSession == nil, "second handoff")
+    check(first.carrier && first.transport != nil, "carriers at mount")
+    check(openCallSession(modules) && app.pendingSession == nil, "reopened after adoption")
+    engine.next = "end"
+    first.pumpAppModules()
+    check(
+      first.modules === modules && first.actions == ["timer", "answer", "decline", "end"],
+      "action order")
     check(engine.url == "/note", "launch address")
     let external = SceneDelegate()
     external.owned = false
     ui.connectedScenes = [external, scene]
-    check(toolHost() === first, "unowned scene")
+    check(wakeSession() === first, "unowned scene")
     ui.connectedScenes = []
     first.take()
     if first.viewport != frame.size {
@@ -248,8 +290,15 @@ func exact_session_widget_values(
       first.take()
     }
     check(engine.sizes == [frame.size] && engine.frames == [frame.size], "one frame at window size")
+    ui.startup = .failed
+    app.modules = modules
+    check(!openCallSession(modules) && app.pendingSession == nil, "session failure")
     for startup in [UIApplication.Startup.origin, .account, .canvas] {
       ui.startup = startup
+      app.modules = modules
+      check(
+        openCallSession(modules) && app.modules === modules && app.pendingSession == nil,
+        "queue for \(startup)")
       ui.requests = 0
       do { _ = try await Intent().callTool(1, 2, 3, ToolArguments()) } catch {}
       check(ui.requests == 1 && app.pendingSession == nil, "foreground continuation for \(startup)")

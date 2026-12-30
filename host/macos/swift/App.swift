@@ -219,19 +219,24 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     receiveMacClicks(self)
     let info = Bundle.main.infoDictionary ?? [:]
     let waits = ["CFBundleURLTypes", "CFBundleDocumentTypes", "UTExportedTypeDeclarations"]
-    if !waitsForLoginItem(self), !waitsForSpotlight(self), waits.allSatisfy({ info[$0] == nil }) {
+    if !waitsForMacRestoration(self), !waitsForLoginItem(self), !waitsForSpotlight(self),
+      waits.allSatisfy({ info[$0] == nil })
+    {
       startIfNeeded()
     }
   }
   func applicationDidFinishLaunching(_ notification: Notification) {
     captureLoginItemLaunch(self)
-    if !waitsForFinder(self) { startIfNeeded() }
+    finishWindowLaunch()
   }
 
-  @MainActor func startIfNeeded(
-    at incoming: String? = nil, prepare: (ExactWindow, SessionView) -> Void = { _, _ in }
-  ) {
-    guard !started else { return }
+  @MainActor func finishWindowLaunch() {
+    guard !waitsForFinder(self) else { return }
+    finishMacRestoration(self)
+    startIfNeeded()
+  }
+
+  @MainActor private func startHost() {
     started = true
     refuseMacFlags()
     installSigtermHandler()
@@ -253,8 +258,26 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       }
       self.appHandle = handle
     }
-    let info = Bundle.main.infoDictionary ?? [:]
-    let startURL = incoming ?? macLaunchLocation(self, (info["ExactStartURL"] as? String) ?? "/")
+  }
+
+  enum MacPresentation { case show, restore, auxiliariesOnly }
+
+  @MainActor var defaultStartURL: String {
+    let raw = Bundle.main.object(forInfoDictionaryKey: "ExactStartURL") as? String ?? "/"
+    return macLaunchLocation(self, raw)
+  }
+
+  @MainActor func startIfNeeded(
+    at incoming: String? = nil, presentation: MacPresentation = .show,
+    prepare: (ExactWindow, SessionView) -> Void = { _, _ in }
+  ) {
+    if started {
+      guard presentation == .restore && sessionView == nil else { return }
+    } else {
+      startHost()
+    }
+    guard presentation != .auxiliariesOnly else { return }
+    let startURL = incoming ?? defaultStartURL
     func makeView() -> SessionView {
       SessionView(
         planData: planData, startURL: startURL, frame: ExactWindow.openingRect,
@@ -264,10 +287,13 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     // the attached view's backing scale and safe area before it can open.
     let earlyView = macOpensStore ? makeView() : nil
     if let earlyView, !startMacCalls(earlyView, planData) { refuseLaunch(view: earlyView) }
-    let win = ExactWindow(
-      title: macAppName, contentRect: ExactWindow.openingRect,
-      style: [.titled, .closable, .miniaturizable, .resizable], named: true)
+    let win =
+      restoredMacPrimary(self, incoming)
+      ?? ExactWindow(
+        title: macAppName, contentRect: ExactWindow.openingRect,
+        style: [.titled, .closable, .miniaturizable, .resizable], named: true)
     let view = earlyView ?? makeView()
+    enableMacRestoration(win, primary: true)
     prepare(win, view)
     mountMacSession(view, in: win)
     (self.window, self.sessionView) = (win, view)
@@ -279,7 +305,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     if !macosHasMultiWindow { planData = Data() }
     // Ordering even a background window can clamp its size to the screen.
     win.layoutIfNeeded()
-    if !ExactWindow.headless && !macAccessory && !keptWindow.active {
+    if presentation == .show && !ExactWindow.headless && !macAccessory && !keptWindow.active {
       win.displayIfNeeded()
       win.makeKeyAndOrderFront(nil)
       NSApp.activate(ignoringOtherApps: true)
@@ -312,15 +338,24 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     let review = reviewMacQuit { approved in
-      if !approved || self.finishQuit() == .terminateNow {
-        sender.reply(toApplicationShouldTerminate: approved)
-      }
+      self.replyToQuit(approved ? self.finishQuit() : .terminateCancel)
     }
     return review == .terminateNow ? finishQuit() : review
   }
 
+  @MainActor func replyToQuit(_ reply: NSApplication.TerminateReply) {
+    if reply != .terminateLater {
+      NSApp.reply(toApplicationShouldTerminate: reply == .terminateNow)
+    }
+  }
+
   @MainActor private func finishQuit() -> NSApplication.TerminateReply {
     for sheet in window?.sheets ?? [] { window?.endSheet(sheet) }
+    if saveMacWindows(self) { return .terminateLater }
+    return completeQuit()
+  }
+
+  @MainActor func completeQuit() -> NSApplication.TerminateReply {
     let delay = launchParts.quitDelay
     guard delay > 0 else { return reviewMacServicesQuit(sessionView) }
     // A quit from the main queue can hold that queue while AppKit runs its modal loop.
@@ -440,9 +475,11 @@ extension ExactMacAppDelegate {
   func replacePrimarySession(_ view: SessionView) { sessionView = view }
 }
 
+@inline(__always) private func mountPreview(_: NSWindow, _: some NSView) -> Bool { false }
+
 @MainActor func mountMacSession(_ view: SessionView, in win: ExactWindow) {
   view.autoresizingMask = [.width, .height]
   if let explicitAppearance = win.appearance { view.appearance = explicitAppearance }
-  placeMacPage(win, view)
+  if !mountPreview(win, view) { placeMacPage(win, view) }
   (win.sessionView, win.initialFirstResponder) = (view, view)
 }

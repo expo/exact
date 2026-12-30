@@ -196,7 +196,7 @@ component App:
 
 A list box, a tree or a grid that you build from other elements needs roles. Write `role="listbox"`, `tree` or `grid` on the outer element, and `option`, `treeitem`, or `row` with `gridcell` on what is in it. A screen reader on the web, Android and Linux then says that a person is in a list and which item is selected.
 
-On iOS, VoiceOver gets a list for `listbox` and `tree`, and a group for `grid` and `treegrid`. Name the container with `aria-label`. Use plain layout rows inside a grid because iOS [refuses an explicit `role="row"`](controls.md#accessible-names-and-roles). An `option`, `treeitem` or `gridcell` has its own stop. VoiceOver reads its name, selection and disabled state. It has no word for these roles. A `button` with `role="option"` keeps its button trait. Activating the item runs its `press`.
+On iOS, VoiceOver gets a list for `listbox` and `tree`, and a group for `grid` and `treegrid`. Name the container with `aria-label`. Give each layout row of a grid `role="row"` for [keyboard navigation](controls.md#toolbars-and-grids). VoiceOver reads the children of the row in place. An `option`, `treeitem` or `gridcell` has its own stop. VoiceOver reads its name, selection and disabled state. It has no word for these roles. A `button` with `role="option"` keeps its button trait. Activating the item runs its `press`.
 
 On macOS, AppKit takes the known dimensions of a grid or table from `aria-rowcount` and `aria-colcount`, and each row’s index from `aria-rowindex`. Nest a `treeitem` under its parent item to give it a deeper disclosure level. Use `aria-expanded` on the parent and `aria-posinset` on each item. Omit `aria-expanded` on leaves. AppKit has no position or set size for an `option`. An app with a `collection`, or with `worlds` or `surfaces` in `app.json`, cannot use tree roles or grid and table numbers on macOS.
 
@@ -264,11 +264,12 @@ component App:
 
 - **Give an empty region no height.** In a native app an empty `text` is still one line high. The `height` above takes that line away, and the region still speaks when its text changes. Padding, a background and the `gap` of the column around the region stay, so leave them out or make them depend on the text too.
 - **Keep the region on the page and change its text.** On Linux and macOS, a region that an `if` adds is silent until its text changes, except that macOS speaks a new alert at once. iOS is the opposite: it also speaks a region that already has text when the screen opens.
-- **Put `role="status"` on the `text` that changes.** On iOS an ordinary status reads only its own text. An alert or a [banner](interactions.md#popovers) can group several texts.
+- **Put `role="status"` on the `text` that changes, or on a box around several texts.** On iOS, Android and macOS, a change to one text in the box reads all of its texts together, as in an alert or a [banner](interactions.md#popovers). They leave out hidden texts, fields and any element inside with its own `role="status"`, `role="alert"` or `aria-live="off"`. iOS also leaves out buttons, other controls and images. Linux, which needs `aria-live`, speaks only the texts in the box that are new or changed.
+- **A status box without readable text** speaks its `aria-label` on iOS and Android, as in `row role="status" aria-live="polite" aria-label=(saved ? "Saved." : "Saving.") height=16`. macOS and Linux do not announce that label, so put a `text` in the box there.
 - **End each message with a full stop,** or your language's own mark. iOS and Android hold back quick changes until a sentence ends or the text rests for about a third of a second.
 - **`aria-live="off"`** silences a region on iOS, Android, Linux and macOS.
 - **In a region with only `aria-live`,** such as a chat history, Linux and macOS speak just the texts that are new or changed. Android reads the whole region.
-- **On Android, a region inside another region** is spoken by itself and left out of the outer one.
+- **A region inside another region** is spoken by itself and left out of the outer one on iOS, Android, Linux and macOS.
 
 ### Announce what other people change
 
@@ -328,7 +329,7 @@ The first answer after launch sets the state without a message, because it holds
 - a `canvas` (on iOS, only one that the app's Rust data crate, `data/Cargo.toml`, draws)
 - a box (on iOS, only one without `press` or `role="separator"`)
 
-On both hosts, it cannot send VoiceOver or TalkBack to a heading or a button. To choose where VoiceOver starts in a new window, see [below](#suggest-where-voiceover-starts-in-a-new-window).
+On iOS, `focus("id")` also reaches a button, link, checkbox or switch in the active window or sheet. It takes precedence over [automatic keyboard focus recovery](controls.md#toolbars-and-grids). On both hosts, `focus` cannot send VoiceOver or TalkBack to a heading or a button. To choose where VoiceOver starts in a new window, see [below](#suggest-where-voiceover-starts-in-a-new-window).
 
 The hosts move the screen reader themselves when a screen changes:
 
@@ -343,7 +344,7 @@ On Linux, write a literal `tabindex=0` on a box, as in `column tabindex=0 role="
 
 `exact check linux` refuses any other value, a computed value, and `tabindex` on a `dialog`, a popover or an element that is not a box, such as a `button`, `input`, `text`, `scroll` or `canvas`. Buttons and text fields take the focus without it.
 
-On Windows, `tabindex` lets an element take focus from a click, `focus("id")` or a screen reader. Tab visits positive values first, from lowest to highest. It then visits elements with `tabindex=0` and controls without `tabindex` together in page order. Tab skips negative values. Give a `scroll` or a list `tabindex=0` to scroll it with the arrow keys while it has focus.
+On Windows, `tabindex` lets an element take focus from a click, `focus("id")` or a screen reader. Tab visits positive values first, from lowest to highest. It then visits elements with `tabindex=0` and controls without `tabindex` together in page order. Tab skips negative values. A [toolbar or grid](controls.md#toolbars-and-grids) is one stop, whatever the `tabindex` of its buttons. Give a `scroll` or a list `tabindex=0` to scroll it with the arrow keys while it has focus.
 
 `exact check windows` refuses `tabindex` on a hint opened by `interestfor` or anything inside it. It also refuses it on a box, text or picture inside a button, link or element with `press`. An `option` cannot take it either: put it on the `select` or `input`. A `text` inside another `text` needs a `press` or a nonempty `href` to take focus.
 
@@ -424,27 +425,30 @@ component App:
 
 ### Let VoiceOver move between some rows of a list
 
-On iOS and macOS, `-exact-rotor` adds a named entry to VoiceOver's rotor that moves between the rows you choose. Here a person can go from one missed answer to the next:
+On iOS and macOS, `-exact-rotor` adds a named entry to VoiceOver's rotor. Here a person can move between missed answers while ordinary swipes still visit every answer.
+
+A virtualized list can scroll to an answer it has yet to show. In this example, Next from B scrolls to C at index 1,500 and Previous returns to B.
 
 ```contract
 component App:
-  state rows: string[4] = ["A", "B", "C", "D"]
-  state missedIds: string[4] = ["A", "C"]
-  state picked = ""
+  state rows: string[2000] = range(2000).map(i => i == 0 ? "A" : i == 1 ? "B" : i == 1500 ? "C" : `Answer ${i}`)
+  state missedIds: string[3] = ["C", "A", "B"]
+  state picked = "none"
   action choose(id: string):
     picked = id
   view:
     column:
-      list id="answers" height=240 -exact-rotor=Rotor(name="Missed answers", keys=missedIds):
+      list id="answers" height=240 virtualized=true estimated-item-height=44 -exact-rotor=Rotor(name="Missed answers", keys=missedIds):
         for row in rows key=row:
           button row press=choose(row) height=44
       text picked
 ```
 
-- `name` is a nonempty string literal. `keys` is a list of strings that match the `key` of each row, so the row keys must be strings too.
-- The rotor follows the order of the rows in the list, not the order of `keys`. When no row matches, VoiceOver does not offer the entry.
-- Moving to a row does not press it. In a row with several controls, VoiceOver goes to the first one.
-- Put one keyed `for` in the list and one element, such as a `button` or `column`, in each row. The compiler refuses a header beside the loop, a section, and a component or an `if` as the row. It also refuses `virtualized=true`, so leave that out.
+- Give `name` a nonempty string literal. Use stable string keys for the rows and put the keys you want in `keys`.
+- The rotor follows display order and skips hidden rows. If no key matches, VoiceOver omits the entry.
+- Moving to a row leaves the selection alone and never presses a button. In a row with several controls, VoiceOver goes to the first one.
+- If you move or delete a match while the list scrolls, the search stops. Swipe again to search the updated list. You can append a page of other answers without interrupting the search.
+- Put one keyed `for` in the list and one element, such as a `button` or `column`, in each row. The compiler refuses a header beside the loop, a section, and a component or an `if` as the row.
 - The web, Android, Linux and Windows refuse the attribute. There, add a button that toggles a state such as `onlyMissed`, and show the chosen rows with `for row in rows.filter(r => !onlyMissed || missedIds.includes(r)) key=row:`.
 
 ## Actions beyond a press

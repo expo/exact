@@ -1,121 +1,25 @@
-//! `exactBodyFrom`: a request body that is an app file, or a part of it, which the transport
-//! reads while it sends (LLP 1185.002 D4). Only [`read`] leads to the code that checks and opens
-//! a file, so an app whose transport does not name it links none of that code.
-#[cfg(feature = "vm")]
-use crate::capsec::js_str;
-use crate::capsec_carriers::{CarrierError, ExactHttpCarrier};
-use exact_grants::AppFilePart;
-#[cfg(feature = "vm")]
-use exact_grants::HttpMethod;
-#[cfg(feature = "vm")]
+//! JavaScript option reader for `exactBodyFrom` (LLP 1185.002 D4). Only [`read`] leads to
+//! [`Upload::new`], so a host whose transport does not name it links no file-upload code (P9).
+use crate::capsec::{carrier_error_js, js_str};
+use exact_grants::{AppFilePart, HttpMethod};
+use exact_service_http::upload::Upload;
 use ibex_value::Value;
-#[cfg(feature = "vm")]
 use ibex_vm::object::get_prop_result;
-#[cfg(feature = "vm")]
 use ibex_vm::Vm;
-#[cfg(feature = "vm")]
 use std::borrow::Cow;
-use std::fs::File;
-use std::ops::Range;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::Arc;
-
-/// The bytes a request sends.
-#[derive(Debug)]
-pub enum RequestBody {
-    Bytes(Vec<u8>),
-    File(Upload),
-}
-
-impl From<Vec<u8>> for RequestBody {
-    fn from(bytes: Vec<u8>) -> Self {
-        Self::Bytes(bytes)
-    }
-}
 
 /// Reads the option of a call that has one, given the call's method.
-#[cfg(feature = "vm")]
 pub type Read = fn(&mut Vm, Value, &str) -> Result<Upload, Value>;
 
-type Open = fn(&ExactHttpCarrier, &str, Upload, u64) -> Result<Option<Arc<FilePart>>, CarrierError>;
-
-/// A file part a call has named, before the host opens the file.
-#[derive(Debug)]
-pub struct Upload {
-    pub(crate) part: AppFilePart,
-    pub progress: Arc<Progress>,
-    pub(crate) open: Open,
-}
-
-impl Upload {
-    pub fn new(part: AppFilePart) -> Result<Self, CarrierError> {
-        match part.refusal() {
-            Some(why) => Err(CarrierError::InvalidInput(why)),
-            None => Ok(Self {
-                part,
-                progress: Default::default(),
-                open: ExactHttpCarrier::open,
-            }),
-        }
-    }
-}
-
-/// An open file and the bytes of it to send. Read by position: each hop starts at `start`.
-#[derive(Debug)]
-pub struct FilePart {
-    pub file: File,
-    pub start: u64,
-    /// Never zero: a transport sends an empty part as an empty body.
-    pub len: u64,
-    pub progress: Arc<Progress>,
-}
-
-/// An open file and the bytes of it that an `app:/` path names. A host can keep several app files
-/// in one.
-pub type AppFile = (File, Range<u64>);
-
-/// All of `file`.
-pub fn whole(file: File) -> Result<AppFile, String> {
-    let size = file.metadata().map_err(|e| e.to_string())?.len();
-    Ok((file, 0..size))
-}
-
-/// How much of a file part has gone out. The transport records it, any thread reads it.
-#[derive(Debug, Default)]
-pub struct Progress {
-    sent: AtomicU64,
-    total: AtomicU64,
-}
-
-impl Progress {
-    /// The part has `total` bytes.
-    pub fn begin(&self, total: u64) {
-        self.total.store(total, Relaxed);
-    }
-
-    /// The bytes of the part this hop has sent so far.
-    pub fn record(&self, sent: u64) {
-        self.sent.store(sent, Relaxed);
-    }
-
-    /// The bytes sent and the length of the part, once the file is open.
-    pub fn read(&self) -> Option<(u64, u64)> {
-        let total = self.total.load(Relaxed);
-        (total > 0).then(|| (self.sent.load(Relaxed), total))
-    }
-}
-
 /// The [`Read`] of a transport that sends files. It reads the option's fields once.
-#[cfg(feature = "vm")]
 pub fn read(vm: &mut Vm, option: Value, method: &str) -> Result<Upload, Value> {
     if let Some(HttpMethod::Get | HttpMethod::Head) = HttpMethod::parse(method) {
         return Err(vm.make_type_error("fetch: a GET or HEAD request cannot have a body"));
     }
     let part = file_part(vm, option)?;
-    Upload::new(part).map_err(|refused| refused.into_js_error(vm))
+    Upload::new(part).map_err(|refused| carrier_error_js(vm, refused))
 }
 
-#[cfg(feature = "vm")]
 fn file_part(vm: &mut Vm, option: Value) -> Result<AppFilePart, Value> {
     if let Some(path) = js_str(vm, option) {
         return Ok(AppFilePart::whole(path));
@@ -142,7 +46,6 @@ fn file_part(vm: &mut Vm, option: Value) -> Result<AppFilePart, Value> {
     Ok(AppFilePart { path, start, end })
 }
 
-#[cfg(feature = "vm")]
 fn byte_offset(vm: &mut Vm, name: &str, value: Value) -> Result<Option<u64>, Value> {
     const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
     if value.is_undefined() {

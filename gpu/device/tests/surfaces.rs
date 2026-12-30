@@ -1,7 +1,6 @@
 use exact_gpu_device::*;
-mod support;
 // Each frame validated here is held to the check of every draw.
-use support::validate;
+use crate::support::validate;
 #[test]
 fn unattached_and_detached_present_seeds_name_the_surface() {
     let mut table = ResourceTable::new(1, Capabilities::default());

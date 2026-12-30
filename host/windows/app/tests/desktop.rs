@@ -41,6 +41,9 @@ mod taskbar;
 #[cfg(feature = "standard")]
 #[path = "support/textarea.rs"]
 mod textarea;
+#[cfg(feature = "standard")]
+#[path = "support/toolbar.rs"]
+mod toolbar;
 #[cfg(feature = "web")]
 #[path = "support/web.rs"]
 mod web;
@@ -1472,3 +1475,7 @@ unsafe fn shortcut(desktop: &HSTRING, program: &Path) -> Result<()> {
     TerminateProcess(*window.process.0, 0)?;
     ended(&window.process)
 }
+
+#[cfg(feature = "modules")]
+#[path = "support/queries.rs"]
+mod queries;

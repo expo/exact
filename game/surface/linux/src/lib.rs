@@ -20,22 +20,25 @@ use exact_game_surface::HostEvent;
 use exact_gpu_device::{
     Capabilities, Command, Device, NoticeWake, ReadbackId, ReplyBody, SubmissionId,
 };
-use exact_gpu_surface::{self as surface, Key, Link, Phase, Pointer, Surface};
+use exact_gpu_surface::{self as surface, Edit, Link, Phase, Pointer, Surface, Typed};
 use exact_gpu_vulkan::VulkanDevice;
 use ffi::Row;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// A press or a key, which keeps its place among the messages. The other steps pass by the link.
+/// A press, a key or an edit, which keeps its place among the messages. The other steps pass by
+/// the link.
 pub enum DeviceEvent {
     Pointer(Pointer),
-    Key { code: String, down: bool },
+    Key(Typed),
+    Edit(Edit),
 }
 impl HostEvent for DeviceEvent {
     fn input(&self) -> Option<surface::Input<'_>> {
         Some(match self {
             Self::Pointer(pointer) => surface::Input::Pointer(*pointer),
-            Self::Key { code, down } => surface::Input::Key(Key::new(code, *down)),
+            Self::Key(key) => key.input(),
+            Self::Edit(edit) => surface::Input::Edit(edit),
         })
     }
 }
@@ -163,10 +166,8 @@ impl Canvas {
             surface::Input::Pointer(p) if !matches!(p.phase, Phase::Hover | Phase::Leave) => {
                 DeviceEvent::Pointer(p)
             }
-            surface::Input::Key(Key { code, down, .. }) => DeviceEvent::Key {
-                code: code.into(),
-                down,
-            },
+            surface::Input::Key(key) => DeviceEvent::Key(key.into()),
+            surface::Input::Edit(edit) => DeviceEvent::Edit(edit.clone()),
             surface::Input::Focus(focused) => {
                 let at = HostTime(at);
                 return self.world.admit(Input::Focus { at, focused }).map_err(why);

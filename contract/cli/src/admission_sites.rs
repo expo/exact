@@ -593,7 +593,7 @@ fn check_templates(
     map: Option<&SourceMap>,
     errors: &mut Vec<CompileError>,
 ) {
-    if target != "ios" {
+    if !matches!(target, "ios" | "macos") {
         for (index, node) in plan.nodes.iter().enumerate() {
             if exact_core_plan::presentation::template_scale(plan, &node).is_none() {
                 continue;
@@ -602,7 +602,7 @@ fn check_templates(
             let mut error = CompileError::from(contract_lower::LowerError {
                 id: "lower-attr-tag",
                 span: site.map_or_else(Span::default, |(_, (span, _))| span),
-                message: format!("A share `template` needs standalone iOS. On `{target}`, use a visible `column` and share text where pictures are unavailable."),
+                message: format!("A share `template` needs a standalone iOS or macOS app. On `{target}`, use a visible `column` and share text where pictures are unavailable."),
             });
             error.file = site.map(|(file, _)| file.into());
             errors.push(error);
@@ -681,7 +681,7 @@ pub(crate) fn check_saved_host_support(
     check_layout_and_press(plan, target, None, &mut errors);
     errors.extend(middle_ellipsis_refusals(plan, target, None));
     errors.extend(crate::share::refusals(plan, target, None));
-    errors.extend(crate::permission::refusals(plan, target, None));
+    errors.extend(crate::game_sends::refusals(plan, target, None));
     errors.extend(crate::frames::refusals(plan, target, None));
     errors.extend(crate::pictures::refusals(plan, target, None));
     errors.extend(crate::surface_colors::refusals(plan, target, None));
@@ -713,9 +713,9 @@ pub(crate) fn check_saved_host_support(
     let animated = rules.iter().any(|rule| rule.transforms().next().is_some());
     if let Some(name) = saved_transform(plan, &rules, animated) {
         errors.extend(transform_list_error(
-            animated,
             target,
             name,
+            animated,
             Span::default(),
         ));
     }
@@ -837,25 +837,25 @@ fn saved_transform(
 }
 
 fn transform_list_error(
-    animated: bool,
     target: &str,
     function: Option<&str>,
+    animated: bool,
     span: Span,
 ) -> Option<CompileError> {
     let drawn = match function {
         Some(name) => format!("`{name}()` in `transform`"),
         None => "this `transform` list".into(),
     };
-    if target == "android" {
+    if target == "windows" {
         return animated.then(|| contract_lower::LowerError {
             id: "lower-keyframes",
-            message: format!("Android draws {drawn} only at rest. Animate the individual `translate`, `rotate` and `scale` properties."),
+            message: format!("Windows draws {drawn} only at rest. Put the transform on the box and remove the animation."),
             span,
         }.into());
     }
-    (!matches!(target, "web" | "linux" | "ios" | "macos")).then(|| contract_lower::LowerError {
+    (!matches!(target, "web" | "linux" | "ios" | "macos" | "android")).then(|| contract_lower::LowerError {
         id: "lower-attr-tag",
-        message: format!("{drawn} is not drawn on `{target}`, only on the web, iOS, macOS and Linux. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name."),
+        message: format!("{drawn} is not drawn on `{target}`, only on the web, iOS, macOS, Android and Linux. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name."),
         span,
     }.into())
 }

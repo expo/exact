@@ -6,7 +6,9 @@
 //! reason waits at [`exact_linux_surface_take_v1`].
 use super::{Again, Canvas, Make, Mounted};
 use exact_gpu_device::NoticeWake;
-use exact_gpu_surface::{Input, Key, Link, Modifiers, Phase, Pinch, Pointer, Wheel};
+use exact_gpu_surface::{
+    Edit, Input, Key, Link, Modifiers, Phase, Pinch, Pointer, PointerKind, Wheel,
+};
 use exact_gpu_vulkan::VulkanDevice;
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -80,6 +82,8 @@ pub struct Session {
     error: Option<String>,
     /// The text that the last take gave.
     taken: String,
+    /// The text cursor that the window has.
+    cursor: Option<[f32; 3]>,
 }
 impl Session {
     fn run<T>(&mut self, call: impl FnOnce(&mut Canvas) -> Result<T, String>) -> Option<T> {
@@ -158,10 +162,12 @@ pub unsafe fn open(rows: &'static [Row], name: *const u8, len: usize, host: Host
         canvas,
         error,
         taken: String::new(),
+        cursor: None,
     }))
 }
 
-/// Passes the `canvas`'s arguments (0), a message (1), or the press (2) or release (3) of a key.
+/// Passes the `canvas`'s arguments (0), a message (1), or what an input method drafts (2) or
+/// commits (3).
 ///
 /// # Safety
 /// The session is open and this is its thread. The bytes are readable during the call.
@@ -175,24 +181,69 @@ pub unsafe extern "C" fn exact_linux_surface_pass_v1(
 ) {
     // SAFETY: The caller's guarantees.
     let (session, bytes) = unsafe { (&mut *session, bytes(ptr, len)) };
-    session.run(|canvas| match kind {
-        0 => {
+    session.run(|canvas| {
+        if kind == 0 {
             canvas.args(bytes);
-            Ok(())
+            return Ok(());
         }
-        1 => canvas.post(at, utf8(bytes)?),
-        _ => {
-            let (code, down) = (utf8(bytes)?, kind == 2);
-            canvas.input(at, Input::Key(Key::new(code, down)))
-        }
+        let text = utf8(bytes)?;
+        let edit = match kind {
+            2 => Edit::Compose {
+                text: text.into(),
+                marked: [0, text.encode_utf16().count() as u32],
+            },
+            3 => Edit::Commit(text.into()),
+            _ => return canvas.post(at, text),
+        };
+        canvas.input(at, Input::Edit(&edit))
     });
+}
+
+/// Passes the press or release of a key by its `code` and `key` in UTF-8. The bits of `flags` are
+/// shift, control, alt and meta.
+///
+/// # Safety
+/// The session is open and this is its thread. Both texts are readable during the call.
+#[no_mangle]
+pub unsafe extern "C" fn exact_linux_surface_key_v1(
+    session: *mut Session,
+    at: u64,
+    down: bool,
+    flags: u8,
+    code: *const u8,
+    code_len: usize,
+    key: *const u8,
+    key_len: usize,
+) {
+    // SAFETY: The caller's guarantees.
+    let (session, code, key) =
+        unsafe { (&mut *session, bytes(code, code_len), bytes(key, key_len)) };
+    session.run(|canvas| {
+        let key = Key {
+            key: utf8(key)?,
+            modifiers: modifiers(flags),
+            ..Key::new(utf8(code)?, down)
+        };
+        canvas.input(at, Input::Key(key))
+    });
+}
+
+fn modifiers(flags: u8) -> Modifiers {
+    let held = |bit: u8| flags >> bit & 1 == 1;
+    Modifiers {
+        shift: held(0),
+        control: held(1),
+        alt: held(2),
+        meta: held(3),
+    }
 }
 
 /// Passes a pointer (0), a turn of the wheel (1) or a pinch (2) at `x` and `y` in points.
 ///
 /// `phase` counts down, move, up, cancel, hover and leave from 0, and is 255 for a wheel with
-/// steps. The bits of `flags` are shift, control, alt, meta and whether the wheel is precise.
-/// `dx` and `dy` are the wheel's points, and `dx` is the pinch's scale.
+/// steps. The low bits of `flags` are shift, control, alt and meta. The next one says whether a wheel
+/// is precise. For a pointer the two above those four are 0 for the mouse, 1 for a finger and 2 for
+/// a pen. `dx` and `dy` are the wheel's points, and `dx` is the pinch's scale.
 ///
 /// # Safety
 /// The session is open and this is its thread.
@@ -223,27 +274,27 @@ pub unsafe extern "C" fn exact_linux_surface_point_v1(
     ]
     .get(usize::from(phase))
     .copied();
-    let flag = |bit: u8| flags >> bit & 1 == 1;
+    let modifiers = modifiers(flags);
     let input = match (kind, step) {
         (0, Some(phase)) => Input::Pointer(Pointer {
             phase,
             at: place,
             contact,
             button,
-            modifiers: Modifiers {
-                shift: flag(0),
-                control: flag(1),
-                alt: flag(2),
-                meta: flag(3),
+            modifiers,
+            kind: match flags >> 4 {
+                0 => PointerKind::Mouse,
+                1 => PointerKind::Touch,
+                _ => PointerKind::Pen,
             },
         }),
         (1, phase) => Input::Wheel(Wheel {
             at: place,
             delta: [dx, dy],
-            precise: flag(4),
+            precise: flags >> 4 & 1 == 1,
             phase,
             momentum: false,
-            modifiers: Modifiers::default(),
+            modifiers,
         }),
         (2, Some(phase)) => Input::Pinch(Pinch {
             at: place,
@@ -303,8 +354,9 @@ pub unsafe extern "C" fn exact_linux_surface_frame_v1(
     }
 }
 
-/// Takes the oldest message (0), the newest record (1), the newest description (2) or the
-/// reason why the surface ended (3). The text is readable until the next take.
+/// Takes the oldest message (0), the newest record (1), the newest description (2), the reason why
+/// the surface ended (3), or the left edge, the top and the height of the text cursor (4), with a
+/// space between two of them. The text is readable until the next take.
 ///
 /// # Safety
 /// The session is open and this is its thread. `ptr` and `len` are writable.
@@ -322,6 +374,12 @@ pub unsafe extern "C" fn exact_linux_surface_take_v1(
         0 => link.and_then(Link::take_message),
         1 => session.canvas.as_mut().and_then(Canvas::take_record),
         2 => link.and_then(Link::take_description),
+        4 => {
+            let cursor = link.and_then(Link::text_cursor);
+            let moved = cursor.filter(|_| session.cursor != cursor);
+            session.cursor = cursor;
+            moved.map(|[x, y, height]| format!("{x} {y} {height}"))
+        }
         _ => session.error.take(),
     };
     let Some(text) = told else {

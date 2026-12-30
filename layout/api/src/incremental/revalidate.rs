@@ -507,6 +507,13 @@ impl LayoutJob {
                     self.state.pass_serial = self.state.pass_serial.wrapping_add(1).max(1);
                     self.state.pass_serial
                 });
+                // The parent reads both widths again where one of them has changed.
+                let whole = obs.questions.iter().any(|q| match q {
+                    ObservedEntry::Box(..) => false,
+                    ObservedEntry::Intrinsic(_, old) | ObservedEntry::Allows(_, old) => {
+                        !old.input().max_content_only
+                    }
+                });
                 let mut updated = HeldAnswers::new(&self.state.arena, &obs.questions, &mut answers);
                 for ans in updated.answers.iter_mut() {
                     let solver = ans.solver();
@@ -521,6 +528,7 @@ impl LayoutJob {
                         | ObservedEntry::Allows(_, ref old) => {
                             let mut input = old.input();
                             input.epoch = node_epoch;
+                            input.max_content_only &= !whole;
                             QuestionKind::Intrinsic(input)
                         }
                     };
@@ -535,7 +543,9 @@ impl LayoutJob {
                         ) => {
                             let layout = *ck == CacheKind::Layout;
                             let equal = self.state.arena.with_pair(*old_frag, new_frag, |a, b| {
-                                parent_summary_eq(style, a, b)
+                                parent_summary_eq(style, a, b, || {
+                                    self.tree.keeps_old_baseline(node, parent)
+                                })
                             });
                             if layout && self.state.last_root_run_serial != 0 {
                                 layout_run_serial = self.state.last_root_run_serial;
@@ -615,9 +625,10 @@ impl LayoutJob {
                                             && Geometry::from(a) == Geometry::from(b)
                                     }));
                         if !unchanged {
+                            let held = self.held_by_host(node, old_frag, slices).await;
                             let (receipt, consumed) = ReceiptDiffJob::diff_with_patches(
                                 &self.state.arena,
-                                Some(old_frag),
+                                Some(held),
                                 new_frag,
                                 &self.state.patched_live,
                                 &self.state.patched_above,

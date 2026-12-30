@@ -11,6 +11,7 @@ pub(super) fn check_report(
     report: &mut contract::CheckReport,
 ) -> (Outcome, Option<Diagnostic>) {
     let mut tools = None;
+    let mut groups = Value::Null;
     // Every host refuses these. The compiler only warns when it has no host.
     for d in &mut report.diagnostics {
         if contract_lower::undescribed(&d.error.id).is_some() {
@@ -327,7 +328,7 @@ pub(super) fn check_report(
                 }
             }
         }
-        match check_standalone(request, host, &plan, map) {
+        match check_standalone(request, host, &plan, map, &mut groups) {
             Ok(missing) => tools = missing,
             Err(why) => findings.push(Diagnostic::new(ids::CHECK_FINDING, why)),
         }
@@ -393,7 +394,7 @@ pub(super) fn check_report(
         // The other views of the app that the iPhone build carries.
         let ios = map.admitted_manifest().filter(|_| host == "ios");
         let widgets =
-            ios.map(|(manifest, _)| widgets(app_dir, manifest, &plan, is_origin, account));
+            ios.map(|(m, _)| widgets(app_dir, &m.clone().for_ios(), &plan, is_origin, account));
         let android = map.admitted_manifest().filter(|_| host == "android");
         let unshown = android.map(|(manifest, _)| android_activities(app_dir, manifest));
         let android = android.map(|(manifest, _)| android_widgets(app_dir, manifest, &plan));
@@ -695,11 +696,12 @@ pub(super) fn check_report(
                 );
             }
         }
-        if matches!(host, "linux" | "windows") {
+        if host == "windows" {
             for (id, key) in exact_core_plan::native_tables::video_parts(&plan) {
                 let name = key.trim_start_matches("prop.");
-                let hint =
-                    format!("Remove `{name}` or use a video on the web, iOS, macOS or Android.");
+                let hint = format!(
+                    "Remove `{name}` or use a video on the web, iOS, macOS, Android or Linux."
+                );
                 refuse(
                     format!("The `{host}` host cannot play part of a video. {hint}"),
                     Some(key.into()),
@@ -707,9 +709,12 @@ pub(super) fn check_report(
                     [AdmissionSite::Binding(id)].into(),
                 );
             }
-        }
-        if host == "windows" {
-            for refusal in windows::check(app_dir, map, &plan) {
+            for refusal in windows::check(
+                app_dir,
+                map,
+                &plan,
+                request.args.get("host-pack").is_some_and(Option::is_some),
+            ) {
                 refuse(
                     refusal.message,
                     None,
@@ -899,6 +904,7 @@ pub(super) fn check_report(
             refuse(r.message, r.key, r.guidance, sites);
         }
         findings.append(&mut in_app_module);
+        admit::join_rotations(&mut findings);
         if (release || host == "ios" && exact_apple_tool::build::app_code::file(app_dir).is_some())
             && !findings.iter().any(is_error)
         {
@@ -912,6 +918,14 @@ pub(super) fn check_report(
             findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
         } else if matches!(host, "ios" | "macos" | "android") {
             findings.extend(admit::missing_files(&ctx));
+        }
+        if request.verb == "check"
+            && matches!(host, "macos" | "ios" | "android")
+            && !findings.iter().any(is_error)
+        {
+            if let Err(message) = check_rust_app_code(app_dir, Some(&plan), Some(host), release) {
+                findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
+            }
         }
         // Another command that runs this check has no such argument.
         let pack = (request.args.get("host-pack")).and_then(|_| request.string("host-pack"));
@@ -959,6 +973,20 @@ pub(super) fn check_report(
     }
 
     // Without an admission the errors are those of a check for no host.
+    if request.verb == "check"
+        && request.host.is_none()
+        && report.ok
+        && !findings.iter().any(is_error)
+    {
+        let app_dir = path.parent().unwrap_or(&request.cwd);
+        if path.file_name().and_then(|s| s.to_str()) == Some("app.contract") {
+            // `exact lsp` and `exact verify` run this check too, and declare no `--release`.
+            let release = request.flags.get("release") == Some(&true);
+            if let Err(message) = check_rust_app_code(app_dir, None, None, release) {
+                findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
+            }
+        }
+    }
     if let Some(host) = request.host.filter(|_| unchecked.is_none()) {
         platform_arms::explain((&request.cwd, &path, host), session, &mut findings);
     }
@@ -987,6 +1015,78 @@ pub(super) fn check_report(
         result["regions"] = profile.report();
     }
     let mut out = Outcome::new(result, text);
+    if overall_ok && groups.is_object() {
+        out.result["app_groups"] = groups;
+        if request.verb == "check" {
+            super::show_app_groups(&mut out);
+        }
+    }
     out.findings = findings;
     (out, tools)
+}
+
+fn check_rust_app_code(
+    app: &Path,
+    host_plan: Option<&exact_plan::Plan>,
+    host: Option<&str>,
+    release: bool,
+) -> Result<(), String> {
+    let Some((exact_library_build::Language::Rust, _)) = exact_library_build::detect(app)? else {
+        return Ok(());
+    };
+    if !app.join("app.contract").is_file() {
+        return Ok(());
+    }
+    let plans = contract::app_code_plans(app, host_plan, host)?;
+    let sdk = contract::root::sdk_root();
+    let root = if sdk.join("app-library/sdk/Cargo.toml").is_file() {
+        sdk.canonicalize().unwrap_or_else(|_| sdk.to_path_buf())
+    } else {
+        contract::root::checkout()
+    };
+    let work = exact_library_build::check_work_dir(app);
+    let target = check_rust_target(host);
+    exact_library_build::Package {
+        app,
+        root: &root,
+        work: &work,
+        target: &target,
+        crate_type: exact_library_build::CrateType::StaticLib,
+        env: &[],
+        plans: Some(&plans),
+    }
+    .check(release)
+}
+
+fn check_rust_target(host: Option<&str>) -> String {
+    let native = exact_library_build::host_target();
+    let want = match host {
+        Some("ios") if cfg!(target_os = "macos") => Some(if cfg!(target_arch = "aarch64") {
+            "aarch64-apple-ios-sim"
+        } else {
+            "x86_64-apple-ios"
+        }),
+        Some("android") => Some("aarch64-linux-android"),
+        _ => None,
+    };
+    let Some(want) = want else {
+        return native;
+    };
+    static SYSROOT: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    let sysroot = SYSROOT.get_or_init(|| {
+        std::process::Command::new("rustc")
+            .args(["--print", "sysroot"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| std::path::PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
+    });
+    if sysroot
+        .as_ref()
+        .is_some_and(|s| s.join("lib/rustlib").join(want).is_dir())
+    {
+        want.to_owned()
+    } else {
+        native
+    }
 }

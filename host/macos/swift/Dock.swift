@@ -29,7 +29,7 @@ private final class MacDockCommands: NSObject {
       view.window != nil, view.snapshot != nil
     else { return nil }
     var menu: NSMenu?
-    for command in owner.commands.values {
+    for command in owner.currentCommands {
       guard let entry = command.item, entry.inDock else { continue }
       let list = menu ?? NSMenu()
       if entry.startsSection && list.numberOfItems > 0 { list.addItem(.separator()) }
@@ -56,7 +56,7 @@ private final class MacDockCommands: NSObject {
     view.flushPendingFocusOut()
     guard request == dockRequest, !view.retired, view.window != nil,
       view.snapshot?.acceptsTarget(entry.nodeId, generation: entry.generation) == true,
-      owner.commands.values.contains(where: { $0.item == entry })
+      owner.currentCommands.contains(where: { $0.item == entry })
     else { return }
     _ = view.performAccessiblePress(entry.nodeId)
   }

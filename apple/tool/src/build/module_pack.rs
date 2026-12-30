@@ -112,13 +112,22 @@ fn checked_dir(root: &Path, host: &HostPackManifest) -> Result<(PathBuf, Index)>
 
 /// Whether every file of a pack is the one that its index and manifest name.
 pub(super) fn verify(root: &Path) -> Result<()> {
+    checked_dir(root, &manifest(root)?)?;
+    verify_hosts(root)
+}
+
+fn manifest(root: &Path) -> Result<HostPackManifest> {
     let path = root.join(exact_apple_stamp::host_manifest::HOST_MANIFEST_REL_PATH);
-    let manifest: HostPackManifest = serde_json::from_slice(&fs::read(path)?)?;
-    checked_dir(root, &manifest)?;
+    Ok(serde_json::from_slice(&fs::read(path)?)?)
+}
+
+/// The same for a pack without a module SDK.
+pub(super) fn verify_hosts(root: &Path) -> Result<()> {
+    let manifest = manifest(root)?;
     for host in &manifest.hosts {
         let executable = root.join(&host.bundle_dir).join(&host.executable_name);
         reject_if!(sha256_hex(&fs::read(executable)?) != host.executable_sha256 =>
-            "the executable of the module SDK's host has changed");
+            "the executable of a kept host has changed");
     }
     Ok(())
 }
@@ -218,16 +227,26 @@ impl SimulatorLink {
 /// Compiles the app's TypeScript and Swift with the checkout's sources alone, so that
 /// a mistake is reported before `pack_dev_sim` spends minutes on the module SDK.
 pub fn check_sources(app: &Path) -> Result<()> {
+    check_selection(app, None)
+}
+
+pub fn check_selection(app: &Path, preview: Option<&str>) -> Result<()> {
     let (plan, map) = origin::compile(
         &app.join("app.contract"),
-        origin::Target::Resident,
+        preview.map_or(origin::Target::Resident, origin::Target::Preview),
         |errors| contract::format_compile_errors(&errors).into(),
     )?;
-    actor::check(&plan, &map)?;
+    if preview.is_none() || exact_core_plan::has_app_sources(&plan) {
+        actor::check(&plan, &map)?;
+    }
     let mut packages = native_views::local::ios(&plan, app)?;
     return_if!(!packages.can_reuse_host() => Ok(()));
     packages.enable_installed_abi();
-    let manifest = contract::Manifest::read(app)?;
+    let manifest = if preview.is_some() {
+        resident::preview_manifest(&map)?
+    } else {
+        contract::Manifest::read(app)?
+    };
     let (triple, _) = swift_link::deployment_target(true, Some(&manifest))?;
     let (_, sdk_name, _) = catalogue::names(true);
     let out = tempfile::tempdir()?;
@@ -274,8 +293,10 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
             .collect::<Vec<_>>()
             .join("\n")
     })?;
-    if let Some(code) = app_bytecode::resolve(app, plan, map, true, false)? {
-        fs::write(bundle.join("app.ibc"), code)?;
+    if map.preview_setup().is_none() || exact_core_plan::has_app_sources(plan) {
+        if let Some(code) = app_bytecode::resolve(app, plan, map, true, false)? {
+            fs::write(bundle.join("app.ibc"), code)?;
+        }
     }
     let mut packages = native_views::local::ios(plan, app)?;
     packages.warn_short_purposes();

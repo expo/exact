@@ -296,7 +296,7 @@ fn when_publishes_just_the_selected_arm() {
 }
 
 #[test]
-fn appkit_windows_only_the_strip_with_a_drop_handler() {
+fn each_host_windows_the_strips_that_it_presents() {
     let source = r#"component App:
   state moved = ""
   action drop(item: string, before: string?):
@@ -312,8 +312,9 @@ fn appkit_windows_only_the_strip_with_a_drop_handler() {
 "#;
     let plan = contract::compile(source).unwrap();
     for (host, column, expected) in [
-        (Host::AppKit, Column::Mac, Some(1)),
-        (Host::UIKit, Column::Ios, None),
+        // GTK windows the strip without a drop handler.
+        (Host::Gtk, Column::Web, Some(1)),
+        (Host::Portable, Column::Web, Some(2)),
     ] {
         let gaps = exact_core_link::DYNAMIC
             .in_column(column)
@@ -322,6 +323,54 @@ fn appkit_windows_only_the_strip_with_a_drop_handler() {
             .missing;
         assert_eq!(gaps.get("list.window-axis").copied(), expected, "{gaps:?}");
         assert!(!gaps.contains_key("list.window-policy"));
+    }
+    for (source, expected) in [
+        (source.to_owned(), None),
+        (
+            source.replace("column:", r#"column direction="rtl":"#),
+            Some(1),
+        ),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        for (host, column) in [(Host::AppKit, Column::Mac), (Host::UIKit, Column::Ios)] {
+            let gaps = exact_core_link::DYNAMIC
+                .in_column(column)
+                .admit_on(host, &plan, |_, _| {})
+                .unwrap()
+                .missing;
+            assert_eq!(gaps.get("list.window-axis").copied(), expected, "{gaps:?}");
+            if expected.is_none() {
+                assert!(!gaps.contains_key("list.window-policy"));
+            }
+        }
+    }
+    let windows = exact_core_plan::Links {
+        native: Some(
+            &const { exact_core_plan::native_tables::NativeTables::DYNAMIC.with_windows_display(true) },
+        ),
+        ..exact_core_link::DYNAMIC
+    };
+    // A Windows window presents what GTK does.
+    let gaps = (windows.in_column(Column::Neutral))
+        .admit_on(Host::Portable, &plan, |_, _| {})
+        .unwrap()
+        .missing;
+    assert_eq!(gaps.get("list.window-axis"), Some(&1), "{gaps:?}");
+    let strip = |links: exact_core_plan::Links, host, view: &str| {
+        let source = format!("component App:\n  view:\n    column{view}:\n      list virtualized=true height=72 display=\"flex\" gap=8 estimated-item-width=90:\n        for i in range(2000) key=i:\n          text `${{i}}` width=90\n");
+        let admission = links.in_column(Column::Web).admit_on(
+            host,
+            &contract::compile(&source).unwrap(),
+            |_, _| {},
+        );
+        admission.unwrap().missing
+    };
+    for (links, host) in [
+        (exact_core_link::DYNAMIC, Host::Gtk),
+        (windows, Host::Portable),
+    ] {
+        assert!(!strip(links, host, "").contains_key("list.window-axis"));
+        assert!(strip(links, host, " direction=\"rtl\"").contains_key("list.window-axis"));
     }
 }
 
@@ -349,7 +398,12 @@ fn window_start_requires_a_literal_and_a_presenter_that_places_the_end() {
     let gaps = admit(&contract::compile(&horizontal).unwrap())
         .unwrap()
         .missing;
-    assert_eq!(gaps.get("list.window-axis"), Some(&1), "{gaps:?}");
+    let places = matches!(
+        Host::CURRENT,
+        Host::UIKit | Host::AppKit | Host::AndroidHybrid
+    );
+    let refusals = (!places).then_some(1);
+    assert_eq!(gaps.get("list.window-axis").copied(), refusals, "{gaps:?}");
     assert!(!gaps.contains_key("list.window-policy"));
     let refused = |plan: &Plan| {
         let missing = admit(&Plan::decode(&plan.encode()).unwrap())
@@ -358,10 +412,6 @@ fn window_start_requires_a_literal_and_a_presenter_that_places_the_end() {
         assert_eq!(missing.get("list.window-policy"), Some(&1), "{missing:?}");
     };
     let end = contract::compile(&source.replace(start, r#"scroll-start="end""#)).unwrap();
-    let places = matches!(
-        Host::CURRENT,
-        Host::UIKit | Host::AppKit | Host::AndroidHybrid
-    );
     assert_eq!(exact_core_link::emit(&end).is_ok(), places);
     assert_eq!(
         exact_core_link::emit_module_development(&end, false, false).is_ok(),

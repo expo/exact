@@ -140,7 +140,6 @@
         "implicit": true,
         "source": "https://developer.apple.com/documentation/uikit/uiaccessibilitytraits/image"
       },
-      "appkit": "implicit",
       "name_from": "author",
       "control": false
     },
@@ -614,7 +613,11 @@
     },
     {
       "name": "row",
-      "uikit": null,
+      "uikit": {
+        "feature": "accessibility",
+        "element": false,
+        "source": "A layout row groups cells for keyboard navigation. VoiceOver reads its children in place."
+      },
       "appkit": "",
       "name_from": "content",
       "control": false,
@@ -2612,8 +2615,8 @@
         [
           "editor_events",
           "u32",
-          [0, 255],
-          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently. Bit 4 ends editing from the keyboard accessory. Bit 5 cuts an edit at a grapheme boundary for maxlength. Bit 6 adds a minus key to the iOS decimal pad. Bit 7 enables system Find inside a text area."
+          [0, 511],
+          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently. Bit 4 ends editing from the keyboard accessory. Bit 5 cuts an edit at a grapheme boundary for maxlength. Bit 6 adds a minus key to the iOS decimal pad. Bit 7 enables system Find inside a text area. Bit 8 marks a search field with a cancel handler."
         ],
         [
           "content_sizing",
@@ -3613,6 +3616,9 @@
         ["matrix", "f32", {"repeat": 6}],
         ["pivot_x", "f32"],
         ["pivot_y", "f32"]
+      ],
+      "list_transition_fields": [
+        ["functions", "str"]
       ],
       "rows": "transforms",
       "exclusive_arena": "positions",
@@ -5762,9 +5768,15 @@
         ["scale_x", "f32", "finite_nonneg"],
         ["scale_y", "f32", "finite_nonneg"],
         ["bg_light", "u32"],
-        ["bg_dark", "u32"]
+        ["bg_dark", "u32"],
+        ["outline", "u32", [0, 3]],
+        ["outline_width", "f32", "finite_nonneg"],
+        ["outline_offset", "f32", "finite"],
+        ["outline_light", "u32"],
+        ["outline_dark", "u32"]
       ],
       "rules": {
+        "outline": "0 keeps the platform effect, 1 hides it, 2 draws the colour pair and 3 draws the control's tint.",
         "flags": "The opacity, scale and background bits of HoverFeedback for the element's own keyboard focus."
       }
     }

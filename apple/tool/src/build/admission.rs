@@ -84,6 +84,7 @@ pub(super) fn admit(
         let target = match action {
             _ if resident.is_some() => origin::Target::Resident,
             BuildAction::ModuleHost(..)
+            | BuildAction::PhoneHost
             | BuildAction::LinkSimulatorApp
             | BuildAction::LinkOwn(core_product::Own::Core | core_product::Own::DynamicCore)
             | BuildAction::LinkObserved(core_product::Own::Core) => origin::Target::Core,
@@ -122,7 +123,7 @@ pub(super) fn admit(
         // Only the scene of an account origin opens the inbox.
         let shares = shares && origin.as_ref().is_none_or(|o| o.account.is_some());
         manifest
-            .admit_data_actor(standalone, development)
+            .admit_data_actor(shares, development)
             .map_err(|why| Failure::finding(why, &fix))?;
         own.config.data_actor = manifest.data_actor();
         own.config.event_streams = (streams::rows(

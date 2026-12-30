@@ -43,6 +43,8 @@ def private_tools(chain, field, program, *args, run=dev.run, **kw):
     if field == "Keychain":
         args = ("find-identity", "-p", "codesigning", chain)
     if field == "codesign":
+        # A cold device link can outlast the temporary keychain's idle timeout.
+        tool("security", "unlock-keychain", "-p", "test", chain)
         args = ("--keychain", chain, *args)
     return run(field, program, *args, **kw)
 
@@ -220,6 +222,60 @@ class Publication(Identity):
         self.assertFalse(list(ios.glob(".exact-ios-stage-*")))
 
 
+class SourceSigning(Identity):
+    def test_source(self):
+        input()  # No host pack for either build.
+        app = self.root
+        out = app / ".exact/build/ios/device-signed"
+
+        def build(*profiles):
+            args = ["build", "ios", "--sdk", "device", "--sign-identity", self.pin, "--json"]
+            for profile in profiles:
+                args.extend(["--provisioning-profile", profile.name])
+            print(json.dumps([str(app), args]), flush=True)
+            return json.loads(input())
+
+        def profile(identifier):
+            path = app / (identifier + ".mobileprovision")
+            allowed = {**self.profile["Entitlements"], dev.APP: PREFIX + "." + identifier}
+            path.write_bytes(self.cms(plistlib.dumps(dict(self.profile, Entitlements=allowed))))
+            return path
+
+        def verify(bundle, identifier):
+            tool("codesign", "--verify", "--strict", bundle)
+            grants = plistlib.loads(tool("codesign", "-d", "--entitlements", "-", "--xml", bundle))
+            self.assertEqual(grants[dev.APP], PREFIX + "." + identifier)
+            return grants
+
+        repo = source.parents[3]
+        account = repo / "contract/tests/fixtures/account/app.json"
+        shutil.copy(account, app / "app.json")
+        shutil.copy(account.with_name("app.contract"), app / "app.contract")
+        notebook = json.loads(account.read_text())["app"]["id"]
+        wrong = build(self.path)
+        self.assertIn(notebook, wrong["findings"][0]["message"])
+        self.assertIn(dev.APP, wrong["findings"][0]["message"])
+        self.assertFalse(out.parent.exists())
+        signed = build(profile(notebook))
+        self.assertEqual(signed["verdict"], "pass", signed["findings"])
+        bundle = Path(signed["result"]["bundle"])
+        self.assertEqual(bundle.parent, out)
+        self.assertEqual(verify(bundle, notebook)[GROUPS], [PREFIX + "." + notebook])
+
+        control = repo / "modules/packages/media/tests/record-control"
+        for name in ["app.contract", "app.json"]:
+            shutil.copy(control / name, app / name)
+        voice = json.loads((app / "app.json").read_text())["app"]["id"]
+        signed = build(profile(voice), profile(voice + ".widgets"))
+        self.assertEqual(signed["verdict"], "pass", signed["findings"])
+        bundle = Path(signed["result"]["bundle"])
+        self.assertEqual(bundle.parent, out)
+        verify(bundle / "PlugIns/ExactWidgets.appex", voice + ".widgets")
+        verify(bundle, voice)
+        order = (app / "signed-bundles").read_text().splitlines()
+        self.assertEqual(order[-2:], ["ExactWidgets.appex", bundle.name])
+
+
 class LinkedExtensions(Identity):
     def test_signed_link(self):
         app = self.root
@@ -233,7 +289,7 @@ class LinkedExtensions(Identity):
         def build(*args):
             print(json.dumps([str(app), [*command, *args]]), flush=True)
             reply = input()
-            for item in [PHONE, self.pin, "widgets.mobileprovision", "share.mobileprovision"]:
+            for item in [PHONE, self.pin, "widgets.mobileprovision", "share.mobileprovision", "keyboard.mobileprovision"]:
                 self.assertNotIn(item, reply)
             return json.loads(reply)
 
@@ -248,9 +304,23 @@ component App:
   view:
     text searchParam(top(nav), "score")
 """)
+        keyboard = app / "Keyboard.appex"
+        keyboard.mkdir()
+        swift = app / "Keyboard.swift"
+        swift.write_text("import UIKit\n@objc(Keys) final class Keys: UIInputViewController {}")
+        tool("xcrun", "--sdk", "iphoneos", "swiftc", "-target", "arm64-apple-ios17.0",
+             "-application-extension", "-parse-as-library", "-Xlinker", "-e", "-Xlinker",
+             "_NSExtensionMain", "-Xlinker", "-no_adhoc_codesign", swift, "-o", keyboard / "Keys")
+        (keyboard / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": ID + ".keyboard", "CFBundleExecutable": "Keys",
+            "CFBundlePackageType": "XPC!", "CFBundleVersion": "1",
+            "NSExtension": {"NSExtensionPointIdentifier": "com.apple.keyboard-service",
+                            "NSExtensionPrincipalClass": "Keys"}
+        }))
         (app / "app.json").write_text(json.dumps({
             "app": {"id": ID, "name": "Test"},
-            "host": {"ios": {"widgetBundle": "Widgets", "minimumOS": "17.0"}},
+            "host": {"ios": {"widgetBundle": "Widgets", "minimumOS": "17.0",
+                             "extensions": [{"device": keyboard.name, "simulator": "sim/Keyboard.appex"}]}},
             "share_target": {"action": "/share", "params": {"text": "score"}}
         }))
         folder = app / "Widgets"
@@ -258,17 +328,35 @@ component App:
         sample = source.parents[1] / "tests/fixtures/widget-bundle/ios/Widgets/Streak.swift"
         (folder / "Streak.swift").write_text(sample.read_text().replace("struct Streak:", "@main struct Streak:"))
         group = "group." + ID + ".share"
+        plan = ["build", "ios", "--sdk", "device", "--unsigned", "--plan", "--json"]
+        print(json.dumps([str(app), plan]), flush=True)
+        planned = json.loads(input())["result"]["app_groups"]
+        self.assertEqual(planned, {ID: [group], ID + ".share": [group], ID + ".widgets": [],
+                                   ID + ".keyboard": []})
         profiles = {}
-        for name in ["app", "widgets", "share"]:
+        for name in ["keyboard", "widgets", "app", "share"]:
             path = app / (name + ".mobileprovision")
             identifier = ID if name == "app" else ID + "." + name
             allowed = {**self.profile["Entitlements"], dev.APP: PREFIX + "." + identifier}
-            if name != "widgets":
+            if name in ("app", "share"):
                 allowed[dev.APP_GROUPS] = [group]
             profiles[name] = dict(self.profile, Entitlements=allowed)
             path.write_bytes(self.cms(plistlib.dumps(profiles[name])))
             command.extend(["--provisioning-profile", path.name])
 
+        bad = dict(profiles["keyboard"], ProvisionedDevices=["OTHER"])
+        phone_profile = app / "keyboard.mobileprovision"
+        original = phone_profile.read_bytes()
+        phone_profile.write_bytes(self.cms(plistlib.dumps(bad)))
+        invalid = folder / "Invalid.swift"
+        invalid.write_text('#error("profile checks must precede compilation")')
+        refused = build()
+        invalid.unlink()
+        message = refused["findings"][0]["message"]
+        self.assertIn(ID + ".keyboard", message)
+        self.assertIn("ProvisionedDevices", message)
+        self.assertTrue((out / "Old.app").is_dir())
+        phone_profile.write_bytes(original)
         result = build()
         self.assertEqual(result["verdict"], "pass", result["findings"])
         self.assertEqual({p.name for p in out.iterdir()}, {"Test.app", "product.json"})
@@ -279,13 +367,22 @@ component App:
             self.assertTrue(data["signed"])
             self.assertFalse(data["distributable"])
         self.assertEqual(sum(record["ledger"].values()), sum(len(b) for b in files(bundle).values()))
-        for name, path in [("app", bundle), ("share", bundle / "PlugIns/ExactShare.appex"),
+        order = (app / "signed-bundles").read_text().splitlines()
+        self.assertLess(order.index(keyboard.name), order.index(bundle.name))
+        self.assertFalse((keyboard / "embedded.mobileprovision").exists())
+        tool("codesign", "--verify", "--deep", "--strict", bundle)
+        for name, path in [("keyboard", bundle / "PlugIns/Keyboard.appex"),
+                           ("app", bundle), ("share", bundle / "PlugIns/ExactShare.appex"),
                            ("widgets", bundle / "PlugIns/ExactWidgets.appex")]:
             tool("codesign", "--verify", "--strict", path)
             actual = plistlib.loads(tool("codesign", "-d", "--entitlements", "-", "--xml", path))
             allowed = profiles[name]["Entitlements"]
             self.assertEqual(actual[dev.APP], allowed[dev.APP])
+            if name == "keyboard":
+                self.assertEqual(actual, {dev.APP: allowed[dev.APP], dev.TEAM: TEAM, TASK: True})
             self.assertEqual(actual.get(dev.APP_GROUPS), allowed.get(dev.APP_GROUPS))
+            identifier = plistlib.loads((path / "Info.plist").read_bytes())["CFBundleIdentifier"]
+            self.assertEqual(actual.get(dev.APP_GROUPS, []), planned[identifier])
             self.assertEqual((path / "embedded.mobileprovision").read_bytes(),
                              (app / (name + ".mobileprovision")).read_bytes())
         before = files(out)
@@ -319,13 +416,13 @@ class Extensions(Identity):
             target = self.root / (identifier + ".mobileprovision")
             allowed = {**self.profile["Entitlements"], dev.APP: PREFIX + "." + identifier,
                        dev.APP_GROUPS: [group] if groups is None else groups}
-            profile = dict(self.profile, Entitlements=allowed, **changes)
+            profile = {**self.profile, "Entitlements": allowed, **changes}
             target.write_bytes(self.cms(plistlib.dumps(profile)))
             return target
 
         def prepare(*profiles):
             return dev.prepare(self.root / "out", self.root / "unsigned", profiles,
-                               self.pin, required, PHONE, {path: extension})
+                               self.pin, required, PHONE, {path: dict(executable=widget.stem, entitlements=extension)})
 
         order = []
 
@@ -346,6 +443,18 @@ class Extensions(Identity):
                     prepare(main, profile(wid, **change))
                 self.assertIn(wid, error.exception.fix)
                 self.assertIn(field, error.exception.fix)
+            other_team = {**self.profile["Entitlements"], dev.TEAM: PREFIX,
+                          dev.APP: PREFIX + "." + wid, dev.APP_GROUPS: [group]}
+            with self.assertRaisesRegex(dev.Refusal, "DeveloperCertificates") as error:
+                prepare(main, profile(wid, TeamIdentifier=[PREFIX], Entitlements=other_team))
+            self.assertIn(wid, error.exception.fix)
+            distinct = {**self.profile["Entitlements"], dev.APP: TEAM + "." + wid,
+                        GROUPS: [TEAM + ".*"], dev.APP_GROUPS: [group]}
+            different = profile(wid, ApplicationIdentifierPrefix=[TEAM], Entitlements=distinct)
+            prepare(main, different)
+            with patch.dict(extension, {GROUPS: [dev.PREFIX + ID]}):
+                with self.assertRaisesRegex(dev.Refusal, "ApplicationIdentifierPrefix"):
+                    prepare(main, different)
             second = profile(wid)
             unknown = profile(ID + ".other")
             for profiles in [(main,), (main, main), (main, self.path), (main, unknown), (main, second, unknown)]:
@@ -366,6 +475,11 @@ class Extensions(Identity):
             self.assertEqual(order, [])
             self.assertFalse(any(app.rglob("embedded.mobileprovision")))
             a.write_bytes(original[0])
+            changed = dict(plistlib.loads(original[1]), CFBundleExecutable="Other")
+            b.write_bytes(plistlib.dumps(changed))
+            with self.assertRaisesRegex(dev.Refusal, "CFBundleExecutable"):
+                dev.sign(app, [], snapshot)
+            self.assertEqual(order, [])
             b.write_bytes(original[1])
             dev.sign(app, [], snapshot)
             self.assertEqual(order, [widget, app])
@@ -902,7 +1016,14 @@ class Domains(Identity):
 
 if __name__ == "__main__":
     if sys.argv[1] == "sign":
-        with patch.object(dev, "run", partial(private_tools, sys.argv[2])):
+        chain = Path(sys.argv[2])
+        def signing_step(field, program, *args, **kw):
+            result = private_tools(chain, field, program, *args, **kw)
+            if field == "codesign":
+                with (chain.parent / "signed-bundles").open("a") as log:
+                    print(args[-1].name, file=log)
+            return result
+        with patch.object(dev, "run", signing_step):
             dev.main()
         sys.exit()
     if sys.argv[1] == "mac":
@@ -911,6 +1032,8 @@ if __name__ == "__main__":
         inputs = json.loads(sys.argv[2])
         domains = inputs["manifest"]["host"]["ios"]["associatedDomains"]
         suite = "Domains"
+    elif sys.argv[1] == "source":
+        suite = "SourceSigning"
     elif sys.argv[1] == "link":
         suite = "LinkedExtensions"
     elif sys.argv[1] == "extensions":

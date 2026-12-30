@@ -27,6 +27,9 @@ mod password;
 mod scenes;
 #[path = "account_simulator/scroller.rs"]
 mod scroller;
+#[allow(dead_code)]
+#[path = "support/socket.rs"]
+mod socket;
 #[path = "account_simulator/window_close.rs"]
 mod window_close;
 
@@ -683,16 +686,17 @@ fn seeded_missing_account_app_sources_are_refused_before_linking() {
 
 /// The loopback provider, on `port` (any when 0), signing in `account` without asking.
 fn provider(port: u16, account: &str) -> TestIdp {
-    TestIdp::listen(
-        port,
-        IdpConfig {
-            accounts: vec!["acct-a".into(), "acct-b".into()],
-            default_account: Some(account.into()),
-            allowed_callback_schemes: vec!["com.exact.notebookauth".into()],
-            ..IdpConfig::default()
-        },
-    )
-    .unwrap_or_else(|e| panic!("the provider on port {port}: {e}"))
+    TestIdp::listen(port, provider_config(account))
+        .unwrap_or_else(|e| panic!("the provider on port {port}: {e}"))
+}
+
+fn provider_config(account: &str) -> IdpConfig {
+    IdpConfig {
+        accounts: vec!["acct-a".into(), "acct-b".into()],
+        default_account: Some(account.into()),
+        allowed_callback_schemes: vec!["com.exact.notebookauth".into()],
+        ..IdpConfig::default()
+    }
 }
 
 fn port(idp: &TestIdp) -> u16 {
@@ -1034,6 +1038,185 @@ fn checkpoint(
         keychain,
     };
     (name, seen, frames)
+}
+
+#[test]
+#[ignore = "runs the account actor in a development app on the iOS Simulator"]
+fn account_actor_uses_the_sources_in_the_archive() {
+    let (send, connections) = mpsc::channel();
+    let idp = TestIdp::listen_with_upgrade(0, provider_config("acct-a"), Some(send)).unwrap();
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let public = format!("ws://{}", other.local_addr().unwrap());
+    let guide = std::fs::read_to_string(root().join("docs/site/pages/typescript.md")).unwrap();
+    let example = |name: &str| {
+        guide
+            .split_once(&format!("```ts {name}\n"))
+            .unwrap()
+            .1
+            .split_once("\n```")
+            .unwrap()
+            .0
+    };
+    let feed = example("feed.ts")
+        .replace(
+            "wss://chat.example.com",
+            &idp.issuer().replace("http:", "ws:"),
+        )
+        .replace("/live", "/api/me");
+    let app = notebook_at(port(&idp), |source| {
+        source
+            .replace(
+                "  action signIn:",
+                r#"  resource list = messages("general") when account.state == "signed-in" as shape string[] else empty()
+  mutation visits as shape number
+  derive count = match visits { case some(n) => n.toString(), case none => "Ready" }
+  action increment:
+    send visits = visit()
+  action signIn:"#,
+            )
+            .replace(
+                "    column gap=8:",
+                r#"    column gap=8:
+      text `Rows ${list.length}`
+      if failed(list):
+        text "Feed stopped"
+      text `Visits ${count}`
+      button "Count" press=increment"#,
+            )
+    });
+    let path = app.path().join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["dataActor"] =
+        serde_json::json!({"scope":"session-reset","sources":["visit","messages"]});
+    std::fs::write(path, manifest.to_string()).unwrap();
+    std::fs::write(app.path().join("newest.ts"), example("newest.ts")).unwrap();
+    let feed = feed
+        .replace(
+            "export const grants = \"",
+            "export const grants = \"net.fetch ORIGIN\\n",
+        )
+        .replace(
+            "ORIGIN",
+            &format!("{}\\nnet.websocket {public}", idp.issuer()),
+        )
+        .replace("const socket = new", "const socket = current = new")
+        .replace("try { push", "heard++\n      try { push");
+    std::fs::write(
+        app.path().join("app.ts"),
+        format!(
+            r#"import {{fetch}} from "exact:http"
+{feed}
+let heard = 0
+let current: WebSocket | undefined
+let n = 0
+function connect(url: string): Promise<void> {{
+  return new Promise<void>((resolve, reject) => {{
+    const socket = new WebSocket(url)
+    socket.onopen = () => resolve()
+    socket.onerror = () => reject(new Error("Connection failed"))
+  }})
+}}
+export async function visit(): Promise<number> {{
+  const response = await fetch("{0}/api/me", {{}})
+  if (response.status !== 200) return -1
+  if (n === 0) current?.send("next")
+  if (n === 1) current?.send("check")
+  if (n === 2) {{
+    if (heard !== 2) return -1
+    await connect("{1}/api/me")
+    await connect("{public}/public")
+  }}
+  return ++n
+}}"#,
+            idp.issuer(),
+            idp.issuer().replace("http:", "ws:")
+        ),
+    )
+    .unwrap();
+    let options = build::Options {
+        development: true,
+        ..OPTIONS
+    };
+    let entry = app.path().join("app.contract");
+    let product = build::build_path(options, "account-actor", &entry, true).unwrap();
+    let held = link::account_link(&link::link_map(&product)).unwrap();
+    assert!(held.iter().any(|s| s == "_exact_account_origin_begin"));
+
+    let driver = Driver::build_in(app.path().join("driver"));
+    let device = simulator::Simulator::fresh_named("f3-actor-live-apple").unwrap();
+    device.install(&product).unwrap();
+    let peer = std::thread::spawn(move || {
+        let (mut stream, key, token) = connections.recv_timeout(Duration::from_secs(120)).unwrap();
+        socket::accept(&mut stream, &key, "").unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        let (kind, text) = socket::receive(&mut stream).unwrap();
+        assert_eq!(kind, socket::TEXT);
+        assert!(text == b"general");
+        socket::send(&mut stream, socket::TEXT, br#"["one"]"#).unwrap();
+        let (kind, text) = socket::receive(&mut stream).unwrap();
+        assert_eq!(kind, socket::TEXT);
+        assert!(text == b"next");
+        // The next tap must refresh before sending on this same connection.
+        idp.expire_access();
+        socket::send(&mut stream, socket::TEXT, br#"["one","two"]"#).unwrap();
+        let (kind, text) = socket::receive(&mut stream).unwrap();
+        assert_eq!(kind, socket::TEXT);
+        assert!(text == b"check");
+        assert_eq!(idp.refreshes(), 1);
+        socket::send(
+            &mut stream,
+            socket::TEXT,
+            format!(r#"["{token}"]"#).as_bytes(),
+        )
+        .unwrap();
+        // The provider accepts an upgrade only with a current token.
+        let (mut renewed, key, fresh) = connections.recv_timeout(Duration::from_secs(60)).unwrap();
+        assert!(fresh != token);
+        socket::accept(&mut renewed, &key, "").unwrap();
+        // A different granted origin gets no bearer.
+        let (mut stream, _) = other.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        let request = socket::Request::read(&mut stream).unwrap();
+        assert!(request.header("Authorization").is_none());
+        request.accept(&mut stream, "").unwrap();
+        for mut stream in [renewed, stream] {
+            stream
+                .set_read_timeout(Some(Duration::from_secs(60)))
+                .unwrap();
+            let (kind, bytes) = socket::receive(&mut stream).unwrap();
+            assert_eq!(kind, socket::CLOSE);
+            assert_eq!(bytes, 1000_u16.to_be_bytes());
+            socket::send(&mut stream, socket::CLOSE, &bytes).unwrap();
+        }
+    });
+    driver.drive(
+        &device,
+        &product.identifier,
+        &[
+            "launch",
+            "tap Sign in",
+            "sheet required",
+            "wait Profile acct-a",
+            "wait Visits Ready",
+            "wait Rows 1",
+            "tap Count",
+            "wait Visits 1",
+            "wait Rows 2",
+            "tap Count",
+            "wait Visits 2",
+            "wait Feed stopped",
+            "tap Count",
+            "wait Visits 3",
+            "tap Sign out",
+            "wait Sign in",
+        ],
+    );
+    peer.join().unwrap();
 }
 
 #[test]

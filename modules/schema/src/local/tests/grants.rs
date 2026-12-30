@@ -955,6 +955,14 @@ fn remote_notification_is_fixed_in_the_signed_app() {
         .contains("remote-notification"));
     assert_ne!(plain.delivery_capabilities(), sync.delivery_capabilities());
     sync.check(&plain).unwrap();
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(exact_plan::Plan::default());
+    let body = builder.code(exact_plan::asm::Asm::new());
+    let action = builder.action("receive", &[], &[], body);
+    builder.module_event(("", NOTIFICATIONS), PUSH_MESSAGE, action, "wake", 1, 25_000);
+    let wake = inspect(&app.0, builder.plan(), Target::Ios).unwrap();
+    assert!(sync.check(&wake).unwrap_err().contains(PUSH_MESSAGE));
+    assert_ne!(sync.delivery_capabilities(), wake.delivery_capabilities());
+    wake.check(&sync).unwrap();
 }
 
 #[test]
@@ -998,4 +1006,39 @@ fn live_watch_pulse_needs_its_own_companion_even_without_grants() {
     watch["sync"] = serde_json::json!({"state":["saved"]});
     assert!(record(watch).unwrap_err().contains("watch.sync"));
     assert!(record(Value::Null).unwrap_err().contains("watch.source"));
+}
+
+#[test]
+fn face_tracking_requires_an_ios_camera_purpose() {
+    let app = App::new();
+    let id = "local/face-tracking";
+    for (path, source) in install::files("face-tracking").unwrap() {
+        app.file(&format!("modules/face-tracking/{path}"), &source);
+    }
+    let mut doc = serde_json::json!({"packages":[id],"grants":[]});
+    let record = || release_for(&app.0, Target::Ios, "avatar", &[id]);
+    app.file("app.json", &doc.to_string());
+    let error = record().unwrap_err();
+    assert!(error.contains("Add media.camera to app.json"), "{error}");
+    doc["grants"] = serde_json::json!(["media.camera"]);
+    app.file("app.json", &doc.to_string());
+    assert!(record().unwrap_err().contains("NSCameraUsageDescription"));
+    doc["apple"] =
+        serde_json::json!({"permissions":{"NSCameraUsageDescription":"Animate your avatar."}});
+    app.file("app.json", &doc.to_string());
+    record().unwrap();
+    let schema = load(&app.0, id, Target::Ios).unwrap();
+    let start = &schema.operations[0];
+    assert!(start.requires_user_activation && start.requires_foreground);
+    for target in [
+        Target::Macos,
+        Target::Android,
+        Target::Web,
+        Target::Linux,
+        Target::Windows,
+        Target::Tvos,
+    ] {
+        let error = load(&app.0, id, target).unwrap_err();
+        assert!(error.contains("startFaceTracking"), "{target:?}: {error}");
+    }
 }

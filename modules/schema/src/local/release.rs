@@ -24,6 +24,8 @@ pub struct Release {
     pub background_audio: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remote_notification: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub push_wakes: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub info_keys: BTreeMap<String, Value>,
 }
@@ -67,6 +69,9 @@ impl Release {
         if self.remote_notification {
             add("UIBackgroundModes", serde_json::json!(REMOTE_NOTIFICATION));
         }
+        if self.push_wakes {
+            add("event", serde_json::json!(PUSH_MESSAGE));
+        }
         for item in &self.info_keys {
             add("Info.plist", serde_json::json!(item));
         }
@@ -106,6 +111,9 @@ impl Release {
             return Err(format!(
                 "{id}: adding remote-notification requires a new binary"
             ));
+        }
+        if candidate.push_wakes && !self.push_wakes {
+            return Err(format!("{id}: adding pushmessage requires a new binary"));
         }
         if candidate.background_audio && !self.background_audio {
             return Err(format!(
@@ -474,6 +482,7 @@ fn selected_release(
         return Err(format!("{capture} uses speech.recognize with the microphone and can replace the audio session for {calls}. Remove {capture} or the provider requiring device.calls."));
     }
 
+    let push_wakes = target == Target::Ios && push_messages(plan);
     let remote_notification = target == Target::Ios && ios_remote_notification(&manifest, plan)?;
     let background_audio = if target == Target::Ios {
         // `inspect` has the plan and refuses a request that nothing plays for.
@@ -527,6 +536,7 @@ fn selected_release(
         protocol_routes,
         background_audio,
         remote_notification,
+        push_wakes,
         info_keys: info_keys(&manifest, target)?,
     })
 }

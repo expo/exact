@@ -28,7 +28,7 @@ pub(super) fn clipboard_sources(schema: &ModuleSchema) -> Vec<(&'static str, Cow
     if schema
         .operations
         .iter()
-        .any(|op| op.name == clipboard::WRITE_IMAGE)
+        .any(|op| op.name == clipboard::WRITE_IMAGE || op.name == local::clipboard::READ_IMAGE)
     {
         let files =
             include_str!("../../../hybrid/app/src/main/java/exact/android/images/AppFiles.kt");
@@ -75,6 +75,7 @@ pub(super) fn granted(
             local::sign_in_provider(plan, id, sign_in::schema(), Target::Android)
         }
         scanner::ID => local::scanner::linked(plan),
+        local::vision::PACKAGE_ID => local::vision::linked(plan, id),
         language_model::ID => local::language_model::linked(plan, id),
         _ => {
             exact_core_plan::native_tables::reads_audio_level(plan, local::reads_level)?;

@@ -54,7 +54,7 @@ pub(super) struct WindowState {
     pub(super) back_to_first_tab: bool,
     pub(super) webpage_origin: Option<String>,
     pub(super) intents: Vec<WindowIntent>,
-    pub(super) surface_messages: Vec<SurfaceMessage>,
+    pub(super) surface_messages: Vec<data::SurfaceCommand>,
     #[cfg(not(exact_core_no_std))]
     pub(super) app: Option<alloc::sync::Arc<app::ExactApp>>,
     #[cfg(not(exact_core_no_std))]
@@ -63,7 +63,10 @@ pub(super) struct WindowState {
     pub(super) seen_resets: u64,
     #[cfg(exact_android_open_url)]
     pub(super) android_launches: Vec<String>,
-    #[cfg(all(not(exact_core_no_std), any(exact_data_actor, not(exact_core_product))))]
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(exact_data_actor, exact_app_library, not(exact_core_product))
+    ))]
     pub(super) navigation_epoch: u64,
     #[cfg(not(exact_core_no_std))]
     pub(super) is_primary: bool,
@@ -829,6 +832,12 @@ impl<const SELECT: u32> PublicationState<SELECT> {
             if let Some((last, change)) = self.last.as_ref().zip(change.as_mut()) {
                 self.sites
                     .add_offsets(core, numbers, last, &mut change.updated);
+            }
+        }
+        #[cfg(all(exact_native, exact_window_rotors))]
+        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            if let Some((last, change)) = self.last.as_ref().zip(change.as_mut()) {
+                publication::rotors::refresh(core, numbers, last, &mut change.updated);
             }
         }
         let keyed = |row: &exact_core::scene_delta::TextNode| {
