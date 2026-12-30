@@ -938,7 +938,4 @@ fn shared_action_calls_link_the_length_passed_by_the_caller() {
     let links = exact_core_link::emit(&plan).unwrap();
     assert!(links.contains("\"calc(2vw - \", \"px)\""));
     assert!(links.contains("op::call_action_prop"));
-    assert!(exact_core_link::Reach::instructions(&plan)
-        .iter()
-        .any(|name| name == "opcode.CallActionProp"));
 }

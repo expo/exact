@@ -123,7 +123,8 @@ fn an_update_can_call_an_action_that_the_build_does_not_share() {
         .unwrap()
     };
     let (links, record) = release(&app(""), true);
-    assert!(links.contains(exact_plan::code_links::ACTION_CALLS));
+    // The core that checks the kinds of an update also runs a direct call.
+    assert!(links.contains(exact_plan::code_links::KINDS));
     assert_eq!(missing(&record, &app(&steps)), 0);
 }
 
