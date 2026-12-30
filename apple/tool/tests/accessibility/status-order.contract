@@ -22,6 +22,6 @@ component App:
         text role="status":
           text "10"
           text "%" font-weight=700
-        row role="status" aria-label="Idle" height=16
+        row role="status" aria-label=(stage == 1 ? "Idle" : "Active.") height=16
         row role="status" aria-label="Ready" height=16:
           text "Hidden" aria-hidden=true

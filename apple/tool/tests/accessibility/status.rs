@@ -710,12 +710,14 @@ fn order_receipts(log: &str, native: &str) -> Result<()> {
             .filter_map(|row| row.strip_prefix("post "))
             .collect()
     };
+    let initial = posted("initial");
     let (mount, change) = (posted("mount"), posted("change"));
-    if mount != ["Upper first", "10%", "Idle", "Ready"]
-        || change != ["Upper second", "Lower second", "Inner second"]
+    if initial != ["Lower first", "Outer", "Inner first"]
+        || mount != ["Upper first", "10%", "Idle", "Ready"]
+        || change != ["Upper second", "Lower second", "Inner second", "Active."]
     {
         return Err(format!(
-            "statuses are announced in the scene's order: mount {mount:?}, change {change:?}"
+            "unexpected status order at launch {initial:?}, mount {mount:?}, change {change:?}"
         )
         .into());
     }

@@ -665,16 +665,32 @@ import UIKit
       func statusProjection(
         _ scene: Snapshot, _ revision: Revision, moved: [UInt32], entries: [UInt32], inert: [UInt32]
       ) -> ([UInt32]) -> Void {
+        func isLive(_ role: SceneRole?) -> Bool {
+          role == .alert || role == .status
+        }
+        // A child leaving a live role rejoins its parent's message. Compare that
+        // message on both sides of the change, even if the child was empty.
+        var leaving = Set<UInt32>()
         let inputs =
           revision.nodes.map(\.node) + revision.roles.map(\.node) + revision.texts.map(\.node)
+          + revision.labels.compactMap { isLive(scene.role($0.node)) ? $0.node : nil }
           + revision.removals.compactMap { row -> UInt32? in
-            guard row.table == SceneTable.node.rawValue || row.table == SceneTable.text.rawValue
-            else { return nil }
-            return UInt32(exactly: row.key)
+            guard let id = UInt32(exactly: row.key) else { return nil }
+            switch row.table {
+            case SceneTable.node.rawValue, SceneTable.text.rawValue: return id
+            case SceneTable.label.rawValue: return isLive(scene.role(id)) ? id : nil
+            case SceneTable.authored.rawValue where isLive(scene.role(id)):
+              leaving.insert(id)
+              return id
+            default: return nil
+            }
           }
         let gates = revision.roles.filter { row in
-          hidesAccess(row.state) != accessHidden(row.node)
-            || SceneRole(rawValue: row.role)?.hidesChildren != scene.role(row.node).hidesChildren
+          let old = scene.role(row.node)
+          let next = SceneRole(rawValue: row.role)
+          if isLive(old) && !isLive(next) { leaving.insert(row.node) }
+          return hidesAccess(row.state) != accessHidden(row.node)
+            || next?.hidesChildren != old.hidesChildren
         }.map(\.node)
         let removedGates = revision.removals.compactMap { row -> UInt32? in
           guard let id = UInt32(exactly: row.key) else { return nil }
@@ -708,8 +724,7 @@ import UIKit
           var parents = Set<UInt32>()
           var groups: [UInt32] = []
           for id in changed where scene.node(id) != nil {
-            let role = scene.role(id)
-            if role == .alert || role == .status { continue }
+            if isLive(scene.role(id)) && !leaving.contains(id) { continue }
             var parent = scene.parent(id)
             while let ancestor = UInt32(exactly: parent), parents.insert(ancestor).inserted {
               let role = scene.role(ancestor)

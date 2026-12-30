@@ -9,6 +9,7 @@ enum SceneTable: UInt32 {
   case covered = 2
   case node = 3
   case text = 4
+  case label = 5
 }
 enum SceneKind: UInt32 {
   case box = 1
@@ -90,6 +91,7 @@ struct ExactSceneRemoval {
 final class Revision {
   var nodes: [ExactSceneNode] = []
   var roles: [ExactSceneAuthored] = []
+  var labels: [ExactSceneText] = []
   var texts: [ExactSceneText] = []
   var removals: [ExactSceneRemoval] = []
 }
@@ -98,6 +100,7 @@ final class Snapshot {
   var nodes: [UInt32: ExactSceneNode] = [:]
   var roles: [UInt32: SceneRole] = [:]
   var authoredRows: [UInt32: ExactSceneAuthored] = [:]
+  var labels: [UInt32: String] = [:]
   var texts: [UInt32: String] = [:]
   var parents: [UInt32: Int64] = [:]
   var childrenMap: [UInt32: [UInt32]] = [:]
@@ -107,7 +110,7 @@ final class Snapshot {
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func role(_ id: UInt32) -> SceneRole { roles[id] ?? .none }
   func text(_ id: UInt32) -> String { texts[id] ?? "" }
-  func name(_ id: UInt32) -> String { role(id) == .alert ? "" : text(id) }
+  func name(_ id: UInt32) -> String { labels[id] ?? (role(id) == .alert ? "" : text(id)) }
   func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
   func children(_ id: UInt32) -> [UInt32] { childrenMap[id] ?? [] }
   var blocked = false
@@ -489,6 +492,66 @@ struct AccessObsMain {
         && group.accessibilityElements as? [UIView] == [host.views[3]!], "visible button")
   }
 
+  static func checkStatusBox() {
+    let host = SessionView()
+    let scene = host.snapshot!
+    for id: UInt32 in 1...7 {
+      scene.nodes[id] = ExactSceneNode(node: id, generation: 1)
+    }
+    scene.nodes[1]?.kind = SceneKind.box.rawValue
+    scene.nodes[5]?.kind = SceneKind.box.rawValue
+    scene.roles = [1: .status, 2: .text, 3: .text, 4: .text, 5: .status, 6: .text, 7: .text]
+    scene.childrenMap = [1: [2, 3, 5], 3: [4, 6], 5: [7]]
+    scene.parents = [2: 1, 3: 1, 4: 3, 5: 1, 6: 3, 7: 5]
+    scene.texts = [2: "Progress", 4: "10", 6: "%", 7: "Busy."]
+
+    func expect(_ revision: Revision, _ expected: [String], _ update: () -> Void) {
+      host.postedStatuses = []
+      let post = host.statusProjection(scene, revision, moved: [], entries: [], inert: [])
+      update()
+      post([])
+      check(host.postedStatuses == expected, "expected \(expected), posted \(host.postedStatuses)")
+    }
+
+    let edit = Revision()
+    edit.texts = [ExactSceneText(node: 7)]
+    expect(edit, ["Done."]) { scene.texts[7] = "Done." }
+    edit.texts = [ExactSceneText(node: 4)]
+    expect(edit, ["Progress 20%"]) { scene.texts[4] = "20" }
+
+    scene.texts = [2: "Saved."]
+    let role = Revision()
+    role.roles = [ExactSceneAuthored(node: 5, role: SceneRole.group.rawValue)]
+    expect(role, []) { scene.roles[5] = .group }
+    role.roles = [ExactSceneAuthored(node: 5, role: SceneRole.alert.rawValue)]
+    expect(role, []) { scene.roles[5] = .alert }
+    role.roles = []
+    role.removals = [ExactSceneRemoval(key: 5, table: SceneTable.authored.rawValue)]
+    expect(role, []) { scene.roles[5] = nil }
+    role.removals = []
+    role.roles = [ExactSceneAuthored(node: 5, role: SceneRole.status.rawValue)]
+    role.texts = [ExactSceneText(node: 7)]
+    expect(role, ["Sending."]) {
+      scene.roles[5] = .status
+      scene.texts[7] = "Sending."
+    }
+    role.roles = [ExactSceneAuthored(node: 5, role: SceneRole.group.rawValue)]
+    expect(role, ["Saved. Sent."]) {
+      scene.roles[5] = .group
+      scene.texts[7] = "Sent."
+    }
+
+    scene.texts = [:]
+    scene.labels[1] = "Idle."
+    let label = Revision()
+    label.labels = [ExactSceneText(node: 1)]
+    expect(label, ["Ready."]) { scene.labels[1] = "Ready." }
+    let remove = Revision()
+    remove.removals = [ExactSceneRemoval(key: 1, table: SceneTable.label.rawValue)]
+    expect(remove, []) { scene.labels[1] = nil }
+    expect(label, ["Ready."]) { scene.labels[1] = "Ready." }
+  }
+
   static func main() {
     checkButtonSelection()
     checkGroup()
@@ -718,6 +781,7 @@ struct AccessObsMain {
     announceBanner(host, 1)
     check(host.postedStatuses == ["Retry", "Load failed"], "banner announcements out of order")
 
+    checkStatusBox()
     print("OBSERVATION_AND_LIVE_REGION_PASSED")
     exit(0)
   }
