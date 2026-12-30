@@ -54,7 +54,7 @@ function mountedReferences(records){
     if(!visible){
       visible=new Map();
       changes=new MutationObserver(()=>{});
-      changes.observe(r.getRootNode(),{subtree:true,childList:true,attributeFilter:['inert','data-route-pane','data-route-top']});
+      changes.observe(r.getRootNode(),{subtree:true,childList:true,attributeFilter:['id','inert','data-route-pane','data-route-top']});
     }else if(changes.takeRecords().length)visible.clear();
     if(!visible.has(nodes))visible.set(nodes,liveTargets(nodes));
     return visible.get(nodes);
