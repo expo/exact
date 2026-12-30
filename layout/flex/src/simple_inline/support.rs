@@ -289,7 +289,7 @@ pub(super) struct SimpleLine {
     pub(super) grow_total: f64,
     /// How many growing items a limit can hold, an item that its content widened counted again.
     pub(super) grow_clamped: u32,
-    pub(super) any_shrink: bool,
+    pub(super) shrinking: u32,
     /// Whether an item has `tried`.
     pub(super) unmeasured: bool,
     /// Whether a height that the line gets later can give an image another width.

@@ -126,7 +126,7 @@ fn flex_line(
     if free > 0 && line.grow_total > 0. {
         return grow_line(line, items, capacity, m.a);
     }
-    if free >= 0 || !line.any_shrink {
+    if free >= 0 || line.shrinking == 0 {
         // The minimums took the room of a line that grew without them.
         for it in items.iter_mut().filter(|_| line.unmeasured) {
             it.target = it.hypothetical;

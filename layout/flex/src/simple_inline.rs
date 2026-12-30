@@ -31,7 +31,7 @@ use height_readers::{reads_incoming_percent, reads_main};
 use leaf_cross::{
     column_baseline, cut_leaf_baseline, measure_leaf_cross, share_baselines, unwrap_leaf,
 };
-use patch::{resolve_flex_child_container, try_patch_prev_flex};
+use patch::{filled_its_row, resolve_flex_child_container, try_patch_prev_flex};
 use record::record_flex_child_obs;
 use support::{
     block_has_only_abs_children, breaks_at_new_width, child_layout_space, content_minimum,
@@ -69,6 +69,7 @@ fn solve_simple_flex_items(
     let single_line = s.flex_wrap == FlexWrap::Nowrap;
     let wrap_limit = c_inner[a];
     let prev = cold.prev;
+    let edits = cold.edits();
 
     let mut lines = crate::layout::SmallLines::one(SimpleLine::default());
     // The widest item that fits its content to the width a row takes from its items.
@@ -391,10 +392,11 @@ fn solve_simple_flex_items(
                 it.set_base_clamped(max[0].is_some_and(|m| max_w >= m));
                 (max_w - edges[0]).max(ZERO)
             } else if let Some(max_w) = (a == 0
-                && !automatic_min
+                && (!automatic_min || edits && tree.turn_epoch() == Some(cinfo.epoch))
                 && cs.flex_shrink > 0.
                 && cs.display == Display::Flex
-                && c_inner[0].is_some())
+                && c_inner[0].is_some()
+                && (!automatic_min || filled_its_row(it, n, prev, c_inner[0], ctx.arena)))
             .then(|| row_item_content_width(it, m, space.env, ctx, cold, budget, depth))
             .flatten()
             .filter(|w| {
@@ -680,7 +682,7 @@ fn solve_simple_flex_items(
         }
         it.through = cur.grow_total;
         if cs.flex_shrink > 0. {
-            cur.any_shrink = true;
+            cur.shrinking += 1;
         }
         let [m_before, m_after] = sides_along(a);
         if it.placed_apart() {
@@ -725,7 +727,7 @@ fn solve_simple_flex_items(
         let free = capacity - (line.hyp_sum - line.extras);
         if line.unmeasured
             || free > 0 && line.grow_total > 0.
-            || free < 0 && line.any_shrink
+            || free < 0 && line.shrinking > 0
             || m.has_image
         {
             let items = &mut items[line.start..line.end];

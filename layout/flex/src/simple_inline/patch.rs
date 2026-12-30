@@ -37,6 +37,23 @@ fn earlier_layout(
     Ok(found)
 }
 
+/// Whether the item took the whole `room` of its row in the previous layout. After an edit in it, it
+/// most likely shrinks again, and a layout at the width of its content would be for nothing. In a
+/// resize, or after an edit beside it, that layout still stands.
+pub(super) fn filled_its_row(
+    it: &SimpleItem,
+    idx: usize,
+    prev: Option<FragmentId>,
+    room: Option<U>,
+    arena: &FragmentArena,
+) -> bool {
+    let earlier = prev.and_then(|prev| arena.prev_child_at(prev, idx, it.node));
+    earlier.zip(room).is_some_and(|((id, _), room)| {
+        let width = arena.with(id, |f| f.size.width);
+        i64::from(width.raw()) + it.margin_sum(0) >= i64::from(room.raw())
+    })
+}
+
 /// Resolve a nested container flex item: try `prev` verbatim reuse, then `TX` cache lookup,
 /// then synchronous cold-inline solve. Updates `it.obs_serial` and `it.obs_reused_prev`.
 /// `again` is the item's fragment from earlier in this run.
