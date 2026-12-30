@@ -1228,6 +1228,11 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         let launch_transport = transport::should_link(transport, reloadable, &plan);
         let live_reads = reloadable || plan.has_live_sources();
         let account_live = live_reads && account;
+        sources.swift(
+            origin.as_ref().is_some_and(|o| !o.account_actor.is_empty())
+                && super::app_http(app_bytecode.as_deref()),
+            "account-origin/swift/ActorHTTP",
+        );
         sources.swift(account_live, "transport/ReplyProtocol");
         sources.swift(account_live, "account-origin/swift/AccountOriginProtocol");
         if hooks.source_pictures {

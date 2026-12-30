@@ -1,14 +1,21 @@
 export function implementation(context, host = globalThis) {
-  let opening, access, closes = 0, notes = [], missed = 0;
+  let opening, access, closes = 0, notes = [], controls = [], missed = 0;
   // The inputs the app wants, also while they open.
   const lines = new Map();
   function add(id, key, velocity, down, clockMs) {
-    if (notes.length < 512)
+    if (notes.length + controls.length < 512)
       notes.push({input: id, channel: (key >> 7) + 1, note: key & 127, velocity, down, clockMs});
     else missed++;
   }
   function hear({input: {id}, held}, {data: [status, note, velocity], timeStamp}) {
     const kind = status >> 4;
+    if (kind === 11) {
+      if (notes.length + controls.length < 512)
+        controls.push({input: id, channel: (status & 15) + 1, controller: note, value: velocity,
+          clockMs: timeStamp, notesBefore: notes.length});
+      else missed++;
+      return;
+    }
     if (kind !== 8 && kind !== 9) return;
     const down = kind === 9 && velocity > 0, key = (status & 15) << 7 | note;
     if (down) held.add(key);
@@ -29,6 +36,7 @@ export function implementation(context, host = globalThis) {
     opening = access = null;
     closes++;
     notes = [];
+    controls = [];
     missed = 0;
   }
   const present = () => [...access?.inputs.values() ?? []].filter(input => input.state === "connected");
@@ -75,9 +83,10 @@ export function implementation(context, host = globalThis) {
     readMidi() {
       const read = {
         inputs: present().map(({id, name}) => ({id, name: name ?? "", connected: Boolean(lines.get(id)?.ready)})),
-        notes, missed,
+        notes, controls, missed,
       };
       notes = [];
+      controls = [];
       missed = 0;
       return read;
     },

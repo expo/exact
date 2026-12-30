@@ -208,13 +208,17 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
         )
     } else {
         (
-            "`paste=` needs a `textarea` or a one-line text `input` on macOS",
-            "Move `paste=` to the `textarea` or `input` that takes the keyboard. Password, search and `multiple` inputs keep AppKit's paste.",
+            "`paste=` needs a bound `list`, a `textarea` or a one-line text `input` on macOS",
+            "Add `bind=` to the virtualized list or move `paste=` to the `textarea` or `input` that takes the keyboard. Password, search and `multiple` inputs keep AppKit's paste.",
         )
     };
     report(
         pasted
-            .filter(|(_, node)| is_origin || !exact_core_plan::hears_paste(plan, node))
+            .filter(|(_, node)| {
+                is_origin
+                    || (!exact_core_plan::hears_paste(plan, node)
+                        && exact_core_plan::lists::selection(plan, node).is_none())
+            })
             .map(|(id, _)| AdmissionSite::Node(id))
             .collect(),
         "handlers.event.paste",

@@ -6,6 +6,7 @@
 
 use crate::exact_runner::{DataError, DataSource, Event, Runner, Value};
 use crate::exact_runner::{Frame, Kernel, Offer};
+use crate::folder::Folder;
 use exact_kernel_style::{PropId, StyleId};
 
 struct NoData;
@@ -625,8 +626,7 @@ fn a_destructive_button_that_opens_a_confirmation_is_no_swipe() {
 /// advice belongs to the target, also beside an error.
 #[test]
 fn the_swipe_advice_follows_the_checked_platform_through_both_compiles() {
-    let dir = std::env::temp_dir().join(format!("exact-swipe-advice-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     let manifest = r#"{"app":{"id":"org.example.swipe","name":"Swipe"}}"#;
     std::fs::write(dir.join("app.json"), manifest).unwrap();
@@ -657,7 +657,6 @@ fn the_swipe_advice_follows_the_checked_platform_through_both_compiles() {
         found.len() == 1 && found[0].contains("macOS offers it"),
         "{found:?}"
     );
-    std::fs::remove_dir_all(dir).unwrap();
 
     let broken = app(&format!(
         "column\n  button \"No\" press=(notes.length > 1 ? remove(\"1\") : remove(\"2\"))\n  list flex=1\n    for n in notes key=n.id\n      {button}"
