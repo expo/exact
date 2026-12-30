@@ -52,11 +52,31 @@ fn comment_runs_follow_typing_and_undo() -> Result<()> {
     };
     store.decorate(text, vec![run.clone()])?;
     let inherited = pixels()?;
-    store.decorate(text, vec![Decoration { rgba: 0xff, ..run }])?;
+    store.decorate(
+        text,
+        vec![Decoration {
+            rgba: 0xff,
+            ..run.clone()
+        }],
+    )?;
     assert!(
         pixels()? == inherited,
         "a run without a colour must inherit the field ink"
     );
+    store.decorate(
+        text,
+        vec![Decoration {
+            rgba: 0x15803d00,
+            ..run.clone()
+        }],
+    )?;
+    assert!(pixels()? == inherited, "zero alpha must inherit field ink");
+    for weight in [0, 1000] {
+        let mut invalid = run.clone();
+        invalid.source.as_mut().unwrap().weight = Some(weight);
+        store.decorate(text, vec![invalid])?;
+        pixels()?;
+    }
     check_typeface_and_contrast(hwnd, field, area)?;
     check_deferred_underline(hwnd, field, area)?;
     let mut comment = Decoration {
@@ -91,6 +111,13 @@ fn comment_runs_follow_typing_and_undo() -> Result<()> {
     for range in [11..14, 11..18] {
         store.select_span(range)?;
         store.insert("")?;
+        let deleted = store.value()?;
+        let after = pixels()?;
+        store.decorate(&deleted, vec![])?;
+        assert!(store.undo()?);
+        assert!(store.redo()?);
+        assert_eq!(store.value()?, deleted);
+        assert!(pixels()? == after);
         assert!(store.undo()?);
         assert_eq!(store.value()?, text);
         store.select_span(11..11)?;
@@ -184,9 +211,10 @@ fn check_typeface_and_contrast(hwnd: HWND, field: Field, area: RECT) -> Result<(
     };
     styled.decorate(sample, vec![run.clone()])?;
     assert!(render()? == upright);
+    run.rgba = 0x15803dff;
     run.source.as_mut().unwrap().background = 0xffee22ff;
     styled.decorate(sample, vec![run.clone()])?;
-    line.keep_hint_color();
+
     line.set_contrast(Some(Contrast {
         paper: COLORREF(0),
         text: COLORREF(0xffffff),
@@ -194,6 +222,17 @@ fn check_typeface_and_contrast(hwnd: HWND, field: Field, area: RECT) -> Result<(
     let contrast = render()?;
     assert!(!contrast.contains(&0x22eeff));
     assert!(contrast.contains(&0xffffff));
+    line.keep_hint_color();
+    let authored = render()?;
+    assert!(authored.contains(&0x22eeff));
+    assert!(authored.contains(&0x3d8015));
+    styled.select_span(0..7)?;
+    let selected = render()?;
+    assert!(selected.contains(&unsafe { GetSysColor(COLOR_HIGHLIGHT) }));
+    assert!(selected.contains(&unsafe { GetSysColor(COLOR_HIGHLIGHTTEXT) }));
+    assert!(!selected.contains(&0x22eeff));
+    assert!(!selected.contains(&0x3d8015));
+    styled.select_span(0..0)?;
     line.set_contrast(None);
     assert!(render()?.contains(&0x22eeff));
 
@@ -215,6 +254,7 @@ fn check_deferred_underline(hwnd: HWND, field: Field, area: RECT) -> Result<()> 
     };
     wrapped.decorate(&long, vec![run.clone()])?;
     let interactive = Line::interactive(hwnd)?;
+    assert!(interactive.multithread_protected()?);
     layout::draw_at(hwnd, &interactive, &wrapped, area, 96)?;
     let clipped = readback::pixels_across(hwnd, area, 200)?;
     line.paint(&wrapped, area, 96)?;

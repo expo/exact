@@ -226,9 +226,24 @@ impl Line {
         }
     }
 
-    /// Keep the placeholder colour when a form supplies its own palette.
+    /// Keep placeholder and source colours when a form supplies its own palette.
     pub fn keep_hint_color(&self) {
-        self.own_colors.set(true);
+        if !self.own_colors.replace(true) {
+            self.rendered.take();
+        }
+    }
+
+    #[cfg(feature = "decorations")]
+    pub fn multithread_protected(&self) -> Result<bool> {
+        use windows_core::Interface;
+        unsafe {
+            Ok(self
+                .target
+                .GetFactory()?
+                .cast::<ID2D1Multithread>()?
+                .GetMultithreadProtected()
+                .as_bool())
+        }
     }
 
     pub fn factory(&self) -> &IDWriteFactory {
@@ -305,15 +320,6 @@ impl Line {
             let shared =
                 cfg!(any(feature = "markdown", feature = "decorations")) && prepare.is_some();
             let target = Self::software(shared)?;
-            #[cfg(all(debug_assertions, feature = "decorations"))]
-            if prepare.is_some() {
-                use windows_core::Interface;
-                debug_assert!(target
-                    .GetFactory()?
-                    .cast::<ID2D1Multithread>()?
-                    .GetMultithreadProtected()
-                    .as_bool());
-            }
             let ink = target.CreateSolidColorBrush(&color(0), None)?;
             Ok(Self {
                 contrast: Cell::default(),
@@ -521,7 +527,9 @@ impl Line {
                         #[cfg(feature = "decorations")]
                         if let Some(style) = &span.source {
                             visit |= style.underline;
-                            let foreground = if span.rgba == 0 {
+                            let tint =
+                                tint.filter(|_| selected.is_some() || !self.own_colors.get());
+                            let foreground = if span.rgba as u8 == 0 {
                                 ink.GetColor()
                             } else {
                                 rgba(span.rgba)

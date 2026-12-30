@@ -49,7 +49,7 @@ pub(super) fn layout(
             #[cfg(feature = "decorations")]
             if let Some(style) = &span.source {
                 if let Some(weight) = style.weight {
-                    layout.SetFontWeight(DWRITE_FONT_WEIGHT(weight.into()), range)?;
+                    layout.SetFontWeight(DWRITE_FONT_WEIGHT(weight.clamp(1, 999).into()), range)?;
                 }
                 if style.normal {
                     layout.SetFontStyle(DWRITE_FONT_STYLE_NORMAL, range)?;
