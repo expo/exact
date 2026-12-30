@@ -25,7 +25,7 @@ fn kind(dir: &std::path::Path, contract: &str) {
 #[test]
 fn a_flex_row_the_build_refuses_first_is_refused_first() {
     kind(
-        &reading("rows-short-flex"),
+        &reading(),
         "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column flex=\"1 1 gap\" padding=\"gap\"\n      Card()\n",
     );
 }
@@ -34,21 +34,21 @@ fn a_flex_row_the_build_refuses_first_is_refused_first() {
 /// literals, each refused as the build refuses its longhand.
 #[test]
 fn a_shorthands_longhand_is_refused_as_the_build_refuses_it() {
-    for (name, row) in [
-        ("rows-short-margin", "margin=\"gap 4px\""),
-        ("rows-short-choice", "flex=(on ? \"1 1 gap\" : \"1 1 4px\")"),
+    for row in [
+        "margin=\"gap 4px\"",
+        "flex=(on ? \"1 1 gap\" : \"1 1 4px\")",
     ] {
         kind(
-            &reading(name),
+            &reading(),
             &format!("use Card from \"@acme/reading\"\ncomponent App\n  state on = true\n  view\n    column {row}\n      Card()\n"),
         );
     }
     kind(
-        &reading("rows-short-columns"),
+        &reading(),
         "use Card from \"@acme/reading\"\ncomponent App\n  view\n    view columns=\"gap 2\"\n      Card()\n",
     );
     same_words(
-        &reading("rows-short-border"),
+        &reading(),
         DESIGN,
         "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column border=\"1px solid ink\"\n      Card()\n",
         json!({"op": "set-token", "name": "ink", "value": "4px"}),
@@ -60,7 +60,7 @@ fn a_shorthands_longhand_is_refused_as_the_build_refuses_it() {
 #[test]
 fn a_styles_flex_row_is_judged_where_it_is_applied() {
     kind(
-        &reading("rows-short-style"),
+        &reading(),
         "use Card from \"@acme/reading\"\nstyle Grow\n  flex=\"1 1 gap\"\ncomponent App\n  view\n    column class=Grow\n      Card()\n",
     );
 }
@@ -70,7 +70,7 @@ fn a_styles_flex_row_is_judged_where_it_is_applied() {
 /// build` reports it.
 #[test]
 fn a_choice_of_shorthands_is_refused_with_the_builds_first_words() {
-    let dir = reading("rows-short-both");
+    let dir = reading();
     let design = "forma t\n\ntheme\n  ink = #111111\n  gap = 8px\n  bad = 8px\n";
     let contract = "use Card from \"@acme/reading\"\ncomponent App\n  state on = true\n  view\n    column flex=(on ? \"1 1 gap\" : \"1 1 bad\")\n      Card()\n";
     std::fs::write(dir.join("app.forma"), design).unwrap();
@@ -107,7 +107,6 @@ fn a_choice_of_shorthands_is_refused_with_the_builds_first_words() {
         ),
         "{w}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A choice with a `none` arm, which lowering expands as a clear, and a token an
@@ -116,12 +115,12 @@ fn a_choice_of_shorthands_is_refused_with_the_builds_first_words() {
 #[test]
 fn a_none_arm_and_an_expansions_own_text_are_judged() {
     kind(
-        &reading("rows-short-none"),
+        &reading(),
         "use Card from \"@acme/reading\"\ncomponent App\n  state on = true\n  view\n    column flex=(on ? \"1 1 gap\" : none) padding=\"gap\"\n      Card()\n",
     );
     let design = "forma t\n\ntheme\n  ink = #111111\n  auto = 8px\n";
     same_words(
-        &reading("rows-short-auto"),
+        &reading(),
         design,
         "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column flex=\"none\" width=\"auto\"\n      Card()\n",
         json!({"op": "set-token", "name": "auto", "value": "2"}),

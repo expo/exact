@@ -2,17 +2,7 @@
 //! into a `transition` or `animation` value at build, so the plan holds the
 //! values, a `when` on one is refused, and an edit to one rebuilds.
 
-use std::path::PathBuf;
-
-fn app(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("exact3-motion-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    for (file, text) in files {
-        std::fs::write(dir.join(file), text).unwrap();
-    }
-    dir.join("app.contract")
-}
+use crate::folder::Folder;
 
 const DESIGN: &str =
     "forma t\n\ntheme\n  duration.fast = 150ms\n  easing.standard = cubic-bezier(0.2, 0, 0, 1)\n";
@@ -20,7 +10,7 @@ const VIEW: &str = "keyframes appear\n  from opacity=0\n  to opacity=1\n\ncompon
 
 #[test]
 fn a_motion_token_is_written_into_its_transition_and_animation() {
-    let path = app("rows", &[("app.forma", DESIGN), ("app.contract", VIEW)]);
+    let path = Folder::app(&[("app.forma", DESIGN), ("app.contract", VIEW)]);
     let plan = contract::compile_path(&path).unwrap();
     let strings: Vec<&str> = plan.strings.iter().collect();
     assert!(
@@ -49,25 +39,19 @@ fn a_motion_token_is_written_into_its_transition_and_animation() {
 #[test]
 fn a_motion_token_varies_by_no_axis_and_is_no_other_rows() {
     let varying = "forma t\n\naxes\n  density = regular | compact\n\ntheme\n  duration.fast = 150ms\n    when density=compact: 100ms\n";
-    let path = app(
-        "axis",
-        &[
-            ("app.forma", varying),
-            ("app.contract", "component App\n  view\n    text \"a\"\n"),
-        ],
-    );
+    let path = Folder::app(&[
+        ("app.forma", varying),
+        ("app.contract", "component App\n  view\n    text \"a\"\n"),
+    ]);
     let e = contract::compile_path(&path).unwrap_err();
     assert_eq!(e.id, "forma-motion-axis", "{e:?}");
-    let path = app(
-        "other-row",
-        &[
-            ("app.forma", DESIGN),
-            (
-                "app.contract",
-                "component App\n  view\n    column padding=\"duration.fast\"\n      text \"a\"\n",
-            ),
-        ],
-    );
+    let path = Folder::app(&[
+        ("app.forma", DESIGN),
+        (
+            "app.contract",
+            "component App\n  view\n    column padding=\"duration.fast\"\n      text \"a\"\n",
+        ),
+    ]);
     let e = contract::compile_path(&path).unwrap_err();
     assert_eq!(e.id, "forma-kind", "{e:?}");
 }
@@ -87,7 +71,7 @@ component App:
     column animation=(on ? intro(mode) : "none") transition=slide(on):
       text fade()
 "#;
-    let path = app("helpers", &[("app.forma", DESIGN), ("app.contract", view)]);
+    let path = Folder::app(&[("app.forma", DESIGN), ("app.contract", view)]);
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     let strings: Vec<&str> = plan.strings.iter().collect();
     for expected in [
@@ -146,7 +130,7 @@ fn a_motion_edit_proposes_a_rebuild() {
 fn a_motion_token_is_written_wherever_it_stands_before_anything_reads_it() {
     let design = "forma t\n\ntheme\n  duration.fast = 150ms\n  easing.standard = cubic-bezier(0.2, 0, 0, 1)\n";
     let view = "keyframes fast\n  from opacity=0\n  to opacity=1\n\ncomponent App\n  state on = true\n  view\n    column transition=\"1s opacity\"\n      text \"a\" transition=\"duration.fast opacity\"\n      text \"b\" animation=\"fast duration.fast\" animation-fill-mode=\"forwards\"\n      text \"c\" transition=`opacity ${on ? \"1s\" : \"2s\"} duration.fast`\n      text \"d\" animation=\"fast duration.fast easing.standard\"\n      Card(t=\"opacity duration.fast\", d=\"duration.fast\")\n\ncomponent Card\n  props\n    t: string\n    d: string\n  view\n    column transition=t\n      text \"e\" animation-name=\"fast\" animation-duration=d\n";
-    let path = app("places", &[("app.forma", design), ("app.contract", view)]);
+    let path = Folder::app(&[("app.forma", design), ("app.contract", view)]);
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     let strings: Vec<&str> = plan.strings.iter().collect();
     assert!(strings.contains(&"1s opacity"), "{strings:?}");
@@ -169,22 +153,16 @@ fn a_motion_token_is_written_wherever_it_stands_before_anything_reads_it() {
 /// tokens written in; an inline `theme` (undotted names) declares none.
 #[test]
 fn an_undotted_name_is_refused_and_a_profile_keeps_substitution() {
-    let path = app(
-        "undotted",
-        &[
-            ("app.forma", "forma t\n\ntheme\n  fast = 150ms\n"),
-            ("app.contract", "component App\n  view\n    text \"a\"\n"),
-        ],
-    );
+    let path = Folder::app(&[
+        ("app.forma", "forma t\n\ntheme\n  fast = 150ms\n"),
+        ("app.contract", "component App\n  view\n    text \"a\"\n"),
+    ]);
     let e = contract::compile_path(&path).unwrap_err();
     assert_eq!(e.id, "forma-motion-name", "{e:?}");
     let profiled =
         "forma t\n\ntheme\n  ink = color(--brand 0.1 0.2 0.3 0.4)\n  duration.fast = 150ms\n";
     let view = "color-profile --brand src=\"assets/brand.icc\"\n\nkeyframes appear\n  from opacity=0\n  to opacity=1\n\ncomponent App\n  view\n    text \"a\" animation-name=\"appear\" animation-duration=\"duration.fast\" color=\"ink\"\n";
-    let path = app(
-        "profiled",
-        &[("app.forma", profiled), ("app.contract", view)],
-    );
+    let path = Folder::app(&[("app.forma", profiled), ("app.contract", view)]);
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(
         !plan.strings.iter().any(|s| s.contains("duration.fast")),
@@ -206,7 +184,7 @@ fn uses_finds_a_motion_tokens_sites_from_the_loader() {
     let view = format!(
         "use Spinner from \"./lib/ui.contract\"\n{VIEW}      // transition=\"opacity duration.fast\"\n      Card(t=\"opacity duration.quick\")\n      Spinner()\n\ncomponent Card\n  props\n    t: string\n  view\n    column transition=t\n      text \"c\"\n"
     );
-    let path = app("uses", &[("app.forma", &design), ("app.contract", &view)]);
+    let path = Folder::app(&[("app.forma", &design), ("app.contract", &view)]);
     std::fs::create_dir_all(path.with_file_name("lib")).unwrap();
     std::fs::write(
         path.with_file_name("lib").join("ui.contract"),
@@ -238,8 +216,7 @@ fn uses_finds_a_motion_tokens_sites_from_the_loader() {
 /// (scoping reads the value after the token is written in).
 #[test]
 fn a_used_files_animation_keeps_its_own_keyframes() {
-    let path = app(
-        "scoped",
+    let path = Folder::app(
         &[
             ("app.forma", DESIGN),
             ("app.contract", "use Spinner from \"./lib/ui.contract\"\nkeyframes spin\n  to opacity=0\ncomponent App\n  view\n    column\n      text \"a\" animation=\"spin 1s\"\n      Spinner()\n"),
@@ -268,7 +245,7 @@ fn a_used_files_animation_keeps_its_own_keyframes() {
 #[test]
 fn an_exit_animation_a_layout_transition_and_a_keyframes_timing_take_tokens() {
     let view = "keyframes appear\n  from opacity=0 animation-timing-function=\"easing.standard\"\n  to opacity=1\n\ncomponent App\n  state on = true\n  view\n    column -exact-layout-transition=\"duration.fast easing.standard\"\n      if on\n        text \"a\" -exact-exit-animation=\"appear duration.fast\"\n";
-    let path = app("copies", &[("app.forma", DESIGN), ("app.contract", view)]);
+    let path = Folder::app(&[("app.forma", DESIGN), ("app.contract", view)]);
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     let strings: Vec<&str> = plan.strings.iter().collect();
     assert!(
@@ -285,7 +262,7 @@ fn an_exit_animation_a_layout_transition_and_a_keyframes_timing_take_tokens() {
 #[test]
 fn an_easing_longhand_a_hole_and_a_folded_keyframe_take_tokens() {
     let view = "keyframes fade:\n  from opacity=0 animation-timing-function=curve()\n  to opacity=1\n\nfn curve() -> string = \"easing.standard\"\n\ncomponent App:\n  state name = \"fade\"\n  state on = true\n  view:\n    column animation=`'${name}' duration.fast`:\n      text \"a\" animation-name=\"fade\" animation-timing-function=\"easing.standard\"\n      Card(d=\"duration.fast\")\n      text \"c\" transition=`opacity ${on ? \"duration.fast\" : \"1s\"}`\n      text \"d\" transition=\"opacity \" + \"duration.fast\"\n\ncomponent Card:\n  props:\n    d: string\n  view:\n    text \"b\" transition=`opacity ${d}`\n";
-    let path = app("round3", &[("app.forma", DESIGN), ("app.contract", view)]);
+    let path = Folder::app(&[("app.forma", DESIGN), ("app.contract", view)]);
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     let strings: Vec<&str> = plan.strings.iter().collect();
     assert!(

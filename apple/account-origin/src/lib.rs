@@ -22,6 +22,8 @@ mod ffi;
 mod files;
 mod host;
 mod launch;
+#[cfg(all(feature = "account-actor", target_vendor = "apple"))]
+mod route;
 mod startup;
 mod view;
 mod windows;
