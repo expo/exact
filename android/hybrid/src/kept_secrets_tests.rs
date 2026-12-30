@@ -134,3 +134,71 @@ fn losing_the_key_makes_the_value_absent_until_the_next_write() {
     assert_eq!(files.write("entry", Some(None), Some("")), Ok(true));
     assert_eq!(files.read("entry"), Ok(Some(String::new())));
 }
+
+#[test]
+fn queries_read_each_time_and_keep_only_live_answers() {
+    use exact_data_seam::{Answer, DataError, DataSource, Store, Value};
+    use exact_engine_api::Reply;
+    use exact_engine_carrier::{Adapter, While};
+    const GRANTS: &str = "secret.keep token";
+    struct Counter;
+    impl DataSource for Counter {
+        fn grants(&self) -> &str {
+            GRANTS
+        }
+        fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
+            Err(DataError::UnknownSource(name.into()))
+        }
+        fn answer(
+            &mut self,
+            store: &mut Store,
+            name: &str,
+            _: &[Value],
+        ) -> Result<Answer, DataError> {
+            let count = store.get("token").unwrap_or("0").parse::<u32>().unwrap() + 1;
+            store.set("token", &count.to_string())?;
+            match name {
+                "fail" => return self.query(name, &[]).map(Answer::Now),
+                "outside" => {
+                    store.get("other");
+                }
+                _ => {}
+            }
+            Ok(Value::Number(count.into()).into())
+        }
+    }
+    let (dir, _) = store();
+    let session = || {
+        let mut source = Adapter(Counter);
+        let mut host = super::live::Queries {
+            grants: GRANTS,
+            files: Ok(KeptFiles::new(Fake, dir.path().join("exact.secrets"))),
+        };
+        move |name: &str| {
+            let checks = std::cell::Cell::new(0);
+            let waits = || {
+                checks.set(checks.get() + 1);
+                name != "cancel" || checks.get() <= 2
+            };
+            let Reply::Called(result) = source.answer_with(
+                name,
+                &Value::list(vec![]).to_bytes(),
+                &mut While(&mut host, &waits),
+            ) else {
+                panic!()
+            };
+            result.map(|bytes| Value::from_bytes(&bytes).unwrap())
+        }
+    };
+    let mut first = session();
+    assert_eq!(first("count").unwrap(), Value::Number(1.));
+    let mut second = session();
+    assert_eq!(second("count").unwrap(), Value::Number(2.));
+    assert!(first("fail").is_err());
+    assert!(first("outside")
+        .unwrap_err()
+        .message
+        .contains("secret other is not granted"));
+    assert!(first("cancel").is_err());
+    assert_eq!(first("count").unwrap(), Value::Number(3.));
+}

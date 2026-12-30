@@ -183,7 +183,7 @@ pub(super) fn select_collection(
         at_collection("The iOS collection host cannot collect frame_health. \
             Set frame_health.mode to \"off\" in app.json.".into()));
     reject_if!(super::app_code::file(&compiled.directory).is_some() =>
-        at_collection(super::app_code::NO_COLLECTIONS.into()));
+        at_collection(super::app_code::no_collections(super::app_code::file_name_in(&compiled.directory))));
     let account = super::account_origin::select_for(&compiled.directory, &compiled.plan, true)
         .map_err(at_collection)?;
     let (plan, mut origin) =

@@ -214,12 +214,11 @@ pub(crate) fn binding_inputs(
     // Keep instruction adjacency while traversing conditional derives. Pulling
     // one here could evaluate an untaken branch and change its refusal boundary.
     let mut lexical = false;
-    let mut pending = vec![(code, 0, &root)];
+    let mut pending = Vec::new();
     let mut seen = BTreeSet::new();
-    while let Some((code, offset, body)) = pending.pop() {
-        if !seen.insert((code.offset, code.len, offset)) {
-            continue;
-        }
+    let expand = root.conditional || scope.component_def.is_some();
+    let mut first = Some((code, 0, &root));
+    while let Some((code, offset, body)) = first.take().or_else(|| pending.pop()) {
         for &(op, operand, ref suffix) in &body.reads {
             let id = operand as u32;
             let depth = || operand + u64::from(offset);
@@ -251,16 +250,17 @@ pub(crate) fn binding_inputs(
                 }
                 Opcode::LoadDerive => {
                     let body = plan.derives[id as usize].body;
-                    if !effects(plan, body).nonliteral {
+                    // Branches and component bodies collect the reads directly.
+                    // Literal bodies already have an empty list of reads.
+                    if !expand && !effects(plan, body).nonliteral {
                         continue;
                     }
-                    if root.conditional
-                        || page_derive(plan, id as usize).is_some()
-                        || lazy_input(plan, id)
-                        || scope.component_def.is_some()
-                    {
-                        // A branch reads a dependency in its declaring scope. An arm
-                        // with no bound value contributes depth but no array entry.
+                    if expand || page_derive(plan, id as usize).is_some() || lazy_input(plan, id) {
+                        // Each derive has one declaring arm, so every path to it
+                        // from this caller uses the same offset.
+                        if !seen.insert(id) {
+                            continue;
+                        }
                         let owner = plan.derives[id as usize].owner;
                         let offset = if rows && owner.is_some() {
                             scope.owner_offset(plan, owner)?
@@ -596,11 +596,9 @@ fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool {
         *remaining -= 1;
         let i = i.unwrap();
         let cheap = match i.op {
-            // A root slot has no instance to register or retire.
-            LoadSlot => plan.slots[i.args[0] as usize].owner.is_none(),
-            LoadItem | LoadIndex | Field | Bool | Number | Str | Not | BindLocal | LoadLocal
-            | DropLocal | Jump | JumpIfFalse | Return => true,
-            Lt | Gt | Le | Ge => numeric,
+            LoadSlot | LoadItem | LoadIndex | Field | Bool | Number | Str | Not | BindLocal
+            | LoadLocal | DropLocal | Jump | JumpIfFalse | Return => true,
+            Eq | Ne | Lt | Gt | Le | Ge => numeric,
             LoadDerive => {
                 let child = &plan.derives[i.args[0] as usize];
                 child.owner.is_some()
@@ -703,6 +701,17 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             })
             && ops.all(|op| matches!(op.op, Opcode::Field | Opcode::Not | Opcode::Return));
         let scalar = release_scalar && (field || direct || row_scalar(plan, d.body, &mut 64));
+        // A scalar still owns its slots even when it needs no cache entry.
+        // A direct projection reads them through its source.
+        if !direct && effects(plan, d.body).instance {
+            for slot in crate::active::access(plan, d.body, Opcode::LoadSlot) {
+                if plan.instance_value(slot) {
+                    if let Ok(i) = slots(plan).binary_search(&slot) {
+                        definition.push_str(&format!("const s{i}=routeLocal({i},k).value;"));
+                    }
+                }
+            }
+        }
         if literal || scalar {
             if scalar {
                 finite_writes::finish_derive(plan, id, &mut body, true);
@@ -714,15 +723,6 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 body = "$input".into();
                 "[$input]".into()
             } else {
-                // A projection above already read its source's slots to produce $input.
-                // Other bodies can reuse one local read across every row of a list.
-                for slot in crate::active::access(plan, d.body, Opcode::LoadSlot) {
-                    if plan.instance_value(slot) {
-                        if let Ok(i) = slots(plan).binary_search(&slot) {
-                            definition.push_str(&format!("const s{i}=routeLocal({i},k).value;"));
-                        }
-                    }
-                }
                 crate::shapes::inputs(plan, &declared, inputs(plan, d.body, &declared)?)
             };
             finite_writes::finish_derive(plan, id, &mut body, true);

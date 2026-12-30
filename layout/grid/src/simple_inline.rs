@@ -169,7 +169,7 @@ fn only_flexible_row(style: &BoxStyle, row: usize) -> bool {
 #[inline]
 pub(crate) fn plain_item(info: &NodeInfo<'_>) -> bool {
     let style = info.style;
-    matches!(style.position, Position::Static | Position::Relative)
+    in_flow(style)
         && style.writing == Writing::default()
         && style.block.is_none()
         && !info.has_text

@@ -223,7 +223,14 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         "screenshots" => windows!("screenshots"),
         "shortcut-holds" => apple!("shortcut-holds", "macos"),
         "system-audio" => apple!("system-audio", "macos"),
-        "speech" => apple!("speech"),
+        "speech" => {
+            let mut files = apple!("speech");
+            files.extend([
+                ("android/Recognition.kt".into(), include_str!("install/speech/Recognition.kt").into()),
+                ("android/AndroidManifest.xml".into(), include_str!("install/speech/AndroidManifest.xml").into()),
+            ]);
+            files
+        }
         "speech-synthesis" => {
             let mut files = apple!("speech-synthesis");
             files.extend([
