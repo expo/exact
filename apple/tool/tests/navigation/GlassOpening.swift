@@ -1,5 +1,6 @@
 import UIKit
 
+@MainActor func readsGlassAvailability(_ view: SessionView) -> Bool { view.tag == 0 }
 func pumpAppTransport(_ view: SessionView) {}
 func pumpIbexCarrier(_ view: SessionView) -> Bool { false }
 
@@ -7,9 +8,11 @@ func pumpIbexCarrier(_ view: SessionView) -> Bool { false }
   _ view: SessionView, _ session: UnsafeMutableRawPointer, _ location: String, launching: Bool
 ) -> Bool {
   precondition(launching && !view.viewportCover)
+  precondition(probe_sample_calls() == 1, "session opened before the viewport report")
   if #available(iOS 26, *) {
-    precondition(probe_sample_calls() == 1, "session opened before the viewport report")
     precondition(probe_last_sample().preferences == 1 << 28)
+  } else {
+    precondition(probe_last_sample().preferences == 0)
   }
   return true
 }
@@ -19,6 +22,9 @@ func pumpIbexCarrier(_ view: SessionView) -> Bool { false }
 struct GlassOpening {
   static func main() {
     probe_contain()
+    let plain = SessionView(frame: .zero)
+    plain.tag = 1
+    precondition(!plain.samplesBeforeOpen, "a linked reader changed the plain launch")
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let screen = ScreenController()
     window.rootViewController = screen

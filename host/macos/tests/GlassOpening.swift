@@ -8,7 +8,12 @@ extension WindowSource { func followDisplay() {} }
   _ fullscreen: Bool, _ display: UInt32
 ) -> Int32 {
   let host = Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue()
-  precondition(host.openings == 0 && display == 1 << 28)
+  precondition(host.openings == 0)
+  if #available(macOS 26, *) {
+    precondition(display == 1 << 28)
+  } else {
+    precondition(display == 0)
+  }
   return exact_session_resize_with_insets(raw, width, height, font, insets)
 }
 
@@ -25,6 +30,6 @@ MainActor.assumeIsolated {
   if #available(macOS 26, *) {
     precondition(host.samples.count == 1, "window opened without glass availability")
   } else {
-    precondition(host.samples.isEmpty)
+    precondition(host.samples.count <= 1 && withGlassAvailability(UInt32(0)) == 0)
   }
 }

@@ -2735,8 +2735,8 @@
         "viewport-stale-open"
       ],
       "infrastructure": false,
-      "find": "  func prepareOpeningViewport() -> String? {\n    fitViewport(cover: viewportCover)\n",
-      "replace": "  func prepareOpeningViewport() -> String? {\n    if seeded(\"viewport-stale-open\"), snapshot?.header.revision != 0 { return nil }\n    fitViewport(cover: viewportCover)\n"
+      "find": "  func prepareOpeningViewport(size: CGSize? = nil) -> String? {\n    fitViewport(cover: viewportCover)\n",
+      "replace": "  func prepareOpeningViewport(size: CGSize? = nil) -> String? {\n    if seeded(\"viewport-stale-open\"), snapshot?.header.revision != 0 { return nil }\n    fitViewport(cover: viewportCover)\n"
     },
     {
       "file": "Viewport.swift",

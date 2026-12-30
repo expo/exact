@@ -28,6 +28,22 @@ fn resource_usage_links_for_its_field_or_reload() {
                 ),
             }
         }
+        for reloadable in [false, true] {
+            let mut hooks = crate::build::swift_hooks::SwiftHooks {
+                window_host: true,
+                viewport: true,
+                owner: crate::build::swift_hooks::owner_policy(&plan),
+                ..Default::default()
+            };
+            hooks.owner.reloadable = reloadable;
+            let mut links = String::new();
+            hooks.emit(&mut links);
+            assert_eq!(
+                links.contains("func readsGlassAvailability"),
+                reloadable || glass
+            );
+            assert_eq!(links.contains("insets.glass"), reloadable);
+        }
         for resident in [false, true] {
             let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
             own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, resident, false))

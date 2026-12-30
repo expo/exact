@@ -97,9 +97,7 @@ pub fn viewport_preferences(plan: &Plan) -> bool {
     )
 }
 
-pub fn glass_availability(plan: &Plan) -> bool {
-    reads_viewport(plan, &["liquidGlassAvailable"])
-}
+pub use super::inset_readers::glass_availability;
 
 pub(crate) fn screen_turn(plan: &Plan) -> bool {
     plan.resources

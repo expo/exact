@@ -30,6 +30,11 @@ func sizeOpeningScene(_ host: SessionView) throws {
 }
 
 extension SessionView {
+  // A contained route opens below the navigation bar measured by sizeOpeningScene.
+  func prepareResidentViewport() -> String? {
+    prepareOpeningViewport(size: viewportCover ? nil : viewport)
+  }
+
   var interactiveLocation: String {
     session.map { session in stringBytes { exact_session_url(session, $0) } } ?? ""
   }
@@ -38,7 +43,7 @@ extension SessionView {
     guard let session else { return }
     do { try sizeOpeningScene(self) } catch { return refuse(String(describing: error)) }
     let sampled = samplesBeforeOpen
-    if sampled, let error = prepareOpeningViewport() { return refuse(error) }
+    if sampled, let error = prepareResidentViewport() { return refuse(error) }
     var url = location
     guard url.withUTF8({ exact_session_open(session, $0.baseAddress, $0.count) })
     else { return refuse(sessionError()) }
@@ -304,7 +309,7 @@ final class HostListener {
             reply(["frameRefusal": error, "editWork": ["open-publication-attempts": 0]])
           }
           let sampled = opening && !wasStarted && host.samplesBeforeOpen
-          if sampled, let error = host.prepareOpeningViewport() { return refuseOpening(error) }
+          if sampled, let error = host.prepareResidentViewport() { return refuseOpening(error) }
           // Mount timers need their first deadline in the same time base as the wake.
           if liveOpen && !host.wake.live {
             guard exact_session_live_clock(host.session!, { hostNow() }) else {
