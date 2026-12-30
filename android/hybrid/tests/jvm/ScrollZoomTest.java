@@ -226,7 +226,7 @@ final class ScrollZoomTest {
         test.shows("at once, no further than the most", 1.5f, 50, 0);
 
         var plain = new ScrollZoomTest();
-        plain.port.setMotion$main(new CanvasMotion(0, 0, 32, 0, 0, 1, null, null, null, 0, 0, 0, null, 0, 1, null, null));
+        plain.port.setMotion$main(new CanvasMotion(0, 0, 32, 0, 0, 1, null, null, null, 0, 0, 0, null, 0, 1, null));
         plain.tap(100, 300);
         plain.tap(100, 300);
         check(plain.canvas.frameForTest == null, "manipulation has no double tap");
@@ -236,7 +236,7 @@ final class ScrollZoomTest {
     }
 
     private void touchAction(SceneNode node, int policy) {
-        node.setMotion$main(new CanvasMotion(0, 0, policy, 0, 0, 1, null, null, null, 0, 0, 0, null, 0, 1, null, null));
+        node.setMotion$main(new CanvasMotion(0, 0, policy, 0, 0, 1, null, null, null, 0, 0, 0, null, 0, 1, null));
     }
 
     private static void pinchZoomKeepsOnlyThePinch() {

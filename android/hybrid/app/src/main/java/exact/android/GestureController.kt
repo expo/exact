@@ -388,7 +388,7 @@ class GestureController(
             if (id !in styleIds || scene.nodes[id]?.generation != slot.generation) {
                 if (scene.nodes[id]?.generation == slot.generation) priorScales[id] = slot.sample.factors
                 Native.gestureUnregister(h, styleKey(id), false)
-                if (BOX_LISTS) scene.transforms.list(id)?.sample(null)
+                if (BOX_LISTS && (KEYFRAMES || LIST_TRANSITIONS)) scene.transforms.list(id)?.sample(null)
                 slots.remove()
                 composedTransforms.remove(id)
                 onTransformsChanged()

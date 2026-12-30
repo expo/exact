@@ -32,8 +32,6 @@ internal const val POLICY_KIND = 63 or DIRECTIONS
 internal fun panWay(dx: Float, dy: Float) =
     if (horizontalDrag(dx, dy)) { if (dx < 0f) PAN_RIGHT else PAN_LEFT } else if (dy < 0f) PAN_DOWN else PAN_UP
 
-internal data class ListMotion(val functions: String, val timing: CanvasTiming?)
-
 internal data class CanvasMotion(
     val kind: Int, val depth: Int, val policy: Int,
     val tx: Float, val ty: Float, val scale: Float,
@@ -41,7 +39,7 @@ internal data class CanvasMotion(
     val opacityTiming: CanvasTiming? = null,
     val translateTiming: CanvasTiming? = null, val txPct: Float = 0f, val tyPct: Float = 0f,
     val immediate: Int = 0, val rotateTiming: CanvasTiming? = null, val rotate: Float = 0f,
-    val scaleY: Float = scale, val keyframes: String? = null, val list: ListMotion? = null,
+    val scaleY: Float = scale, val program: MotionProgram? = null,
 ) {
     /**
      * The ways that `touch-action` closes to a scroll. `pan_policy` in `presentation.rs` writes the bits.
@@ -65,7 +63,7 @@ internal data class CanvasMotion(
 }
 
 /** The app chose `none` for the whole list. */
-private const val NONE = 512
+internal const val NONE = 512
 
 /**
  * How translation, scale and rotation reach the values that the app writes on an element with a gesture. The columns
@@ -180,17 +178,14 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         val rotate = if (turns) buf.float else 0f
         check(rotate.isFinite())
         val keyframes = if (KEYFRAMES && style and 128 != 0) readUtf8(buf) else null
-        val list = if (LIST_TRANSITIONS && style and 1024 != 0) {
-            val clock = if (style and NONE == 0) buf.readTiming() else null
-            ListMotion(readUtf8(buf), clock)
-        } else null
-        val empty = list == null && kind == 0 && policy == 0 && scale == 1f && scaleY == 1f && timing == null && tx == 0f && ty == 0f &&
+        val program = readProgram(buf, style, keyframes)
+        val empty = (!LIST_TRANSITIONS || style and 1024 == 0) && kind == 0 && policy == 0 && scale == 1f && scaleY == 1f && timing == null && tx == 0f && ty == 0f &&
             opacity == null && translate == null && rotateTiming == null && immediate == 0
         val prev = node.motion
         val sameBinding = prev != null && prev.kind == kind && prev.depth == depth &&
             (prev.policy xor policy) and POLICY_KIND == 0 && prev.scale == scale && prev.scaleY == scaleY && prev.timing == timing &&
             prev.opacityTiming == opacity && prev.translateTiming == translate && prev.immediate == immediate &&
-            prev.rotateTiming == rotateTiming && prev.rotate == rotate && prev.keyframes == keyframes && prev.list == list
+            prev.rotateTiming == rotateTiming && prev.rotate == rotate && prev.program == program
         if (empty && prev == null) return@repeat
         if (sameBinding && prev.tx == tx && prev.ty == ty && prev.txPct == txPct && prev.tyPct == tyPct) {
             if (prev.policy != policy) node.motion = prev.copy(policy = policy)
@@ -198,7 +193,7 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         }
 
         val next = if (empty) null else CanvasMotion(
-            kind, depth, policy, tx, ty, scale, timing, opacity, translate, txPct, tyPct, immediate, rotateTiming, rotate, scaleY, keyframes, list,
+            kind, depth, policy, tx, ty, scale, timing, opacity, translate, txPct, tyPct, immediate, rotateTiming, rotate, scaleY, program,
         )
         node.motion = next
         if (next == null) motionIds.remove(id) else motionIds.add(id)

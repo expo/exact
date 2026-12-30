@@ -588,6 +588,7 @@ for option in \
     "$has_focus_pairs:--cfg exact_focus_pairs" \
     "$has_list_reveals:--cfg exact_list_reveals" \
     "$has_list_strip:--cfg exact_list_strip" \
+    "$has_list_transitions:--cfg exact_list_transitions" \
     "$has_forget:--cfg exact_forget" \
     "$has_reveal_results:--cfg exact_reveal_results" \
     "$has_scroll_metrics:--cfg exact_scroll_metrics" \
@@ -692,7 +693,6 @@ for option in \
     "$has_window_requests:window_requests" \
     "$has_widgets:widget_values" \
     "$has_box_lists:box_transforms" \
-    "$has_list_transitions:list_transitions" \
     "$has_transforms:transforms" \
     "$has_gradients:gradients" \
     "$has_background_layers:background_layers" \

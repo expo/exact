@@ -557,6 +557,9 @@ final class KeyframesTest {
             update();
             check(target.equals(ListNative.listTarget), "missing transition target");
             canvas.draw(new Canvas());
+            var bounds = heard.shownBounds$main(2);
+            check(bounds != null && bounds.left == 20 && bounds.top == 20 &&
+                    bounds.right == 289 && bounds.bottom == 140, "transition bounds " + bounds);
             check(CanvasPointerKt.hitTest(canvas, 240, 100, 0, false).getPressableId() == 2, "missed moved corner");
             check(CanvasPointerKt.hitTest(canvas, 30, 90, 0, false).getPressableId() != 2, "hit old corner");
         }

@@ -386,14 +386,26 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     let mut conflicts = BTreeSet::new();
     for (i, node) in p.nodes.iter().enumerate() {
         let bindings = || exact_core_plan::node_bindings(p, &node);
-        if !bindings().any(|b| b.is_style(StyleId::Transform)) {
+        if exact_core_plan::vocab::NodeType::from_wire(node.node_type)
+            .is_some_and(|ty| ty.svg_tag().is_some())
+            || !bindings().any(|b| b.is_style(StyleId::Transform))
+        {
             continue;
         }
         let bits = bindings().fold(0, |bits, b| bits | transition_properties(p, &b));
         if bits & LIST_TRANSITION == 0 {
             continue;
         }
-        if bits & 128 != 0 || bindings().any(|b| b.is_style(StyleId::Animation)) {
+        let animates = bindings().any(|b| {
+            b.is_style(StyleId::Animation)
+                && binding_closed_values(p, &b, |v| {
+                    transition_text(&v)?
+                        .eq_ignore_ascii_case("none")
+                        .then_some(())
+                })
+                .is_none()
+        });
+        if bits & 128 != 0 || animates {
             conflicts.extend(node.bindings.iter());
         }
         moving.insert(NodesId(i as u32));

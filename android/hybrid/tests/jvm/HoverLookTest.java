@@ -240,7 +240,7 @@ final class HoverLookTest {
 
     private static CanvasMotion fades(float seconds, float delay, int curve, float... p) {
         var timing = new CanvasTiming(curve, seconds, delay, p.length > 0 ? p[0] : 0, p.length > 0 ? p[1] : 0, p.length > 0 ? p[2] : 0, 0);
-        return new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0, 0, null, 0, 1, null, null);
+        return new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0, 0, null, 0, 1, null);
     }
 
     private static void transitions() {

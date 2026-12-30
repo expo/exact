@@ -28,7 +28,8 @@ impl HybridGestureSession {
             let _ = writeln!(out, "{i} {} {} {} {}{ended}", to.x, to.y, to.z, to.w);
         }
         #[cfg(any(test, exact_list_transitions))]
-        if let Some((track, target)) = self.transitions.get(&node) {
+        if let Some((track, target)) = self.transitions.get_mut(&node) {
+            track.present(&self.engine);
             let _ = writeln!(
                 out,
                 "transform {target}{}",
@@ -137,6 +138,9 @@ mod tests {
             (0.75, 13.39746, 50.),
             (1., 0., 40.),
         ] {
+            if time == 1. {
+                assert_eq!(player.tracks(2, time, None), "transform none ended\n");
+            }
             assert_eq!(player.sample_transform(2, time).1, time < 1.);
             let corner = |player: &HybridGestureSession| {
                 let m = player.sample_list(2).unwrap_or([1., 0., 0., 1., 0., 0.]);
