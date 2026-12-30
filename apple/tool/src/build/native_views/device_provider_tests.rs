@@ -616,7 +616,7 @@ fn speech_reader_retires_voice_lookups_and_rejects_stale_ranges() {
     let reader = &source[source.find("@MainActor").unwrap()..];
     run_provider(
         include_str!("../../../tests/SpeechReaderTest.swift"),
-        reader,
+        &reader.replace("#if os(iOS)", "#if true"),
     );
 }
 

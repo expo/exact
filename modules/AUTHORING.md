@@ -1458,6 +1458,38 @@ component Reader:
         text `Start ${word.charIndex}, length ${word.charLength}`
 ```
 
+On iOS, pass `audioSession="ambient"` for autoplay that respects silent
+mode. Use `audioSession="voicePrompt"` for a Listen button that plays
+even in silent mode. Omit `audioSession` to keep the app's usual settings.
+On other hosts, omit it on every call.
+
+```contract
+use speak, SpeechUtteranceInfo from "local/speech-synthesis"
+
+component Card:
+  state word = "tea"
+  mutation reading as shape SpeechUtteranceInfo
+  action show(next: string):
+    word = next
+    send reading = speak(text=next, lang="en-US", audioSession="ambient")
+  action listen:
+    send reading = speak(text=word, lang="en-US", audioSession="voicePrompt")
+  view:
+    column:
+      text word
+      button "New card" press=show("coffee")
+      button "Listen" press=listen
+      text (match failure(reading) {
+        case some(error) => error.code == "busy" ? "" : "Speech unavailable",
+        case none => ""
+      })
+```
+
+Listen stops autoplay and releases its hold before starting the prompt.
+When speech ends, the last hold restores the previous category, mode and
+options. If an Exact recorder holds the session, `speak` fails with
+`busy` and leaves the recorder running. The example skips that word.
+
 To prepare the next sentence while the first plays, call
 `enqueueSpeech(text="本を読む", lang="ja-JP")` or pass `queue=true` to `speak`. Each call returns a
 fresh `id`. Match `word.utterance` to that ID to highlight the sentence
@@ -1583,6 +1615,7 @@ of the [Web Speech API](https://webaudio.github.io/web-speech-api/#speechsynthes
 | --- | --- |
 | `"canceled"` | Stopped or replaced before the voice began |
 | `"interrupted"` | Stopped or replaced while it was spoken |
+| `"audio-busy"`, `"audio-hardware"` | On iOS a queued change of session met a conflicting hold or failed to activate |
 | `"synthesis-failed"`, `"network"` or another code | The voice failed. iOS and macOS do not report this. |
 
 If a voice cannot start, `speak` itself fails and there is no ID. Ask for
@@ -1595,9 +1628,10 @@ starts from the normal speed again. A voice can have limits of its own:
 on iOS and macOS the slowest is about half the normal speed and the
 fastest about four times.
 
-A module installed before `queue` was added needs
-the new files. Take `local/speech-synthesis` out of `packages`, move
-`modules/speech-synthesis` away and install it again.
+If your installed `speak` lacks `audioSession`, save any local edits,
+remove `local/speech-synthesis` from `packages`, move the
+`modules/speech-synthesis` directory aside and run
+`exact module install speech-synthesis` again.
 
 ## Put readings above a sentence
 

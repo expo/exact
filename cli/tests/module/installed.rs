@@ -1338,3 +1338,53 @@ fn live_watch_pulse() {
         "{conflict:?}"
     );
 }
+
+#[test]
+fn only_ios_accepts_a_speech_audio_session() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.cards","name":"Cards"}}"#,
+    )
+    .unwrap();
+    let install = ["module", "install", "speech-synthesis"].map(String::from);
+    let out = exact_cli::run(&install, app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let check = |host: &str, refusal: Option<&str>| {
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        let said = format!("{:?}", out.findings);
+        match refusal {
+            None => assert_eq!(out.verdict, Verdict::Pass, "{host}: {said}"),
+            Some(why) => assert!(
+                out.verdict != Verdict::Pass && said.contains(why),
+                "{host}: {said}"
+            ),
+        }
+    };
+    let guide = include_str!("../../../modules/AUTHORING.md");
+    let (_, section) = guide
+        .split_once(r#"pass `audioSession="ambient"`"#)
+        .unwrap();
+    let (_, example) = section.split_once("```contract\n").unwrap();
+    let (page, _) = example.split_once("```").unwrap();
+    let entry = app.join("app.contract");
+    fs::write(&entry, page).unwrap();
+    check("ios", None);
+    for host in ["macos", "android", "web"] {
+        check(host, Some("Omit `audioSession`"));
+    }
+    fs::write(&entry, page.replace("ambient", "recording")).unwrap();
+    check("ios", Some("recording"));
+    fs::write(&entry, "component Cards:\n  view:\n    text \"Tea\"\n").unwrap();
+    fs::write(
+        app.join("app.ts"),
+        r#"import { speak as say } from "local/speech-synthesis"
+export async function listen() {
+  return say({ text: "tea", lang: "en-US", audioSession: "voicePrompt" })
+}"#,
+    )
+    .unwrap();
+    check("ios", None);
+    check("web", Some("Omit `audioSession`"));
+}

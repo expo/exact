@@ -22,7 +22,19 @@ struct SpeechSynthesisVoice: Sendable {
   let localService, `default`: Bool
 }
 
+enum SpeechAudioSession { case ambient, voicePrompt }
+
+final class ExactAudioHold {
+  enum Policy { case ambient, voicePrompt }
+  let policy: Policy
+  private(set) var ended = false
+
+  init(_ policy: Policy) throws { self.policy = policy }
+  func end() { ended = true }
+}
+
 enum ModuleCallError: Error {
+  case busy(resource: String)
   case invalidArgument(field: String, detail: String)
   case declaredRefusal(reason: String)
 }
@@ -83,7 +95,8 @@ class AVSpeechSynthesizer {
     if accepts { isPaused = false }
     return accepts
   }
-  func stopSpeaking(at: Boundary) {}
+  var onStop: (() -> Void)?
+  func stopSpeaking(at: Boundary) { onStop?() }
 }
 
 @main
@@ -265,7 +278,47 @@ struct ReadAlong {
     catalog.close()
     precondition(catalog.watching == nil)
     try await endings()
+    try await audioSessions()
     print("SpeechReader passed")
+  }
+
+  @MainActor static func audioSessions() async throws {
+    let reader = SpeechReader()
+    let voice = reader.output
+    let auto = try await reader.speak("tea", lang: "en", audioSession: .ambient)
+    let first = voice.spoken.last!
+    let ambient = reader.hold!
+    precondition(ambient.policy == .ambient && !ambient.ended)
+    reader.speechSynthesizer(voice, didStart: first)
+    voice.onStop = { precondition(!ambient.ended) }
+    let listen = try await reader.speak("tea", lang: "en", audioSession: .voicePrompt)
+    voice.onStop = nil
+    let end = try await reader.end(of: auto.id)
+    precondition(ambient.ended && end.error == "interrupted")
+    let prompt = reader.hold!
+    precondition(prompt.policy == .voicePrompt)
+    reader.speechSynthesizer(voice, didCancel: first)
+    await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+    precondition(!prompt.ended)
+    reader.speechSynthesizer(voice, didFinish: voice.spoken.last!)
+    _ = try await reader.end(of: listen.id)
+    precondition(prompt.ended)
+
+    let ordinary = try await reader.speak("one", lang: "en")
+    let words = voice.spoken.last!
+    let queued = try await reader.speak("two", lang: "en", queue: true, audioSession: .ambient)
+    _ = try await reader.speak("three", lang: "en", queue: true, audioSession: .voicePrompt)
+    precondition(reader.hold == nil && voice.spoken.last === words)
+    reader.speechSynthesizer(voice, didFinish: words)
+    _ = try await reader.end(of: ordinary.id)
+    let second = reader.hold!
+    precondition(second.policy == .ambient && voice.spoken.last?.speechString == "two")
+    reader.speechSynthesizer(voice, didCancel: voice.spoken.last!)
+    _ = try await reader.end(of: queued.id)
+    let third = reader.hold!
+    precondition(second.ended && third.policy == .voicePrompt && !third.ended)
+    reader.close()
+    precondition(third.ended)
   }
 
   @MainActor static func endings() async throws {
@@ -349,6 +402,7 @@ extension SpeechReader {
     while voice.spoken.isEmpty && loading.last?.request.selected == nil { await Task.yield() }
   }
 
+  var hold: ExactAudioHold? { submitted.first?.hold }
   var watching: NSObjectProtocol? { observer }
   var output: AVSpeechSynthesizer { voice }
 }
