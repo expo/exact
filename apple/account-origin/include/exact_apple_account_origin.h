@@ -58,6 +58,8 @@ void exact_account_origin_free(void *origin);
 // as counted UTF-8. Otherwise it takes the authorization URL and returns the callback URL.
 void exact_account_origin_authorized(void *done, int32_t end, const uint8_t *callback,
                                      size_t len);
+// Only an HTTP actor asks for the one-hop SOCKS port on 127.0.0.1. Zero uses the normal session.
+uint16_t exact_account_origin_proxy(const void *done);
 // A request's answer: an HTTP status, its headers and its body, or -1 network, -2 timeout,
 // -3 refused or -4 decode. A failure carries the carrier's text as the body.
 void exact_account_origin_answered(void *done, int32_t status, const uint8_t *headers,

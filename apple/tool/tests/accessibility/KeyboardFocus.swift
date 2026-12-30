@@ -31,6 +31,26 @@ extension AccessibilityChecks {
       else { return false }
       return host.focusControl(stop) && system.focusedItem === item
     }
+    // Supply only the heading of a hardware Tab. UIKit moves focus and delivers the update.
+    func tab(_ title: String) -> Bool {
+      let getter = #selector(getter: UIFocusUpdateContext.focusHeading)
+      guard let method = class_getInstanceMethod(UIFocusUpdateContext.self, getter) else {
+        return false
+      }
+      let heading: @convention(block) (UIFocusUpdateContext) -> UInt = { _ in
+        UIFocusHeading.next.rawValue
+      }
+      let replacement = imp_implementationWithBlock(heading)
+      let original = method_setImplementation(method, replacement)
+      defer {
+        method_setImplementation(method, original)
+        imp_removeBlock(replacement)
+      }
+      return focus(title)
+    }
+    func observer() -> UIGestureRecognizer? {
+      window.gestureRecognizers?.first { $0.name == "exact.focus" }
+    }
     func expect(_ title: String) {
       if readerBeforePress !== UIAccessibility.focusedElement(using: .notificationVoiceOver)
         as AnyObject?
@@ -49,6 +69,42 @@ extension AccessibilityChecks {
         || control(other)?.focusGroupPriority != .ignored
       {
         failures.append("Expected only day \(chosen) to have Tab priority")
+      }
+    }
+    func pixel(_ item: UIControl, _ x: CGFloat, _ y: CGFloat? = nil) -> [UInt8] {
+      window.layoutIfNeeded()
+      CATransaction.flush()
+      let box = item.frame
+      let context = CGContext(
+        data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      context.translateBy(x: -floor(box.minX + x), y: -floor(box.minY + (y ?? box.height / 2)))
+      item.superview?.layer.presentation()?.render(in: context)
+      return Array(
+        UnsafeBufferPointer(
+          start: context.data!.assumingMemoryBound(to: UInt8.self), count: 3))
+    }
+    func line(_ item: UIControl, _ x: CGFloat, _ rgb: [UInt8]) {
+      let edge = pixel(item, x)
+      if edge != rgb || item.focusEffect != nil {
+        failures.append(
+          "\(item.accessibilityLabel ?? "?") expected outline \(rgb) at \(x), drew \(edge), effect \(String(describing: item.focusEffect))"
+        )
+      }
+    }
+    func paint(_ title: String, _ rgb: [UInt8], outline: Bool = false) {
+      guard let item = control(title) else { return failures.append("Missing \(title)") }
+      let fill = pixel(item, 14)
+      if fill != rgb {
+        failures.append("\(title) at step \(step) expected \(rgb), drew \(fill)")
+      }
+      if outline {
+        let edge = item.frame.width * 0.1 - 2
+        line(item, edge, [255, 0, 255])
+        if pixel(item, edge, item.frame.height * 0.1 - 2) == [255, 0, 255] {
+          failures.append("\(title) drew a square corner around a rounded card")
+        }
       }
     }
     func press(_ title: String) {
@@ -125,6 +181,21 @@ extension AccessibilityChecks {
         failures.append("Expected one Right on day 3, heard \(heard ?? "nothing")")
       }
       priority("3", "1")
+      paint("3", [0, 255, 0], outline: true)
+      guard let card = control("3"),
+        let hover = card.gestureRecognizers?.first(where: { $0 is SceneHover }) as? SceneHover,
+        let observer = observer()
+      else {
+        failures.append("Missing hover or touch observer")
+        return finish()
+      }
+      hover.entered = host.deliverHover(card, entered: true)
+      paint("3", [0, 255, 0], outline: true)
+      observer.touchesBegan([UITouch()], with: UIEvent())
+      paint("3", [0, 0, 255])
+      hover.entered = false
+      host.deliverHover(card, entered: false)
+      paint("3", [255, 0, 0])
       guard focus("1") else {
         failures.append("Could not focus the first grid cell")
         return finish()
@@ -148,6 +219,8 @@ extension AccessibilityChecks {
       move(UIKeyCommand.inputRightArrow, "3")
       move(UIKeyCommand.inputRightArrow, "3")
       move(UIKeyCommand.inputDownArrow, "6")
+      paint("3", [255, 0, 0])
+      paint("6", [0, 255, 0], outline: true)
       move(UIKeyCommand.inputLeftArrow, "5")
       move(UIKeyCommand.inputHome, "4")
       move(UIKeyCommand.inputEnd, "6")
@@ -163,31 +236,159 @@ extension AccessibilityChecks {
       {
         failures.append("The app's grid lost its own keys or Tab order")
       }
-      for name in ["Visit", "Action", "Tile"] where !focus(name) {
+      for name in ["Visit", "Action"] where !focus(name) {
         failures.append("Could not focus \(name)")
       }
-      guard focus("Lock") else {
-        failures.append("Could not focus Lock")
+      guard let tile = control("Tile") else {
+        failures.append("Missing Tile")
         return finish()
       }
-      press("Lock")
-    case 11...14:
-      let name = ["Fade", "Block", "Hide", "Ungroup"][step - 11]
-      expect(name)
+      for (name, x) in [("Relative", -6), ("Local", -6), ("Thin", -1)] {
+        guard let item = control(name), tab(name) else {
+          failures.append("Missing \(name)")
+          continue
+        }
+        line(item, CGFloat(x), [255, 0, 255])
+      }
+      if let role = control("Role"), tab("Role") {
+        let id = UInt32(role.tag)
+        let ink = ([id] + scene.children(id)).compactMap {
+          scene.row($0, .textcolour) as ExactSceneTextColour?
+        }.first
+        if let ink, let feedback = focusFeedback(scene, id) {
+          if ink.light != feedback.outline_light || ink.dark != feedback.outline_dark {
+            failures.append("Role outline differs from the text colour")
+          }
+        } else {
+          failures.append("Missing role or text")
+        }
+      } else {
+        failures.append("Missing role")
+      }
+      tile.tintColor = .magenta
+      if !tab("Tile") { failures.append("Could not focus Tile") }
+      line(tile, -6, [255, 0, 255])
+      if pixel(tile, -6, -6) == [255, 0, 255] { failures.append("Square corner on Tile") }
+      if let hover = tile.gestureRecognizers?.first(where: { $0 is SceneHover }) as? SceneHover {
+        hover.entered = host.deliverHover(tile, entered: true)
+        paint("Tile", [0, 0, 255])
+        line(tile, -6, [255, 0, 255])
+        hover.entered = false
+        host.deliverHover(tile, entered: false)
+      } else {
+        failures.append("No hover on Tile")
+      }
+      if pixel(tile, -2) == [255, 0, 255] { failures.append("No outline offset") }
+      tile.tintColor = .cyan
+      line(tile, -6, [0, 255, 255])
+      NotificationCenter.default.post(name: UIWindow.didResignKeyNotification, object: window)
+      if observer() != nil || pixel(tile, -6) == [0, 255, 255] {
+        failures.append("Focus style outlived the key window")
+      }
+      guard focus("Ungroup") else {
+        failures.append("Could not focus Ungroup")
+        return finish()
+      }
+      fallthrough
+    case 11...15:
+      let name = ["Lock", "Fade", "Block", "Hide", "Disable", "Ungroup"][step - 10]
+      if step > 10 {
+        expect(name)
+        paint(name, [255, 0, 0])
+        if observer() != nil {
+          failures.append("Kept the touch observer after recovery to \(name)")
+        }
+      }
+      if name == "Ungroup" {
+        if !focus("Tile") || !tab(name) { failures.append("Could not Tab to Ungroup") }
+        let item = control(name)
+        CATransaction.flush()
+        if item?.layer.presentation()?.opacity != 0.5 || item?.focusEffect != nil {
+          failures.append("Tab should dim Ungroup and outline none should remove the ring")
+        }
+      } else {
+        guard
+          let home = host.gridCommands?.first(where: {
+            $0.input == UIKeyCommand.inputHome && $0.modifierFlags.isEmpty
+          })
+        else {
+          failures.append("No Home command at step \(step)")
+          return finish()
+        }
+        host.moveGrid(home)
+        paint(name, [0, 255, 0])
+        if control(name)?.focusEffect == nil { failures.append("Missing system ring on \(name)") }
+      }
       press(name)
-    case 15:
+    case 16:
       if control("Ungroup")?.focusGroupIdentifier != nil
         || control("Ungroup")?.focusGroupPriority == .prioritized
       {
         failures.append("Kept the Tab group after the grid became a group")
       }
       press("Sheet")
-    case 16:
-      guard !host.dialogues.moving, focus("Remove") else { return poll() }
+    case 17:
+      guard !host.dialogues.moving, focus("Cancel"), tab("Remove"), let remove = control("Remove")
+      else { return poll() }
       if focus("Bold") { failures.append("Focus left the sheet") }
+      guard
+        let sheet = sequence(first: remove as UIView, next: \.superview).first(where: {
+          $0 is SceneContent
+        })
+      else {
+        failures.append("No sheet")
+        return finish()
+      }
+      for owner in [window as UIView, sheet] {
+        for mode in [UIUserInterfaceStyle.light, .dark] {
+          owner.overrideUserInterfaceStyle = mode
+          window.layoutIfNeeded()
+          paint("Remove", mode == .light ? [0, 255, 0] : [0, 0, 255])
+          line(remove, -2, mode == .light ? [255, 0, 255] : [255, 255, 0])
+        }
+        owner.overrideUserInterfaceStyle = .unspecified
+      }
       press("Remove")
-    default:
+    case 18:
       expect("Done")
+      if observer() != nil { failures.append("Kept the touch observer after removal") }
+      guard focus("Cancel"), tab("Done"), let done = control("Done") else {
+        failures.append("Could not focus Done")
+        return finish()
+      }
+      line(done, -2, [0, 255, 255])
+      press("Done")
+    case 19:
+      guard !host.dialogues.moving, focus("Action"), tab("Tile") else { return poll() }
+      press("Show deck")
+    case 20:
+      guard let card = control("Card"), focus("Start"), tab("Card") else { return poll() }
+      expect("Card")
+      removedControl = card
+      press("Card")
+    case 21:
+      if observer() != nil { failures.append("Kept the observer after removing Card") }
+      if removedControl?.layer.animationKeys()?.contains(where: { $0.hasPrefix("exact.hover.") })
+        == true
+      {
+        failures.append("Kept focus paint on the pooled card")
+      }
+      press("Start")
+    default:
+      guard let plain = control("Plain"), let finishButton = control("Finish") else {
+        return poll()
+      }
+      if plain !== removedControl || plain.focusEffect == nil {
+        failures.append("Expected the recycled card with the system ring")
+      }
+      paint("Plain", [255, 0, 0])
+      if !focus("Start") || !tab("Finish") { failures.append("Could not focus Finish") }
+      expect("Finish")
+      paint("Finish", [0, 255, 0])
+      line(finishButton, -2, [255, 0, 255])
+      if observer() == nil { failures.append("No active look at disposal") }
+      host.dispose()
+      if observer() != nil { failures.append("Kept the touch observer after disposal") }
       finish()
     }
   }

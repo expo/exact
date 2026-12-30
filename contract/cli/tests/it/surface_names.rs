@@ -1,6 +1,7 @@
 //! `lower-surface-unknown`: a resource reads a surface that no canvas of the app draws.
 
 use super::warnings::warned;
+use crate::folder::Folder;
 
 const ID: &str = "lower-surface-unknown";
 const GAME: &str = "      if big:\n        canvas surface=world() width=\"100%\" height=\"100%\"\n";
@@ -30,8 +31,7 @@ fn a_surface_that_no_canvas_draws_is_named_at_its_reader() {
 
 #[test]
 fn a_shader_is_known_by_the_id_of_its_canvas() {
-    let dir = std::env::temp_dir().join(format!("contract-surface-names-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     std::fs::write(
         dir.join("app.json"),
         r#"{"app":{"id":"example.fog","name":"Fog"},"packages":["@exact/shader"]}"#,
@@ -46,7 +46,6 @@ fn a_shader_is_known_by_the_id_of_its_canvas() {
         let mine = warnings.into_iter().find(|w| w.id == ID);
         mine.map(|w| (w.span.line, w.message))
     });
-    std::fs::remove_dir_all(&dir).unwrap();
     let [None, Some((4, message))] = found else {
         panic!("{found:?}");
     };

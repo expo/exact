@@ -5,19 +5,10 @@
 use super::exact_runner::Kernel;
 use super::exact_runner::{Event, FailureKind, Outcome, Response, Runner};
 use super::{boot, text_of, view_id, EmptySource};
+use crate::folder::Folder;
 use exact_kernel_style::{Display, PositionType, PropId, StyleId};
 use exact_plan::Plan;
-use std::path::{Path, PathBuf};
-
-pub(super) fn temp_dir(name: &str) -> PathBuf {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("exact-llp1223-{name}-{nanos}"));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
+use std::path::Path;
 
 fn boot_plan(plan: Plan) -> Runner<EmptySource> {
     let decoded = Plan::decode(&plan.encode()).expect("plan round-trip");
@@ -100,7 +91,7 @@ component Child:
 
     // 3. Multi-file `use { Sort, Base } from "./parts.contract"` resolves shorthand `enum`
     //    and `style Child = Base with` AFTER `scope.rs` merging in `normalize_merged`.
-    let dir = temp_dir("multifile-ast");
+    let dir = Folder::new();
     std::fs::write(
         dir.join("parts.contract"),
         r##"
@@ -142,7 +133,6 @@ component App:
     let plan = contract::compile_path(&app_path).expect("multi-file vNext compiles");
     let r = boot_plan(plan);
     assert_eq!(text_of(&r, "sort-label"), "Featured");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Property `1223.001/zero-silent-drop-styles-and-media` (D2):
@@ -155,7 +145,7 @@ fn llp1223_zero_silent_drop_styles_and_media() {
     // 1. Multi-file `@media (prefers-reduced-motion: reduce)` with `@media`-only `transition` and
     //    `animation`, inherited across `style Child = Base with`, and effective merged `:hover`
     //    in `style=[Base, active ? Child : none]`.
-    let dir = temp_dir("multifile-media");
+    let dir = Folder::new();
     std::fs::write(
         dir.join("styles.contract"),
         r##"
@@ -201,7 +191,6 @@ component App:
     let mut r = boot_plan(plan);
     let chip = view_id(&r, "chip");
     r.dispatch(chip, Event::Press).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
 
     // 2. `apps/hello` stays exact 257 B on Format-7 with zero synthesized `@exact_rm` resource (`P9`).
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

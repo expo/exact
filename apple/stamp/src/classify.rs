@@ -512,6 +512,11 @@ fn classify_compiled(
         }
         if local::subscribes_to_push(&plan) {
             standalone("push_unsupported", "support for `subscribePush`");
+        } else if plan.modules.iter().any(|row| {
+            local::provider_interface(plan.str(row.package)) == local::NOTIFICATIONS
+                && plan.str(row.declared) == local::PUSH_SUBSCRIPTION
+        }) {
+            standalone("push_unsupported", "support for `pushSubscription`");
         }
         if local::hears_reminders(&plan).is_some() {
             standalone(

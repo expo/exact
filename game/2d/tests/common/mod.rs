@@ -12,7 +12,7 @@ use exact_gpu_device::{
 
 pub type Check = Result<(), String>;
 
-#[macro_export]
+#[allow(unused_macros)]
 macro_rules! ensure {
     ($cond:expr, $($why:tt)+) => {
         let holds: bool = $cond;
@@ -21,6 +21,8 @@ macro_rules! ensure {
         }
     };
 }
+#[allow(unused_imports)]
+pub(crate) use ensure;
 
 #[track_caller]
 pub fn refused(check: Check, why: &str) {

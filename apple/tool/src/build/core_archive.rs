@@ -389,6 +389,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_box_edges"),
         (true, "exact_scroll_clip"),
         (true, "exact_hover_look"),
+        (true, "exact_focus_look"),
         (true, "exact_scroll_zoom"),
         (true, "exact_image_fade"),
         (true, "exact_pane_choice"),
