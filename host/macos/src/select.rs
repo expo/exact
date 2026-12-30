@@ -560,6 +560,8 @@ selection_flags! {
         transport: true from !plan.fetches.is_empty(),
         clock: true from selection::clock(plan),
         frame_timers: true from selection::frame_timers(plan),
+        image_role: true => "macosHasImageRole" from plan.nodes.iter().any(|node|
+            can_have_role(plan, &node, Role::Image.name())),
         heading: true => "macosHasHeading" from plan.bindings.iter().any(|b| {
             b.is_prop(PropId::AccessibilityRole)
                 && b.direct_text(plan).is_none_or(|r| r == exact_scene::Role::Heading.name())
@@ -635,6 +637,7 @@ selection_flags! {
             || base.url_queries || base.url_replies
             || base.archive_plan.mac_show_file || base.archive_plan.show_picker || base.archive_plan.mac_text_export || base.archive_plan.document_commands || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
         share: true from exact_core_plan::share_required(plan),
+        share_template: false [hint] from exact_apple_stamp::classify::unlinked_template(plan).is_some(),
         open_url: true from exact_core_plan::open_url_required(plan),
         url_queries: true from exact_core_plan::calls_command(plan, "canOpenURL"),
         url_replies: true from url_replies(plan),
@@ -990,9 +993,7 @@ fn can_have_role(plan: &Plan, node: &exact_plan::NodesRow, role: &str) -> bool {
     last_prop(plan, node, PropId::AccessibilityRole).is_some_and(|binding| {
         let mut found = false;
         let closed = exact_core_plan::closed_string_words(plan, &binding, |name| {
-            found |= name
-                .split_ascii_whitespace()
-                .any(|word| word.eq_ignore_ascii_case(role));
+            found |= matches!(Role::authored(name), Ok(Some(r)) if r.name() == role);
         });
         found || !closed
     })

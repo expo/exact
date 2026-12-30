@@ -472,6 +472,7 @@ export const sections: NavSection[] = [
           'pack-static-meshes-for-delivery': 'Shrink the baked bytes of rigid models with few distinct vertex positions, and check that every byte comes back.',
           'catch-a-character-walking-in-place': 'Compare the distance the walk cycle covers with the progress along a lane, and fail a test when they drift apart.',
           'layer-a-gesture-over-a-run': 'Play an upper-body clip over a run with its own clock, and trace the clips that move a joint and its parents.',
+          'turn-a-head-from-game-state': 'Add to or replace the rotation of named joints over a playing clip, so a head and eyes follow input or a tracked face.',
           'make-a-3d-scene-look-great': 'Turn on soft shadows, ambient occlusion, bloom, lighting rigs and shaped geometry, and pay only for what you enable.',
           'see-which-surfaces-a-post-effect-reaches': "Tint a post effect's mask magenta to see the pixels it selects, and use the surface normal to keep it off walls.",
           'compare-several-shots-from-one-replay': 'Capture shots at several ticks from one simulation with --grouped, and read how each differs from the last.',

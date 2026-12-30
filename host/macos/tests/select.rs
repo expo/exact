@@ -386,7 +386,31 @@ fn sharing_requires_an_appkit_picker_only_when_used() {
 "#,
     )
     .unwrap();
+    let report = contract::compile(
+        "component App:\n  view:\n    template id=\"report\" width=360:\n      text \"Today\"\n",
+    )
+    .unwrap();
+    admit_plan(&report, app.path(), false).unwrap();
+    assert!(admit_plan(&report, app.path(), true)
+        .unwrap_err()
+        .iter()
+        .any(|error| error.key.as_deref() == Some("node.template")));
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Report","id":"org.example.report"},"renderer":"uniform"}"#,
+    )
+    .unwrap();
+    assert!(admit_plan(&report, app.path(), false)
+        .unwrap_err()
+        .iter()
+        .any(|error| error.message.contains("template") && error.message.contains("AppKit")));
     let chosen = contract::compile(include_str!("mail/share.contract")).unwrap();
+    let policies = exact_core_plan::presentation::resolve_for(
+        &chosen,
+        None,
+        exact_core_plan::AdmissionHost::AppKit,
+    );
+    assert!(policies.iter().any(|(_, row)| row.grouped_edges == 2 << 14));
     let toolbar = contract::compile(include_str!("mail/share-toolbar.contract")).unwrap();
     let config = MacosAppConfig::defaults_for("Share");
     for release in [false, true] {
@@ -404,6 +428,10 @@ fn sharing_requires_an_appkit_picker_only_when_used() {
             assert_eq!(selected.archive_plan.share_preview, preview);
             let (_, swift) = emit_links(&selected);
             assert_eq!(swift.contains("NSSharingServicePicker"), expected);
+            assert_eq!(
+                swift.contains("func macTemplatePixels("),
+                std::ptr::eq(plan, &chosen)
+            );
             assert_eq!(selected.archive_plan.share_files, files);
             assert_eq!(swift.contains("class ShareCopies"), files);
             assert_eq!(swift.contains("didFailToShareItems"), answers || files);
