@@ -648,14 +648,32 @@ final class AccessibilityChecks {
       host.views.values.first { $0 is UIButton && $0.accessibilityLabel == title } as? UIButton
     }
     guard let write = button("Write"), let picker = hitControl(write) as? UISegmentedControl,
-      picker.numberOfSegments == 3, picker.selectedSegmentIndex == 1,
+      picker.numberOfSegments == 3, picker.selectedSegmentIndex == (step == 2 ? 2 : 1),
       let resize = button("Resize")
     else {
-      failures.append("expected a native picker with Write selected at step \(step)")
+      failures.append("unexpected picker or selection at step \(step)")
       return finish()
     }
     guard let short = button("Short"), hitControl(short) === short else {
       failures.append("mixed sizes need separate buttons")
+      return finish()
+    }
+    guard let up = button("Up"), let clipped = hitControl(up) as? UISegmentedControl,
+      let left = button("Left"), let compact = hitControl(left) as? UISegmentedControl
+    else {
+      failures.append("missing short or compact picker")
+      return finish()
+    }
+    if clipped.bounds.height != 36 || clipped.frame.midY != up.frame.midY {
+      failures.append("short picker \(clipped.frame), button \(up.frame)")
+    }
+    if compact.bounds.height != min(left.bounds.height, compact.intrinsicContentSize.height) {
+      failures.append("compact picker \(compact.frame), button \(left.frame)")
+    }
+    guard let day = button("Day"), let tall = hitControl(day) as? UISegmentedControl,
+      tall.bounds.height == 48, day.bounds.height >= 48
+    else {
+      failures.append("expected a 48-point picker for a size from state")
       return finish()
     }
     let regular = picker.intrinsicContentSize.height
@@ -665,17 +683,22 @@ final class AccessibilityChecks {
     records.append([
       "height": picker.bounds.height, "row": write.bounds.height, "identities": picker,
     ])
-    guard picker.bounds.height == (step == 1 ? 48 : regular),
+    guard picker.bounds.height == ((1...3).contains(step) ? 48 : regular),
       picker.frame.midY == write.frame.midY, picker.bounds.height <= write.bounds.height
     else {
       failures.append(
         "wrong picker geometry at step \(step): \(picker.frame), button \(write.frame)")
       return finish()
     }
-    guard step < 2 else { return finish() }
+    guard step < 4 else { return finish() }
     waitingFor = snapshot.header.revision
     step += 1
-    resize.sendActions(for: .touchUpInside)
+    if step == 2 || step == 3 {
+      picker.selectedSegmentIndex = step == 2 ? 2 : 1
+      picker.sendActions(for: .valueChanged)
+    } else {
+      resize.sendActions(for: .touchUpInside)
+    }
     poll()
   }
 

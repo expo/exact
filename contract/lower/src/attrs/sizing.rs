@@ -1,4 +1,5 @@
 use super::{err, result_arms, Attr, Expr, LowerError};
+use contract_syntax::{BinOp, Node};
 use exact_kernel_style::{ControlSize, NodeType};
 
 const SIZE: &str = "-exact-control-size";
@@ -72,18 +73,59 @@ fn clamp(a: &Attr, parent: Option<&Attr>, (lo, hi): (usize, usize)) -> Result<At
     Ok(size)
 }
 
+fn equals(value: &Expr, word: &str) -> Box<Expr> {
+    let span = value.span();
+    Box::new(Expr::Binary(
+        BinOp::Eq,
+        Box::new(value.clone()),
+        Box::new(Expr::Str(word.into(), span)),
+        span,
+    ))
+}
+
 // A runtime caption can use the fallback button metrics. Reserve room for
 // the picker even when those metrics make a shorter button (LLP 1172.001).
-fn radio_minimum(size: &Attr) -> Result<Option<Attr>, LowerError> {
+fn radio_minimum(size: &Attr, attrs: &[Attr]) -> Result<Option<Attr>, LowerError> {
+    let Some(role) = attrs.iter().rfind(|a| a.name == "role") else {
+        return Ok(None);
+    };
+    if matches!(&role.value, Expr::Str(name, _) if name != "radio") {
+        return Ok(None);
+    }
     let mut value = size.value.clone();
     let mut needed = false;
     result_arms(&mut value, true, &mut |arm| {
-        let tall =
-            matches!(arm, Expr::Str(name, _) if matches!(name.as_str(), "large" | "extra-large"));
-        needed |= tall;
-        *arm = Expr::Number(if tall { 48. } else { 0. }, arm.span());
+        let span = arm.span();
+        let height = |points| Expr::Number(points, span);
+        *arm = if let Expr::Str(name, _) = arm {
+            let tall = matches!(name.as_str(), "large" | "extra-large");
+            needed |= tall;
+            height(if tall { 48. } else { 0. })
+        } else {
+            needed = true;
+            let tall = Expr::Binary(
+                BinOp::Or,
+                equals(arm, "large"),
+                equals(arm, "extra-large"),
+                span,
+            );
+            Expr::Ternary(
+                Box::new(tall),
+                Box::new(height(48.)),
+                Box::new(height(0.)),
+                span,
+            )
+        };
         Ok(())
     })?;
+    if !matches!(role.value, Expr::Str(..)) {
+        value = Expr::Ternary(
+            equals(&role.value, "radio"),
+            Box::new(value),
+            Box::new(Expr::Number(0., role.span)),
+            role.span,
+        );
+    }
     Ok(needed.then(|| Attr {
         name: "min-height".into(),
         value,
@@ -179,6 +221,7 @@ impl crate::Lowerer<'_> {
         &self,
         tag: &str,
         button: bool,
+        children: &[Node],
         attrs: &mut std::borrow::Cow<'_, [Attr]>,
         class_len: &mut usize,
     ) -> Result<Option<Box<Attr>>, LowerError> {
@@ -203,13 +246,13 @@ impl crate::Lowerer<'_> {
                 self.resolved_size(tag, index.map(|i| &attrs[i]), &self.inherited_styles)?
             {
                 if button
-                    && self.cx.ios_target
-                    && crate::menu_rows::literal(attrs, "role") == Some("radio")
+                    && self.in_radio_row
+                    && children.iter().all(crate::buttons::plain_caption)
                     && !attrs
                         .iter()
                         .any(|a| matches!(a.name.as_str(), "height" | "min-height"))
                 {
-                    if let Some(minimum) = radio_minimum(&size)? {
+                    if let Some(minimum) = radio_minimum(&size, attrs)? {
                         attrs.to_mut().push(minimum);
                     }
                 }

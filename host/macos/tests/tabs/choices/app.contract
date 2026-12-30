@@ -1,10 +1,10 @@
 component App:
-  state large = false
+  state scale = 0
   state mode = "Write"
   action choose(value: string):
     mode = value
   action resize:
-    large = !large
+    scale = (scale + 1) % 3
   state shown = "list"
   state presses = 0
   state renamed = false
@@ -79,14 +79,14 @@ component App:
       row role="tablist" aria-label="Own range" appearance="none":
         button "Early" role="tab" aria-selected=(!quiet) press=hush
         button "Late" role="tab" aria-selected=quiet press=hush
-      row role="radiogroup" aria-label="Mode" -exact-control-size=(large ? "large" : "regular"):
+      row role="radiogroup" aria-label="Mode" -exact-control-size=(scale == 1 ? "small" : (scale == 2 ? "large" : "regular")):
         for item in ["Read", "Write", "Listen"] key=item:
           button role="radio" aria-checked=(mode == item) press=choose(item) flex-grow=1 flex-basis=0:
             text item
       button "Resize" press=resize
       row role="radiogroup" aria-label="Mixed" -exact-control-size="large":
-        button "Short" role="radio" aria-checked=(!large) press=resize -exact-control-size="small"
-        button "Tall" role="radio" aria-checked=large press=resize
+        button "Short" role="radio" aria-checked=(scale == 0) press=resize -exact-control-size="extra-large"
+        button "Tall" role="radio" aria-checked=(scale != 0) press=resize
       row role="radiogroup" aria-label="Flag":
         button role="radio" aria-label="Red" aria-checked=(shown != "none") press=show("red"):
           image "symbol:sf/flag" -exact-tint-color="red"

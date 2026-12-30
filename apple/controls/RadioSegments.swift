@@ -192,7 +192,7 @@ final class RadioSegments: RepeatTapSegments {
     }
     restoreSelection()
     // UIKit has no controlSize. The large and extra-large pickers measure 48 points.
-    let height = first.segmentSize >= 4 ? 48 : intrinsicContentSize.height
+    let height = min(row.height, first.segmentSize >= 4 ? 48 : intrinsicContentSize.height)
     frame = CGRect(x: row.minX, y: row.midY - height / 2, width: row.width, height: height)
   }
 }

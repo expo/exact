@@ -193,7 +193,7 @@ extension ExactMacAppDelegate {
     let tookFocus = window.makeFirstResponder(original)
     expect(tookFocus)
     let regular = original.frame.height
-    for size in [NSControl.ControlSize.large, .regular] {
+    for size in [NSControl.ControlSize.small, .large, .regular] {
       press("Resize")
       expect(
         original.controlSize == size,
@@ -201,7 +201,14 @@ extension ExactMacAppDelegate {
       )
       expect(picker() === original && window.firstResponder === original)
       expect(original.selectedSegment == 1)
-      expect(size == .large ? original.frame.height > regular : original.frame.height == regular)
+      expect(
+        original.font?.pointSize == NSFont.systemFontSize(for: size),
+        "wrong caption font for \(size)")
+      if size == .regular {
+        expect(original.frame.height == regular)
+      } else {
+        expect(size == .large ? original.frame.height > regular : original.frame.height < regular)
+      }
     }
     let flags = scene.order.last { scene.role($0) == .radiogroup }!
     let flagged = scene.children(flags).compactMap { host.views[$0] as? SceneControlView }

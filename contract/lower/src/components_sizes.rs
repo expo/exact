@@ -68,3 +68,41 @@ fn control_size_lint_accepts_ordered_ranges() {
     let errors = crate::lint(&file);
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+#[test]
+fn ios_radio_control_size_minimum() {
+    let mut reserved = Vec::new();
+    for (group, button, caption) in [
+        ("row", "", "text item"),
+        ("row appearance=\"none\"", "", "text item"),
+        ("row aria-orientation=\"vertical\"", "", "text item"),
+        ("column", "", "text item"),
+        ("row", "aria-label=item", "image \"symbol:star\""),
+        ("row", "height=36", "text item"),
+        ("row", "min-height=36", "text item"),
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    {group} role="radiogroup" -exact-control-size="large":
+      for item in ["Read", "Write"] key=item:
+        button role="radio" {button} aria-checked=(item == "Write"):
+          {caption}
+"#
+        );
+        let options = crate::LowerOptions {
+            ios_target: true,
+            ..Default::default()
+        };
+        let plan =
+            super::lower_with_options(&source, None, crate::ComponentTier::Inline, options).0;
+        if plan.bindings.iter().any(|b| {
+            !b.written
+                && b.kind == exact_plan::BindingKind::Style
+                && b.id == exact_kernel_style::StyleId::MinHeight as u16
+        }) {
+            reserved.push((group, button, caption));
+        }
+    }
+    assert_eq!(reserved, [("row", "", "text item")]);
+}

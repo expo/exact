@@ -15,6 +15,7 @@ const GROUPED: u8 = 3;
 
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
+    pub(super) radio_group: bool,
     pub(super) control_size: Option<Box<Attr>>,
     pub(super) group: Option<Box<fieldset::Group>>,
     pub(super) children: std::borrow::Cow<'n, [Node]>,
@@ -374,7 +375,7 @@ impl Lowerer<'_> {
             self.swipe_items(*span, *instance),
         )?;
         let control_size =
-            self.apply_control_size(tag, native_button, &mut expanded, &mut class_len)?;
+            self.apply_control_size(tag, native_button, children, &mut expanded, &mut class_len)?;
         let expanded = &*expanded;
         if matches!(tag.as_str(), "column" | "row" | "view" | "box") {
             if let Some(attr) = expanded.iter().find(|a| a.name == "disabled") {
@@ -1299,6 +1300,10 @@ impl Lowerer<'_> {
         Ok(ElementStep {
             id,
             control_size,
+            radio_group: self.cx.ios_target
+                && menu_rows::literal(expanded, "role") == Some("radiogroup")
+                && menu_rows::literal(expanded, "appearance") != Some("none")
+                && menu_rows::literal(expanded, "aria-orientation") != Some("vertical"),
             group,
             children,
             tag,

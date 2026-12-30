@@ -1,6 +1,7 @@
 component App:
   state mode = "Write"
   state large = false
+  state tall = "extra-large"
   action choose(value: string):
     mode = value
   action resize:
@@ -13,5 +14,17 @@ component App:
             text item
       button "Resize" press=resize
       row role="radiogroup" aria-label="Mixed" -exact-control-size="large":
-        button "Short" role="radio" aria-checked=(!large) press=resize -exact-control-size="small"
+        button "Short" role="radio" aria-checked=(!large) press=resize -exact-control-size="extra-large"
         button "Tall" role="radio" aria-checked=large press=resize
+      row role="radiogroup" aria-label="Short row" -exact-control-size="extra-large":
+        for item in ["Up", "Down"] key=item:
+          button role="radio" height=36 aria-checked=(item == "Up") press=resize flex-grow=1 flex-basis=0:
+            text item
+      row role="radiogroup" aria-label="Compact" -exact-control-size=(large ? "small" : "mini"):
+        for item in ["Left", "Right"] key=item:
+          button role="radio" aria-checked=(item == "Left") press=resize flex-grow=1 flex-basis=0:
+            text item
+      row role="radiogroup" aria-label="Tall row" -exact-control-size=tall:
+        for item in ["Day", "Night"] key=item:
+          button role=(mode != "" ? "radio" : "button") aria-checked=(item == "Day") press=resize flex-grow=1 flex-basis=0:
+            text item

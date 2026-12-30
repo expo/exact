@@ -44,10 +44,17 @@ final class MacTabStrip: MacSegments {
       }
       group.axHidden = true
       let enabled = strip.acceptsFirstResponder
-      if strip.controlSize != row.size { strip.controlSize = row.size }
+      strip.applySize(row.size)
       strip.configure(snapshot, group, row.buttons, row.selection, hidden, radio: row.radio)
       if existing == nil || enabled != strip.acceptsFirstResponder { host.keyViewLoopDirty = true }
     }
+  }
+
+  private func applySize(_ size: NSControl.ControlSize) {
+    guard controlSize != size else { return }
+    controlSize = size
+    // The font observer would start another sync while this one is measuring the strip.
+    super.font = .systemFont(ofSize: NSFont.systemFontSize(for: size))
   }
 
   private func restoreButtons(in group: SceneBoxView) {
@@ -78,7 +85,7 @@ final class MacTabStrip: MacSegments {
     guard children.count >= 2 else { return nil }
     var tabs: [SceneControlView] = []
     var selected: Int?
-    var size: NSControl.ControlSize?
+    var size: UInt32?
     for child in children {
       guard let button = host.views[child] as? SceneControlView, button.superview === group,
         button.isPressable, !button.hasAuthoredPaint, !button.pointerEventsNone,
@@ -89,7 +96,8 @@ final class MacTabStrip: MacSegments {
         let authored: ExactSceneAuthored = snapshot.row(child, .authored)
       else { return nil }
       if radio {
-        let current = button.face?.cell.controlSize ?? .regular
+        let raw = button.face?.faceSpec.controlSize ?? 0
+        let current = raw == 0 ? 3 : raw
         if let size, size != current { return nil }
         size = current
       }
@@ -111,7 +119,7 @@ final class MacTabStrip: MacSegments {
       }
       tabs.append(button)
     }
-    return selected.map { (tabs, $0, radio, size ?? .regular) }
+    return selected.map { (tabs, $0, radio, macControlSize(size ?? 0)) }
   }
 
   private func configure(
