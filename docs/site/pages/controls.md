@@ -946,7 +946,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 On iOS and macOS, a segmented radio group takes the buttons’ shared `-exact-control-size`. Set it once on the row. Different sizes keep the buttons separate. On iOS, mini through regular use the picker’s natural height. Large and extra-large use up to 48 points, limited by the height of the buttons.
 
-Exact supplies no arrow keys for other group roles, such as `listbox` and `tree`. To avoid the `lower-role-keys` warning, handle the keys with `keydown` or `keycapture` on the group or a member. A group named in another element’s `aria-controls` can leave the keys to that element.
+Exact supplies no arrow keys for other group roles, such as `listbox` and `tree`. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. A group named in another element’s `aria-controls` can leave the keys to that element.
 
 ## Toolbars and grids
 
@@ -1004,7 +1004,7 @@ On Android, use `role="toolbar"` in place of `role="group"` in the example above
 
 On Android and Linux, removing, disabling or setting `aria-hidden=true` on the focused control moves focus to the next available control in the old row, or the preceding one if none follows. If the row disappears, the grid tries the same position in the cell below, then above, then the first surviving control. This works even when a `keydown` action supplies the keys. Calling `focus(id)` in the action overrides this choice when that element is present and enabled. On Windows the action must move focus itself.
 
-Android and Windows supply no arrow keys for toolbars or grids. For a literal `role="toolbar"` or `role="grid"` in the page, `exact check` warns `lower-role-keys` unless the group or a member has a `keydown` or `keycapture` action, or another element names the group in `aria-controls`. A text field's action counts only if the field has `aria-activedescendant`.
+Android and Windows supply no arrow keys for toolbars or grids. For a literal `role="toolbar"` or `role="grid"` in the page, `exact check` warns `lower-role-keys` unless the group or a member has a `keydown` or `keycapture` action, or another element names the group in `aria-controls`. A text field's action counts only if the field has `aria-activedescendant`. On Windows, use `keydown` on the control that takes focus. Windows refuses `keycapture`.
 
 On Android, a focused button, link, checkbox or switch sends no `keydown` to itself or the group. Even if an action clears `lower-role-keys`, `exact check android` warns separately when no text field or focusable `canvas` or `view` with `tabindex` can reach that action.
 
