@@ -244,6 +244,12 @@ export const sections: NavSection[] = [
         description: 'Export TypeScript functions to Contract, return failures with codes and see what ibex allows.',
       },
       {
+        route: 'rust',
+        path: '/docs/learn/rust',
+        source: 'site/pages/rust.md',
+        description: 'Write app logic in Rust: answer resources, send requests, keep state, use crates and call Rust from TypeScript.',
+      },
+      {
         route: 'forma',
         path: '/docs/learn/forma',
         source: 'site/pages/forma.md',
@@ -387,7 +393,7 @@ export const sections: NavSection[] = [
         route: 'platformIos',
         path: '/docs/platforms/ios',
         source: 'site/pages/platforms/ios.md',
-        description: 'Run an app in the iOS Simulator with live reload, and set its bundle identity and oldest iOS version.',
+        description: 'Run an app with live reload, give each Simulator preview its own data, and set the app’s bundle identity and oldest iOS version.',
       },
       {
         route: 'platformAndroid',
@@ -469,6 +475,8 @@ export const sections: NavSection[] = [
           'lower-the-world-resolution-and-keep-the-hud-sharp': 'Draw the 3D world at a percentage of the canvas size while the HUD keeps every pixel, for lit and custom producers.',
           'draw-a-ripple-at-a-world-position': 'Write a post effect that turns depth into a world position and expands a ring across the surfaces around an impact.',
           'share-one-mesh-between-near-and-distant-views': 'Keep one vertex buffer and pick a shorter index range for views where small trim is too far away to see.',
+          'bake-a-model-export': 'Bake glTF meshes without indices or normals, find the field a refusal names, and test an export before a game uses it.',
+          'keep-a-models-2k-textures': 'Keep 2,048 pixel textures for the models that need them, count their memory, and fall back to 1,024 on a small device.',
           'convert-a-creators-glb-while-the-game-runs': 'Turn an uploaded GLB into a model the renderer draws, within a budget of memory, nodes, triangles and picture size.',
           'pack-static-meshes-for-delivery': 'Shrink the baked bytes of rigid models with few distinct vertex positions, and check that every byte comes back.',
           'catch-a-character-walking-in-place': 'Compare the distance the walk cycle covers with the progress along a lane, and fail a test when they drift apart.',

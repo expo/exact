@@ -151,6 +151,7 @@ open class ExactActivity : SourcePictureActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (UNIFORM) scene.uniform.prepare(codeCacheDir)
         val appHost = application as? ExactAppHost
         if (OWNS_APP && appHost == null) {
             check(!ROOT_SETTINGS) { "Persisted state requires a shared Android app session" }
@@ -555,7 +556,7 @@ open class ExactActivity : SourcePictureActivity() {
         if (NATIVE_CONTROLS) scene.controls = mountControls(rootLayout, scene, canvasView, this::dispatchPressOnOwner)
         val page = if (NATIVE_CONTROLS) scene.controls ?: rootLayout else rootLayout
         setContentView(page)
-        if (VIDEO_PICTURE) bindPicture(videoHost, scene, page, { windowInsets.hold(rootLayout, it) }) { node, gen, event, value ->
+        if (VIDEO_PICTURE) bindPicture(videoHost, scene, page, ::isPageActive, { windowInsets.hold(rootLayout, it) }) { node, gen, event, value ->
             dispatchGestureCommitOnOwner(canvasView, scene.revision, node, gen, event, value)
         }
         canvasView.requestFocus()

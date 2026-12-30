@@ -887,7 +887,7 @@ struct Viewport {
     #[cfg(feature = "shell")]
     generations: Vec<u32>,
     sampled: bool,
-    /// The page has a `scale`, so each frame asks for the poses of its boxes.
+    /// The page has a transform, so each frame asks for the poses of its boxes.
     #[cfg(feature = "scales")]
     scales: bool,
     pending: Vec<Quad>,
@@ -1023,11 +1023,12 @@ impl<C: Sources> Display<C> {
         #[cfg(not(all(windows, feature = "directwrite")))]
         let platform = display::font::platform(program.app.plan())?;
         #[cfg(feature = "scales")]
-        let scales = {
-            use exact_core_plan::{vocab::StyleId, BindingKey};
-            let mut bindings = program.app.plan().bindings.iter();
-            bindings.any(|b| b.is_style(StyleId::Scale))
-        };
+        let scales = program
+            .app
+            .plan()
+            .bindings
+            .iter()
+            .any(|b| exact_core_plan::presentation::transform_binding(&b));
         #[cfg(feature = "surfaces")]
         let wake = Arc::new(wake);
         #[cfg(feature = "surfaces")]

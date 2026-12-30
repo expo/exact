@@ -84,9 +84,17 @@ fn native_video_checks_every_unsupported_binding() {
         options.retain(|option| {
             let part = option.starts_with("startTime") || option.starts_with("endTime");
             let poster = option.starts_with("poster");
-            !part && !poster && !option.starts_with("disablepicture")
+            let home = host == "android" && option.starts_with("canStartPicture");
+            !home && !part && !poster && !option.starts_with("disablepicture")
         });
         refused(host, &options);
+        if host == "android" {
+            let out = check(
+                host,
+                &["canStartPictureInPictureAutomaticallyFromInline=true"],
+            );
+            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        }
         let playback = "muted=true loop=true playsinline=true autoplay=true paused=off volume=0.5 playbackRate=1.25 currentTime=2";
         let out = check(host, &[playback]);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);

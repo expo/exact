@@ -1,5 +1,13 @@
 use super::*;
 
+struct MacosCodeState {
+    manifest: serde_json::Value,
+    minimum: String,
+    sources: Vec<String>,
+    direct: Vec<(String, String)>,
+    files: BTreeSet<PathBuf>,
+}
+
 pub(super) struct MacosRunner {
     pub(super) store: Option<preview::Store>,
     pub(super) data_dir: Option<PathBuf>,
@@ -10,6 +18,8 @@ pub(super) struct MacosRunner {
     pub(super) cache_dir: PathBuf,
     pub(super) generation: u64,
     pub(super) current_bundle: Option<PathBuf>,
+    current_executable: Option<PathBuf>,
+    code: Option<MacosCodeState>,
     running: Option<MacosDigest>,
     pub(super) child: Option<Child>,
     pub(super) active: bool,
@@ -45,6 +55,8 @@ impl MacosRunner {
             data_dir: None,
             generation: 0,
             current_bundle: None,
+            current_executable: None,
+            code: None,
             running: None,
             child: None,
             active: false,
@@ -86,6 +98,11 @@ impl MacosRunner {
         if !self.active {
             return Ok(());
         }
+        if !reset {
+            if let Some(result) = self.reload_app_code(inputs) {
+                return result;
+            }
+        }
         eprintln!("exact dev (macOS): stamping and launching native AppKit host...");
         let next_gen = self.generation + 1;
         let mut paths = Vec::new();
@@ -110,7 +127,9 @@ impl MacosRunner {
             setup.as_deref(),
             self.store.as_ref(),
             reset,
-            self.data_dir.is_some(),
+            preview::Target::Mac {
+                explicit_folder: self.data_dir.is_some(),
+            },
         )
         .inspect_err(|_| Self::prune_generation_bundle(&self.cache_dir, &product.bundle))?;
         let built = MacosDigest::of(&product.bundle);
@@ -145,7 +164,143 @@ impl MacosRunner {
                 product.bundle = bundle;
             }
         }
-        let mut command = Command::new(&product.executable);
+        self.spawn_and_swap(
+            product.bundle,
+            product.executable,
+            candidate,
+            folder,
+            next_gen,
+            built,
+        )?;
+        self.code = self.snapshot_code_state();
+        Ok(())
+    }
+
+    /// Rebuilds only `AppCode.dylib` when a save touches compiled app code alone, skipping
+    /// bundle cloning, codesign, and hashing the host executable.
+    fn reload_app_code(&mut self, inputs: &mut InputWatch) -> Option<Result<(), BuildError>> {
+        if self.preview.is_some() || self.store.is_some() || !self.is_running() {
+            return None;
+        }
+        let changed = inputs.changed()?;
+        if changed.is_empty() || app_code::file(&self.app).is_none() {
+            return None;
+        }
+        let state = self.code.as_ref()?;
+        let norm = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        if !changed.iter().all(|p| state.files.contains(&norm(p))) {
+            return None;
+        }
+        match app_code::sources(&self.app) {
+            Ok(sources) if sources == state.sources => {}
+            Ok(_) => return None,
+            Err(why) => return Some(Err(why.into())),
+        }
+        match direct_fingerprint(&self.app) {
+            Ok(direct) if direct == state.direct => {}
+            Ok(_) => return None,
+            Err(why) => return Some(Err(why.into())),
+        }
+        let bundle = self.current_bundle.clone()?;
+        let executable = self.current_executable.clone()?;
+        let running = self.running.as_ref()?;
+        let host = running.host.clone();
+        let prev_code = running.code.clone()?;
+        let target = format!("{}-apple-darwin", std::env::consts::ARCH);
+        let work = self.cache_dir.join("app-code");
+        let work = work.canonicalize().unwrap_or(work);
+        let code_build = app_code::Build {
+            app: &self.app,
+            manifest: &state.manifest,
+            work,
+            target: &target,
+            minimum: &state.minimum,
+            plan: None,
+        };
+        let built = match code_build.compile_bundle() {
+            Ok(built) => built,
+            Err(why) => return Some(Err(why.into())),
+        };
+        let new_code = match fs::read(&built.library) {
+            Ok(bytes) => exact_toolchain::digest(&bytes),
+            Err(_) => return None,
+        };
+        let files: BTreeSet<PathBuf> = built.files.iter().map(|p| norm(p)).collect();
+        inputs.observe(SourceTarget::Macos, built.files, false);
+        if let Some(state) = self.code.as_mut() {
+            state.files = files;
+        }
+        if new_code == prev_code {
+            eprintln!("exact dev (macOS): nothing in the app changed, so it keeps running");
+            return Some(Ok(()));
+        }
+        let dest = bundle.join(app_code::BUNDLED);
+        let parent = dest.parent()?;
+        let staged = parent.join(format!("AppCode.dylib.tmp.{}", std::process::id()));
+        if let Err(e) = fs::copy(&built.library, &staged).and_then(|_| fs::rename(&staged, &dest)) {
+            let _ = fs::remove_file(&staged);
+            return Some(Err(format!("{}: {e}", dest.display()).into()));
+        }
+        let folder = match self.data_dir.as_deref().map(checked_directory).transpose() {
+            Ok(folder) => folder,
+            Err(e) => return Some(Err(e.into())),
+        };
+        let next_gen = self.generation + 1;
+        let digest = Some(MacosDigest {
+            host,
+            code: Some(new_code),
+        });
+        Some(self.spawn_and_swap(bundle, executable, None, folder, next_gen, digest))
+    }
+
+    fn snapshot_code_state(&self) -> Option<MacosCodeState> {
+        self.running.as_ref()?.code.as_ref()?;
+        app_code::file(&self.app)?;
+        let manifest = contract::Manifest::read(&self.app)
+            .map(|m| m.json)
+            .unwrap_or(serde_json::Value::Null);
+        let minimum = manifest
+            .pointer("/host/macos/minimumOS")
+            .and_then(|v| v.as_str())
+            .unwrap_or("14.0")
+            .to_owned();
+        let sources = app_code::sources(&self.app).ok()?;
+        let direct = direct_fingerprint(&self.app).ok()?;
+        let target = format!("{}-apple-darwin", std::env::consts::ARCH);
+        let work = self.cache_dir.join("app-code");
+        let work = work.canonicalize().unwrap_or(work);
+        let build = app_code::Build {
+            app: &self.app,
+            manifest: &manifest,
+            work,
+            target: &target,
+            minimum: &minimum,
+            plan: None,
+        };
+        let files = build
+            .files()
+            .into_iter()
+            .map(|p| fs::canonicalize(&p).unwrap_or(p))
+            .collect();
+        Some(MacosCodeState {
+            manifest,
+            minimum,
+            sources,
+            direct,
+            files,
+        })
+    }
+
+    fn spawn_and_swap(
+        &mut self,
+        bundle: PathBuf,
+        executable: PathBuf,
+        candidate: Option<preview::Store>,
+        folder: Option<PathBuf>,
+        next_gen: u64,
+        built: Option<MacosDigest>,
+    ) -> Result<(), BuildError> {
+        let mut command = Command::new(&executable);
         command.env_remove(DATA_DIR);
         if let Some(store) = candidate.as_ref().or(self.store.as_ref()) {
             command.env(DATA_DIR, store.folder.path());
@@ -163,16 +318,17 @@ impl MacosRunner {
         {
             Ok(c) => c,
             Err(e) => {
-                if self.current_bundle.as_ref() != Some(&product.bundle) {
-                    Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
+                if self.current_bundle.as_ref() != Some(&bundle) {
+                    Self::prune_generation_bundle(&self.cache_dir, &bundle);
                 }
-                return Err(format!("launch {}: {e}", product.executable.display()).into());
+                return Err(format!("launch {}: {e}", executable.display()).into());
             }
         };
         let pid = child.id();
         // New generation is live: now stop the old process and clean up its generation directory.
         let prev_child = self.child.replace(child);
-        let prev_bundle = self.current_bundle.replace(product.bundle.clone());
+        let prev_bundle = self.current_bundle.replace(bundle.clone());
+        self.current_executable = Some(executable);
         self.listener = listener;
         self.share();
         self.generation = next_gen;
@@ -185,13 +341,13 @@ impl MacosRunner {
             self.store = candidate;
         }
         if let Some(old_bundle) = prev_bundle {
-            if old_bundle != product.bundle {
+            if old_bundle != bundle {
                 Self::prune_generation_bundle(&self.cache_dir, &old_bundle);
             }
         }
         eprintln!(
             "exact dev (macOS): running {} [pid {pid}]",
-            product.bundle.display()
+            bundle.display()
         );
         Ok(())
     }

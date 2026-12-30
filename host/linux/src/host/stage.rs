@@ -1014,17 +1014,13 @@ impl<
         self.stage_native_layers::<false>(pixels, native, None, effect)
     }
 
-    /// How the `scale` of a node draws its box away from its layout.
+    /// How a node draws its box away from its layout.
     #[cfg(feature = "poses")]
     pub fn pose(&self, node: u32) -> Option<crate::paint::Pose> {
         let node = self.snapshot.item(node)?.node;
         let size = [node.width, node.height];
-        let scale = self.engine.painted_motion(node.node, size)?.1.scale?;
-        (scale != [1.; 2]).then(|| crate::paint::Pose {
-            shift: [0.; 2],
-            degrees: 0.,
-            scale: scale.map(f64::from),
-        })
+        let (_, paint) = self.engine.painted_motion(node.node, size)?;
+        exact_core_engine::resting_pose(&paint, size).map(crate::paint::Pose)
     }
 
     pub fn stage_native_layers<const HARDWARE: bool>(

@@ -933,7 +933,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 pending = Some((staged, sizes, outcomes, palette, next));
             }
             #[cfg(feature = "surfaces")]
-            if let Some(frame) = drawn.turn(host) {
+            if let Some(frame) = drawn.turn(host, palette, !can_stage && pending.is_some()) {
                 if frames.unbounded_send(Ok(frame)).is_err() {
                     return Ok(());
                 }

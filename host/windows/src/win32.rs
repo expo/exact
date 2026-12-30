@@ -685,7 +685,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     if sender.is_null() {
         return DefWindowProcW(hwnd, message, wparam, lparam);
     }
-    #[cfg(feature = "clipboard-image")]
+    #[cfg(any(feature = "clipboard-image", feature = "clipboard-rgba"))]
     if hwnd == (*sender).hwnd
         && (matches!(message, WM_KILLFOCUS | WM_CLOSE | WM_ENDSESSION)
             || message == WM_ACTIVATE && wparam as u32 & 0xffff == WA_INACTIVE)
