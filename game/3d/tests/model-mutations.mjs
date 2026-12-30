@@ -35,7 +35,7 @@ const cases = [
   ['late layer kept', late, '                *held = None;', '                let _ = held;', reserved, 'colour layers of 256 pixels'],
   ['late picture taken for the old one', late, '&= !(1 << (layer % 64));', '&= !0;', shown, 'each load shows its model once it is there'],
   ['late model shown before its picture', late, '!self.layers.iter().any(waits)', 'true', shown, partial],
-  ['late model waits for another place', late, '!self.layers.iter().any(waits)', '!(0..9).any(|layer| POOLS.iter().any(|pool| renderer.writing_layer(pool, layer)))', apart, 'right: 1'],
+  ['late model waits for another place', late, '!self.layers.iter().any(waits)', '!(0..9).any(|layer| NAMES[..COMMON].iter().any(|pool| renderer.writing_layer(pool, layer)))', apart, 'right: 1'],
   ['late targets uncounted', 'game/3d/src/animate_late.rs', 'found.1 != entry.origin', 'false', refused, 'right: Some(Record(Unlike))'],
   ['late picture named as the place', late, 'e.handle == model.handle', 'false', damaged, 'a catalogue the reader refuses'],
   ['late pictures on one layer', late, 'w[0].0 == w[1].0', 'false', damaged, 'right: Some(Record(Place))'],
