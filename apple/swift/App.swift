@@ -150,8 +150,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     askForMicrophone(screen)
   }
   func sceneDidDisconnect(_ scene: UIScene) {
-    suspendRestoration(window?.rootViewController as? ScreenController)
-    (window?.rootViewController as? ScreenController)?.sessions.forEach { $0.dispose() }
+    let screen = window?.rootViewController as? ScreenController
+    stopLiveDevReloader(screen)
+    suspendRestoration(screen)
+    screen?.sessions.forEach { $0.dispose() }
   }
   func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
     guard let url = contexts.first?.url,
@@ -335,7 +337,9 @@ class ScreenController: WindowScreen {
         let sessionId = appDelegate?.allocateSessionId() ?? UInt64(i + 1)
         session = SessionView(
           frame: frame(i), identity: sessionId, openAtCreation: false,
-          exactApp: sharedApp, isPrimary: isPrimaryScene && i == 0, rooted: rootedLaunch)
+          exactApp: sharedApp, isPrimary: isPrimaryScene && i == 0, rooted: rootedLaunch,
+          screen: self
+        )
       }
       recordSession(&sessions, i, session)
       #if ACCEPTANCE
@@ -382,6 +386,7 @@ class ScreenController: WindowScreen {
       attachScreenAcceptanceSuites(in: area)
     #endif
     handled(location)
+    startLiveDevReloader(self)
     receiveSharedText(self, foreground: false)
     #if NOTES && DEVELOPMENT && !RESIDENT
       if CommandLine.arguments.contains("--notes-suite"), let first = sessions.first {
@@ -633,6 +638,8 @@ private func observedKeyboardOverlap<V: UIView>(_: V) -> CGRect? { nil }
 @inline(__always) func sceneLocation<T: UIViewController>(
   _ controller: T, _ raw: String, _ entries: @autoclosure () -> Int
 ) -> String? { raw }
+@MainActor private func startLiveDevReloader(_: some UIViewController) {}
+@MainActor private func stopLiveDevReloader<T: UIViewController>(_: T?) {}
 @MainActor private func resumeRestoration(_: some UIViewController, _: UIScene) {}
 @MainActor private func suspendRestoration<T: UIViewController>(_: T?) {}
 private func supportsWindowRestoration(_: some UIViewController) -> Bool { false }

@@ -650,7 +650,6 @@ component App
     }
 
     #[test]
-    #[cfg(not(exact_host_appkit))]
     fn unread_view_timeline_sends_no_keyframes_with_press_feedback() {
         let plan = compile(
             r#"component App:
@@ -677,7 +676,6 @@ component App
     }
 
     #[test]
-    #[cfg(not(exact_host_appkit))]
     fn a_named_card_and_child_share_geometry_but_have_independent_ranges() {
         let plan = compile(
             r#"keyframes fade:
@@ -740,19 +738,7 @@ component App:
                 platform: Box::new(FixedMeasure),
                 column: StyleColumn::Ios,
             };
-            let engine = CoreEngine::new(plan, 1, host);
-            if cfg!(exact_host_appkit) {
-                let error = engine.err().expect("AppKit refuses scroll timelines");
-                for (name, refused) in [
-                    ("style.drag_timeline", false),
-                    ("style.scroll_timeline_name", true),
-                    ("style.scroll_timeline_axis", true),
-                ] {
-                    assert_eq!(error.contains(name), refused, "{styles}: {error}");
-                }
-                continue;
-            }
-            let mut engine = engine.unwrap();
+            let mut engine = CoreEngine::new(plan, 1, host).unwrap();
             let mut snapshot = Snapshot::default();
             engine.open("/").unwrap();
             apply_next(&mut engine, &mut snapshot);
