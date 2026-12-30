@@ -581,8 +581,8 @@ fn compile_file_as_shared<'a>(
         all
     };
     contract_analyze::check_routes_root(file, true).map_err(CompileError::from)?;
-    let web_mounted_references = host == Some("web")
-        && manifest.is_some_and(|m| m["web_mounted_references"] == true);
+    let web_mounted_references =
+        host == Some("web") && manifest.is_some_and(|m| m["web_mounted_references"] == true);
     let held = strings.clone();
     let verification = capture == CaptureSites::Verification;
     // Only ordinary plans can skip lowering. Other calls collect additional outputs

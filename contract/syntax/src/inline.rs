@@ -48,7 +48,7 @@ pub(crate) use rename::renamed_values;
 use rename::{map_attr_value, map_positional};
 pub use subst::subst_values;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
-pub use vnext::is_popover;
+pub use vnext::{guard_name, is_popover};
 
 fn err<T>(
     id: &'static str,
@@ -381,8 +381,8 @@ pub fn expand_selective_sites(
     )
 }
 
-/// Same as [`expand_selective_sites`], pruning `if prop != "":` or `if prop:` arms inside
-/// shared bodies whose retained callers are all proved to pass `""` or `false`.
+/// [`expand_selective_sites`], where every retained call of a component in `dead_empty_guards`
+/// passes `""` or `false` for the props named there. The arms that need more leave its body.
 pub fn expand_selective_sites_with_guards(
     file: &File,
     compiled: &BTreeSet<String>,
@@ -404,13 +404,9 @@ pub fn expand_selective_sites_with_guards(
     // Inlining a prepared body would substitute caller actions into nested defaults.
     let (mut expanded, root_errors) =
         owned::expand_prepared(&called, flags, Some(compiled), sites, Root::App);
-    if !dead_empty_guards.is_empty() {
-        for c in called.components.iter_mut().skip(1) {
-            if compiled.contains(&c.name) {
-                if let Some(props) = dead_empty_guards.get(&c.name) {
-                    vnext::prune_empty_guard_arms(&mut c.view, props);
-                }
-            }
+    for c in called.components.iter_mut().skip(1) {
+        if let Some(props) = dead_empty_guards.get(&c.name) {
+            vnext::prune_empty_guard_arms(&mut c.view, props);
         }
     }
     let (body_instances, body_errors) =

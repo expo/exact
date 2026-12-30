@@ -144,95 +144,48 @@ pub fn is_popover(attrs: &[Attr]) -> bool {
     attrs.iter().any(|a| a.name == "popover")
 }
 
-/// Replace `if prop != "":` or `if prop:` with `otherwise` inside a shared body when every
-/// retained caller is proved to pass `""` or `false`, respecting lexical shadowing.
+/// The name that an `if` tests for content: `name != ""`, or a `name` alone.
+pub fn guard_name(cond: &Expr) -> Option<&str> {
+    match cond {
+        Expr::Typed(inner, ..) => guard_name(inner),
+        Expr::Ident(name, _) => Some(name),
+        Expr::Binary(crate::BinOp::Ne, l, r, _) => match (l.as_ref(), r.as_ref()) {
+            (Expr::Ident(name, _), Expr::Str(s, _)) | (Expr::Str(s, _), Expr::Ident(name, _))
+                if s.is_empty() =>
+            {
+                Some(name)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Replace each `if` that [`guard_name`] ties to one of `props` with its `else`.
 pub(super) fn prune_empty_guard_arms(nodes: &mut Vec<Node>, props: &BTreeSet<String>) {
-    fn go(nodes: &mut Vec<Node>, props: &BTreeSet<String>, shadowed: &mut Vec<String>) {
+    fn go<'a>(nodes: &'a mut Vec<Node>, props: &BTreeSet<String>, bound: &mut Vec<&'a str>) {
+        let dead = |n: &Node| {
+            matches!(n, Node::When { cond, .. } if guard_name(cond)
+                .is_some_and(|name| props.contains(name) && !bound.contains(&name)))
+        };
         let mut i = 0;
         while i < nodes.len() {
-            let replace = match &nodes[i] {
-                Node::When { cond, .. } => {
-                    let mut cur = cond;
-                    while let Expr::Typed(inner, ..) = cur {
-                        cur = inner;
-                    }
-                    match cur {
-                        Expr::Binary(crate::BinOp::Ne, l, r, _) => matches!(
-                            (l.as_ref(), r.as_ref()),
-                            (Expr::Ident(n, _), Expr::Str(s, _))
-                                | (Expr::Str(s, _), Expr::Ident(n, _))
-                                if s.is_empty()
-                                    && props.contains(n.as_str())
-                                    && !shadowed.iter().any(|b| b == n)
-                        ),
-                        Expr::Ident(n, _) => {
-                            props.contains(n.as_str()) && !shadowed.iter().any(|b| b == n)
-                        }
-                        _ => false,
-                    }
-                }
-                _ => false,
-            };
-            if replace {
-                let Node::When { mut otherwise, .. } = nodes.remove(i) else {
-                    unreachable!()
-                };
-                go(&mut otherwise, props, shadowed);
-                let len = otherwise.len();
+            if !dead(&nodes[i]) {
+                i += 1;
+            } else if let Node::When { otherwise, .. } = nodes.remove(i) {
                 nodes.splice(i..i, otherwise);
-                i += len;
-                continue;
             }
-            match &mut nodes[i] {
-                Node::Element { children, .. }
-                | Node::Use { children, .. }
-                | Node::WithStyle { body: children, .. }
-                | Node::Section { body: children, .. } => go(children, props, shadowed),
-                Node::Each {
-                    var, index, body, ..
-                } => {
-                    let mark = shadowed.len();
-                    shadowed.push(var.clone());
-                    if let Some(idx) = index {
-                        shadowed.push(idx.clone());
-                    }
-                    go(body, props, shadowed);
-                    shadowed.truncate(mark);
-                }
-                Node::Let { name, body, .. } => {
-                    let mark = shadowed.len();
-                    shadowed.push(name.clone());
-                    go(body, props, shadowed);
-                    shadowed.truncate(mark);
-                }
-                Node::When {
-                    then, otherwise, ..
-                } => {
-                    go(then, props, shadowed);
-                    go(otherwise, props, shadowed);
-                }
-                Node::Match { some, none, .. } => {
-                    let mark = shadowed.len();
-                    shadowed.push(some.0.clone());
-                    go(&mut some.1, props, shadowed);
-                    shadowed.truncate(mark);
-                    go(none, props, shadowed);
-                }
-                Node::MatchArms { arms, .. } => {
-                    for arm in arms {
-                        let mark = shadowed.len();
-                        shadowed.extend(arm.pattern.bindings().iter().cloned());
-                        go(&mut arm.body, props, shadowed);
-                        shadowed.truncate(mark);
-                    }
-                }
-                Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
+        }
+        for n in nodes {
+            for (list, binds) in n.scoped_child_lists_mut() {
+                let mark = bound.len();
+                bound.extend(binds.iter());
+                go(list, props, bound);
+                bound.truncate(mark);
             }
-            i += 1;
         }
     }
-    let mut shadowed = Vec::new();
-    go(nodes, props, &mut shadowed);
+    go(nodes, props, &mut Vec::new());
 }
 
 /// The attributes of an element at one use, and what they say about it.

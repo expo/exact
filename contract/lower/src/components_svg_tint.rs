@@ -108,22 +108,6 @@ fn proved_tint_expr(expr: &Expr) -> bool {
     true
 }
 
-/// Resolve `prop` on a `Node::Use` to its explicit argument expression, or to the
-/// component's declared default (`file.prop_default(name, prop)`) when omitted.
-/// Returns `(expr, is_explicit)` so callers never treat an omitted default as a
-/// caller-scope prop forward.
-pub(crate) fn resolved_use_arg<'a>(
-    file: &'a File,
-    name: &str,
-    args: &'a [Attr],
-    prop: &str,
-) -> Option<(&'a Expr, bool)> {
-    if let Some(arg) = args.iter().find(|a| a.name == prop) {
-        return Some((&arg.value, true));
-    }
-    file.prop_default(name, prop).map(|d| (d, false))
-}
-
 /// Whether all admitted SVG tint props of `name` have proved caller argument expressions in `args`.
 pub(crate) fn use_tint_proved(
     name: &str,

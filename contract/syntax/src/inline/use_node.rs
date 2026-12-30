@@ -1040,7 +1040,7 @@ fn prepare_use<'a>(
             &value_names,
             *span,
             routed,
-            request_owner,
+            (state_owner, request_owner),
             ctx,
         )?;
         ctx.requests.extend(
