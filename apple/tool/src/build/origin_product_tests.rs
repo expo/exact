@@ -2,6 +2,22 @@ use super::*;
 use crate::selection::OriginCollection;
 
 #[test]
+fn collection_archives_link_the_margin_reader_only_when_requested() {
+    for piece in ["origin", "account-origin"] {
+        for mac_margins in [false, true] {
+            let flags = origin_product::target_flags(&CoreArchivePlan {
+                appkit_host: true,
+                mac_margins,
+                piece: piece.into(),
+                catalogue: "rust-native".into(),
+                ..Default::default()
+            });
+            assert_eq!(flags.contains(&"exact_mac_margins"), mac_margins, "{piece}");
+        }
+    }
+}
+
+#[test]
 fn only_a_translated_account_uses_the_session_clock_for_collection_languages() {
     for piece in ["origin", "account-origin"] {
         for localized in [false, true] {

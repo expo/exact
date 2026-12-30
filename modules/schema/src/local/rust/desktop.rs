@@ -24,7 +24,7 @@ mod library;
 mod module;
 
 const DECODE: Option<interface::Decode> = library::decoder::<api::Provider>();
-const MARKS: usize = (cfg!(exact_app_window) && DECODE.is_some()) as usize;
+const MARKS: usize = DECODE.is_some() as usize;
 static ENTRY: (interface::Interface, [[u8; 32]; MARKS]) = (
     interface::Interface {
         decode: DECODE,
@@ -106,13 +106,13 @@ impl Library {
         format!("{PREFIX}{}.{extension}", self.slug.replace('-', "_"))
     }
 
-    // The compiler keeps the mark beside the interface only for a Windows provider
-    // with a decoder. The build can select its host code without loading the library.
+    // The compiler keeps the mark beside the interface only for a provider with a
+    // decoder. The build can select its host code without loading the library.
     fn decoder_mark(&self) -> [u8; 32] {
         Sha256::digest(format!("exact.image.decoder.{}", self.build)).into()
     }
 
-    /// The folder whose pictures this library can decode on Windows.
+    /// The folder whose pictures this library can decode.
     pub fn image_decoder(&self, library: &[u8]) -> Option<&str> {
         let mark = self.decoder_mark();
         library

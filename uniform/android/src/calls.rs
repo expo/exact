@@ -1,6 +1,7 @@
 //! The functions of `exact.android.UniformNative`, which the host calls on one thread.
 use crate::{
     bitmap::Bitmap,
+    decode::Opened,
     pace::Due,
     screen::Screen,
     view::{Acts, First, Moved, View, log},
@@ -11,6 +12,7 @@ use exact_uniform::Scheme;
 use jni::objects::{JByteArray, JByteBuffer, JClass, JFloatArray, JIntArray, JObject, JString};
 use jni::sys::{JNIEnv as RawEnv, jboolean, jfloat, jint, jintArray, jlong, jobject, jstring};
 use jni::{Env, EnvUnowned, errors::LogErrorAndDefault};
+use std::os::fd::{FromRawFd, OwnedFd};
 use std::{
     cell::UnsafeCell,
     ffi::c_void,
@@ -330,6 +332,63 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_picture(
             unsafe { held(view) }.picture(&source, bitmap);
         }
         Ok(())
+    })
+    .resolve::<LogErrorAndDefault>()
+}
+
+/// Opens the file of a picture, `bytes` or what `file` has, and gives what [`Opened`] says of it. 0 if only
+/// Java's decoder can read it.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_exact_android_DecoderNative_open(
+    mut env: EnvUnowned,
+    _: JClass,
+    bytes: JByteArray,
+    file: jint,
+    into: JIntArray,
+) -> jlong {
+    env.with_env(|env| -> jni::errors::Result<_> {
+        let bytes = match bytes.is_null() {
+            true => vec![],
+            false => env.convert_byte_array(&bytes)?,
+        };
+        // SAFETY: The caller gives it away, or has none.
+        let file = (file >= 0).then(|| unsafe { OwnedFd::from_raw_fd(file) });
+        let Some((opened, info)) = Opened::new(bytes, file) else {
+            return Ok(0);
+        };
+        into.set_region(env, 0, &info)?;
+        Ok(Box::into_raw(opened) as jlong)
+    })
+    .resolve::<LogErrorAndDefault>()
+}
+
+/// # Safety
+/// The file is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_DecoderNative_sampled(
+    _: EnvUnowned,
+    _: JClass,
+    opened: jlong,
+    sample: jint,
+) -> jlong {
+    let [width, height] = unsafe { &*(opened as *const Opened) }.sampled(sample);
+    i64::from(width) << 32 | i64::from(height)
+}
+
+/// Writes it into a bitmap, or into none, and closes it.
+///
+/// # Safety
+/// The file is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_DecoderNative_decode(
+    mut env: EnvUnowned,
+    _: JClass,
+    opened: jlong,
+    bitmap: JObject,
+) -> jboolean {
+    env.with_env(|env| -> jni::errors::Result<_> {
+        let opened = unsafe { Box::from_raw(opened as *mut Opened) };
+        Ok(!bitmap.is_null() && opened.decode(env, &bitmap))
     })
     .resolve::<LogErrorAndDefault>()
 }
