@@ -26,13 +26,13 @@ final class ScreenController: UIViewController {
   var rootedLaunch = true
   let isPrimaryScene = true
   var view: ScreenController { self }
-  func addSubview(_: SessionView) {}
   var location = "/"
   var restorationActivity: String? = "previous"
   func handled(_ location: String) {}
   var sessions: [SessionView] = []
   var soleSession: SessionView? { sessions.first }
 }
+func mountPreview(_: ScreenController, _: SessionView) {}
 func installAppTransport(_: ScreenController, _ view: SessionView) {
   view.transport = TransportOwner()
 }
