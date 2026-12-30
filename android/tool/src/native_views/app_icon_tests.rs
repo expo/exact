@@ -28,7 +28,7 @@ fn launcher_aliases_keep_the_firebase_notification_icon() {
         app.join("assets/bell.png"),
     )
     .unwrap();
-    let base = crate::hybrid_verify::hybrid_manifest(29);
+    let base = crate::hybrid_verify::hybrid_manifest(29, crate::TARGET_SDK);
     let push = channels::name_icon(app, &base).unwrap();
     let xml = app_icon::aliases(&push, &icons()).unwrap();
     let application = xml.split_once("</application>").unwrap().0;
@@ -68,7 +68,7 @@ fn a_package_without_aliases_needs_no_launcher_activity() {
 
 #[test]
 fn only_an_app_with_alternate_icons_has_aliases() {
-    let base = crate::hybrid_verify::hybrid_manifest(29);
+    let base = crate::hybrid_verify::hybrid_manifest(29, crate::TARGET_SDK);
     let xml = app_icon::aliases(&base, &icons()).unwrap();
     let (activity, aliases) = xml.split_once(LAUNCHER).unwrap();
     assert!(!activity.contains("android.intent.category.LAUNCHER"));

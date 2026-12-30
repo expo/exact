@@ -42,6 +42,10 @@ private class Watch(private val answer: Boolean? = null) {
         return checkNotNull(result) { "$name waits" }
     }
 
+    fun current() = Arguments(call("pushSubscription").getOrThrow()).run {
+        option { record(3) { Triple(option { text() }, option { text() }, text()) } }
+    }
+
     /** The fields arrive in name order. */
     fun subscribe() = call("subscribePush").map { bytes ->
         Arguments(bytes).run { record(3) { Triple(option { text() }, option { text() }, text()) } }
@@ -132,20 +136,30 @@ fun main() {
     messagesReachTheOpenPage()
     FirebaseApp.starts = 0
     val open = Watch()
+    check(open.current() == null && open.asked.isEmpty())
     check(FirebaseApp.starts == 0 && FirebaseMessaging.asked == 0) { "Firebase starts before the app asks for it" }
     check(open.subscribe().getOrThrow() == Triple(null, "fcm", "first") && open.asked.isEmpty())
     check(open.android.notifications.channels.run { getValue("police").importance == 4 && getValue("default").name == "Ring" }) {
         "Firebase finds no channel for a message in the background"
     }
     FirebaseMessaging.current = "second"
+    open.android.notifications.enabled = false
+    check(open.current() == Triple(null, "fcm", "second") && open.asked.isEmpty())
+    open.android.notifications.enabled = true
     check(open.subscribe().getOrThrow().third == "second") { "a replaced token was not read" }
     FirebaseMessaging.deletionFailure = IOException("TIMEOUT")
     val failed = open.call("unsubscribePush").exceptionOrNull() as? ExactCallFailure
     check(failed?.code == "Unavailable" && failed.reason == "Firebase refused the call with TIMEOUT. Try again later")
     check(FirebaseMessaging.current == "second" && "TIMEOUT" in Log.warnings.single())
     FirebaseMessaging.deletionFailure = null
+    check(open.current()?.third == "second") { "a failed deletion lost the subscription" }
+    val reads = FirebaseMessaging.asked
+    var during: Result<ByteArray>? = null
+    FirebaseMessaging.duringDeletion = { during = open.call("pushSubscription") }
     open.call("unsubscribePush").getOrThrow()
-    check(FirebaseMessaging.current == null)
+    check(during?.isSuccess == true && FirebaseMessaging.asked == reads) { "a read during the deletion asked for a new token" }
+    FirebaseMessaging.duringDeletion = {}
+    check(FirebaseMessaging.current == null && open.current() == null)
     // Firebase wraps its errors. The last one has no message.
     val installation = "dGhpcyBpcyBub3Q"
     val token = "$installation:" + "APA91b-_".repeat(18)

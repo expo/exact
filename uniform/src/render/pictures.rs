@@ -129,6 +129,10 @@ impl Renderer {
             return None;
         }
         let mut frame = self.memory();
+        if !self.ready {
+            self.create(&mut frame);
+            self.ready = true;
+        }
         self.write(&mut frame, PART);
         Some(frame)
     }
