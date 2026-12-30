@@ -1,7 +1,6 @@
 //! One small app library, written in Rust here and in C in `notes.c`. Both have the same sources.
 use exact_app::__private::{
-    library, Answer, AnswerTable, Answering, App, Function, RawKept as Kept, RawTable as Table,
-    Value,
+    library, Answering, App, Function, RawKept as Kept, RawTable as Table, Value,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use exact_app::thread;
@@ -22,7 +21,7 @@ const NOTES: &str = "https://notes.test/notes";
 /// The types of every export, in place of the digest that the build will compute.
 pub const TYPES: &str = "notes-1";
 
-pub const SOURCES: [&str; 13] = [
+pub const SOURCES: [&str; 11] = [
     "addNote",
     "putNote",
     "readNotes",
@@ -34,8 +33,6 @@ pub const SOURCES: [&str; 13] = [
     "reading",
     "fanOut",
     "spawnWork",
-    "makeTable",
-    "echoTable",
 ];
 
 /// What the direct function `best` gives for a table of orders.
@@ -79,36 +76,23 @@ impl Default for Notes {
 impl App for Notes {
     fn call(self: Rc<Self>, source: &str, args: Vec<Value>, tables: Vec<Table>) -> Answering {
         let source = source.to_owned();
-        if source == "echoTable" {
-            if let ([Value::Number(across)], [table]) = (&args[..], &tables[..]) {
-                let across = *across != 0.0;
-                let held = AnswerTable::from_raw_table(*table);
-                return Box::pin(async move {
-                    if across {
-                        let _ = http::get(NOTES).send().await?;
-                    }
-                    Ok(Answer::Table(held))
-                });
-            }
-        }
         Box::pin(async move {
             match (source.as_str(), &args[..], &tables[..]) {
-                ("addNote", [Value::Text(title)], []) => add(title).await.map(Answer::Value),
+                ("addNote", [Value::Text(title)], []) => add(title).await,
                 ("putNote", [Value::Text(title), Value::Text(token)], []) => {
-                    put(title, token).await.map(Answer::Value)
+                    put(title, token).await
                 }
-                ("readNotes", [], []) => answer(http::get(NOTES).send().await?).map(Answer::Value),
-                ("count", [], []) => Ok(Answer::Value(self.count())),
-                ("sum", [Value::Number(rounds)], [table]) => self
-                    .sum(*rounds as u32, table.keep().await?)
-                    .await
-                    .map(Answer::Value),
+                ("readNotes", [], []) => answer(http::get(NOTES).send().await?),
+                ("count", [], []) => Ok(self.count()),
+                ("sum", [Value::Number(rounds)], [table]) => {
+                    self.sum(*rounds as u32, table.keep().await?).await
+                }
                 ("reading", [], []) => {
                     #[cfg(not(target_arch = "wasm32"))]
                     let reading = self.reading.load(Ordering::Relaxed);
                     #[cfg(target_arch = "wasm32")]
                     let reading = self.reading.get();
-                    Ok(Answer::Value(Value::Bool(reading)))
+                    Ok(Value::Bool(reading))
                 }
                 ("crash", [], []) => panic!("the test asked for it"),
                 ("addThenCrash", [Value::Text(title)], []) => {
@@ -117,7 +101,7 @@ impl App for Notes {
                 }
                 ("signOut", [], []) => {
                     exact_app::reopen();
-                    Ok(Answer::Value(Value::Unit))
+                    Ok(Value::Unit)
                 }
                 ("fanOut", [Value::Number(n)], []) => {
                     let count = *n as usize;
@@ -133,18 +117,13 @@ impl App for Notes {
                             ok += 1;
                         }
                     }
-                    Ok(Answer::Value(Value::Number(ok as f64)))
+                    Ok(Value::Number(ok as f64))
                 }
                 ("spawnWork", [], []) => {
                     exact_app::spawn(async {
                         let _ = http::get("https://notes.test/bg").no_timeout().send().await;
                     });
-                    answer(http::get("https://notes.test/fg").send().await?).map(Answer::Value)
-                }
-                ("makeTable", [Value::Number(size)], []) => {
-                    let len = *size as usize;
-                    let data: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
-                    Ok(Answer::Table(AnswerTable::from_raw_bytes(&data)))
+                    answer(http::get("https://notes.test/fg").send().await?)
                 }
                 _ => Err(Error::code("E_ARGUMENTS", source)),
             }

@@ -29,6 +29,7 @@ pub(super) const UNIFORM_FLAGS: &str =
 pub(super) struct Stage {
     pub files: BTreeMap<String, Vec<u8>>,
     pub packages: Vec<String>,
+    pub provider_images: bool,
     pub clipboard_rgba: bool,
     pub clipboard_read_image: bool,
     pub clipboard_write_image: bool,

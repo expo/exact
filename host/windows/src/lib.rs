@@ -144,6 +144,9 @@ pub use win32::*;
 mod labels;
 #[cfg(all(windows, feature = "uniform"))]
 mod uniform;
+#[cfg(all(test, not(windows), feature = "uniform", feature = "provider-images"))]
+#[path = "uniform/files.rs"]
+mod uniform_files;
 #[cfg(all(windows, feature = "directwrite", feature = "quads"))]
 pub use labels::hardware::DeviceText;
 #[cfg(all(windows, feature = "directwrite"))]
@@ -645,6 +648,12 @@ impl Program {
                 #[cfg(not(feature = "controls"))]
                 Some(Control) if exact_core_plan::file_input(&plan, &node) => {
                     return Err("Enable the controls feature for input type=file on Windows".into());
+                }
+                Some(TextInput) if exact_core_plan::color_input(&plan, &node) => {
+                    #[cfg(not(feature = "controls"))]
+                    return Err(
+                        "Enable the controls feature for input type=color on Windows".into(),
+                    );
                 }
                 Some(View | Text | List | Pressable | Control) => (),
                 #[cfg(feature = "surfaces")]

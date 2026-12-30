@@ -84,7 +84,7 @@ extension SessionView {
   var row: ExactScenePointerTarget
   private var finger: UITouch?
   private var target: NativeTarget?
-  private var point = (position: "", samples: PointerSamples())
+  private var point = (position: "", samples: PointerSamples(), facts: TouchFacts())
   private var pressure: CGFloat = 0
   private var device = 0
   private var frame: CADisplayLink?
@@ -101,9 +101,10 @@ extension SessionView {
     delaysTouchesEnded = false
   }
 
-  private func sample(_ touch: UITouch, keep: Bool = true) {
+  private func sample(_ touch: UITouch, _ event: UIEvent, began: Bool = false, keep: Bool = true) {
     let local = PointerSamples.location(touch, in: view)
     let client = PointerSamples.location(touch, in: host)
+    point.facts.sample(touch, event, local, client, began, on: self)
     if keep { point.samples.append(local, touch) }
     point.position = "\(local.x),\(local.y),\(client.x),\(client.y)"
     let maximum = touch.maximumPossibleForce
@@ -113,11 +114,10 @@ extension SessionView {
 
   private func post(_ event: SceneNativeEvent, ending: Bool = false) {
     guard let target else { return }
-    host?.nativeInput(
-      target, event,
-      value:
-        "\(point.position),\(ending ? 0 : pressure),\(ending ? "0" : "1"),\(device),\(contacts.id)"
-        + point.samples.take())
+    let value =
+      "\(point.position),\(ending ? 0 : pressure),\(ending ? "0" : "1"),\(point.facts.flags(device)),\(contacts.id)"
+    let drags = row.down != 0 && row.motion != 0 && row.up != 0
+    host?.nativeInput(target, event, value: point.facts.value(value, drags) + point.samples.take())
   }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -130,7 +130,7 @@ extension SessionView {
     finger = touch
     target = input
     device = touch.type == .pencil ? 32 : touch.type == .indirectPointer ? 0 : 16
-    sample(touch, keep: row.down != 0)
+    sample(touch, event, began: true, keep: row.down != 0)
     let transform: ExactSceneTransform? = snapshot.row(node, .transform)
     if (transform?.touch_action ?? 0) & 0x303 == 1 { state = .began }
     if row.down != 0 { post(.pointerdown) }
@@ -145,10 +145,10 @@ extension SessionView {
           post(.pointermove)
           guard self.finger === finger else { return }
         }
-        sample(touch)
+        sample(touch, event)
       }
     } else {
-      sample(finger, keep: false)
+      sample(finger, event, keep: false)
     }
     if row.motion != 0 && frame == nil {
       frame = CADisplayLink(target: self, selector: #selector(flush))
@@ -175,7 +175,7 @@ extension SessionView {
     guard let finger, touches.contains(finger) else { return }
     flush()
     guard self.finger === finger else { return }
-    sample(finger, keep: row.up != 0)
+    sample(finger, event, keep: row.up != 0)
     finish(.pointerup)
     state = state == .possible ? .failed : .ended
   }
