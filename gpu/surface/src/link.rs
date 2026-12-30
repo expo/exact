@@ -77,12 +77,12 @@ pub struct Link {
     /// Tells the host that a message waits.
     tell: Arc<dyn Fn() + Send + Sync>,
 }
-#[cfg(any(windows, test))]
+#[cfg(any(windows, test, feature = "test-files"))]
 type Open = dyn Fn(&str) -> Result<std::fs::File, Refusal> + Send + Sync;
 
 #[derive(Default)]
 struct Passed {
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, test, feature = "test-files"))]
     open: Option<Arc<Open>>,
     #[cfg(feature = "capture")]
     captures: Vec<Capture>,
@@ -108,14 +108,14 @@ impl Link {
         let passed = Arc::default();
         Self { passed, tell }
     }
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, test, feature = "test-files"))]
     pub fn set_file_opener(
         &self,
         open: impl Fn(&str) -> Result<std::fs::File, Refusal> + Send + Sync + 'static,
     ) {
         self.passed().open = Some(Arc::new(open));
     }
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, test, feature = "test-files"))]
     pub(crate) fn open_granted_file(&self, name: &str) -> Result<std::fs::File, Refusal> {
         let open = self
             .passed()

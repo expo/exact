@@ -92,7 +92,12 @@ struct State {
 }
 
 #[cfg(feature = "app-surfaces")]
-pub type OpenFile = Arc<dyn Fn(&str) -> Option<std::fs::File> + Send + Sync>;
+pub enum FileError {
+    Denied,
+    Unavailable,
+}
+#[cfg(feature = "app-surfaces")]
+pub type OpenFile = Arc<dyn Fn(&str) -> Result<std::fs::File, FileError> + Send + Sync>;
 
 /// What the window and the surface's thread pass each other.
 pub struct Inbox {

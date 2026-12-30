@@ -297,7 +297,10 @@ canvases links neither the worker nor the library.
 On the Windows frame thread, `Cx::open_granted_file` takes an `app:/data/` address.
 The window opens the file under the app’s data folder with the same `fs.read` grants
 as the file viewer. The Windows V2 open entry gives the drawer a callback that transfers
-one read-only handle per successful call. A capture stays on disk until the module and
+one read-only handle per successful call. It returns `INVALID_HANDLE_VALUE` for a missing
+grant and null for other failures, including an empty name. A drawer test can supply
+its own opener with `Stage::set_file_opener` before passing arguments.
+A capture stays on disk until the module and
 all readers close their handles (LLP 1271.008 D10).
 
 On Windows only a plan that calls `captureScreenshot` links `canvas-capture` and keeps a

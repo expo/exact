@@ -133,7 +133,7 @@ pub struct Cx {
 impl Cx {
     /// Open an `app:/data/` file read-only on Windows. The app must declare an
     /// `fs.read` grant covering the path. Drop the handle after decoding a capture.
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, test, feature = "test-files"))]
     pub fn open_granted_file(&self, name: &str) -> Result<std::fs::File, Refusal> {
         self.link.open_granted_file(name)
     }
@@ -243,14 +243,12 @@ mod tests {
             }
         }
         let args = Args::default().with_string("source", "app:/data/source");
-        let link = Link::new(Arc::new(|| {}));
-        let mut other =
-            Runner::<Editor>::new(|| {}, Link::new(Arc::new(|| {})), || Box::new(Boxes)).unwrap();
-        link.set_file_opener(|name| {
+        let mut other = Stage::<Editor>::new().unwrap();
+        let mut editor = Stage::<Editor>::new().unwrap();
+        editor.set_file_opener(|name| {
             assert_eq!(name, "app:/data/source");
             std::fs::File::open("Cargo.toml").map_err(|e| e.to_string().into())
         });
-        let mut editor = Runner::<Editor>::new(|| {}, link, || Box::new(Boxes)).unwrap();
         editor.args(&args).unwrap();
         assert!(other.args(&args).is_err());
     }

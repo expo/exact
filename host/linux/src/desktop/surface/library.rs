@@ -6,12 +6,13 @@ use std::{ffi::c_void, path::Path, ptr, sync::Arc};
 
 type Handle = *mut c_void;
 
+#[cfg(windows)]
+use files::Host;
+#[cfg(not(windows))]
 #[repr(C)]
 struct Host {
     context: *mut c_void,
     signal: extern "C" fn(*mut c_void),
-    #[cfg(windows)]
-    open_file: extern "C" fn(*mut c_void, *const u8, usize) -> Handle,
     release: extern "C" fn(*mut c_void),
 }
 
@@ -140,26 +141,17 @@ extern "C" fn signal(context: *mut c_void) {
     // SAFETY: `Session::open` made the context, and the library has not released it.
     unsafe { &*context.cast::<Inbox>() }.wake();
 }
-#[cfg(windows)]
-extern "C" fn open_file(context: *mut c_void, name: *const u8, len: usize) -> Handle {
-    use std::os::windows::io::IntoRawHandle;
-    // SAFETY: The verified library borrows the name and the live inbox for this call.
-    let (inbox, bytes) = unsafe {
-        (
-            &*context.cast::<Inbox>(),
-            std::slice::from_raw_parts(name, len),
-        )
-    };
-    std::str::from_utf8(bytes)
-        .ok()
-        .and_then(|name| inbox.open_file.as_ref()?(name))
-        .map_or(ptr::null_mut(), IntoRawHandle::into_raw_handle)
-}
 
 extern "C" fn release(context: *mut c_void) {
     // SAFETY: `Session::open` made it with `Arc::into_raw`. The library releases it once.
     drop(unsafe { Arc::from_raw(context.cast::<Inbox>()) });
 }
+
+#[cfg(windows)]
+use super::FileError;
+#[cfg(windows)]
+#[path = "files.rs"]
+mod files;
 
 /// An open surface. The thread that opened it makes every call.
 pub(super) struct Session {
@@ -171,11 +163,12 @@ pub(super) struct Session {
 impl Session {
     pub fn open(file: &Path, name: &str, inbox: Arc<Inbox>) -> Result<Self, String> {
         let library = Library::open(file)?;
+        #[cfg(windows)]
+        let host = Host::new(inbox);
+        #[cfg(not(windows))]
         let host = Host {
             context: Arc::into_raw(inbox).cast_mut().cast(),
             signal,
-            #[cfg(windows)]
-            open_file,
             release,
         };
         let handle = unsafe { (library.open)(name.as_ptr(), name.len(), host) };

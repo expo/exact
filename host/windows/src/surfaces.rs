@@ -75,44 +75,6 @@ impl Drop for Live {
 }
 
 impl Live {
-    fn mount(
-        node: u32,
-        generation: u32,
-        name: String,
-        args: Vec<u8>,
-        pans: u32,
-        wake: Wake,
-        open_file: Option<thread::OpenFile>,
-    ) -> (Self, Out) {
-        let mut inbox = Inbox::default();
-        inbox.open_file = open_file;
-        let inbox = Arc::new(inbox);
-        inbox.push(Pass::Args(args.clone()));
-        let (send, replies) = mpsc::channel();
-        let out = Out {
-            name: name.clone(),
-            send,
-            wake,
-        };
-        let live = Self {
-            node,
-            generation,
-            name,
-            args,
-            inbox,
-            replies,
-            pans,
-            focused: false,
-            shown: false,
-            captured: false,
-            last: None,
-            keys: Vec::new(),
-            pending: false,
-            ended: false,
-        };
-        (live, out)
-    }
-
     fn focus(&mut self, focused: bool) {
         if self.focused == focused {
             return;
@@ -137,7 +99,12 @@ impl Live {
 
 #[cfg(feature = "outside")]
 fn reader((folder, grants): (std::path::PathBuf, String)) -> thread::OpenFile {
-    Arc::new(move |name| exact_fs::open_granted_file(&folder, &grants, name).ok())
+    Arc::new(move |name| {
+        exact_fs::open_granted_file(&folder, &grants, name).map_err(|error| match error {
+            exact_fs::FsError::Denied { .. } => thread::FileError::Denied,
+            _ => thread::FileError::Unavailable,
+        })
+    })
 }
 
 pub(super) struct Canvases {
@@ -167,6 +134,43 @@ impl Canvases {
             writer: super::canvas_capture::Writer::new(calls.capture_files(), wake.clone()),
             wake,
         }
+    }
+
+    fn mount(
+        &self,
+        node: u32,
+        generation: u32,
+        name: String,
+        args: Vec<u8>,
+        pans: u32,
+    ) -> (Live, Out) {
+        let mut inbox = Inbox::default();
+        inbox.open_file = self.open_file.clone();
+        let inbox = Arc::new(inbox);
+        inbox.push(Pass::Args(args.clone()));
+        let (send, replies) = mpsc::channel();
+        let out = Out {
+            name: name.clone(),
+            send,
+            wake: self.wake.clone(),
+        };
+        let live = Live {
+            node,
+            generation,
+            name,
+            args,
+            inbox,
+            replies,
+            pans,
+            focused: false,
+            shown: false,
+            captured: false,
+            last: None,
+            keys: Vec::new(),
+            pending: false,
+            ended: false,
+        };
+        (live, out)
     }
 
     #[cfg(feature = "canvas-capture")]
@@ -272,15 +276,7 @@ impl Canvases {
                     .surface_engine()
                     .surface_pans(node, generation)
                     .unwrap_or(0);
-                let (live, out) = Live::mount(
-                    node,
-                    generation,
-                    name,
-                    args,
-                    pans,
-                    self.wake.clone(),
-                    self.open_file.clone(),
-                );
+                let (live, out) = self.mount(node, generation, name, args, pans);
                 let file = std::env::current_exe()
                     .map_err(|e| e.to_string())?
                     .with_file_name("surface.dll");
@@ -519,55 +515,14 @@ pub(super) fn physical(lparam: isize) -> Option<&'static str> {
     display::keymap::key(code, false).map(|(code, _)| code)
 }
 
+#[cfg(all(test, feature = "outside"))]
+#[path = "surface_files.rs"]
+mod surface_files;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Display;
-
-    #[cfg(feature = "outside")]
-    #[test]
-    fn captured_pixels_are_read_only_and_scoped_to_the_grant() {
-        use std::io::{BufReader, Write};
-        let root = tempfile::tempdir().unwrap();
-        let folder = root.path().join("modules/screen-capture");
-        std::fs::create_dir_all(&folder).unwrap();
-        let path = folder.join("display.png");
-        let mut options = std::fs::OpenOptions::new();
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            use windows_sys::Win32::Storage::FileSystem::*;
-            options
-                .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
-                .custom_flags(FILE_FLAG_DELETE_ON_CLOSE);
-        }
-        let mut still = options.create_new(true).write(true).open(&path).unwrap();
-        let mut png = png::Encoder::new(&mut still, 2, 1);
-        png.set_color(png::ColorType::Rgb);
-        let pixels = [255, 0, 0, 0, 0, 255];
-        png.write_header()
-            .unwrap()
-            .write_image_data(&pixels)
-            .unwrap();
-        let name = "app:/data/modules/screen-capture/display.png";
-        let open = reader((
-            root.path().into(),
-            "fs.read app:/data/modules/screen-capture".into(),
-        ));
-        let other = reader((root.path().into(), "fs.read app:/data/other".into()));
-        assert!(other(name).is_none());
-        assert!(open("app:/data/modules/screen-capture/../screen-capture/display.png").is_none());
-        let mut file = open(name).unwrap();
-        assert!(file.write_all(b"x").is_err());
-        let mut decoder = png::Decoder::new(BufReader::new(file)).read_info().unwrap();
-        let mut row = [0; 6];
-        decoder.next_frame(&mut row).unwrap();
-        assert_eq!(row, pixels);
-        drop(decoder);
-        drop(still);
-        #[cfg(windows)]
-        assert!(open(name).is_none());
-    }
 
     fn mount(source: &str) -> (Display, Vec<Out>) {
         let plan = contract::compile(source).unwrap();
@@ -585,8 +540,7 @@ mod tests {
                 .surface_engine()
                 .surface_pans(node, generation)
                 .unwrap_or(0);
-            let (live, out) =
-                Live::mount(node, generation, name, args, pans, Arc::new(|| {}), None);
+            let (live, out) = page.view.surfaces.mount(node, generation, name, args, pans);
             page.view.surfaces.live.push(live);
             outputs.push(out);
         }

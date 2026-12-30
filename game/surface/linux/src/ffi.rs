@@ -46,13 +46,17 @@ impl Row {
     }
 }
 
+#[cfg(windows)]
+#[path = "files.rs"]
+mod files;
+
 /// How a surface reaches the window that shows it.
 #[repr(C)]
 pub struct Host {
     pub context: *mut c_void,
     /// Asks for a frame, from any thread.
     pub signal: extern "C" fn(*mut c_void),
-    /// Transfers one owned read handle, or null on refusal.
+    /// Transfers one owned read handle, INVALID_HANDLE_VALUE for a missing grant, or null on other failures.
     #[cfg(windows)]
     pub open_file: extern "C" fn(*mut c_void, *const u8, usize) -> *mut c_void,
     /// Gives the context back once no thread of the app can call `signal`.
@@ -138,15 +142,12 @@ pub unsafe fn open(rows: &'static [Row], name: *const u8, len: usize, host: Host
     });
     let link = Link::new(signal.clone());
     #[cfg(windows)]
-    link.set_file_opener(move |name| {
-        use std::os::windows::io::FromRawHandle;
-        let handle = (files.open_file)(files.context, name.as_ptr(), name.len());
-        if handle.is_null() {
-            return Err(format!("Cannot open {name:?}. Check the app's fs.read grant and that the file still exists.").into());
-        }
-        // SAFETY: The host transferred a fresh read handle to this call.
-        Ok(unsafe { std::fs::File::from_raw_handle(handle) })
-    });
+    // SAFETY: The window transfers one owned read handle on success.
+    unsafe {
+        files::install(&link, move |name, len| {
+            (files.open_file)(files.context, name, len)
+        })
+    };
     let opened = guard(|| Canvas::open_link(rows, utf8(name)?, link, signal));
     let (canvas, error) = match opened {
         Ok(canvas) => (Some(canvas), None),
