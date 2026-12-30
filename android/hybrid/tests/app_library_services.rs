@@ -1,15 +1,25 @@
 //! Host integration tests for Android compiled app-code Step 5a services (LLP 1279 step 5).
-#![cfg(exact_app_library)]
+#![cfg(all(
+    exact_app_library,
+    any(
+        exact_app_timers,
+        exact_app_life,
+        exact_app_library_secrets,
+        exact_app_files,
+        exact_app_background
+    )
+))]
 
 use exact_android::library_services::{
-    ANDROID_BEGIN_BG_TASK_REFUSAL, AndroidBackgroundHooks, compose_android_services,
-    run_android_background_task,
+    compose_android_services, run_android_background_task, AndroidBackgroundHooks,
+    ANDROID_BEGIN_BG_TASK_REFUSAL,
 };
-use exact_app::{Error, Instant, background, files, life, secrets};
+use exact_app::{background, files, life, secrets, Error, Instant};
 use exact_library_session::{
-    Carrier, Library, LifeEvent, NoNetwork, abi,
+    abi,
     background::BackgroundCancel,
     services::{NativeFileBackend, NativeSecretBackend},
+    Carrier, Library, LifeEvent, NoNetwork,
 };
 use exact_plan::Value;
 use exact_service_files::{
@@ -20,7 +30,7 @@ use exact_service_secrets::native::{
     GrantedSecrets, NativeSecretStore, SecretError, SecretOptions,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 #[derive(Default)]
