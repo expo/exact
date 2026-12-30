@@ -77,6 +77,7 @@ pub(super) fn build_app_code(
     root: &Path,
     work: &Path,
     host: exact_library_build::Host,
+    plan: &exact_plan::Plan,
     release: bool,
     out_lib: &Path,
 ) -> Result<BTreeSet<PathBuf>, String> {
@@ -86,6 +87,19 @@ pub(super) fn build_app_code(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Value::Null,
         Err(e) => return Err(format!("app.json: {e}")),
     };
+    let host_name = match host {
+        exact_library_build::Host::Linux => "linux",
+        exact_library_build::Host::Windows => "windows",
+        exact_library_build::Host::Macos => "macos",
+        exact_library_build::Host::Ios => "ios",
+        exact_library_build::Host::Android => "android",
+        exact_library_build::Host::Web => "web",
+    };
+    let plans = if root.join("app.rs").is_file() {
+        Some(contract::app_code_plans(root, Some(plan), Some(host_name))?)
+    } else {
+        None
+    };
     let sdk = exact_apple_tool::root();
     let files = exact_library_build::build_shared(
         root,
@@ -94,6 +108,7 @@ pub(super) fn build_app_code(
         host,
         exact_toolchain_api::TARGET,
         &manifest,
+        plans.as_ref(),
         release,
         out_lib,
     )?;

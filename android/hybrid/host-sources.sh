@@ -25,6 +25,12 @@ for f in "$host_dir"/*.kt; do
                 fi
             fi
             ;;
+        LibraryHttpStub.kt)
+            if [ "$has_library_http" = 1 ]; then
+                set -- "$@" "$host_dir/appcode/LibraryHttpEngine.kt"
+                f="$host_dir/appcode/LibraryHttp.kt"
+            fi
+            ;;
         UniformStub.kt)
             [ "$has_uniform" != 1 ] || {
                 set -- "$@" "$host_dir/uniform/UniformScreen.kt"
@@ -42,6 +48,7 @@ for f in "$host_dir"/*.kt; do
         GestureController.kt) [ "$stub_gestures" = 0 ] || f="$host_dir/gestures/GestureControllerStub.kt" ;;
         TapPositionsStub.kt) [ "$tap_positions" = 0 ] || f="$host_dir/gestures/TapPositions.kt" ;;
         KeySurfaceStub.kt) [ "$has_key_routes" = 0 ] || f="$host_dir/keyboard/KeySurface.kt" ;;
+        FocusGroupsStub.kt) [ "$has_focus_groups" = 0 ] || f="$host_dir/keyboard/FocusGroups.kt" ;;
         FocusStopsStub.kt) [ "$has_focus_stops" = 0 ] || f="$host_dir/keyboard/FocusStops.kt" ;;
         ShortcutsStub.kt) [ "$has_key_shortcuts" = 0 ] || f="$host_dir/keyboard/Shortcuts.kt" ;;
         KeyboardDismissalStub.kt) [ "$has_keyboard_dismissal" = 0 ] || f="$host_dir/keyboard/KeyboardDismissal.kt" ;;
@@ -248,7 +255,7 @@ for f in "$host_dir"/*.kt; do
         "$has_hrefs:ExactExternalLinkStub.kt" \
         "$rust_queries:sources/RustSources.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
-        "$has_app_http:ibex/AppHttp.kt" \
+        "$has_ibex_http:ibex/AppHttp.kt" \
         "$has_event_streams:streams/EventStreams.kt" \
         "$has_collection:collection/Collection.kt" \
         "$has_frames:ExactFrameHostStub.kt" \

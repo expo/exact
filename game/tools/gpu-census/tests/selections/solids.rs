@@ -1,5 +1,5 @@
 //! The lit producer's family: its cascades, lamps, panes, an attached
-//! model catalogue, animated models with and without sockets, its
+//! model catalogue, animated models with and without sockets or morph targets, its
 //! shadows' side, and every fault and lamp seed a development build plants.
 use super::drive::{Groups, case, generate};
 #[cfg(debug_assertions)]
@@ -188,7 +188,7 @@ fn assets() -> ModelAssets {
 }
 
 /// A catalogue with the arm model and the picture pools `mask` chooses: each size
-/// class bordered (the colour pools) and then unbordered (the data pools).
+/// class for colour and then each for data, four bits apiece.
 fn assets_with(mask: usize) -> ModelAssets {
     let mut entries = vec![arm()];
     let pools = [1, 0]
@@ -220,7 +220,8 @@ fn assets_with(mask: usize) -> ModelAssets {
 
 /// The count of the solids producer's selections rests on this: what a catalogue's
 /// models record and write does not depend on which picture pools it has. A text
-/// that named its pools again would make each of the 64 sets a selection.
+/// that named its pools again would make each of the 64 sets a selection. The pools
+/// of 2,048 px pictures, which a game asks for, make the one other selection.
 #[test]
 fn a_catalogue_of_any_pools_records_one_selection_and_text() {
     let observed = |mask: usize| {
@@ -230,8 +231,13 @@ fn a_catalogue_of_any_pools_records_one_selection_and_text() {
         register(s)
     };
     let none = observed(0);
-    for mask in [0b1, 0b111, 0b111_000, 0b111_111] {
-        assert!(observed(mask) == none, "pools {mask:#08b}");
+    for mask in [0b1, 0b111, 0b111_0000, 0b111_0111] {
+        assert!(observed(mask) == none, "pools {mask:#010b}");
+    }
+    let large = observed(0b1000);
+    assert!(large.0 != none.0 && large.1 != none.1);
+    for mask in [0b1000_0000, 0b1111_1111] {
+        assert!(observed(mask) == large, "pools {mask:#010b}");
     }
 }
 
@@ -310,15 +316,15 @@ fn seeded_refused_effects_registration_fails_the_pair() {
 }
 
 /// The axes: cascades, lamps, panes, models (with or without a catalogue),
-/// animation (none, palettes, or palettes with sockets), the shadows' side, the
-/// fault, the lamp seed, glows, effects, and diffuse bounce.
+/// animation (none, palettes, palettes with sockets, or either with morph
+/// targets), the shadows' side, the fault, the lamp seed, glows, effects, and diffuse bounce.
 fn axes() -> [usize; 11] {
     [
         5,
         2,
         2,
         2,
-        3,
+        5,
         2,
         1 + FAULTS.len(),
         1 + LAMP_SEED_COUNT,
@@ -334,7 +340,7 @@ pub fn family(groups: &mut Groups) {
         let p = p.clone();
         groups.register(&name, move |r| {
             // Sockets take their lamps after the producer is made (`socket_lamps`).
-            let socketed = p[3] > 0 && p[4] == 2;
+            let socketed = p[3] > 0 && matches!(p[4], 2 | 4);
             let mut s = Solids::new();
             s.shape(Shape::plane(1., 1.));
             if p[0] > 0 {
@@ -370,8 +376,16 @@ pub fn family(groups: &mut Groups) {
                     let (animated, _state) = s.animated_models(m, 1, 4).unwrap();
                     r.add(animated);
                 }
-                (Some(m), 2) => {
-                    let (mut socketed, _state) = s.socket_models(m, 1, 4).unwrap();
+                (Some(m), 3) => {
+                    let (morphed, _state) = s.morphed_models::<()>(m, 1, 4).unwrap();
+                    r.add(morphed);
+                }
+                (Some(m), kind @ (2 | 4)) => {
+                    let mut socketed = if kind == 2 {
+                        s.socket_models(m, 1, 4).unwrap().0
+                    } else {
+                        s.morphed_socket_models::<()>(m, 1, 4).unwrap().0
+                    };
                     if p[1] == 1 {
                         socketed.socket_lamps();
                     }

@@ -35,6 +35,7 @@ pub(in crate::build) fn app_code_build<'a>(
         work: ctx.out.join("app-code"),
         target: catalogue::target(ctx.options.simulator),
         minimum: ctx.minimum_os,
+        plan: None,
     })
 }
 
@@ -145,7 +146,7 @@ pub(super) fn link_and_finalize(
         &mut args,
         ctx.delivery_json.is_some(),
         simulator,
-        ctx.own.config.uikit.update_refusals,
+        ctx.own.config.update_refusals,
     )?;
     account_origin::link(&mut args, ctx.auth.is_some(), ctx.origin, simulator)?;
     let sections = entitle_simulator(&mut args, ctx.bundle, simulator, &entitlements)?;
@@ -292,6 +293,7 @@ pub(super) fn link_and_finalize(
         hooks.alpha_shadow, "alpha shadows", "AlphaShadows.swift" => ["alphaShadow", "AlphaShadow.update"];
         hooks.transform, "box transforms", "TransformHost.swift" => ["TransformHost"];
         hooks.box_transforms, "a box transform list", "BoxList.swift and ListHit.swift" => ["boxListMatrix", "boxPoint"];
+        hooks.list_transitions, "a transition of a transform list", "ListTransition.swift" => ["transitionList", "ListPath"];
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
         ctx.own.config.list_selection, "list selection", "ListSelection.swift" => [SELECTION_GESTURE];
         hooks.refresh, "pull-to-refresh", "RefreshHost.swift" => ["RefreshHost"];

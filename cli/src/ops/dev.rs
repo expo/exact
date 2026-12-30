@@ -8,7 +8,7 @@ mod ios;
 mod macos;
 mod phone;
 mod preview;
-mod server;
+pub(crate) mod server;
 mod sharing;
 mod simulators;
 mod terminal;
@@ -316,7 +316,7 @@ pub fn run(request: &Request) -> Outcome {
                         eprintln!("exact dev (iPhone): {error} Press r or restart the command to rebuild.");
                     }
                 }
-                if manual {
+                if manual && ios.store.is_none() {
                     ios.running = None;
                 }
                 if let Err(err) = ios.reload(inputs.changed()) {
@@ -456,7 +456,10 @@ fn run_once(request: &Request) -> Outcome {
             if matches!(host, InteractiveHost::Resident) {
                 return runner.build_resident(out).map(|_| None);
             }
-            let (bundle, _) = runner.modules.build(&host, app, out)?;
+            let bundle = runner
+                .modules
+                .build(&host, app, out, runner.preview.as_deref())?
+                .bundle;
             Ok(Some(bundle).filter(|bundle| !bundle.starts_with(out)))
         });
     }
@@ -571,6 +574,7 @@ fn listener_socket(dir: &Option<tempfile::TempDir>) -> Option<PathBuf> {
 
 struct IosRunner {
     preview: Option<String>,
+    store: Option<preview::Store>,
     app: PathBuf,
     run_root: PathBuf,
     generation: u64,
@@ -607,6 +611,7 @@ impl IosRunner {
             app,
             run_root,
             preview: None,
+            store: None,
             generation: 0,
             current: None,
             listener: None,
@@ -660,9 +665,6 @@ impl IosRunner {
                 format!("splitCollapsed needs a host with the split presenter. {remedy}").into(),
             );
         }
-        if self.preview.is_some() && !matches!(preview.host, InteractiveHost::Resident) {
-            return Err("A named preview needs the prebuilt iOS host. Use sample props or run exact dev ios without --preview to link the app.".into());
-        }
         self.warn_split(omitted, &mut warnings)?;
         let whole = match &preview.host {
             InteractiveHost::Standalone(why) => Some(why.clone()),
@@ -694,6 +696,7 @@ impl IosRunner {
         let moved = self.active_sim.as_ref();
         if moved.is_some_and(|sim| sim.udid != chosen.udid) {
             // What is open there says nothing about the new one.
+            self.close_preview();
             self.stop_logs();
             (self.installed, self.running) = (None, None);
             (self.launched_pid, self.listener) = (None, None);
@@ -722,7 +725,8 @@ impl IosRunner {
             self.installed = None;
         }
         let host = host?;
-        self.stamp(Some(host), self.running.is_some())
+        let reset = self.store.is_some() && changed.is_none();
+        self.stamp(Some(host), self.running.is_some(), reset)
     }
 
     /// Compiles `app.rs` alone if nothing else changed, puts the library into the installed app
@@ -801,13 +805,14 @@ impl IosRunner {
     }
 
     fn stamp_and_launch(&mut self, host: Option<InteractiveHost>) -> exact_apple_tool::Result<()> {
-        self.stamp(host, false)
+        self.stamp(host, false, false)
     }
 
     fn stamp(
         &mut self,
         host: Option<InteractiveHost>,
         saving: bool,
+        reset: bool,
     ) -> exact_apple_tool::Result<()> {
         let Some((sim, host)) = self.active_sim.clone().zip(host) else {
             return Ok(());
@@ -822,21 +827,37 @@ impl IosRunner {
             sim.name,
             sim.os_label()
         );
-        let (bundle, identifier, publication) = match host {
+        let (bundle, identifier, publication, setup) = match host {
             InteractiveHost::Resident => {
                 let publication = self.build_resident(&gen_dir)?;
                 let (bundle, id) = (publication.bundle.clone(), publication.identifier.clone());
-                (bundle, id, Some(publication))
+                (bundle, id, Some(publication), None)
             }
             linked => {
-                let (bundle, id) = self.modules.build(&linked, &self.app, &gen_dir)?;
-                (bundle, id, None)
+                let built =
+                    self.modules
+                        .build(&linked, &self.app, &gen_dir, self.preview.as_deref())?;
+                (built.bundle, built.identifier, None, built.setup)
             }
         };
+        let candidate = preview::prepare(
+            &self.app,
+            setup.as_ref().map(|(name, _)| name.as_str()),
+            self.store.as_ref(),
+            reset,
+            preview::Target::Simulator(&sim),
+        )
+        .map_err(|why| {
+            let _ = fs::remove_dir_all(&gen_dir);
+            match &setup {
+                Some((_, location)) => format!("{location}: {why}"),
+                None => why,
+            }
+        })?;
         self.code_files = ios::code_files(&self.app, &self.run_root, publication.is_none());
         let built = bundle_digest(&bundle);
         let open = self.launched_pid.filter(|pid| pid_alive(*pid));
-        if open.is_some() && built.is_some() && built == self.running {
+        if candidate.is_none() && open.is_some() && built.is_some() && built == self.running {
             eprintln!("exact dev (iOS): nothing in the app changed, so it keeps running");
             self.follow_watch(&sim, &bundle);
             drop(publication);
@@ -890,8 +911,10 @@ impl IosRunner {
                 }
             }
         }
-        let (default_url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
-        let url = restart_url.unwrap_or(default_url);
+        let store = candidate.as_ref().or(self.store.as_ref());
+        if candidate.is_none() {
+            interactive::boot_and_raise(&sim)?;
+        }
         let listener = make_listener(
             cfg!(unix)
                 && publication.is_some()
@@ -902,9 +925,24 @@ impl IosRunner {
                 .is_none(),
         )?;
         let socket = listener_socket(&listener);
-        interactive::boot_and_raise(&sim)?;
-        let pid =
-            interactive::launch_with_edits(&sim, &bundle, &identifier, &url, socket.as_deref())?;
+        let (pid, accepts_edits) = if let Some(store) = store {
+            let pid = interactive::launch_preview(&sim, &bundle, &identifier, store.folder.path())?;
+            (pid, false)
+        } else {
+            let (default_url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
+            let url = restart_url.unwrap_or(default_url);
+            let pid = interactive::launch_with_edits(
+                &sim,
+                &bundle,
+                &identifier,
+                &url,
+                socket.as_deref(),
+            )?;
+            (pid, accepts_edits)
+        };
+        if candidate.is_some() {
+            self.store = candidate;
+        }
         self.listener = listener;
         self.accepts_edits = accepts_edits;
         self.installed = publication
@@ -950,6 +988,12 @@ impl IosRunner {
         let line = self.watch.follow(&self.app, sim, phone, &out, pid_alive);
         if let Some(line) = line {
             eprintln!("exact dev (iOS): {line}");
+        }
+    }
+
+    fn close_preview(&mut self) {
+        if let (Some(sim), Some(_store)) = (&self.active_sim, self.store.take()) {
+            self.modules.close_preview(&sim.udid);
         }
     }
 
@@ -1031,6 +1075,7 @@ fn running_ios(identifier: &str, sim: &HumanSimulator, pid: Option<u32>) -> Stri
 impl Drop for IosRunner {
     fn drop(&mut self) {
         self.stop_logs();
+        self.close_preview();
     }
 }
 

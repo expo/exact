@@ -195,12 +195,12 @@ impl AppCode {
         if http {
             #[cfg(feature = "app-code-http")]
             {
-                let transport: Arc<exact_library_session::network::MakeTransport> =
-                    Arc::new(|owner| Ok(Arc::new(crate::app_http::LibrarySender(owner))));
+                let make_client: Arc<exact_library_session::network::MakeClient> =
+                    Arc::new(crate::library_http::open_client);
                 // SAFETY: `app` points to static storage from `entry.c` or `AppLibraries::linked`.
                 unsafe {
                     libraries.install(app, &abi::Platform::NONE, |grants| {
-                        exact_library_session::network::Network::new(grants, transport.clone())
+                        exact_library_session::network::Network::new(grants, make_client.clone())
                     })?;
                 }
             }

@@ -334,6 +334,12 @@ fn device(stem: &str) -> bool {
         || matches!(port, Some("¹" | "²" | "³"))
 }
 
+/// Whether app.ts needs an HTTP client.
+#[cfg(feature = "script")]
+pub fn sends(module: &[u8]) -> bool {
+    exact_js_ibex::fetch_grants(module).is_ok_and(|lines| !lines.is_empty())
+}
+
 /// A download can replace a file below any granted subfolder of app:/data/.
 #[cfg(feature = "script")]
 fn downloads(module: &[u8]) -> bool {

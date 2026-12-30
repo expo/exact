@@ -30,7 +30,7 @@ pub mod answer;
 pub mod app_code;
 #[cfg(feature = "app-http")]
 pub mod app_files;
-#[cfg(any(feature = "app-http", feature = "app-code-http"))]
+#[cfg(feature = "app-http")]
 pub mod app_http;
 #[cfg(feature = "pointing")]
 pub mod bars;
@@ -45,7 +45,6 @@ pub mod host;
     feature = "loopback",
     feature = "web-reads",
     feature = "app-http",
-    feature = "app-code-http",
     feature = "event-streams",
     all(target_os = "linux", feature = "http-tls")
 ))]
@@ -54,6 +53,8 @@ mod http_agent;
 mod idle;
 pub mod keymap;
 pub mod keys;
+#[cfg(feature = "app-code-http")]
+pub mod library_http;
 #[cfg(any(
     feature = "linked-queries",
     all(target_os = "linux", feature = "queries")

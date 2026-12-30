@@ -162,6 +162,8 @@ component App:
     };
     for host in ["ios", "macos"] {
         for view in [
+            r#"box transform="skewX(8deg)" transition="transform 300ms, opacity 1s""#,
+            r#"box transform="skewX(8deg)" transition="transform -exact-spring()""#,
             r#"box rotate="10deg" transform-origin="50% 0" animation="swing 1s""#,
             r#"box translate="10px" transform-origin="50% 0" animation="swing 1s""#,
             "box animation=\"grow 1s\":\n      box animation=\"swing 1s\"",
@@ -169,15 +171,23 @@ component App:
             let out = check(host, &source(view));
             assert_eq!(out.exit_code, 0, "{host} {view}: {:?}", out.findings);
         }
-        for view in [
-            r#"box animation="mixed 1s""#,
-            r#"box animation="swing 1s, grow 1s""#,
+        for (view, reason) in [
+            (r#"box animation="mixed 1s""#, "`scale`"),
+            (
+                r#"box transform="skewX(8deg)" transition="transform 1s, scale 1s""#,
+                "`scale`",
+            ),
+            (
+                r#"box transform="skewX(8deg)" transition="transform 1s" animation="swing 1s""#,
+                "transition or keyframes",
+            ),
+            (r#"box animation="swing 1s, grow 1s""#, "`scale`"),
         ] {
             let out = check(host, &source(view));
             assert!(
                 out.findings
                     .iter()
-                    .any(|f| f.message.contains("`transform`") && f.message.contains("`scale`")),
+                    .any(|f| f.message.contains("`transform`") && f.message.contains(reason)),
                 "{host} {view}: {:?}",
                 out.findings
             );
@@ -358,7 +368,7 @@ component App:
     ] {
         for host in ["web", "linux", "ios", "macos", "android"] {
             let out = check(host, &list);
-            if matches!(host, "ios" | "macos" | "android") && list.contains("transition=") {
+            if host == "android" && list.contains("transition=") {
                 assert!(
                     out.findings
                         .iter()
@@ -370,18 +380,27 @@ component App:
                 assert_eq!(out.exit_code, 0, "{host}: {list} {:?}", out.findings);
             }
         }
-        let out = check("windows", &list);
-        let refusal = format!(
-            "{named} is not drawn on `windows`, only on the web, iOS, macOS, Android and Linux"
-        );
-        assert_ne!(out.exit_code, 0, "{list}");
-        assert!(
-            out.findings
-                .iter()
-                .any(|f| f.message.contains(&refusal) && f.range.is_some()),
-            "{list}{:?}",
-            out.findings
-        );
+        {
+            let host = "windows";
+            let transition = "`transition` only as a literal `none`";
+            let out = check(host, &list);
+            let reason = if list.contains("transition=") {
+                transition.to_owned()
+            } else if list.contains("keyframes") {
+                format!("Windows draws {named} only at rest")
+            } else {
+                assert_eq!(out.exit_code, 0, "{host}: {list} {:?}", out.findings);
+                continue;
+            };
+            assert_ne!(out.exit_code, 0, "{host}: {list}");
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains(&reason) && f.range.is_some()),
+                "{host}: {list} {:?}",
+                out.findings
+            );
+        }
     }
     // This one plays as the individual properties. Windows plays no keyframes.
     let rows = sway(

@@ -10,6 +10,8 @@ pub use admit::{admit, scrolling, Refusal, Runner};
 pub use art::Art;
 #[cfg(feature = "app-code")]
 pub use exact_linux_api::app_code::AppCode;
+#[cfg(feature = "script")]
+pub use package::sends;
 pub use package::{decode, describe, encode, is_package, keeps, writes, App, Window, WindowKind};
 
 /// The compiled app-code DLL placed beside the Windows executable and `app.exact`.

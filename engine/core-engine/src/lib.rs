@@ -34,6 +34,7 @@ mod page_motion;
     not(exact_core_product),
     exact_mac_key_groups,
     exact_control_focus,
+    exact_focus_groups,
     target_os = "linux"
 ))]
 pub mod recovery;
@@ -264,6 +265,8 @@ pub use terminal_companion::{
 pub use terminal_companion::{AudioEvent, AudioTrack};
 #[cfg(feature = "pointer-events")]
 pub use terminal_companion::{PointerHandlers, PointerSample};
+#[cfg(all(feature = "painted-motion", not(exact_core_no_std)))]
+pub use terminal_motion::{compose_pose, resting_pose};
 #[cfg(not(exact_core_no_std))]
 pub use terminal_motion::{MotionStyle, TimelineStyle};
 

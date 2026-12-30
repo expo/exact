@@ -157,6 +157,11 @@ pub struct View {
 }
 
 impl View {
+    /// Begins what [`Self::open`] waits for.
+    pub fn prepare(cache: PathBuf) {
+        Gpu::prepare(cache);
+    }
+
     /// Opens a view that keeps its compiled shaders in a file, which only this app can write.
     pub fn open(cache: PathBuf) -> Result<Self, String> {
         Ok(Self {
@@ -337,12 +342,12 @@ impl View {
     }
 
     /// Gives the picture that the scene names by `source`, a new one of it, or the same one again after
-    /// [`Self::missing`] named it.
+    /// it was let go of.
     pub fn picture(&mut self, source: &str, bitmap: Bitmap) {
         let mut given = self.given.iter();
         let before = given.find_map(|(number, of)| (of == source).then_some(*number));
         let same = before.filter(|number| {
-            self.workers.waits(*number) && self.pictures.size(source) == Some(bitmap.size)
+            !self.workers.holds(*number) && self.pictures.size(source) == Some(bitmap.size)
         });
         let number = same.unwrap_or_else(|| {
             // A surface lowers its page again for one that it lacks.
@@ -371,6 +376,7 @@ impl View {
             // The next frame draws again what this one stretched, as that is gone.
             self.stands.clear();
         }
+        self.workers.age();
         let surfaces = self.surfaces.values_mut();
         let ended = self.ended.iter_mut().map(|(_, surface)| surface);
         surfaces.chain(ended).for_each(|it| self.gpu.rest(it));
@@ -378,11 +384,20 @@ impl View {
     }
 
     /// Lets go of a picture that all was made of that is wanted, and gives its source, so that the host
-    /// can too.
+    /// can too. After the last one it gives none, and those that were made since are for the next time.
     pub fn let_go(&mut self) -> Option<&String> {
         let given = &self.given;
-        let number = self.workers.let_go(|number| given.contains_key(number))?;
+        let Some(number) = self.workers.let_go(|number| given.contains_key(number)) else {
+            self.workers.age();
+            return None;
+        };
         self.given.get(&number)
+    }
+
+    /// Lets go of a picture that the host has no room for. Whether no thread reads its pixels.
+    pub fn drop(&mut self, source: &str) -> bool {
+        let given = self.given.iter().find(|(_, of)| *of == source);
+        given.is_none_or(|(&number, _)| self.workers.release(number))
     }
 
     /// Gives the source of a picture that is wanted again.

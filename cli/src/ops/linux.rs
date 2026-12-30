@@ -690,6 +690,7 @@ fn stamp(
                 root,
                 &root.join("target/exact-linux/app-code"),
                 exact_library_build::Host::Linux,
+                plan,
                 release.is_some(),
                 &lib_path,
             )
@@ -790,6 +791,9 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
     });
     if app.provider(plan).app_http() || secure_source {
         packages.push("ca-certificates");
+    }
+    if app.app_code.as_ref().is_some_and(|code| code.http) {
+        packages.push("libsoup-3.0-0");
     }
     if matches!(app.payload, Some(api::Payload::Account(_))) {
         packages.extend(["libsecret-1-0", "desktop-file-utils", "libglib2.0-bin"]);

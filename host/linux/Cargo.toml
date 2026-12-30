@@ -25,7 +25,7 @@ required-features = ["frames"]
 
 [[test]]
 name = "app_code"
-required-features = ["app-code-http", "app-code-direct", "app-http"]
+required-features = ["app-code-http", "app-code-direct"]
 
 [dependencies]
 base64 = { version = "0.23", optional = true }
@@ -135,6 +135,8 @@ exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 exact-js-ts-build = { path = "../../js/ts-build" }
 exact-library-build = { path = "../../app-library/build" }
 exact-toolchain-api = { path = "../../toolchain/api" }
+exact-grants = { path = "../../grants" }
+exact-service-authority = { path = "../../services/authority" }
 exact-auth-test-idp = { path = "../../auth/test-idp" }
 libloading = "0.8"
 exact-data-actor-api = { path = "../../data/actor-api" }
@@ -279,11 +281,11 @@ canvas-trial = ["query-clock", "exact-core-engine/canvas-draw"]
 world-provider = ["world-trial"]
 swarm-trial = ["world-trial"]
 plant-trial = ["world-trial"]
-script-worker = ["dep:exact-js-ibex", "dep:exact-service-http"]
+script-worker = ["dep:base64", "dep:exact-js-ibex", "dep:exact-service-http"]
 # Compiled app code (`app.rs`, `app.c`) loaded as a shared library (LLP 1279).
 app-code = ["dep:exact-library-session", "dep:sha2"]
 # Outbound HTTP for compiled app code under `net.fetch` grants, without a JavaScript engine.
-app-code-http = ["app-code", "http-tls", "exact-library-session/http", "dep:exact-service-http"]
+app-code-http = ["app-code", "exact-library-session/http", "dep:exact-service-http"]
 # Direct functions (`exact:app` and `exact:table`) called from `app.ts` into `app.rs`.
 app-code-direct = ["app-code", "script-worker", "exact-js-ibex/direct"]
 # Send what app.ts asks of `exact:http` (LLP 1209.001 D1).

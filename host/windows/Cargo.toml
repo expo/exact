@@ -62,10 +62,13 @@ path = "koma/main.rs"
 required-features = ["koma"]
 
 [features]
-# Compiled app code (`app.rs`, `app.c`) loaded as a DLL (LLP 1279), without a JS engine.
-app-code = ["display/app-code-http"]
+# Compiled app code (`app.rs`, `app.c`) loaded as a DLL (LLP 1279), without HTTP or a JS engine.
+app-code = ["display/app-code"]
+# Pooled WinHTTP outbound HTTP for compiled app code under `net.fetch` grants, without a JS engine.
+app-code-http = ["app-code", "display/app-code-http"]
 # Direct functions (`exact:app` and `exact:table`) called from `app.ts` into `app.rs`.
 app-code-direct = ["app-code", "script-http", "display/app-code-direct"]
+app-code-direct-http = ["app-code-direct", "app-code-http"]
 authored-tests = ["semantics", "dep:serde_json"]
 surfaces = ["pointers", "display/app-surfaces", "exact-core-link/desktop"]
 canvas-capture = ["surfaces", "display/surface-snapshots", "dep:exact-grants", "dep:exact-fs", "dep:png"]
@@ -253,6 +256,7 @@ player = [
     "windows/Foundation",
 ]
 clipboard-write = ["windows/Win32_System_DataExchange", "windows/Win32_System_Memory", "windows/Win32_System_Ole"]
+clipboard-rgba = ["modules", "clipboard-write", "dep:png", "windows/Win32_Graphics_Gdi"]
 clipboard-image = ["modules", "own-pictures", "clipboard-write", "exact-linux-api/photos", "windows/Win32_Graphics_Gdi"]
 clipboard-paste = ["clipboard-write"]
 text-drag = [

@@ -526,6 +526,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return;
         }
         let authored = self.authored_test();
+        let native_share = NATIVE_SHARE && !self.admitted.links().silent_sequence();
         // The authored viewport settles element and keyed list reveals itself.
         let reveal_targets = Self::HOST_REVEALS && !authored;
         let Some(session) = self.session.as_mut() else {
@@ -579,7 +580,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "setScheme" | "blur" => true,
             // The test viewport moves the focus but cannot present a window or a selection.
             "focus" => n != 0 || !authored,
-            "share" => NATIVE_SHARE,
+            "share" => native_share,
             #[cfg(exact_mac_text_export)]
             "saveFile" => n == 4,
             "selectText" => apple || authored || cfg!(exact_field_commands),
@@ -617,7 +618,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 n == 1
                     && (apple || exact_core_plan::ANDROID_URL_BRIDGE || cfg!(feature = "web-links"))
             }
-            "removeAllRanges" => appkit,
+            "removeAllRanges" => apple,
             #[cfg(exact_motion_transaction)]
             "motion" => n == 1,
             #[cfg(exact_motion_results)]

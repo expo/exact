@@ -217,6 +217,7 @@ impl Host {
         }
         let mut own = Selected::default();
         own.config.box_transforms = self.hooks.box_transforms;
+        own.config.list_transitions = self.hooks.list_transitions;
         if own.config.box_transforms && exact_core_link::plan_uses_animations(plan) {
             return Err(Failure::check(
                 "The embedded UIKit host can draw a `transform` list at rest. Remove element animations or use a standalone UIKit app.",
@@ -349,6 +350,7 @@ impl Host {
         flags.prompt_fields = need.alerts && need.field && selection::prompt_fields(plan);
         flags.image_control_hit = need.images && selection::image_control_hit(plan);
         let drains = commands.field_drain
+            || commands.clear_selection
             || commands.documents
             || commands.share
             || commands.show_file
@@ -415,6 +417,8 @@ impl Host {
     pub fn emit(mut self, plan: &Plan) -> Result<Bindings> {
         self.hooks.select_event_fields(plan, false);
         self.hooks.box_transforms = exact_core_link::plan_uses_box_lists(plan);
+        self.hooks.list_transitions =
+            self.hooks.box_transforms && exact_core_plan::presentation::uses_list_transition(plan);
         let (needs, commands, flags) = self.needs(plan)?;
         let missing: Vec<_> = needs
             .into_iter()
@@ -511,6 +515,7 @@ impl Host {
                 (hooks.destructive_button, "exact_destructive_button"),
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
                 (hooks.box_transforms, "exact_box_transforms"),
+                (hooks.list_transitions, "exact_list_transitions"),
                 (hooks.popover_side, "exact_popover_side"),
                 (hooks.popover_rect, "exact_popover_rect"),
                 (scroll_clip, "exact_scroll_clip"),
@@ -549,6 +554,10 @@ impl Host {
             (flags.scene_admission, SWIFT_SCENE_ADMISSION),
             (hooks.apple_backdrop, SWIFT_APPLE_BACKDROP),
             (hooks.box_transforms, &["-Xcc", "-DEXACT_BOX_TRANSFORMS"]),
+            (
+                hooks.list_transitions,
+                &["-Xcc", "-DEXACT_LIST_TRANSITIONS"],
+            ),
             (hooks.popover_side, &["-Xcc", "-DEXACT_POPOVER_SIDE"]),
         ] {
             if selected {
@@ -562,9 +571,14 @@ impl Host {
         swift_link::vertical_sources(files, vertical);
         if hooks.box_transforms {
             files.group("transform", &["BoxList", "ListHit"]);
+            files.swift(hooks.list_transitions, "transform/ListTransition");
         }
         let display_corner = exact_core_plan::uses_display_corner(plan);
         files.swift(display_corner, "display-corner/DisplayCorner");
+        files.swift(
+            hooks.viewport && selection::window_corners(plan),
+            "display-corner/WindowCorners",
+        );
         if hooks.vectors {
             selected.select_vector_features(plan);
             let uikit = &selected.config.uikit;

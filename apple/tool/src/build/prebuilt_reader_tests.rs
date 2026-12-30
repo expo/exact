@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Swift that an app's own build links and the device template leaves out, for an app that the
 /// template accepts. Each row says why the app does not need it there, or what it goes without.
-const OWN_BUILD_ONLY: [(&str, &str); 18] = [
+const OWN_BUILD_ONLY: [(&str, &str); 19] = [
     ("apple/row-raster/", "draws rows ahead of a fast scroll"),
     (
         "apple/controls/SwitchHolder",
@@ -23,6 +23,10 @@ const OWN_BUILD_ONLY: [(&str, &str); 18] = [
         "runs the engine of a simple app off the main thread",
     ),
     ("apple/panes/Inspector", "shows the inspector of a split"),
+    (
+        "apple/panes/SplitResize",
+        "lets the user drag the divider where the template keeps the plan's column widths",
+    ),
     ("apple/search/SearchResults", "places results in a split"),
     (
         "apple/selection/GlyphLayout",
@@ -59,7 +63,7 @@ const OWN_BUILD_ONLY: [(&str, &str); 18] = [
 ];
 
 /// Files that stand in for a reader the app does not use.
-const STAND_INS: [&str; 13] = [
+const STAND_INS: [&str; 15] = [
     "apple/accessibility/FlatAccessibility.swift",
     "apple/excerpt/Plain.swift",
     "apple/fonts/FaceOptionsStub.swift",
@@ -68,9 +72,11 @@ const STAND_INS: [&str; 13] = [
     "apple/motion/NoReorder.swift",
     "apple/scene/PastePlain.swift",
     "apple/selection/NoParagraphLinks.swift",
+    "apple/share-files/NoFiles.swift",
     "apple/share-preview/None.swift",
     "apple/swift/NoLeftwardScrolls.swift",
     "apple/swift/NoTestIdentifiers.swift",
+    "apple/swift/ScrollInterruption.swift",
     "apple/swift/TextMeasureLabel.swift",
     "apple/title/NoBackTitle.swift",
 ];
@@ -243,13 +249,13 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
     let options = Options::development(false);
     let template = BuildAction::LinkOwn(Own::DynamicCore);
     let template = Linked::of(template, options, &placeholder, &included).unwrap();
-    for pane in ["SplitHost", "ContentPane"] {
-        assert!(
-            template
-                .names
-                .contains(&format!("apple/panes/{pane}.swift")),
-            "{pane}"
-        );
+    for reader in [
+        "apple/panes/SplitHost.swift",
+        "apple/panes/ContentPane.swift",
+        "apple/share-files/ShareFiles.swift",
+        "apple/swift/Reports.swift",
+    ] {
+        assert!(template.names.contains(reader), "{reader}");
     }
     let host = HostPackManifest::default_for(SdkTarget::Device);
 
@@ -959,5 +965,57 @@ fn only_writing_mode_links_vertical_columns() {
                 vertical
             );
         }
+    }
+}
+
+#[test]
+fn concentric_list_keeps_its_worker() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.readers","name":"Readers"}}"#,
+    )
+    .unwrap();
+    for control in [
+        r#"list height=200:
+        for i in range(80) key=i:
+          row height=40:
+            text "Message" font-size=17"#,
+        r#"button "More" appearance="auto" -exact-control-size="regular" press=more"#,
+    ] {
+        fs::write(
+            &source,
+            format!(
+                r#"component App:
+  state count = 1
+  action more:
+    count = 2
+  view:
+    column:
+      text count.toString() font-size=20
+      {control}
+      column border-radius=24 padding=8:
+        view height=80 border-radius="-exact-concentric"
+"#
+            ),
+        )
+        .unwrap();
+        let linked = Linked::select(
+            BuildAction::LinkOwn(Own::Core),
+            Options::release(false),
+            &source,
+            None,
+        )
+        .unwrap();
+        assert!(
+            linked
+                .links
+                .contains("exact_worker_create_styled_ctx_inputs"),
+            "{control}"
+        );
+        assert!(!linked
+            .names
+            .contains("apple/display-corner/WindowCorners.swift"));
     }
 }

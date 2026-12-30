@@ -313,10 +313,29 @@ component App:
 The inner radius is 16, the radius of the card less the 8 points between the two edges. It changes with the padding and with the card.
 
 - The nearest box around with a round corner counts, also the card of a grouped list. Boxes between the two only add distance.
-- Each corner has its own distance to the two sides that meet there. Where they differ, the corner is an ellipse.
+- Inside a card, each corner has its own distance to the two sides that meet there. Where they differ, the corner is an ellipse.
 - A corner as far away as the radius is square. For a least radius, write `border-radius="max(6px, -exact-concentric)"`.
 - A `dialog` or a popover does not follow the box that declares it. Transforms and scrolling change no radius.
 - `exact check` refuses the value on the web and in the terminal. Write the difference there, such as `border-radius=16`.
+
+On iOS 26 and later, use `viewport-fit="cover"` to extend the page to the window edges. A panel with no rounded box around it can then follow the window corners. This also works in standalone Mac windows on macOS 27 and later. Put the panel beside the list so it stays in place when the list scrolls.
+
+```contract
+component App:
+  state away = false
+  action move:
+    away = !away
+  view:
+    column viewport-fit="cover" height="100%":
+      view height=96
+      button "Move" press=move
+      view position="absolute" left=8 right=8 bottom=(away ? 96 : 8) height=140 backgroundMaterial="glass" overflow="hidden" border-radius="max(24px, -exact-concentric)":
+        text "Playing"
+```
+
+With a 62-point window corner, the bottom corners of the glass and its child clip have a radius of 54. Press **Move** to lift the panel and all four corners take the 24-point minimum. Press again to return it to the edge.
+
+A window corner stays circular. When both edges reach the curve, iOS subtracts the larger gap and macOS subtracts the smaller one. A panel beyond the curve keeps its minimum. So does a panel in a host that takes no window measurements, including Mac apps with a local or account collection. On a Mac with a 16-point window radius, try a 4-point minimum to see the bottom corners change from 8 to 4.
 
 ### Follow the corners of the display
 
@@ -546,7 +565,7 @@ component App:
       text "Cut"
 ```
 
-All five hosts draw the button's `light-dark()` background under a pointer. A tap on a touchscreen leaves the resting colour in place. You don't need a [`hover` action](interactions.md#gestures-and-pointer-events). Only the web draws the outline in this `:focus-visible` block. macOS and Linux keep the system focus ring when you change the background.
+With the default renderer, all five hosts in the table below draw the button's `light-dark()` background under a pointer. A tap on a touchscreen leaves the resting colour in place. You don't need a [`hover` action](interactions.md#gestures-and-pointer-events). Only the web draws the outline in this `:focus-visible` block. macOS and Linux keep the system focus ring when you change the background.
 
 On Android and Linux, `:hover` shows while a pointer is over the element or anything inside it, and none of your app's code runs for it. On Android the pointer is a mouse, a trackpad or a stylus, so a tap never leaves the look on. The look follows the content: when a list scrolls under a still pointer, the row that arrives takes it. A disabled element doesn't show one. While the element is pressed, its `:active` rows go over its `:hover` rows. On Linux, `:focus-visible` rows go between the two.
 
@@ -590,6 +609,14 @@ On the web, Android and Linux it changes at once unless the element has a [`tran
 | `:active` with `#name:`, a child's rows | Yes | Yes | Not yet | Yes | Yes |
 | `:has(:active)` | Yes | Yes | Refused | Refused | Refused |
 | `:disabled`, `:checked`, `:destructive` | Yes | Yes | Yes | Yes | Yes |
+
+The table describes the default renderer and leaves out Windows:
+
+- **With either renderer,** Windows draws `:disabled`, `:checked` and `:destructive`. It refuses `:has(:active)`, and `#name:` in `:active`.
+- **With the default renderer,** Windows accepts `:hover` and `:focus-visible` without drawing them, and refuses `:active`.
+- **With the [uniform renderer](platforms/windows.md#before-you-ship),** Windows draws `background-color`, `color`, `border-color` and `opacity` in `:hover` and `:focus-visible`, also under `#name:`, and refuses `scale` there. In `:active` it draws `background-color` and refuses the other rows.
+
+With the uniform renderer, Android leaves out `:hover`, and Linux leaves out `scale` in `:hover`, `:focus-visible` and `:active`.
 
 To highlight a whole row while either button is held, put `:has(:active)` on the row. Use `appearance="none"` so the buttons let the background show through. They keep their own actions and accessibility labels.
 

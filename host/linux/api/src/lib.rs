@@ -1274,6 +1274,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | KeyboardDismissMode
                         | ScrollDocument
                         | EstimatedItemHeight
+                        | EstimatedItemWidth
                         | Virtualized
                         | ListRows
                         | ListItemKey

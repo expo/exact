@@ -39,7 +39,10 @@ pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
         include_str!("../swift/AnswerSelection.swift")
     ]
         else "@inline(__always) func answerMacSelection(_: SessionView, _: UInt32, _: UInt32, _: String) {}\n");
-    swift_sources!(swift; selected.document_selection => ["typealias MacDocumentSelection = MacSelectionWatch\n"]
+    swift_sources!(swift; selected.document_selection => [
+        include_str!("../../../apple/selection/ParagraphRange.swift"),
+        "typealias MacDocumentSelection = MacSelectionWatch\n"
+    ]
         else "struct MacDocumentSelection {\n  @inline(__always) func bind(_ host: SessionView, _ id: UInt32, _ view: NSView, _ editor: NSTextView) {}\n}\n");
     swift_sources!(swift; selected.document_selection || selected.label_selection => [r#"@MainActor func clearMacDocumentSelection(_ host: SessionView) {
   guard let owner = macInputWindow(host) else { return }
@@ -314,7 +317,7 @@ pub(crate) fn emit_workspace_links(selected: &SelectedPlan, swift: &mut String) 
         @MainActor "canCloseMacWorkspace(_ window: ExactWindow) -> Bool" =>
             "(window.sessionView?.workspaceStorage as? MacWorkspace)?.windowShouldClose(window) ?? true", "true";
         @MainActor "reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply" => [r#"{
-  MacWorkspace.review(windows: NSApp.windows.compactMap { $0 as? ExactWindow }, completion: completion)
+  MacWorkspace.review(windows: NSApp.windows.compactMap { $0 as? ExactWindow }, quitting: true, completion: completion)
 }"#], ".terminateNow";
     }
     swift_sources!(swift; !selected.workspace => ["@inline(__always) func trimMacWorkspaceCaches(_ host: SessionView) {}\n"]);
@@ -750,6 +753,12 @@ struct MacFades {
     swift_sources!(swift; selected.archive_plan.box_transforms => [
         include_str!("../../../apple/transform/BoxList.swift"),
         include_str!("../swift/BoxList.swift")
+    ]);
+    swift_sources!(swift; selected.archive_plan.list_transitions => [
+        exact_apple_tool::build::appkit::LIST_TRANSITION
+    ]);
+    swift_sources!(swift; selected.archive_plan.list_transitions && selected.box_shadow => [
+        include_str!("../swift/ListShadows.swift")
     ]);
     swift_sources!(swift; selected.transform => [include_str!("../swift/Transform.swift")]
         else r#"

@@ -70,6 +70,7 @@ pub(super) struct SessionArchive {
     pub popover_anchor: bool,
     pub popover_rect: bool,
     pub box_transforms: bool,
+    pub list_transitions: bool,
     pub background_layers: bool,
     pub box_edges: bool,
     pub scroll_clip: bool,
@@ -117,6 +118,7 @@ impl SessionArchive {
         app_code: bool,
         development_app: Option<&Path>,
     ) -> Option<Self> {
+        let box_transforms = exact_core_link::plan_uses_box_lists(plan);
         let archive = Self {
             // An update can introduce the first read of the installed build flavor.
             development: development_app.is_some_and(|app| {
@@ -187,7 +189,9 @@ impl SessionArchive {
             popover_side: crate::selection::popover_side(plan),
             popover_anchor: crate::selection::popover_anchor(plan),
             popover_rect: crate::selection::popover_rect(plan),
-            box_transforms: exact_core_link::plan_uses_box_lists(plan),
+            box_transforms,
+            list_transitions: box_transforms
+                && exact_core_plan::presentation::uses_list_transition(plan),
             background_layers: crate::selection::background_layers(plan),
             box_edges: crate::selection::box_edges(plan),
             scroll_clip: exact_core_plan::scroll_clip_margin(plan),
@@ -347,6 +351,11 @@ impl SessionArchive {
                 self.box_transforms,
                 "-box-transforms",
                 "exact_box_transforms",
+            ),
+            (
+                self.list_transitions,
+                "-list-transitions",
+                "exact_list_transitions",
             ),
             (
                 self.background_layers,

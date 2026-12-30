@@ -76,8 +76,10 @@ fn verify_runner(
             api::Runner::Standard => " --features standard",
             api::Runner::PictureCache => " --features picture-cache",
             api::Runner::AppCode => " --features app-code",
+            api::Runner::AppCodeHttp => " --features app-code-http",
             api::Runner::Script => " --features script",
             api::Runner::ScriptAppCode => " --features script-app-code",
+            api::Runner::ScriptAppCodeHttp => " --features script-app-code-http",
             api::Runner::Web => " --features web",
             api::Runner::Streams => " --features streams",
             api::Runner::Sockets => " --features sockets",
@@ -133,14 +135,23 @@ fn functions(
     direct: Option<&exact_js_ts_build::direct::DirectSurface>,
     release: bool,
 ) -> Result<Vec<u8>, String> {
-    super::linux::compile_script_with_direct(
-        calls::compile_windows_with_direct,
-        map,
-        plan,
-        native,
-        direct,
-        release,
-    )
+    let compile = |dir: &Path,
+                   declarations: &str,
+                   sources: &[String],
+                   release,
+                   env: &exact_js_ts_build::PublicEnv,
+                   direct: Option<&exact_js_ts_build::direct::DirectSurface>| {
+        calls::compile_windows_with_direct(
+            dir,
+            declarations,
+            sources,
+            release,
+            env,
+            direct,
+            api::sends,
+        )
+    };
+    super::linux::compile_script_with_direct(compile, map, plan, native, direct, release)
 }
 
 pub(super) fn check_collection(root: &Path, plan: &Plan) -> Result<(), String> {
@@ -396,6 +407,7 @@ fn pack(
             root,
             &root.join("target/exact-windows/app-code"),
             exact_library_build::Host::Windows,
+            plan,
             release,
             &dll,
         )?;

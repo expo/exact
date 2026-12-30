@@ -1,0 +1,11 @@
+component App
+  state last = "none"
+  state count = 0
+  action went(e: FrameNavigation)
+    last = e.destination
+    count = count + 1
+    preventDefault()
+  view
+    column padding-top=80
+      text `${count} ${last}` testId="result"
+      iframe "/taps.html" sandbox="allow-scripts" navigate=went width="100%" height=240

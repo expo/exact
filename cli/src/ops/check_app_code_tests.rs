@@ -7,7 +7,10 @@ fn android_app_rs_refuses_unsupported_combinations_and_admits_standalone() {
         "component App:\n  resource g = greeting() as shape string\n  view:\n    text g\n";
     write("app.json", app_json);
     write("app.contract", contract);
-    write("app.rs", "exact_app::export!(Notes: greeting);\n");
+    write(
+        "app.rs",
+        "use exact_app::Error;\n#[derive(Default)]\nstruct Notes;\nexact_app::export!(Notes: greeting);\nimpl Notes {\n    async fn greeting(&self) -> Result<String, Error> { Ok(\"hi\".into()) }\n}\n",
+    );
 
     let run = |args: &[&str]| {
         let args: Vec<_> = args.iter().map(|s| s.to_string()).collect();
@@ -142,20 +145,13 @@ fn check_and_build_web_refuse_host_pack_and_unsupported_app_rs_features() {
     let root = app.path();
     let manifest = r#"{"app":{"id":"dev.exact.checkapp","name":"CheckApp"}}"#;
     let contract = "component App:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting\n";
-    let app_rs = r#"use exact_app::{Answering, App, Error, Table, Value};
-use std::rc::Rc;
+    let app_rs = r#"use exact_app::Error;
+#[derive(Default)]
 struct CheckApp;
 exact_app::export!(CheckApp: greeting);
-impl App for CheckApp {
-    fn open(_: bool) -> Self { CheckApp }
-    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {
-        let source = source.to_owned();
-        Box::pin(async move {
-            match (source.as_str(), &args[..]) {
-                ("greeting", []) => Ok(Value::Text("ok".into())),
-                _ => Err(Error::code("E_ARGUMENTS", source)),
-            }
-        })
+impl CheckApp {
+    async fn greeting(&self) -> Result<String, Error> {
+        Ok("ok".into())
     }
 }
 "#;
@@ -329,16 +325,14 @@ export function score(): number {
     }
     write(
         "app.rs",
-        r#"use exact_app::{Answering, App, Error, Rows, Table, Value};
+        r#"use exact_app::{Error, Rows};
 use exact_types::Order;
-use std::rc::Rc;
+#[derive(Default)]
 struct Orders;
 exact_app::export!(Orders: desktopOnly; best);
-impl App for Orders {
-    fn open(_: bool) -> Self { Orders }
-    fn call(self: Rc<Self>, source: &str, _: Vec<Value>, _: Vec<Table>) -> Answering {
-        let source = source.to_owned();
-        Box::pin(async move { Err(Error::code("E_ARGUMENTS", source)) })
+impl Orders {
+    async fn desktop_only(&self) -> Result<String, Error> {
+        Ok(String::new())
     }
 }
 fn best(orders: Rows<'_, Order>, min_price: f64) -> f64 {
@@ -414,7 +408,10 @@ fn desktop_app_code_check_admits_standalone_and_refuses_unsupported_combinations
 
     write("app.json", app_json);
     write("app.contract", contract);
-    write("app.rs", "exact_app::export!(Notes: greeting);\n");
+    write(
+        "app.rs",
+        "use exact_app::Error;\n#[derive(Default)]\nstruct Notes;\nexact_app::export!(Notes: greeting);\nimpl Notes {\n    async fn greeting(&self) -> Result<String, Error> { Ok(\"hi\".into()) }\n}\n",
+    );
 
     let release_runs = |host: &str| {
         (host == "linux" && cfg!(all(target_os = "linux", target_arch = "x86_64")))
@@ -638,4 +635,238 @@ fn desktop_app_code_check_admits_standalone_and_refuses_unsupported_combinations
         }
         std::fs::remove_file(root.join(file)).unwrap();
     }
+}
+
+#[test]
+fn typed_app_rs_signature_errors_contract_edit_platform_arms_and_cargo_toml_surface_in_cli() {
+    use crate::ops::dev::server::DevServer;
+
+    let temp = tempfile::tempdir().unwrap();
+    let helper = temp.path().join("helper");
+    std::fs::create_dir_all(helper.join("src")).unwrap();
+    std::fs::write(
+        helper.join("Cargo.toml"),
+        "[package]\nname = \"cli-helper\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        helper.join("src/lib.rs"),
+        "pub fn prefix(s: &str) -> String { format!(\"p:{s}\") }\n",
+    )
+    .unwrap();
+
+    let app = temp.path().join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.join(name), text).unwrap();
+
+    let manifest = r#"{"app":{"id":"dev.exact.typedcli","name":"TypedCli"}}"#;
+    let contract = r#"type Page = { platform: string }
+type Note = { id: string, title: string }
+type MacInfo = { cores: number }
+
+component App:
+  resource page = exactPage() as shape Page
+  resource notes = notes() as shape Note[]
+  mutation added as shape Note
+  action add:
+    send added = addNote("milk")
+  view:
+    column:
+      text `${notes.length}`
+      if page.platform == "macos":
+        MacPanel()
+
+component MacPanel:
+  resource info = macInfo() as shape MacInfo
+  view:
+    text `${info.cores}`
+"#;
+    let valid_rs = r#"#![deny(warnings)]
+use exact_app::Error;
+use exact_types::{MacInfo, Note};
+
+exact_app::export!(App: notes, addNote, macInfo);
+
+#[derive(Default)]
+struct App;
+
+impl App {
+    async fn notes(&self) -> Result<Vec<Note>, Error> {
+        Ok(vec![Note { id: "1".into(), title: "ok".into() }])
+    }
+
+    async fn add_note(&self, title: String) -> Result<Note, Error> {
+        Ok(Note { id: "2".into(), title })
+    }
+
+    async fn mac_info(&self) -> Result<MacInfo, Error> {
+        Ok(MacInfo { cores: 8.0 })
+    }
+}
+"#;
+    write("app.json", manifest);
+    write("app.contract", contract);
+    write("app.rs", valid_rs);
+
+    let run = |args: &[&str]| {
+        let argv: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+        crate::run(&argv, &app)
+    };
+    let all_messages = |env: &exact_op::Envelope| {
+        env.findings
+            .iter()
+            .map(|f| f.message.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    // Valid app passes no-host `exact check`, `exact check macos`, and `exact check web`
+    // (including `#![deny(warnings)]` with `mac_info` unused on web).
+    for args in [
+        &["check"][..],
+        &["check", "macos"][..],
+        &["check", "web"][..],
+    ] {
+        let out = run(args);
+        assert_eq!(out.exit_code, 0, "{args:?}: {}", all_messages(&out));
+    }
+
+    // All 4 signature errors surface in `exact check`, `exact check web`, `exact build web`, and `exact dev` (DevServer).
+    let mut dev_server = DevServer::bind(app.clone(), Some(0), false).unwrap();
+    let initial = dev_server.refresh();
+    assert!(initial.passed, "{}", initial.summary);
+
+    let bad_cases: &[(&str, String, &str)] = &[
+        (
+            "wrong arg",
+            valid_rs.replace(
+                "async fn add_note(&self, title: String)",
+                "async fn add_note(&self, title: f64)",
+            ),
+            "String",
+        ),
+        (
+            "wrong result",
+            valid_rs.replace(
+                "async fn notes(&self) -> Result<Vec<Note>, Error> {\n        Ok(vec![Note { id: \"1\".into(), title: \"ok\".into() }])\n    }",
+                "async fn notes(&self) -> Result<String, Error> { Ok(String::new()) }",
+            ),
+            "Vec<Note>",
+        ),
+        (
+            "missing method",
+            valid_rs.replace(
+                "    async fn add_note(&self, title: String) -> Result<Note, Error> {\n        Ok(Note { id: \"2\".into(), title })\n    }\n",
+                "",
+            ),
+            "add_note",
+        ),
+        (
+            "non-async method",
+            valid_rs.replace(
+                "async fn notes(&self) -> Result<Vec<Note>, Error>",
+                "fn notes(&self) -> Result<Vec<Note>, Error>",
+            ),
+            "future",
+        ),
+    ];
+
+    let build_out = temp.path().join("web-out");
+    for (label, broken_rs, expected_type) in bad_cases {
+        write("app.rs", broken_rs);
+        for args in [
+            &["check"][..],
+            &["check", "web"][..],
+            &["build", "web", "--out", build_out.to_str().unwrap()][..],
+        ] {
+            let out = run(args);
+            assert_ne!(out.exit_code, 0, "{label} {args:?} must fail");
+            let msg = all_messages(&out);
+            assert!(
+                msg.contains("app.rs:")
+                    && msg
+                        .to_ascii_lowercase()
+                        .contains(&expected_type.to_ascii_lowercase()),
+                "{label} {args:?}: expected app.rs span and `{expected_type}`, got:\n{msg}"
+            );
+        }
+        let refreshed = dev_server.refresh();
+        assert!(!refreshed.passed, "{label}: dev refresh must fail");
+        assert!(
+            refreshed.summary.contains("app.rs:")
+                && refreshed
+                    .summary
+                    .to_ascii_lowercase()
+                    .contains(&expected_type.to_ascii_lowercase()),
+            "{label}: dev refresh missing expected rustc diagnostic:\n{}",
+            refreshed.summary
+        );
+    }
+
+    // Restore valid app.rs, then edit app.contract to change `Note.title: string` -> `number`:
+    // `exact dev` rebuilds app.rs and reports the type error.
+    write("app.rs", valid_rs);
+    assert!(dev_server.refresh().passed);
+    write(
+        "app.contract",
+        &contract.replace("title: string", "title: number"),
+    );
+    let after_type_edit = dev_server.refresh();
+    assert!(
+        !after_type_edit.passed,
+        "Contract type change must fail app.rs build in dev"
+    );
+    assert!(
+        after_type_edit.summary.contains("app.rs") && after_type_edit.summary.contains("f64"),
+        "expected app.rs type error after Contract edit:\n{}",
+        after_type_edit.summary
+    );
+    write("app.contract", contract);
+
+    // Cargo.toml beside app.rs: disallowed table refused; path dep works; check creates Cargo.lock;
+    // release build enforces `--locked`.
+    write("Cargo.toml", "[package]\nname = \"nope\"\n");
+    let bad_toml = run(&["check"]);
+    assert_ne!(bad_toml.exit_code, 0);
+    assert!(
+        all_messages(&bad_toml).contains("[package]"),
+        "{}",
+        all_messages(&bad_toml)
+    );
+
+    write(
+        "Cargo.toml",
+        "[dependencies]\ncli-helper = { path = \"../helper\" }\n",
+    );
+    write(
+        "app.rs",
+        &valid_rs.replace("\"ok\".into()", "cli_helper::prefix(\"ok\")"),
+    );
+    // Release web build without Cargo.lock must fail.
+    let no_lock = run(&[
+        "build",
+        "web",
+        "--release",
+        "--out",
+        build_out.to_str().unwrap(),
+    ]);
+    assert_ne!(no_lock.exit_code, 0);
+    assert!(
+        all_messages(&no_lock).contains("Cargo.lock"),
+        "{}",
+        all_messages(&no_lock)
+    );
+
+    // `exact check` updates Cargo.lock; release `exact build web --release` then passes under `--locked`.
+    let checked = run(&["check"]);
+    assert_eq!(checked.exit_code, 0, "{}", all_messages(&checked));
+    assert!(app.join("Cargo.lock").is_file());
+    let built = run(&[
+        "build",
+        "web",
+        "--release",
+        "--out",
+        build_out.to_str().unwrap(),
+    ]);
+    assert_eq!(built.exit_code, 0, "{}", all_messages(&built));
 }

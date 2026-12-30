@@ -383,6 +383,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_popover_anchor"),
         (true, "exact_popover_rect"),
         (true, "exact_box_transforms"),
+        (true, "exact_list_transitions"),
         (true, "exact_background_layers"),
         (true, "exact_shared_labels"),
         (true, "exact_box_edges"),
@@ -544,7 +545,6 @@ pub struct UIKitFeatures {
     /// A page of the app can have rows far below its port, which follow its first frame.
     pub(super) later_rows: bool,
     pub(super) delivery_check: bool,
-    pub(super) update_refusals: bool,
     pub(super) control_focus: bool,
     pub(super) keyboard_context: bool,
     pub(super) keyboard_accessory: bool,
@@ -646,6 +646,7 @@ pub struct CoreArchivePlan {
     pub reader_selection: bool,
     pub mac_sidebar_sections: bool,
     pub mac_table: bool,
+    pub mac_save: bool,
     pub mac_meter: bool,
     pub mac_access_sets: bool,
     pub mac_type_select: bool,
@@ -680,6 +681,7 @@ pub struct CoreArchivePlan {
     pub popover_anchor: bool,
     pub popover_rect: bool,
     pub box_transforms: bool,
+    pub list_transitions: bool,
     pub background_layers: bool,
     pub shared_labels: bool,
     pub box_edges: bool,
@@ -793,6 +795,7 @@ pub struct CoreArchivePlan {
     pub wall_clock: bool,
     pub frame_counts: bool,
     pub bundle_version: bool,
+    pub update_refusals: bool,
     pub share_results: bool,
     pub url_results: bool,
     /// A `share` with an HTML version of its text.
@@ -957,7 +960,7 @@ impl CoreArchivePlan {
             && !self.motion_results
             && !self.host_requires_std
             && !self.paint_order
-            && !self.uikit.update_refusals
+            && !self.update_refusals
             && !self.bundle_version
             && !self.root_settings
             && !self.restoration_state
@@ -1044,7 +1047,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.event_facts, "exact_event_facts"),
         (plan.localized, "exact_localized"),
         (plan.bundle_version, "exact_bundle_version"),
-        (plan.uikit.update_refusals, "exact_update_refusals"),
+        (plan.update_refusals, "exact_update_refusals"),
         (plan.literal_colours, "exact_no_scene_colours"),
         (mac, "exact_host_appkit"),
         (mac && plan.mac_margins, "exact_mac_margins"),
@@ -1057,6 +1060,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.popover_anchor, "exact_popover_anchor"),
         (plan.popover_rect, "exact_popover_rect"),
         (plan.box_transforms, "exact_box_transforms"),
+        (plan.list_transitions, "exact_list_transitions"),
         (plan.background_layers, "exact_background_layers"),
         (plan.shared_labels, "exact_shared_labels"),
         (plan.box_edges, "exact_box_edges"),
@@ -1075,6 +1079,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
             "exact_mac_sidebar_sections",
         ),
         (mac && plan.mac_table, "exact_mac_table"),
+        (mac && plan.mac_save, "exact_mac_save"),
         (mac && plan.mac_meter, "exact_mac_meter"),
         (mac && plan.mac_type_select, "exact_mac_type_select"),
         (mac && plan.mac_first_click, "exact_mac_first_click"),

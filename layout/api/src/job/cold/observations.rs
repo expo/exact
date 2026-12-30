@@ -42,7 +42,7 @@ impl<T: LayoutTree> Asking<'_, T> {
         let shared = shares.then(|| {
             let own = joins.map(|joins| (serial, joins));
             let runs = base..self.state.pass_serial;
-            self.shared_runs(&records, runs, own, &measured)
+            self.shared_runs(&records, runs, own, &measured, hands_over)
         });
         let shared = (shared.as_ref()).map_or(Shared(base, &[], None), |(runs, joined)| {
             Shared(base, runs, Some(joined))
@@ -317,7 +317,7 @@ impl<T: LayoutTree> Asking<'_, T> {
         // the turn, which `Unmatched` does not, and questions of a measuring frame rest on that.
         for node in unmatched {
             if let Some(obs) = self.state.caches.observation_mut(&node) {
-                if obs.missed == Missed::Asked {
+                if matches!(obs.missed, Missed::Asked | Missed::Later) {
                     obs.missed = Missed::Unmatched;
                 }
             }

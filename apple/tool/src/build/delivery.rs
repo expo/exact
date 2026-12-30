@@ -642,8 +642,8 @@ pub(crate) fn configured(app_dir: &Path) -> Result<bool> {
     read(app_dir).map(|cfg| cfg.is_some())
 }
 
-impl core_archive::UIKitFeatures {
-    pub(super) fn link_checks(&self, prefix: &str, header: &mut String, swift: &mut String) {
+impl CoreArchivePlan {
+    pub fn link_checks(&self, prefix: &str, header: &mut String, swift: &mut String) {
         use std::fmt::Write;
         let status = if self.update_refusals {
             header.push_str("typedef struct { uint64_t sequence; uint8_t code; uint8_t reason[12]; } ExactDeliveryStatus;\n");
@@ -797,7 +797,14 @@ pub(super) fn link(
 
 /// Build the same delivery runtime on a non-UIKit Apple target.
 pub fn target_archive(plan: &CoreArchivePlan) -> Result<PathBuf> {
-    build_archive(&plan.target, "delivery", None, plan.development)
+    let (cargo, flags) = archive_variant(
+        &plan.target,
+        "delivery",
+        None,
+        plan.development,
+        plan.update_refusals,
+    )?;
+    core_product::run_archive(cargo, &flags, "exact_apple_delivery")
 }
 
 #[derive(Clone, Copy)]
@@ -827,6 +834,7 @@ pub(super) struct AccountArchive<'a> {
     pub popover_anchor: bool,
     pub popover_rect: bool,
     pub box_transforms: bool,
+    pub list_transitions: bool,
     pub background_layers: bool,
     pub live_options: bool,
     pub search_tokens: bool,
@@ -902,6 +910,10 @@ fn archive_variant(
         (account.is_some_and(|a| a.popover_rect), "-popover-rect"),
         (account.is_some_and(|a| a.search_tokens), "-tokens"),
         (account.is_some_and(|a| a.box_transforms), "-box-transforms"),
+        (
+            account.is_some_and(|a| a.list_transitions),
+            "-list-transitions",
+        ),
         (
             account.is_some_and(|a| a.background_layers),
             "-background-layers",
@@ -1055,6 +1067,7 @@ fn archive_variant(
             (account.popover_anchor, "exact_popover_anchor"),
             (account.popover_rect, "exact_popover_rect"),
             (account.box_transforms, "exact_box_transforms"),
+            (account.list_transitions, "exact_list_transitions"),
             (account.background_layers, "exact_background_layers"),
             (account.live_options, "exact_live_options"),
             (account.search_tokens, "exact_search_tokens"),

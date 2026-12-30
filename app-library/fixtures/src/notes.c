@@ -307,7 +307,7 @@ typedef struct waiting {
     uint64_t handle;
     exact_bytes table;
     uint32_t rounds;
-    bool crash, started, dropped, with_headers;
+    bool crash, started, dropped, with_headers, fanout, session;
 #ifdef _WIN32
     HANDLE thread;
     exact_atomic_bool done;
@@ -409,15 +409,16 @@ static void forget(app_t *app, waiting_t *waiting) {
 }
 
 /* The body is copied after the turn, so one turn sends at most one. */
-static waiting_t *request(app_t *app, double call, const char *method, const header_t *headers,
-                          size_t header_count, const exact_bytes *body) {
+static waiting_t *request_to(app_t *app, double call, const char *method, const char *url,
+                             const header_t *headers, size_t header_count,
+                             const exact_bytes *body, bool has_timeout, double timeout_ms) {
     waiting_t *waiting = wait_for(app, call);
     waiting->request = ++app->requests;
-    out_t *out = work(app, EXACT_SEND, 6);
+    out_t *out = work(app, EXACT_SEND, 7);
     put_number(out, call);
     put_number(out, waiting->request);
     put_string(out, method);
-    put_string(out, NOTES);
+    put_string(out, url);
     put_count(out, EXACT_LIST, (uint32_t)header_count);
     for (size_t i = 0; i < header_count; i++) {
         put_count(out, EXACT_LIST, 2);
@@ -435,7 +436,18 @@ static waiting_t *request(app_t *app, double call, const char *method, const hea
     } else {
         put_tag(out, EXACT_NONE);
     }
+    if (has_timeout) {
+        put_tag(out, EXACT_SOME);
+        put_number(out, timeout_ms);
+    } else {
+        put_tag(out, EXACT_NONE);
+    }
     return waiting;
+}
+
+static waiting_t *request(app_t *app, double call, const char *method, const header_t *headers,
+                          size_t header_count, const exact_bytes *body) {
+    return request_to(app, call, method, NOTES, headers, header_count, body, false, 0);
 }
 
 #ifndef __wasm__
@@ -495,28 +507,30 @@ static void misbehave(app_t *app, double call, uint32_t how) {
         work(app, 99, 0);
         break;
     case 8: { /* headers is not a list */
-        out_t *out = work(app, EXACT_SEND, 6);
+        out_t *out = work(app, EXACT_SEND, 7);
         put_number(out, call);
         put_number(out, ++app->requests);
         put_string(out, "GET");
         put_string(out, NOTES);
+        put_tag(out, EXACT_NONE);
         put_tag(out, EXACT_NONE);
         put_tag(out, EXACT_NONE);
         break;
     }
     case 9: { /* a header entry is not a list */
-        out_t *out = work(app, EXACT_SEND, 6);
+        out_t *out = work(app, EXACT_SEND, 7);
         put_number(out, call);
         put_number(out, ++app->requests);
         put_string(out, "GET");
         put_string(out, NOTES);
         put_count(out, EXACT_LIST, 1);
         put_string(out, "Authorization");
+        put_tag(out, EXACT_NONE);
         put_tag(out, EXACT_NONE);
         break;
     }
     case 10: { /* a header entry has one field instead of two */
-        out_t *out = work(app, EXACT_SEND, 6);
+        out_t *out = work(app, EXACT_SEND, 7);
         put_number(out, call);
         put_number(out, ++app->requests);
         put_string(out, "GET");
@@ -525,10 +539,11 @@ static void misbehave(app_t *app, double call, uint32_t how) {
         put_count(out, EXACT_LIST, 1);
         put_string(out, "Authorization");
         put_tag(out, EXACT_NONE);
+        put_tag(out, EXACT_NONE);
         break;
     }
     case 11: { /* a header value is not text */
-        out_t *out = work(app, EXACT_SEND, 6);
+        out_t *out = work(app, EXACT_SEND, 7);
         put_number(out, call);
         put_number(out, ++app->requests);
         put_string(out, "GET");
@@ -538,19 +553,21 @@ static void misbehave(app_t *app, double call, uint32_t how) {
         put_string(out, "X-Count");
         put_number(out, 1);
         put_tag(out, EXACT_NONE);
+        put_tag(out, EXACT_NONE);
         break;
     }
-    case 12: { /* send without the headers field */
-        out_t *out = work(app, EXACT_SEND, 5);
+    case 12: { /* send without the timeout field */
+        out_t *out = work(app, EXACT_SEND, 6);
         put_number(out, call);
         put_number(out, ++app->requests);
         put_string(out, "GET");
         put_string(out, NOTES);
+        put_count(out, EXACT_LIST, 0);
         put_tag(out, EXACT_NONE);
         break;
     }
     case 13: { /* a header entry has three fields instead of two */
-        out_t *out = work(app, EXACT_SEND, 6);
+        out_t *out = work(app, EXACT_SEND, 7);
         put_number(out, call);
         put_number(out, ++app->requests);
         put_string(out, "GET");
@@ -561,10 +578,11 @@ static void misbehave(app_t *app, double call, uint32_t how) {
         put_string(out, "1");
         put_string(out, "2");
         put_tag(out, EXACT_NONE);
+        put_tag(out, EXACT_NONE);
         break;
     }
     case 14: { /* a header name is not text */
-        out_t *out = work(app, EXACT_SEND, 6);
+        out_t *out = work(app, EXACT_SEND, 7);
         put_number(out, call);
         put_number(out, ++app->requests);
         put_string(out, "GET");
@@ -573,6 +591,7 @@ static void misbehave(app_t *app, double call, uint32_t how) {
         put_count(out, EXACT_LIST, 2);
         put_number(out, 1);
         put_string(out, "v");
+        put_tag(out, EXACT_NONE);
         put_tag(out, EXACT_NONE);
         break;
     }
@@ -641,6 +660,21 @@ static bool called(app_t *app, in_t *in, const exact_view *views, size_t view_co
 #else
         put_bool(answer(app, call), exact_atomic_load(&app->reading));
 #endif
+    } else if (is(source, "fanOut")) {
+        uint32_t n = (uint32_t)number;
+        if (n == 0) {
+            put_number(answer(app, call), 0);
+        } else {
+            for (uint32_t i = 0; i < n; i++) {
+                waiting_t *w = request_to(app, call, "GET", NOTES, NULL, 0, NULL, true, 2500);
+                w->fanout = true;
+                w->rounds = n;
+            }
+        }
+    } else if (is(source, "spawnWork")) {
+        waiting_t *bg = request_to(app, EXACT_SESSION, "GET", "https://notes.test/bg", NULL, 0, NULL, true, 0);
+        bg->session = true;
+        request_to(app, call, "GET", "https://notes.test/fg", NULL, 0, NULL, false, 0);
     } else if (is(source, "misbehave")) {
         misbehave(app, call, (uint32_t)number);
     } else {
@@ -679,6 +713,37 @@ static bool replied(app_t *app, in_t *in, const exact_view *views, size_t view_c
     waiting_t *waiting = app->waiting;
     while (waiting && waiting->request != number) waiting = waiting->next;
     if (!waiting) return true;
+    if (waiting->session) {
+        forget(app, waiting);
+        return true;
+    }
+    if (waiting->fanout) {
+        double call = waiting->call;
+        uint32_t total = waiting->rounds;
+        forget(app, waiting);
+        if (!ok) {
+            for (waiting_t *w = app->waiting, *next; w; w = next) {
+                next = w->next;
+                if (w->call == call) forget(app, w);
+            }
+            out_t *out = work(app, EXACT_FAIL, 3);
+            put_number(out, call);
+            put_string(out, "E_NETWORK");
+            put_text(out, reason.data, reason.length);
+            return true;
+        }
+        bool more = false;
+        for (waiting_t *w = app->waiting; w; w = w->next) {
+            if (w->call == call) {
+                more = true;
+                break;
+            }
+        }
+        if (!more) {
+            put_number(answer(app, call), (double)total);
+        }
+        return true;
+    }
     if (ok && waiting->crash) return false;
     if (ok) {
         out_t *out = answer(app, waiting->call);
@@ -762,11 +827,11 @@ static bool hear(app_t *app, in_t *in, const exact_batch *events) {
         return called(app, in, events->views, events->view_count);
     case EXACT_DROPPED: {
         double call = take_number(in);
-        for (waiting_t *waiting = app->waiting; waiting; waiting = waiting->next) {
+        for (waiting_t *waiting = app->waiting, *next; waiting; waiting = next) {
+            next = waiting->next;
             if (waiting->call != call) continue;
             if (waiting->handle) waiting->dropped = true;
             else forget(app, waiting);
-            break;
         }
         return !in->wrong;
     }
@@ -860,7 +925,8 @@ static const void *const functions[] = {(const void *)best};
 /* The build writes the exports as constant bytes. This fixture writes them at the first use. */
 static void write_exports(void) {
     static const char *const names[] = {"addNote", "putNote", "readNotes",    "count",   "sum",
-                                        "crash",   "addThenCrash", "signOut", "reading", "misbehave", "best"};
+                                        "crash",   "addThenCrash", "signOut", "reading", "fanOut",
+                                        "spawnWork", "misbehave", "best"};
     uint32_t count = sizeof names / sizeof *names;
     out_t out = {NULL, 0, 0};
     put_count(&out, EXACT_LIST, count);

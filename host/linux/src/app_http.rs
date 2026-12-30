@@ -1,18 +1,12 @@
-//! Send what `app.ts` (`exact:http`) or compiled app code asks, on Linux and Windows. The
-//! carrier checks the grant, the address and each redirect. This sends one request to the address
-//! that it checked.
-#[cfg(feature = "app-http")]
+//! Send what `app.ts` (`exact:http`) asks, on Linux and Windows. The carrier checks the grant,
+//! the address and each redirect. This sends one request to the address that it checked.
 use crate::app_files::{AppFiles, Sending};
-#[cfg(feature = "app-http")]
 use exact_js_ibex::{download as js_download, upload as js_upload, JsHttpTransport};
-#[cfg(feature = "app-http")]
 use exact_service_http::download::StagedFile;
-#[cfg(feature = "app-http")]
 use exact_service_http::upload::AppFile;
 use exact_service_http::{
     CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport, PendingHop,
 };
-#[cfg(feature = "app-http")]
 use std::sync::Arc;
 use std::{
     io::Read,
@@ -20,7 +14,6 @@ use std::{
     sync::Weak,
     time::Duration,
 };
-#[cfg(feature = "app-http")]
 use ureq::SendBody;
 use ureq::{
     config::Config,
@@ -90,9 +83,7 @@ fn send_hop_with(
         request = request.header(name, value.as_bytes());
     }
     let mut bytes = &req.body;
-    #[cfg(feature = "app-http")]
     let mut file = req.file.as_deref().map(Sending::from);
-    #[cfg(feature = "app-http")]
     let body = match &mut file {
         Some(file) => {
             request = request.header("content-length", file.part.len);
@@ -100,8 +91,6 @@ fn send_hop_with(
         }
         None => bytes.as_body(),
     };
-    #[cfg(not(feature = "app-http"))]
-    let body = bytes.as_body();
     let request = request.body(body).map_err(invalid)?;
 
     // An agent of its own has no other connection that it could use or try again.
@@ -135,33 +124,11 @@ fn send_hop_with(
     })
 }
 
-/// HTTP transport for compiled app code (`app.rs`, `app.c`), linking no JavaScript engine.
-#[cfg(feature = "app-code-http")]
-pub struct LibrarySender(pub Weak<HttpCalls<()>>);
-
-#[cfg(feature = "app-code-http")]
-impl HttpTransport for LibrarySender {
-    fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String> {
-        resolve_ips(host)
-    }
-
-    fn send_hop(
-        &self,
-        req: &HttpRequest,
-        ip: IpAddr,
-        reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
-    ) -> Result<HttpResponse<Box<dyn Read>>, CarrierError> {
-        send_hop_with(&self.0, req, ip, reserve)
-    }
-}
-
-#[cfg(feature = "app-http")]
 pub struct Sender {
     pub owner: Weak<crate::worker::Owner>,
     pub files: Arc<AppFiles>,
 }
 
-#[cfg(feature = "app-http")]
 impl HttpTransport for Sender {
     fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String> {
         resolve_ips(host)
@@ -185,7 +152,6 @@ impl HttpTransport for Sender {
     }
 }
 
-#[cfg(feature = "app-http")]
 impl JsHttpTransport for Sender {
     fn file_bodies(&self) -> Result<js_upload::Read, &'static str> {
         Ok(js_upload::read)

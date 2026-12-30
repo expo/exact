@@ -18,6 +18,7 @@ mod load;
 mod network;
 mod placement;
 mod probe;
+mod restore_windows;
 mod retained;
 mod scroll_actions;
 mod selection;

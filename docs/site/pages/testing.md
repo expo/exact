@@ -759,6 +759,7 @@ test "Two callers share a refresh":
 - [`answer socket`](#answer-a-websocket-from-typescript) plays the server of a `WebSocket`.
 - `exact test` cannot answer a request from [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives). The call fails even with a matching `answer fetch`, so try that source in a standalone iOS or macOS development app.
 - `expect no failures` allows every caller of a request to fail with it.
+- For an [iOS account app](sign-in.md#keep-records-per-account) with `dataActor`, pass `--target ios`, because `exact test` without a target refuses it.
 
 ### Answer a WebSocket from TypeScript
 

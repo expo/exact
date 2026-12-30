@@ -123,12 +123,14 @@ keeps the scrollback. Contract passes settings in and hears events.
   `color-scheme` and `setScheme` count, and a changed result is a changed argument. On iOS and macOS the
   surface view supplies its appearance and system colours when the session reads the arguments.
   The host compares the resolved bytes before waking the drawer. On Android the
-  engine's scene gives the scheme and the palette gives the roles. On the web each colour is a
+  engine's scene gives the scheme and the palette gives the roles. On Linux both come from the
+  palette that paints a box in the canvas's place. On the web each colour is a
   registered custom property in the style of the canvas. The browser resolves it, and its transition
   tells the page of a new value. `AccentColor` is the nearest `accent-color`, else the design's colour
-  for it, else the system's. An Android box whose design sets `AccentColor` does not follow the nearest
-  `accent-color` yet, so there the canvas can differ from it. A colour is no value of Contract, so it cannot travel through state as
-  text. A token that follows a mode or a dial is refused, as is every colour on Linux and Windows.
+  for it, else the system's. On Linux a surface and a box take the
+  desktop's accent only inside `accent-color: auto`, and elsewhere show the fallback blue. An Android or Linux box whose design sets `AccentColor` does not follow the
+  nearest `accent-color` yet, so there the canvas can differ from it. A colour is no value of Contract, so it cannot travel through state as
+  text. A token that follows a mode or a dial is refused, as is every colour on Windows.
 - **Out:** `cx.send(text)` runs the action of `message=` for each text, in order. The queue holds 64
   messages and 64 KiB; a full one answers `Err(Full)`, since a frame thread that waited for the app
   would hold up its own drawing. `cx.publish(json)` keeps only the newest object, which
@@ -170,8 +172,22 @@ dialog or sheet over the canvas cancel the contacts too. During a predictive bac
 no new touch. When the surface loses the focus, its held keys are released once. The frame thread
 takes up to 256 queued contact samples, reserving the last 16 slots for releases.
 
-A key has the `code` and the `key` of a `KeyboardEvent`. Only Android fills `key` and the
-modifiers. `repeat` comes from the keys that the surface already holds, on every host. On Android
+On iOS and macOS, `Pointer.kind` distinguishes a finger, mouse and pen even on contact zero.
+Other hosts report `Unknown`. Cancellation preserves the device of the last sample.
+
+A key has the `code` and the `key` of a `KeyboardEvent`. Android, iOS and macOS fill `key`
+and the key and wheel modifiers. On Apple hosts the layout supplies text, including composed
+characters. An accepted touch on an interactive iOS canvas asks for keyboard focus.
+A shader takes no keys. Losing first responder releases held keys in typing order
+without ending active contacts. Hiding, suspension and window focus loss also clear
+the host's held keys so a later release passes on. Control and Command keep
+their flags and use the shortcut letter. Named keys and Apple function-key characters
+give no text. A refused press stays with the responder chain. Option drops out
+when it selects a character. AppKit keeps Shift in the comparison string. UIKit
+removes it, so the comparison uses uppercase letters and US shifted symbols. An empty layout result on a printable press gives `Dead`.
+Check `a_canvas_hears_text_and_shortcuts`.
+
+`repeat` comes from the keys that the surface already holds, on every host. On Android
 the keys wait beside the mount's queue in one order with the edits, so a character from a
 hardware keyboard and one from the software keyboard keep their places. A press takes one of 63
 places, and the release of a press that was taken always has room. A press that arrives before the

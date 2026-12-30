@@ -56,10 +56,14 @@ component App:
   state runSlow = false
   state runSecond = false
   state runDrop = false
+  state runBurst = false
+  state runSpawn = false
   resource greet = greeting() as shape string else empty()
   resource second = fast() when runSecond as shape string else empty()
   resource held = slow("{HOLD_URL}") when runSlow as shape string else empty()
   resource dropped = slow("{DROP_URL}") when runDrop as shape string else empty()
+  resource bursted = burst("{BASE_URL}", 200) when runBurst as shape number else empty()
+  resource spawned = spawnBg("{SPAWN_URL}") when runSpawn as shape string else empty()
   resource rows = orders() as shape Order[] else empty()
   resource tableSum = sumOrders(rows) when rows.length > 0 as shape number else empty()
   resource directSum = directTotal() as shape number else empty()
@@ -75,6 +79,10 @@ component App:
     runDrop = true
   action stopDrop:
     runDrop = false
+  action startBurst:
+    runBurst = true
+  action startSpawn:
+    runSpawn = true
   action triggerWritePanic:
     send writeCall = writeThenPanic("{WRITE_URL}", "once-only")
   action triggerDenied:
@@ -89,6 +97,8 @@ component App:
           text `second:${second}` testId="second"
           text `held:${pending(held) ? "pending" : held}` testId="held"
           text `dropped:${pending(dropped) ? "pending" : dropped}` testId="dropped"
+          text `burst:${bursted}` testId="burst"
+          text `spawn:${spawned}` testId="spawn"
           text `table:${tableSum}` testId="table"
           text `direct:${directSum}` testId="direct"
           text `writeErr:${writeErr}` testId="writeErr"
@@ -101,6 +111,10 @@ component App:
             text "StartDrop"
           button press=stopDrop testId="stop-drop":
             text "StopDrop"
+          button press=startBurst testId="start-burst":
+            text "StartBurst"
+          button press=startSpawn testId="start-spawn":
+            text "StartSpawn"
           button press=triggerWritePanic testId="write-panic":
             text "WritePanic"
           button press=triggerDenied testId="denied":
@@ -174,6 +188,8 @@ fn press_test_id<C: Calls, H: Http>(host: &mut Host<C, H>, test_id: &str) {
 struct TestServer {
     addr: SocketAddr,
     writes: Arc<AtomicUsize>,
+    burst_conns: Arc<AtomicUsize>,
+    spawn_seen: Arc<AtomicBool>,
     hold_release: Arc<Mutex<Option<mpsc::Sender<()>>>>,
     hold_seen: Arc<AtomicBool>,
     drop_seen: Arc<AtomicBool>,
@@ -187,6 +203,8 @@ impl TestServer {
         listener.set_nonblocking(true).unwrap();
         let addr = listener.local_addr().unwrap();
         let writes = Arc::new(AtomicUsize::new(0));
+        let burst_conns = Arc::new(AtomicUsize::new(0));
+        let spawn_seen = Arc::new(AtomicBool::new(false));
         let hold_seen = Arc::new(AtomicBool::new(false));
         let drop_seen = Arc::new(AtomicBool::new(false));
         let drop_closed = Arc::new(AtomicBool::new(false));
@@ -196,6 +214,8 @@ impl TestServer {
         let hold_release = Arc::new(Mutex::new(Some(tx)));
 
         let s_writes = writes.clone();
+        let s_burst_conns = burst_conns.clone();
+        let s_spawn_seen = spawn_seen.clone();
         let s_hold_seen = hold_seen.clone();
         let s_drop_seen = drop_seen.clone();
         let s_drop_closed = drop_closed.clone();
@@ -206,6 +226,8 @@ impl TestServer {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
                         let writes = s_writes.clone();
+                        let burst_conns = s_burst_conns.clone();
+                        let spawn_seen = s_spawn_seen.clone();
                         let hold_seen = s_hold_seen.clone();
                         let drop_seen = s_drop_seen.clone();
                         let drop_closed = s_drop_closed.clone();
@@ -215,6 +237,8 @@ impl TestServer {
                             handle_conn(
                                 &mut stream,
                                 writes,
+                                burst_conns,
+                                spawn_seen,
                                 hold_seen,
                                 drop_seen,
                                 drop_closed,
@@ -234,6 +258,8 @@ impl TestServer {
         Self {
             addr,
             writes,
+            burst_conns,
+            spawn_seen,
             hold_release,
             hold_seen,
             drop_seen,
@@ -256,9 +282,12 @@ impl Drop for TestServer {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_conn(
     stream: &mut TcpStream,
     writes: Arc<AtomicUsize>,
+    burst_conns: Arc<AtomicUsize>,
+    spawn_seen: Arc<AtomicBool>,
     hold_seen: Arc<AtomicBool>,
     drop_seen: Arc<AtomicBool>,
     drop_closed: Arc<AtomicBool>,
@@ -267,57 +296,107 @@ fn handle_conn(
 ) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let mut buf = [0u8; 4096];
-    let Ok(n) = stream.read(&mut buf) else {
-        return;
-    };
-    let head = String::from_utf8_lossy(&buf[..n]);
-    let first = head.lines().next().unwrap_or("");
-    let path = first.split_whitespace().nth(1).unwrap_or("/");
-    match path {
-        "/hold" => {
-            hold_seen.store(true, Ordering::SeqCst);
-            if let Some(rx) = hold_rx.lock().unwrap().take() {
-                let _ = rx.recv_timeout(Duration::from_secs(10));
-            }
-            let _ = stream.write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nreleased",
-            );
+    let mut counted_burst = false;
+    let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+    loop {
+        let mut first = String::new();
+        match std::io::BufRead::read_line(&mut reader, &mut first) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
         }
-        "/drop" => {
-            drop_seen.store(true, Ordering::SeqCst);
-            let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
-            let deadline = Instant::now() + Duration::from_secs(10);
-            let mut probe = [0u8; 16];
-            while Instant::now() < deadline && !stop.load(Ordering::Relaxed) {
-                match stream.read(&mut probe) {
-                    Ok(0) => {
-                        drop_closed.store(true, Ordering::SeqCst);
-                        return;
+        let mut content_len = 0usize;
+        loop {
+            let mut line = String::new();
+            match std::io::BufRead::read_line(&mut reader, &mut line) {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        break;
                     }
-                    Err(e)
-                        if matches!(
-                            e.kind(),
-                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                        ) => {}
-                    Err(_) => {
-                        drop_closed.store(true, Ordering::SeqCst);
-                        return;
+                    if let Some((k, v)) = trimmed.split_once(':') {
+                        if k.eq_ignore_ascii_case("content-length") {
+                            content_len = v.trim().parse().unwrap_or(0);
+                        }
                     }
-                    Ok(_) => {}
                 }
             }
         }
-        "/write" => {
-            writes.fetch_add(1, Ordering::SeqCst);
-            let _ = stream.write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nwritten",
-            );
+        if content_len > 0 {
+            let mut body = vec![0u8; content_len];
+            if reader.read_exact(&mut body).is_err() {
+                return;
+            }
         }
-        _ => {
-            let _ = stream.write_all(
-                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            );
+        let path = first.split_whitespace().nth(1).unwrap_or("/");
+        match path {
+            "/hold" => {
+                hold_seen.store(true, Ordering::SeqCst);
+                if let Some(rx) = hold_rx.lock().unwrap().take() {
+                    let _ = rx.recv_timeout(Duration::from_secs(10));
+                }
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nreleased",
+                );
+                return;
+            }
+            "/drop" => {
+                drop_seen.store(true, Ordering::SeqCst);
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
+                let deadline = Instant::now() + Duration::from_secs(10);
+                let mut probe = [0u8; 16];
+                while Instant::now() < deadline && !stop.load(Ordering::Relaxed) {
+                    match stream.read(&mut probe) {
+                        Ok(0) => {
+                            drop_closed.store(true, Ordering::SeqCst);
+                            return;
+                        }
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                            ) => {}
+                        Err(_) => {
+                            drop_closed.store(true, Ordering::SeqCst);
+                            return;
+                        }
+                        Ok(_) => {}
+                    }
+                }
+                return;
+            }
+            "/write" => {
+                writes.fetch_add(1, Ordering::SeqCst);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nwritten",
+                );
+                return;
+            }
+            "/spawn" => {
+                spawn_seen.store(true, Ordering::SeqCst);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+                return;
+            }
+            p if p.starts_with("/burst/") => {
+                if !counted_burst {
+                    counted_burst = true;
+                    burst_conns.fetch_add(1, Ordering::SeqCst);
+                }
+                if stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            _ => {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+                return;
+            }
         }
     }
 }
@@ -343,8 +422,10 @@ pub fn run_desktop_session(
     )
     .unwrap();
     let contract_src = CONTRACT_TEMPLATE
+        .replace("{BASE_URL}", &format!("http://{}", server.addr))
         .replace("{HOLD_URL}", &format!("http://{}/hold", server.addr))
         .replace("{DROP_URL}", &format!("http://{}/drop", server.addr))
+        .replace("{SPAWN_URL}", &format!("http://{}/spawn", server.addr))
         .replace("{WRITE_URL}", &format!("http://{}/write", server.addr))
         .replace("{DENIED_URL}", &format!("http://{denied_addr}/secret"));
     std::fs::write(app.join("app.contract"), &contract_src).unwrap();
@@ -358,6 +439,7 @@ pub fn run_desktop_session(
         panic!("expected ordinary plan");
     };
 
+    let plans = contract::app_code_plans(app, Some(&plan), Some(contract_target)).unwrap();
     let work = tempfile::tempdir().unwrap();
     let lib_name = exact_library_build::library_file(build_host);
     let lib_path = work.path().join(lib_name);
@@ -368,6 +450,7 @@ pub fn run_desktop_session(
         build_host,
         exact_toolchain_api::TARGET,
         &manifest_json,
+        Some(&plans),
         false,
         &lib_path,
     )
@@ -377,6 +460,8 @@ pub fn run_desktop_session(
         "greeting".to_owned(),
         "slow".to_owned(),
         "fast".to_owned(),
+        "burst".to_owned(),
+        "spawnBg".to_owned(),
         "writeThenPanic".to_owned(),
         "sumOrders".to_owned(),
         "denied".to_owned(),
@@ -448,6 +533,30 @@ pub fn run_desktop_session(
         text_of(h, "held").as_deref() == Some("held:200:released")
     });
 
+    // 2b. 200 concurrent requests via `join_all` reuse pooled connections, and `spawn` runs
+    //     session-owned work after its caller returns.
+    press_test_id(&mut host, "start-burst");
+    wait_until(&mut host, &wake_rx, "200 concurrent burst", |h| {
+        text_of(h, "burst").as_deref() == Some("burst:200")
+    });
+    assert!(
+        server.burst_conns.load(Ordering::SeqCst) <= 100,
+        "200 concurrent burst opened {} sockets instead of reusing pooled connections",
+        server.burst_conns.load(Ordering::SeqCst)
+    );
+    press_test_id(&mut host, "start-spawn");
+    wait_until(&mut host, &wake_rx, "spawned source", |h| {
+        text_of(h, "spawn").as_deref() == Some("spawn:spawned")
+    });
+    let spawn_deadline = Instant::now() + Duration::from_secs(5);
+    while !server.spawn_seen.load(Ordering::SeqCst) {
+        assert!(
+            Instant::now() < spawn_deadline,
+            "spawned background HTTP request never reached server"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+
     // 3. Panic after write delivers E_UNKNOWN and executes the write exactly once.
     press_test_id(&mut host, "write-panic");
     wait_until(&mut host, &wake_rx, "write panic E_UNKNOWN", |h| {
@@ -510,6 +619,7 @@ pub fn run_desktop_session(
         build_host,
         exact_toolchain_api::TARGET,
         &c_manifest,
+        None,
         false,
         &c_lib,
     )

@@ -479,7 +479,14 @@ fn build_window_fixture(
             .replace("app.run()", exercise)
             .replace("RunLoop.main.run()", exercise)
     };
-    let fixture = if matches!(name, "ListWindows" | "Links") {
+    let fixture = if name == "ListRestore" {
+        fixture
+            .replace("NSApplication.shared", "ReviewApplication.shared")
+            .replace("reviewMacQuit {", "reviewForTest {")
+            .replace("reviewMacServicesQuit(sessionView)", "reviewApp.services")
+    } else if name == "Fieldbook" {
+        fixture.replace("NSApplication.shared", "FieldbookApplication.shared")
+    } else if matches!(name, "ListWindows" | "Links") {
         fixture.replace("NSApplication.shared", "PageApplication.shared")
     } else {
         fixture
@@ -531,6 +538,24 @@ fn build_window_fixture(
         compile.arg(path);
     }
     let mut links = work.join("Links.swift");
+    if name == "ListRestore" {
+        // Simulate an update that removed secondary windows. Refuse a worker
+        // request at the queue boundary without racing the engine thread.
+        let mut source = fs::read_to_string(&links).unwrap().replace(
+            "let macosHasMultiWindow: Bool = true",
+            "let macosHasMultiWindow = !CommandLine.arguments.contains(\"--missing\")",
+        );
+        if selected.worker_engine {
+            source = source
+                .replace(
+                    "restoreMacRecord(raw,",
+                    "!CommandLine.arguments.contains(\"--full\") && restoreMacRecord(raw,",
+                )
+                .replace("exact_worker_export_window(raw,", "exportForTest(raw,");
+        }
+        links = root.join("Links.swift");
+        fs::write(&links, source).unwrap();
+    }
     if matches!(name, "Pickup" | "Types") {
         // Hold the pick's frame at the same boundary as a sheet resize.
         let source = fs::read_to_string(&links)

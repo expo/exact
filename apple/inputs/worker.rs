@@ -146,6 +146,10 @@ impl SharedClock {
 // Each queued clock marker consumes exactly one payload, even if a later
 // deadline arrives before the worker reaches an earlier image measurement.
 enum WorkerSignal {
+    #[cfg(all(exact_host_appkit, exact_restoration_state))]
+    ExportWindow(mac::WindowReply),
+    #[cfg(all(exact_host_appkit, exact_restoration_state))]
+    RestoreWindow(Vec<u8>),
     #[cfg(exact_button_metrics)]
     Buttons(exact_apple_session::button_metrics::Snapshot),
     #[cfg(exact_delivery_check)]
@@ -345,6 +349,18 @@ impl WorkerCore {
                 let mut signals = self.pending_signals.lock().unwrap();
                 pop_trimmed(&mut signals)
             } {
+                #[cfg(all(exact_host_appkit, exact_restoration_state))]
+                Some(WorkerSignal::ExportWindow(reply)) => {
+                    reply.send(self.loaded.engine.export_nav_snapshot());
+                    Verdict::Accepted
+                }
+                #[cfg(all(exact_host_appkit, exact_restoration_state))]
+                Some(WorkerSignal::RestoreWindow(bytes)) => {
+                    if let Err(reason) = self.loaded.engine.restore_nav_snapshot(&bytes) {
+                        eprintln!("Exact refused saved window. {reason}");
+                    }
+                    Verdict::Accepted
+                }
                 #[cfg(all(exact_host_appkit, exact_native))]
                 Some(WorkerSignal::Shortcut(target, shown, request)) => {
                     self.requests.shortcut = Some(request);
@@ -928,9 +944,7 @@ impl WorkerSession {
                     // A newer edit may supersede a pending app reply.
                     #[cfg(any(exact_mac_calls, exact_mac_modules))]
                     Verdict::Cancelled => {}
-                    v => {
-                        self.error = format!("worker turn {v:?}");
-                    }
+                    v => self.error = format!("worker turn {v:?}"),
                 },
                 Notification::Opened { sequence, result } => {
                     opened(sequence, result.is_ok());
@@ -938,12 +952,13 @@ impl WorkerSession {
                         self.error = format!("open refused: {r:?}");
                     }
                 }
-                Notification::Stopped { panicked: true, .. } => {
+                Notification::Stopped { .. } => {
+                    #[cfg(exact_mac_calls)]
+                    self.worker.take();
                     if let Some(err) = self.meta.0.lock().unwrap().error.take() {
                         self.error = err;
                     }
                 }
-                _ => {}
             }
         }
         if self.drained.notifications.capacity() > 64 {

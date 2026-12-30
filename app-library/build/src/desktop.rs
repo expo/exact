@@ -2,8 +2,8 @@
 //! (`app.rs`, `app.c`, LLP 1279 D2, D5, D6).
 use crate::{
     c::{find_msvc_tool, find_unix_cc},
-    check_sources, detect_for, grants, lock_work, run, sends, sends_plain_http, sources,
-    uses_direct, write_changed, write_entry, CrateType, Host, Language, Package,
+    check_sources, detect_for, grants, lock_work, plain_http, run, sends, sources, uses_direct,
+    write_changed, write_entry, ContractPlans, CrateType, Host, Language, Package,
 };
 use std::{
     ffi::OsString,
@@ -134,7 +134,7 @@ pub fn check_desktop(
     let direct = language == Language::Rust && uses_direct(app);
     let used = !owned.is_empty() || (!plan_sources.is_empty() && direct);
     let sends_http = sends(manifest);
-    let sends_plain_http = sends_plain_http(manifest)?;
+    let sends_plain_http = plain_http(manifest)? != exact_grants::PlainHttp::NONE;
     Ok(Some(DesktopAppCode {
         language,
         exported,
@@ -156,6 +156,7 @@ pub fn build_shared(
     host: Host,
     target: &str,
     manifest: &serde_json::Value,
+    plans: Option<&ContractPlans>,
     release: bool,
     out_lib: &Path,
 ) -> Result<Vec<PathBuf>, String> {
@@ -185,6 +186,7 @@ pub fn build_shared(
         target,
         crate_type: CrateType::StaticLib,
         env,
+        plans,
     }
     .build_with_lock(release, &lock)?;
     let archive = built.library;

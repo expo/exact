@@ -1,5 +1,5 @@
-//! Parses direct functions in `app.rs` and flat record types in `app.contract`, and generates
-//! `exact_types` plus C-ABI direct wrappers with SHA-256 type digests (LLP 1279 D1, D4).
+//! Parses direct functions in `app.rs` and flat record types in `app.contract` for the
+//! `exact:app` / `exact:table` surface (LLP 1279 D1, D4).
 
 use contract_syntax::ast::{IdCarrier, ShapeDecl, TypeExpr};
 use exact_js_api::direct::{
@@ -7,7 +7,6 @@ use exact_js_api::direct::{
     TableSchema, MAX_DIRECT_PARAMS, MAX_FIELDS,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -23,12 +22,6 @@ pub struct AppDirectSurface {
     pub tables: Vec<TableSchema>,
     pub functions: Vec<DirectFunction>,
     pub(crate) fallible: Vec<bool>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub(crate) struct GeneratedPackage {
-    pub has_types_crate: bool,
-    pub direct_file: Option<PathBuf>,
 }
 
 pub(crate) fn parse_export_header(text: &str) -> Result<ExportDecl, String> {
@@ -80,6 +73,7 @@ pub(crate) fn parse_export_header(text: &str) -> Result<ExportDecl, String> {
             "app.rs exports no source. Name one in exact_app::export!, or remove app.rs.".into(),
         );
     }
+    crate::rust_naming::check_source_methods(sources.iter().map(String::as_str))?;
     Ok(ExportDecl {
         app_type,
         sources,
@@ -242,7 +236,10 @@ fn resolve_contract_use(parent: &Path, spec: &str) -> Option<PathBuf> {
 fn classify_shapes(shapes: &[ShapeDecl]) -> Result<ContractShapes, String> {
     let mut out = ContractShapes::default();
     for shape in shapes {
-        if shape.fields.is_empty() || shape.fields.len() > MAX_FIELDS {
+        if shape.fields.is_empty()
+            || shape.fields.len() > MAX_FIELDS
+            || shape.fields.first().is_some_and(|f| f.name == "$")
+        {
             continue;
         }
         if let Some(field) = shape.fields.iter().find(|f| has_unit_type(&f.ty)) {
@@ -266,14 +263,7 @@ fn classify_shapes(shapes: &[ShapeDecl]) -> Result<ContractShapes, String> {
         else {
             continue;
         };
-        for col in &columns {
-            if is_non_raw_rust_keyword(&col.name) {
-                return Err(format!(
-                    "Record `{}` has field `{}`, which is a reserved Rust keyword; rename `{}` in app.contract.",
-                    shape.name, col.name, col.name
-                ));
-            }
-        }
+        crate::rust_naming::check_fields(&shape.name, columns.iter().map(|c| c.name.as_str()))?;
         out.tables.push(TableSchema {
             name: shape.name.clone(),
             columns,
@@ -288,10 +278,6 @@ fn has_unit_type(ty: &TypeExpr) -> bool {
         TypeExpr::Named(n, _) => n == "unit",
         _ => false,
     }
-}
-
-fn is_non_raw_rust_keyword(name: &str) -> bool {
-    matches!(name, "self" | "Self" | "super" | "crate")
 }
 
 fn is_reserved_direct_fn_name(name: &str) -> bool {
@@ -602,269 +588,8 @@ fn rows_row_ident(args: &syn::PathArguments) -> Option<String> {
         .map(|s| s.ident.to_string())
 }
 
-pub(crate) fn generate_for_package(
-    app: &Path,
-    package_dir: &Path,
-    sdk_path: &Path,
-) -> Result<GeneratedPackage, String> {
-    let rs_text = fs::read_to_string(app.join(crate::FILE))
-        .map_err(|e| format!("{}: {e}", app.join(crate::FILE).display()))?;
-    let decl = parse_export_header(&rs_text)?;
-    let surface = inspect_sources_with_shapes(&contract_shapes(app)?, &rs_text)?;
-    let mut out = GeneratedPackage::default();
-
-    if app.join("app.contract").is_file() {
-        let types_dir = package_dir.join("types");
-        fs::create_dir_all(types_dir.join("src")).map_err(|e| e.to_string())?;
-        let sdk_toml = toml::Value::try_from(sdk_path).map_err(|e| e.to_string())?;
-        crate::write_changed(
-            &types_dir.join("Cargo.toml"),
-            &format!(
-                "[package]\nname = \"exact-types\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n\
-                 [dependencies]\nexact-app = {{ path = {sdk_toml} }}\n"
-            ),
-        )?;
-        crate::write_changed(
-            &types_dir.join("src/lib.rs"),
-            &render_types_crate(&surface.tables),
-        )?;
-        out.has_types_crate = true;
-    }
-
-    if !decl.direct.is_empty() {
-        let direct_file = package_dir.join("direct.rs");
-        crate::write_changed(&direct_file, &render_direct_glue(&decl, &surface))?;
-        out.direct_file = Some(direct_file);
-    }
-    Ok(out)
-}
-
-fn rust_ident(name: &str) -> String {
-    const KEYWORDS: &str = " as break const continue else enum extern false fn for if impl \
-        in let loop match mod move mut pub ref return static struct trait true \
-        type unsafe use where while async await dyn abstract become box do final macro override \
-        priv typeof unsized virtual yield try ";
-    if KEYWORDS.contains(&format!(" {name} ")) {
-        format!("r#{name}")
-    } else {
-        name.to_owned()
-    }
-}
-
-fn render_types_crate(tables: &[TableSchema]) -> String {
-    let mut out = String::from(
-        "// @generated from app.contract; do not edit.\n\
-         #![allow(dead_code, non_snake_case, unused_imports)]\n\n",
-    );
-    for schema in tables {
-        let (name, row_name, layout) = (
-            &schema.name,
-            format!("{}Row", schema.name),
-            schema.row_layout(),
-        );
-        if let Some(fields) = return_record_of(schema) {
-            let c = DirectReturn::Record {
-                name: name.clone(),
-                fields: fields.clone(),
-            }
-            .c_layout();
-            let body: String = fields
-                .iter()
-                .map(|f| {
-                    format!(
-                        "    pub {}: {},\n",
-                        rust_ident(&f.name),
-                        if f.kind == ReturnScalar::Number {
-                            "::core::primitive::f64"
-                        } else {
-                            "::core::primitive::bool"
-                        }
-                    )
-                })
-                .collect();
-            let asserts: String = fields
-                .iter()
-                .zip(&c.field_offsets)
-                .map(|(f, off)| {
-                    format!(
-                        "    assert!(::core::mem::offset_of!({name}, {}) == {off});\n",
-                        rust_ident(&f.name)
-                    )
-                })
-                .collect();
-            let _ = write!(
-                out,
-                "#[repr(C)]\n#[derive(Clone, Copy, Debug, Default, PartialEq)]\npub struct {name} {{\n{body}}}\n\
-                 const _: () = {{\n    assert!(::core::mem::size_of::<{name}>() == {});\n    assert!(::core::mem::align_of::<{name}>() == {});\n{asserts}}};\n\n",
-                c.size, c.align
-            );
-        } else {
-            let _ = writeln!(out, "pub struct {name};\n");
-        }
-        let methods: String = schema
-            .columns
-            .iter()
-            .zip(&layout.cols)
-            .enumerate()
-            .map(|(idx, (col, laid))| {
-                let (m, off) = (rust_ident(&col.name), laid.offset);
-                let (ty, read) = match col.kind {
-                    TableScalar::F64 => (
-                        "::core::primitive::f64",
-                        format!("::exact_app::slab::read_f64(self.bytes, {off})"),
-                    ),
-                    TableScalar::Bool => (
-                        "::core::primitive::bool",
-                        format!("::exact_app::slab::read_bool(self.bytes, {off})"),
-                    ),
-                    TableScalar::Str => (
-                        "&'a ::core::primitive::str",
-                        format!("unsafe {{ ::exact_app::slab::read_str(self.bytes, self.pool, {off}) }}"),
-                    ),
-                    _ => unreachable!("non-app table scalar filtered by classify_shapes"),
-                };
-                if col.nullable {
-                    format!("    #[inline] pub fn {m}(&self) -> ::core::option::Option<{ty}> {{ if ::exact_app::slab::is_null(self.bytes, {idx}) {{ ::core::option::Option::None }} else {{ ::core::option::Option::Some({read}) }} }}\n")
-                } else {
-                    format!("    #[inline] pub fn {m}(&self) -> {ty} {{ {read} }}\n")
-                }
-            })
-            .collect();
-        let _ = write!(
-            out,
-            "#[derive(Clone, Copy)]\npub struct {row_name}<'a> {{ bytes: &'a [::core::primitive::u8], pool: &'a [::core::primitive::u8] }}\n\
-             impl<'a> {row_name}<'a> {{\n{methods}}}\n\
-             unsafe impl ::exact_app::slab::Row for {name} {{\n\
-             \x20   const NAME: &'static ::core::primitive::str = {name:?};\n\
-             \x20   const SCHEMA_ID: ::core::primitive::u64 = 0x{:016x};\n\
-             \x20   const ROW_STRIDE: ::core::primitive::usize = {};\n\
-             \x20   const HAS_NULL_MASK: ::core::primitive::bool = {};\n\
-             \x20   type Ref<'a> = {row_name}<'a>;\n\
-             \x20   #[inline] unsafe fn row<'a>(bytes: &'a [::core::primitive::u8], pool: &'a [::core::primitive::u8]) -> Self::Ref<'a> {{ {row_name} {{ bytes, pool }} }}\n\
-             }}\n\n",
-            layout.schema_id, layout.stride, layout.has_null_mask
-        );
-    }
-    out
-}
-
-fn render_direct_glue(decl: &ExportDecl, surface: &AppDirectSurface) -> String {
-    let mut out = String::from("// @generated direct function exports; do not edit.\n");
-    let app_ty = decl
-        .app_type
-        .as_deref()
-        .unwrap_or("::exact_app::DirectOnly");
-
-    for (func, &is_fallible) in surface.functions.iter().zip(&surface.fallible) {
-        let name = &func.name;
-        let ret_ty = match &func.ret {
-            DirectReturn::Number => "::core::primitive::f64".to_owned(),
-            DirectReturn::Bool => "::core::primitive::bool".to_owned(),
-            DirectReturn::Record { name, .. } => format!("::exact_types::{name}"),
-        };
-        let fn_ret = if is_fallible {
-            format!("::core::result::Result<{ret_ty}, ::core::primitive::i32>")
-        } else {
-            ret_ty.clone()
-        };
-        let (mut lts, mut param_tys, mut reads) = (Vec::new(), Vec::new(), String::new());
-        for (i, p) in func.params.iter().enumerate() {
-            match p {
-                DirectParam::Table(s) => {
-                    let lt = format!("'a{}", lts.len());
-                    param_tys.push(format!(
-                        "::exact_app::Rows<{lt}, ::exact_types::{}>",
-                        s.name
-                    ));
-                    lts.push(lt);
-                    let _ = writeln!(reads, "        let a{i} = unsafe {{ ::exact_app::Rows::<::exact_types::{}>::open_direct(&(*args.add({i})).view) }}?;", s.name);
-                }
-                DirectParam::Number => {
-                    param_tys.push("::core::primitive::f64".into());
-                    let _ = writeln!(
-                        reads,
-                        "        let a{i} = unsafe {{ (*args.add({i})).number }};"
-                    );
-                }
-                DirectParam::Bool => {
-                    param_tys.push("::core::primitive::bool".into());
-                    let _ = writeln!(
-                        reads,
-                        "        let a{i} = unsafe {{ (*args.add({i})).boolean != 0 }};"
-                    );
-                }
-                DirectParam::String => {
-                    let lt = format!("'a{}", lts.len());
-                    param_tys.push(format!("&{lt} ::core::primitive::str"));
-                    lts.push(lt);
-                    let _ = writeln!(reads, "        let a{i} = unsafe {{ ::exact_app::slab::read_str_arg(&(*args.add({i})).bytes) }}?;");
-                }
-            }
-        }
-        let for_lt = if lts.is_empty() {
-            String::new()
-        } else {
-            format!("for<{}> ", lts.join(", "))
-        };
-        let null_check = if func.params.is_empty() {
-            "out.is_null()"
-        } else {
-            "args.is_null() || out.is_null()"
-        };
-        let call_args = (0..func.params.len())
-            .map(|i| format!("a{i}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let call = if is_fallible {
-            format!("{name}({call_args})")
-        } else {
-            format!("::core::result::Result::Ok({name}({call_args}))")
-        };
-        let _ = write!(
-            out,
-            "unsafe extern \"C\" fn __exact_direct_{name}(args: *const ::exact_app::abi::DirectArg, out: *mut ::core::ffi::c_void) -> ::core::primitive::i32 {{\n\
-             \x20   let _sig: {for_lt}fn({}) -> {fn_ret} = {name};\n\
-             \x20   if {null_check} {{ return ::exact_app::slab::ERR_INVALID; }}\n\
-             \x20   match ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| -> ::core::result::Result<{ret_ty}, ::core::primitive::i32> {{\n{reads}        {call}\n    }})) {{\n\
-             \x20       ::core::result::Result::Ok(::core::result::Result::Ok(v)) => {{ unsafe {{ out.cast::<{ret_ty}>().write(v) }}; 0 }}\n\
-             \x20       ::core::result::Result::Ok(::core::result::Result::Err(c)) => if c == 0 {{ 1 }} else {{ c }},\n\
-             \x20       ::core::result::Result::Err(payload) => {{ ::core::mem::forget(payload); ::exact_app::slab::ERR_PANIC }}\n\
-             \x20   }}\n}}\n\
-             #[cfg(target_arch = \"wasm32\")]\n\
-             #[no_mangle]\n\
-             pub unsafe extern \"C\" fn exact_function_{name}(args: *const ::exact_app::abi::DirectArg, out: *mut ::core::ffi::c_void) -> ::core::primitive::i32 {{\n\
-             \x20   unsafe {{ __exact_direct_{name}(args, out) }}\n\
-             }}\n\n",
-            param_tys.join(", ")
-        );
-    }
-
-    let fn_ptrs: String = surface
-        .functions
-        .iter()
-        .map(|f| format!("    ::exact_app::Function(__exact_direct_{} as ::exact_app::abi::DirectFn as *const ::core::ffi::c_void),\n", f.name))
-        .collect();
-    let srcs: String = decl.sources.iter().map(|s| format!("{s:?}, ")).collect();
-    let digests: String = surface
-        .functions
-        .iter()
-        .map(|f| format!("({:?}, {:?}), ", f.name, f.digest()))
-        .collect();
-    let _ = write!(
-        out,
-        "static __EXACT_DIRECT_FUNCTIONS: [::exact_app::Function; {}] = [\n{fn_ptrs}];\n\n\
-         fn exact_app_library() -> *const ::exact_app::abi::Library {{\n\
-         \x20   static LIBRARY: ::std::sync::OnceLock<::exact_app::abi::Library> = ::std::sync::OnceLock::new();\n\
-         \x20   LIBRARY.get_or_init(|| ::exact_app::library::<{app_ty}>(::exact_app::exports_with_functions(&[{srcs}], &[{digests}]), &__EXACT_DIRECT_FUNCTIONS))\n\
-         }}\n\n\
-         #[cfg(not(target_arch = \"wasm32\"))]\n\
-         #[no_mangle]\n\
-         pub extern \"C\" fn exact_library_app(_: *const ::exact_app::abi::Platform) -> *const ::exact_app::abi::Library {{ exact_app_library() }}\n\n\
-         #[cfg(target_arch = \"wasm32\")]\n\
-         ::exact_app::export_wasm!({app_ty}, exact_app_library);\n",
-        surface.functions.len()
-    );
-    out
+pub(crate) fn inspect_for_build(app: &Path, rs_text: &str) -> Result<AppDirectSurface, String> {
+    inspect_sources_with_shapes(&contract_shapes(app)?, rs_text)
 }
 
 #[cfg(test)]
@@ -976,6 +701,22 @@ fn best(orders: Rows<'_, Order>, min_price: f64) -> Best {
             ("x86_64", "windows") => "x86_64-pc-windows-msvc",
             other => panic!("unsupported host for direct test: {other:?}"),
         };
+        let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+        let num = b.primitive(exact_plan::TypeKind::Number);
+        let boolean = b.primitive(exact_plan::TypeKind::Bool);
+        let string = b.primitive(exact_plan::TypeKind::String);
+        let order = b.record(
+            "Order",
+            &[
+                ("price", num),
+                ("quantity", num),
+                ("active", boolean),
+                ("name", string),
+            ],
+        );
+        b.record("Best", &[("total", num), ("active", num)]);
+        b.record("Nested", &[("order", order)]);
+        let plans = crate::ContractPlans::from_plan(b.finish().unwrap());
         let pkg = crate::Package {
             app: app.path(),
             root,
@@ -983,6 +724,7 @@ fn best(orders: Rows<'_, Order>, min_price: f64) -> Best {
             target: host_target,
             crate_type: crate::CrateType::StaticLib,
             env: &[],
+            plans: Some(&plans),
         };
         assert!(pkg.build(false).unwrap().library.is_file());
 
@@ -1063,10 +805,10 @@ fn sneaky() -> exact_types::Best {
             assert!(err.contains(bad) && err.contains("reserved"), "{err}");
         }
 
-        // 2.10 non-raw Rust keyword record field refused naming the field.
+        // Colliding Rust field names (`unitPrice` and `unit_price`) are refused naming both.
         fs::write(
             app.path().join("app.contract"),
-            "type Bad = { self: number }\ncomponent App:\n  view:\n    text \"ok\"\n",
+            "type Bad = { unitPrice: number, unit_price: number }\ncomponent App:\n  view:\n    text \"ok\"\n",
         )
         .unwrap();
         fs::write(
@@ -1076,7 +818,7 @@ fn sneaky() -> exact_types::Best {
         .unwrap();
         let err = inspect(app.path()).unwrap_err();
         assert!(
-            err.contains("self") && err.contains("reserved Rust keyword"),
+            err.contains("unitPrice") && err.contains("unit_price") && err.contains("unit_price"),
             "{err}"
         );
 

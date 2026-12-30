@@ -224,6 +224,7 @@ impl<S: Services> Worker<S> {
             let opening = opening.number;
             self.services.stop(Token { opening, request });
         }
+        self.services.close_opening(opening.number);
         // SAFETY: `app` is open, and nothing uses it after this call. What the library kept is
         // freed after it, with `opening`.
         unsafe { (self.library.table.close)(opening.app) };
@@ -284,7 +285,7 @@ impl Opening {
                     answered.insert(*id);
                 }
                 Work::Send(id, request, _) => {
-                    if !waits(id, &answered) {
+                    if *id != exact_library_abi::SESSION && !waits(id, &answered) {
                         return Err("a request for a call that does not wait");
                     }
                     if *request <= last_request {
@@ -346,12 +347,14 @@ impl Opening {
 
     fn send(&mut self, id: u64, number: u64, request: Request, services: &mut impl Services) {
         self.last_request = number;
-        let call = self.calls.get_mut(&id).expect("a checked call");
-        if call.answer.is_none() {
-            let reason = "nobody waits for this call any more".to_owned();
-            return self.events.reply(number, Err(reason), 0);
+        if id != exact_library_abi::SESSION {
+            let call = self.calls.get_mut(&id).expect("a checked call");
+            if call.answer.is_none() {
+                let reason = "nobody waits for this call any more".to_owned();
+                return self.events.reply(number, Err(reason), 0);
+            }
+            call.wrote |= request.writes();
         }
-        call.wrote |= request.writes();
         self.requests.insert(number, id);
         let opening = self.number;
         services.send(
@@ -376,6 +379,7 @@ mod tests {
     impl Services for Nothing {
         fn send(&mut self, _: Token, _: Request) {}
         fn stop(&mut self, _: Token) {}
+        fn close_opening(&mut self, _: u64) {}
     }
 
     #[test]
