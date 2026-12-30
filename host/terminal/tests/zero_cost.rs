@@ -1,7 +1,7 @@
 //! Zero-cost isolation and W1 seeded verification for `host/terminal` (LLP 1211 D2–D3, P9).
 
 use exact_core_plan::StyleColumn;
-use exact_terminal::{Host, Key, Mode, Vt};
+use exact_terminal::{Host, Key, Mode, MouseEvent, MouseKind, Vt};
 use std::time::{Duration, Instant};
 
 #[test]
@@ -212,6 +212,30 @@ fn typing_presses_no_control_that_replaced_the_field() {
         app.typed("\x1b");
         assert_eq!(app.answer(), "no", "Escape answers at once");
     }
+}
+
+#[test]
+fn a_click_into_the_field_and_a_reload_keep_the_pause() {
+    let [mut app, _] = Question::both();
+    app.after_a_pause("1");
+    // The click and Enter come before the next frame.
+    let (kind, col, row) = (MouseKind::Down, 0, 1);
+    let click = MouseEvent { kind, col, row };
+    app.host.handle_mouse(click).unwrap();
+    assert_eq!(app.focused(), Some("prompt"));
+    app.typed("\n");
+    app.typed("3");
+    assert_eq!(app.answer(), "yes");
+
+    app.after_a_pause("1");
+    app.typed("x");
+    let asking = QUESTION.replace("asking = false\n  state", "asking = true\n  state");
+    let plan = contract::compile_terminal(&asking).unwrap();
+    app.host.reload_plan(plan, "/").unwrap();
+    app.host.frame();
+    assert_eq!(app.focused(), Some("first"));
+    app.typed("\n");
+    assert_eq!(app.answer(), "none");
 }
 
 #[test]

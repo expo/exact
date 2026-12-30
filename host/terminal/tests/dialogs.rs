@@ -553,6 +553,40 @@ fn a_dialog_over_a_field_takes_typed_keys_after_a_pause() {
 }
 
 #[test]
+fn a_dialog_with_a_field_takes_text_at_once_and_enter_after_a_pause() {
+    let mut app = App::of(FIELDS);
+    let start = Instant::now();
+    let find = app.node("find-open");
+    app.0.press_node(find).unwrap();
+    app.0.frame();
+    for key in [Key::Named("Enter"), Key::Char('x'), Key::Named("Enter")] {
+        app.0.handle_key_at(key, start).unwrap();
+        app.0.frame();
+    }
+    app.is(&["find"], "query", "Log");
+    assert!(app.0.frame().grid.text().contains('x'));
+    let later = Instant::now() + Duration::from_secs(1);
+    app.0.handle_key_at(Key::Named("Enter"), later).unwrap();
+    app.0.frame();
+    app.is(&[], "field", "Log");
+}
+
+#[test]
+fn a_dialog_that_the_app_closes_leaves_typed_keys_without_effect() {
+    let mut app = App::of(FIELDS);
+    app.key("Tab");
+    let start = Instant::now();
+    for id in ["find-open", "go"] {
+        let node = app.node(id);
+        app.0.press_node(node).unwrap();
+        app.0.frame();
+        app.0.handle_key_at(Key::Char(' '), start).unwrap();
+        app.0.frame();
+    }
+    app.is(&[], "open", "Log");
+}
+
+#[test]
 fn a_person_who_leaves_a_field_presses_the_next_control_at_once() {
     let mut app = App::of(FIELDS);
     let start = Instant::now();
@@ -581,4 +615,12 @@ fn a_person_who_leaves_a_field_presses_the_next_control_at_once() {
     app.is(&[], "mark", "Log yes;mark;mark;mark;");
     press(&mut app, Key::Char('m'));
     app.is(&[], "mark", "Log yes;mark;mark;mark;mark;");
+    // Escape closes it before a frame shows the last letter.
+    press(&mut app, Key::Ctrl('f'));
+    for key in [Key::Char('x'), Key::Named("Escape")] {
+        app.0.handle_key_at(key, start).unwrap();
+    }
+    app.0.frame();
+    press(&mut app, Key::Char('m'));
+    app.is(&[], "mark", "Log yes;mark;mark;mark;mark;mark;");
 }

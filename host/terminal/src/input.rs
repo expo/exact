@@ -1,7 +1,7 @@
 //! Focus traversal, scroll synchronization, keyboard, mouse, and paste handling
 //! for [`Host`] (`LLP 1211` D3/D5).
 
-use crate::host::{After, CallHandler, Host, HttpHandler, Mode, Typing};
+use crate::host::{After, CallHandler, Host, HttpHandler, Mode};
 use crate::keys::{Key, MouseEvent, MouseKind};
 use crate::paint::FieldLayout;
 use crate::pointer::{hit_test, primary_scroller, scroller_at, Hit};
@@ -30,26 +30,33 @@ impl<
         self.handle_key_at(key, Instant::now())
     }
 
-    /// [`Self::handle_key`] for a key that came at `now`.
+    /// [`Self::handle_key`] for a key that came at `now`, or later if the host cannot tell.
     pub fn handle_key_at(&mut self, key: Key, now: Instant) -> Result<After, String> {
         let typed = match &key {
             Key::Char(_) | Key::Named("Enter" | "Backspace" | "Delete") => true,
             Key::Chord(c) => !c.contains("Control+") && !c.contains("Meta+"),
             _ => false,
         };
-        let editing = self.is_editing();
-        if let Typing::Since(last) = self.trail.typing {
-            if now.saturating_duration_since(last) >= TYPING_PAUSE {
-                self.trail.typing = Typing::Idle;
-            } else if typed {
-                self.trail.typing = Typing::Since(now);
-            }
+        let field = self.focused_field();
+        let trail = &mut self.trail;
+        trail.left = trail.left.filter(|&(left, at)| {
+            field != Some(left) && now.saturating_duration_since(at) < TYPING_PAUSE
+        });
+        // The field has lost the focus, and no frame has shown it yet.
+        let unshown = trail.field.is_some() && trail.field != field;
+        let held = typed && (unshown || trail.left.is_some());
+        if typed {
+            trail.left = trail.left.map(|(left, at)| (left, at.max(now)));
         }
-        let held = typed && !editing && self.trail.typing != Typing::Idle;
+        if !unshown {
+            // Escape, Tab or a chord can take the person out of the field.
+            trail.field = field.filter(|_| typed);
+        }
+        let dialogs = trail.dialogs.len();
         let after = self.apply_key(key, typed, held);
-        // Escape, Tab or a shortcut can take the person out of the field. They did not type it.
-        if editing && !typed && !self.is_editing() {
-            self.trail.typing = Typing::Idle;
+        if !unshown && self.trail.dialogs.len() < dialogs {
+            // The person closed the dialog that has the field.
+            self.trail.field = None;
         }
         after
     }
@@ -65,7 +72,7 @@ impl<
         // Delete, Left/Right/Home/End) still fall through to field editing so a field
         // can bind `key=` for Tab/Enter/ArrowUp/ArrowDown without losing typing.
         let chord = key.chord();
-        let editing_focused = self.is_editing();
+        let editing_focused = self.focused_field().is_some();
         let is_field_edit_key = matches!(
             key,
             Key::Char(_)
@@ -97,15 +104,20 @@ impl<
             return Ok(After::Continue);
         }
 
-        // The person may still be typing into a field that the app took away (LLP 1282.000 D1).
+        // The person may still be typing into a field that lost the focus (LLP 1282.000 D1).
+        // Another field takes the text, and an Enter that breaks its line.
         if held {
-            return Ok(After::Continue);
+            let enter = key == Key::Named("Enter");
+            let field = self.focused_field();
+            if !field.is_some_and(|node| !enter || self.is_multiline(node)) {
+                return Ok(After::Continue);
+            }
         }
 
         // An editable field keeps the keys that type or edit.
         // Only armed controls (already flushed to screen in `commit_presented`) can fire,
         // preventing typed-ahead keys from prematurely activating newly mounted UI (LLP 1211 D3).
-        let editing = self.is_editing();
+        let editing = self.focused_field().is_some();
         let kept = typed || matches!(key, Key::Named(name) if name != "Escape");
         if !(editing && kept) {
             if let Some(target) = self.match_shortcut(&chord) {
@@ -429,7 +441,7 @@ impl<
                 }
                 Hit::Node(node) => {
                     self.focus = Some(node);
-                    self.trail.typing = Typing::Idle;
+                    (self.trail.field, self.trail.left) = (None, None);
                     self.generation = self.generation.wrapping_add(1);
                     if self.is_editable(node) {
                         self.caret = painted

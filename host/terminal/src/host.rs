@@ -69,7 +69,12 @@ pub(crate) struct FocusTrail {
     /// The Tab order when the focus was last checked.
     order: Vec<u32>,
     pub(crate) lost: Option<LostFocus>,
-    pub(crate) typing: Typing,
+    /// The navigation entry on the screen.
+    visit: Option<u64>,
+    /// The field that a person may be typing into.
+    pub(crate) field: Option<u32>,
+    /// The last such field that lost the focus, and when a frame showed that or a typed key came.
+    pub(crate) left: Option<(u32, Instant)>,
 }
 
 /// A control that the app removed or disabled while it had the focus.
@@ -99,17 +104,6 @@ impl LostFocus {
             before.iter().rev().find(there).copied()
         }
     }
-}
-
-/// Whether a person may still be typing into a field that has lost the focus.
-#[derive(Default, Clone, Copy, PartialEq)]
-pub(crate) enum Typing {
-    #[default]
-    Idle,
-    /// A field had the focus in the last flushed frame.
-    InField,
-    /// A frame showed that the field lost the focus, or the last typed key came, at this time.
-    Since(Instant),
 }
 
 /// Exact 3 terminal host wrapping one `CoreEngine` session.
@@ -321,7 +315,11 @@ impl<
         self.presented = None;
         self.shown_at_frame.clear();
         self.focus = None;
-        self.trail = Box::default();
+        self.trail = Box::new(FocusTrail {
+            field: self.trail.field,
+            left: self.trail.left,
+            ..FocusTrail::default()
+        });
         self.caret = 0;
         self.field_text.clear();
         self.scroll.clear();
@@ -914,11 +912,11 @@ impl<
         }
         self.shown_at_frame.retain(|_, &mut seen| seen == frame_no);
         self.presented = Some(painted);
-        self.trail.typing = match self.trail.typing {
-            _ if self.is_editing() => Typing::InField,
-            Typing::InField => Typing::Since(Instant::now()),
-            typing => typing,
-        };
+        let field = self.focused_field();
+        if let Some(left) = self.trail.field.filter(|_| self.trail.field != field) {
+            self.trail.left = Some((left, Instant::now()));
+            self.trail.field = field;
+        }
         if let Some(rev) = self.pending_ack.take() {
             self.engine.acknowledge(Acknowledgement {
                 session: self.snapshot.header.session,
@@ -926,6 +924,9 @@ impl<
                 revision: rev,
             });
             let _ = self.settle();
+        }
+        if self.trail.field.is_none() {
+            self.trail.field = self.focused_field();
         }
     }
 
@@ -1015,7 +1016,6 @@ impl<
             return;
         }
         trail.lost = None;
-        trail.typing = Typing::Idle;
         self.focus = before;
         if let Some(node) = before {
             self.sync_caret_to_end(node);
@@ -1046,13 +1046,15 @@ impl<
     }
 
     /// Take the focus from a control that the app removed or disabled, and return it when the
-    /// control can have it again. At launch and in a new dialog, the first field or else the
-    /// first control has the focus.
+    /// control can have it again. At launch, on another page and in a new dialog, the first field
+    /// or else the first control has the focus.
     pub(crate) fn reconcile_focus(&mut self) {
         self.follow_dialogs();
         let order = self.focusable_order();
         let last = std::mem::replace(&mut self.trail.order, order);
         let order = &self.trail.order;
+        let visit = self.snapshot.entries().last().map(|(entry, _)| entry.visit);
+        let same_page = std::mem::replace(&mut self.trail.visit, visit) == visit;
         let lost = self.trail.lost.take();
         let again = lost.as_ref().map(|lost| lost.node);
         let again = again.filter(|node| order.contains(node));
@@ -1062,12 +1064,12 @@ impl<
                 return;
             }
             _ if again.is_some() => self.focus = again,
-            Some(node) => {
+            Some(node) if same_page => {
                 self.trail.lost = Some(LostFocus::new(node, last));
                 self.focus = None;
             }
-            None if lost.is_some() => self.trail.lost = lost,
-            None => {
+            None if same_page && lost.is_some() => self.trail.lost = lost,
+            _ => {
                 let mut stops = order.iter().copied().filter(|&n| self.allows_traversal(n));
                 let first = stops.clone().next();
                 self.focus = stops.find(|&n| self.is_editable(n)).or(first);
@@ -1106,9 +1108,9 @@ impl<
             .is_some_and(|i| i.node.flags & exact_scene::flag::EDITABLE != 0)
     }
 
-    /// Whether typed text goes into a field.
-    pub(crate) fn is_editing(&self) -> bool {
-        self.focus.is_some_and(|node| self.is_editable(node))
+    /// The field that takes typed text.
+    pub(crate) fn focused_field(&self) -> Option<u32> {
+        self.focus.filter(|&node| self.is_editable(node))
     }
 
     pub(crate) fn is_multiline(&self, node: u32) -> bool {
