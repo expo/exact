@@ -252,11 +252,7 @@ impl StructuredDerive {
             len += "$run(()=>".len();
         }
         if self.development {
-            len += "($work.derives[".len()
-                + id_len
-                + "]=($work.derives[".len()
-                + id_len
-                + "]||0)+1,".len();
+            len += "($wd(),".len() + id_len;
         }
         if let Some(check) = self.check_fn {
             len += check.len() + 1;
@@ -326,7 +322,7 @@ impl StructuredDerive {
             out.push_str("$run(()=>");
         }
         if self.development {
-            let _ = write!(out, "($work.derives[{id}]=($work.derives[{id}]||0)+1,");
+            let _ = write!(out, "($wd({id}),");
         }
         if let Some(check) = self.check_fn {
             out.push_str(check);
@@ -421,7 +417,7 @@ impl StructuredDerive {
             len += "$run(()=>".len();
         }
         if self.development {
-            len += "($work.derives[$id]=($work.derives[$id]||0)+1,".len();
+            len += "($wd($id),".len();
         }
         if let Some(check) = self.check_fn {
             len += check.len() + 1;
@@ -517,7 +513,7 @@ impl StructuredDerive {
             out.push_str("$run(()=>");
         }
         if self.development {
-            out.push_str("($work.derives[$id]=($work.derives[$id]||0)+1,");
+            out.push_str("($wd($id),");
         }
         if let Some(check) = self.check_fn {
             out.push_str(check);

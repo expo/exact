@@ -51,8 +51,8 @@ than the beta still needs that reason answered.
   work and its focused checks. The first target is Ubuntu x86-64 with `apps/notes`
   ([LLP 1231 §5](../llp/1231-linux-host-on-the-flipper-one-panel.rfc.md)).
   The owner waiver of 2026-12-23 for requested improvements covers GTK
-  `keydown` actions, explicit view stops with `tabindex=0` and desktop focus
-  recovery in toolbars and grids.
+  `keydown` actions, explicit view stops with `tabindex=0`, and one Tab stop,
+  arrow keys and focus recovery in toolbars and grids.
   LLP 1231.000 requires authoring and installation away from the build tree. The beta release criteria
   stay unchanged. Full desktop qualification still follows LLP 1209.010 D3.
 - **Direct3D 12.** Games reach Metal, Vulkan and the web's command ring first (D9). Last commit

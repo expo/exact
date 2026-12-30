@@ -1,5 +1,9 @@
 import AppKit
 
+@inline(__always) private func macTemplatePixels<T>(_: T, _: UInt32, _: NSWindow, _: CGFloat)
+  -> NSBitmapImageRep?
+{ nil }
+
 /// Assemble a single acknowledged command before entering the system picker.
 @MainActor final class MacShare: NSObject, @MainActor NSSharingServicePickerDelegate {
   /// Whether a toolbar item needs a view of its own, so that the picker can open beside it.
@@ -84,10 +88,18 @@ import AppKit
     guard let owner = macInputWindow(host), let content = owner.contentView else { return false }
     guard var items = request.initialItems() else { return false }
     func picture(_ id: UInt32) -> NSImage? {
-      let view = host.mountedPictureView(id, in: owner)
-      guard let pixels = view.flatMap(picturePixels) ?? boxPixels(host, id, owner)
-      else { return nil }
-      let image = NSImage(size: view?.bounds.size ?? pixels.size)
+      let pixels: NSBitmapImageRep?
+      var size: NSSize?
+      if let scene = host.snapshot, let scale = macTemplateScale(scene, id) {
+        pixels = macTemplatePixels(host, id, owner, scale)
+      } else if let view = host.mountedPictureView(id, in: owner) {
+        pixels = picturePixels(view)
+        size = view.bounds.size
+      } else {
+        pixels = boxPixels(host, id, owner)
+      }
+      guard let pixels else { return nil }
+      let image = NSImage(size: size ?? pixels.size)
       image.addRepresentation(pixels)
       if !request.title.isEmpty { image.accessibilityDescription = request.title }
       return image

@@ -129,6 +129,8 @@ pub struct Pages<V> {
     /// are read many times in a row on one page. `remove_page` forgets it.
     recent: core::cell::Cell<(u32, u32)>,
     dense: bool,
+    /// Of a table of measured texts, a bit for each one whose lines may show past its box.
+    pub(crate) reaches: u64,
     /// Of a dense table, whether page zero takes the room of a whole page at once.
     whole_first: bool,
 }
@@ -145,6 +147,7 @@ impl<V> Default for Pages<V> {
             overflow: 0,
             recent: core::cell::Cell::new(NO_RECENT),
             dense: false,
+            reaches: 0,
             whole_first: false,
         }
     }
