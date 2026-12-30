@@ -239,7 +239,9 @@ another display. A tall window on a wide, unrotated display
 still reports `"landscape-primary"` and 0. On a naturally wide display, a
 rotation of 90° gives `"portrait-primary"` and 270° gives `"portrait-secondary"`.
 
-On iOS and macOS, these fields require a standalone app without collections.
+On Linux, these fields need presenters with the
+[`orientation` feature](../docs/site/pages/platforms/linux.md#install-the-tools).
+On iOS and macOS, they require a standalone app without collections.
 `exact check` refuses them in apps with local or account collections. The
 embedded UIKit view also refuses them, as do embedded frames and live
 activities on Linux. There, compare `width` and `height` to tell whether the

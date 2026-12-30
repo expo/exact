@@ -51,6 +51,8 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let tray = api::status_item(plan).then_some((api::TRAY, api::TRAY_REPAIR));
     let reader = api::iframe(plan).then_some((api::READER, api::READER_REPAIR));
     let links = api::opens_browser(plan).then_some((api::LINKS, api::LINKS_REPAIR));
+    let turns = exact_core_plan::plan_reads_orientation(plan);
+    let turns = turns.then_some((api::ORIENTATION, api::ORIENTATION_REPAIR));
     let surface = app.surfaces.is_some();
     let surface = surface.then_some((api::surfaces::PART, api::surfaces::REPAIR));
     let streams = !app.streams.is_empty();
@@ -67,6 +69,7 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
     parts
         .chain(links)
+        .chain(turns)
         .chain(streams)
         .chain(sockets)
         .chain(clock)

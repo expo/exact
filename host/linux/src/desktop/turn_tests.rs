@@ -57,6 +57,24 @@ fn a_page_and_a_collection_follow_the_turns_of_their_display() {
     worker.join().unwrap().unwrap();
 }
 
+#[test]
+fn a_display_without_a_name_does_not_take_the_turn_of_another() {
+    let output = |name: &str, screen| Output {
+        name: name.into(),
+        screen,
+    };
+    let two = [output("A", 1), output("B", 2)];
+    let screen = |outputs, shown, name| find(outputs, shown, name).map(|o| o.screen);
+    assert_eq!(screen(&two, true, Some("B")), Some(2));
+    assert_eq!(screen(&two, true, Some("C")), None);
+    // A compositor may give no names. The only display is then still known.
+    let unnamed = [output("", 1), output("", 2)];
+    assert_eq!(screen(&unnamed, true, None), None);
+    assert_eq!(screen(&unnamed[1..], true, None), Some(2));
+    // The window is not on a display yet.
+    assert_eq!(screen(&two, false, None), Some(1));
+}
+
 /// Give the only output of the display this size, as a settings panel does.
 fn resize(server: &x11::Server, (width, height): (u16, u16)) {
     let (x, root) = (&server.connection, server.root);

@@ -75,6 +75,11 @@ pub const CLOCK: &str = "+clock";
 
 pub const CLOCK_REPAIR: &str = "This presenter was built without translations, `exactTime()` and countdowns. Install it again with the `wall-clock` Cargo feature.";
 
+/// Ends the protocol of a presenter that reads how the display is turned.
+pub const ORIENTATION: &str = "+orientation";
+
+pub const ORIENTATION_REPAIR: &str = "This presenter was built without `orientationType` and `orientationAngle`. Install it again with the `orientation` Cargo feature.";
+
 /// Ends the protocol of a presenter that links context menus.
 pub const CONTEXT: &str = "+context";
 
@@ -648,7 +653,7 @@ impl Provider {
             Self::SendsCommands => "sends-commands-v5",
         };
         format!(
-            "linux-x86_64/gtk4-v21/{}/{:016x}/{:016x}/{flavor}",
+            "linux-x86_64/gtk4-v22/{}/{:016x}/{:016x}/{flavor}",
             env!("CARGO_PKG_VERSION"),
             exact_plan::FORMAT_DIGEST,
             exact_schema::SCHEMA_DIGEST

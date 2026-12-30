@@ -195,6 +195,7 @@ pub(in crate::desktop) enum Action {
     /// Whether the window fills its display.
     Screen(bool),
     /// The display was turned, or the window moved to another one.
+    #[cfg_attr(not(feature = "orientation"), allow(dead_code))]
     Turned(u32),
     Image(String, u64, raster::Loaded),
     Wake,

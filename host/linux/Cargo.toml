@@ -192,6 +192,8 @@ status-item = []
 # A status item in the panel of the desktop (LLP 1231.000 D15). It adds no dependency, so
 # the lock files of the provider SDK stay as they are.
 tray = ["desktop", "status-item", "kept-window", "exact-linux-api/tray"]
+# `orientationType` and `orientationAngle` of `exactViewport()`.
+orientation = ["desktop", "dep:x11rb"]
 desktop-audio = ["exact-core-engine/desktop-audio"]
 desktop-video = ["desktop-audio"]
 slider = ["exact-core-engine/painted-range"]
@@ -208,7 +210,8 @@ frames = ["clear-ground", "dialogs", "poses", "smooth-pictures", "web-links", "d
 # Boxes drawn away from their layout, such as those with a `scale`.
 poses = ["exact-core-engine/painted-motion"]
 reorder-steps = []
-signed-updates = ["desktop", "exact-linux-api/signed-updates", "facts", "dep:exact-delivery", "exact-delivery/refusals", "dep:serde_json", "rustix/process", "dep:sha2"]
+# An update can bring the first read of the orientation.
+signed-updates = ["desktop", "orientation", "exact-linux-api/signed-updates", "facts", "dep:exact-delivery", "exact-delivery/refusals", "dep:serde_json", "rustix/process", "dep:sha2"]
 signed-network = ["signed-updates", "http-tls"]
 signed-live = ["signed-updates", "exact-linux-api/signed-live"]
 activities = ["query-clock", "dep:serde_json", "exact-linux-api/activities"]
@@ -282,7 +285,7 @@ documents = ["script", "dep:sha2"]
 account = ["exact-linux-api/account", "exact-secrets/linux-service", "dep:url", "origin", "reads", "dep:exact-auth-door", "dep:exact-auth-oauth", "dep:exact-secrets"]
 origin = ["desktop", "exact-linux-api/collections", "dep:exact-store-api", "dep:exact-engine-origin", "dep:exact-origin-start", "dep:exact-origin-state", "dep:exact-partition-writer", "dep:exact-store-file-host", "dep:exact-collection-door", "dep:getrandom"]
 wayland-desktop = ["desktop", "dep:accesskit_unix", "dep:unicode-segmentation"]
-desktop = ["full-screen", "list-seek", "exact-core-engine/placed-boxes", "exact-core-engine/motion-results", "exact-engine-origin?/motion-results", "exact-core-engine/intersections", "exact-core-engine/row-lines", "exact-core-engine/markdown-pieces", "exact-engine-origin?/intersections", "dep:accesskit", "dep:exact-origin-state", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "exact-core-engine/shape-values", "gtk4", "gtk4/v4_14", "dep:x11rb", "dep:pangocairo", "dep:exact-linux-api"]
+desktop = ["full-screen", "list-seek", "exact-core-engine/placed-boxes", "exact-core-engine/motion-results", "exact-engine-origin?/motion-results", "exact-core-engine/intersections", "exact-core-engine/row-lines", "exact-core-engine/markdown-pieces", "exact-engine-origin?/intersections", "dep:accesskit", "dep:exact-origin-state", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "exact-core-engine/shape-values", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
 http-tls = ["dep:ureq", "ureq/rustls", "ureq/platform-verifier"]
 loopback = ["dep:ureq"]
 picture-cache = ["web-reads", "exact-linux-api/picture-cache", "dep:ring"]

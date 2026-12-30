@@ -143,18 +143,24 @@ impl Owner {
         mut session: HostSession,
         content: Content,
         size: (u32, u32),
-        hours: Option<language::Hours>,
+        seen: &appearance::Seen,
         platform: Box<dyn exact_scene::text::StyledPlatform>,
     ) -> Result<(Self, Host), String> {
         let Content {
             app, plan, facts, ..
         } = content;
+        let hours = seen.system.hours;
         let host = Host::start_measured(
             plan,
             (1, install.entry.url(), |engine| {
                 engine.set_delivery(facts.clone());
                 if hours.is_some() {
                     language::follow(engine, hours);
+                }
+                // The first page can depend on what the window reports.
+                let now = engine.viewport_sample().preferences;
+                if let Some(next) = seen.facts().news(now) {
+                    engine.resize_preferences(next);
                 }
             }),
             (),
@@ -586,11 +592,16 @@ impl Installation {
                 let measure = font
                     .prepare(&content.plan)
                     .unwrap_or_else(|| font.measurer());
-                let hours = channels.seen.system.hours;
-                let (mut owner, host) =
-                    Owner::start(self, session, content, size, hours, Box::new(measure))?;
-                owner.fonts = fonts;
                 channels.follow_every_turn();
+                let (mut owner, host) = Owner::start(
+                    self,
+                    session,
+                    content,
+                    size,
+                    &channels.seen,
+                    Box::new(measure),
+                )?;
+                owner.fonts = fonts;
                 let mut boundary = Boundary {
                     #[cfg(feature = "signed-network")]
                     notify: owner.install.online.then(|| channels.input.clone()),

@@ -6,7 +6,7 @@ use wayland_client::{
         wl_output::{self, Mode, WlOutput},
         wl_registry::{self, WlRegistry},
     },
-    Connection, Dispatch, EventQueue, QueueHandle, WEnum,
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
 };
 
 pub(super) struct Server {
@@ -47,7 +47,10 @@ impl State {
 
 impl Server {
     pub fn open() -> Option<Self> {
-        let connection = Connection::connect_to_env().ok()?;
+        Self::ask(Connection::connect_to_env().ok()?)
+    }
+
+    fn ask(connection: Connection) -> Option<Self> {
         let mut queue = connection.new_event_queue();
         connection.display().get_registry(&queue.handle(), ());
         let mut outputs = Outputs::default();
@@ -101,7 +104,13 @@ impl Dispatch<WlRegistry, ()> for Outputs {
                 shown: None,
             }),
             wl_registry::Event::GlobalRemove { name } => {
-                outputs.0.retain(|output| output.global != name);
+                outputs.0.retain(|output| {
+                    let stays = output.global != name;
+                    if !stays && output.proxy.version() >= 3 {
+                        output.proxy.release();
+                    }
+                    stays
+                });
             }
             _ => {}
         }
@@ -141,6 +150,12 @@ impl Dispatch<WlOutput, ()> for Outputs {
 mod tests {
     use super::*;
     use exact_plan::orientation::{screen_angle, screen_type};
+    use std::{
+        io::{Read, Write},
+        os::unix::net::UnixStream,
+        sync::mpsc::{self, Sender},
+        time::Duration,
+    };
     use wl_output::Transform::*;
 
     #[test]
@@ -178,5 +193,86 @@ mod tests {
                 assert_eq!(read(transform, (1080, 1920)), tall[i], "{transform:?}");
             }
         }
+    }
+
+    /// Send one event of a compositor.
+    fn event(mut to: &UnixStream, object: u32, opcode: u32, words: &[u32]) {
+        let size = 8 + 4 * words.len() as u32;
+        let words = [&[object, size << 16 | opcode], words].concat();
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_ne_bytes()).collect();
+        to.write_all(&bytes).unwrap();
+    }
+
+    /// Describe an output of 1920 by 1080 pixels.
+    fn describe(to: &UnixStream, output: u32, transform: wl_output::Transform) {
+        // Two empty strings name the maker and the model.
+        let geometry = [0, 0, 0, 0, 0, 1, 0, 1, 0, transform.into()];
+        event(to, output, 0, &geometry);
+        event(to, output, 1, &[Mode::Current.bits(), 1920, 1080, 60_000]);
+        event(to, output, 2, &[]);
+    }
+
+    /// Answer as a compositor with two outputs of version 3, which have no names. `heard` gets the
+    /// objects that the client makes and releases.
+    fn compositor(mut client: UnixStream, heard: Sender<(&'static str, u32)>) {
+        let mut registry = 0;
+        let mut header = [0; 8];
+        while client.read_exact(&mut header).is_ok() {
+            let word = |bytes: &[u8]| u32::from_ne_bytes(bytes.try_into().unwrap());
+            let (object, size) = (word(&header[..4]), word(&header[4..]));
+            let mut body = vec![0; (size >> 16) as usize - 8];
+            client.read_exact(&mut body).unwrap();
+            // The last argument of each request that makes an object is its id.
+            let made = body.chunks(4).next_back().map_or(0, word);
+            match (object, size & 0xffff) {
+                (1, 0) => event(&client, made, 0, &[0]),
+                (1, 1) => {
+                    registry = made;
+                    heard.send(("registry", made)).unwrap();
+                    let name = *b"wl_output\0\0\0";
+                    let name = [0, 4, 8].map(|at| word(&name[at..at + 4]));
+                    for global in [1, 2] {
+                        let [a, b, c] = name;
+                        event(&client, registry, 0, &[global, 10, a, b, c, 3]);
+                    }
+                }
+                (to, 0) if to == registry => {
+                    heard.send(("output", made)).unwrap();
+                    describe(&client, made, Normal);
+                }
+                (output, 0) => heard.send(("released", output)).unwrap(),
+                request => panic!("{request:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn outputs_turn_and_leave_while_the_app_runs() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let client = theirs.try_clone().unwrap();
+        let (send, heard) = mpsc::channel();
+        let thread = std::thread::spawn(move || compositor(client, send));
+        let next = || heard.recv_timeout(Duration::from_secs(10)).unwrap();
+
+        let mut server = Server::ask(Connection::from_socket(ours).unwrap()).unwrap();
+        let (registry, first, second) = (next(), next(), next());
+        assert_eq!(
+            [registry.0, first.0, second.0],
+            ["registry", "output", "output"]
+        );
+        let mut read = || {
+            let outputs = server.outputs().unwrap();
+            let read = |o: &Output| (screen_type(o.screen), screen_angle(o.screen));
+            outputs.iter().map(read).collect::<Vec<_>>()
+        };
+        let still = ("landscape-primary", 0);
+        assert_eq!(read(), [still, still]);
+        describe(&theirs, second.1, _90);
+        assert_eq!(read(), [still, ("portrait-secondary", 270)]);
+        event(&theirs, registry.1, 1, &[1]);
+        assert_eq!(read(), [("portrait-secondary", 270)]);
+        assert_eq!(next(), ("released", first.1));
+        drop(server);
+        thread.join().unwrap();
     }
 }

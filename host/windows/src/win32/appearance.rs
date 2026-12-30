@@ -4,7 +4,7 @@
 use super::*;
 use display::paint::Contrast;
 use std::sync::{
-    atomic::{AtomicBool, AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
     Arc, Mutex,
 };
 use windows::{Foundation::TypedEventHandler, UI::ViewManagement::UISettings};
@@ -31,6 +31,8 @@ pub(crate) struct Look {
     /// How the display is turned, in an app that reads it: `exact_plan::orientation::SCREEN` bits
     /// and [`READS`].
     turn: AtomicU32,
+    /// The display of the last move, as the number of its handle.
+    monitor: AtomicUsize,
     /// The date, zone or locale may have changed.
     #[cfg(feature = "place")]
     moved: AtomicBool,
@@ -39,8 +41,12 @@ pub(crate) struct Look {
 /// Marks a turn that the app reads. No bit of `exact_plan::orientation::SCREEN` is here.
 const READS: u32 = 1;
 
-/// How the display that shows the window is turned.
-fn turn(hwnd: HWND) -> u32 {
+fn monitor(hwnd: HWND) -> HMONITOR {
+    unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) }
+}
+
+/// How this display is turned.
+fn turn(shown: HMONITOR) -> u32 {
     let mut monitor = MONITORINFOEXW::default();
     monitor.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
     let mut mode = DEVMODEW {
@@ -48,13 +54,19 @@ fn turn(hwnd: HWND) -> u32 {
         ..Default::default()
     };
     let read = unsafe {
-        let nearest = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        GetMonitorInfoW(nearest, (&raw mut monitor).cast()) != 0
+        GetMonitorInfoW(shown, (&raw mut monitor).cast()) != 0
             && EnumDisplaySettingsW(monitor.szDevice.as_ptr(), ENUM_CURRENT_SETTINGS, &mut mode)
                 != 0
     };
     if !read {
-        return 0;
+        // The shape gives the primary position.
+        let RECT {
+            left,
+            top,
+            right,
+            bottom,
+        } = monitor.monitorInfo.rcMonitor;
+        return exact_plan::orientation::display(0, right - left > bottom - top);
     }
     // DMDO_90 is a device turned counterclockwise, so its picture is turned clockwise. The size
     // is that of the turned picture.
@@ -222,7 +234,8 @@ impl Look {
     /// `turns` is whether the app reads how the display is turned.
     pub(super) fn watch(self: &Arc<Self>, hwnd: HWND, turns: bool) -> Option<Watch> {
         if turns {
-            self.turn.store(turn(hwnd) | READS, Ordering::Release);
+            self.turn
+                .store(turn(monitor(hwnd)) | READS, Ordering::Release);
         }
         *self.contrast.lock().unwrap() = contrast();
         self.active
@@ -252,7 +265,13 @@ impl Look {
         match message {
             // A window can move to a display that is turned another way.
             WM_DISPLAYCHANGE | WM_MOVE if self.turn().is_some() => {
-                let now = turn(hwnd) | READS;
+                let shown = monitor(hwnd);
+                let before = self.monitor.swap(shown as usize, Ordering::AcqRel);
+                // A drag sends many moves on one display.
+                if message == WM_MOVE && before == shown as usize {
+                    return false;
+                }
+                let now = turn(shown) | READS;
                 self.turn.swap(now, Ordering::AcqRel) != now
             }
             WM_ACTIVATE => {

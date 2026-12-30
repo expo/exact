@@ -65,6 +65,16 @@ impl Server {
     }
 }
 
+/// The display with this connector. A compositor older than `wl_output` 4 names none, and then
+/// only a single display is certain. `shown` is whether the window is on a display yet.
+fn find<'a>(outputs: &'a [Output], shown: bool, name: Option<&str>) -> Option<&'a Output> {
+    match outputs {
+        [only] => Some(only),
+        _ if shown => outputs.iter().find(|o| Some(o.name.as_str()) == name),
+        _ => outputs.first(),
+    }
+}
+
 /// The bits of the display that shows the window. A window that is not on one yet gets the first.
 fn screen(window: &Window, outputs: &[Output]) -> u32 {
     let display = WidgetExt::display(window);
@@ -72,14 +82,11 @@ fn screen(window: &Window, outputs: &[Output]) -> u32 {
         .surface()
         .and_then(|surface| display.monitor_at_surface(&surface));
     let name = shown.as_ref().and_then(|monitor| monitor.connector());
-    let named = outputs
-        .iter()
-        .find(|o| Some(o.name.as_str()) == name.as_deref());
-    if let Some(output) = named.or(outputs.first()) {
+    if let Some(output) = find(outputs, shown.is_some(), name.as_deref()) {
         return output.screen;
     }
-    // Without a server to ask, the shape gives the primary position, as in a browser that lacks
-    // `screen.orientation`.
+    // Without an answer of the server, the shape gives the primary position, as in a browser that
+    // lacks `screen.orientation`.
     let first = || display.monitors().item(0).and_downcast::<gdk::Monitor>();
     let size = shown.or_else(first).map(|monitor| monitor.geometry());
     size.map_or(0, |s| orientation::display(0, s.width() > s.height()))

@@ -302,6 +302,7 @@ const STANDARD: &[&str] = &[
     "what a transformed box holds",
     "inputmode on a surface",
     "scrollMetrics",
+    "the turn of the display",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.

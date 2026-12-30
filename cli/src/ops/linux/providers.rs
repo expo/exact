@@ -934,6 +934,7 @@ pub(super) fn link(
     if !app.streams.is_empty() {
         features.push_str(r#"", "event-streams"#);
     }
+    let turns = exact_core_plan::plan_reads_orientation(plan);
     // The sanitizer is in the package that the writer of `copyText` links, so one lockfile fits both.
     for (name, feature, package) in [
         ("camera", sources.camera, sources.camera),
@@ -942,6 +943,8 @@ pub(super) fn link(
             sources.clipboard,
             sources.clipboard || sources.rich || sources.paste,
         ),
+        // It links a client of the X server.
+        ("orientation", turns, turns),
     ] {
         if feature {
             features.push_str(&format!(r#"", "{name}"#));
