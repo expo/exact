@@ -1333,3 +1333,60 @@ import ExactAppIcon
     crate::run_swift_in(out, &args, out).unwrap();
     crate::run(out.join("test").to_str().unwrap(), &[]).unwrap();
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn face_tracking_delivers_native_frames() {
+    run_provider(
+        include_str!("../../../tests/FaceTracking.swift"),
+        &provider_source("face-tracking").replace("import ARKit", ""),
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles the installed provider against the iOS SDK"]
+fn face_tracking_builds_for_ios() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (name, content) in local::install::files("face-tracking").unwrap() {
+        let path = app.join("modules/face-tracking").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    fs::write(
+        app.join("app.contract"),
+        r#"use { startFaceTracking, stopFaceTracking } from "local/face-tracking"
+component App:
+  mutation started as shape bool
+  action start:
+    send started = startFaceTracking()
+  action stop:
+    stopFaceTracking()
+  view:
+    column:
+      button "Start" press=start
+      button "Stop" press=stop
+"#,
+    )
+    .unwrap();
+    let manifest = serde_json::json!({
+        "app":{"name":"Avatar","id":"dev.exact.avatar"},
+        "packages":["local/face-tracking"],
+        "grants":["media.camera"],
+        "apple":{"permissions":{"NSCameraUsageDescription":"Animate your avatar with your facial expressions."}}
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let selected = packages_for(app, "ios");
+    let key = "NSCameraUsageDescription";
+    assert_eq!(
+        selected.purposes[key],
+        manifest["apple"]["permissions"][key]
+    );
+    compile("ios", &selected);
+    let grant = manifest["grants"][0].as_str().unwrap();
+    let privacy = exact_apple_stamp::plist::render_privacy_manifest(&[grant], &[]);
+    let compact = privacy.split_whitespace().collect::<String>();
+    assert!(compact.contains("<key>NSPrivacyTracking</key><false/>"));
+    assert!(compact.contains("<key>NSPrivacyCollectedDataTypes</key><array/>"));
+}

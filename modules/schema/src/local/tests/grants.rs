@@ -999,3 +999,34 @@ fn live_watch_pulse_needs_its_own_companion_even_without_grants() {
     assert!(record(watch).unwrap_err().contains("watch.sync"));
     assert!(record(Value::Null).unwrap_err().contains("watch.source"));
 }
+
+#[test]
+fn face_tracking_requires_an_ios_camera_purpose() {
+    let app = App::new();
+    let id = "local/face-tracking";
+    for (path, source) in install::files("face-tracking").unwrap() {
+        app.file(&format!("modules/face-tracking/{path}"), &source);
+    }
+    let mut doc = serde_json::json!({"packages":[id],"grants":["media.camera"]});
+    app.file("app.json", &doc.to_string());
+    let record = || release_for(&app.0, Target::Ios, "avatar", &[id]);
+    assert!(record().unwrap_err().contains("NSCameraUsageDescription"));
+    doc["apple"] =
+        serde_json::json!({"permissions":{"NSCameraUsageDescription":"Animate your avatar."}});
+    app.file("app.json", &doc.to_string());
+    record().unwrap();
+    let schema = load(&app.0, id, Target::Ios).unwrap();
+    let start = &schema.operations[0];
+    assert!(start.requires_user_activation && start.requires_foreground);
+    for target in [
+        Target::Macos,
+        Target::Android,
+        Target::Web,
+        Target::Linux,
+        Target::Windows,
+        Target::Tvos,
+    ] {
+        let error = load(&app.0, id, target).unwrap_err();
+        assert!(error.contains("startFaceTracking"), "{target:?}: {error}");
+    }
+}
