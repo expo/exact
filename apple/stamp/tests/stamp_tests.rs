@@ -35,6 +35,8 @@ mod info_keys;
 mod materials;
 #[path = "stamp_tests/module_link.rs"]
 mod module_link;
+#[path = "stamp_tests/music.rs"]
+mod music;
 #[path = "stamp_tests/popovers.rs"]
 mod popovers;
 #[path = "stamp_tests/rotation.rs"]
