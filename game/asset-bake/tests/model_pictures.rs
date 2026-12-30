@@ -706,6 +706,42 @@ fn a_catalogue_of_large_pictures_selects_an_encoding_for_them_alone() {
 }
 
 #[test]
+fn a_2048_pixel_ktx2_is_kept_only_where_the_game_asks_for_it() {
+    // A block of its own value a level shows that the record is the file's.
+    let levels: Vec<Vec<u8>> = (0..12)
+        .map(|level| vec![level + 1; (512usize >> level).max(1).pow(2) * 16])
+        .collect();
+    let encodings = [
+        (Encoding::Bc7, 146, "bc7"),
+        (Encoding::Astc4x4, 158, "astc4x4"),
+    ];
+    for (encoding, format, name) in encodings {
+        let pictures = format!("pictures {name}");
+        let with = |settings: &[(&str, &str)]| {
+            let mut input = shared(2, settings);
+            let file = build_ktx2(format, 2048, 2048, 12, 0, Some(b"rd\0"), &levels);
+            input.files.push((format!("paint.png.{name}.ktx2"), file));
+            bake(&input, &Memo::default(), Seeds::default())
+        };
+        let refused = with(&[("manifest", &pictures)]).err().unwrap()[0].to_string();
+        assert!(refused.contains("needs `picture-side 2048`"), "{refused}");
+        for asked in ["a.glb.import", "paint.png.import"] {
+            let kept = with(&[("manifest", &pictures), (asked, LARGE)]).unwrap();
+            let c = Catalogue::read(&kept.catalogue).unwrap();
+            let mut rows = (0..c.len()).filter_map(|i| c.entry(i));
+            let row = rows.find(|e| e.kind == Kind::ModelPicture).unwrap();
+            assert_eq!(row.size, [2048; 2]);
+            let record = &kept.records.iter().find(|r| r.0 == row.digest).unwrap().1;
+            let mips = Mips::read(record).unwrap();
+            assert_eq!((mips.encoding, mips.size), (encoding, 2048));
+            for (i, level) in levels.iter().enumerate() {
+                assert!(mips.level(i as u32).unwrap().1 == level, "level {i}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_picture_side_that_does_nothing_is_refused() {
     let refusal = |settings: &[(&str, &str)], picture: bool| {
         let mut input = shared(2, settings);
@@ -727,4 +763,13 @@ fn a_picture_side_that_does_nothing_is_refused() {
     assert!(other.contains("`picture-side` takes `2048`"), "{other}");
     let drawn = refusal(&[("sign.png.import", LARGE)], true);
     assert!(drawn.contains("no model names `sign.png`"), "{drawn}");
+    let mut input = shared(2, &[("hit.wav.import", LARGE)]);
+    let sound = encode::wav(1, 1, 48_000, 16, &[0; 2]);
+    input.files.push(("hit.wav".into(), sound));
+    let refused = bake(&input, &Memo::default(), Seeds::default());
+    let sound = refused.err().unwrap()[0].to_string();
+    assert!(
+        sound.contains("gives a sound a picture's setting"),
+        "{sound}"
+    );
 }

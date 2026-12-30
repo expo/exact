@@ -25,6 +25,16 @@ fn picture(handle: u64, digest: u64, layer: u32) -> Entry {
     }
 }
 
+/// The first picture of the colour pool of its `side`.
+pub fn sided(side: u32) -> Entry {
+    Entry {
+        size: [side; 2],
+        cells: Cells::Grid([side.trailing_zeros() + 1, 1]),
+        bytes: 16 + (side * side * 4 - 1) / 3 * 4,
+        ..picture(1, 10, 0)
+    }
+}
+
 /// Makes the assets of `entries`, the shelf seeded as asked: the refusal's
 /// message, if it panics.
 fn made(entries: &[Entry], seed: Option<ReadSeed>) -> Result<Result<(), Refused>, String> {
@@ -107,10 +117,9 @@ fn different_picture_pools_register_one_model_shader_and_layout() {
         .enumerate()
         .map(|(i, (border, side))| Entry {
             border,
-            size: [side; 2],
-            cells: Cells::Grid([side.trailing_zeros() + 1, 1]),
-            bytes: 16 + (side * side * 4 - 1) / 3 * 4,
-            ..picture(i as u64 + 1, i as u64, 0)
+            handle: i as u64 + 1,
+            digest: i as u64,
+            ..sided(side)
         })
         .collect();
 
@@ -208,10 +217,9 @@ fn different_picture_pools_register_one_model_shader_and_layout() {
     // A 2,048 px picture adds its two arrays, whatever side a device gives them.
     let large = [1, 0].map(|border| Entry {
         border,
-        size: [2048; 2],
-        cells: Cells::Grid([12, 1]),
-        bytes: 16 + (2048 * 2048 * 4 - 1) / 3 * 4,
-        ..picture(8 - u64::from(border), 8 - u64::from(border), 0)
+        handle: 8 - u64::from(border),
+        digest: 8 - u64::from(border),
+        ..sided(2048)
     });
     let every: Vec<_> = pictures.iter().chain(&large).cloned().collect();
     let kept = register_within(&every[..7], &every, u64::MAX);
@@ -226,10 +234,10 @@ fn different_picture_pools_register_one_model_shader_and_layout() {
 fn shrunk(count: u32, limit: Option<u64>) -> Result<u32, Refused> {
     let rows: Vec<_> = (0..count)
         .map(|i| Entry {
-            size: [2048; 2],
-            cells: Cells::Grid([12, 1]),
-            bytes: 16 + 22_369_620,
-            ..picture(u64::from(i) + 1, i.into(), i)
+            handle: u64::from(i) + 1,
+            digest: i.into(),
+            layer: i,
+            ..sided(2048)
         })
         .collect();
     let catalogue = exact_game_asset::catalogue::write(256, [0; 2], &rows, &[]);
