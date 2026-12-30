@@ -22,6 +22,11 @@ const HEAD: &str = "component App:
 
 fn check(view: &str) -> Result<Vec<String>, String> {
     let root = tempfile::tempdir().unwrap();
+    let assets = root.path().join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    for file in ["character.mp4", "a.mp4", "a.webm", "b.mov"] {
+        std::fs::write(assets.join(file), "clip").unwrap();
+    }
     let plan = contract::compile(&format!("{HEAD}      {view}\n")).unwrap();
     describe(root.path(), &plan, false)?;
     Ok(videos::files(&plan).into_iter().collect())
@@ -42,6 +47,11 @@ fn seeded_a_video_that_a_window_cannot_play_is_refused_with_its_repair() {
         (r#"video "assets/../a.mp4""#, "app's own files"),
         (r#"video "assets/a.ogv""#, "app's own files"),
         (r#"video `assets/${second}.mp4`"#, "Give it a literal `src`"),
+        (r#"video "assets/c.mp4""#, "no file `assets/c.mp4`"),
+        (
+            r#"video (again ? "assets/a.mp4" : "assets/c.mp4")"#,
+            "no file `assets/c.mp4`",
+        ),
         (r#"video "assets/a.mp4" controls=true"#, "Remove `controls`"),
         (r#"video "assets/a.mp4" poster="assets/a.png""#, "poster"),
         (r#"video "assets/a.mp4" playbackRate=2"#, "playbackRate"),

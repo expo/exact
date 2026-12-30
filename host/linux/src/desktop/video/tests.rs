@@ -33,12 +33,24 @@ struct Window {
 
 impl Window {
     fn open(facts: VideoFacts) -> Self {
+        Self::busy(facts, |_, _| false)
+    }
+
+    /// Opens a player whose thread is busy for a moment after each event that `slow` picks.
+    fn busy(
+        facts: VideoFacts,
+        slow: impl Fn(EventKind, Option<f64>) -> bool + Send + Sync + 'static,
+    ) -> Self {
         let (tx, said) = channel();
         let uri = gtk4::glib::filename_to_uri(NUMBERS, None)
             .unwrap()
             .to_string();
         let player = Player::open(uri, facts, move |said| {
+            let slow = matches!(said, Said::Event(kind, time) if slow(kind, time));
             let _ = tx.send((Instant::now(), said));
+            if slow {
+                std::thread::sleep(Duration::from_millis(400));
+            }
         });
         Self {
             player,
@@ -206,6 +218,24 @@ fn seeded_a_pause_and_a_move_near_the_end_stay_in_the_part() {
     assert_eq!(runs[..2], [(30, 30), (59, 59)]);
     assert_eq!((runs[2].0, runs.last()), (45, Some(&(105, 119))));
     assert!(runs[2].1 < 60, "{runs:?}");
+}
+
+/// The player hears of the pause before it hears that the queued round has begun.
+#[test]
+fn seeded_a_pause_as_the_last_round_ends_is_told_once() {
+    let near = |kind, time: Option<f64>| {
+        kind == Timeupdate && time.is_some_and(|time| (1.4..1.59).contains(&time))
+    };
+    let mut facts = part(1., 1.6);
+    facts.repeats = true;
+    let mut window = Window::busy(facts.clone(), near);
+    window.until("report near the end", |w| {
+        w.events.iter().any(|&(kind, time)| near(kind, time))
+    });
+    (facts.repeats, facts.paused) = (false, true);
+    window.player.follow(facts);
+    window.until("end", |w| w.heard(Ended) > 0);
+    assert_eq!(window.story(), [Play, Playing, Pause, Ended]);
 }
 
 /// How long a cut takes. It needs a computer with little else to do.

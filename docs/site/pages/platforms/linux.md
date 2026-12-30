@@ -125,7 +125,7 @@ component App:
 - Write `src` as a literal or a choice of literals below `assets/`. `exact build linux` copies the files beside `app`, so keep them together.
 - `exact check linux` refuses a web address, `controls`, `poster` and `playbackRate`. Put Play and Pause on buttons that change `paused`.
 - A video hears `play`, `playing`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. `fastSeek` and `currentTime` move it.
-- An app with a collection, an account, native modules, live activities, `exactDelivery()`, signed updates, server regions or a game plays no video.
+- An app with a collection, an account, native modules, live activities, signed updates, server regions or a game plays no video.
 
 The app needs presenters with the `videos` feature, which need the development files of GStreamer. Install the core presenters again with it:
 

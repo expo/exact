@@ -453,9 +453,13 @@ impl Run {
 
     fn rest(&mut self) {
         let _ = self.pipe.set_state(gst::State::Paused);
-        (self.plays, self.rests) = (false, true);
+        let played = std::mem::replace(&mut self.plays, false);
+        self.rests = true;
         self.tell(self.position());
-        self.say(EventKind::Pause, None);
+        // The app can pause just before the player hears that the part has ended.
+        if played {
+            self.say(EventKind::Pause, None);
+        }
         self.say(EventKind::Ended, None);
     }
 

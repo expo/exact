@@ -94,7 +94,8 @@ fn absent(path: &Path) -> String {
 
 struct Product {
     dir: tempfile::TempDir,
-    package: Option<PathBuf>,
+    /// The Debian package and the packages that it depends on.
+    package: Option<(PathBuf, String)>,
     provider: api::Provider,
     keeps: bool,
     /// The files that only the build could tell are its inputs.
@@ -649,16 +650,11 @@ fn stamp(
     }
     let package = release
         .map(|(version, depends)| {
-            debian(
-                dir.path(),
-                app,
-                version,
-                &format!("{depends}{library}"),
-                plan,
-            )
+            let depends = format!("{depends}{library}");
+            Ok((debian(dir.path(), app, version, &depends, plan)?, depends))
         })
         .transpose()
-        .map_err(|e| format!("Debian package: {e}"))?;
+        .map_err(|e: std::io::Error| format!("Debian package: {e}"))?;
     Ok(Product {
         read,
         dir,
@@ -1176,7 +1172,8 @@ fn build_inner(r: &Request, findings: &mut Vec<Diagnostic>) -> Result<Outcome, S
     if let Some(message) = notice {
         text.push_str(&format!("\n{message}"));
     }
-    if let Some(package) = product.package {
+    if let Some((package, depends)) = product.package {
+        result["host"]["debian_depends"] = json!(depends);
         text.push_str(&format!("\nInstall {}", package.display()));
         result["debian_package"] = json!(package);
     }

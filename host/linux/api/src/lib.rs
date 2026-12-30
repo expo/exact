@@ -306,6 +306,7 @@ fn describe_inner(
         profile.validate(&app, plan)?;
     }
     admit::<true, true>(&mut app, plan)?;
+    videos::held(root, plan)?;
     Ok(app)
 }
 
