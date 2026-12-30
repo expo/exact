@@ -65,8 +65,29 @@ fn window_snapshot_uses_filter_pixels_and_refuses_changed_windows() {
         .find("  @MainActor\n  private func handleRequest")
         .unwrap();
     let source = include_str!("WindowSnapshot.swift").replace("// CAPTURE", &server[start..end]);
+    run_snapshot_probe(source);
+}
+
+#[test]
+#[ignore = "runs the AppKit capture and WebKit navigation callbacks"]
+fn native_pictures_lifetime() {
+    let host = include_str!("../../swift/NativeViews.swift");
+    let guide = std::fs::read_to_string(workspace_root().join("modules/AUTHORING.md")).unwrap();
+    let page = &guide[guide.find("private final class NotePage:").unwrap()..];
+    let source = include_str!("NativePictures.swift")
+        .replace(
+            "// CAPTURE",
+            &host[host
+                .find("@MainActor private final class MacNativePictures")
+                .unwrap()..],
+        )
+        .replace("// NOTE", page.split_once("```").unwrap().0);
+    run_snapshot_probe(source);
+}
+
+fn run_snapshot_probe(source: String) {
     let dir = tempfile::tempdir().unwrap();
-    let probe = dir.path().join("WindowSnapshot.swift");
+    let probe = dir.path().join("Snapshot.swift");
     let bin = dir.path().join("probe");
     std::fs::write(&probe, source).unwrap();
     let compiled = std::process::Command::new("xcrun")

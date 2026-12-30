@@ -170,7 +170,9 @@ The development socket draws the page by default so tests can run offscreen.
 For a page capture from the socket or `--exact-snapshot-png`, ask visible
 native views for a picture of their bounds. Give all replies two seconds
 in total. Keep AppKit drawing for a missing or nil reply and discard a
-picture if the mount or bounds change. Overlay the pictures only while
+picture if the mount or bounds change. If the front content changes or
+the session retires, draw the current content without the old pictures.
+Cancel the timer on completion. Overlay the pictures only while
 drawing. `native_pictures_in_background_page_captures` checks both paths
 with a WebKit note in a hidden window.
 

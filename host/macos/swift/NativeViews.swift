@@ -161,20 +161,23 @@ extension SessionView {
 // Keep the overlays out of the live hierarchy until the synchronous draw.
 @MainActor private final class MacNativePictures {
   private var draw: (() -> Void)?
-  private var pending = 0
+  private var pending = 1
+  private var timer: Timer?
+  private let host: SessionView
+  private let content: NSView
   private var pictures: [() -> NSImageView?] = []
 
-  init(_ draw: @escaping () -> Void) {
+  init(_ host: SessionView, _ content: NSView, _ draw: @escaping () -> Void) {
+    self.host = host
+    self.content = content
     self.draw = draw
   }
 
-  func capture(_ content: NSView, _ views: [SceneNativeViewContainer]) {
-    pending = views.count
+  func capture(_ views: [SceneNativeViewContainer]) {
+    let deadline = Date().addingTimeInterval(2)
     for container in views {
-      guard let instance = container.instance else {
-        pending -= 1
-        continue
-      }
+      guard let instance = container.instance else { continue }
+      pending += 1
       let nonce = container.nonce
       let bounds = container.bounds
       var answered = false
@@ -182,7 +185,7 @@ extension SessionView {
         guard let self, draw != nil, !answered else { return }
         answered = true
         if let image {
-          pictures.append { [weak container] in
+          pictures.append { [weak container, weak content] in
             guard let container, let content, container.nonce == nonce, container.bounds == bounds,
               container.isDescendant(of: content), container.shown
             else { return nil }
@@ -193,21 +196,31 @@ extension SessionView {
             return overlay
           }
         }
-        pending -= 1
-        if pending == 0 { finish() }
+        answeredOne()
       }
     }
-    if pending == 0 {
-      finish()
-    } else {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.finish() }
+    // Hold one count until even the last synchronous provider has returned.
+    answeredOne()
+    guard draw != nil else { return }
+    let timer = Timer(fire: deadline, interval: 0, repeats: false) { _ in
+      MainActor.assumeIsolated { self.finish() }
     }
+    self.timer = timer
+    RunLoop.main.add(timer, forMode: .common)
+  }
+
+  private func answeredOne() {
+    pending -= 1
+    if pending == 0 { finish() }
   }
 
   private func finish() {
     guard let draw else { return }
     self.draw = nil
-    let overlays = pictures.compactMap { $0() }
+    timer?.invalidate()
+    timer = nil
+    let current = !host.retired && host.snapshotContent === content
+    let overlays = current ? pictures.compactMap { $0() } : []
     pictures.removeAll()
     defer { for overlay in overlays { overlay.removeFromSuperview() } }
     draw()
@@ -225,7 +238,7 @@ extension SessionView {
       else { return nil }
       return container
     }
-    MacNativePictures(draw).capture(content, containers)
+    MacNativePictures(self, content, draw).capture(containers)
   }
 
   func captureControlPage(to url: URL) async throws {

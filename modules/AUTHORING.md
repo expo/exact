@@ -6518,9 +6518,7 @@ private final class Note: LocalNote_InlineNote {
   #endif
 
   override func destroy() {
-    page.events = nil
-    page.navigationDelegate = nil
-    page.stopLoading()
+    page.close()
   }
 }
 
@@ -6537,7 +6535,7 @@ private final class NotePage: WKWebView, WKNavigationDelegate {
     func picture(_ reply: @escaping @MainActor (NSImage?) -> Void) {
       if ready {
         takeSnapshot(with: nil) { image, _ in reply(image) }
-      } else if isLoading {
+      } else if navigation != nil {
         waiting.append(reply)
       } else {
         reply(nil)
@@ -6545,10 +6543,38 @@ private final class NotePage: WKWebView, WKNavigationDelegate {
     }
   #endif
 
+  func close() {
+    events = nil
+    navigationDelegate = nil
+    stopLoading()
+    reset()
+  }
+
+  private func reset() {
+    navigation = nil
+    ready = false
+    #if os(macOS)
+      let replies = waiting
+      waiting.removeAll()
+      for reply in replies { reply(nil) }
+    #endif
+  }
+
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    if let navigation, navigation === self.navigation { reset() }
+  }
+
+  func webView(
+    _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+    withError error: Error
+  ) {
+    if let navigation, navigation === self.navigation { reset() }
+  }
+
   func show(_ html: String, events: ExactNativeEvents) {
+    reset()
     self.events = events
     request += 1
-    ready = false
     navigationDelegate = self
     #if os(iOS)
       isUserInteractionEnabled = false
