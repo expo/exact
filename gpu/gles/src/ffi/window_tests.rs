@@ -351,9 +351,6 @@ fn game_clock_draws_on_a_display_update_and_reopens_after_loss() {
     unsafe extern "C" fn failed_swap(_: super::Ptr, _: super::Ptr) -> u32 {
         0
     }
-    unsafe extern "C" fn context_lost() -> i32 {
-        0x300E
-    }
     let egl = &mut Rc::get_mut(&mut device.cx).unwrap().egl;
     egl.eglSwapBuffers = failed_swap;
     egl.eglGetError = context_lost;
@@ -369,17 +366,38 @@ fn game_clock_draws_on_a_display_update_and_reopens_after_loss() {
         let update = clock.wait(&wake, Some(deadline), 2_000_000_000).unwrap();
         assert!(matches!(update, Wait::Update { .. }), "{update:?}");
         clock.visible(&mut device, true).unwrap();
-        device.submit(SubmissionId(1), &picture_at(surface, generation));
+        let mut frame = picture_at(surface, generation);
+        if generation == 1 {
+            // Lose the swap while the texture upload still has a fence.
+            let present = frame.commands.pop().unwrap();
+            device.submit(SubmissionId(1), &frame);
+            frame.commands = vec![present];
+        }
+        device.submit(SubmissionId(2), &frame);
         assert_eq!(clock.poll_by(&device), Some(0));
         if generation == 1 {
-            assert!(clock.recover(Some(device), 3).is_err());
-            device = clock.recover(None, 2).unwrap();
+            device.submit(SubmissionId(3), &Frame::default());
+            let replies = device.poll();
+            let fault = |id| {
+                replies.iter().any(|r| {
+                    r.submission == SubmissionId(id) && matches!(r.body, ReplyBody::Fault { .. })
+                })
+            };
+            assert!(fault(1) && fault(2), "{replies:?}");
             assert!(
-                device
-                    .poll()
+                replies
                     .iter()
-                    .any(|r| matches!(r.body, ReplyBody::DeviceLost { generation: 1 }))
+                    .any(|r| r.body == ReplyBody::DeviceLost { generation: 1 })
             );
+            assert!(replies.iter().any(|r| {
+                r.submission == SubmissionId(3)
+                    && matches!(&r.body, ReplyBody::Refused(e) if e.reason.contains("device lost"))
+            }), "{replies:?}");
+            assert_eq!(clock.poll_by(&device), None);
+            clock.updates(false).unwrap();
+            device = clock.recover(Some(device), 2).unwrap();
+            assert!(device.poll().is_empty());
+            clock.updates(true).unwrap();
             continue;
         }
         assert!(
@@ -404,80 +422,118 @@ fn game_clock_draws_on_a_display_update_and_reopens_after_loss() {
     unsafe { AImageReader_delete(reader) };
 }
 
+#[cfg(feature = "frame-pacing")]
+unsafe extern "C" fn context_lost() -> i32 {
+    0x300E
+}
+
+#[cfg(feature = "frame-pacing")]
 #[test]
-fn the_painter_can_copy_a_backdrop_region_before_blurring_it() {
-    let mut frame = picture(SurfaceId(1));
-    frame.commands.pop();
-    let Command::CreateTexture(source, mut desc) = frame.commands[0].clone() else {
-        unreachable!()
-    };
-    desc.usage = desc.usage | TextureUsage::COPY_SRC;
-    let target = Handle::new(2, 1);
-    frame.commands[0] = Command::CreateTexture(source, desc.clone());
-    frame.commands.push(Command::CreateTexture(target, desc));
-    for y in 0..2 {
-        frame.commands.push(Command::CopyTexture {
-            source,
-            region: Rect {
-                x: 0,
-                y: 1 - y,
-                width: 1,
-                height: 1,
-            },
-            target,
-            x: 0,
-            y,
-        });
+fn losing_the_context_during_cleanup_schedules_a_poll_without_a_submission() {
+    unsafe extern "C" fn fail(_: super::Ptr, _: super::Ptr, _: super::Ptr, _: super::Ptr) -> u32 {
+        0
     }
-    frame.commands.push(Command::ReadTexture {
-        texture: target,
-        into: 1,
-    });
-    check_readback(
-        &frame,
-        Format::Rgba8Unorm,
-        &[0, 0, 255, 255, 255, 0, 0, 255],
-    );
-}
-
-#[test]
-fn the_painter_completion_texture_returns_one_byte_per_texel() {
-    let mut frame = picture(SurfaceId(1));
-    frame.commands.pop();
-    let Command::CreateTexture(texture, desc) = &mut frame.commands[0] else {
-        unreachable!()
-    };
-    desc.format = Format::R8Unorm;
-    desc.usage = desc.usage | TextureUsage::COPY_SRC;
-    let texture = *texture;
-    let Command::WriteTexture(_, _, bytes, pitch, _) = &mut frame.commands[1] else {
-        unreachable!()
-    };
-    *pitch = 1;
-    bytes.length = 2;
-    frame.bytes = vec![13, 79];
-    frame
-        .commands
-        .push(Command::ReadTexture { texture, into: 1 });
-    check_readback(&frame, Format::R8Unorm, &[13, 79]);
-}
-
-fn check_readback(frame: &Frame, expected: Format, pixels: &[u8]) {
+    let clock = crate::GlesFrameExecutor::default();
     let mut device = GlesDevice::open().unwrap();
-    device.submit(SubmissionId(1), frame);
-    device.finish();
-    let replies = device.poll();
-    let mut read = false;
-    for reply in replies {
-        match reply.body {
-            ReplyBody::Committed => {}
-            ReplyBody::Readback { format, bytes, .. } => {
-                assert_eq!(format, expected);
-                assert_eq!(bytes, pixels);
-                read = true;
-            }
-            other => panic!("{other:?}"),
-        }
+    let egl = &mut Rc::get_mut(&mut device.cx).unwrap().egl;
+    egl.eglMakeCurrent = fail;
+    egl.eglGetError = context_lost;
+    let texture = super::Name::new(&device.cx, super::Kind::Texture);
+    let _other = GlesDevice::open().unwrap();
+    drop(texture);
+    assert_eq!(clock.poll_by(&device), Some(0));
+    assert!(matches!(
+        device.poll().as_slice(),
+        [Reply {
+            body: ReplyBody::DeviceLost { generation: 1 },
+            ..
+        }]
+    ));
+    assert_eq!(clock.poll_by(&device), None);
+}
+
+#[cfg(feature = "frame-pacing")]
+#[test]
+fn a_closing_generation_waits_for_the_painters_pending_readback() {
+    #[link(name = "GLESv3")]
+    unsafe extern "C" {
+        fn glClientWaitSync(sync: super::Ptr, flags: u32, timeout: u64) -> u32;
     }
-    assert!(read);
+    unsafe extern "C" fn pending(sync: super::Ptr, flags: u32, timeout: u64) -> u32 {
+        if !(1..=1_000_000_000).contains(&timeout) {
+            return 0x911B; // GL_TIMEOUT_EXPIRED
+        }
+        // SAFETY: forward the driver's own fence when the caller waits within the bound.
+        unsafe { glClientWaitSync(sync, flags, timeout) }
+    }
+    let mut clock = crate::GlesFrameExecutor::default();
+    let mut device = clock.recover(None, 1).unwrap();
+    Rc::get_mut(&mut device.cx).unwrap().calls.glClientWaitSync = pending;
+    device.submit(
+        SubmissionId(7),
+        &crate::copy_tests::copy_rows(Format::R8Unorm),
+    );
+    assert!(matches!(
+        device.poll().as_slice(),
+        [Reply {
+            body: ReplyBody::Committed,
+            ..
+        }]
+    ));
+    let before = exact_gpu_vulkan::monotonic_ns();
+    let deadline = clock.poll_by(&device).unwrap();
+    assert!(
+        (before + 1_000_000..=exact_gpu_vulkan::monotonic_ns() + 1_000_000).contains(&deadline)
+    );
+    assert_eq!(clock.poll_by(&device), Some(deadline));
+    let replies = clock.end_generation(&mut device);
+    assert!(
+        matches!(replies.as_slice(), [Reply { submission: SubmissionId(7), body: ReplyBody::Readback { bytes, .. }, .. }] if bytes == &[24, 13]),
+        "{replies:?}"
+    );
+    assert_eq!(clock.poll_by(&device), None);
+}
+
+#[cfg(feature = "frame-pacing")]
+#[test]
+fn a_stale_device_cannot_enter_the_next_generation() {
+    let mut clock = crate::GlesFrameExecutor::default();
+    let current = clock.recover(None, 2).unwrap();
+    let stale = GlesDevice::open().unwrap();
+    assert!(clock.recover(Some(stale), 3).is_err());
+    assert_eq!(clock.recover(Some(current), 3).unwrap().generation(), 3);
+}
+
+#[cfg(feature = "frame-pacing")]
+#[test]
+fn a_refused_recovery_retains_only_the_original_devices_replies() {
+    let mut clock = crate::GlesFrameExecutor::default();
+    unsafe extern "C" fn timeout(_: super::Ptr, _: u32, _: u64) -> u32 {
+        0x911B // GL_TIMEOUT_EXPIRED
+    }
+    let mut first = clock.recover(None, 1).unwrap();
+    Rc::get_mut(&mut first.cx).unwrap().calls.glClientWaitSync = timeout;
+    first.submit(
+        SubmissionId(1),
+        &crate::copy_tests::copy_rows(Format::R8Unorm),
+    );
+    let mismatch = clock.recover(Some(first), 3).err().unwrap();
+    let mut second = GlesDevice::open().unwrap();
+    second.submit(SubmissionId(2), &Frame::default());
+    assert!(clock.recover(Some(second), 2).is_err());
+    assert!(
+        mismatch.contains("generation 1 cannot serve generation 3") && mismatch.contains("; fix:"),
+        "{mismatch}"
+    );
+    let mut next = clock.recover(None, 2).unwrap();
+    let replies = next.poll();
+    assert!(replies.iter().all(|r| r.generation == 1));
+    assert_eq!(replies.len(), 3, "{replies:?}");
+    assert_eq!(replies[0].body, ReplyBody::Committed);
+    assert_eq!(replies[1].submission, SubmissionId(1));
+    assert!(
+        matches!(&replies[1].body, ReplyBody::Fault { reason, .. } if reason.contains("timed out"))
+    );
+    assert_eq!(replies[2].body, ReplyBody::DeviceLost { generation: 1 });
+    assert!(clock.close_retained_generation().is_empty());
 }

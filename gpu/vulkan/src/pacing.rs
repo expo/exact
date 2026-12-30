@@ -472,11 +472,23 @@ impl<S: UpdateSource> VulkanFrameExecutor<S> {
         Ok(())
     }
 
-    /// Retire the display callbacks between EGL contexts. A running clock
-    /// starts again on the next wait, after the new window is attached.
-    #[cfg(target_os = "android")]
-    pub fn retire_display_updates(&mut self) -> Result<(), String> {
-        self.stop_source(Instant::now() + crate::present::BOUND)
+    /// End a generation's callbacks and rate cap. Keep an unread fault and
+    /// the measured display period for the first update on the new surface.
+    pub fn retire_display_updates(&mut self, until: Instant) -> Result<(), String> {
+        self.stop_source(until)?;
+        let mut retired = self.sink.0.lock().unwrap();
+        let fresh = State {
+            fault: retired.fault.take(),
+            #[cfg(any(target_os = "android", test))]
+            timeline: TimelineHistory {
+                period: retired.timeline.period,
+                ..TimelineHistory::default()
+            },
+            ..State::default()
+        };
+        drop(retired);
+        self.sink = UpdateSink(Arc::new(Mutex::new(fresh)));
+        Ok(())
     }
 
     /// Limit display updates without changing the native window's refresh rate.
@@ -695,19 +707,8 @@ impl<S: UpdateSource> FrameExecutor<PacedVulkanDevice> for VulkanFrameExecutor<S
             self.generation = previous;
             self.closing = Some(Closing::Native(Box::new(old)));
         }
-        self.stop_source(until).map_err(|why| refused(&why))?;
-        let mut retired = self.sink.0.lock().unwrap();
-        let fresh = State {
-            fault: retired.fault.take(),
-            #[cfg(any(target_os = "android", test))]
-            timeline: TimelineHistory {
-                period: retired.timeline.period,
-                ..TimelineHistory::default()
-            },
-            ..State::default()
-        };
-        drop(retired);
-        self.sink = UpdateSink(Arc::new(Mutex::new(fresh)));
+        self.retire_display_updates(until)
+            .map_err(|why| refused(&why))?;
         if mismatch {
             return Err(refused("generation mismatch"));
         }

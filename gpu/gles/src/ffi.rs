@@ -465,6 +465,9 @@ impl Context {
 
     /// Makes the context current on this thread, which another device may have used since.
     pub fn enter(&self) -> Result<(), String> {
+        if self.lost.get() {
+            return Err("OpenGL ES context lost".into());
+        }
         // SAFETY: the handles live as long as `self`, which stays on its thread.
         unsafe {
             let current = (self.egl.eglGetCurrentContext)() == self.context
@@ -476,7 +479,7 @@ impl Context {
                 ) != 0;
             current
                 .then_some(())
-                .ok_or_else(|| self.egl.failed("the context"))
+                .ok_or_else(|| self.egl.failure("the context", Some(&self.lost)))
         }
     }
 

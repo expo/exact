@@ -4,14 +4,19 @@ use exact_gpu_device::{
     Capabilities, Device, FrameExecutor, NoticeWake, Reply, SubmissionId, SurfaceId, Wait,
 };
 use exact_gpu_vulkan::{AndroidUpdateSource, VulkanFrameExecutor, monotonic_ns};
-use std::num::NonZeroU32;
+use std::{
+    num::NonZeroU32,
+    time::{Duration, Instant},
+};
+
+const BOUND: Duration = Duration::from_secs(1);
 
 /// The Android display clock starts only when the mount requests updates.
 /// Only the clock is shared with Vulkan. No Vulkan device is opened.
 pub struct GlesFrameExecutor {
     clock: VulkanFrameExecutor<AndroidUpdateSource>,
     generation: u32,
-    retired: Vec<Reply>,
+    retired: Option<Vec<Reply>>,
 }
 
 impl Default for GlesFrameExecutor {
@@ -19,8 +24,15 @@ impl Default for GlesFrameExecutor {
         Self {
             clock: VulkanFrameExecutor::android(Capabilities::BASE_INSTANCE, false),
             generation: 0,
-            retired: Vec::new(),
+            retired: None,
         }
+    }
+}
+
+impl GlesDevice {
+    fn close_by(&mut self, until: Instant) -> Vec<Reply> {
+        self.settle(|| Some(until.saturating_duration_since(Instant::now()).as_nanos() as u64));
+        std::mem::take(&mut self.replies)
     }
 }
 
@@ -87,29 +99,49 @@ impl FrameExecutor<GlesDevice> for GlesFrameExecutor {
 
     fn end_generation(&mut self, device: &mut GlesDevice) -> Vec<Reply> {
         self.generation = self.generation.max(device.generation());
-        device.poll()
+        device.close_by(Instant::now() + BOUND)
     }
 
     fn close_retained_generation(&mut self) -> Vec<Reply> {
-        std::mem::take(&mut self.retired)
+        self.retired.take().unwrap_or_default()
     }
 
     fn recover(&mut self, old: Option<GlesDevice>, generation: u32) -> Result<GlesDevice, String> {
-        if let Some(mut old) = old {
-            let replies = self.end_generation(&mut old);
-            self.retired.extend(replies);
-        }
-        let previous = self.generation;
-        let refused = |why: String| {
+        let until = Instant::now() + BOUND;
+        let previous = old.as_ref().map_or(self.generation, Device::generation);
+        let refused = |why: &str| {
             format!(
-                "OpenGL ES generation {previous} cannot serve generation {generation} ({why}). Open the next generation with a fresh context."
+                "OpenGL ES generation {previous} cannot serve generation {generation} ({why}); fix: open the next generation with a fresh context"
             )
         };
-        self.clock.retire_display_updates().map_err(refused)?;
-        if generation == 0 || (previous != 0 && previous.checked_add(1) != Some(generation)) {
-            return Err(refused("generation mismatch".into()));
+        if self.retired.is_some() && old.is_some() {
+            return Err(refused(
+                "a generation is already closing; retry with no device",
+            ));
         }
-        let mut device = GlesDevice::open_at(generation).map_err(refused)?;
+        if previous < self.generation {
+            return Err(refused(
+                "the supplied device belongs to an older generation",
+            ));
+        }
+        let mismatch =
+            generation == 0 || (previous != 0 && previous.checked_add(1) != Some(generation));
+        if mismatch && old.is_none() {
+            return Err(refused("generation mismatch"));
+        }
+        // Recovery takes ownership even on a mismatch. Keep the terminal
+        // replies for a retry with no device or for the window's end.
+        if let Some(mut old) = old {
+            self.generation = previous;
+            self.retired = Some(old.close_by(until));
+        }
+        self.clock
+            .retire_display_updates(until)
+            .map_err(|why| refused(&why))?;
+        if mismatch {
+            return Err(refused("generation mismatch"));
+        }
+        let mut device = GlesDevice::open_at(generation).map_err(|why| refused(&why))?;
         device.replies = self.close_retained_generation();
         self.generation = generation;
         Ok(device)

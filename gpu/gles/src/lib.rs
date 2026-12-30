@@ -42,9 +42,11 @@
 //! # }
 //! ```
 //!
-//! For a native Android game, enable the `frame-pacing` feature. Give the executor and
-//! device to the frame host and mount on the same thread. The mount registers the
-//! baked shaders and asks the executor for a new generation after context loss.
+//! A native Android host can enable `frame-pacing` on `exact-gpu-gles`. This uses
+//! the Android display clock in `exact-gpu-vulkan` without opening a Vulkan device.
+//! Give the executor and device to the frame host and mount on the same thread.
+//! The mount registers the shaders baked for `gles` and requests a fresh context
+//! after device loss. The stock Android game package still requires Vulkan.
 //!
 //! ```no_run
 //! # #[cfg(all(target_os = "android", feature = "frame-pacing"))]
@@ -65,6 +67,8 @@
 #![deny(unsafe_code, unsafe_op_in_unsafe_fn)]
 
 mod convert;
+#[cfg(test)]
+mod copy_tests;
 mod encode;
 mod ffi;
 mod limits;
@@ -176,7 +180,7 @@ impl GlesDevice {
 
     /// Waits until the GPU has done everything that was given.
     pub fn finish(&mut self) {
-        self.settle(PATIENCE_NS);
+        self.settle(|| Some(PATIENCE_NS));
     }
 
     /// How many submitted frames the GPU has not done. [`Device::poll`] finds out what it has.
@@ -214,9 +218,16 @@ impl GlesDevice {
         self.reply(SubmissionId(0), ReplyBody::DeviceLost { generation });
     }
 
-    /// Answers for the frames that the GPU has done, in their order, and waits up to `nanos` for
-    /// each of the others. A frame that takes longer than the device's patience loses it.
-    fn settle(&mut self, nanos: u64) {
+    fn check_context(&mut self) {
+        if self.cx.lost.get() && !self.lost {
+            self.lose("OpenGL ES context lost".into());
+        }
+    }
+
+    /// Poll in order. A caller that waits supplies the remaining nanoseconds
+    /// for each fence. Exhausting that budget loses the device.
+    fn settle(&mut self, wait: impl Fn() -> Option<u64>) {
+        self.check_context();
         if self.lost || self.flight.is_empty() {
             return;
         }
@@ -224,9 +235,10 @@ impl GlesDevice {
             return self.lose(why);
         }
         while let Some(oldest) = self.flight.front() {
-            match oldest.fence.wait(nanos) {
+            let timeout = wait();
+            match oldest.fence.wait(timeout.unwrap_or(0)) {
                 Ok(true) => {}
-                Ok(false) if nanos < PATIENCE_NS => return,
+                Ok(false) if timeout.is_none() => return,
                 Ok(false) => return self.lose("OpenGL ES completion timed out".into()),
                 Err(why) => return self.lose(why),
             }
@@ -323,14 +335,12 @@ impl Device for GlesDevice {
         if let Err(refusal) = self.run(submission, frame) {
             self.reply(submission, ReplyBody::Refused(refusal));
         }
+        self.check_context();
     }
     fn poll(&mut self) -> Vec<Reply> {
-        if self.cx.lost.get() {
-            self.lose("OpenGL ES context lost".into());
-        }
         #[cfg(all(target_os = "android", feature = "frame-pacing"))]
         self.poll_deadline.set(None);
-        self.settle(0);
+        self.settle(|| None);
         std::mem::take(&mut self.replies)
     }
 }
