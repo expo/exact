@@ -98,6 +98,9 @@ mod glow;
 mod ibl_and_surface_fx;
 #[path = "joint_turns.rs"]
 mod joint_turns;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "large_pictures.rs"]
+mod large_pictures;
 #[path = "light.rs"]
 mod light;
 #[path = "lobe.rs"]
