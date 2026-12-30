@@ -13,7 +13,7 @@ internal fun PackageManager.signedCarHost(name: String): Boolean =
     }
 
 /**
- * The hosts of Android Auto and Android Automotive OS with the SHA-256 of their signers, from
+ * Signer SHA-256 digests for Android Auto and the automotive templates host from
  * `hosts_allowlist_sample` in androidx.car.app:app 1.8.0. The resource itself could be overlaid by
  * another library.
  */

@@ -89,8 +89,14 @@ private fun checkCatalog() {
         override fun createSession() = player
         override fun children(parentId: String) = listOf(MediaItem("news"))
     }
+    check(service.onStartCommand(Intent(), 0, 11) == android.app.Service.START_NOT_STICKY)
+    check(service.stopped == listOf(11))
     val uid = 20001
     val pm = PackageManager
+    pm.automotive = true
+    pm.packages[uid] = "other.automotive.host"
+    pm.signers["other.automotive.host"] = SIGNER
+    check(service.onGetRoot("other.automotive.host", uid, null) == null)
     pm.packages[uid] = AUTO
     pm.signers[AUTO] = "00"
     check(service.onGetRoot(AUTO, uid, null) == null)

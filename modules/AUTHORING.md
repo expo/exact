@@ -4280,11 +4280,13 @@ class Radio : CatalogService() {
 ```
 
 Import a call or view from the module in your app. Leave the service out
-of both manifests. Exact generates the browser filter and adds `media` to
+of both manifests. Only the generated service may declare the
+`android.media.browse.MediaBrowserService` action. Exact generates the browser filter and adds `media` to
 the Android Auto descriptor. You can also declare car screens.
 
 The [media browser](https://developer.android.com/media/legacy/audio/mediabrowserservice)
-accepts the app itself, the Android system and signed car hosts. The first
+accepts the app itself, platform-signed callers on the system UID, and the
+pinned signers of Android Auto and the automotive templates host. The first
 accepted connection creates the session. The service releases it on destruction.
 For playback, set a `MediaSession.Callback` on that session and handle
 `onPlayFromMediaId` for the IDs you list. Return children from memory since

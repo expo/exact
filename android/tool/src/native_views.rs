@@ -358,7 +358,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     let config = crate::hybrid_verify::app_config(app)?;
     let car = car::declared(app, &config)?;
     let wear = wear::declared(app, &config)?;
-    let mut catalog = catalog::declared(app, &config)?;
+    let catalog = catalog::declared(app, &config)?;
     if push::used(plan) {
         push::settings(&root, &crate::hybrid_verify::hybrid_package(&config)?)?;
     }
@@ -407,25 +407,12 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         local::check_operation_modes(plan, &schema)?;
         let library = Library::select(&root, &schema)?;
         launches(&root, &schema, library.as_ref())?;
-        if let Some(browser) = &mut catalog {
-            for path in schema.slices[0]
-                .adapter_sources(Target::Android)
-                .into_iter()
-                .flatten()
-                .filter(|path| path.ends_with(".kt"))
-            {
-                browser.inspect(
-                    &fs::read_to_string(module.join(path))
-                        .map_err(|e| format!("{id}/{path}: {e}"))?,
-                );
-            }
-        }
         if let Err(error) = libraries.inspect(&root, &module, None, &mut schema, min_sdk) {
             libraries.refusals.push(error);
         }
     }
     if let Some(browser) = catalog {
-        browser.check()?;
+        browser.check(has_module)?;
     }
     if let Some(wear) = wear {
         wear.check(&mut libraries, has_module);
@@ -533,7 +520,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     let rtl = out.is_some() && crate::hybrid_verify::rtl_locale(plan);
     let car = car::declared(app, &config)?;
     let wear = wear::declared(app, &config)?;
-    let mut catalog = catalog::declared(app, &config)?;
+    let catalog = catalog::declared(app, &config)?;
     let activities = activities::used(plan, &config);
     let needs_activity = (out.is_some() && target != crate::TARGET_SDK)
         || offline
@@ -966,9 +953,6 @@ pub(crate) fn stage_or_check_with_cleartext(
                 let src = fs::read_to_string(module.join(path))
                     .map_err(|e| format!("{id}/{path}: {e}"))?;
                 let (_, name) = path.rsplit_once('/').ok_or("missing Kotlin file name")?;
-                if let Some(browser) = &mut catalog {
-                    browser.inspect(&src);
-                }
                 analyze_video |= src.contains("attachVideoAnalyzer");
                 write(&provider, name, &src)?;
                 sources += 1;
@@ -1094,6 +1078,7 @@ pub(crate) fn stage_or_check_with_cleartext(
         maps::link(&mut libraries, dir, min_sdk)?;
     }
     if let Some(browser) = &catalog {
+        browser.check(has_module)?;
         browser.stage(dir, &mut libraries)?;
     }
     if let Some(wear) = wear {

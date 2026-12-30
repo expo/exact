@@ -9,6 +9,7 @@ const APPLICATION: &str = "com.google.android.gms.car.application";
 const LEVEL: &str = "androidx.car.app.minCarApiLevel";
 const MAP: &str = "androidx.car.app.MAP_TEMPLATES";
 const NAVIGATION: &str = "androidx.car.app.NAVIGATION_TEMPLATES";
+const CATEGORIES: [&str; 5] = ["POI", "NAVIGATION", "WEATHER", "IOT", "MEDIA"];
 const ACTION: &str = "androidx.car.app.CarAppService";
 /// The host's class that the app's service extends.
 pub(super) const BASE: &str = "dev.exact.car.PoiCarAppService";
@@ -34,21 +35,28 @@ pub(super) fn check(car: &CarAppService, libraries: &mut Libraries) {
     }
 }
 
+fn filter(category: &str) -> String {
+    format!(
+        r#"<intent-filter><action android:name="{ACTION}"/><category android:name="androidx.car.app.category.{}"/></intent-filter>"#,
+        category
+    )
+}
+
+pub(super) fn is_car(component: &Component) -> bool {
+    matches!(component.filters.as_slice(), [value] if CATEGORIES.iter().any(|category| *value == filter(category)))
+}
+
 /// Write the base class and declare the service.
 pub(super) fn stage(car: &CarAppService, dir: &Path, libraries: &mut Libraries) -> Result<()> {
     check(car, libraries);
     write(dir, "PoiCarAppService.kt", SOURCE)?;
-    let filter = format!(
-        r#"<intent-filter><action android:name="{ACTION}"/><category android:name="androidx.car.app.category.{}"/></intent-filter>"#,
-        car.category
-    );
     libraries.declare(Component {
         element: "service".into(),
         name: car.name.clone(),
         attributes: [("exported".into(), "true".into())].into(),
         metadata: Default::default(),
         properties: Default::default(),
-        filters: vec![filter],
+        filters: vec![filter(&car.category)],
     });
     Ok(())
 }
@@ -169,7 +177,7 @@ pub(crate) fn verify(
                 let category = value("                  E: category ", NAME)
                     .and_then(quoted)
                     .and_then(|s| s.strip_prefix("androidx.car.app.category."))
-                    .filter(|s| matches!(*s, "POI" | "NAVIGATION" | "WEATHER" | "IOT" | "MEDIA"))
+                    .filter(|s| CATEGORIES.contains(s))
                     .ok_or(ERROR)?;
                 if name.is_empty()
                     || service.is_some()
