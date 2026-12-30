@@ -1179,18 +1179,20 @@ component Notes:
         "permissions":{"android.permission.POST_NOTIFICATIONS":"Show reminders"}
     })
     .to_string();
-    for host in HOSTS {
+    for host in ["android", "ios", "linux", "macos", "web", "windows"] {
         let (out, _) = run(
             &format!("exact check {host}"),
             &[("app.contract", source), ("app.json", manifest.as_bytes())],
         );
-        if matches!(host, "android" | "ios" | "macos") {
+        if host != "windows" {
             assert_eq!(out.exit_code, 0, "{:?}", out.findings);
             continue;
         }
         assert_ne!(out.exit_code, 0, "{host}");
         assert!(
-            out.findings.iter().any(|e| e.message.contains("tapUrl")),
+            out.findings
+                .iter()
+                .any(|e| e.message.contains("@exact/notifications")),
             "{host} {:?}",
             out.findings
         );

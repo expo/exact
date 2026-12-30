@@ -60,6 +60,7 @@ printf '%s' "$rustflags""#
         "--has-resize",
         "--has-load-sizes",
         "--has-list-strip",
+        "--has-list-transitions",
         "",
     ]
     .map(build);
@@ -93,6 +94,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_geometry_observers ",
             "--cfg exact_load_sizes ",
             "--cfg exact_list_strip ",
+            "--cfg exact_list_transitions ",
             ""
         ]
     );
