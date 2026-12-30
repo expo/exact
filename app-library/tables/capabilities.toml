@@ -308,8 +308,8 @@ macos = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::a_so
 ios = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::i_os_query_worker_starts_app_code_without_plan_or_javascript"] }
 android = { status = "works", tests = ["android/hybrid/tests/app_library.rs::a_source_that_waits_holds_no_other_source"] }
 web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::standalone app.rs works in dev and release: first screen, net.fetch write, reply"] }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.rs is in progress on the desktop lane." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.rs is in progress on the desktop lane." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
 [capability.cells.c]
 hostless = { status = "works" }
@@ -317,8 +317,8 @@ macos = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::app_
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks"] }
 android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_write_waits_for_its_reply_and_delays_no_other_call"] }
 web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.c works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.c is in progress on the desktop lane." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.c is in progress on the desktop lane." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
@@ -326,8 +326,8 @@ macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::re
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks"] }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.ts on Windows." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
 hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
@@ -335,8 +335,8 @@ macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove 
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_dispatcher_stays_on_turn_thread_and_wakes_from_other_threads"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::measures Rust, C, and Kotlin/Wasm in real Chrome"] }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.ts on Windows." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
 [[capability]]
 id = "action"
@@ -368,8 +368,8 @@ macos = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::a_ca
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_simulator_bundles_a_reusable_dylib_and_device_isolates_static_objects"] }
 android = { status = "works", tests = ["android/hybrid/tests/app_library.rs::a_source_sends_a_write_and_waits_for_the_reply"] }
 web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::standalone app.rs works in dev and release: first screen, net.fetch write, reply"] }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.rs is in progress on the desktop lane." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.rs is in progress on the desktop lane." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
 [capability.cells.c]
 hostless = { status = "works" }
@@ -377,8 +377,8 @@ macos = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs:
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks"] }
 android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_write_waits_for_its_reply_and_delays_no_other_call"] }
 web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.c works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.c is in progress on the desktop lane." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.c is in progress on the desktop lane." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::many_calls_at_once_can_each_send_several_requests"] }
@@ -386,8 +386,8 @@ macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::re
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks"] }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.ts on Windows." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
 hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
@@ -395,8 +395,8 @@ macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove 
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::many_calls_at_once_can_each_send_several_requests"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::many calls at once can each send several requests"] }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.ts on Windows." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
 [[capability]]
 id = "concurrent"
@@ -424,8 +424,8 @@ macos = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::a_so
 ios = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::a_source_that_waits_holds_no_other_source", "apple/src/mac_calls/library_tests.rs::an_account_change_while_a_compiled_call_waits_closes_the_library_and_cancels_its_request"] }
 android = { status = "works", tests = ["android/hybrid/tests/app_library.rs::a_source_that_waits_holds_no_other_source", "android/hybrid/tests/app_library.rs::an_account_change_while_a_compiled_call_waits_closes_the_library_and_cancels_its_request"] }
 web = { status = "works", tests = ["app-library/web/tests/carrier.test.mjs::a write waits for its reply and delays no other call", "web/tests/app-code-browser.test.mjs::dropped calls cancel in-flight requests and several calls wait without blocking each other in Chrome"] }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.rs is in progress on the desktop lane." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.rs is in progress on the desktop lane." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
 [capability.cells.c]
 hostless = { status = "works" }
@@ -433,8 +433,8 @@ macos = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs:
 ios = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_write_waits_for_its_reply_and_delays_no_other_call"] }
 android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_write_waits_for_its_reply_and_delays_no_other_call"] }
 web = { status = "works", tests = ["app-library/web/tests/carrier.test.mjs::a write waits for its reply and delays no other call"] }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.c is in progress on the desktop lane." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.c is in progress on the desktop lane." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::many_calls_at_once_can_each_send_several_requests"] }
@@ -442,8 +442,8 @@ macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_reply_runs_one_of_the_calls_that_wait"] }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.ts on Windows." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
 hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
@@ -451,8 +451,8 @@ macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove 
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::a_reply_runs_one_of_the_calls_that_wait"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a reply runs only the one call that waits for it"] }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.ts on Windows." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
 [[capability]]
 id = "http"
@@ -463,7 +463,7 @@ suite = true
 
 [[capability.limit]]
 name = "Concurrent requests"
-reason = "On native hosts no limit of Exact's own; up to 100 connections per host to an HTTP/1.1 server on Apple and older Android (API 29–30), and the browser's connection pool on the web."
+reason = "On native hosts no limit of Exact's own; up to 100 connections per host to an HTTP/1.1 server on Apple, Linux, Windows and older Android (API 29–30), and the browser's connection pool on the web."
 
 [[capability.limit]]
 name = "16 MiB per reply on the web"
@@ -492,8 +492,8 @@ macos = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::a_so
 ios = { status = "works", tests = ["apple/tool/tests/http_carrier.rs::app_rs_http_links_sender_without_js_engine", "apple/src/mac_calls/library_tests.rs::an_account_change_while_a_compiled_call_waits_closes_the_library_and_cancels_its_request"] }
 android = { status = "works", tests = ["android/hybrid/tests/app_library.rs::a_source_sends_a_write_and_waits_for_the_reply", "android/hybrid/tests/app_library.rs::a_request_outside_the_grants_is_not_sent", "android/hybrid/tests/app_library.rs::a_dropped_call_and_a_closed_session_cancel_in_flight_requests", "android/hybrid/tests/app_library.rs::an_account_change_while_a_compiled_call_waits_closes_the_library_and_cancels_its_request"] }
 web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::standalone app.rs works in dev and release: first screen, net.fetch write, reply", "web/tests/app-code-browser.test.mjs::denied net.fetch origin and JSON decode error fail like app.ts in Chrome", "web/tests/app-code-browser.test.mjs::dropped calls cancel in-flight requests and several calls wait without blocking each other in Chrome"] }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.rs is in progress on the desktop lane." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.rs is in progress on the desktop lane." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end", "host/linux/src/library_http/tests.rs::live_desktop_pool_verifies_reuse_redirects_writes_timeouts_and_cancel"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end", "host/linux/src/library_http/tests.rs::live_desktop_pool_verifies_reuse_redirects_writes_timeouts_and_cancel"] }
 
 [capability.cells.c]
 hostless = { status = "works" }
@@ -501,8 +501,8 @@ macos = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs:
 ios = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_dropped_call_gets_no_answer_and_stops_its_request"] }
 android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_dropped_call_gets_no_answer_and_stops_its_request"] }
 web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.c works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.c is in progress on the desktop lane." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.c is in progress on the desktop lane." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end", "host/linux/src/library_http/tests.rs::live_desktop_pool_verifies_reuse_redirects_writes_timeouts_and_cancel"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end", "host/linux/src/library_http/tests.rs::live_desktop_pool_verifies_reuse_redirects_writes_timeouts_and_cancel"] }
 
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_dropped_call_sends_no_more_of_its_requests"] }
@@ -510,8 +510,8 @@ macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_dropped_call_sends_no_more_of_its_requests"] }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.ts on Windows." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
 hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
@@ -519,8 +519,8 @@ macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove 
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::a_dropped_call_sends_no_more_of_its_requests"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a dropped call sends no more of its requests"] }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.ts on Windows." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
 [[capability]]
 id = "direct"
@@ -552,8 +552,8 @@ macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::direct_only
 ios = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_direct_function_reads_a_table_where_it_lies"] }
 android = { status = "works", tests = ["android/hybrid/tests/app_library.rs::ts_mutation_uses_both_exact_http_and_exact_app_direct"] }
 web = { status = "works", tests = ["web/src/app_data_direct_tests.rs::web_direct_functions_run_survive_memory_grow_and_refuse_mismatched_wasm_on_open"] }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.rs direct functions is in progress on the desktop lane." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.rs direct functions is in progress on the desktop lane." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
 [capability.cells.c]
 hostless = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
@@ -607,8 +607,8 @@ macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::direct_only
 ios = { status = "works", tests = ["app-library/sdk/src/slab_tests.rs::direct_open_reads_golden_table_and_refuses_damaged_inputs"] }
 android = { status = "works", tests = ["android/hybrid/tests/app_library.rs::ts_mutation_uses_both_exact_http_and_exact_app_direct"] }
 web = { status = "works", tests = ["web/src/app_data_direct_tests.rs::web_direct_functions_run_survive_memory_grow_and_refuse_mismatched_wasm_on_open"] }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux exact:table support is in progress on the desktop lane." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows exact:table support is in progress on the desktop lane." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
 [capability.cells.rust]
 hostless = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
@@ -616,8 +616,8 @@ macos = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::cont
 ios = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::contract_flat_record_list_crosses_into_app_source_as_ibsl_table_view"] }
 android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
 web = { status = "works", tests = ["app-library/web/tests/carrier.test.mjs::a source answers from a kept table through exact.read"] }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.rs is in progress on the desktop lane." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.rs is in progress on the desktop lane." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
 [capability.cells.c]
 hostless = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
@@ -625,8 +625,8 @@ macos = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::app_
 ios = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::app_c_flat_record_list_crosses_into_c_source_as_ibsl_table_view"] }
 android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
 web = { status = "works", tests = ["app-library/web/tests/carrier.test.mjs::a source answers from a kept table through exact.read"] }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.c is in progress on the desktop lane." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.c is in progress on the desktop lane." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::read_range_slices_in_place_on_swift"] }
@@ -634,8 +634,8 @@ macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.ts on Windows." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
 hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
@@ -643,5 +643,5 @@ macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove 
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_table_is_direct_read_only_bytebuffer_and_all_best_variants_agree"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::Table.readRange and Kept.readRange copy only the requested range"] }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.ts on Windows." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }

@@ -238,11 +238,6 @@ pub fn check_ios_bundles(
         (true, false) => Some(Unlinked::Collection),
         _ => canvas.then_some(Unlinked::Drawers),
     };
-    refusals.extend(
-        session
-            .into_iter()
-            .flat_map(|session| unlinked_providers(plan, &manifest, session)),
-    );
     if let Some((node, message)) = build::button_metrics::target_error(plan, &manifest) {
         let binding = plan
             .node(node)
@@ -396,6 +391,7 @@ pub fn check_ios_bundles(
     }
     .filter(is_new);
     let info_keys = exact_apple_stamp::plist::ios_info_keys(&manifest.json);
+    let mut transport = None;
     let invalid = [
         ("host.ios.backgroundModes", mode_error),
         ("host.ios.infoPlist", info_keys.err()),
@@ -415,6 +411,7 @@ pub fn check_ios_bundles(
         || !requests.uses.is_empty()
         || manifest.json.get("protocol_handlers").is_some()
         || manifest.json["share_target"]["claim"] == "acknowledged"
+        || (is_origin && !account && links_incoming_calls(plan))
         || (!is_origin
             && (link::plan_uses_native_views(plan)
                 || local::has_calls(plan)
@@ -450,6 +447,7 @@ pub fn check_ios_bundles(
                     .unused
                     .retain(|key| !packages.purposes.contains_key(key));
                 advice.short = packages.short_purposes();
+                transport = packages.call_transport.take();
                 if packages.has_hatches() && !standalone {
                     refusals.push(app_error(
                         Some("host.ios.hatches.standalone".into()),
@@ -475,6 +473,14 @@ pub fn check_ios_bundles(
         if is_new(&message) {
             refusals.push(app_error(None, message, None));
         }
+    }
+    if let Some(session) = session {
+        refusals.extend(unlinked_providers(
+            transport.as_deref(),
+            plan,
+            &manifest,
+            session,
+        ));
     }
     if standalone && !check_links {
         if let Err(message) = link::check_decorations(plan, exact_core_plan::AdmissionHost::UIKit) {
