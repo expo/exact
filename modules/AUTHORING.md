@@ -2354,7 +2354,7 @@ See the [Mac signing steps](https://exact.expo.dev/docs/reference/app-json/hosts
 Run `exact module install group-storage` in each app. The installer binds
 the module to one root. The app can sign for other groups too.
 
-On iOS, [list the extensions that share the module’s group](../contract/reference/APP-JSON.md#share-files-between-ios-apps)
+On iOS, [list the extensions that share the module’s group](https://exact.expo.dev/docs/reference/app-json/hosts-and-release#share-files-between-ios-apps)
 to give a widget or keyboard access to that container. Run
 `exact check ios --sdk device --json` and look up each bundle ID under
 `result.bundle_requirements` to see its grants, entitlements and plist entries.
