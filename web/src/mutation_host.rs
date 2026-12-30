@@ -294,30 +294,24 @@ pub(super) fn checkpoint(
     instances: Option<&crate::routes::InstanceSlots<'_>>,
 ) -> Checked<String> {
     let (save, restore) = pick(late, ("initialized,", "initialized=saved.initialized;"));
-    let (locals, rollback) = match instances {
-        Some(slots) if slots.keeps() => (
-            ",kept:keptBegin(),instances:structuredClone(routeLocals)",
-            "routeLocals=saved.instances;keptFinish(saved.kept,true);",
-        ),
-        Some(_) => (
-            ",instances:structuredClone(routeLocals)",
-            "routeLocals=saved.instances;",
-        ),
-        None => ("", ""),
-    };
-    // Without the request fields the preceding slot or control already ends in a comma.
-    let locals = if local {
-        locals.trim_start_matches(',')
-    } else {
-        locals
-    };
+    // Like root slots, Contract values are immutable. Only their cells change
+    // during a turn, including the mutation owner and its current arguments.
+    let mut locals = String::new();
+    let mut rollback = String::new();
+    if let Some(slots) = instances {
+        locals.push_if(!local, ",");
+        locals.push_if(slots.keeps(), "kept:keptBegin(),");
+        locals.push_str("instances:[...routeLocals].map(([k,v])=>[k,{...v}])");
+        rollback.push_str("routeLocals=new Map(saved.instances);");
+        rollback.push_if(slots.keeps(), "keptFinish(saved.kept,true);");
+    }
     crate::control_emission::parts(
         template,
         &[
             ("late-save", save),
             ("late-restore", restore),
-            ("instance-save", locals),
-            ("instance-restore", rollback),
+            ("instance-save", &locals),
+            ("instance-restore", &rollback),
         ],
     )
 }

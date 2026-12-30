@@ -426,6 +426,9 @@ impl<'a> NodeContext<'a> {
             root_background: view.parent.is_none(),
             document_root,
         };
+        if plan.marked_scroller(node_site) {
+            attrs.push("'data-exact-scroll':''".into());
+        }
         if crate::scroll_start::opens_at_end(plan, node_site, &node) {
             attrs.push(format!("'{}':''", crate::scroll_start::ATTRIBUTE));
         }

@@ -470,6 +470,16 @@ exact build macos --release --profile direct --dmg \
 - Use either a saved profile or a key. Exact refuses `--notary-profile` in a signed direct release while any of these variables has a value.
 - Notarization needs the `direct` profile, which is the default, and a Developer ID Application certificate in `--sign-identity`. With another certificate, Exact refuses the notarization options and skips the variables with a notice.
 
+If `host.macos.widgetBundle` shares an App Group such as `group.org.example.shelf`, enable it for both `org.example.shelf` and `org.example.shelf.widgets`. For Contract widgets that save values without a team prefix, enable `group.<bundle-id>.widgets` for both bundles. Set `IDENTITY` to the signing identity on both Mac profiles. Use two development profiles that include the same Mac or two Developer ID profiles.
+
+```sh
+exact build macos --release --sign-identity "$IDENTITY" \
+  --provisioning-profile Shelf.provisionprofile \
+  --provisioning-profile Widgets.provisionprofile
+```
+
+Exact matches the profiles by application identifier in either order. It checks the groups and certificate before compiling native code, embeds each profile in its bundle and signs and verifies the widget before the app. To sign both yourself, use `exact build macos --release --unsigned` and follow [the widget signing steps](../../../@main/contract/reference/APP-JSON.md#your-own-widgetkit-extension).
+
 To send a zip in place of the disk image, make it with `ditto -c -k --norsrc --noextattr --keepParent MyApp.app MyApp.zip`. Without `--norsrc --noextattr`, the zip can hold extended attributes as `._` files, and `unzip` leaves them in the app, which breaks its signature.
 
 For the Mac App Store, set `categories` in `app.json`, for example `"categories": ["productivity"]`. Exact writes the first category it recognizes for Apple platforms to `LSApplicationCategoryType`. Use a Mac App Store profile and the two signing identities for the same team.

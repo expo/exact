@@ -4,7 +4,7 @@ use crate::{
     vocab::{PropId, StyleId},
     Links, ThemeLink, IMAGES, PAINT_ORDER,
 };
-use alloc::vec::Vec;
+use alloc::{borrow::Cow, vec::Vec};
 use exact_core::{
     layout_seam::LayoutKind,
     scene_delta::Field,
@@ -164,34 +164,71 @@ pub fn surface_colour(p: &Plan, arg: SurfaceArgsId) -> Option<&str> {
 /// What a [`surface_colour`] stands for.
 pub struct SurfaceColour<'p> {
     /// A token's value, or the colour or role itself.
-    pub value: &'p str,
+    pub value: Cow<'p, str>,
     /// The design's colour for the role that `value` names.
-    pub own: Option<&'p str>,
+    pub own: Option<Cow<'p, str>>,
 }
 
-/// None for a token or a role that follows a mode or a dial.
-pub fn surface_colour_value<'p>(p: &'p Plan, text: &'p str) -> Option<SurfaceColour<'p>> {
-    let fixed = |row: &ThemeRow| {
+/// `varying` answers for a row that follows a mode or a dial, by its place in the theme.
+pub fn surface_colour_value<'p>(
+    p: &'p Plan,
+    text: &'p str,
+    varying: impl Fn(usize) -> Option<Cow<'p, str>>,
+) -> Option<SurfaceColour<'p>> {
+    let row = |at: usize| {
+        let row = &p.theme[at];
         let value = p.str(row.value);
-        (row.slices.len == 0 && !value.contains("var(")).then_some(value)
+        if row.slices.len != 0 || value.contains("var(") {
+            return varying(at);
+        }
+        Some(Cow::Borrowed(value))
     };
     if let Some((value, own)) = text.split_once('=') {
-        let own = Some(own);
-        return Some(SurfaceColour { value, own });
+        return Some(SurfaceColour {
+            value: value.into(),
+            own: Some(own.into()),
+        });
     }
-    let value = match entry_of(p, text, |k| k == 0) {
+    let named = |r: &ThemeRow| r.kind == 0 && row_name(p, r) == text;
+    let value = match p.theme.iter().position(|r| named(&r)) {
         // The design's colour for a role is a row with the role's name.
-        Some(row) if !p.str(row.role).is_empty() => p.str(row.role),
-        Some(row) => fixed(row)?,
-        None => text,
+        Some(at) if !p.str(p.theme[at].role).is_empty() => p.str(p.theme[at].role).into(),
+        Some(at) => row(at)?,
+        None => text.into(),
     };
-    let bare = |name: &'p str| name.strip_prefix("-exact-").unwrap_or(name);
-    let named = |r: &&ThemeRow| bare(p.str(r.role)).eq_ignore_ascii_case(bare(value));
-    let own = match p.theme.iter().find(named) {
-        Some(row) => Some(fixed(row)?),
+    fn bare(name: &str) -> &str {
+        name.strip_prefix("-exact-").unwrap_or(name)
+    }
+    let gives = |r: &ThemeRow| bare(p.str(r.role)).eq_ignore_ascii_case(bare(&value));
+    let own = match p.theme.iter().position(|r| gives(&r)) {
+        Some(at) => Some(row(at)?),
         None => None,
     };
     Some(SurfaceColour { value, own })
+}
+
+/// What a [`surface_colour`] stands for in each mode, as the design writes it.
+pub fn surface_colours<'p>(p: &'p Plan, text: &'p str) -> impl Iterator<Item = SurfaceColour<'p>> {
+    let modes = p.theme.iter().map(|row| row.slices.len).max();
+    (0..modes.unwrap_or(0).max(1)).filter_map(move |tuple| {
+        surface_colour_value(p, text, |at| {
+            let row = &p.theme[at];
+            let value = match row.slices.len {
+                0 => row.value,
+                _ => p.theme_slices[(row.slices.start + tuple) as usize].value,
+            };
+            Some(p.str(value).into())
+        })
+    })
+}
+
+/// The place in `COLOR_ROLES` of the role that `value` names.
+pub fn surface_role(value: &str) -> Option<usize> {
+    let name = value.strip_prefix("-exact-").unwrap_or(value);
+    exact_schema::COLOR_ROLES.iter().position(|role| {
+        role.name.eq_ignore_ascii_case(name)
+            || (!role.alias.is_empty() && role.alias.eq_ignore_ascii_case(value))
+    })
 }
 
 /// The RGBA of a hex colour, or of the side of a `light-dark(#hex, #hex)` pair.

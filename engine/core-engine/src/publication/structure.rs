@@ -316,23 +316,29 @@ impl Built {
         last: &Projection,
         pushed: &BTreeSet<u64>,
         scene: &exact_scene::Snapshot,
+        same_properties: impl Fn(u32) -> bool,
     ) -> bool {
         let Some(nav) = &last.nav else { return false };
         if !self.rows.entries.is_empty()
             || !self.backs.is_empty()
             || self.removals.iter().any(|r| r.table == Table::Entry as u32)
+            || !nav.keeps_routes(&self.removed, pushed)
         {
             return false;
         }
-        let rebuilt: Vec<u32> = self.rebuilt.iter().map(|&(_, n, ..)| n).collect();
-        self.nav_unchanged = nav.unchanged(
-            &self.removed,
-            &rebuilt,
-            &self.nav_updates,
-            pushed,
-            &last.tables.sides,
-            scene,
-        );
+        let reads = crate::tab_bar::BarReads::new(nav, &last.tables.sides, scene);
+        self.nav_unchanged = self
+            .nav_updates
+            .iter()
+            .all(|(node, update)| reads.keeps_update(*node, update))
+            && self.rebuilt.iter().all(|(_, node, _, children)| {
+                !reads.reads_change(*node, || children.is_none() && same_properties(*node))
+            });
+        if self.nav_unchanged {
+            // Only the page publishes its bar. A row rebuild leaves it out.
+            self.rebuilt_removals
+                .retain(|r| r.table != Table::Chrome as u32);
+        }
         self.nav_unchanged
     }
 
@@ -1045,18 +1051,11 @@ impl<const SELECT: u32> Sites<SELECT> {
         core: &exact_core_plan::paint::Reader<'_>,
         host: &HostRow,
         site: Site,
-        nav_children: Option<&[u32]>,
         built: &mut Built,
     ) -> Result<(), String> {
         let node = host.node;
         if const { SELECT & exact_core_plan::NATIVE_BAR != 0 } && self.navigation {
-            let update = crate::native::Navigation::extract(
-                node,
-                &host.row,
-                site,
-                &self.plan,
-                nav_children.map(<[u32]>::to_vec),
-            )?;
+            let update = crate::native::Navigation::extract(node, &host.row, site, &self.plan)?;
             built.nav_updates.push((node, update));
         }
         if self.has_dialogs() {
@@ -1128,7 +1127,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             };
             let site = self.row_site(core, &host)?;
             #[cfg(exact_native)]
-            self.stage_native_host(core, &host, site.1, Some(&host.children), built)?;
+            self.stage_native_host(core, &host, site.1, built)?;
             let sides = built.fresh_rows.get_or_insert_with(Box::default);
             #[cfg(exact_native)]
             {
@@ -1172,7 +1171,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         let site = self.row_site(core, &host)?;
         #[cfg(exact_native)]
         {
-            self.stage_native_host(core, &host, site.1, children.as_deref(), built)?;
+            self.stage_native_host(core, &host, site.1, built)?;
             let reordered = children.is_some();
             built.list_changed |=
                 self.reorder && self.reads_reorder(core, numbers, last, &host.row, reordered);

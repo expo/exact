@@ -92,7 +92,7 @@ The prebuilt development host cannot do everything a built app can. For most of 
 - [`notificationclick`](../../../@main/modules/PACKAGES.md#hear-a-reminder-tap), which runs an action when a person taps a reminder that has no `tapUrl`.
 - `keychainGroups`, `appGroups`, `mailClient` or `associatedDomains` under `host.ios` in an app that uses no Swift or Rust provider. The error names the build to run instead.
 - An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret).
-- `wakelock`, `scroll-start="end"` or [`keep-mounted`](../interactions.md#long-and-grouped-lists) on a virtualized list, collections, declared game worlds or `surfaces`.
+- `wakelock`, [`keep-mounted`](../interactions.md#long-and-grouped-lists) on a virtualized list, collections, declared game worlds or `surfaces`.
 - An [`iframe`](../contract-grammar.md#open-a-document-where-the-person-left-it) with a document of the app. `exact check ios` refuses it in an app that uses a collection, draws a canvas or declares a game world.
 - The [`resize`, `intersect` and `truncationchange` events](../contract-grammar.md#scrolling-and-layout) of an element. For the size of the window alone, read `exactViewport()`. To load more rows, use `reachend` on a virtualized list. `exact check ios` also refuses these events in an app that uses a collection, draws a canvas or declares a game world.
 - Text styles that need the standalone text renderer, such as `text-wrap="balance"` and `shape-outside`. `exact check ios` warns about each one and gives its line, and `--strict` leaves the warnings out because a standalone app draws them. `overflow-wrap="anywhere"` works on a `text` that is not inside another `text`.
@@ -128,7 +128,7 @@ component Words:
       text value
       button "Archive first word" press=archiveFirst
 
-preview "Three words"(setup="words/threeWords"):
+preview "Three words"(setup="words/threeWords", width=320, height=400, scheme="dark", text-scale=1.5, reduced-motion=true):
   Words()
 
 preview "Empty"(setup="words/empty"):
@@ -137,7 +137,7 @@ preview "Empty"(setup="words/empty"):
 
 Put each function in the module's `previews/` folder. These functions also work [on macOS](macos.md#run-the-app).
 
-A preview with `setup` opens at the Simulator's own size, appearance and text size, whatever its options say. On macOS it follows them.
+Save a change to `width`, `height`, `scheme`, `text-scale` or `reduced-motion` to update the open preview without running setup again. Leave only `setup="words/threeWords"` to return to the Simulator’s display settings.
 
 ```swift modules/words/previews/threeWords.swift
 import Foundation

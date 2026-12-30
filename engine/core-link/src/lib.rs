@@ -362,8 +362,10 @@ fn link_product<const EMIT: bool>(
     }
     native::require_presenters(p, native_target)?;
     let any = matches!(reach, Reach::Expressions | Reach::Development);
-    let session =
-        reach == Reach::Expressions || exact_core_plan::needs_session(p, used, base_links.opcodes);
+    let visible = android && exact_core_plan::visibility::selected(used) && canvas_visibility(p);
+    let session = visible
+        || reach == Reach::Expressions
+        || exact_core_plan::needs_session(p, used, base_links.opcodes);
     let mut out = native::body_links(p, session, any)?;
     if any || p.fetches.iter().any(|row| !p.str(row.body).is_empty()) {
         out.push_str(exact_plan::code_links::REQUEST_BODIES);
@@ -669,6 +671,7 @@ fn link_product<const EMIT: bool>(
     if android && unread_filter {
         return Err(ANDROID_FILTER_REPAIR.into());
     }
+    let motion_permission = has("send.@requestPermission");
     let mut data = "None".to_owned();
     if uses_data {
         let local = p
@@ -684,7 +687,8 @@ fn link_product<const EMIT: bool>(
         } else if !has("opcode.Send") {
             "READS"
         } else {
-            let call_sends = has("send.sources") || has("send.@share") || activity;
+            let call_sends =
+                has("send.sources") || has("send.@share") || motion_permission || activity;
             match (call_sends, has("send.scheduled")) {
                 (true, true) => "SOURCES",
                 (true, false) => "CALL_SENDS",
@@ -811,9 +815,12 @@ fn link_product<const EMIT: bool>(
     }
     let placed =
         host == AdmissionHost::AppKit && plan::native_tables::plan_uses_menu_placement(p, "status");
-    if !own.is_empty() || placed {
+    if !own.is_empty() || placed || visible {
         let base = if panels { "TAB_COLUMNS" } else { "COLUMNS" };
         own = format!("exact_core_plan::ColumnLink {{ {own}..exact_core_plan::{base} }}");
+        if visible {
+            own.push_str(".with_canvas_visibility()");
+        }
         own = match placed {
             true => format!("Some(&const {{ {own}.with_status_items() }})"),
             false => format!("Some(&{own})"),
@@ -867,6 +874,7 @@ fn link_product<const EMIT: bool>(
     select(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
+            || motion_permission
             || apple && (has("command.openURL.reply") || has("command.canOpenURL"))
             || (apple || android) && has("command.showPicker")
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
@@ -903,4 +911,17 @@ fn link_product<const EMIT: bool>(
         native::shrink_text(&mut out);
     }
     Ok((out, uses_data, property_mask))
+}
+
+/// Literal measurement boxes already hide through the passive text projection.
+pub fn canvas_visibility(plan: &Plan) -> bool {
+    let mut index = Default::default();
+    let mounts: exact_core_plan::Mounts<'_> = exact_core_plan::Mounts::new(plan, &mut index);
+    let leaf = exact_core_plan::leaf_test(plan);
+    let passive = mounts.hidden_content(&leaf);
+    plan.nodes.iter().enumerate().any(|(i, node)| {
+        exact_core_plan::node_bindings(plan, &node)
+            .any(|b| exact_core_plan::visibility::declaration(&b))
+            && !passive(exact_plan::NodesId(i as u32))
+    })
 }
