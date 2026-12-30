@@ -844,8 +844,8 @@ ${more}`;
   url "https://items.example/list"
 routes nav:
   form "/" Form render=build:
-    home "/home" Home render=build:
-      far "/home/far" Far render=build
+    home "/start" Home render=build:
+      far "/start/far" Far render=build
 component App:
   resource rows = items() as shape string[] else empty()
   view:
@@ -870,7 +870,7 @@ component Far:
     column testId="far":
       text "Far"
 `);
-    for (const [start, expected] of [['/home', ['visible,false', null]], ['/home/far', [null, 'visible,false']]]) {
+    for (const [start, expected] of [['/start', ['visible,false', null]], ['/start/far', [null, 'visible,false']]]) {
       const page = {...product, html: readFileSync(join(product.out, start, 'index.html'), 'utf8')};
       await withPage(page, async ({evaluate}) => {
         expect(await evaluate("get('form')"), start).toBe(null);
