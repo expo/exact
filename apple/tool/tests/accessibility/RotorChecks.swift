@@ -266,3 +266,9 @@ extension AccessibilityChecks {
     poll()
   }
 }
+
+private func listRotor(_: some UIView, _: UIView, _: UInt32, _: UInt32, _: String)
+  -> UIAccessibilityCustomRotor
+{
+  preconditionFailure("The rotor fixture must link the list reader")
+}
