@@ -23,6 +23,10 @@ required-features = ["headless"]
 name = "frames"
 required-features = ["frames"]
 
+[[test]]
+name = "app_code"
+required-features = ["app-code-http", "app-code-direct", "app-http"]
+
 [dependencies]
 base64 = { version = "0.23", optional = true }
 contract = { path = "../../contract/cli", optional = true, default-features = false }
@@ -40,7 +44,9 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 rustls-platform-verifier = { version = "0.7", optional = true }
 exact-fs = { path = "../../fs", optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
+exact-library-session = { path = "../../app-library/session", optional = true }
 exact-service-http = { path = "../../services/http", optional = true }
+sha2 = { version = "0.10", optional = true }
 exact-js-value = { path = "../../js/value", optional = true }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
 url = { version = "2", optional = true }
@@ -80,7 +86,6 @@ gstreamer = { version = "0.24", optional = true }
 gstreamer-app = { version = "0.24", optional = true }
 qrcodegen = { version = "=1.8.0", optional = true }
 exact-engine-origin = { path = "../../engine/origin", optional = true }
-sha2 = {version = "0.10", optional=true}
 exact-sdui-host = { path = "../../sdui/host", optional = true }
 exact-sdui-server = { path = "../../sdui/server", optional = true }
 exact-sdui-wire = { path = "../../sdui/wire", optional = true }
@@ -127,6 +132,9 @@ exact-module-door = { path = "../../modules/door" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-plan-observe = { path = "../../plan/observe" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
+exact-js-ts-build = { path = "../../js/ts-build" }
+exact-library-build = { path = "../../app-library/build" }
+exact-toolchain-api = { path = "../../toolchain/api" }
 exact-auth-test-idp = { path = "../../auth/test-idp" }
 libloading = "0.8"
 exact-data-actor-api = { path = "../../data/actor-api" }
@@ -272,10 +280,20 @@ world-provider = ["world-trial"]
 swarm-trial = ["world-trial"]
 plant-trial = ["world-trial"]
 script-worker = ["dep:exact-js-ibex", "dep:exact-service-http"]
+# Compiled app code (`app.rs`, `app.c`) loaded as a shared library (LLP 1279).
+app-code = ["dep:exact-library-session", "dep:sha2"]
+# Outbound HTTP for compiled app code under `net.fetch` grants, without a JavaScript engine.
+app-code-http = ["app-code", "http-tls", "exact-library-session/http", "dep:exact-service-http"]
+# Direct functions (`exact:app` and `exact:table`) called from `app.ts` into `app.rs`.
+app-code-direct = ["app-code", "script-worker", "exact-js-ibex/direct"]
 # Send what app.ts asks of `exact:http` (LLP 1209.001 D1).
 app-http = ["script-worker", "http-tls", "dep:exact-fs", "exact-service-http/reply-files"]
 script = ["commands", "exact-linux-api/script", "script-worker"]
 script-http = ["script", "app-http"]
+desktop-app-code = ["commands", "app-code", "exact-linux-api/app-code"]
+desktop-app-code-http = ["desktop-app-code", "app-code-http"]
+desktop-script-app-code = ["desktop-app-code", "script", "app-code-direct", "exact-linux-api/script-app-code"]
+desktop-script-app-code-http = ["desktop-script-app-code", "script-http", "app-code-http"]
 documents = ["script", "dep:sha2"]
 account = ["exact-linux-api/account", "exact-secrets/linux-service", "dep:url", "origin", "reads", "dep:exact-auth-door", "dep:exact-auth-oauth", "dep:exact-secrets"]
 origin = ["desktop", "exact-linux-api/collections", "dep:exact-store-api", "dep:exact-engine-origin", "dep:exact-origin-start", "dep:exact-origin-state", "dep:exact-partition-writer", "dep:exact-store-file-host", "dep:exact-collection-door", "dep:getrandom"]
@@ -313,6 +331,30 @@ test = false
 name = "exact-linux-documents-motion"
 path = "src/documents_motion_main.rs"
 required-features = ["documents"]
+test = false
+
+[[bin]]
+name = "exact-linux-app-code"
+path = "src/app_code_main.rs"
+required-features = ["desktop-app-code"]
+test = false
+
+[[bin]]
+name = "exact-linux-app-code-http"
+path = "src/app_code_http_main.rs"
+required-features = ["desktop-app-code-http"]
+test = false
+
+[[bin]]
+name = "exact-linux-script-app-code"
+path = "src/script_app_code_main.rs"
+required-features = ["desktop-script-app-code"]
+test = false
+
+[[bin]]
+name = "exact-linux-script-app-code-http"
+path = "src/script_app_code_http_main.rs"
+required-features = ["desktop-script-app-code-http"]
 test = false
 
 [[bin]]

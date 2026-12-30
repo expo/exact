@@ -432,6 +432,10 @@ fn detect_refuses_multiple_compiled_files_and_unsupported_hosts() {
     assert!(detect_for(dir.path(), Host::Web)
         .unwrap_err()
         .contains("app.swift"));
+    for (host, name) in [(Host::Linux, "Linux"), (Host::Windows, "Windows")] {
+        let err = detect_for(dir.path(), host).unwrap_err();
+        assert!(err.contains("app.swift") && err.contains(name), "{err}");
+    }
 
     fs::remove_file(dir.path().join("app.swift")).unwrap();
     fs::write(
@@ -447,6 +451,100 @@ fn detect_refuses_multiple_compiled_files_and_unsupported_hosts() {
     assert!(detect_for(dir.path(), Host::Ios)
         .unwrap_err()
         .contains("app.kt"));
+    for (host, name) in [(Host::Linux, "Linux"), (Host::Windows, "Windows")] {
+        let err = detect_for(dir.path(), host).unwrap_err();
+        assert!(err.contains("app.kt") && err.contains(name), "{err}");
+    }
+    assert_eq!(
+        CrateType::StaticLib.artifact("x86_64-pc-windows-msvc"),
+        "exact_app_code.lib"
+    );
+    assert_eq!(
+        CrateType::StaticLib.artifact("x86_64-unknown-linux-gnu"),
+        "libexact_app_code.a"
+    );
+}
+
+#[test]
+fn check_desktop_refuses_unsupported_combinations_and_names_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let sources = vec!["notes".to_owned(), "addNote".to_owned()];
+    let empty_manifest = serde_json::json!({"app":{"id":"dev.exact.notes","name":"Notes"}});
+    fs::write(app.join("app.rs"), APP).unwrap();
+
+    for host in [Host::Linux, Host::Windows] {
+        let info = check_desktop(app, host, &empty_manifest, &sources, false)
+            .unwrap()
+            .unwrap();
+        assert!(info.used);
+        assert_eq!(info.owned, ["notes", "addNote"]);
+        assert!(info.script_sources.is_empty());
+
+        let coll = check_desktop(app, host, &empty_manifest, &sources, true).unwrap_err();
+        assert!(
+            coll.contains("app.rs") && coll.contains("collection"),
+            "{coll}"
+        );
+
+        fs::write(app.join("delivery.json"), "{}").unwrap();
+        let del = check_desktop(app, host, &empty_manifest, &sources, false).unwrap_err();
+        assert!(
+            del.contains("app.rs") && del.contains("delivery.json"),
+            "{del}"
+        );
+        fs::remove_file(app.join("delivery.json")).unwrap();
+
+        let rust_pkg = serde_json::json!({"rust":{"module":{"package":"notes-logic"}}});
+        let legacy = check_desktop(app, host, &rust_pkg, &sources, false).unwrap_err();
+        assert!(
+            legacy.contains("app.rs") && legacy.contains("rust.module.package"),
+            "{legacy}"
+        );
+
+        let actor = serde_json::json!({"dataActor":{"sources":["notes"]}});
+        let actor_err = check_desktop(app, host, &actor, &sources, false).unwrap_err();
+        assert!(
+            actor_err.contains("app.rs") && actor_err.contains("dataActor"),
+            "{actor_err}"
+        );
+
+        let missing = check_desktop(
+            app,
+            host,
+            &empty_manifest,
+            &["notes".to_owned(), "other".to_owned()],
+            false,
+        )
+        .unwrap_err();
+        assert!(
+            missing.contains("other") && missing.contains("app.rs"),
+            "{missing}"
+        );
+    }
+
+    let store = serde_json::json!({"host":{"linux":{"store":{"path":"a"}}}});
+    let store_err = check_desktop(app, Host::Linux, &store, &sources, false).unwrap_err();
+    assert!(
+        store_err.contains("app.rs") && store_err.contains("host.linux.store"),
+        "{store_err}"
+    );
+
+    let updates = serde_json::json!({"host":{"linux":{"updates":{"url":"https://a.test"}}}});
+    let upd_err = check_desktop(app, Host::Linux, &updates, &sources, false).unwrap_err();
+    assert!(
+        upd_err.contains("app.rs") && upd_err.contains("host.linux.updates"),
+        "{upd_err}"
+    );
+
+    // Non-Rust file names app.c in every refusal.
+    fs::remove_file(app.join("app.rs")).unwrap();
+    fs::write(app.join("app.c"), APP_C).unwrap();
+    let coll_c = check_desktop(app, Host::Windows, &empty_manifest, &sources, true).unwrap_err();
+    assert!(
+        coll_c.contains("app.c") && coll_c.contains("collection"),
+        "{coll_c}"
+    );
 }
 
 #[test]

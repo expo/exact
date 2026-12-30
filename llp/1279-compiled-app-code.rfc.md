@@ -163,6 +163,7 @@ In Chrome, a source in Rust or C answered in 3.2 to 3.6 µs and a direct functio
   The new file is marked read-only before it is loaded, which
   [Android 17 requires](https://developer.android.com/about/versions/17/behavior-changes-17). Kotlin is loaded as a DEX file, which has had the same rule
   [since Android 14](https://developer.android.com/about/versions/14/behavior-changes-14). A release build with `app.kt` adds keep rules so R8 does not rename or strip the JNI bridge (`exact.app.JniBridge`, `exact.app.JniSession`) or the generated `ExactAppEntry` class.
+- **On Linux and Windows** the prebuilt presenter or runner loads `libexact_app_code.so` or `exact_app_code.dll` beside `app.exact` after verifying the SHA-256 digest sealed in `app.exact` (on Windows via `LoadLibraryExW` with `LOAD_LIBRARY_SEARCH_SYSTEM32` against a statically linked MSVC CRT). `exact dev` rebuilds only the shared library and `app.exact`, restarts the prebuilt presenter or runner, and restores `persist` state and routed navigation snapshots. On Windows, 10 edits of `app.rs` through `exact dev windows` took 0.71 s median and 0.73 s at the 95th percentile from save to a request from the new process; on a heavily loaded shared Linux host (load 56–72 on 24 cores), 10 edits of `app.rs` through `exact dev linux` took 4.00 s median (1.93 s minimum, 24.80 s p95 under shared load).
 - **On an iPhone** an app cannot load new machine code in the ordinary way. LLP 1229 D2 allows only a WebAssembly file here.
   An iPhone app cannot restart itself either, so it opens a new session in the same process, and the installed native library stays unused. The interpreter
   is part of the development app and never of a release. It has limits on memory and on instructions. `exact dev` builds the WebAssembly form when it installs the app, so that code
@@ -299,15 +300,16 @@ outside the engine makes it pleasant to use. The engine contains nothing about a
 
 | Language | Built here as a native library | Web | An edit on an iPhone |
 |---|---|---|---|
-| Rust, C, C++ | macOS, iPhone, Android | Plain | Interpreted |
+| Rust, C | macOS, iPhone, Android, Linux (`app.rs`, `app.c`), Windows (`app.rs`, `app.c`) | Plain | Interpreted |
+| C++ | macOS, iPhone, Android | Plain | Interpreted |
 | Zig 0.15 | macOS, iPhone, Android | Plain | Interpreted |
 | [Blood](https://github.com/anomalyco/blood) 0.0.26 | macOS, iPhone, Android | Plain, from its documentation | Interpreted, not tried |
 | Laser S | macOS. Its C compiled for the phones | Plain | Interpreted, not tried |
 | [Alien](https://github.com/alienlang/alien) 0.1.1 | macOS, iPhone, Android, without its collector | From its documentation | Not tried |
-| Swift | macOS 15+, iPhone iOS 18+ (`app.swift`) | Refused | Interpreted, not tried |
+| Swift | macOS 15+, iPhone iOS 18+ (`app.swift`); refused on Android, Linux and Windows | Refused | Interpreted, not tried |
 | Go 1.26 | macOS, iPhone, Android | Plain, 1.8 MB for an empty library | Interpreted, not tried |
 | C# (.NET 10 Native AOT) | macOS, iPhone, Android, which [its maker calls experimental](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/) | Not tried | An install |
-| Kotlin | Android (`app.kt`), on the platform's runtime | [Browser](https://kotlinlang.org/docs/wasm-faq.html) (`app.kt`) | An install |
+| Kotlin | Android (`app.kt`), on the platform's runtime; refused on macOS, iPhone, Linux and Windows | [Browser](https://kotlinlang.org/docs/wasm-faq.html) (`app.kt`) | An install |
 
 - **Go and C# wait until someone wants to write an app in them.** Each needs a package, the suite on every host and upkeep, and brings a large runtime.
 - **Swift and Kotlin are for every host,** and not only for their own.

@@ -85,6 +85,8 @@ pub struct Standard {
     pub place: Option<exact_windows::place::Read>,
     #[cfg(feature = "script")]
     pub script: Option<exact_windows::Script<std::sync::Arc<exact_windows::AppFiles>>>,
+    #[cfg(feature = "app-code")]
+    pub app_code: Option<exact_windows::AppCode>,
     #[cfg(feature = "modules")]
     pub modules: Option<exact_windows::modules::Services>,
     #[cfg(feature = "queries")]
@@ -137,13 +139,17 @@ impl Standard {
 }
 
 impl Calls for Standard {
-    #[cfg(any(feature = "modules", feature = "script"))]
+    #[cfg(any(feature = "modules", feature = "script", feature = "app-code"))]
     fn cancellable() -> bool {
         true
     }
 
-    #[cfg(any(feature = "modules", feature = "script"))]
+    #[cfg(any(feature = "modules", feature = "script", feature = "app-code"))]
     fn cancel(&mut self, key: u64) {
+        #[cfg(feature = "app-code")]
+        if let Some(app_code) = &mut self.app_code {
+            app_code.cancel(key);
+        }
         #[cfg(feature = "modules")]
         if let Some(modules) = &mut self.modules {
             modules.cancel(key);
@@ -156,6 +162,26 @@ impl Calls for Standard {
         if let Some(script) = &mut self.script {
             script.cancel(key);
         }
+    }
+
+    #[cfg(feature = "app-code")]
+    fn call_bytes(&mut self, source: &str, args: &[u8], answer: Answer) -> Option<Answer> {
+        if let Some(app_code) = &mut self.app_code {
+            return app_code.call_bytes(source, args, answer);
+        }
+        Some(answer)
+    }
+
+    #[cfg(feature = "app-code")]
+    fn poll(&mut self) {
+        if let Some(app_code) = &mut self.app_code {
+            app_code.poll();
+        }
+    }
+
+    #[cfg(feature = "app-code")]
+    fn dev_nav_dir(&self) -> Option<&std::path::Path> {
+        self.app_code.as_ref().and_then(|c| c.dev_nav_dir())
     }
 
     fn call(&mut self, source: &str, args: &[Value], answer: Answer) {
@@ -219,14 +245,29 @@ impl Sources for Standard {
     const NAMES: &'static [&'static str] = &[];
     const DATA: bool = true;
 
-    #[cfg(any(feature = "queries", feature = "script"))]
+    #[cfg(any(feature = "queries", feature = "script", feature = "app-code"))]
     fn answers(&self, _name: &str) -> bool {
+        #[cfg(feature = "app-code")]
+        if self.app_code.as_ref().is_some_and(|c| c.answers(_name))
+            || self
+                .app
+                .as_ref()
+                .and_then(|a| a.app_code.as_ref())
+                .is_some_and(|c| c.sources.iter().any(|s| s == _name))
+        {
+            return true;
+        }
         #[cfg(feature = "queries")]
         if let Some(queries) = &self.queries {
             return queries.names.contains(&_name);
         }
         #[cfg(feature = "script")]
-        if self.script.is_some() {
+        if self.script.is_some()
+            || self
+                .app
+                .as_ref()
+                .is_some_and(|a| a.script && !a.module.is_empty())
+        {
             return true;
         }
         false
@@ -329,6 +370,7 @@ pub fn check(bytes: &[u8], runner: Runner) -> Result<(App, Plan, Standard), Stri
 #[cfg(any(windows, test))]
 fn load(
     runner: Runner,
+    _request: Request,
     embedded: Option<&[u8]>,
     named: Option<PathBuf>,
     link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
@@ -337,11 +379,25 @@ fn load(
         if named.is_some() {
             return Err("This executable contains its own app. Omit the package path.".into());
         }
+        #[cfg(feature = "app-code")]
+        {
+            let dir = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(PathBuf::from));
+            return check_linked_for(bytes, runner, _request, dir.as_deref(), link);
+        }
+        #[cfg(not(feature = "app-code"))]
         return check_linked(bytes, runner, link);
     }
     let program = std::env::current_exe().map_err(|e| e.to_string())?;
     let path = named.unwrap_or_else(|| program.with_file_name(PACKAGE));
     let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    #[cfg(feature = "app-code")]
+    {
+        let dir = path.parent().map(PathBuf::from);
+        check_linked_for(&bytes, runner, _request, dir.as_deref(), link)
+    }
+    #[cfg(not(feature = "app-code"))]
     check_linked(&bytes, runner, link)
 }
 
@@ -353,7 +409,11 @@ fn portable_load_uses_only_the_embedded_package() {
     let plan = contract::compile("component App:\n  view:\n    text \"Meter\"\n").unwrap();
     let runner = admit(&plan, &app).unwrap();
     let bytes = encode(&app, &plan, &Art::default()).unwrap();
-    let read = |named| load(runner, Some(&bytes), named, |_, _, _| Ok(()));
+    let read = |named| {
+        load(runner, Request::Verify, Some(&bytes), named, |_, _, _| {
+            Ok(())
+        })
+    };
     assert_eq!(read(None).unwrap().0.id, app.id);
     assert!(read(Some("other.exact".into()))
         .err()
@@ -367,7 +427,21 @@ pub fn check_linked(
     runner: Runner,
     link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
 ) -> Result<(App, Plan, Standard), String> {
+    check_linked_for(bytes, runner, Request::Open, None, link)
+}
+
+fn check_linked_for(
+    bytes: &[u8],
+    runner: Runner,
+    _request: Request,
+    _package_dir: Option<&std::path::Path>,
+    link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
+) -> Result<(App, Plan, Standard), String> {
     let (app, plan, _art) = exact_windows_api::decode(bytes, runner)?;
+    #[cfg(feature = "app-code")]
+    let _has_app_code = app.app_code.is_some();
+    #[cfg(not(feature = "app-code"))]
+    let _has_app_code = false;
     let mut page = Standard {
         #[cfg(feature = "surfaces")]
         surface: None,
@@ -392,10 +466,12 @@ pub fn check_linked(
         #[cfg(feature = "standard")]
         place: None,
         #[cfg(feature = "script")]
-        script: match app.script && exact_core_plan::has_app_sources(&plan) {
+        script: match app.script && !_has_app_code && exact_core_plan::has_app_sources(&plan) {
             true => Some(exact_windows::Script::sending(&plan, app.module.clone())?),
             false => None,
         },
+        #[cfg(feature = "app-code")]
+        app_code: None,
         #[cfg(feature = "modules")]
         modules: None,
         #[cfg(feature = "queries")]
@@ -403,6 +479,43 @@ pub fn check_linked(
         #[cfg(feature = "web")]
         web: Some(web(&app, _art.documents)?),
     };
+    #[cfg(feature = "app-code")]
+    if let Some(code) = &app.app_code {
+        let dir = _package_dir.ok_or("Missing folder for exact_app_code.dll")?;
+        let lib_path = dir.join(exact_windows_api::APP_CODE_FILE);
+        code.check(&lib_path)?;
+        if _request == Request::Verify {
+            #[cfg(feature = "script-app-code")]
+            if app.script && exact_core_plan::has_app_sources(&plan) {
+                exact_windows::Script::<std::sync::Arc<exact_windows::AppFiles>>::verify_sending_with_direct(
+                    &plan,
+                    &app.module,
+                    &code.sources,
+                )?;
+            }
+        } else {
+            let mut app_code = exact_windows::AppCode::open_file(
+                &lib_path,
+                Some(code.digest_bytes()?),
+                &plan,
+                code.http,
+            )?;
+            if _request == Request::Dev && plan.router.is_some() {
+                app_code = app_code.with_dev_nav(folder(&app).ok());
+            }
+            #[cfg(feature = "script-app-code")]
+            if app.script && exact_core_plan::has_app_sources(&plan) {
+                let libs = app_code.libraries();
+                page.script = Some(exact_windows::Script::sending_with_libraries(
+                    &plan,
+                    app.module.clone(),
+                    &code.sources,
+                    libs,
+                )?);
+            }
+            page.app_code = Some(app_code);
+        }
+    }
     #[cfg(feature = "script")]
     if page.script.is_some() {
         page.script_files(folder(&app));

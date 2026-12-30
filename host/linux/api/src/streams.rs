@@ -40,6 +40,10 @@ pub(super) fn admit(app: &App, presenter: Provider) -> Result<(), String> {
         Reads | Sends | ReadsCommands | SendsCommands => true,
         #[cfg(feature = "script")]
         Script | Documents => true,
+        #[cfg(feature = "app-code")]
+        AppCode => true,
+        #[cfg(all(feature = "script", feature = "app-code"))]
+        ScriptAppCode => true,
         #[cfg(feature = "account")]
         Account => true,
         #[cfg(all(feature = "account", feature = "providers"))]
@@ -95,7 +99,7 @@ pub fn declared_url(streams: &str, plan: &Plan, request: &FetchesRow) -> bool {
 }
 
 /// Whether `request` opens one of `streams`, and nothing else does.
-#[cfg(any(feature = "script", feature = "account"))]
+#[cfg(any(feature = "script", feature = "account", feature = "app-code"))]
 pub(super) fn opened(streams: &str, plan: &Plan, request: &FetchesRow) -> bool {
     plan.str(request.method) == "GET"
         && plan.str(request.body).is_empty()
@@ -104,7 +108,7 @@ pub(super) fn opened(streams: &str, plan: &Plan, request: &FetchesRow) -> bool {
 }
 
 /// Whether each request of `plan` opens one of the app's streams, or is a message on one.
-#[cfg(feature = "script")]
+#[cfg(any(feature = "script", feature = "app-code"))]
 pub(super) fn only(app: &App, plan: &Plan) -> bool {
     plan.fetches.iter().all(|r| {
         socket_message(&app.streams, plan, &r)

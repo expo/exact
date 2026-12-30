@@ -26,9 +26,11 @@ macro_rules! desktop_main {
 #[cfg(feature = "web-links")]
 mod address;
 pub mod answer;
+#[cfg(feature = "app-code")]
+pub mod app_code;
 #[cfg(feature = "app-http")]
 pub mod app_files;
-#[cfg(feature = "app-http")]
+#[cfg(any(feature = "app-http", feature = "app-code-http"))]
 pub mod app_http;
 #[cfg(feature = "pointing")]
 pub mod bars;
@@ -43,6 +45,7 @@ pub mod host;
     feature = "loopback",
     feature = "web-reads",
     feature = "app-http",
+    feature = "app-code-http",
     feature = "event-streams",
     all(target_os = "linux", feature = "http-tls")
 ))]

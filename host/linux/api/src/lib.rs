@@ -3,6 +3,8 @@
 pub mod account;
 #[cfg(feature = "activities")]
 pub mod activity;
+#[cfg(feature = "app-code")]
+pub mod app_code;
 mod artwork;
 #[cfg(feature = "facts")]
 pub mod delivery;
@@ -84,6 +86,9 @@ pub struct App {
     pub world: Option<World>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surfaces: Option<surfaces::Surfaces>,
+    #[cfg(feature = "app-code")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_code: Option<app_code::AppCode>,
     /// A line for each stream that `event_streams` declares. It starts with the resource. The build
     /// replaces it with the row that the engine reads (LLP 1016.000 D11).
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -166,6 +171,14 @@ pub enum Provider {
     /// As `Script`, for an app.ts that sends requests.
     #[cfg(feature = "script")]
     ScriptHttp,
+    #[cfg(feature = "app-code")]
+    AppCode,
+    #[cfg(feature = "app-code")]
+    AppCodeHttp,
+    #[cfg(all(feature = "script", feature = "app-code"))]
+    ScriptAppCode,
+    #[cfg(all(feature = "script", feature = "app-code"))]
+    ScriptAppCodeHttp,
     #[cfg(feature = "script")]
     Documents,
     Regions,
@@ -232,6 +245,30 @@ fn describe_inner(
     dev: bool,
     payload: Option<Payload>,
 ) -> Result<App, Refusals> {
+    #[cfg(feature = "app-code")]
+    return describe_with_app_code(root, plan, dev, payload, None);
+    #[cfg(not(feature = "app-code"))]
+    describe_build(root, plan, dev, payload)
+}
+
+#[cfg(feature = "app-code")]
+fn describe_with_app_code(
+    root: &Path,
+    plan: &Plan,
+    dev: bool,
+    payload: Option<Payload>,
+    app_code: Option<app_code::AppCode>,
+) -> Result<App, Refusals> {
+    describe_build(root, plan, dev, payload, app_code)
+}
+
+fn describe_build(
+    root: &Path,
+    plan: &Plan,
+    dev: bool,
+    payload: Option<Payload>,
+    #[cfg(feature = "app-code")] app_code: Option<app_code::AppCode>,
+) -> Result<App, Refusals> {
     let mut documents = std::collections::BTreeMap::new();
     if iframe(plan) && !metadata::has_page(payload.as_ref()) {
         documents = frames::documents(plan, root)?;
@@ -279,6 +316,8 @@ fn describe_inner(
     let mut app = App {
         world: world::binding(&json)?,
         surfaces: surfaces::Surfaces::declared(&json, plan),
+        #[cfg(feature = "app-code")]
+        app_code,
         streams: streams::names(&json, plan),
         drag_reads: String::new(),
         regions: regions::request(&json)?,
@@ -426,7 +465,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if MOTION {
         motion::owned(app, p, presenter, drags)?;
     }
-    if motion && (!MOTION || !matches!(presenter, Provider::Motion | Provider::MotionWindow(_))) {
+    if motion && (!MOTION || !presenter.supports_motion()) {
         return Err("wrong Linux host or launch mode".into());
     }
     if !DATA
@@ -483,6 +522,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             _ if presenter == Provider::TimedCommands => {}
             #[cfg(feature = "script")]
             Provider::Script | Provider::Documents => {}
+            #[cfg(feature = "app-code")]
+            Provider::AppCode => {}
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Provider::ScriptAppCode => {}
             _ => return Err("Linux commands require a command or TypeScript presenter".into()),
         }
         if let Some(workspace) = &app.workspace {
@@ -1324,6 +1367,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     }
     if !DATA {
         return Ok(());
+    }
+    #[cfg(feature = "app-code")]
+    if app.app_code.is_some() {
+        return Ok(app_code::validate(app, p)?);
     }
     #[cfg(feature = "script")]
     match &app.payload {

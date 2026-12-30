@@ -48,6 +48,99 @@ impl Surfaces {
     }
 }
 
+/// Checks compiled app code (`app.rs`, `app.c`, refusing `app.swift`/`app.kt` and unsupported
+/// combinations) for a desktop host. Shared by Linux and Windows.
+pub(super) fn check_app_code(
+    root: &Path,
+    host: exact_library_build::Host,
+    plan: &exact_plan::Plan,
+    collection: bool,
+) -> Result<Option<exact_library_build::DesktopAppCode>, String> {
+    let manifest = match std::fs::read(root.join("app.json")) {
+        Ok(raw) => serde_json::from_slice::<serde_json::Value>(&raw)
+            .map_err(|e| format!("app.json: {e}"))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Value::Null,
+        Err(e) => return Err(format!("app.json: {e}")),
+    };
+    exact_library_build::check_desktop(
+        root,
+        host,
+        &manifest,
+        &exact_core_plan::app_sources(plan),
+        collection,
+    )
+}
+
+/// Builds `app.rs` or `app.c` into the desktop shared library at `out_lib`, returning watched
+/// source files (including C headers). Shared by Linux and Windows.
+pub(super) fn build_app_code(
+    root: &Path,
+    work: &Path,
+    host: exact_library_build::Host,
+    release: bool,
+    out_lib: &Path,
+) -> Result<BTreeSet<PathBuf>, String> {
+    let manifest = match std::fs::read(root.join("app.json")) {
+        Ok(raw) => serde_json::from_slice::<serde_json::Value>(&raw)
+            .map_err(|e| format!("app.json: {e}"))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Value::Null,
+        Err(e) => return Err(format!("app.json: {e}")),
+    };
+    let sdk = exact_apple_tool::root();
+    let files = exact_library_build::build_shared(
+        root,
+        &sdk,
+        work,
+        host,
+        exact_toolchain_api::TARGET,
+        &manifest,
+        release,
+        out_lib,
+    )?;
+    let mut watched: BTreeSet<PathBuf> = files.into_iter().collect();
+    if root.join("app.c").is_file() {
+        watched.extend(exact_library_build::c_headers(
+            root,
+            &sdk,
+            exact_toolchain_api::TARGET,
+            &[],
+        ));
+    }
+    Ok(watched)
+}
+
+/// Inspects `app.rs` direct functions and Contract table schemas for `app.ts` compilation.
+pub(super) fn direct_surface(
+    root: &Path,
+    uses_direct: bool,
+) -> Result<Option<exact_js_ts_build::direct::DirectSurface>, String> {
+    if !uses_direct {
+        return Ok(None);
+    }
+    let inspected = exact_library_build::direct::inspect(root)?;
+    Ok(Some(exact_js_ts_build::direct::DirectSurface {
+        tables: inspected.tables,
+        functions: inspected.functions,
+    }))
+}
+
+/// Adds compiled app-code entry file (and C headers) to watched desktop inputs.
+pub(super) fn watch_app_code_files(app: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    if let Some(code) = exact_library_build::file(app) {
+        files.push(code);
+        if app.join("app.c").is_file() {
+            files.extend(exact_library_build::c_headers(
+                app,
+                &exact_apple_tool::root(),
+                exact_toolchain_api::TARGET,
+                &[],
+            ));
+        }
+    }
+    files
+}
+
 /// The program installed beside `exact`, and what it answers to `--protocol`.
 pub(super) fn installed(program: &str) -> (PathBuf, Option<String>) {
     let Ok(exe) = std::env::current_exe() else {

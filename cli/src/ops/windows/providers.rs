@@ -402,7 +402,7 @@ pub(super) fn link(
         };
     }
     let uniform = uniform(root)?;
-    let (mut stage, manifest) = program(
+    let (mut stage, mut manifest) = program(
         (stage, uniform, embedded.is_some()),
         &source,
         runner,
@@ -412,6 +412,18 @@ pub(super) fn link(
             .digest
             .map(|digest| (digest, exact_core_plan::uses_canvas_capture(plan))),
     )?;
+    if app.app_code.is_some()
+        && !matches!(runner, api::Runner::AppCode | api::Runner::ScriptAppCode)
+    {
+        let extra = if app.script {
+            r#", "script-app-code"]"#
+        } else {
+            r#", "app-code"]"#
+        };
+        if let Some(pos) = manifest.find("]\n") {
+            manifest.replace_range(pos..pos + 1, extra);
+        }
+    }
     if let Some(bytes) = embedded {
         stage.files.insert("src/app.exact".into(), bytes.to_vec());
         for name in libraries
@@ -521,7 +533,9 @@ fn program(
 ) -> Result<(Stage, String), String> {
     let (feature, variant) = match runner {
         api::Runner::Plain => ("standard", "Plain"),
+        api::Runner::AppCode => ("app-code", "AppCode"),
         api::Runner::Script => ("script", "Script"),
+        api::Runner::ScriptAppCode => ("script-app-code", "ScriptAppCode"),
         api::Runner::Web => ("web", "Web"),
         api::Runner::Streams => ("streams", "Streams"),
         api::Runner::Sockets => ("sockets", "Sockets"),

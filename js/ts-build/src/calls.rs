@@ -61,6 +61,19 @@ pub fn compile(
     release: bool,
     env: &PublicEnv,
 ) -> Result<Vec<u8>, String> {
+    compile_with_direct(dir, declarations, sources, release, env, None)
+}
+
+/// As [`compile`], also exposing `app.rs` direct functions and Contract tables to `app.ts` via
+/// `exact:app` and `exact:table`.
+pub fn compile_with_direct(
+    dir: &Path,
+    declarations: &str,
+    sources: &[String],
+    release: bool,
+    env: &PublicEnv,
+    direct: Option<&direct::DirectSurface>,
+) -> Result<Vec<u8>, String> {
     app_bytecode_with_env(
         dir,
         declarations,
@@ -69,7 +82,7 @@ pub fn compile(
         env,
         Publication::Shared,
         None,
-        None,
+        direct,
     )
     .map(|(bytes, _)| bytes)
     .map_err(String::from)
@@ -110,6 +123,19 @@ pub fn compile_windows(
     release: bool,
     env: &PublicEnv,
 ) -> Result<Vec<u8>, String> {
+    compile_windows_with_direct(dir, declarations, sources, release, env, None)
+}
+
+/// As [`compile_windows`], also exposing `app.rs` direct functions and Contract tables to `app.ts`
+/// via `exact:app` and `exact:table`.
+pub fn compile_windows_with_direct(
+    dir: &Path,
+    declarations: &str,
+    sources: &[String],
+    release: bool,
+    env: &PublicEnv,
+    direct: Option<&direct::DirectSurface>,
+) -> Result<Vec<u8>, String> {
     let (bytes, manifest) = app_bytecode_with_env(
         dir,
         declarations,
@@ -118,7 +144,7 @@ pub fn compile_windows(
         env,
         Publication::Shared,
         None,
-        None,
+        direct,
     )?;
     let manifest: BundleManifest = serde_json::from_str(&manifest).map_err(|e| e.to_string())?;
     if manifest.exports.iter().any(|name| name == local::PUMP) {

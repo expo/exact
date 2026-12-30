@@ -254,6 +254,14 @@ pub(super) fn package_for<const MOTION: bool>(
             check_surfaces(&api::live::decode(&bytes, &file, provider)?.0)
         };
         match provider {
+            #[cfg(feature = "desktop-app-code")]
+            api::Provider::AppCode | api::Provider::AppCodeHttp => {
+                return Ok(Some((Package(bytes), false, entry)));
+            }
+            #[cfg(feature = "desktop-script-app-code")]
+            api::Provider::ScriptAppCode | api::Provider::ScriptAppCodeHttp => {
+                return Ok(Some((Package(bytes), false, entry)));
+            }
             #[cfg(feature = "script-http")]
             p if p.app_http() => return Ok(Some((Package(bytes), false, entry))),
             #[cfg(feature = "origin")]

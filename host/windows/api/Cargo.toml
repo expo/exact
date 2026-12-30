@@ -11,6 +11,8 @@ picture-cache = ["exact-linux-api/picture-cache"]
 default = ["preview"]
 preview = ["dep:exact-grants"]
 script = ["dep:exact-js-ibex", "preview"]
+app-code = ["exact-linux-api/app-code"]
+script-app-code = ["script", "app-code"]
 surfaces = []
 # Accept an app's native modules. The ready-made programs run none (LLP 1271.008).
 modules = ["exact-linux-api/photos"]

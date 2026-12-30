@@ -71,6 +71,18 @@ impl Mailbox {
             wake();
         }
     }
+
+    #[cfg(feature = "app-code")]
+    pub(crate) fn put_quiet(&self, mail: Mail) {
+        held(&self.mail).push(mail);
+    }
+
+    #[cfg(feature = "app-code")]
+    pub(crate) fn wake(&self) {
+        if let Some(wake) = held(&self.wake).as_ref() {
+            wake();
+        }
+    }
 }
 
 /// A pending request keeps its original engine capability, even if the
@@ -154,6 +166,7 @@ impl Answer {
 
     #[cfg(any(
         test,
+        feature = "app-code",
         feature = "services",
         feature = "queries",
         feature = "linked-queries"
@@ -164,6 +177,7 @@ impl Answer {
 
     #[cfg(any(
         test,
+        feature = "app-code",
         feature = "services",
         feature = "queries",
         feature = "linked-queries"
@@ -217,6 +231,12 @@ impl Answer {
     pub(crate) fn complete(mut self, reply: Result<Vec<u8>, CallFailure>) {
         self.given = true;
         self.mailbox.put(Mail::Called(self.call, reply));
+    }
+
+    #[cfg(feature = "app-code")]
+    pub(crate) fn complete_quiet(mut self, reply: Result<Vec<u8>, CallFailure>) {
+        self.given = true;
+        self.mailbox.put_quiet(Mail::Called(self.call, reply));
     }
 }
 

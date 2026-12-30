@@ -83,6 +83,14 @@ impl<
         #[cfg(feature = "sized-buttons")]
         engine.set_native_button_sizing(true);
         engine.open(url).map_err(|refusal| format!("{refusal:?}"))?;
+        #[cfg(feature = "app-code")]
+        if let Some(bytes) = backends
+            .0
+            .dev_nav_dir()
+            .and_then(crate::app_code::read_dev_nav)
+        {
+            let _ = engine.restore_nav_snapshot(&bytes);
+        }
         Ok(Self {
             #[cfg(all(target_os = "linux", feature = "desktop"))]
             media: media_for(engine.plan()),

@@ -360,6 +360,24 @@ in the same verified module. Use `array.at(index)` to read a
 computed index. To reorder a slice, use `splice` with the reordered
 elements. The compiler rejects writes through dynamic property keys.
 
+## Use compiled app code
+
+Place `app.rs` or `app.c` beside `app.contract`, alone or alongside
+`app.ts`, and run `exact check windows`, `exact dev windows` and
+`exact build windows` (LLP 1279). The build compiles the app's code
+with Cargo and the MSVC toolchain (`cl.exe`, `lib.exe`, `link.exe`)
+into `exact_app_code.dll`, pinned by SHA-256 in `app.exact` and loaded
+beside the executable.
+
+Standalone `app.rs` and `app.c` use `exact-windows-app-code`, which
+needs no `clang-cl` and links no JavaScript engine. An app with both
+`app.rs` and `app.ts` uses `exact-windows-script-app-code` and supports
+synchronous direct functions (`exact:app`, `exact:table`). Outbound HTTP
+follows `net.fetch` grants in `app.json` through the shared host sender.
+Single-file portable `--out Foo.exe` builds, signed updates, collections,
+`dataActor`, `rust.module.package`, `iframe`, `event_streams`, `app.swift`
+and `app.kt` are refused naming the compiled file.
+
 ## Play local audio and video
 
 Build [Player](../../apps/player/app.contract) on Windows.

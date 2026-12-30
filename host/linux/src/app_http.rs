@@ -1,18 +1,27 @@
-//! Send what app.ts asks of `exact:http`, on Linux and Windows. The carrier checks the grant, the
-//! address and each redirect. This sends one request to the address that it checked.
+//! Send what `app.ts` (`exact:http`) or compiled app code asks, on Linux and Windows. The
+//! carrier checks the grant, the address and each redirect. This sends one request to the address
+//! that it checked.
+#[cfg(feature = "app-http")]
 use crate::app_files::{AppFiles, Sending};
+#[cfg(feature = "app-http")]
 use exact_js_ibex::{download as js_download, upload as js_upload, JsHttpTransport};
+#[cfg(feature = "app-http")]
 use exact_service_http::download::StagedFile;
+#[cfg(feature = "app-http")]
 use exact_service_http::upload::AppFile;
 use exact_service_http::{
     CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport, PendingHop,
 };
+#[cfg(feature = "app-http")]
+use std::sync::Arc;
 use std::{
     io::Read,
     net::{IpAddr, SocketAddr, ToSocketAddrs},
-    sync::{Arc, Weak},
+    sync::Weak,
     time::Duration,
 };
+#[cfg(feature = "app-http")]
+use ureq::SendBody;
 use ureq::{
     config::Config,
     http::{Request, Uri},
@@ -20,7 +29,7 @@ use ureq::{
         resolver::{ResolvedSocketAddrs, Resolver},
         transport::{DefaultConnector, NextTimeout},
     },
-    AsSendBody, SendBody,
+    AsSendBody,
 };
 
 /// A transfer has no limit of its own while bytes move.
@@ -63,16 +72,99 @@ impl Read for Body {
     }
 }
 
+fn resolve_ips(host: &str) -> Result<Vec<IpAddr>, String> {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let found = (host, 0).to_socket_addrs().map_err(|e| e.to_string())?;
+    Ok(found.map(|address| address.ip()).collect())
+}
+
+fn send_hop_with(
+    owner: &Weak<HttpCalls<()>>,
+    req: &HttpRequest,
+    ip: IpAddr,
+    reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+) -> Result<HttpResponse<Box<dyn Read>>, CarrierError> {
+    let invalid = |e: ureq::http::Error| CarrierError::InvalidInput(e.to_string());
+    let mut request = Request::builder().method(req.method.as_str()).uri(&req.url);
+    for (name, value) in &req.headers {
+        request = request.header(name, value.as_bytes());
+    }
+    let mut bytes = &req.body;
+    #[cfg(feature = "app-http")]
+    let mut file = req.file.as_deref().map(Sending::from);
+    #[cfg(feature = "app-http")]
+    let body = match &mut file {
+        Some(file) => {
+            request = request.header("content-length", file.part.len);
+            SendBody::from_reader(file)
+        }
+        None => bytes.as_body(),
+    };
+    #[cfg(not(feature = "app-http"))]
+    let body = bytes.as_body();
+    let request = request.body(body).map_err(invalid)?;
+
+    // An agent of its own has no other connection that it could use or try again.
+    let to = Checked(SocketAddr::new(ip, req.origin.port));
+    let config = crate::http_agent::agent().config().clone();
+    let agent = ureq::Agent::with_parts(config, DefaultConnector::default(), to);
+    let task = HttpCalls::start(owner, || Task(agent.clone()), |_| ());
+    let task = task.map_err(CarrierError::Transport)?;
+    let request = agent.configure_request(request).timeout_global(None);
+    let request = request.timeout_per_read(Some(STILL));
+    let request = request.timeout_per_write(Some(STILL)).build();
+    let answer = agent.run(request);
+    let answer = answer.map_err(|e| CarrierError::Transport(e.to_string()))?;
+
+    let (head, body) = answer.into_parts();
+    let fields = || {
+        let fields = head.headers.iter();
+        fields.map(|(name, value)| (name.as_str(), String::from_utf8_lossy(value.as_bytes())))
+    };
+    let sizes = fields().map(|(name, value)| name.len() + value.len());
+    reserve(3 + sizes.sum::<usize>())?;
+    Ok(HttpResponse {
+        status: head.status.as_u16(),
+        headers: fields()
+            .map(|(name, value)| (name.into(), value.into_owned()))
+            .collect(),
+        body: Box::new(Body {
+            reader: body.into_reader(),
+            _task: task,
+        }),
+    })
+}
+
+/// HTTP transport for compiled app code (`app.rs`, `app.c`), linking no JavaScript engine.
+#[cfg(feature = "app-code-http")]
+pub struct LibrarySender(pub Weak<HttpCalls<()>>);
+
+#[cfg(feature = "app-code-http")]
+impl HttpTransport for LibrarySender {
+    fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String> {
+        resolve_ips(host)
+    }
+
+    fn send_hop(
+        &self,
+        req: &HttpRequest,
+        ip: IpAddr,
+        reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+    ) -> Result<HttpResponse<Box<dyn Read>>, CarrierError> {
+        send_hop_with(&self.0, req, ip, reserve)
+    }
+}
+
+#[cfg(feature = "app-http")]
 pub struct Sender {
     pub owner: Weak<crate::worker::Owner>,
     pub files: Arc<AppFiles>,
 }
 
+#[cfg(feature = "app-http")]
 impl HttpTransport for Sender {
     fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String> {
-        let host = host.trim_start_matches('[').trim_end_matches(']');
-        let found = (host, 0).to_socket_addrs().map_err(|e| e.to_string())?;
-        Ok(found.map(|address| address.ip()).collect())
+        resolve_ips(host)
     }
 
     fn open_file(&self, path: &str) -> Result<AppFile, String> {
@@ -89,54 +181,11 @@ impl HttpTransport for Sender {
         ip: IpAddr,
         reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
     ) -> Result<HttpResponse<Box<dyn Read>>, CarrierError> {
-        let invalid = |e: ureq::http::Error| CarrierError::InvalidInput(e.to_string());
-        let mut request = Request::builder().method(req.method.as_str()).uri(&req.url);
-        for (name, value) in &req.headers {
-            request = request.header(name, value.as_bytes());
-        }
-        let mut bytes = &req.body;
-        let mut file = req.file.as_deref().map(Sending::from);
-        let body = match &mut file {
-            Some(file) => {
-                request = request.header("content-length", file.part.len);
-                SendBody::from_reader(file)
-            }
-            None => bytes.as_body(),
-        };
-        let request = request.body(body).map_err(invalid)?;
-
-        // An agent of its own has no other connection that it could use or try again.
-        let to = Checked(SocketAddr::new(ip, req.origin.port));
-        let config = crate::http_agent::agent().config().clone();
-        let agent = ureq::Agent::with_parts(config, DefaultConnector::default(), to);
-        let task = HttpCalls::start(&self.owner, || Task(agent.clone()), |_| ());
-        let task = task.map_err(CarrierError::Transport)?;
-        let request = agent.configure_request(request).timeout_global(None);
-        let request = request.timeout_per_read(Some(STILL));
-        let request = request.timeout_per_write(Some(STILL)).build();
-        let answer = agent.run(request);
-        let answer = answer.map_err(|e| CarrierError::Transport(e.to_string()))?;
-
-        let (head, body) = answer.into_parts();
-        let fields = || {
-            let fields = head.headers.iter();
-            fields.map(|(name, value)| (name.as_str(), String::from_utf8_lossy(value.as_bytes())))
-        };
-        let sizes = fields().map(|(name, value)| name.len() + value.len());
-        reserve(3 + sizes.sum::<usize>())?;
-        Ok(HttpResponse {
-            status: head.status.as_u16(),
-            headers: fields()
-                .map(|(name, value)| (name.into(), value.into_owned()))
-                .collect(),
-            body: Box::new(Body {
-                reader: body.into_reader(),
-                _task: task,
-            }),
-        })
+        send_hop_with(&self.owner, req, ip, reserve)
     }
 }
 
+#[cfg(feature = "app-http")]
 impl JsHttpTransport for Sender {
     fn file_bodies(&self) -> Result<js_upload::Read, &'static str> {
         Ok(js_upload::read)

@@ -1,6 +1,7 @@
 //! Shared package builder for compiled app code (`app.rs`, `app.c`, `app.swift`, `app.kt`) beside
 //! `app.contract` (LLP 1279 D2, D5, D6).
 mod c;
+pub mod desktop;
 pub mod direct;
 mod kotlin;
 mod swift;
@@ -8,6 +9,9 @@ mod swift;
 mod tests;
 
 pub use c::c_headers;
+pub use desktop::{
+    build_shared, check_desktop, library_file, uses_any, DesktopAppCode, EXPORT as DESKTOP_EXPORT,
+};
 pub use kotlin::{check_kotlin_tools, check_kotlin_wasm_tools, KotlinDevCompiler};
 
 use oxc_allocator::Allocator;
@@ -29,6 +33,8 @@ pub enum Host {
     Ios,
     Android,
     Web,
+    Linux,
+    Windows,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +110,8 @@ impl Language {
             (Self::Kotlin, Host::Ios) => ("iOS", "app.swift, app.rs, app.c or app.ts"),
             (Self::Swift, Host::Android) => ("Android", "app.kt, app.rs, app.c or app.ts"),
             (Self::Swift, Host::Web) => ("The web", "app.kt, app.rs, app.c or app.ts"),
+            (Self::Swift | Self::Kotlin, Host::Linux) => ("Linux", "app.rs, app.c or app.ts"),
+            (Self::Swift | Self::Kotlin, Host::Windows) => ("Windows", "app.rs, app.c or app.ts"),
             _ => return Ok(()),
         };
         let file = self.file_name();
@@ -828,6 +836,7 @@ impl CrateType {
 
     fn artifact(self, target: &str) -> &'static str {
         match self {
+            Self::StaticLib if target.contains("windows-msvc") => "exact_app_code.lib",
             Self::StaticLib => "libexact_app_code.a",
             Self::Cdylib if target.starts_with("wasm32") => "exact_app_code.wasm",
             Self::Cdylib if target.contains("apple") => "libexact_app_code.dylib",
@@ -990,5 +999,12 @@ pub fn run(mut command: Command, what: &str) -> Result<(), String> {
     if out.status.success() {
         return Ok(());
     }
-    Err(format!("{what}:\n{}", String::from_utf8_lossy(&out.stderr)))
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let detail = match (stderr.trim().is_empty(), stdout.trim().is_empty()) {
+        (false, _) => stderr.into_owned(),
+        (true, false) => stdout.into_owned(),
+        (true, true) => format!("exited with {}", out.status),
+    };
+    Err(format!("{what}:\n{detail}"))
 }

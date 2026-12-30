@@ -421,16 +421,33 @@ impl Provider {
         matches!(self, Self::Transfer | Self::DataTransfer(_))
     }
 
-    /// Whether the presenter links the client of `exact:http`.
-    #[cfg(feature = "script")]
+    /// Whether this presenter links the motion runtime.
+    pub(super) fn supports_motion(self) -> bool {
+        match self {
+            Self::Motion | Self::MotionWindow(_) => true,
+            #[cfg(feature = "app-code")]
+            Self::AppCode | Self::AppCodeHttp => true,
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCode | Self::ScriptAppCodeHttp => true,
+            _ => false,
+        }
+    }
+
+    /// Whether the presenter links an outbound HTTP client for app code or `app.ts`.
+    #[cfg(any(feature = "script", feature = "app-code"))]
     pub fn app_http(self) -> bool {
-        matches!(
-            self,
+        match self {
+            #[cfg(feature = "script")]
             Self::ScriptHttp
-                | Self::OriginScriptHttp
-                | Self::MotionWindow(MotionWindow::ScriptHttp)
-                | Self::DataTransfer(DataWindow::ScriptHttp)
-        )
+            | Self::OriginScriptHttp
+            | Self::MotionWindow(MotionWindow::ScriptHttp)
+            | Self::DataTransfer(DataWindow::ScriptHttp) => true,
+            #[cfg(feature = "app-code")]
+            Self::AppCodeHttp => true,
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCodeHttp => true,
+            _ => false,
+        }
     }
 
     /// Whether a window of this presenter sends `beforeunload`.
@@ -438,6 +455,10 @@ impl Provider {
         match self.base() {
             #[cfg(feature = "script")]
             Self::Script | Self::Documents => true,
+            #[cfg(feature = "app-code")]
+            Self::AppCode => true,
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCode => true,
             #[cfg(feature = "wall-clock")]
             Self::TimedFacts => true,
             #[cfg(feature = "facts")]
@@ -474,6 +495,10 @@ impl Provider {
             Self::TimedCommands => Self::TimedFacts,
             #[cfg(feature = "script")]
             Self::ScriptHttp => Self::Script,
+            #[cfg(feature = "app-code")]
+            Self::AppCodeHttp => Self::AppCode,
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCodeHttp => Self::ScriptAppCode,
             #[cfg(feature = "picture-cache")]
             Self::CachedReads => Self::Reads,
             Self::Transfer => Self::Commands,
@@ -546,6 +571,10 @@ impl Provider {
             Self::Commands => true,
             #[cfg(feature = "script")]
             Self::Script | Self::Documents => true,
+            #[cfg(feature = "app-code")]
+            Self::AppCode => true,
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCode => true,
             base => base.data_commands(),
         }
     }
@@ -558,6 +587,10 @@ impl Provider {
             _ if self == Self::TimedCommands => true,
             #[cfg(feature = "script")]
             Self::Script | Self::Documents => true,
+            #[cfg(feature = "app-code")]
+            Self::AppCode => true,
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCode => true,
             base => base.data_commands(),
         }
     }
@@ -630,6 +663,14 @@ impl Provider {
             Self::Script => "script-v7",
             #[cfg(feature = "script")]
             Self::ScriptHttp => "script-http-v1",
+            #[cfg(feature = "app-code")]
+            Self::AppCode => "app-code-v1",
+            #[cfg(feature = "app-code")]
+            Self::AppCodeHttp => "app-code-http-v1",
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCode => "script-app-code-v1",
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCodeHttp => "script-app-code-http-v1",
             #[cfg(feature = "script")]
             Self::Documents => "documents-v5",
             Self::Motion => "motion-v3",
@@ -695,6 +736,14 @@ impl Provider {
             Self::Script => "exact-linux-script",
             #[cfg(feature = "script")]
             Self::ScriptHttp => "exact-linux-script-http",
+            #[cfg(feature = "app-code")]
+            Self::AppCode => "exact-linux-app-code",
+            #[cfg(feature = "app-code")]
+            Self::AppCodeHttp => "exact-linux-app-code-http",
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCode => "exact-linux-script-app-code",
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCodeHttp => "exact-linux-script-app-code-http",
             #[cfg(feature = "script")]
             Self::Documents => "exact-linux-documents",
             Self::Motion => "exact-linux-motion",
@@ -759,6 +808,13 @@ impl App {
             Some(Payload::Queries(_)) => return live::provider(plan),
             #[cfg(feature = "script")]
             Some(Payload::Script(module)) => {
+                #[cfg(feature = "app-code")]
+                if let Some(code) = &self.app_code {
+                    return match code.http || super::script::sends(module) {
+                        true => Provider::ScriptAppCodeHttp,
+                        false => Provider::ScriptAppCode,
+                    };
+                }
                 let motion = interactions(plan, false).motion;
                 let window = match super::script::sends(module) {
                     true => DataWindow::ScriptHttp,
@@ -786,7 +842,16 @@ impl App {
             Some(Payload::Account(a)) if a.module.is_some() => return Provider::AccountScript,
             #[cfg(feature = "account")]
             Some(Payload::Account(_)) => return Provider::account(super::origin::window(plan)),
-            None => {}
+            None =>
+            {
+                #[cfg(feature = "app-code")]
+                if let Some(code) = &self.app_code {
+                    return match code.http {
+                        true => Provider::AppCodeHttp,
+                        false => Provider::AppCode,
+                    };
+                }
+            }
         }
         let Interactions {
             motion,

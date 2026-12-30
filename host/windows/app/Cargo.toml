@@ -33,9 +33,23 @@ bench = false
 test = false
 
 [[bin]]
+name = "exact-windows-app-code"
+path = "src/app_code.rs"
+required-features = ["app-code"]
+bench = false
+test = false
+
+[[bin]]
 name = "exact-windows-script"
 path = "src/script.rs"
 required-features = ["script"]
+bench = false
+test = false
+
+[[bin]]
+name = "exact-windows-script-app-code"
+path = "src/script_app_code.rs"
+required-features = ["script-app-code"]
 bench = false
 test = false
 
@@ -74,6 +88,8 @@ modules = ["standard", "exact-windows/modules", "exact-windows/own-pictures", "e
 # Draw the page with the uniform renderer (LLP 1172.023.007 D19).
 uniform = ["standard", "exact-windows/uniform"]
 script = ["standard", "exact-windows-api/script", "exact-windows/script-http", "exact-windows/own-pictures"]
+app-code = ["standard", "exact-windows-api/app-code", "exact-windows/app-code"]
+script-app-code = ["script", "app-code", "exact-windows-api/script-app-code", "exact-windows/app-code-direct"]
 # Show each `iframe` in a WebView2 (LLP 1271.009).
 web = ["script", "exact-windows/web"]
 # Read the streams that `event_streams` declares (LLP 1016.000 D11).

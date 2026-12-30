@@ -73,7 +73,7 @@ fn run(
         println!("{}{debug}", exact_windows_api::protocol(runner));
         return Ok(());
     }
-    let (app, plan, _page) = load(runner, embedded, package, |app, plan, page| {
+    let (app, plan, _page) = load(runner, request, embedded, package, |app, plan, page| {
         link(request, app, plan, page)
     })?;
     let dev = request == Request::Dev;

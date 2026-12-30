@@ -121,6 +121,10 @@ pub struct App {
     /// The app has functions in app.ts.
     #[serde(default)]
     pub script: bool,
+    /// Compiled app code (`app.rs`, `app.c`) packaged beside the executable (LLP 1279).
+    #[cfg(feature = "app-code")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_code: Option<crate::AppCode>,
     /// Their bytecode, once the build has compiled them.
     #[serde(skip)]
     pub module: Vec<u8>,
@@ -298,6 +302,8 @@ pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
         dev,
         uniform: json["renderer"] == "uniform",
         script: root.join("app.ts").is_file(),
+        #[cfg(feature = "app-code")]
+        app_code: None,
         module: Vec::new(),
         streams: String::new(),
         #[cfg(feature = "modules")]
@@ -351,6 +357,10 @@ fn downloads(module: &[u8]) -> bool {
 pub fn keeps(app: &App, plan: &Plan) -> bool {
     #[cfg(feature = "picture-cache")]
     if app.picture_cache.is_some() {
+        return true;
+    }
+    #[cfg(feature = "app-code")]
+    if app.app_code.is_some() && app.dev && plan.router.is_some() {
         return true;
     }
     #[cfg(feature = "script")]

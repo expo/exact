@@ -318,8 +318,8 @@ export function score(): number {
 "#,
     );
 
-    // macOS, iOS, Android, and Web accept both direct-only and unused-source + direct app.rs.
-    for target in ["macos", "ios", "android", "web"] {
+    // All six hosts accept both direct-only and unused-source + direct app.rs.
+    for target in ["macos", "ios", "android", "web", "linux", "windows"] {
         let ok = crate::run(&["check".into(), target.into()], root);
         assert_eq!(
             ok.exit_code, 0,
@@ -347,7 +347,7 @@ fn best(orders: Rows<'_, Order>, min_price: f64) -> f64 {
 }
 "#,
     );
-    for target in ["macos", "ios", "android", "web"] {
+    for target in ["macos", "ios", "android", "web", "linux", "windows"] {
         let ok = crate::run(&["check".into(), target.into()], root);
         assert_eq!(
             ok.exit_code, 0,
@@ -366,7 +366,7 @@ fn best(orders: Rows<'_, Order>, min_price: f64) -> f64 {
         (
             "app.c",
             "EXACT_EXPORT(a, b, c, d, \"desktopOnly\");\n",
-            &["macos", "ios", "android", "web"],
+            &["macos", "ios", "android", "web", "linux", "windows"],
         ),
         (
             "app.swift",
@@ -392,6 +392,247 @@ fn best(orders: Rows<'_, Order>, min_price: f64) -> f64 {
                     .iter()
                     .any(|f| f.message.contains(file) && f.message.contains("exact:app")),
                 "{target} {file}: {:?}",
+                out.findings
+            );
+        }
+        std::fs::remove_file(root.join(file)).unwrap();
+    }
+}
+
+#[test]
+fn desktop_app_code_check_admits_standalone_and_refuses_unsupported_combinations() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+    let app_json = r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"grants":["net.fetch http://127.0.0.1:4799"]}"#;
+    let contract =
+        "component App:\n  resource g = greeting() as shape string\n  view:\n    text g\n";
+    let run = |args: &[&str]| {
+        let args: Vec<_> = args.iter().map(|s| s.to_string()).collect();
+        crate::run(&args, root)
+    };
+
+    write("app.json", app_json);
+    write("app.contract", contract);
+    write("app.rs", "exact_app::export!(Notes: greeting);\n");
+
+    let release_runs = |host: &str| {
+        (host == "linux" && cfg!(all(target_os = "linux", target_arch = "x86_64")))
+            || (host == "windows" && cfg!(all(target_os = "windows", target_arch = "x86_64")))
+    };
+
+    for host in ["linux", "windows"] {
+        let ok = run(&["check", host]);
+        assert_eq!(ok.result["ok"], true, "check {host}: {:?}", ok.findings);
+        if release_runs(host) {
+            let rel = run(&["check", host, "--release"]);
+            assert_eq!(
+                rel.result["ok"], true,
+                "check {host} --release: {:?}",
+                rel.findings
+            );
+        }
+
+        // Signed updates (`delivery.json`) refused naming app.rs.
+        write("delivery.json", r#"{"version":1}"#);
+        let del = run(&["check", host]);
+        assert_eq!(del.result["ok"], false, "{host} delivery.json");
+        assert!(
+            del.findings
+                .iter()
+                .any(|f| f.message.contains("app.rs") && f.message.contains("delivery.json")),
+            "{host}: {:?}",
+            del.findings
+        );
+        std::fs::remove_file(root.join("delivery.json")).unwrap();
+
+        // Collections refused naming app.rs.
+        write(
+            "app.contract",
+            "type Note = { id: string, title: string }\ncollection notes: Note key id origin:\n  order (id asc)\n\ncomponent App:\n  resource g = greeting() as shape string\n  view:\n    column:\n      text g\n      list virtualized=true height=240 estimated-item-height=40:\n        for n in notes:\n          text n.title\n",
+        );
+        let coll = run(&["check", host]);
+        assert_eq!(coll.result["ok"], false, "{host} collection");
+        assert!(
+            coll.findings
+                .iter()
+                .any(|f| f.message.contains("app.rs") && f.message.contains("collection")),
+            "{host}: {:?}",
+            coll.findings
+        );
+        write("app.contract", contract);
+
+        // Legacy `rust.module.package` refused naming app.rs.
+        write(
+            "app.json",
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"rust":{"module":{"package":"notes-logic"}}}"#,
+        );
+        let legacy = run(&["check", host]);
+        assert_eq!(legacy.result["ok"], false, "{host} rust.module.package");
+        assert!(
+            legacy
+                .findings
+                .iter()
+                .any(|f| f.message.contains("app.rs") && f.message.contains("rust.module.package")),
+            "{host}: {:?}",
+            legacy.findings
+        );
+
+        // `dataActor` refused naming app.rs.
+        write(
+            "app.json",
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["greeting"]}}"#,
+        );
+        let actor = run(&["check", host]);
+        assert_eq!(actor.result["ok"], false, "{host} dataActor");
+        assert!(
+            actor
+                .findings
+                .iter()
+                .any(|f| f.message.contains("app.rs") && f.message.contains("dataActor")),
+            "{host}: {:?}",
+            actor.findings
+        );
+        write("app.json", app_json);
+
+        // Missing source without app.ts refused naming app.rs and the source.
+        write(
+            "app.contract",
+            "component App:\n  resource a = greeting() as shape string\n  resource b = other() as shape string\n  view:\n    text a\n",
+        );
+        let missing = run(&["check", host]);
+        assert_eq!(missing.result["ok"], false, "{host} missing source");
+        assert!(
+            missing
+                .findings
+                .iter()
+                .any(|f| f.message.contains("app.rs") && f.message.contains("other")),
+            "{host}: {:?}",
+            missing.findings
+        );
+
+        // Split sources across app.rs and app.ts are admitted; overlap is refused.
+        write(
+            "app.ts",
+            "export function other(): string { return 'ts'; }\n",
+        );
+        let split = run(&["check", host]);
+        assert_eq!(
+            split.result["ok"], true,
+            "{host} split: {:?}",
+            split.findings
+        );
+
+        write(
+            "app.ts",
+            "export function greeting(): string { return 'ts'; }\nexport function other(): string { return 'ts'; }\n",
+        );
+        let overlap = run(&["check", host]);
+        assert_eq!(overlap.result["ok"], false, "{host} overlap");
+        assert!(
+            overlap
+                .findings
+                .iter()
+                .any(|f| f.message.contains("app.rs") && f.message.contains("greeting")),
+            "{host}: {:?}",
+            overlap.findings
+        );
+        std::fs::remove_file(root.join("app.ts")).unwrap();
+        write("app.contract", contract);
+
+        // Duplicate compiled files refused.
+        write(
+            "app.c",
+            "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\");\n",
+        );
+        let dup = run(&["check", host]);
+        assert_eq!(dup.result["ok"], false, "{host} duplicate");
+        assert!(
+            dup.findings
+                .iter()
+                .any(|f| f.message.contains("only one compiled code file")),
+            "{host}: {:?}",
+            dup.findings
+        );
+        std::fs::remove_file(root.join("app.c")).unwrap();
+    }
+
+    // Linux document store and host.linux.updates refused naming app.rs.
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"host":{"linux":{"store":{"adapter":"fieldbook","version":1,"sources":["greeting"]}}}}"#,
+    );
+    let store = run(&["check", "linux"]);
+    assert_eq!(store.result["ok"], false);
+    assert!(
+        store
+            .findings
+            .iter()
+            .any(|f| f.message.contains("app.rs") && f.message.contains("host.linux.store")),
+        "{:?}",
+        store.findings
+    );
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"host":{"linux":{"updates":{"mode":"live","slots":{}}}}}"#,
+    );
+    let updates = run(&["check", "linux"]);
+    assert_eq!(updates.result["ok"], false);
+    assert!(
+        updates
+            .findings
+            .iter()
+            .any(|f| f.message.contains("app.rs") && f.message.contains("host.linux.updates")),
+        "{:?}",
+        updates.findings
+    );
+    write("app.json", app_json);
+
+    // Standalone app.c passes on both Linux and Windows; app.swift and app.kt are refused with
+    // one actionable sentence each.
+    std::fs::remove_file(root.join("app.rs")).unwrap();
+    write(
+        "app.c",
+        "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\");\n",
+    );
+
+    for host in ["linux", "windows"] {
+        let ok = run(&["check", host]);
+        assert_eq!(
+            ok.result["ok"], true,
+            "app.c check {host}: {:?}",
+            ok.findings
+        );
+        if release_runs(host) {
+            let rel = run(&["check", host, "--release"]);
+            assert_eq!(
+                rel.result["ok"], true,
+                "app.c check {host} --release: {:?}",
+                rel.findings
+            );
+        }
+    }
+    std::fs::remove_file(root.join("app.c")).unwrap();
+
+    for (file, body) in [
+        (
+            "app.swift",
+            "let exactApp = exactExport(Notes.self, \"greeting\")\n",
+        ),
+        (
+            "app.kt",
+            "val exactApp = exactExport(::Notes, \"greeting\")\n",
+        ),
+    ] {
+        write(file, body);
+        for (host, label) in [("linux", "Linux"), ("windows", "Windows")] {
+            let out = run(&["check", host]);
+            assert_eq!(out.result["ok"], false, "{host} {file}");
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains(file) && f.message.contains(label)),
+                "{host} {file}: {:?}",
                 out.findings
             );
         }

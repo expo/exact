@@ -1,6 +1,12 @@
 //! GTK owns native editing and the display clock. The worker owns the session.
 #[cfg(feature = "account")]
 pub mod account;
+#[cfg(feature = "desktop-app-code")]
+mod app_code;
+#[cfg(feature = "desktop-app-code")]
+pub use app_code::run as run_app_code;
+#[cfg(feature = "desktop-script-app-code")]
+pub use app_code::run_script as run_script_app_code;
 mod details;
 mod disclosure;
 #[cfg(feature = "documents")]

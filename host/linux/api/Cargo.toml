@@ -40,6 +40,8 @@ queries = ["facts"]
 wall-clock = ["facts", "dep:exact-origin-state"]
 query-clock = ["queries", "wall-clock"]
 script = ["dep:exact-js-ibex"]
+app-code = []
+script-app-code = ["script", "app-code", "exact-js-ibex/direct"]
 account = ["dep:exact-auth-oauth", "dep:url"]
 
 [dependencies]

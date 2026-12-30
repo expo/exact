@@ -967,15 +967,20 @@ fn best(orders: Rows<'_, Order>, min_price: f64) -> Best {
             .unwrap()
             .parent()
             .unwrap();
+        let host_target = match (std::env::consts::ARCH, std::env::consts::OS) {
+            ("aarch64", "macos") => "aarch64-apple-darwin",
+            ("x86_64", "macos") => "x86_64-apple-darwin",
+            ("aarch64", "linux") => "aarch64-unknown-linux-gnu",
+            ("x86_64", "linux") => "x86_64-unknown-linux-gnu",
+            ("aarch64", "windows") => "aarch64-pc-windows-msvc",
+            ("x86_64", "windows") => "x86_64-pc-windows-msvc",
+            other => panic!("unsupported host for direct test: {other:?}"),
+        };
         let pkg = crate::Package {
             app: app.path(),
             root,
             work: work.path(),
-            target: if cfg!(target_arch = "aarch64") {
-                "aarch64-apple-darwin"
-            } else {
-                "x86_64-apple-darwin"
-            },
+            target: host_target,
             crate_type: crate::CrateType::StaticLib,
             env: &[],
         };
