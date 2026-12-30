@@ -1,8 +1,8 @@
 //! Swift compilation for `app.swift` on Apple targets, caching the `ExactApp` module so edits
 //! recompile only `app.swift` and its entry shim.
 use crate::{
-    apple_target, apple_triple, collect_ext, depends, fingerprint, run, write_changed,
-    write_depfile, xcrun_sdk_path, Built, Package,
+    apple_target, apple_triple, cached, collect_ext, depends, env_value, fingerprint,
+    is_system_path, run, write_changed, write_depfile, xcrun_sdk_path, Built, Package,
 };
 use std::{
     collections::BTreeSet,
@@ -30,6 +30,28 @@ public func exactLibraryApp(
   ExactAppEntry.table.pointer
 }
 ";
+
+fn swiftc_base(
+    sdk_path: &Path,
+    swift_target: &str,
+    module_cache: &Path,
+    c_include: &Path,
+    release: bool,
+) -> Command {
+    let mut cmd = Command::new("xcrun");
+    cmd.args(["swiftc", "-swift-version", "6", "-sdk"])
+        .arg(sdk_path)
+        .args(["-target", swift_target, "-module-cache-path"])
+        .arg(module_cache)
+        .args(["-parse-as-library", "-I"])
+        .arg(c_include)
+        .args(if release {
+            &["-O", "-whole-module-optimization"][..]
+        } else {
+            &["-Onone", "-gline-tables-only"][..]
+        });
+    cmd
+}
 
 impl Package<'_> {
     pub(crate) fn build_swift(&self, release: bool, source: &Path) -> Result<Built, String> {
@@ -65,29 +87,19 @@ impl Package<'_> {
         write_changed(&entry_swift, ENTRY_SWIFT)?;
 
         let app_obj = out_dir.join("app_swift.o");
-        let mut cmd = Command::new("xcrun");
-        cmd.args(["swiftc", "-swift-version", "6", "-sdk"])
-            .arg(&sdk_path)
-            .args(["-target", &swift_target, "-module-cache-path"])
-            .arg(&module_cache)
-            .args([
-                "-parse-as-library",
-                "-emit-object",
-                "-whole-module-optimization",
-            ])
-            .args(if release {
-                &["-O"][..]
-            } else {
-                &["-Onone", "-gline-tables-only"][..]
-            })
-            .args(["-module-name", "ExactAppUser", "-I"])
-            .arg(&c_include)
-            .arg("-I")
-            .arg(&sdk_out)
-            .args(["-emit-dependencies", "-o"])
-            .arg(&app_obj)
-            .arg(&source)
-            .arg(&entry_swift);
+        let mut cmd = swiftc_base(&sdk_path, &swift_target, &module_cache, &c_include, release);
+        cmd.args([
+            "-emit-object",
+            "-whole-module-optimization",
+            "-module-name",
+            "ExactAppUser",
+            "-I",
+        ])
+        .arg(&sdk_out)
+        .args(["-emit-dependencies", "-o"])
+        .arg(&app_obj)
+        .arg(&source)
+        .arg(&entry_swift);
         run(cmd, "compile app.swift")?;
 
         let library = out_dir.join(self.crate_type.artifact(self.target));
@@ -99,7 +111,6 @@ impl Package<'_> {
             .arg(&sdk_lib);
         run(libtool, "archive app.swift")?;
 
-        // Keep only non-system, non-generated sources in the depfile for dev watchers.
         let work_canon = self
             .work
             .canonicalize()
@@ -111,20 +122,18 @@ impl Package<'_> {
                 let canon = dep.canonicalize().unwrap_or(dep);
                 if !canon.starts_with(&sdk_canon)
                     && !canon.starts_with(&work_canon)
-                    && !["/Applications/", "/System/", "/usr/", "/Library/"]
-                        .iter()
-                        .any(|p| canon.starts_with(p))
+                    && !is_system_path(&canon)
                 {
                     watched.insert(canon);
                 }
             }
         }
-        write_depfile(&library, watched.iter().map(PathBuf::as_path))?;
-        self.built_in("swift", release)
+        let files: Vec<_> = watched.into_iter().collect();
+        write_depfile(&library, files.iter().map(PathBuf::as_path))?;
+        Ok(Built { library, files })
     }
 }
 
-/// Locates `swiftc` beside `sdk_path` without spawning a subprocess.
 fn swiftc_for_sdk(sdk_path: &Path) -> Option<PathBuf> {
     sdk_path
         .ancestors()
@@ -151,8 +160,6 @@ fn ensure_exact_app_sdk(
 ) -> Result<PathBuf, String> {
     let module_path = sdk_out.join("ExactApp.swiftmodule");
     let archive_path = sdk_out.join("libExactApp.a");
-    let stamp_path = sdk_out.join("stamp");
-
     let mut inputs = vec![
         abi_header.to_path_buf(),
         c_include.join("module.modulemap"),
@@ -172,48 +179,28 @@ fn ensure_exact_app_sdk(
     let sdk_str = sdk_path.to_string_lossy();
     let mode = if release { "release" } else { "debug" };
     let stamp = fingerprint(&[swift_target, &sdk_str, mode], &meta_refs, &inputs)?;
-    if module_path.is_file()
-        && archive_path.is_file()
-        && fs::read_to_string(&stamp_path).ok().as_deref() == Some(stamp.as_str())
-    {
-        return Ok(archive_path);
-    }
-
-    let _ = fs::remove_file(&stamp_path);
-    let mut cmd = Command::new("xcrun");
-    cmd.args([
-        "swiftc",
-        "-swift-version",
-        "6",
-        "-warnings-as-errors",
-        "-sdk",
-    ])
-    .arg(sdk_path)
-    .args(["-target", swift_target, "-module-cache-path"])
-    .arg(module_cache)
-    .args([
-        "-parse-as-library",
-        "-emit-library",
-        "-static",
-        "-emit-module",
-        "-module-name",
-        "ExactApp",
-        "-I",
-    ])
-    .arg(c_include)
-    .arg("-emit-module-path")
-    .arg(&module_path)
-    .arg("-o")
-    .arg(&archive_path)
-    .args(if release {
-        &["-O", "-whole-module-optimization"][..]
-    } else {
-        &["-Onone", "-gline-tables-only"][..]
-    })
-    .args(sdk_sources);
-    run(cmd, "compile ExactApp")?;
-    fs::write(&stamp_path, stamp.as_bytes())
-        .map_err(|e| format!("{}: {e}", stamp_path.display()))?;
+    cached(
+        &sdk_out.join("stamp"),
+        &stamp,
+        module_path.is_file() && archive_path.is_file(),
+        || {
+            let mut cmd = swiftc_base(sdk_path, swift_target, module_cache, c_include, release);
+            cmd.args([
+                "-warnings-as-errors",
+                "-emit-library",
+                "-static",
+                "-emit-module",
+                "-module-name",
+                "ExactApp",
+                "-emit-module-path",
+            ])
+            .arg(&module_path)
+            .arg("-o")
+            .arg(&archive_path)
+            .args(sdk_sources);
+            run(cmd, "compile ExactApp")
+        },
+    )?;
     Ok(archive_path)
 }
 
@@ -235,11 +222,7 @@ fn apple_swift_target(
             "app.swift requires iOS 18.0 or later; set host.ios.minimumOS to \"18.0\" or later in app.json.",
         )
     };
-    let min = env
-        .iter()
-        .rev()
-        .find_map(|&(k, v)| (k == apple.min_env).then_some(v))
-        .unwrap_or(default_min);
+    let min = env_value(env, apple.min_env).unwrap_or(default_min);
     if min
         .split('.')
         .next()

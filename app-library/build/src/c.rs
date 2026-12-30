@@ -1,15 +1,13 @@
 //! C compilation for `app.c` across Apple, Android/host, and freestanding `wasm32` targets.
-use crate::{apple_target, apple_triple, depends, lock_work, run, Package};
+use crate::{
+    apple_target, apple_triple, depends, env_value, is_system_path, lock_work, run, Package,
+};
 use std::{
     collections::BTreeSet,
     fs,
     path::{Component, Path, PathBuf},
     process::Command,
 };
-
-fn env_lookup<'a>(env: &'a [(&'a str, &'a str)], key: &str) -> Option<&'a str> {
-    env.iter().rev().find_map(|&(k, v)| (k == key).then_some(v))
-}
 
 fn c_compiler(
     target: &str,
@@ -23,7 +21,7 @@ fn c_compiler(
     }
     if target.contains("-apple-") {
         let apple = apple_target(target)?;
-        let min = env_lookup(env, apple.min_env).unwrap_or(apple.default_min);
+        let min = env_value(env, apple.min_env).unwrap_or(apple.default_min);
         let triple = apple_triple(target, apple.clang_system, min, apple.simulator);
         let mut cc = Command::new("xcrun");
         cc.args(["--sdk", apple.sdk, "clang", "-target", &triple, "-std=c11"]);
@@ -32,14 +30,14 @@ fn c_compiler(
         return Ok((cc, Some(ar)));
     }
     let lower = target.replace('-', "_");
-    let mut cc = Command::new(env_lookup(env, &format!("CC_{lower}")).unwrap_or("clang"));
+    let mut cc = Command::new(env_value(env, &format!("CC_{lower}")).unwrap_or("clang"));
     cc.args([
         "-std=c11",
         "-fPIC",
         "-ffunction-sections",
         "-fdata-sections",
     ]);
-    let ar = Command::new(env_lookup(env, &format!("AR_{lower}")).unwrap_or("ar"));
+    let ar = Command::new(env_value(env, &format!("AR_{lower}")).unwrap_or("ar"));
     Ok((cc, Some(ar)))
 }
 
@@ -180,23 +178,17 @@ fn normalize_lexical(path: &Path) -> PathBuf {
 fn collect_c_deps(record: &str, base: &Path) -> Vec<PathBuf> {
     let mut watched = BTreeSet::new();
     for dep in depends(record) {
-        let resolved = if dep.is_absolute() {
-            normalize_lexical(&dep)
+        let resolved = normalize_lexical(&if dep.is_absolute() {
+            dep
         } else {
-            normalize_lexical(&base.join(&dep))
-        };
-        if resolved.file_name().and_then(|n| n.to_str()) == Some("SDKSettings.json")
-            || ["/Applications/", "/System/", "/usr/", "/Library/"]
-                .iter()
-                .any(|p| resolved.starts_with(p))
-        {
+            base.join(dep)
+        });
+        if is_system_path(&resolved) {
             continue;
         }
-        if let Ok(meta) = fs::symlink_metadata(&resolved) {
-            if meta.file_type().is_symlink() {
-                if let Ok(target_path) = fs::canonicalize(&resolved) {
-                    watched.insert(target_path);
-                }
+        if fs::symlink_metadata(&resolved).is_ok_and(|m| m.file_type().is_symlink()) {
+            if let Ok(target_path) = fs::canonicalize(&resolved) {
+                watched.insert(target_path);
             }
         }
         watched.insert(resolved);

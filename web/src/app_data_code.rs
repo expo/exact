@@ -591,39 +591,34 @@ pub(crate) fn build_code_module(
     account: bool,
     module_prefix: &str,
 ) -> Result<AppModule, String> {
-    let carrier_hash = hash12(CARRIER_JS);
-    let carrier_file = format!("exact-library.{carrier_hash}.mjs");
-    let carrier_path = format!("assets/{carrier_file}");
-
     let mut assets = BTreeMap::new();
-    assets.insert(carrier_path.clone(), CARRIER_JS.to_vec());
-    let mut extra_modules = vec![carrier_path];
+    let mut extra_modules = Vec::new();
+    let mut add_mjs = |stem: &str, bytes: Vec<u8>| -> String {
+        let file = format!("{stem}.{}.mjs", hash12(&bytes));
+        let path = format!("assets/{file}");
+        assets.insert(path.clone(), bytes);
+        extra_modules.push(path);
+        file
+    };
+    let carrier_file = add_mjs("exact-library", CARRIER_JS.to_vec());
 
     let (wasm_bytes, wasm_file, kotlin_files) = match code {
-        CompiledCode::Plain(wasm_bytes) => {
-            let wasm_hash = hash12(&wasm_bytes);
-            let wasm_file = format!("app.{wasm_hash}.wasm");
-            (wasm_bytes, wasm_file, None)
+        CompiledCode::Plain(wasm) => {
+            let file = format!("app.{}.wasm", hash12(&wasm));
+            (wasm, file, None)
         }
         CompiledCode::KotlinBrowser {
             wasm,
             import_object,
             js_builtins,
         } => {
-            let wasm_hash = hash12(&wasm);
-            let wasm_file = format!("app.{wasm_hash}.wasm");
-
-            let adapter_hash = hash12(KOTLIN_ADAPTER_JS);
-            let adapter_file = format!("exact-kotlin.{adapter_hash}.mjs");
-            let adapter_path = format!("assets/{adapter_file}");
-
-            let host_hash = hash12(KOTLIN_HOST_STUB_JS);
-            let host_file = format!("exact-host.{host_hash}.mjs");
-            let host_path = format!("assets/{host_file}");
-
-            let builtins_hash = hash12(&js_builtins);
-            let builtins_file = format!("app-builtins.{builtins_hash}.mjs");
-            let builtins_path = format!("assets/{builtins_file}");
+            let wasm_file = format!("app.{}.wasm", hash12(&wasm));
+            let adapter_file = add_mjs("exact-kotlin", KOTLIN_ADAPTER_JS.to_vec());
+            let host_file = add_mjs("exact-host", KOTLIN_HOST_STUB_JS.to_vec());
+            let builtins_str = std::str::from_utf8(&js_builtins)
+                .map_err(|_| "Kotlin/Wasm js-builtins is not UTF-8".to_owned())?;
+            verify_kotlin_js(builtins_str, &[], "js-builtins")?;
+            let builtins_file = add_mjs("app-builtins", js_builtins);
 
             let raw_imports = String::from_utf8(import_object)
                 .map_err(|_| "Kotlin/Wasm import object is not UTF-8".to_owned())?;
@@ -640,19 +635,7 @@ pub(crate) fn build_code_module(
                 &[host_spec.as_str(), builtins_spec.as_str()],
                 "import object",
             )?;
-            let builtins_str = std::str::from_utf8(&js_builtins)
-                .map_err(|_| "Kotlin/Wasm js-builtins is not UTF-8".to_owned())?;
-            verify_kotlin_js(builtins_str, &[], "js-builtins")?;
-            let imports_bytes = rewritten_imports.into_bytes();
-            let imports_hash = hash12(&imports_bytes);
-            let imports_file = format!("app-imports.{imports_hash}.mjs");
-            let imports_path = format!("assets/{imports_file}");
-
-            assets.insert(adapter_path.clone(), KOTLIN_ADAPTER_JS.to_vec());
-            assets.insert(host_path.clone(), KOTLIN_HOST_STUB_JS.to_vec());
-            assets.insert(builtins_path.clone(), js_builtins);
-            assets.insert(imports_path.clone(), imports_bytes);
-            extra_modules.extend([adapter_path, host_path, builtins_path, imports_path]);
+            let imports_file = add_mjs("app-imports", rewritten_imports.into_bytes());
             (wasm, wasm_file, Some((adapter_file, imports_file)))
         }
     };

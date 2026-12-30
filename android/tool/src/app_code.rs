@@ -141,47 +141,32 @@ fn version_key(name: &str) -> Vec<u32> {
         .collect()
 }
 
-/// Locates `d8.jar` inside the highest installed Android SDK build-tools for Kotlin dev reloads.
-pub fn find_d8_jar() -> Result<PathBuf> {
+fn find_sdk_jar(subdir: &str, prefix: &str, rel: &str) -> Result<PathBuf> {
     let sdk = exact_toolchain_api::android_sdk::root()
         .ok_or("Android SDK is missing; set ANDROID_HOME to the SDK directory")?;
-    let mut jars: Vec<(Vec<u32>, PathBuf)> = fs::read_dir(sdk.join("build-tools"))
-        .map_err(|e| format!("read build-tools: {e}"))?
+    let mut jars: Vec<(Vec<u32>, PathBuf)> = fs::read_dir(sdk.join(subdir))
+        .map_err(|e| format!("read {subdir}: {e}"))?
         .filter_map(|e| e.ok())
         .filter_map(|e| {
-            let jar = e.path().join("lib/d8.jar");
-            jar.is_file()
-                .then(|| (version_key(&e.file_name().to_string_lossy()), jar))
+            let name = e.file_name();
+            let ver = name.to_str()?.strip_prefix(prefix)?;
+            let key = version_key(ver);
+            let jar = e.path().join(rel);
+            (!key.is_empty() && jar.is_file()).then_some((key, jar))
         })
         .collect();
     jars.sort_by(|(a, _), (b, _)| a.cmp(b));
     jars.pop()
         .map(|(_, jar)| jar)
-        .ok_or_else(|| format!("missing build-tools/*/lib/d8.jar under {}", sdk.display()))
+        .ok_or_else(|| format!("missing {subdir}/{prefix}*/{rel} under {}", sdk.display()))
 }
 
-/// Locates the highest installed `platforms/android-*/android.jar` for D8 library desugaring.
+pub fn find_d8_jar() -> Result<PathBuf> {
+    find_sdk_jar("build-tools", "", "lib/d8.jar")
+}
+
 pub fn find_android_jar() -> Result<PathBuf> {
-    let sdk = exact_toolchain_api::android_sdk::root()
-        .ok_or("Android SDK is missing; set ANDROID_HOME to the SDK directory")?;
-    let mut jars: Vec<(Vec<u32>, PathBuf)> = fs::read_dir(sdk.join("platforms"))
-        .map_err(|e| format!("read platforms: {e}"))?
-        .filter_map(|e| e.ok())
-        .filter_map(|e| {
-            let name = e.file_name();
-            let ver = name.to_str()?.strip_prefix("android-")?;
-            let key = version_key(ver);
-            let jar = e.path().join("android.jar");
-            (!key.is_empty() && jar.is_file()).then_some((key, jar))
-        })
-        .collect();
-    jars.sort_by(|(a, _), (b, _)| a.cmp(b));
-    jars.pop().map(|(_, jar)| jar).ok_or_else(|| {
-        format!(
-            "missing platforms/android-*/android.jar under {}",
-            sdk.display()
-        )
-    })
+    find_sdk_jar("platforms", "android-", "android.jar")
 }
 
 pub(crate) fn plain_http(app: &Path, config: &serde_json::Value) -> Result<bool> {
@@ -226,9 +211,14 @@ fn ndk_bin() -> Result<PathBuf> {
     Ok(bin)
 }
 
-/// Compiles app code into a stripped shared library at `out_so` exporting only
-/// `exact_app_libraries`, and returns the files that it was compiled from. Does not compile any part
-/// of the Android host.
+fn android_abi(target: &str) -> Option<(&'static str, u32)> {
+    match target {
+        "aarch64-linux-android" => Some(("aarch64-linux-android", 16384)),
+        "armv7-linux-androideabi" => Some(("armv7a-linux-androideabi", 4096)),
+        _ => None,
+    }
+}
+
 pub fn c_headers(app: &Path, target: Option<&str>, api_level: u32) -> Vec<PathBuf> {
     if !app.join("app.c").is_file() {
         return Vec::new();
@@ -238,22 +228,21 @@ pub fn c_headers(app: &Path, target: Option<&str>, api_level: u32) -> Vec<PathBu
     };
     let target = target.unwrap_or("aarch64-linux-android");
     let lower = target.replace('-', "_");
-    let mut env_owned = Vec::new();
-    let prefix = match target {
-        "aarch64-linux-android" => Some("aarch64-linux-android"),
-        "armv7-linux-androideabi" => Some("armv7a-linux-androideabi"),
-        _ => None,
-    };
-    if let (Some(prefix), Ok(bin)) = (prefix, ndk_bin()) {
-        let clang = bin.join(format!("{prefix}{api_level}-clang"));
-        if let Some(s) = clang.is_file().then(|| clang.to_str()).flatten() {
-            env_owned.push((format!("CC_{lower}"), s.to_owned()));
-        }
-    }
-    let env: Vec<_> = env_owned.iter().map(|(k, v)| (&k[..], &v[..])).collect();
+    let cc = android_abi(target)
+        .and_then(|(prefix, _)| {
+            ndk_bin()
+                .ok()
+                .map(|bin| bin.join(format!("{prefix}{api_level}-clang")))
+        })
+        .filter(|p| p.is_file())
+        .and_then(|p| p.to_str().map(|s| (format!("CC_{lower}"), s.to_owned())));
+    let env: Vec<_> = cc.iter().map(|(k, v)| (&k[..], &v[..])).collect();
     exact_library_build::c_headers(app, &root, target, &env)
 }
 
+/// Compiles app code into a stripped shared library at `out_so` exporting only
+/// `exact_app_libraries`, and returns the files that it was compiled from. Does not compile any part
+/// of the Android host.
 pub fn build(
     app: &Path,
     work: &Path,
@@ -280,13 +269,8 @@ pub fn build(
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
 
-    let android = match target {
-        "aarch64-linux-android" => Some(("aarch64-linux-android", 16384u32)),
-        "armv7-linux-androideabi" => Some(("armv7a-linux-androideabi", 4096u32)),
-        _ => None,
-    };
-
-    let (clang, ar, strip, page_size) = if let Some((clang_prefix, page_size)) = android {
+    let (clang, ar, strip, page_size) = if let Some((clang_prefix, page_size)) = android_abi(target)
+    {
         let bin = ndk_bin()?;
         let clang = bin.join(format!("{clang_prefix}{api_level}-clang"));
         if !clang.is_file() {

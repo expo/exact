@@ -98,25 +98,22 @@ impl Language {
 
     /// Refuses a language on a host that does not support it with one actionable sentence.
     pub fn check_host(self, host: Host) -> Result<(), String> {
-        match (self, host) {
-            (Self::Kotlin, Host::Macos) => Err(
-                "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS."
-                    .into(),
-            ),
-            (Self::Kotlin, Host::Ios) => Err(
-                "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS."
-                    .into(),
-            ),
-            (Self::Swift, Host::Android) => Err(
-                "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android."
-                    .into(),
-            ),
-            (Self::Swift, Host::Web) => Err(
-                "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web."
-                    .into(),
-            ),
-            _ => Ok(()),
-        }
+        let (host_name, alt) = match (self, host) {
+            (Self::Kotlin, Host::Macos) => ("macOS", "app.swift, app.rs, app.c or app.ts"),
+            (Self::Kotlin, Host::Ios) => ("iOS", "app.swift, app.rs, app.c or app.ts"),
+            (Self::Swift, Host::Android) => ("Android", "app.kt, app.rs, app.c or app.ts"),
+            (Self::Swift, Host::Web) => ("The web", "app.kt, app.rs, app.c or app.ts"),
+            _ => return Ok(()),
+        };
+        let file = self.file_name();
+        let on = if host == Host::Web {
+            "the web"
+        } else {
+            host_name
+        };
+        Err(format!(
+            "{host_name} cannot build {file} yet; remove {file} or use {alt} on {on}."
+        ))
     }
 
     /// The exported source names declared in the text of this language's app file. The export
@@ -146,27 +143,12 @@ impl Language {
         let Some(body_start) = start else {
             return Err(form.example.into());
         };
-        let Some(body) = read_call_body(&text[body_start..]) else {
+        let Some(mut items) = scan_call_items(&text[body_start..], form.after_colon) else {
             return Err(form.example.into());
         };
-
-        let items = if form.after_colon {
-            let Some((_, names)) = body.rsplit_once(':') else {
-                return Err(form.example.into());
-            };
-            if names.trim().is_empty() {
-                return Err(format!(
-                    "{file} exports no source. Name one in {}, or remove {file}.",
-                    form.form
-                ));
-            }
-            split_call_items(names)
-        } else {
-            split_call_items(&body)
-        };
-
-        let mut items = items;
-        if items.len() > 1 && items.last().is_some_and(String::is_empty) {
+        if items.len() == 1 && items[0].is_empty() {
+            items.clear();
+        } else if items.len() > 1 && items.last().is_some_and(String::is_empty) {
             items.pop();
         }
         if items.iter().any(String::is_empty) {
@@ -229,40 +211,33 @@ impl Language {
     }
 }
 
-/// Reads the body of one export call up to its closing `)`, stripping `//` and `/* ... */`
-/// comments so wrapped export lists may carry inline comments.
-fn read_call_body(rest: &str) -> Option<String> {
+/// Scans one export call up to its closing `)`, stripping `//` and `/* ... */` comments and
+/// splitting top-level comma-separated items. When `after_colon` is set (Rust `export!(T: a, b)`),
+/// returns items after the last top-level `:`.
+fn scan_call_items(rest: &str, after_colon: bool) -> Option<Vec<String>> {
     let bytes = rest.as_bytes();
-    let (mut out, mut i, mut depth, mut in_str) = (String::new(), 0, 1usize, false);
+    let (mut items, mut cur, mut i, mut depth, mut in_str) =
+        (Vec::new(), String::new(), 0, 1usize, false);
+    let mut saw_colon = !after_colon;
     while i < bytes.len() {
         if !in_str && bytes[i] == b'/' && i + 1 < bytes.len() {
             if bytes[i + 1] == b'/' {
-                i += 2;
-                while i < bytes.len() && bytes[i] != b'\n' {
-                    i += 1;
-                }
+                i = rest[i + 2..].find('\n').map_or(bytes.len(), |n| i + 2 + n);
                 continue;
             }
             if bytes[i + 1] == b'*' {
-                i += 2;
-                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                if i + 1 >= bytes.len() {
-                    return None;
-                }
-                i += 2;
-                out.push(' ');
+                i = i + 2 + rest[i + 2..].find("*/")? + 2;
+                cur.push(' ');
                 continue;
             }
         }
         let ch = rest[i..].chars().next()?;
         i += ch.len_utf8();
         if in_str {
-            out.push(ch);
+            cur.push(ch);
             if ch == '\\' && i < bytes.len() {
                 let esc = rest[i..].chars().next()?;
-                out.push(esc);
+                cur.push(esc);
                 i += esc.len_utf8();
             } else if ch == '"' {
                 in_str = false;
@@ -271,50 +246,37 @@ fn read_call_body(rest: &str) -> Option<String> {
         }
         match ch {
             '"' => in_str = true,
-            '(' => depth += 1,
-            ')' => {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
                 depth -= 1;
                 if depth == 0 {
-                    return Some(out);
+                    if ch != ')' || !saw_colon {
+                        return None;
+                    }
+                    items.push(cur.trim().to_owned());
+                    return Some(items);
                 }
             }
-            _ => {}
-        }
-        out.push(ch);
-    }
-    None
-}
-
-fn split_call_items(body: &str) -> Vec<String> {
-    let (mut items, mut cur, mut depth, mut in_str, mut esc) =
-        (Vec::new(), String::new(), 0usize, false, false);
-    for ch in body.chars() {
-        if in_str {
-            cur.push(ch);
-            if esc {
-                esc = false;
-            } else if ch == '\\' {
-                esc = true;
-            } else if ch == '"' {
-                in_str = false;
+            ':' if after_colon && depth == 1 && bytes.get(i) != Some(&b':') => {
+                if cur.ends_with(':') {
+                    cur.push(':');
+                    continue;
+                }
+                items.clear();
+                cur.clear();
+                saw_colon = true;
+                continue;
             }
-            continue;
-        }
-        match ch {
-            ',' if depth == 0 => {
+            ',' if depth == 1 && saw_colon => {
                 items.push(cur.trim().to_owned());
                 cur.clear();
                 continue;
             }
-            '"' => in_str = true,
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => depth = depth.saturating_sub(1),
             _ => {}
         }
         cur.push(ch);
     }
-    items.push(cur.trim().to_owned());
-    items
+    None
 }
 
 fn is_ident(arg: &str) -> bool {
@@ -328,29 +290,26 @@ fn is_ident(arg: &str) -> bool {
 
 /// Finds the single compiled app code file in `app`, refusing two or more beside each other.
 pub fn detect(app: &Path) -> Result<Option<(Language, PathBuf)>, String> {
-    let mut found = Vec::new();
-    for lang in Language::ALL {
-        let path = app.join(lang.file_name());
-        if path.is_file() {
-            found.push((lang, path));
-        }
+    let found: Vec<_> = Language::ALL
+        .into_iter()
+        .map(|lang| (lang, app.join(lang.file_name())))
+        .filter(|(_, path)| path.is_file())
+        .collect();
+    if found.len() <= 1 {
+        return Ok(found.into_iter().next());
     }
-    match found.len() {
-        0 => Ok(None),
-        1 => Ok(found.into_iter().next()),
-        2 => Err(format!(
+    let names: Vec<_> = found.iter().map(|(lang, _)| lang.file_name()).collect();
+    Err(if names.len() == 2 {
+        format!(
             "An app can have only one compiled code file, not both {} and {}; keep one and remove the other.",
-            found[0].0.file_name(),
-            found[1].0.file_name()
-        )),
-        _ => {
-            let names: Vec<_> = found.iter().map(|(lang, _)| lang.file_name()).collect();
-            Err(format!(
-                "An app can have only one compiled code file, found {}; keep one and remove the others.",
-                names.join(", ")
-            ))
-        }
-    }
+            names[0], names[1]
+        )
+    } else {
+        format!(
+            "An app can have only one compiled code file, found {}; keep one and remove the others.",
+            names.join(", ")
+        )
+    })
 }
 
 /// Finds the single compiled app code file in `app` and checks that `host` supports it.
@@ -722,6 +681,32 @@ pub fn lock_work(dir: &Path) -> Result<WorkLock, String> {
     Ok(WorkLock(file))
 }
 
+pub(crate) fn env_value<'a>(env: &'a [(&'a str, &'a str)], key: &str) -> Option<&'a str> {
+    env.iter().rev().find_map(|&(k, v)| (k == key).then_some(v))
+}
+
+pub(crate) fn is_system_path(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()) == Some("SDKSettings.json")
+        || ["/Applications/", "/System/", "/usr/", "/Library/"]
+            .iter()
+            .any(|p| path.starts_with(p))
+}
+
+/// Runs `build` and writes `stamp_path` unless `ready` is true and `stamp_path` matches `stamp`.
+pub(crate) fn cached(
+    stamp_path: &Path,
+    stamp: &str,
+    ready: bool,
+    build: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if ready && fs::read_to_string(stamp_path).ok().as_deref() == Some(stamp) {
+        return Ok(());
+    }
+    let _ = fs::remove_file(stamp_path);
+    build()?;
+    fs::write(stamp_path, stamp.as_bytes()).map_err(|e| format!("{}: {e}", stamp_path.display()))
+}
+
 pub(crate) fn collect_ext(dir: &Path, ext: &str) -> Result<Vec<PathBuf>, String> {
     let mut files: Vec<PathBuf> = fs::read_dir(dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?
@@ -860,13 +845,6 @@ impl Package<'_> {
         }
         run(cargo, "compile app.rs")?;
         self.built_in("cargo", release)
-    }
-
-    pub(crate) fn env_value(&self, key: &str) -> Option<&str> {
-        self.env
-            .iter()
-            .rev()
-            .find_map(|&(k, v)| (k == key).then_some(v))
     }
 
     /// What the last build made.
