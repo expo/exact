@@ -17,6 +17,8 @@ mod captions;
 mod heights;
 #[path = "table_sparse_grid/positions.rs"]
 mod positions;
+#[path = "table_sparse_grid/spans.rs"]
+mod spans;
 #[path = "table_sparse_grid/widths.rs"]
 mod widths;
 

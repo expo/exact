@@ -233,6 +233,11 @@ impl TableTracks {
             let children = ctx.tree.children(ctx.node).iter();
             let empty = children.filter(|_| sized).filter(is_empty_group).count();
             let mut rows = TableRows::new(count, inside, empty);
+            rows.in_column = matches!(
+                kind,
+                QuestionKind::Layout(space) | QuestionKind::Measure(space)
+                    if space.fixed[1].is_some() && space.ignore_own_bounds[1]
+            ) && !style.has_intrinsic_bounds(1);
             rows.given = given.filter(|_| !again).map(|(height, _)| {
                 let height = (height - geometry.edges[1]).max(LayoutUnit::ZERO);
                 (height, geometry.repeat_limits[1])
@@ -255,6 +260,8 @@ impl TableTracks {
                     fit.set_height(fit.min);
                 }
                 let done = rows.step(fit.gap, fit.basis.unwrap_or(fit.min), tracks);
+                // As in Chromium, what a cell over several rows adds to the shared rows sticks out.
+                fit.intrinsic_bounds[0] &= !(done && rows.in_column && rows.content <= fit.min);
                 if done && rows.may_leave_height() {
                     fit.keep_below(rows.captions_outside(fit.gap));
                 }

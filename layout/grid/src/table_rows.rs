@@ -55,6 +55,10 @@ pub(crate) struct TableRows {
     pub given: Option<(LayoutUnit, [LayoutUnit; 2])>,
     /// Whether the captions are part of the height to share out.
     captions_inside: bool,
+    /// Whether a column flex container has measured the height of the table.
+    pub in_column: bool,
+    /// The height of the rows and captions before they share out the height of the table.
+    pub content: LayoutUnit,
     /// How many row groups have no visible row.
     empty_groups: usize,
     /// Row groups, and rows, in the order of the table's grid.
@@ -163,6 +167,7 @@ impl TableRows {
         for index in 0..self.groups.len() {
             self.fill_group(index, gap);
         }
+        self.content = unit(height(&self.heights, gap));
         self.stretch_groups(i64::from(basis.raw()), gap);
         for index in 0..self.groups.len() {
             self.fill_group(index, gap);
