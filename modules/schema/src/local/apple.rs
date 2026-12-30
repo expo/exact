@@ -948,7 +948,7 @@ pub fn apple_provider(
         allowed.push(("settings", &[NOTIFICATION_SETTINGS]));
         allowed.push(("status", &[STATUS]));
         allowed.push(("permission", &[REQUEST_PERMISSION]));
-        let schema = linked_slice(
+        let mut schema = linked_slice(
             plan,
             id,
             notification_schema(),
@@ -956,12 +956,21 @@ pub fn apple_provider(
             include_bytes!("../../../registry/declarations/notifications.json"),
         )?;
         let folder = root.join("modules/packages/notifications/swift");
+        let actions = reminds_with(plan, REMINDER_ACTIONS);
+        if !actions {
+            for op in &mut schema.operations {
+                op.args.retain(|field| field.name != REMINDER_ACTIONS);
+            }
+        }
         let calls = |name| schema.operations.iter().any(|op| op.name == name);
         let mut sources = if calls(SCHEDULE) {
             vec![folder.join("ExactNotifications.swift")]
         } else {
             vec![folder.join("PushOnly.swift")]
         };
+        if actions {
+            sources.push(folder.join("NotificationActions.swift"));
+        }
         if hears_reminders(plan).is_some() {
             sources.push(folder.join("ReminderShows.swift"));
         }

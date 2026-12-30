@@ -11,6 +11,7 @@ fn standalone_reminders_and_badges_link_only_the_calls_they_make() {
         let links = |name| sources.iter().any(|path| path.ends_with(name));
         assert_eq!(links("ExactNotifications.swift"), calls("scheduleLocal"));
         assert!(!links("ReminderShows.swift"));
+        assert!(!links("NotificationActions.swift"));
         assert_eq!(links("CancelProvider.swift"), calls("cancelLocal"));
         assert_eq!(
             links("SettingsProvider.swift"),
@@ -369,6 +370,64 @@ fn quiet_push_requires_routes_and_push_registration() {
     let mut sources = Vec::new();
     package.link_notifications(true, &plan, false, false, &mut registry, &mut sources);
     assert!(sources.is_empty() && registry.is_empty());
+}
+
+#[test]
+fn reply_buttons_need_an_immediate_apple_reminder_and_a_click_handler() {
+    let app = root().join("modules/packages/notifications/tests/replies");
+    let entry = app.join("app.contract");
+    for host in ["ios", "macos"] {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&entry, host).unwrap()
+        else {
+            panic!()
+        };
+        let packages = if host == "ios" {
+            ios(&plan, &app)
+        } else {
+            macos(&plan, &app)
+        }
+        .unwrap();
+        assert!(packages.providers[0]
+            .sources
+            .iter()
+            .any(|p| p.ends_with("NotificationActions.swift")));
+    }
+    for (host, fix) in [
+        ("web", "Remove actions"),
+        ("android", "Remove actions"),
+        ("linux", "Remove actions"),
+        ("windows", "no notification provider"),
+    ] {
+        let errors = contract::compile_path_ported_for_target(&entry, host)
+            .err()
+            .unwrap();
+        assert!(format!("{errors:?}").contains(fix), "{host}: {errors:?}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    fs::copy(app.join("app.json"), dir.path().join("app.json")).unwrap();
+    let source = fs::read_to_string(entry).unwrap();
+    let entry = dir.path().join("app.contract");
+    for (from, to, fix) in [
+        (" notificationclick=receive", "", "Bind notificationclick"),
+        (
+            r#"some("Where did you find it?")"#,
+            "none",
+            "textInputButtonTitle",
+        ),
+        (r#"some("Send")"#, r#"some(" ")"#, "textInputButtonTitle"),
+        (r#"title="Reply""#, "title=heard", "literal fields"),
+        (r#"action="reply""#, r#"action="""#, "distinct"),
+        ("actions=", "at=1000, actions=", "Omit at"),
+        ("actions=", r#"daily="08:30", actions="#, "Omit at"),
+        ("actions=", r#"tapUrl="/", actions="#, "Omit at"),
+    ] {
+        fs::write(&entry, source.replace(from, to)).unwrap();
+        let errors = contract::compile_path_ported_for_target(&entry, "ios")
+            .err()
+            .unwrap();
+        assert!(format!("{errors:?}").contains(fix), "{errors:?}");
+    }
 }
 
 #[test]

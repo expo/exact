@@ -40,6 +40,21 @@ pub(super) fn check_manifest(file: &File, manifest: &Manifest) -> Result<(), Vec
                     .into(),
             );
         }
+        if let Some(actions) = written(options, "actions") {
+            if let Some(fix) = action_error(actions) {
+                refuse("contract-module-argument", actions.span(), fix.into());
+            }
+            if ["at", "daily", "tapUrl"]
+                .iter()
+                .any(|key| written(options, key).is_some())
+            {
+                refuse(
+                    "contract-module-argument",
+                    actions.span(),
+                    "Omit at, daily and tapUrl for an immediate reminder with actions.".into(),
+                );
+            }
+        }
         let daily = written(options, "daily");
         if let (Some(_), Some(daily)) = (written(options, "at"), daily) {
             refuse(
@@ -70,6 +85,26 @@ pub(super) fn check_manifest(file: &File, manifest: &Manifest) -> Result<(), Vec
 }
 
 /// Whether the text is a time of day as a time field gives it, without seconds.
+// The system keeps each distinct category. Bound the set by the calls in the app.
+fn action_error(actions: &Expr) -> Option<&'static str> {
+    let Some(serde_json::Value::Array(buttons)) = crate::modules::written_out(actions) else {
+        return Some("Write actions as a list of ReminderAction records with literal fields.");
+    };
+    let mut ids = std::collections::BTreeSet::new();
+    for button in &buttons {
+        let id = button["action"].as_str()?;
+        if id.is_empty() || !ids.insert(id) || button["title"].as_str()?.trim().is_empty() {
+            return Some("Give each reminder button a title and a distinct, nonempty action.");
+        }
+        if let Some(title) = button["textInputButtonTitle"].as_str() {
+            if title.trim().is_empty() || button["placeholder"].is_null() {
+                return Some("Use a nonblank textInputButtonTitle with a placeholder, or set textInputButtonTitle=none.");
+            }
+        }
+    }
+    None
+}
+
 fn is_time(text: &str) -> bool {
     matches!(text.as_bytes(), [h1, h2, b':', m1, m2]
         if [h1, h2, m1, m2].iter().all(|digit| digit.is_ascii_digit())

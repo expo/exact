@@ -46,7 +46,7 @@ final class Center: ExactNotificationCenter, NotificationCategories, @unchecked 
   }
   func add(_ request: UNNotificationRequest) async throws {
     lock.withLock {
-      lasting = request.identifier == exactAppReminder("r1") && request.trigger == nil
+      lasting = [exactAppReminder("r1"), exactAppReminder("gate")].contains(request.identifier) && request.trigger == nil
       destination = request.content.userInfo["exact.tapUrl"] as? String
       category = request.content.categoryIdentifier
       bodies.append(request.content.body)
@@ -234,6 +234,32 @@ struct Probe {
     try! await peerPost.value
     precondition(center.categories.count == 8 && center.writes == 7)
     await peer.destroy().value
+
+    center.asked = nil
+    func contract(_ placeholder: String?, ask: Bool) async throws {
+      let reply = ReminderAction(
+        action: "reply", title: "Reply", placeholder: placeholder, textInputButtonTitle: "Send")
+      let args = ExactNotifications_ScheduleLocalArgs(
+        id: "gate", title: "Visitor", requestPermission: ask, actions: [reply])
+      try await session.scheduleLocal(context: call, args: args)
+    }
+    let before = center.prompts
+    do {
+      try await contract(nil, ask: true)
+      fatalError("accepted a submit title without a field")
+    } catch ModuleCallError.invalidArgument {
+      precondition(center.prompts == before)
+    } catch { fatalError("unexpected refusal") }
+    for ask in [false, true] {
+      try! await contract("Where did you find it?", ask: ask)
+      precondition(center.lasting, "reply left with session")
+      let posted = center.categories.first { $0.identifier == center.category }!
+      let reply = posted.actions[0] as! UNTextInputNotificationAction
+      precondition(reply.identifier == "reply" && reply.title == "Reply")
+      precondition(reply.textInputPlaceholder == "Where did you find it?")
+      precondition(reply.textInputButtonTitle == "Send")
+    }
+    precondition(center.prompts == before + 1 && center.writes == 8)
 
     // The last session out restores the prior delegate; its taps stop.
     await session.destroy().value

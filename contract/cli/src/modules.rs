@@ -964,7 +964,7 @@ pub(crate) fn background_tasks(
 /// A value written out as JSON: a literal, `some` of one or `none`, a
 /// record of them (`Shape(field=…)`), or a list of these; `None` for one
 /// that computes anything.
-fn written_out(value: &Expr) -> Option<serde_json::Value> {
+pub(super) fn written_out(value: &Expr) -> Option<serde_json::Value> {
     use serde_json::Value as J;
     Some(match value {
         Expr::Str(s, _) => J::String(s.clone()),

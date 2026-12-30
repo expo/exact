@@ -446,6 +446,12 @@ impl NativeNotificationsHost {
                 .to_string()
         };
         match operation {
+            "scheduleLocal" if args.get("actions").is_some_and(|v| !v.is_null()) => {
+                Err(DoorError::Custom {
+                    code: "UnsupportedOperation".into(),
+                    message: "Use the iOS or macOS provider for scheduleLocal actions.".into(),
+                })
+            }
             "scheduleLocal" => self
                 .schedule_reminder(LocalReminder {
                     id: text("id"),

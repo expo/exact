@@ -90,9 +90,13 @@ extension SessionView {
       receiveReminderTaps(next)
       let current = SessionView()
       current.identity = 2
-      await deliver(response(8, id: "exact.1.1.cold", path: ""))
+      let cold = UNTextInputNotificationResponse(
+        response(8, id: "exact.app.cold", path: "").notification, "reply", nil)
+      cold.userText = "Gate"
+      await deliver(cold)
       readyForClicks(current)
       precondition(current.answers.first?["id"] == "cold")
+      precondition(current.answers.first?["reply"] == "Gate")
       await deliver(response(9, id: "exact.1.1.warm", path: ""))
       precondition(current.answers.last?["id"] == "warm")
       for day in 1...125 {

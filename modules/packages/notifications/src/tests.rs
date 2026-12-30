@@ -511,6 +511,29 @@ fn queued_calls_resume_once_cancel_cleanly_and_push_is_refused_in_real_host() {
         request_id: cancelled
     }));
 
+    let mut buttons = args("visitor");
+    buttons.insert(
+        "actions".into(),
+        json!([{
+            "action": "reply", "title": "Reply", "placeholder": "Where did you find it?",
+            "textInputButtonTitle": "Send"
+        }]),
+    );
+    let refused = host.call_through_door(
+        &mut door,
+        &mut coords,
+        "scheduleLocal",
+        buttons,
+        1,
+        CallOrigin::App,
+    );
+    assert!(
+        matches!(&refused, Err(DoorError::Custom { code, message })
+            if code == "UnsupportedOperation" && message.contains("actions")),
+        "{refused:?}"
+    );
+    assert_eq!(host.scheduled_ids(), ["runs"]);
+
     // The native host serves local notifications only.
     for op in ["subscribePush", "unsubscribePush"] {
         let refused = host.call_through_door(
