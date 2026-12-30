@@ -1,0 +1,6 @@
+check = "env RUSTFLAGS='--cfg exact_button_metrics --cfg exact_date_metrics --cfg exact_checkbox_control' cargo test -p exact-apple-session --lib resident_dates"
+gate = false
+platform = "macos"
+package = "exact-apple-session"
+paths = ["engine/core-engine", "engine/core-plan", "engine/core-layout", "semantics/corpus/localized"]
+reason = "Exercise date capture, live edits and plain checkbox and radio sizes with the native measurement callbacks enabled."

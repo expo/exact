@@ -1,0 +1,7 @@
+check = "cargo test -p exact-macos --lib embedded_presenters_link_with_a_host_session -- --ignored"
+gate = false
+platform = "macos"
+package = "exact-macos"
+paths = ["apple", "host/macos"]
+requires = ["xcrun --sdk iphonesimulator --show-sdk-path", "xcrun --sdk macosx --show-sdk-path"]
+reason = "Link the selected UIKit and AppKit presenters with a caller-owned session and entry point."

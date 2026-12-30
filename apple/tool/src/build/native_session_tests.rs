@@ -884,6 +884,7 @@ component App:
           text "Second"
 "#;
     let choices = [
+        plan("row:\n      if open:\n        scroll height=120\n      if open:\n        scroll height=120"),
         plan(looped),
         plan("row:\n      if open:\n        scroll width=80 height=120\n        scroll width=240 height=120"),
         plan("row:\n      if open:\n        for i in range(2) key=i:\n          scroll height=120"),
@@ -904,7 +905,7 @@ component App:
     });
     assert_eq!(
         selected,
-        [true, true, true, true, true, true, true, false, false, false]
+        [true, true, true, true, true, true, true, true, false, false, false]
     );
 }
 
