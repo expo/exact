@@ -950,6 +950,7 @@ fn main() {
         "    #[inline] pub fn operands(self) -> &'static [Operand] {{ const LAYOUTS: &[&[Operand]] = &["
     );
     let mut layouts = vec![String::new(); wire_count];
+    let mut widths = vec![0u8; 256];
     for op in &schema.opcodes {
         let ops: Vec<String> = op
             .operands
@@ -966,11 +967,18 @@ fn main() {
             })
             .collect();
         layouts[op.wire_id] = ops.join(", ");
+        let operands = op
+            .operands
+            .iter()
+            .map(|o| codec_width(&parse_codec(o)))
+            .sum::<usize>();
+        widths[op.wire_id] = (1 + operands).try_into().unwrap();
     }
     for layout in layouts {
         let _ = writeln!(w, "        &[{layout}],");
     }
     let _ = writeln!(w, "    ]; LAYOUTS[self as usize] }}");
+    let _ = writeln!(w, "    pub(crate) const WIDTHS: [u8; 256] = {widths:?};");
     w.push_str(
         "    /// Read the opcode and its raw operands. Numbers retain their IEEE 754 bits.
     pub fn read_raw(r: &mut crate::bytes::Reader<'_>) -> Option<(Self, [u64; 3])> {

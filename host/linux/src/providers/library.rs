@@ -83,7 +83,7 @@ impl Service for Library {
                 )
             };
             let module = module.ok_or_else(refused)?;
-            #[cfg(feature = "providers")]
+            #[cfg(feature = "provider-images")]
             if let Some(folders) = &context.folders {
                 *folders.decoder.lock().unwrap() = module.interface.decode;
             }
@@ -329,23 +329,36 @@ fn entry(path: &Path) -> Result<Entry, String> {
     }
 }
 
-#[cfg(feature = "providers")]
+#[cfg(feature = "provider-images")]
 pub(super) use interface::Decode;
 
-#[cfg(feature = "providers")]
+#[cfg(feature = "provider-images")]
 impl super::Services {
+    #[cfg(feature = "providers")]
     pub(crate) fn install_decoders(&self, images: &mut exact_linux_api::Images) {
         let Some(files) = &mut images.folder else {
             return;
         };
+        self.add_decoders(&mut files.decoders, |_| true);
+    }
+
+    /// The image worker borrows each decoder only while the session owns its module.
+    pub fn add_decoders(
+        &self,
+        decoders: &mut std::collections::BTreeMap<String, exact_linux_api::providers::Decoder>,
+        selected: impl Fn(&str) -> bool,
+    ) {
         for export in self.gate.exports.values() {
             let Ok(slug) = exact_module_schema::local::slug(&export.package) else {
                 continue;
             };
+            if !selected(slug) {
+                continue;
+            }
             let Some(folders) = &export.folders else {
                 continue;
             };
-            files.decoders.entry(slug.into()).or_insert_with(|| {
+            decoders.entry(slug.into()).or_insert_with(|| {
                 let folders = Arc::downgrade(folders);
                 Arc::new(move |bytes, cover| {
                     let decode = (*folders.upgrade()?.decoder.lock().unwrap())?;
@@ -356,7 +369,7 @@ impl super::Services {
     }
 }
 
-#[cfg(feature = "providers")]
+#[cfg(feature = "provider-images")]
 fn picture(
     decode: Decode,
     bytes: &[u8],

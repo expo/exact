@@ -344,7 +344,11 @@ pub(super) fn show_providers(
         }
     };
     #[cfg_attr(
-        not(any(feature = "queries", all(feature = "notifications", feature = "tray"))),
+        not(any(
+            feature = "queries",
+            feature = "app-code",
+            all(feature = "notifications", feature = "tray")
+        )),
         allow(unused_mut)
     )]
     let Connected {
@@ -359,6 +363,19 @@ pub(super) fn show_providers(
     }
     #[cfg(all(feature = "notifications", feature = "tray"))]
     let badges = Some(calls.badges());
+    #[cfg(feature = "app-code")]
+    let app_code_lib = if let Some(code) = &app.app_code {
+        let path = match folder {
+            Some(folder) => folder.join(api::app_code::FILE),
+            None => std::env::current_exe()
+                .map_err(|e| e.to_string())?
+                .with_file_name(api::app_code::FILE),
+        };
+        code.check(&path)?;
+        Some((code.digest_bytes()?, path, code.http))
+    } else {
+        None
+    };
     if flag.as_deref() == Some(std::ffi::OsStr::new("--verify")) {
         return entry::check_surfaces(&app);
     }
@@ -385,10 +402,41 @@ pub(super) fn show_providers(
     #[cfg(any(feature = "origin", feature = "commands"))]
     let commands = module_commands
         || api::providers::WindowServices::for_app(&app, &plan).is_some_and(|row| row.commands());
+    #[cfg(feature = "app-code")]
+    #[cfg_attr(not(feature = "script"), allow(unused_variables))]
+    let opened_app_code = if let Some((digest, path, code_http)) = app_code_lib {
+        let dev_nav = (dev && plan.router.is_some())
+            .then(|| data_dir(&app).ok())
+            .flatten();
+        let app_code = crate::app_code::AppCode::open_file(
+            &path,
+            Some(digest),
+            &plan,
+            cfg!(feature = "app-code-http") && code_http,
+        )?
+        .with_dev_nav(dev_nav);
+        #[cfg(feature = "script")]
+        if let Some(api::Payload::Providers(data)) = &app.payload {
+            if let Some(module) = &data.module {
+                #[cfg(feature = "app-code-direct")]
+                calls.run_script_with_libraries(&plan, module.clone(), app_code.libraries())?;
+                #[cfg(not(feature = "app-code-direct"))]
+                calls.run_script(&plan, module.clone())?;
+            }
+        }
+        calls.run_app_code(app_code);
+        true
+    } else {
+        false
+    };
+    #[cfg(not(feature = "app-code"))]
+    let opened_app_code = false;
     #[cfg(feature = "script")]
-    if let Some(api::Payload::Providers(data)) = &app.payload {
-        if let Some(module) = &data.module {
-            calls.run_script(&plan, module.clone())?;
+    if !opened_app_code {
+        if let Some(api::Payload::Providers(data)) = &app.payload {
+            if let Some(module) = &data.module {
+                calls.run_script(&plan, module.clone())?;
+            }
         }
     }
     // All text of the process sees the fonts, so they enter it after the last refusal. GTK

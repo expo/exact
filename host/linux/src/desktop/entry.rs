@@ -258,13 +258,23 @@ pub(super) fn package_for<const MOTION: bool>(
             check_surfaces(&api::live::decode(&bytes, &file, provider)?.0)
         };
         match provider {
+            #[cfg(feature = "desktop-app-code")]
+            api::Provider::AppCode | api::Provider::AppCodeHttp => {
+                return Ok(Some((Package(bytes), false, entry)));
+            }
+            #[cfg(feature = "desktop-script-app-code")]
+            api::Provider::ScriptAppCode | api::Provider::ScriptAppCodeHttp => {
+                return Ok(Some((Package(bytes), false, entry)));
+            }
             #[cfg(feature = "script-http")]
             p if p.app_http() => return Ok(Some((Package(bytes), false, entry))),
             #[cfg(feature = "origin")]
             p if p.base() == api::Provider::Origin => {
                 check_surfaces(&super::origin::decode(&bytes, p)?.0)?
             }
-            #[cfg(feature = "activities")]
+            #[cfg(all(feature = "activities", feature = "app-code"))]
+            api::Provider::Activities => return Ok(Some((Package(bytes), false, entry))),
+            #[cfg(all(feature = "activities", not(feature = "app-code")))]
             api::Provider::Activities => api::activity::decode(&bytes).map(drop)?,
             #[cfg(feature = "activity-queries")]
             api::Provider::ActivityQueries => {
@@ -277,6 +287,10 @@ pub(super) fn package_for<const MOTION: bool>(
             api::Provider::Queries => queries()?,
             #[cfg(feature = "query-clock")]
             api::Provider::TimedQueries | api::Provider::QueryCommands => queries()?,
+            #[cfg(all(feature = "documents-host", feature = "app-code"))]
+            p if p.base() == api::Provider::Documents => {
+                return Ok(Some((Package(bytes), false, entry)));
+            }
             #[cfg(feature = "script")]
             p if matches!(p.base(), api::Provider::Script | api::Provider::Documents) => {
                 let (app, _) = api::script::decode_window::<MOTION>(&bytes, p)?;

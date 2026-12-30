@@ -35,6 +35,7 @@ final class Editor: LocalReadingEditor_ReadingEditor {
     let typography = try ReadingFont(
       family: props.fontFamily, size: props.fontSize, lang: props.lang)
     try receive(props.document, typography: typography)
+    editReadingTitle = props.editReadingTitle
     field.setReturnKey(props.returnKey)
   }
 
@@ -76,6 +77,31 @@ final class Editor: LocalReadingEditor_ReadingEditor {
       return
     }
     reset(next)
+  }
+
+  private(set) var editReadingTitle = ""
+  var selectionVersion = 0
+
+  private func selectedReading(_ range: NSRange) -> ReadingSelection? {
+    guard !editReadingTitle.isEmpty, field.owner === self, field.selects(range),
+      !field.isConverting, untouched == nil, deferred == nil, let document,
+      let span = document.readings.first(where: {
+        $0.start == Double(range.location) && $0.end == Double(NSMaxRange(range))
+      })
+    else { return nil }
+    return ReadingSelection(
+      revision: document.revision, start: span.start, end: span.end, reading: span.reading)
+  }
+
+  func readingAction(_ range: NSRange) -> (() -> Void)? {
+    guard let selection = selectedReading(range) else { return nil }
+    let version = selectionVersion
+    return { [weak self] in
+      guard let self, version == self.selectionVersion,
+        self.selectedReading(range) == selection
+      else { return }
+      try? self.emitEditReading(selection)
+    }
   }
 
   private func correct(_ replacement: Reading, revision: Double) {

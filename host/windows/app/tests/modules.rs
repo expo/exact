@@ -430,3 +430,12 @@ fn a_program_without_the_data_crate_names_the_unanswered_query() {
     let error = check(&bytes, runner).err().unwrap();
     assert!(error.contains("article"), "{error}");
 }
+
+#[cfg(feature = "provider-images")]
+#[test]
+fn a_module_without_a_decoder_registers_none_for_its_pictures() {
+    let data = tempfile::tempdir().unwrap();
+    let (_, _, mut page) = load(BUILT, packages, data.path()).unwrap();
+    install_decoders(&mut page, &["photo"]);
+    assert!(page.artwork.unwrap().decoders.is_none());
+}

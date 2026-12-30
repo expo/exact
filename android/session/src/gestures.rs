@@ -114,7 +114,7 @@ impl AndroidGestureSession {
             .engine
             .value(node, Property::Opacity)
             .unwrap_or(Value::new(1.0, 0.0));
-        let h = if self.runtime.height_program_nodes().contains(&node) {
+        let h = if self.runtime.has_height_program(node) {
             self.engine
                 .value(node, Property::Height)
                 .map_or(f64::NAN, |v| v.x)
@@ -204,7 +204,7 @@ impl AndroidGestureSession {
         value: Value,
         now_s: f64,
     ) -> bool {
-        if property == Property::Height && !self.runtime.height_program_nodes().contains(&node) {
+        if property == Property::Height && !self.runtime.has_height_program(node) {
             return false;
         }
         if self.engine.target(node, property) == Some(value) {

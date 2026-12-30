@@ -132,6 +132,10 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         Script,
         MotionWindow(Window::Script),
         ScriptHttp,
+        AppCode,
+        AppCodeHttp,
+        ScriptAppCode,
+        ScriptAppCodeHttp,
         MotionWindow(Window::ScriptHttp),
         DataTransfer(DataWindow::Script),
         DataTransfer(DataWindow::ScriptHttp),
@@ -868,6 +872,13 @@ pub(super) fn open(
         ScriptHttp | DataTransfer(DataWindow::ScriptHttp) => {
             api::script::decode_sending::<false>(&bytes, provider).map(drop)
         }
+        AppCode | AppCodeHttp => api::app_code::decode_window::<true>(&bytes, provider).map(drop),
+        ScriptAppCode => {
+            api::app_code::decode_script_window::<true>(&bytes, provider, false).map(drop)
+        }
+        ScriptAppCodeHttp => {
+            api::app_code::decode_script_window::<true>(&bytes, provider, true).map(drop)
+        }
         DataTransfer(DataWindow::Script) => {
             api::script::decode_window::<false>(&bytes, provider).map(drop)
         }
@@ -1407,6 +1418,7 @@ fn seeded_the_debian_package_has_the_rust_providers() {
         dev: false,
         world: None,
         surfaces: None,
+        app_code: None,
         streams: String::new(),
         drag_reads: String::new(),
         regions: None,
