@@ -8,6 +8,31 @@ const BUILD: &str = concat!(
 
 #[cfg(unix)]
 #[test]
+fn cleartext_reaches_native_view_staging_without_app_code() {
+    let args = BUILD
+        .split_once("set -- \"$stage/assets/app.plan\"")
+        .unwrap()
+        .1;
+    let (args, _) = args.split_once("EXACT_AAPT2=").unwrap();
+    for (allow, expected) in [(0, ""), (1, "--allow-cleartext")] {
+        let probe = format!(
+            r#"set -eu
+stage=. app_dir=. nv_stage=. offline=0 has_app_code=0 allow_cleartext={allow}
+set -- app.plan {args}
+printf %s "${{4:-}}""#
+        );
+        let output = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(probe)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn packaged_native_library_must_match_the_link_recipe() {
     let start = BUILD.find("android_recipe() {").unwrap();
     let end = BUILD[start..].find("\nout_apk=").unwrap();

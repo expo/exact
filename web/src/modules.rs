@@ -293,25 +293,38 @@ impl Modules {
                 let has = |slice: &str| {
                     slice == "local" && shows || reached.iter().any(|(p, s)| p == pkg && s == slice)
                 };
-                let others = ["local", "push", "events"].into_iter().any(has);
+                let routed = exact_module_schema::local::routed_reminders(plan);
+                let status = has("status") || has("permission");
+                let registration = has("push") || routed;
+                let combined = registration || status || has("events");
+                let others = has("local") || combined;
                 let mut entry = "exact-pkg/notifications/notifications.mjs";
                 if has("local") {
                     let local =
                         include_str!("../../modules/packages/notifications/web/notifications.mjs");
                     let local = select_template(local, "show", shows);
+                    let local = select_template(
+                        &local,
+                        "click",
+                        exact_module_schema::local::notification_clicks(plan),
+                    );
                     assets.insert(entry.into(), local.into_bytes());
                 }
-                if has("push") {
+                if registration {
                     let worker =
-                        include_bytes!("../../modules/packages/notifications/web/push-worker.js");
-                    assets.insert(PUSH_WORKER.into(), worker.to_vec());
+                        include_str!("../../modules/packages/notifications/web/push-worker.js");
+                    let worker = select_template(worker, "push", has("push"));
+                    assets.insert(PUSH_WORKER.into(), worker.into_bytes());
                 }
-                if has("push") || has("events") {
+                if combined {
                     entry = "exact-pkg/notifications/push.mjs";
                     let mut source =
                         include_str!("../../modules/packages/notifications/web/push.mjs")
                             .to_owned();
-                    for slice in ["local", "push", "events"] {
+                    source = select_template(&source, "registration", registration);
+                    source = select_template(&source, "route", routed);
+                    source = select_template(&source, "status", status);
+                    for slice in ["local", "push", "events", "permission"] {
                         source = select_template(&source, slice, has(slice));
                     }
                     assets.insert(entry.into(), source.into_bytes());

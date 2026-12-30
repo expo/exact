@@ -1,8 +1,7 @@
 //! W1 cache-hit, rollback, and default-deny refusal tests for plain single-style
 //! `Rc<PreparedCore>` caching in `layout/block/src/inline.rs` (`LLP 1186.004` S3).
 #![forbid(unsafe_code)]
-mod common;
-use common::*;
+use crate::common::*;
 use exact_layout::*;
 
 fn run_counting_shapes(

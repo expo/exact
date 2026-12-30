@@ -602,9 +602,9 @@ fn split_tx(
         "urlEncode",
     ];
     for (name, module_source) in &closed_modules {
-        let missing = chunk_api::missing_session_helpers(module_source, SESSION_HELPERS)?;
+        let missing = missing_route_bindings(module_source, SESSION_HELPERS, plan.derives.len())?;
         if !missing.is_empty() {
-            return Err(format!("Split route {name} calls session helper(s) {missing:?} absent from a cold document"));
+            return Err(format!("Split route {name} needs {missing:?}. Define these names in the template or in every opening document."));
         }
     }
     let mut store_mod = |src| regions::chunk(files, src);
@@ -769,6 +769,18 @@ function regionEnsureCss(rows){{let a='';for(const[k,v]of rows)if(!regionCss.has
     manifest["single_session"] = true.into();
     census.regions = Some(manifest);
     Ok(outcome)
+}
+
+// Check after closure because a template can take a derive from the session.
+fn missing_route_bindings(
+    module: &str,
+    helpers: &[&str],
+    derive_count: usize,
+) -> Result<Vec<String>, String> {
+    chunk_api::missing_bindings(module, |name| {
+        helpers.contains(&name)
+            || crate::derive::derive_id(name).is_some_and(|id| (id as usize) < derive_count)
+    })
 }
 
 fn extract_tx_script(html: &str) -> Result<&str, String> {

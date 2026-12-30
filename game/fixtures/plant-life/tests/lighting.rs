@@ -1,7 +1,7 @@
 //! The literal picture is the reference for the saved look rows (LLP 1183.012 law 15).
 #[path = "lighting/rows.rs"]
 mod rows;
-mod support;
+use crate::support;
 #[path = "lighting/view.rs"]
 mod view;
 

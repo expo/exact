@@ -35,6 +35,8 @@ pub struct HopRequest {
     /// True for every method other than `GET` and `HEAD`; the client must send it at most once and
     /// must not automatically retry after a dropped connection.
     pub writes: bool,
+    /// Caller-chosen tag passed through untouched across every hop, including redirects.
+    pub tag: u64,
 }
 
 /// Raw non-redirected HTTP response delivered by an [`AsyncHttpClient`].
@@ -88,6 +90,7 @@ pub struct HttpExchange {
     deadline: Option<Instant>,
     prev_origin: Option<Origin>,
     hop: usize,
+    tag: u64,
 }
 
 impl HttpExchange {
@@ -124,13 +127,21 @@ impl HttpExchange {
             deadline,
             prev_origin: None,
             hop: 0,
+            tag: 0,
         })
+    }
+
+    /// Attaches a caller-chosen tag carried through every [`HopRequest`], including redirects.
+    pub fn with_tag(mut self, tag: u64) -> Self {
+        self.tag = tag;
+        self
     }
 
     /// Admit the next hop against grants, cross-origin credential stripping, local-network
     /// redirect boundaries, and zero-relay private/metadata literal-IP checks.
     pub fn next_hop(&mut self) -> Result<AdmittedHop, CarrierError> {
         let timeout = match self.deadline {
+            Some(_) if self.hop == 0 => self.timeout,
             Some(deadline) => {
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
@@ -163,6 +174,7 @@ impl HttpExchange {
             body: self.body.clone(),
             timeout,
             writes,
+            tag: self.tag,
         };
         Ok(AdmittedHop { request, lease })
     }
