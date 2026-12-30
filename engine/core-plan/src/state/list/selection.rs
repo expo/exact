@@ -308,6 +308,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 self.styles.as_deref(),
                 state.theme.as_ref(),
                 region.descriptions,
+                state.no_grid,
                 &refused_style,
             );
             let program = rows::Program::new::<SELECT>(
@@ -628,6 +629,7 @@ impl data::Staging<'_> {
                     styles,
                     self.state.theme.as_ref(),
                     region.descriptions,
+                    self.state.no_grid,
                     refused_style,
                 );
                 let program = rows::Program::new::<SELECT>(

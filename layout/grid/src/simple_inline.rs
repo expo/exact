@@ -1,5 +1,5 @@
 //! Synchronous cold inline fast path for horizontal sparse-row CSS Grids with
-//! definite inline size and fixed/flexible columns (no auto-repeat, no
+//! definite inline size and fixed/flexible columns (no `auto-fit`, no
 //! `fr` rows that share space, no baselines, no out-of-flow children).
 mod patch;
 mod placer;
@@ -9,6 +9,7 @@ use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
+use crate::repeat::{columns_in, grid_columns, has_columns};
 use crate::sizing::{finalize_simple_tracks, AxisSizing};
 use crate::style::ContentAlign;
 use crate::tracks::{unit, Breadth, FrRemainder, SmallBuf, Track, ONE_FR};
@@ -17,15 +18,14 @@ use placer::{search_cells, Cell, Placer};
 use room::{leaves_room, room_for_only_column};
 use support::{
     accumulate_simple_col, can_reuse_prebuilt, check_auto_min_col, col_span_area_x, fits_unwrapped,
-    follows_content, grid_columns, grow_flexible_track, init_simple_cols,
-    insert_or_reuse_childless, is_simple_space, knows_image_widths, least_height, least_row_height,
-    least_width, limits_read, max_content_sum, positioned_item_offset, record_grid_child_obs,
-    simple_item_geometry, solve_childless_item, widths_read, ItemNat, PlacedGridItem,
-    PrebuiltGuard, Took,
+    follows_content, grow_flexible_track, init_simple_cols, insert_or_reuse_childless,
+    is_simple_space, knows_image_widths, least_height, least_row_height, least_width, limits_read,
+    max_content_sum, positioned_item_offset, record_grid_child_obs, simple_item_geometry,
+    solve_childless_item, widths_read, ItemNat, PlacedGridItem, PrebuiltGuard, Took,
 };
 use support::{by_order, has_equal_columns, is_square_tile, tiles_fill_rows, tiles_width};
 
-const MAX_SIMPLE_COLS: usize = 32;
+pub(crate) const MAX_SIMPLE_COLS: usize = 32;
 const MAX_SIMPLE_ITEMS: usize = 4096;
 
 // Sparse placement advances in row order. Dense placement starts at the
@@ -512,12 +512,11 @@ pub(crate) fn try_answer_cold_grid(
         || info.has_leaf
         || tree.text_style(node).properties.is_some()
         || s.grid_container.projected_subgrid
-        || s.grid_container.auto_repeat[0].is_some()
         || s.grid_container.auto_repeat[1].is_some()
         || s.grid_container.auto_flow.axis != GridFlowAxis::Row
         || s.grid.columns.len() > MAX_SIMPLE_COLS
         // The general solver's records of the items let later edits stop at more of them.
-        || s.grid.columns.is_empty() && cold.edits()
+        || !has_columns(s) && cold.edits()
     {
         cold.note_misfit(node);
         return None;
@@ -545,6 +544,10 @@ pub(crate) fn try_answer_cold_grid(
         let QuestionKind::Intrinsic(input) = kind else {
             unreachable!()
         };
+        if s.grid_container.auto_repeat[0].is_some() {
+            cold.note_misfit(node);
+            return None;
+        }
         let enough = cold.take_enough(input);
         return try_answer_cold_grid_intrinsic(
             input, ctx, s, kids, &geom, calc, enough, cold, budget,
@@ -552,7 +555,11 @@ pub(crate) fn try_answer_cold_grid(
     };
     let basis_x = geom.basis[0]?;
     let (implicit, mut more_tracks);
-    let mut columns = grid_columns(s);
+    let mut filled = Vec::new();
+    let Some(mut columns) = columns_in(s, &geom, calc, &mut filled) else {
+        cold.note_misfit(node);
+        return None;
+    };
     let mut ncols = columns.len();
 
     // 1. Initialize and verify explicit column tracks.
