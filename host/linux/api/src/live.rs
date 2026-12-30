@@ -317,8 +317,8 @@ impl Receipt {
         }
     }
 
-    pub(super) fn write(&self, out: &mut Vec<u8>) -> Result<(), String> {
-        if self.digest.is_none() && !self.linked() {
+    pub(super) fn write(&self, out: &mut Vec<u8>, allow_unbound: bool) -> Result<(), String> {
+        if !allow_unbound && self.digest.is_none() && !self.linked() {
             return Err("unbound Linux query worker".into());
         }
         #[cfg(feature = "page-activities")]
@@ -428,7 +428,7 @@ pub fn beside_modules(app: &App, plan: &Plan, file: &Path) -> Result<bool, Strin
 }
 
 pub(super) fn encode(out: &mut Vec<u8>, r: &Receipt, p: &Plan) -> Result<(), String> {
-    r.write(out)?;
+    r.write(out, false)?;
     out.extend(p.encode());
     Ok(())
 }

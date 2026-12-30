@@ -7953,9 +7953,10 @@ the first window opens. Keep `device.calls` on the transport. Follow the
 on Answer or Decline while the phone is locked. Call the Swift module
 directly from a Contract action. It must work without a window or a user
 gesture. The app’s TypeScript, Rust queries and Contract HTTP requests
-need a scene. Apps with local or account collections and Canvas apps
-queue events until the first scene opens. Request microphone access
-beforehand.
+need a scene. A [local call history](packages/calls/tests/ios/history.contract)
+can record the event before the first window opens. Account collections
+cannot use `callEvents` on iOS. Canvas apps need a scene. Request
+microphone access beforehand.
 
 To follow CallKit audio activation, import `ExactCalls` and `AVFAudio` in
 the transport's iOS source and conform its `ExactModule` subclass to
