@@ -39,6 +39,7 @@ icu_normalizer = { version = "2.3", default-features = false, features = ["compi
 rustix = { version = "1.1", features = ["fs"] }
 
 [dev-dependencies]
+png = "0.18"
 exact-delivery = { path = "../../delivery" }
 exact-trust = { path = "../../trust" }
 ring = "0.17"

@@ -812,6 +812,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "syn 2.0.119",
+ "tempfile",
  "toml",
  "url",
 ]
@@ -1734,10 +1735,13 @@ dependencies = [
  "exact-plan",
  "exact-scene",
  "exact-secrets",
+ "exact-service-http",
  "exact-store-api",
  "exact-store-file-host",
  "getrandom 0.4.4",
+ "libc",
  "serde_json",
+ "socket2",
  "tempfile",
  "ureq",
  "url",
@@ -3467,6 +3471,7 @@ dependencies = [
  "getrandom 0.4.4",
  "gstreamer",
  "gstreamer-app",
+ "gstreamer-video",
  "gtk4",
  "image",
  "libloading",
@@ -3488,6 +3493,7 @@ dependencies = [
  "url",
  "wayland-client",
  "wayland-protocols",
+ "x11rb",
  "xcursor",
 ]
 
@@ -3522,6 +3528,8 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "url",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -3619,6 +3627,7 @@ dependencies = [
  "icu_casemap",
  "icu_normalizer",
  "libc",
+ "png",
  "ring",
  "rustix",
  "serde",
@@ -4949,6 +4958,7 @@ dependencies = [
  "exact-scene",
  "exact-uniform-text",
  "exact-vector",
+ "fearless_simd",
  "memmap2",
 ]
 
@@ -5096,6 +5106,7 @@ dependencies = [
  "exact-js-ts-build",
  "exact-linux",
  "exact-linux-api",
+ "exact-pkg-clipboard",
  "exact-pkg-screen-capture",
  "exact-plan",
  "exact-scene",
@@ -5180,6 +5191,7 @@ dependencies = [
  "exact-layout",
  "exact-layout-unit",
  "exact-markdown",
+ "exact-schema",
  "exact-text",
  "exact-text-tables",
  "ropey",
@@ -5596,6 +5608,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gethostname"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
+dependencies = [
+ "rustix",
+ "windows-link 0.2.1",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5897,6 +5919,36 @@ dependencies = [
  "cfg-if",
  "glib-sys",
  "gobject-sys",
+ "libc",
+ "system-deps",
+]
+
+[[package]]
+name = "gstreamer-video"
+version = "0.24.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72d9ba5295b206563a990a087c6541d57f650dcd4be4ca8a5a149a758e8df8a0"
+dependencies = [
+ "cfg-if",
+ "futures-channel",
+ "glib",
+ "gstreamer",
+ "gstreamer-base",
+ "gstreamer-video-sys",
+ "libc",
+ "thiserror",
+]
+
+[[package]]
+name = "gstreamer-video-sys"
+version = "0.24.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20236fa412d7a50e59aa234b46828a99e3e5f06c4f80d271a49ecd2a1d3bfcbe"
+dependencies = [
+ "glib-sys",
+ "gobject-sys",
+ "gstreamer-base-sys",
+ "gstreamer-sys",
  "libc",
  "system-deps",
 ]
@@ -6908,6 +6960,7 @@ dependencies = [
  "image-webp",
  "moxcms",
  "num-traits",
+ "png",
  "zune-core",
  "zune-jpeg",
 ]
@@ -10659,6 +10712,23 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 dependencies = [
  "either",
 ]
+
+[[package]]
+name = "x11rb"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a8885a854a8bfdf87a301e53e41b17c5f8f33639903131338b997b1eb614f44"
+dependencies = [
+ "gethostname",
+ "rustix",
+ "x11rb-protocol",
+]
+
+[[package]]
+name = "x11rb-protocol"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "acf4d1bc32aa46eec18caa634ec3cf4c05bfa151f12b93b510b15190f69a1ca8"
 
 [[package]]
 name = "x509-cert"

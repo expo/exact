@@ -408,6 +408,10 @@ pub(super) fn link(
         own.config.event_facts = reloadable || plan.reads_event_facts();
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
+        hooks.surface_editor = hooks.surfaces && given.editor;
+        hooks.canvas_keyboard |= hooks.surface_editor;
+        sources.swift(hooks.surface_editor, "surface/swift/SurfaceDraft");
+        sources.swift(hooks.surface_editor, "surface/swift/TouchEditor");
         hooks.surface_colours = reloadable || plan.has_surface_colors();
         hooks.shaders = has_shader(&plan);
         hooks.surface_events =
@@ -1235,6 +1239,11 @@ pub(super) fn link(
         let launch_transport = transport::should_link(transport, reloadable, &plan);
         let live_reads = reloadable || plan.has_live_sources();
         let account_live = live_reads && account;
+        sources.swift(
+            origin.as_ref().is_some_and(|o| !o.account_actor.is_empty())
+                && super::app_http(app_bytecode.as_deref()),
+            "account-origin/swift/ActorHTTP",
+        );
         sources.swift(account_live, "transport/ReplyProtocol");
         sources.swift(account_live, "account-origin/swift/AccountOriginProtocol");
         if hooks.source_pictures {

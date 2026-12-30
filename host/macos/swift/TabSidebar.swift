@@ -48,9 +48,8 @@ class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
-    scroll.documentView = list
     let (edge, content) = (NSViewController(), NSViewController())
-    (edge.view, content.view) = (scroll, body)
+    (edge.view, content.view) = (sidebarContainer(scroll, list), body)
     side = NSSplitViewItem(sidebarWithViewController: edge)
     super.init(nibName: nil, bundle: nil)
     let column = NSTableColumn(identifier: .init("tab"))
@@ -69,6 +68,7 @@ class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     collapse = side.observe(\.isCollapsed) { [weak page] _, _ in
       MainActor.assumeIsolated {
         guard let page else { return }
+        updateSidebarVisibility(page)
         page.keyViewLoopDirty = true
         sampleTabPresentation(page)
       }
@@ -99,6 +99,7 @@ class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     tabs = next
     list.setAccessibilityLabel(label)
     updateRows(snapshot, active, old)
+    mountSidebarContent(side, host, snapshot, active)
     updateAccessibility()
     if !list.isAccessibilityElement(), list.window?.firstResponder === list {
       list.window?.makeFirstResponder(nil)
@@ -332,10 +333,25 @@ final class MacTabList: NSOutlineView {
   window.setFrame(frame, display: false)
 }
 
+@MainActor @inline(__always) private func sidebarContainer<T: NSView>(
+  _ scroll: NSScrollView, _ list: T
+) -> NSView {
+  scroll.documentView = list
+  return scroll
+}
+@inline(__always) private func updateSidebarVisibility<T>(_: T) {}
+@inline(__always) private func mountSidebarContent<T>(
+  _: NSSplitViewItem, _: T, _: Snapshot, _: UInt32?
+) {}
+@inline(__always) private func resizeSidebarContent<T>(_: T, _: Snapshot) {}
+
 @inline(__always) private func sampleTabPresentation<T: NSView>(_: T) {}
 
 @MainActor func updateMacSidebar(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {
-  defer { sampleTabPresentation(host) }
+  defer {
+    resizeSidebarContent(host, snapshot)
+    sampleTabPresentation(host)
+  }
   let (bar, label) = (SceneTable.tabbar.rawValue, SceneTable.label.rawValue)
   let isTab = { (id: UInt32) in
     (snapshot.row(id, .tabbaritem) as ExactSceneTabBarItem?) != nil

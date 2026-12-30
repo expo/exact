@@ -87,7 +87,7 @@ fn a_sized_symbol_in_a_tab_is_named_where_the_tab_is_drawn_as_written() {
     // UIKit draws the tab bar of an iOS app.
     let source = app(tab, &[symbol, LABEL]);
     for (hosts, count) in [("\"ios\": {}", 0), ("\"ios\": {}, \"android\": {}", 1)] {
-        let path = super::control_roles::app("sized-tab", hosts, "  ink = #000000\n", &source);
+        let path = super::control_roles::app(hosts, "  ink = #000000\n", &source);
         let (plan, warnings) = contract::compile_path_all_warned(&path, false);
         plan.unwrap_or_else(|e| panic!("{e:?}"));
         assert_eq!(

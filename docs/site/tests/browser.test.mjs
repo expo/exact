@@ -88,6 +88,10 @@ async function withPage(options, run) {
   try { await run(await context.newPage()); } finally { await context.close(); }
 }
 
+// The fonts are `font-display: optional`: a load that gets them late keeps the fallback font.
+// Two loads of a page can then differ in height, and Back restores a different `scrollY`.
+const blockFonts = page => page.route('**/*.woff2', route => route.abort());
+
 async function headingInView(page, testId = 'h-routes-with-parameters') {
   await page.waitForFunction(id => {
     const el = document.querySelector(`[data-testid="${id}"]`);
@@ -108,6 +112,7 @@ test('a fragment survives initial page activation', () => withPage({}, async pag
 }));
 
 test('the document scrolls the article under the fixed sidebar, a page opened from it starts at its top, and Back and Forward return to their places', () => withPage({}, async page => {
+  await blockFonts(page);
   await visit(page, '/docs/start-site');
   const sidebar = await page.getByTestId('sidebar-shown').boundingBox();
   await page.mouse.move(700, 500);
@@ -127,6 +132,7 @@ test('the document scrolls the article under the fixed sidebar, a page opened fr
 }));
 
 test('Back to a page opened at a fragment returns to where it was left', () => withPage({}, async page => {
+  await blockFonts(page);
   await visit(page, '/docs/start-site#routes-with-parameters');
   await headingInView(page);
   const fragmentY = await page.evaluate(() => scrollY);

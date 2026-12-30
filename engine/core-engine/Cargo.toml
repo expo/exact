@@ -33,6 +33,8 @@ desktop-capture = []
 # A vector takes the platform colours that its host resolves.
 vector-roles = []
 uniform = []
+# The painted ranges of a field, for a host in the engine's process.
+field-decorations = ["dep:serde_json", "exact-core-plan/field-decorations"]
 # The rows of a drawing hold what state gives its shapes, for a host in the engine's process.
 shape-values = ["dep:exact-vector"]
 desktop-audio = ["exact-core-plan/desktop-audio"]
@@ -53,6 +55,8 @@ motion-results = ["exact-core-plan/motion-results", "exact-engine-api/motion-res
 markdown-pieces = []
 web-links = ["exact-core-plan/web-links"]
 kept-window = ["exact-core-plan/kept-window"]
+# What the app asks of the player of a video, and what that player reports, for a GTK window.
+gtk-video = ["exact-core-plan/gtk-video"]
 full-screen = ["exact-core-plan/full-screen"]
 default = []
 app-modules = ["exact-core-plan/app-modules"]

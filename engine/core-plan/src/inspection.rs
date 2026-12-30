@@ -655,6 +655,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         apple,
         preview,
         file_targets,
+        file_errors: host != AdmissionHost::Portable || preview || links.windows_forms(),
         reports,
         surfaces,
         no_images,
@@ -757,7 +758,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             name == Some("Video") && media.is_some_and(|t| native_tables::desktop_media(p, &n, t));
         #[cfg(not(feature = "desktop-audio"))]
         let listening = false;
-        let player = reports && name == Some("Video");
+        #[cfg(feature = "gtk-video")]
+        let plays = reports || links.native.is_some_and(|tables| tables.gtk_video);
+        #[cfg(not(feature = "gtk-video"))]
+        let plays = reports;
+        let player = plays && name == Some("Video");
         if name == Some("Video") && !listening {
             let sound = native_tables::is_audio(p, &n);
             #[cfg(feature = "desktop-audio")]

@@ -155,6 +155,8 @@ An answer that does not have the declared type fails the call too. The code is `
 
 An `async` function works on every host. An `async` function can `await` an operation imported from an app-owned `local/<slug>` module (see [Build an app-owned module](../../@main/modules/AUTHORING.md)). On Windows, an `app.ts` that does so cannot import `exact:http`.
 
+On Linux and Windows, `app.ts` can also read a module’s stream with `for await`, including one that carries `bytes` (see [Read a stream in `app.ts`](../../@main/modules/AUTHORING.md#read-a-stream-in-appts)).
+
 On Linux, an app whose `app.ts` stands beside its own modules has these limits:
 
 - It cannot import `exact:http` or read `exactTime()` or `exactViewport()`.
@@ -165,7 +167,7 @@ A [session actor](#share-typescript-state-across-calls) can also await a request
 
 ## Share TypeScript state across calls
 
-For an app with a collection, only a [single-window iOS account app](sign-in.md#keep-records-per-account) in development can share module state. A login change clears the actor automatically. Use declared HTTP sources for authenticated requests. The network, timer and iterator examples below require an app without a collection.
+For an app with a collection, a [single-window iOS or macOS account app](sign-in.md#keep-records-per-account) in development can share module state and await `fetch` from `exact:http`. The host adds credentials for the issuer origin, shares a token refresh across requests and clears the actor when the login changes. Timers, WebSockets, streaming reads and iterators below require an app without a collection.
 
 The web, iOS and macOS support this declaration. **On iOS and macOS only development builds do. Their release builds refuse it.** For the web, run `exact dev web` or `exact build web`, and read [what differs there](#keep-a-client-on-the-web). With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos` for the Mac. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
@@ -234,7 +236,7 @@ With `exact:http`, use `await fetch(url, {})` for a GET. The options also accept
 
 The client can answer other calls while it waits. Resetting navigation, closing the session or replacing the code cancels its requests. Losing one caller leaves a shared refresh running. A cancelled write may already have reached the server.
 
-Save anything you need after a restart separately.
+Save anything you need after a restart separately. An app without a collection can keep a token with [`exact:secrets`](#keep-a-secret).
 
 A source that `dataActor` names can call `setTimeout`, `setInterval`, `clearTimeout` and `clearInterval`. Use them to try a request again after a pause or to refresh a token before it expires, here with a `refresh` function of your own:
 
@@ -408,12 +410,20 @@ In standalone iOS and macOS development apps, omit `app-sources`. The same clien
 
 ### Sign in to Convex
 
-This example signs in with a name and a password, sends the token on each connection, replaces it before it expires and shows why a connection closed. It calls `signInWithUsernamePassword`, `refreshSession` and `signOut`, which `convex/auth.ts` exports with [Convex Auth](https://www.npmjs.com/package/@convex-dev/auth) 2.1. Start from the app above, with `newest.ts` and `CONVEX_URL`, and list `"messages"`, `"account"`, `"signIn"` and `"signOut"` in `dataActor.sources`.
+This example signs in with a name and a password, sends the token on each connection, replaces it before it expires and shows why a connection closed. It calls `signInWithUsernamePassword`, `refreshSession` and `signOut`, which `convex/auth.ts` exports with [Convex Auth](https://www.npmjs.com/package/@convex-dev/auth) 2.1. Start from the app above, with `newest.ts` and `CONVEX_URL`, and list `"messages"`, `"account"`, `"resume"`, `"signIn"` and `"signOut"` in `dataActor.sources`.
+
+`kept.ts` is where a sign-in stays between launches. This one keeps nothing, so a reload asks for the password again. [On iOS and macOS](#keep-the-convex-sign-in-on-ios-and-macos), replace it.
+
+```ts kept.ts
+export async function load(): Promise<string | null> { return null }
+export async function save(_token?: string): Promise<void> {}
+```
 
 ```ts account.ts
 import { ConvexClient, type AuthTokenFetcher } from "convex/browser"
 import type { FunctionArgs, FunctionReference, FunctionReturnType } from "convex/server"
 import { api } from "./convex/_generated/api"
+import { load, save } from "./kept"
 import { newest } from "./newest"
 
 const url: string = import.meta.env.CONVEX_URL ?? ""
@@ -436,11 +446,18 @@ export function watchAccount() {
   })
 }
 
+type Tokens = { accessToken: string; refreshToken: string }
 let client: ConvexClient | undefined
-let tokens: { accessToken: string; refreshToken: string } | undefined
+let tokens: Tokens | undefined
 // `finish` settles `over` when the sign-in ends.
 let over: Promise<void> | undefined
 let finish: (() => void) | undefined
+
+/** A device that cannot keep the token asks for the password after the next launch. */
+function hold(next?: Tokens) {
+  tokens = next
+  void save(next?.refreshToken).catch(() => {})
+}
 
 /** Rejects after `ms` without an answer. The client itself keeps trying. */
 async function within<T>(ms: number, answer: Promise<T>): Promise<T> {
@@ -476,16 +493,28 @@ const fetchToken: AuthTokenFetcher = async ({ forceRefreshToken }) => {
     const answer = await apart(door => door.mutation(api.auth.refreshSession, { refreshToken }))
       .catch(() => undefined)
     // A sign-out can happen during the wait.
-    if (tokens === last) tokens = answer?.kind === "rotated" ? answer.tokens : undefined
+    if (tokens === last) hold(answer?.kind === "rotated" ? answer.tokens : undefined)
   }
   return tokens?.accessToken
 }
 
 function end(refused: string) {
   void client?.close()
-  client = tokens = undefined
+  client = undefined
+  hold()
   finish?.()
   tell({ signedIn: false, refused, closed: "" })
+}
+
+/** Signs in with the token of an earlier launch, once there is a network. */
+export async function resume() {
+  // If the device cannot read the token, ask for the password.
+  const refreshToken = client ? null : await load().catch(() => null)
+  if (!refreshToken) return
+  over = new Promise(resolve => { finish = resolve })
+  const answer = await apart(door => door.mutation(api.auth.refreshSession, { refreshToken }))
+  if (answer?.kind === "rotated") await connect(answer.tokens)
+  else if (answer) end("The sign-in ended. Sign in again.")
 }
 
 export async function signIn(username: string, password: string) {
@@ -501,7 +530,11 @@ export async function signIn(username: string, password: string) {
         : "Check the name and the password.",
     })
   }
-  tokens = answer.tokens
+  await connect(answer.tokens)
+}
+
+async function connect(first: Tokens) {
+  hold(first)
   const next = client = new ConvexClient(url, {
     initialAuthTokenReuse: true,
     unsavedChangesWarning: false,
@@ -537,6 +570,8 @@ export async function signOut() {
     await within(3000, client.mutation(api.auth.signOut, { refreshToken })).catch(() => {})
   }
   end("")
+  // Fail the sign-out if the device may still hold the token.
+  await save()
 }
 
 /** Keeps the answer of a generated query live. */
@@ -567,6 +602,11 @@ export function account() {
   return session.watchAccount()
 }
 
+export async function resume() {
+  await session.resume()
+  return "ok"
+}
+
 export async function signIn(username: string, password: string) {
   await session.signIn(username, password)
   return "ok"
@@ -588,6 +628,7 @@ component App:
   state username = ""
   state password = ""
   resource account = account() as shape Account else empty(signedIn=false, refused="", closed="")
+  resource resumed = resume() as shape string else empty()
   resource list = messages("general") when account.signedIn as shape string[] else empty()
   mutation entered as shape string
   mutation left as shape string then leave
@@ -609,6 +650,8 @@ component App:
       if account.signedIn:
         text `Messages: ${list.length}`
         button "Sign out" press=exit disabled=pending(left)
+      elif pending(resumed):
+        text "Signing in" role="status"
       else:
         input value=username input=setUsername autocomplete="username" placeholder="Name" aria-label="Name"
         input type="password" value=password input=setPassword placeholder="Password" aria-label="Password"
@@ -616,6 +659,8 @@ component App:
         text account.refused role="status"
         if failed(entered):
           text "Could not reach the server." role="alert"
+        if failed(left):
+          text "This device may still keep the sign-in." role="alert"
 ```
 
 - **The tokens stay in `account.ts`.** No source returns them, and the client does not log them. Leave its `verbose` option off, because it logs the end of each token. Clear the password field after the send, as `enter` does.
@@ -624,8 +669,39 @@ component App:
 - **A sign-in fails after 15 seconds without an answer**, for example without a network, and `failed(entered)` shows it. A refresh waits until the network is back, so a long drop signs nobody out.
 - **Signing out closes the connection.** The `reset` in `then` also discards the module and its last answers. Each window or tab has its own sign-in, unless you add [route guards](sign-in.md#show-screens-only-to-signed-in-people), whose reset ends it in all of them.
 - **Create the client in `signIn`, without `expectAuth`.** With `convex` 1.51.0, a client that waits with `expectAuth` and gets its token after the connection opened leaves out the message that starts the session.
-- **The sign-in lasts as long as the module.** A reload or a restart asks for the password again, because a session actor cannot import `exact:secrets`.
 - **For a sign-in that answers over HTTP**, change the three calls to `api.auth`. Use the browser's `fetch` on the web and [`exact:http`](#share-typescript-state-across-calls) on iOS and macOS, and grant the server's origin with `net.fetch`.
+
+### Keep the Convex sign-in on iOS and macOS
+
+In a standalone iOS or macOS development app without a collection, a session actor can [keep a secret](#keep-a-secret). Replace `kept.ts` of the app above to stay signed in after a restart. `account.ts` stays as it is.
+
+```ts kept.ts
+import { read, remove, write } from "exact:secrets"
+
+const name = "convex.refresh"
+
+export async function load(): Promise<string | null> { return read(name) }
+
+export async function save(token?: string): Promise<void> {
+  if (token) await write(name, token)
+  else await remove(name)
+}
+```
+
+Add the name to the grants in `app.ts`, and set `app.id` in `app.json`:
+
+```ts
+export const grants = `net.websocket wss://happy-animal-123.convex.cloud
+secret.keep convex.refresh
+clock
+crypto.random`
+```
+
+- **`resume` exchanges the kept token for a new pair at launch,** and each exchange replaces the kept one. Without a network it waits, and `pending(resumed)` shows that. If the device cannot read the token, as on an iPhone before its first unlock, the app asks for the password.
+- **A sign-out removes the token.** So does a session that ended on the server.
+- **Open one window at a time.** Two windows would exchange the same token, and the server can end a session whose token is used twice.
+- **Try it on a Mac in a signed build.** An ad hoc build signs in but cannot reach the Keychain, so it keeps nothing and each sign-out fails. Build with `exact build macos --unsigned` and [sign the app with its profile](platforms/macos.md#keep-a-secret-on-the-mac). A release build refuses a session actor.
+- **The web build refuses `exact:secrets`,** because every script of a page can read what the page stores. Give a web app its own folder with the first `kept.ts`, or let your server keep the login in an `HttpOnly` cookie.
 
 ### Read a reply as it arrives
 
@@ -672,7 +748,7 @@ In a standalone development app, return an [async iterator](#keep-a-client-on-th
 
 On macOS, two windows can [share a Swift store](platforms/macos.md#share-a-swift-store-across-mac-windows). Open one SQLiteData database per login and keep each window’s subscription on its own module.
 
-A standalone [iOS account app](sign-in.md#keep-records-per-account) can run TypeScript and display images. It starts a fresh runtime at each login. Keep private records in the account collection. The Swift counter below uses an app-owned module in an ordinary standalone app.
+A standalone [iOS account app](sign-in.md#keep-records-per-account) can run TypeScript and display images. On macOS, an account app can run TypeScript with a single-window development actor. It starts a fresh runtime at each login. Keep private records in the account collection. The Swift counter below uses an app-owned module in an ordinary standalone app.
 
 Try it with a counter. Put these five files in a new app directory.
 
@@ -805,17 +881,18 @@ export async function addKey(key: string): Promise<number> {
 }
 ```
 
-- `read` runs in any call of an export, and `write` and `remove` only in an action's `send`. A value is at most 64 KiB in UTF-8. A call that is not allowed fails with `CAP_DENIED`, whatever its value is.
-- A write fails with `ECHANGED` when another writer changed the item after this call last read or wrote it, and the item keeps the other writer's value.
+- `read` runs in any call of an export, and `write` and `remove` only in an action's `send`. In a source that `dataActor` names, and in its timers and socket events, all three run once the module has loaded. A value is at most 64 KiB in UTF-8. A call that is not allowed fails with `CAP_DENIED`, whatever its value is.
+- A write fails with `ECHANGED` when another writer changed the item after this call last read or wrote it, and the item keeps the other writer's value. A session actor remembers what it read or wrote across calls, so `read` the item again before the next write.
 - The entry must be `app.ts`. [`exact test`](testing.md#steps), `exact verify`, [`exact build ios`](platforms/ios.md#build-the-app), [`exact build macos`](platforms/macos.md#keep-a-secret-on-the-mac) and [`exact build android`](platforms/android.md#keep-a-secret) run the import. `exact dev ios` runs it only [from an Exact checkout](platforms/ios.md#link-the-whole-app-from-a-checkout). `exact open` and the other hosts refuse it.
 - Set `app.id` in `app.json`. The Apple and Android hosts keep values under the app’s identifier. A Mac app needs a signature with a provisioning profile for that identifier. In an ad hoc build each call fails with `SecretUnavailable`.
 - An iOS app keeps each value in the Keychain on this device only. After a restart, each call fails with `SecretUnavailable` until the first unlock. In an iOS app with an [account collection](sign-in.md#keep-records-per-account), values belong to the app and remain available across sign-ins. Use a separate name for each value you want to keep apart.
 - An Android app keeps each value encrypted with an Android Keystore key, in a folder that backup and device transfer leave out.
 - To require authentication for each use in a standalone iOS app without an account collection, add a policy after the name, as in `secret.keep vault.key biometry-current-set`. The other policies are `user-presence`, `biometry-any` and `device-credential`. You can append `apple.accessible=whenUnlockedThisDeviceOnly` or `apple.accessible=whenPasscodeSetThisDeviceOnly`. Each policy and accessibility setting has separate storage. Switching back can reveal the value saved under the earlier setting.
-- Call [`authenticate`](../../@main/modules/PACKAGES.md#exactlocal-auth) from a press with `secret` set to the name. In the mutation’s `then` action, check for `"authenticated"` before sending a `read`, `write` or `remove`. The unlock lasts for one operation in the same session within 10 seconds. Without it the call fails with `PresenceRequired` and shows no prompt.
+- Call [`authenticate`](../../@main/modules/PACKAGES.md#exactlocal-auth) from a press with `secret` set to the name. In the mutation’s `then` action, check for `"authenticated"` before sending a `read`, `write` or `remove`. The unlock lasts for one operation in the same session within 10 seconds. Without it the call fails with `PresenceRequired` and shows no prompt. A timer or a socket event of a session actor has no press, so it cannot ask for Face ID. Leave the policy off each name that such a turn uses.
 - To let one prompt serve the reads of a list that refreshes, end the line with `hold=` and a time of at most 5 minutes, after `apple.accessible=whenUnlockedThisDeviceOnly` or `apple.accessible=whenPasscodeSetThisDeviceOnly`, as in `secret.keep totp.entries user-presence apple.accessible=whenUnlockedThisDeviceOnly hold=5m`. Call `authenticate` with `secret` and `hold="foreground"`. Each `read` then uses the unlock until the time passes, the screen goes to the background or the device locks. A `write` or `remove` still needs its own prompt. Adding a hold or making it longer needs approval in an update.
 - iOS refuses `optional`, `apple.orWatch` and `apple.orCompanion`. macOS and Android builds refuse every presence policy. Under `exact test`, a call on a protected name fails with `PresenceRequired` before the store is read.
-- An answer, a console line or an error that holds a string the call read or wrote fails instead, and the failure names the secret but not the value. In development the failure also says where the string lies in the value, as `[0].key`, with `*` for an object key of 8 or more characters. The console lines of a call that fails are dropped.
+- An answer, a console line or an error that holds a string the call read or wrote fails instead, and the failure names the secret but not the value. In development the failure also says where the string lies in the value, as `[0].key`, with `*` for an object key of 8 or more characters. The console lines of a call that fails are dropped. The check looks for the last eight values of each name, and a session actor remembers them in later calls. An error that belongs to no call is checked too. The console lines of a session actor are not checked, because no host shows them.
+- A [session actor](#share-typescript-state-across-calls) can keep a secret in a standalone iOS or macOS development app without a collection, and in `exact test`. In an [account app](sign-in.md#keep-records-per-account), the host keeps the login and adds it to requests, and the build refuses the import beside `dataActor`. [Keep the Convex sign-in](#keep-the-convex-sign-in-on-ios-and-macos) is a complete example.
 
 Keep what the screen shows outside the secret. An authenticator app keeps issuer and account names in ordinary storage and only the keys in `totp.entries`, because an answer that held a name from the secret is refused.
 
@@ -843,7 +920,9 @@ For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, a standa
 
 On Linux, an app that imports `exact:http` can also have a [device collection](data.md#check-which-hosts-run-it) or a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream), but not both. It cannot have an account, a document store, native modules or any other Contract HTTP source. Without a collection, an app with `app.ts` cannot read `exactTime()` or `exactViewport()` on Linux. The import needs [a presenter with an HTTP client](platforms/linux.md#install-the-tools).
 
-`app.ts` can import from `exact:http` and [`exact:secrets`](#keep-a-secret). In an app with `dataActor`, it can import from `exact:http` and [`exact:fetch`](#read-a-reply-as-it-arrives), but not from `exact:secrets`. Native builds and `exact test` refuse every other `exact:` import, including `exact:env`, `exact:fs` and `exact:mod/*`, with `Cannot find module`.
+On Windows, an `app.ts` that imports `exact:http` cannot also call a native module. Call the module from an action in `app.contract`, or use a Contract HTTP source.
+
+`app.ts` can import from `exact:http` and [`exact:secrets`](#keep-a-secret). In an app with `dataActor`, it can also import from [`exact:fetch`](#read-a-reply-as-it-arrives). Native builds and `exact test` refuse every other `exact:` import, including `exact:env`, `exact:fs` and `exact:mod/*`, with `Cannot find module`.
 
 | To | Use |
 | --- | --- |
@@ -853,7 +932,7 @@ On Linux, an app that imports `exact:http` can also have a [device collection](d
 | Show an empty state | [`use EmptyState from "exact:content"`](controls.md#content-helpers) in a Contract file |
 | Animate a loading indicator | [Contract keyframes](motion.md#play-a-sequence-with-keyframes). No host plays the shared clock from `exact:motion` yet. |
 
-The `fetch` URL must match a `net.fetch` grant in `app.ts`. Module initialization cannot send requests. In standalone iOS and macOS development builds, the sources that `dataActor` names can send one on any one-shot call. Any other function can send one only for a non-durable mutation that a Contract action issued with `send`. A resource read cannot, even when it calls the same function as the mutation.
+The `fetch` URL must match a `net.fetch` grant in `app.ts`. Module initialization cannot send requests. In standalone iOS and macOS development builds, the sources that `dataActor` names can send one on any one-shot call. In an app without a collection, any other function can send one only for a non-durable mutation that a Contract action issued with `send`. A resource read cannot, even when it calls the same function as the mutation.
 
 With `exact:http`, use `fetch(url, method?, body?)` to send text and read the response as text. To set headers, send bytes or read the status, pass an options object. An app with `dataActor` has only the options form of `exact:http`, and every function in its `app.ts` must `await` the result.
 
@@ -922,7 +1001,7 @@ To allow a single device with a fixed address, grant its origin instead, such as
 - The URL needs a private or link-local address, or a name that ends in `.local`, and the name must lead to such an address. Anything else fails with `Use HTTPS for …`.
 - A redirect from the device to anything outside the local network fails, and so does one from outside to a device in plain HTTP.
 - The request carries the headers that you write and general ones such as `User-Agent`, but no cookies and no saved password. Anyone on the same network can read it, so do not send a password or a token of your service.
-- Exact adds no setting that opens plain HTTP to pictures, web views or modules.
+- For requests from `app.ts`, Exact adds no setting that opens plain HTTP to pictures, web views or modules. An Android app with [compiled code](rust.md#send-a-request) (`app.rs`, `app.c` or `app.kt`) differs: `net.fetch local-network` under `grants` in `app.json` makes Android allow plain HTTP for the whole app. To open plain HTTP to only one device's address, grant its IP address there instead, as in `net.fetch http://[fd00::7]:1400`.
 - iOS and macOS ask the person before the first connection. The request can fail while they ask, for example with `No route to host`. It fails the same way when they refuse. Send it again after a press.
 - The question shows the reason that you write for `@exact/local-network`. An iOS app without that package writes it in `host.ios.localNetworking`. That setting also opens plain HTTP to local hosts for the rest of the app, unless you set `host.ios.appTransportSecurity.allowsLocalNetworking` to `false`.
 - An Android update cannot add this grant to an app that was built without it. Build a new version of the app.
@@ -948,10 +1027,10 @@ export function sendPart(url: string, path: string, start: number, end: number):
 
 - Pass a path to send the whole file, or `{ path, start, end }` to send part of it. `end` is exclusive. Leave out `start` to begin at 0 and `end` to stop at the end of the file.
 - A path starts with `app:/data/`, `app:/cache/` or `app:/tmp/`. `grants` needs an `fs.read` line that covers it, beside the `net.fetch` line for the URL.
-- To send a file that a person picked with [`input type="file"`](controls.md) on Android, iOS, macOS or Linux, pass the `path` of its `Picked` record and grant `fs.read app:/tmp`. On Linux the path works only in the window where the person picked the file, until that window closes or the person signs out.
+- To send a file that a person picked with [`input type="file"`](controls.md) on Android, iOS, macOS, Linux or Windows, pass the `path` of its `Picked` record and grant `fs.read app:/tmp`. On Linux and Windows the path works only in the window where the person picked the file. Closing the window ends access. On Linux, signing out does too.
 - `app.ts` cannot read the bytes of the file. If the server asks for its SHA-256, a module of the app computes it from the same `path`: see [Hash a picked file](../../@main/modules/AUTHORING.md#hash-a-picked-file).
 - On Android, a Kotlin [native module](../../@main/modules/AUTHORING.md) can also put a file where a request can read it. The [`documents` module](../../@main/modules/AUTHORING.md#edit-documents-in-place-on-android) does it for a file that the person picks: call `importDocument`. `app:/data/` is the folder `data` in the `filesDir` of the app, and `app:/cache/` and `app:/tmp/` are the folders `cache` and `tmp` in its `cacheDir`.
-- On Windows, only `app:/data/` holds files. A [native module](platforms/windows.md) saves its files in `app:/data/modules/<name>/`. On Linux, send a picked file or one in `app:/data/`, which is the app's folder below `$XDG_DATA_HOME/exact`. An app that sends requests there cannot have a native module.
+- On Windows a [native module](platforms/windows.md) saves its files in `app:/data/modules/<name>/`. On Linux, send a picked file or one in `app:/data/`, which is the app's folder below `$XDG_DATA_HOME/exact`. An app that sends requests there cannot have a native module.
 - A missing file, an ungranted path, a number that is not a whole number of bytes, or a range past the end of the file throws and sends nothing.
 - The file is opened once. Replacing it during the upload changes nothing. If the open file is cut short, the request fails.
 - `Content-Length` is the length of the part. Set `Content-Type` yourself if the server needs one.
@@ -963,7 +1042,9 @@ While an ordinary function sends a file, the other functions in `app.ts` wait fo
 
 In an app with `dataActor`, the other functions keep running. While `await fetch(…)` sends a file, `uploadProgress()` from `exact:http` returns `{ loaded, total }` in bytes of the part. When several files are on their way, it adds them up. Return it from another source of the actor, and refresh that resource from an [`every` task](contract.md#timers).
 
-In `exact test`, a [`pick` step](testing.md#steps) supplies the file, and `expect request` can compare the bytes that went out. `exact open` has no app files to send. On the web, [trusted TypeScript sources](../../@main/web/DATA.md) can save a picked `File` with `await import.meta.storage.fs.writeFile(path, file)` and use `await fetch(url, { method: "PUT", exactBodyFrom: { path, start, end } })` from `exact:http`. The web import returns a browser `Response`. It supports file uploads from `app:/data` and `app:/cache` and has no upload progress counter. In the same app, [a Rust source can send the part](../../@main/web/DATA.md#send-the-parts-from-rust) on the web.
+In `exact test`, a [`pick` step](testing.md#steps) supplies the file, and `expect request` can compare the bytes that went out. `exact open` has no app files to send. On the web, [trusted TypeScript sources](../../@main/web/DATA.md) can save a picked `File` with `await import.meta.storage.fs.writeFile(path, file)` and use `await fetch(url, { method: "PUT", exactBodyFrom: { path, start, end } })` from `exact:http`. The web import returns a browser `Response`. It uploads files from `app:/data` and `app:/cache` and has no upload progress counter. In the same app, [a Rust source can send the part](../../@main/web/DATA.md#send-the-parts-from-rust) on the web.
+
+On iOS, macOS and the web, [crop a visitor photo](../../@main/modules/PACKAGES.md#accept-only-a-photo-of-a-whole-face) with `cropImage` from `@exact/vision`. Grant `fs.read app:/tmp/picked` in `app.ts` and pass the returned path to `exactBodyFrom` to send just the PNG crop.
 
 ### Save a reply to an app file
 
@@ -1065,11 +1146,11 @@ The build uses the first value it finds in the process environment, `.env.local`
 - A request to a server: a `source` in Contract.
 - A platform feature, such as the camera or a file: a standard package or an [app-owned module](../../@main/modules/AUTHORING.md).
 
-Put logic that every host runs in `app.ts`. [Data answered in Rust](rust-data.md) reaches only some hosts:
+Put logic that every host runs in `app.ts`. [Data answered in Rust](rust-data.md) differs by host:
 
 - **Fixed answers** run on the web, iOS and Linux.
-- **Live queries** run on iOS, macOS, Android and Linux. On iOS, macOS and Android they need a standalone app built from a clone of the Exact repository. Build the Android app on macOS or Linux.
+- **Live queries** run on iOS, macOS, Android, Linux, Windows and, beside `app.ts` in [trusted browser sources](../../@main/web/DATA.md#send-the-parts-from-rust), the web. On iOS, macOS, Android and Windows they need a standalone app built from a clone of the Exact repository. Build the Android app on macOS or Linux, and the Windows app on Windows.
 
-Windows runs neither, so export the function from `app.ts` there. For local writes on macOS, `host.macos.store` selects [`store.rs`](rust-data.md#what-a-query-can-do).
+For local writes on macOS, `host.macos.store` selects [`store.rs`](rust-data.md#what-a-query-can-do).
 
 An app-owned module can answer its `async` and `read` operations [in Rust](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) on iOS, macOS, Android, Linux, Windows and the web. `app.ts` can await the module's `async` operations, on Linux and Windows within the limits listed under [Wait for a promise](#wait-for-a-promise). Request a `read` operation from a Contract resource, not from `app.ts`.
