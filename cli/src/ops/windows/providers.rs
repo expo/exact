@@ -295,7 +295,7 @@ fn digest(path: &Path) -> Result<[u8; 32], String> {
 pub(super) fn link(
     root: &Path,
     (stage, plan, surfaces): (&Stage, &Plan, Option<&super::Surfaces>),
-    (app, runner, testing): (&api::App, api::Runner, bool),
+    (app, runner, testing, embedded): (&api::App, api::Runner, bool, Option<&[u8]>),
     release: bool,
     cargo: &Path,
     output: &Path,
@@ -335,8 +335,8 @@ pub(super) fn link(
         };
     }
     let uniform = uniform(root)?;
-    let (stage, manifest) = program(
-        (stage, uniform),
+    let (mut stage, manifest) = program(
+        (stage, uniform, embedded.is_some()),
         &source,
         runner,
         app.providers.as_deref().unwrap_or_default(),
@@ -345,6 +345,17 @@ pub(super) fn link(
             .digest
             .map(|digest| (digest, exact_core_plan::uses_canvas_capture(plan))),
     )?;
+    if let Some(bytes) = embedded {
+        stage.files.insert("src/app.exact".into(), bytes.to_vec());
+        for name in libraries
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .chain(surfaces.map(|_| "surface.dll"))
+        {
+            let bytes = std::fs::read(folder.join(name)).map_err(|e| format!("{name}: {e}"))?;
+            stage.files.insert(format!("src/{name}"), bytes);
+        }
+    }
     let sdk = Sdk {
         host: "Windows",
         root: &source,
@@ -369,7 +380,7 @@ pub(super) fn link(
 }
 
 fn program(
-    (stage, uniform): (&Stage, bool),
+    (stage, uniform, portable): (&Stage, bool, bool),
     source: &Path,
     runner: api::Runner,
     identity: &str,
@@ -387,8 +398,31 @@ fn program(
     };
     let mut extra_args = String::new();
     let mut feature = format!("{feature:?}");
+    let mut lookup = String::new();
+    if portable {
+        feature.push_str(r#", "portable""#);
+        extra_args.push_str(r#", include_bytes!("app.exact")"#);
+    }
+    if !libraries.is_empty() {
+        lookup.push_str("fn library(name: &str) -> Result<std::path::PathBuf, String> {\n");
+        if portable {
+            lookup.push_str("match name {\n");
+            for (name, digest) in libraries {
+                lookup.push_str(&format!(
+                    "{name:?} => exact_windows_app::modules::library(name, {digest:?}, include_bytes!({name:?})),\n"
+                ));
+            }
+            lookup.push_str("_ => Err(name.into()), }\n");
+        } else {
+            lookup.push_str("Ok(name.into())\n");
+        }
+        lookup.push_str("}\n");
+    }
     if let Some((digest, capture)) = surface {
-        extra_args = format!(", {digest:?}");
+        extra_args.push_str(&format!(", {digest:?}"));
+        if portable {
+            extra_args.push_str(r#", include_bytes!("surface.dll")"#);
+        }
         feature.push_str(r#", "surfaces""#);
         if capture {
             feature.push_str(r#", "canvas-capture""#);
@@ -420,6 +454,7 @@ fn program(
     let main = format!(
         "#![cfg_attr(windows, windows_subsystem = \"windows\")]
 {modules}
+{lookup}
 fn main() {{
     use exact_windows_app::modules::{{main, Runner}};
     main(Runner::{variant}, {identity:?}, || Ok(vec![{packages}]), &{libraries:?}{extra_args});

@@ -154,7 +154,7 @@ fn a_copy_without_an_image_node_packages_the_picture_and_its_provider() {
 }
 
 #[test]
-fn only_copy_sources_use_the_clipboard_limits() {
+fn only_copy_sources_use_the_clipboard_limits_even_with_a_send_key() {
     let fixture = contract::root::checkout().join("modules/packages/clipboard/tests/image");
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -162,13 +162,16 @@ fn only_copy_sources_use_the_clipboard_limits() {
     fs::create_dir(root.join("assets")).unwrap();
     let file = root.join("assets/badge.png");
     fs::copy(fixture.join("assets/badge.png"), &file).unwrap();
-    let page = fs::read_to_string(fixture.join("app.contract"))
-        .unwrap()
-        .replace("component App:", "component App:\n  state first = true")
-        .replace(
-            r#""assets/badge.png""#,
-            r#"(first ? "./assets/badge.png" : "assets/other.png")"#,
-        );
+    let page = r#"use writeImage from "@exact/clipboard"
+component App:
+  state first = true
+  mutation copied as shape unit parallel
+  action copy(id: string):
+    send copied = writeImage(source=(first ? "./assets/badge.png" : "assets/other.png")) key=id
+  view:
+    column:
+      button "Copy" press=copy("badge")
+"#;
     fs::copy(&file, root.join("assets/other.png")).unwrap();
     let compile = |text: &str| {
         fs::write(
@@ -218,7 +221,7 @@ fn generated_clipboard_programs_compile_with_and_without_a_surface() {
     }
     for (surface, capture) in [(None, false), (Some([1; 32]), false), (Some([1; 32]), true)] {
         let (files, manifest) = super::program(
-            (&stage, false),
+            (&stage, false, false),
             &source,
             package.runner,
             "picture",
@@ -250,7 +253,7 @@ fn app_icon_uses_the_desktop_provider() {
     let package = super::super::compile(&root, true).unwrap();
     let (stage, _) = package.modules.unwrap();
     let (files, _) = super::program(
-        (&stage, false),
+        (&stage, false, false),
         contract::root::sdk_root(),
         package.runner,
         "icon",
@@ -296,7 +299,7 @@ component App:
     let package = super::super::compile(root, true).unwrap();
     let (stage, _) = package.modules.unwrap();
     let (files, manifest) = super::program(
-        (&stage, false),
+        (&stage, false, false),
         contract::root::sdk_root(),
         package.runner,
         "login",
@@ -356,8 +359,15 @@ fn installed_screenshots_save_to_a_redirected_folder() {
     let package = screenshot_program("fs.read app:/data/shot.png");
     let (stage, _) = package.modules.unwrap();
     let source = contract::root::checkout();
-    let (files, manifest) =
-        super::program((&stage, false), &source, package.runner, "shot", &[], None).unwrap();
+    let (files, manifest) = super::program(
+        (&stage, false, false),
+        &source,
+        package.runner,
+        "shot",
+        &[],
+        None,
+    )
+    .unwrap();
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     for file in ["Cargo.lock", "rust-toolchain.toml"] {
@@ -436,7 +446,7 @@ fn windows_test_packages_an_unnamed_app() {
 #[test]
 fn windows_test_links_the_picture_cache_runner() {
     let (files, manifest) = super::program(
-        (&Default::default(), false),
+        (&Default::default(), false, false),
         &contract::root::checkout(),
         super::api::Runner::PictureCache,
         "cache",
@@ -448,4 +458,32 @@ fn windows_test_links_the_picture_cache_runner() {
     assert!(std::str::from_utf8(&files.files["src/main.rs"])
         .unwrap()
         .contains("Runner::PictureCache"));
+}
+
+#[test]
+fn portable_program_includes_only_its_own_package_and_libraries() {
+    let stage = super::Stage::default();
+    let source = contract::root::checkout();
+    let libraries = [("exact_module_meter.dll".into(), [2; 32])];
+    let main = |portable| {
+        let (files, _) = super::program(
+            (&stage, false, portable),
+            &source,
+            super::api::Runner::Standard,
+            "meter",
+            &libraries,
+            Some(([1; 32], true)),
+        )
+        .unwrap();
+        String::from_utf8(files.files["src/main.rs"].clone()).unwrap()
+    };
+    assert!(!main(false).contains("include_bytes!"));
+    let code = main(true);
+    syn::parse_file(&code).unwrap();
+    for file in ["app.exact", "surface.dll", "exact_module_meter.dll"] {
+        assert!(
+            code.contains(&format!("include_bytes!({file:?})")),
+            "{code}"
+        );
+    }
 }
