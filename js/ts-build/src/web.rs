@@ -289,6 +289,10 @@ pub fn bundle_app_sources(
         .collect::<Vec<_>>()
         .join(",");
     let mut entry = format!("export {{ {exports} }} from './app.ts';\n");
+    if snapshot.work.storage && handlers.contains(&"pickFiles") {
+        // The page shows a file that `pickFiles` stored.
+        entry.push_str("export { __exactStoredFile } from './__exact_storage.mjs';\n");
+    }
     if let Some((_, names)) = &module {
         entry.push_str("import { run } from './__exact_rust.mjs';\n");
         for (i, name) in names.iter().enumerate() {
