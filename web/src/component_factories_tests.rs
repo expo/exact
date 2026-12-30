@@ -176,10 +176,7 @@ component Quote(points: number):
         style("Numeric"),
         "('font-size:'+((v)=>{if(!Number.isFinite(v)||v<0)throw Error('Invalid font-size');return v})($p[0])+'px;')"
     );
-    assert_eq!(
-        style("Unitless"),
-        r#"(($p[0]>=16),"font-size:0px;")"#
-    );
+    assert_eq!(style("Unitless"), r#"(($p[0]>=16),"font-size:0px;")"#);
     assert_eq!(style("Template"), "('width:'+((v)=>{if(!Number.isFinite(v)||v<0)throw Error('Invalid width');return v})($p[0])+'px;')");
     assert_eq!(style("Percentage"), "('width:'+((v)=>{if(!Number.isFinite(v)||v<0)throw Error('Invalid width');return v})($p[0])+'%;')");
     assert_eq!(
@@ -1446,6 +1443,32 @@ component Item(seed: number):
         "globalThis.reads=0;const read=()=>++reads&&[",
         1,
     );
+    // Refuse just after a row materializes its first default. A later
+    // lookup outside view() must see a change to that same slot.
+    let js = js.replace(
+        "return routeLocals.get(identity);",
+        "if(rejectRow && reads===1)throw {slot,key};return routeLocals.get(identity);",
+    );
+    let js = js.replacen(
+        "const view=",
+        r#"let rejectRow=false;
+globalThis.afterRefusal=()=>{
+  s0=1;
+  reads=0;
+  rejectRow=true;
+  try { view() }
+  catch ({slot,key}) {
+    rejectRow=false;
+    routeLocals.clear();
+    const state=read();
+    state[slot]=73;
+    restore(state);
+    return routeLocal(slot,key).value;
+  }
+};
+const view="#,
+        1,
+    );
     super::component_dom::run(
         &js,
         r#"
@@ -1463,6 +1486,14 @@ reads=0;
 buttons(root)[0].onclick(ev());
 assert.equal(reads,3);
 assert.deepEqual(walk(root).slice(0,4),['Show','0','1','2']);
+buttons(root)[0].onclick(ev());
+assert.equal(afterRefusal(),73);
 "#,
     );
+    let unrelated = source.replace(
+        "        Item(seed=n)",
+        "        text n.toString()\n      if count > 0:\n        Item(seed=0)",
+    );
+    let single = extract_scripts(&crate::expr_tests::build(&unrelated).unwrap());
+    assert!(!single.contains("let defaults="));
 }

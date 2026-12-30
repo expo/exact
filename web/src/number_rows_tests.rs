@@ -224,11 +224,23 @@ component App:
             "  resource hud = exactSurface(\"world\") as shape Hud keep\n  state",
         )
         .replace("x.toString()", "(x + hud.coins).toString()");
-    for (page, reads) in [(source, false), (reader.as_str(), true)] {
+    let lists = reader.replace("coins: number", "coins: number, scores: number[]");
+    let outside = lists.replace(
+        "      for x",
+        "      text sum(hud.scores).toString()\n      for x",
+    );
+    let inside = lists.replace("hud.coins", "sum(hud.scores)");
+    for (page, reads) in [
+        (source, false),
+        (&reader, false),
+        (&lists, false),
+        (&outside, false),
+        (&inside, true),
+    ] {
         let (dir, result) = crate::tests::build_app(manifest, page, false);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
         let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
-        assert_eq!(html.contains("function equalLists("), reads);
+        assert_eq!(html.contains("function equalLists("), reads, "{page}");
     }
 }
 

@@ -198,24 +198,7 @@ function routeSplitKeep(pane){
   routeSplitRetained=pane===routeSplitActive?pane:undefined;
   routeSplitActive=pane;
 }
-/*split-decl{*/let splitScrollers;
-const splitOwner=node=>Element.prototype.closest.call(node,'[data-exact-visit],dialog,[popover]');
-function routeSplitCapture(){
-  const nodes=routeScrollers();
-  splitScrollers=new WeakMap();
-  for(const node of nodes){
-    const pane=splitOwner(node),id=pane?.dataset.exactVisit;
-    if(id&&!pane.inert)splitScrollers.set(node,[pane,id,routeSplitPanes.includes(pane)]);
-  }
-  return nodes;
-}
-function routeSplitLive(node){
-  const prior=splitScrollers?.get(node);
-  if(!prior)return false;
-  const [pane,id,side]=prior;
-  return (side||routeSplitPanes.includes(pane))&&pane.dataset.exactVisit===id&&splitOwner(node)===pane;
-}
-/*}else{*//*}split-decl*//*}else{*//*}split-position*/
+/*}else{*//*}split-position*/
 /*split-width{*/function routeWidth(value){
   const n=/[box]/i.test(value)?0:Number(value);
   return n>0&&Number.isFinite(n)?n:0;
