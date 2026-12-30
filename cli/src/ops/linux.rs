@@ -642,7 +642,8 @@ fn stamp(
         parts.is_some_and(|parts| parts.contains(part))
     };
     let mut library = String::new();
-    if api::live::receipt(app).is_some() && links(api::live::SECRETS) {
+    let queries = api::live::receipt(app).is_some() && !api::live::keeps_secrets(app);
+    if queries && links(api::live::SECRETS) {
         library.push_str(", libsecret-1-0");
     }
     if release.is_some() && !linked && !api::videos::used(plan) && links(api::videos::PART) {
@@ -720,6 +721,9 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
     }
     if matches!(app.payload, Some(api::Payload::Account(_))) {
         packages.extend(["libsecret-1-0", "desktop-file-utils", "libglib2.0-bin"]);
+    }
+    if api::live::keeps_secrets(app) {
+        packages.push("libsecret-1-0");
     }
     if api::live::drawing(app).is_some() {
         packages.extend(["libvulkan1", "libgl1"]);
