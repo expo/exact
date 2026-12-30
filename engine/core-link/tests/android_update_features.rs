@@ -132,7 +132,25 @@ fn the_linker_lists_the_queries_the_build_uses() {
 
 #[test]
 fn only_focus_groups_link_recovery() {
-    for (role, linked) in [("group", false), ("grid", true), ("toolbar", true)] {
+    let flags = features_of(
+        r#"component App:
+  state heard = ""
+  action hear(k: string):
+    heard = k
+  view:
+    column keydown=hear:
+      row role="toolbar" aria-label="Tools":
+        button "Cut" press=hear("Cut")
+      text heard
+"#,
+    );
+    assert!(flags.iter().any(|f| f == "--has-key-routes"));
+    for (role, linked) in [
+        ("group", false),
+        ("grid", true),
+        ("toolbar", true),
+        ("tablist", true),
+    ] {
         let flags = features(&format!(
             "column role=\"{role}\" aria-label=\"Tools\":\n        button \"Cut\" press=go"
         ));

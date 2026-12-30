@@ -424,3 +424,36 @@ fn a_canvas_and_a_box_hear_the_focus_like_a_field() {
     let log = &scene.nodes[&scene.by_test_id("log").unwrap()].text;
     assert_eq!(log, "box<none in box>screen screen<box in screen>none ");
 }
+
+#[cfg(exact_focus_groups)]
+#[test]
+fn a_listener_outside_a_vertical_toolbar_hears_the_destination() {
+    let (mut session, mut scene) = open(
+        r#"component App:
+  state log = ""
+  action hear(k: string):
+    log = log + k
+  action clear:
+    log = ""
+  view:
+    column keydown=hear testId="outside":
+      column role="toolbar" aria-label="Format" aria-orientation="vertical" testId="tools":
+        button "Bold" press=clear
+        button "Italic" testId="italic" press=clear
+      text log testId="log"
+"#,
+    );
+    let flags = |name| scene.nodes[&scene.any_by_test_id(name)[0]].flags;
+    assert_ne!(flags("outside") & (1 << 5), 0);
+    assert_eq!(flags("tools") & (1 << 5), 0);
+    assert_ne!(flags("tools") & (1 << 17), 0);
+    assert_eq!(
+        key(
+            &mut session,
+            &mut scene,
+            "italic",
+            "ArrowDown\nArrowDown\nfalse\nfalse"
+        ),
+        "ArrowDown"
+    );
+}

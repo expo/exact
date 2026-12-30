@@ -217,7 +217,7 @@ impl Features {
         flags.extend(pointer_events.then_some("--cfg=exact_pointer_events"));
         let focus_groups = link::plan_uses_focus_groups(plan);
         flags.extend(focus_groups.then_some("--cfg=exact_focus_groups"));
-        let key_routes = exact_core_plan::routes_keys(plan);
+        let key_routes = link::android_key_routes(plan);
         flags.extend(key_routes.then_some("--cfg=exact_key_routes"));
         let field_sizing = link::plan_uses_growing_textarea(plan);
         flags.extend(field_sizing.then_some("--cfg=exact_field_sizing"));

@@ -1,14 +1,19 @@
 package exact.android
 
+import android.view.KeyEvent
 import android.view.View
 import java.nio.ByteBuffer
 
 internal const val FOCUS_GROUPS = true
 
 internal object FocusNative {
-    @JvmStatic external fun order(cells: ByteArray, focused: Int): IntArray
+    @JvmStatic external fun order(cells: ByteArray, focused: Int, key: Int = 0, options: Int = 0): IntArray
 }
 
+// On non-fields the policy bit marks an authored key listener. A group uses
+// the bare-field bit for aria-orientation="vertical".
+private const val LISTENER = FLAG_FIELD_POLICY
+private const val VERTICAL = FLAG_FIELD_BARE
 private const val GRID = 35
 private const val TOOLBAR = 85
 private const val ROW = 61
@@ -21,18 +26,79 @@ private const val ROWHEADER = 63
 
 private data class Member(val id: Int, val generation: Int)
 private fun SceneNode.member() = Member(id, generation)
-private val SceneNode.group get() = role == GRID || role == TOOLBAR
+private val SceneNode.group get() = role == GRID || role == TOOLBAR || role == ROLE_TABLIST
 private val SceneNode.boundary get() =
-    group || role == ROLE_TABLIST || role == ROLE_MENU || role == RADIOGROUP || role == DIALOG || role == ALERTDIALOG
+    group || role == ROLE_MENU || role == RADIOGROUP || role == DIALOG || role == ALERTDIALOG
 
 /** The identities and cell bounds must outlive a revision that reuses the scene nodes. */
-private class Group(val owner: Member, val controls: List<Member>, val cells: ByteArray, val index: Int)
+private class Group(
+    val owner: Member, val controls: List<Member>, val cells: ByteArray, val index: Int,
+    val selected: Member?, val custom: Boolean,
+)
 private class Cell(val row: Int, val id: Int, val left: Float, val right: Float)
 
 internal open class FocusGroups {
     private class Request(val target: Member, val from: View?)
     private var previous: Group? = null
     private var pending: Request? = null
+    private val last = mutableMapOf<Member, Member>()
+
+    fun filterStops(canvas: ExactCanvasView, views: ArrayList<View>, order: List<Int>) {
+        val nodes = canvas.scene.nodes
+        last.keys.removeAll { nodes[it.id]?.member() != it }
+        // A sibling canvas in the window can have the same node ids.
+        fun idOf(view: View) = if (view.parent === canvas) view.tag as? Int else null
+        val offered = views.mapNotNullTo(HashSet(), ::idOf)
+        val skip = HashSet<Int>()
+        for (id in order) {
+            if (nodes[id]?.group != true) continue
+            val group = groupOf(canvas, id, tabEntry = true) ?: continue
+            if (group.custom) continue
+            val members = group.controls.filter { it.id in offered }
+            val current = previous?.takeIf { it.owner == group.owner }
+            val entry = current?.let { it.controls[it.index] }?.takeIf { it in members }
+                ?: group.selected?.takeIf { it in members }
+                ?: last[group.owner]?.takeIf { it in members }
+                ?: members.firstOrNull()
+            for (member in members) if (member != entry) skip.add(member.id)
+        }
+        views.removeAll { idOf(it) in skip }
+    }
+
+    fun navigate(canvas: ExactCanvasView, event: KeyEvent): Boolean {
+        val group = previous ?: return false
+        if (event.action != KeyEvent.ACTION_DOWN || event.isAltPressed || event.isMetaPressed || event.isShiftPressed) return false
+        val code = event.keyCode
+        if (code !in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT &&
+            code != KeyEvent.KEYCODE_MOVE_HOME && code != KeyEvent.KEYCODE_MOVE_END) return false
+        val nodes = canvas.scene.nodes
+        val owner = nodes[group.owner.id] ?: return false
+        if (event.isCtrlPressed && (owner.role != GRID || code !in KeyEvent.KEYCODE_MOVE_HOME..KeyEvent.KEYCODE_MOVE_END)) return false
+        if (group.custom && !KEY_SURFACES) return false
+        if (!group.custom) {
+            val axis = when {
+                owner.role == GRID -> 2
+                owner.flags and VERTICAL != 0 -> 1
+                else -> 0
+            }
+            val control = if (event.isCtrlPressed) 4 else 0
+            val rtl = if (owner.flags and FLAG_LAYOUT_RTL != 0) 8 else 0
+            for (i in FocusNative.order(group.cells, group.index, code, axis or control or rtl)) {
+                val target = nodes[group.controls[i].id] ?: continue
+                if (NATIVE_CONTROLS && canvas.buttons?.faceFor(target) == null) continue
+                if (focusButton(canvas, target.id)) break
+            }
+        }
+        // A surrounding action sees the new target, even when the key stayed at an edge.
+        if (KEY_SURFACES) {
+            val active = previous ?: return true
+            val target = nodes[active.controls[active.index].id] ?: return true
+            if (generateSequence(target) { nodes[it.parentId] }.any { it.flags and LISTENER != 0 }) {
+                canvas.scene.pressKey(canvas, target, event)
+            } else if (group.custom) return false
+        }
+        return true
+    }
 
     fun focusButton(canvas: ExactCanvasView, id: Int): Boolean {
         val node = canvas.scene.nodes[id]?.takeIf(canvas.stops::available) ?: return false
@@ -59,6 +125,7 @@ internal open class FocusGroups {
     fun remember(canvas: ExactCanvasView, id: Int) {
         pending = null
         previous = groupOf(canvas, id)
+        previous?.let { last[it.owner] = it.controls[it.index] }
     }
 
     fun scrolled(canvas: ExactCanvasView, scroller: SceneNode) {
@@ -94,7 +161,9 @@ internal open class FocusGroups {
         }
     }
 
-    private fun groupOf(canvas: ExactCanvasView, id: Int, current: Member? = null): Group? {
+    private fun groupOf(
+        canvas: ExactCanvasView, id: Int, current: Member? = null, tabEntry: Boolean = false,
+    ): Group? {
         val nodes = canvas.scene.nodes
         val start = nodes[id] ?: return null
         val group = generateSequence(start) { nodes[it.parentId] }.firstOrNull { it.boundary } ?: return null
@@ -102,9 +171,12 @@ internal open class FocusGroups {
         if (generateSequence(group) { nodes[it.parentId] }.any { it.isAxHidden }) return null
         val controls = ArrayList<Member>()
         val cells = ArrayList<Cell>()
+        var selected: Member? = null
+        var custom = false
         val place = if (group.role == GRID) FieldPlacement(turns = true) else null
         fun visit(node: SceneNode, row: Int, cell: Cell?) {
             if (node.isAxHidden || node !== group && node.boundary) return
+            if (node.kind != KIND_FIELD && node.flags and LISTENER != 0) custom = true
             val line = if (node.role == ROW) node.id else row
             val box = when {
                 place == null || node.role == ROW -> null
@@ -116,9 +188,12 @@ internal open class FocusGroups {
                 }
                 else -> null
             }
-            if ((group.role == TOOLBAR || box != null) && canvas.stops.available(node)) {
+            val member = group.role == TOOLBAR || box != null || group.role == ROLE_TABLIST && node.role == ROLE_TAB
+            if (member && canvas.stops.available(node)) {
+                if (selected == null && group.role != TOOLBAR &&
+                    (node.isAxSelected || nodes[box?.id]?.isAxSelected == true)) selected = node.member()
                 controls.add(node.member())
-                cells.add(box ?: Cell(0, node.id, 0f, 0f))
+                if (!tabEntry) cells.add(box ?: Cell(0, node.id, 0f, 0f))
             }
             for (child in if (PAINT_ORDER) node.readingChildren else node.children) {
                 nodes[child]?.let { visit(it, line, box) }
@@ -126,12 +201,13 @@ internal open class FocusGroups {
         }
         visit(group, 0, null)
         val index = controls.indexOf(current ?: start.member())
+        if (tabEntry) return Group(group.member(), controls, ByteArray(0), -1, selected, custom)
         if (index < 0 && current == null) return null
         val data = ByteBuffer.allocate(16 * controls.size)
         for (cell in cells) {
             data.putInt(cell.row).putInt(cell.id).putFloat(cell.left).putFloat(cell.right)
         }
-        return Group(group.member(), controls, data.array(), index)
+        return Group(group.member(), controls, data.array(), index, selected, custom)
     }
 }
 
@@ -140,3 +216,5 @@ internal fun ExactCanvasView.focusGroupButton(id: Int) = stops.focusButton(this,
 internal fun ExactCanvasView.rememberGroup(id: Int) = stops.remember(this, id)
 internal fun ExactCanvasView.requestedButton() = stops.requestedButton(this)
 internal fun ExactCanvasView.groupScrolled(node: SceneNode) = stops.scrolled(this, node)
+internal fun ExactCanvasView.groupStops(views: ArrayList<View>, order: List<Int>) = stops.filterStops(this, views, order)
+internal fun ExactCanvasView.groupKey(event: KeyEvent) = stops.navigate(this, event)

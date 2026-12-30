@@ -99,10 +99,23 @@ pub fn plan_uses_focus_groups(p: &Plan) -> bool {
             b.is_prop(PropId::AccessibilityRole)
                 && any_word(p, &b, |words| {
                     words.split_ascii_whitespace().any(|role| {
-                        role.eq_ignore_ascii_case("toolbar") || role.eq_ignore_ascii_case("grid")
+                        role.eq_ignore_ascii_case("toolbar")
+                            || role.eq_ignore_ascii_case("grid")
+                            || role.eq_ignore_ascii_case("tablist")
                     })
                 })
         })
+}
+
+/// An ancestor can hear a key from a group without having a Tab stop itself.
+pub fn android_key_routes(p: &Plan) -> bool {
+    use exact_plan::EventKind::{Key, Keycapture, Keyup};
+    exact_core_plan::routes_keys(p)
+        || (p
+            .handlers
+            .iter()
+            .any(|h| matches!(h.event, Key | Keycapture | Keyup))
+            && plan_uses_focus_groups(p))
 }
 
 fn uses_placement(p: &Plan, placement: &str) -> bool {

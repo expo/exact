@@ -223,9 +223,70 @@ abstract class FocusStopCases {
         fields.bindings.getValue(FIRST).view.requestFocusFromTouch()
     }
 
+    @Test fun toolbarHasOneStopAndRemembersTheLastButton() {
+        toolbar()
+        scene.nodes.getValue(4).flags = FLAG_PRESSABLE or FLAG_DISABLED
+        update()
+        val sibling = View(activity).apply { tag = 5 }
+        val offered = arrayListOf(sibling)
+        canvas.addFocusables(offered, View.FOCUS_FORWARD, View.FOCUSABLES_ALL)
+        assertTrue(sibling in offered)
+        assertEquals(3, move(View.FOCUS_FORWARD))
+        press(KEYCODE_DPAD_RIGHT)
+        assertEquals(5, focused())
+        assertEquals(LAST, move(View.FOCUS_FORWARD))
+        assertEquals(5, move(View.FOCUS_BACKWARD))
+        press(KeyEvent.KEYCODE_MOVE_HOME)
+        assertEquals(3, focused())
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(6, focused())
+        scene.nodes.getValue(11).flags = FLAG_LAYOUT_RTL
+        update()
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(5, focused())
+    }
+
+    @Test fun selectedTabWinsOnReentryAndTheOuterListenerHearsTheMove() {
+        toolbar()
+        scene.nodes.getValue(1).flags = FLAG_FIELD_POLICY
+        scene.nodes.getValue(11).role = ROLE_TABLIST
+        for (id in 3..6) scene.nodes.getValue(id).role = ROLE_TAB
+        scene.nodes.getValue(4).flags = FLAG_PRESSABLE or FLAG_AX_SELECTED
+        update()
+        assertEquals(4, move(View.FOCUS_FORWARD))
+        heard.clear()
+        press(KEYCODE_DPAD_RIGHT)
+        assertEquals(5, focused())
+        assertEquals(listOf("5 ArrowRight", "5 ArrowRight"), heard)
+        assertEquals(LAST, move(View.FOCUS_FORWARD))
+        assertEquals(4, move(View.FOCUS_BACKWARD))
+    }
+
+    @Test fun aToolbarWithItsOwnListenerKeepsItsStopsAndKeys() {
+        toolbar()
+        scene.nodes.getValue(11).flags = FLAG_FIELD_POLICY
+        update()
+        assertEquals(3, move(View.FOCUS_FORWARD))
+        heard.clear()
+        press(KEYCODE_DPAD_RIGHT)
+        assertEquals(listOf("3 ArrowRight", "3 ArrowRight"), heard)
+        assertEquals(3, focused())
+        assertEquals(4, move(View.FOCUS_FORWARD))
+    }
+
+    @Test fun aVerticalToolbarUsesDown() {
+        toolbar()
+        scene.nodes.getValue(11).flags = FLAG_FIELD_BARE
+        update()
+        assertEquals(3, move(View.FOCUS_FORWARD))
+        press(KEYCODE_DPAD_DOWN)
+        assertEquals(4, focused())
+    }
+
     @Test fun removalTriesTheNextButtonThenThePreviousOne() {
         toolbar()
-        repeat(3) { move(View.FOCUS_FORWARD) }
+        move(View.FOCUS_FORWARD)
+        repeat(2) { press(KEYCODE_DPAD_RIGHT) }
         assertEquals(5, focused())
         shadowOf(activity.getSystemService(AccessibilityManager::class.java)).setEnabled(true)
         update()
@@ -285,7 +346,8 @@ abstract class FocusStopCases {
         assertTrue(4 in canvas.exposedAccessibilityIds())
         fields.moveFocus(canvas, 4, false)
         assertEquals(4, focused())
-        assertEquals(5, move(View.FOCUS_FORWARD))
+        press(KEYCODE_DPAD_RIGHT)
+        assertEquals(5, focused())
         scene.nodes.getValue(5).flags = FLAG_PRESSABLE or FLAG_DISABLED
         update()
         val target = if (NATIVE_CONTROLS) 4 else 6
@@ -295,7 +357,8 @@ abstract class FocusStopCases {
 
     @Test fun returningToTheCanvasFromAFieldDoesNotRestoreTheToolbar() {
         toolbar()
-        repeat(4) { move(View.FOCUS_FORWARD) }
+        move(View.FOCUS_FORWARD)
+        press(KEYCODE_MOVE_END)
         assertEquals(6, focused())
         assertEquals(LAST, move(View.FOCUS_FORWARD))
         scene.nodes.getValue(6).flags = FLAG_PRESSABLE or FLAG_DISABLED
@@ -319,7 +382,8 @@ abstract class FocusStopCases {
         scene.nodes.getValue(11).children = intArrayOf(3, 4, 12, 6)
         update()
         move(View.FOCUS_FORWARD)
-        assertEquals(4, move(View.FOCUS_FORWARD))
+        press(KEYCODE_DPAD_RIGHT)
+        assertEquals(4, focused())
         scene.nodes.getValue(4).flags = FLAG_PRESSABLE or FLAG_DISABLED
         update()
         assertEquals(6, focused())
@@ -328,7 +392,8 @@ abstract class FocusStopCases {
     @Test fun aHiddenButtonUsesThePreviousOrderEvenIfTheOthersMove() {
         toolbar()
         move(View.FOCUS_FORWARD)
-        assertEquals(4, move(View.FOCUS_FORWARD))
+        press(KEYCODE_DPAD_RIGHT)
+        assertEquals(4, focused())
         scene.nodes.getValue(4).flags = FLAG_PRESSABLE or FLAG_AX_HIDDEN
         scene.nodes.getValue(11).children = intArrayOf(5, 4, 3, 6)
         update()
@@ -369,7 +434,8 @@ abstract class FocusStopCases {
         target.flags = FLAG_PRESSABLE or FLAG_DISABLED
         update()
         move(View.FOCUS_FORWARD)
-        assertEquals(4, move(View.FOCUS_FORWARD))
+        press(KEYCODE_DPAD_RIGHT)
+        assertEquals(4, focused())
         scene.nodes.getValue(4).flags = FLAG_PRESSABLE or FLAG_DISABLED
         target.flags = FLAG_PRESSABLE
         fields.moveFocus(canvas, 6, false)
@@ -396,7 +462,8 @@ abstract class FocusStopCases {
         next.flags = FLAG_PRESSABLE or FLAG_DISABLED
         update()
         move(View.FOCUS_FORWARD)
-        assertEquals(4, move(View.FOCUS_FORWARD))
+        press(KEYCODE_DPAD_RIGHT)
+        assertEquals(4, focused())
         next.flags = FLAG_PRESSABLE
         update(topologyChanged = false)
         scene.nodes.getValue(4).flags = FLAG_PRESSABLE or FLAG_DISABLED
@@ -408,7 +475,8 @@ abstract class FocusStopCases {
         toolbar()
         scene.enableAccessibilityTracking()
         move(View.FOCUS_FORWARD)
-        assertEquals(4, move(View.FOCUS_FORWARD))
+        press(KEYCODE_DPAD_RIGHT)
+        assertEquals(4, focused())
         val next = scene.nodes.getValue(5)
         next.flags = FLAG_PRESSABLE or FLAG_DISABLED
         update(topologyChanged = false)
@@ -437,7 +505,8 @@ abstract class FocusStopCases {
     @Test fun recoverySkipsHiddenAndReusedButtonsAndYieldsToAnExplicitFocus() {
         toolbar()
         move(View.FOCUS_FORWARD)
-        assertEquals(4, move(View.FOCUS_FORWARD))
+        press(KEYCODE_DPAD_RIGHT)
+        assertEquals(4, focused())
         scene.nodes.getValue(4).flags = FLAG_DISABLED
         scene.nodes.getValue(5).flags = FLAG_PRESSABLE or FLAG_AX_HIDDEN
         scene.nodes.getValue(6).generation++
@@ -460,7 +529,22 @@ abstract class FocusStopCases {
 
     @Test fun aNestedCellKeepsTheOuterColumn() = removeRow(0f, 6, nested = true)
 
-    private fun removeRow(scroll: Float, expected: Int, local: Boolean = false, nested: Boolean = false) {
+    @Test fun gridStopsAtTheRowEdgeAndKeepsTheColumn() {
+        grid()
+        scene.nodes.getValue(4).flags = FLAG_PRESSABLE or FLAG_AX_SELECTED
+        update()
+        assertEquals(4, move(View.FOCUS_FORWARD))
+        press(KEYCODE_DPAD_RIGHT)
+        assertEquals(4, focused())
+        press(KEYCODE_DPAD_DOWN)
+        assertEquals(6, focused())
+        press(KEYCODE_MOVE_HOME)
+        assertEquals(5, focused())
+        assertEquals(LAST, move(View.FOCUS_FORWARD))
+        assertEquals(4, move(View.FOCUS_BACKWARD))
+    }
+
+    private fun grid(nested: Boolean = false) {
         toolbar()
         scene.nodes.getValue(11).apply {
             role = 35
@@ -499,9 +583,14 @@ abstract class FocusStopCases {
                 width = 80f
             }
         }
+    }
+
+    private fun removeRow(scroll: Float, expected: Int, local: Boolean = false, nested: Boolean = false) {
+        grid(nested)
         update()
         move(View.FOCUS_FORWARD)
-        assertEquals(4, move(View.FOCUS_FORWARD))
+        press(KEYCODE_DPAD_RIGHT)
+        assertEquals(4, focused())
         if (scroll != 0f) {
             scene.nodes.getValue(12).apply {
                 kind = KIND_SCROLL
@@ -528,7 +617,23 @@ abstract class FocusStopCases {
 @Implements(value = FocusNative::class, isInAndroidSdk = false)
 class GroupOrder {
     companion object {
-        @JvmStatic @Implementation fun order(cells: ByteArray, focused: Int): IntArray {
+        @JvmStatic @Implementation fun order(cells: ByteArray, focused: Int, key: Int, options: Int): IntArray {
+            if (key != 0) {
+                val last = cells.size / 16 - 1
+                if (options == 2 && focused == 1 && key == KEYCODE_DPAD_RIGHT) return intArrayOf()
+                return when (key) {
+                    KEYCODE_DPAD_DOWN -> when (options) {
+                        1 -> intArrayOf(1)
+                        2 -> intArrayOf(3)
+                        else -> error("Unexpected axis $options")
+                    }
+                    KEYCODE_MOVE_HOME -> intArrayOf(if (options == 2) 2 else 0)
+                    KEYCODE_MOVE_END -> intArrayOf(last)
+                    KEYCODE_DPAD_RIGHT -> intArrayOf(if (options and 8 != 0) focused - 1 else focused + 1)
+                    KEYCODE_DPAD_LEFT -> intArrayOf(last)
+                    else -> error("Unexpected key $key")
+                }
+            }
             val data = ByteBuffer.wrap(cells)
             if (data.getInt(0) == 12) {
                 assertEquals(1, focused)

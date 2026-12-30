@@ -87,6 +87,13 @@ impl Session {
         {
             wire_flags = crate::material::tab_flags(&self.engine, &self.snapshot, id, wire_flags);
         }
+        // A group has no field chrome. Reuse the bare-field bit for its axis.
+        #[cfg(exact_focus_groups)]
+        if ax & state::VERTICAL != 0
+            && matches!(self.snapshot.role(id), Some(Role::Toolbar | Role::Tablist))
+        {
+            wire_flags |= FLAG_FIELD_BARE;
+        }
         for &(src_bit, dst_bit) in &[
             (state::SELECTED, FLAG_AX_SELECTED),
             (state::CHECKED, FLAG_AX_CHECKED),

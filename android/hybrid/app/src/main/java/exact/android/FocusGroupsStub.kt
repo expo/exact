@@ -2,6 +2,12 @@
 
 package exact.android
 
+import android.view.KeyEvent
+import android.view.View
+
+internal fun ExactCanvasView.groupStops(views: ArrayList<View>, order: List<Int>) {}
+internal fun ExactCanvasView.groupKey(event: KeyEvent) = false
+
 internal const val FOCUS_GROUPS = false
 internal typealias FocusGroups = Any
 internal fun ExactCanvasView.recoverGroup() {}

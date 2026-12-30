@@ -109,6 +109,15 @@ pub(crate) fn key_flags<const SELECT: u32>(
         });
     }
     let rest = flags & !HEARS;
+    // A non-field with its own listener opts its nearest group out of built-in keys.
+    // Keep this separate from FIELDKEY, which also gives a focusable box the keyboard.
+    #[cfg(exact_focus_groups)]
+    let rest = rest
+        | if hears && !field {
+            flag::FIELDPOLICY
+        } else {
+            0
+        };
     if !hears || !field && own & flag::FOCUSABLE == 0 {
         return rest;
     }
