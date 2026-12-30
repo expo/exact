@@ -233,6 +233,7 @@ routes nav:
   gameEffects "/docs/reference/game-effects" render=build
   gameCrates "/docs/reference/game-crates" render=build
   gamePitfalls "/docs/reference/game-pitfalls" render=build
+  components "/dev-components" render=build
   agents "/docs/agents" render=build
   contractCard "/docs/agents/contract-card" render=build
   exact2StartHere "/docs/exact2/start" render=build
