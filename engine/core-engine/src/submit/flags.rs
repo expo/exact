@@ -146,7 +146,15 @@ pub(crate) fn native_flags<const SELECT: u32>(
                 EventKind::Press if site.node_type == NodeType::View as u8 => {
                     flags |= flag::PRESSABLE | flag::FOCUSABLE;
                 }
-                EventKind::Hover if sites.hover => flags |= flag::NATIVEHOVER,
+                EventKind::Hover if sites.hover => {
+                    if !cfg!(exact_android_canvas)
+                        || site.node_type == NodeType::NativeView as u8
+                        || cfg!(exact_pointer_events)
+                            && sites.plan.hover_pointer(sites.plan.handler(id))
+                    {
+                        flags |= flag::NATIVEHOVER;
+                    }
+                }
                 EventKind::Dragenter => drops[0] = 1,
                 EventKind::Dragover => drops[1] = 1,
                 EventKind::Dragleave => drops[2] = 1,

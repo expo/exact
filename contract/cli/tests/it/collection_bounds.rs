@@ -1,4 +1,5 @@
 //! Literal refusals and the measured fallback for virtual collection bounds.
+use crate::folder::Folder;
 use contract::BakeError;
 use exact_data_seam::{DataError, DataSource};
 use exact_plan::Value;
@@ -97,8 +98,7 @@ fn eager_lists_and_actual_parent_stretch_remain_valid() {
 /// Only a browser window scrolls a list with the page.
 #[test]
 fn a_list_that_scrolls_with_the_page_is_refused_by_name_off_the_web() {
-    let app = std::env::temp_dir().join(format!("exact-page-list-{}", std::process::id()));
-    std::fs::create_dir_all(&app).unwrap();
+    let app = Folder::new();
     let path = app.join("app.contract");
     let build = |target: &str, attrs: &str| {
         let source = format!("style Tall\n  max-height=200\n{}", source(attrs));
@@ -142,7 +142,6 @@ fn a_list_that_scrolls_with_the_page_is_refused_by_name_off_the_web() {
         let (built, said) = build("ios", attrs);
         assert!(built, "{attrs}: {said}");
     }
-    std::fs::remove_dir_all(&app).unwrap();
 }
 
 fn nested_source(row: &str) -> String {

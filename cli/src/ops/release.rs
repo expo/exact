@@ -42,6 +42,7 @@ use exact_toolchain_api::{
     ReleasePlatform, Target, BETA_OS_SUPPORT_POLICY, STABILITY_INVENTORY, TARGET,
 };
 use serde_json::json;
+use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -1176,7 +1177,11 @@ fn build_mobile(
         return package_refusal(host, profile, release, finding);
     }
     if blockers.is_empty() {
-        outcome.text = "Android local APK builder detected. Signing uses a test key.".into();
+        let key = match release_keystore(request, std::env::var_os("EXACT_STORE_KEYSTORE")) {
+            Some(store) => format!("the key in {}", store.display()),
+            None => "a test key".into(),
+        };
+        outcome.text = format!("Android local APK builder detected. Signing uses {key}.");
         outcome.result["state"] = json!("prepared");
     } else {
         outcome.text = format!(
@@ -1192,6 +1197,18 @@ fn build_mobile(
         outcome.result["distributable"] = json!(false);
     }
     outcome
+}
+
+fn development_apk(request: &Request) -> bool {
+    let profile = request.string("profile");
+    !request.flag("release") && profile.is_none_or(|name| name == "direct")
+}
+
+/// The keystore of the app's own key, which signs every APK but a development build. A relative
+/// path starts at the app, as it does for a Play bundle.
+fn release_keystore(request: &Request, store: Option<OsString>) -> Option<PathBuf> {
+    let store = store.filter(|path| !path.is_empty() && !development_apk(request))?;
+    Some(request.cwd.join(store))
 }
 
 fn build_android(
@@ -1212,11 +1229,8 @@ fn build_android(
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let staged = tempfile::tempdir_in(&out).map_err(|e| e.to_string())?;
     let apk = staged.path().join("app.apk");
-    let development = cfg!(unix)
-        && !request.flag("release")
-        && request
-            .string("profile")
-            .is_none_or(|name| name == "direct");
+    let development = cfg!(unix) && development_apk(request);
+    let keystore = release_keystore(request, std::env::var_os("EXACT_STORE_KEYSTORE"));
     #[cfg(windows)]
     package(&apk)?;
     #[cfg(unix)]
@@ -1240,6 +1254,7 @@ fn build_android(
                     .flat_map(|names| ["--abis", names]),
             )
             .envs(exact_android_tool::builder_java()?)
+            .envs(keystore.iter().map(|path| ("EXACT_STORE_KEYSTORE", path)))
             .env("EXACT_ANDROID_TOOLS", exact)
             // Show the steps as they start. Standard output carries only the result.
             .stdout(std::io::stderr());
@@ -1276,8 +1291,19 @@ fn build_android(
     std::fs::rename(&apk, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     let path = dest.display().to_string();
     outcome.result["bundle"] = json!(path);
-    outcome.result["signing"] = json!("local-test");
-    outcome.text = format!("Android APK for local testing (test key): {path}");
+    let signing = if keystore.is_some() {
+        "keystore"
+    } else {
+        "local-test"
+    };
+    outcome.result["signing"] = json!(signing);
+    outcome.text = match keystore {
+        Some(store) => format!(
+            "Android APK signed with the key in {}: {path}",
+            store.display()
+        ),
+        None => format!("Android APK for local testing (test key): {path}"),
+    };
     if development {
         outcome.text += "\nThis development build can carry features that the app does not use. For an APK to give to someone, run exact build android --profile app-drop.";
     }

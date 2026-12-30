@@ -1,5 +1,5 @@
-check = "cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact app_http::app_http_sends_a_body_once_and_refuses_each_seed"
-hourly_seconds = 70.0
+check = "cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact app_http::app_http_sends_a_body_once_and_refuses_each_seed library_http::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"
+hourly_seconds = 78.0
 unavailable_exit = 77
 gate = false
 daily = true
@@ -10,7 +10,11 @@ paths = [
     "android/hybrid/app/src/main/java/exact/android/ibex/AppHttp.kt",
     "android/hybrid/app/src/main/java/exact/android/ibex/AppUploadStub.kt",
     "android/hybrid/app/src/main/java/exact/android/ibex/AppDownloadStub.kt",
+    "android/hybrid/app/src/main/java/exact/android/appcode/LibraryHttp.kt",
+    "android/hybrid/app/src/main/java/exact/android/appcode/LibraryHttpEngine.kt",
     "android/hybrid/tests/jvm/AppHttpTest.kt",
+    "android/hybrid/tests/jvm/LibraryHttpTest.kt",
+    "android/hybrid/tests/jvm/library_http.rs",
     "android/hybrid/tests/jvm/app_http.rs",
     "android/hybrid/tests/jvm/tools.rs",
     "android/hybrid/tests/jvm_regressions.rs",
@@ -19,4 +23,4 @@ paths = [
     "android/hybrid/tests/jvm/plain_classes.rs",
 ]
 
-reason = "Send large and slow bodies of `exact:http` through the Android client to servers in the test process, and refuse each seeded client (LLP 1209.001 D1)."
+reason = "Send large and slow bodies of `exact:http` through the Android client to servers in the test process, and refuse each seeded client (LLP 1209.001 D1). The client of an app library reuses its connections, follows no redirect and sends a write at most once."

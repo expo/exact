@@ -2,9 +2,9 @@
 //! which read and set it (LLP 1172.020 E3).
 
 use crate::exact_runner::{DataError, DataSource, Event, Kernel, Runner};
+use crate::folder::Folder;
 use exact_kernel_style::PropId;
 use exact_plan::{Plan, Value};
-use std::path::PathBuf;
 
 const DESIGN: &str = "forma t
 
@@ -53,12 +53,10 @@ impl DataSource for NoData {
     }
 }
 
-struct App(PathBuf);
+struct App(Folder);
 impl App {
-    fn new(name: &str, design: &str, app: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("exact-dial-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn new(design: &str, app: &str) -> Self {
+        let dir = Folder::new();
         for (file, text) in [
             ("app.forma", design),
             ("app.contract", app),
@@ -72,15 +70,10 @@ impl App {
         contract::compile_path(&self.0.join("app.contract"))
     }
 }
-impl Drop for App {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 #[test]
 fn the_plan_has_the_dial_and_the_formula_of_each_token_that_follows_it() {
-    let plan = App::new("plan", DESIGN, APP).compile().unwrap();
+    let plan = App::new(DESIGN, APP).compile().unwrap();
     let dials: Vec<_> = plan.dials.iter().collect();
     let [dial] = dials.as_slice() else {
         panic!("{} rows for the one run-time dial", dials.len());
@@ -100,7 +93,6 @@ fn the_plan_has_the_dial_and_the_formula_of_each_token_that_follows_it() {
     );
     // The same design with an ordinary dial has no dial, and the same plain colour.
     let folded = App::new(
-        "folded",
         &DESIGN.replace("  runtime", ""),
         "component App:\n  view:\n    text \"a\" color=\"plain\"\n",
     );
@@ -122,7 +114,7 @@ fn the_plan_has_the_dial_and_the_formula_of_each_token_that_follows_it() {
 
 #[test]
 fn a_saved_plan_needs_the_same_host_for_a_runtime_dial() {
-    let app = App::new("target", DESIGN, APP);
+    let app = App::new(DESIGN, APP);
     let entry = app.0.join("app.contract");
     let input = app.0.join("app.plan");
     let (plan, map) = contract::compile_path_mapped(&entry).unwrap();
@@ -181,7 +173,7 @@ fn text(r: &Runner<NoData>, id: &str) -> String {
 fn a_value_is_kept_in_the_range_and_on_a_step() {
     // The control gives values that the dial does not have.
     let app = APP.replace("min=0 max=360 step=1", "min=-9999 max=9999 step=0.1");
-    let mut r = boot(App::new("steps", DESIGN, &app).compile().unwrap());
+    let mut r = boot(App::new(DESIGN, &app).compile().unwrap());
     let shown = |r: &Runner<NoData>| [text(r, "text"), text(r, "swatch")];
     let hue = r.kernel().find_by_test_id("hue")[0];
     assert_eq!(shown(&r), ["Hue 295", "295"]);
@@ -215,7 +207,7 @@ fn a_read_rounds_what_the_slot_holds() {
     let app = APP.replace("  action pick", "  state stored = 0\n  action pick");
     for (stored, want) in [("500", "Hue 360"), ("40.4", "Hue 40"), ("0 - 5", "Hue 0")] {
         let app = app.replace("stored = 0", &format!("stored = {stored}"));
-        let mut plan = App::new("slot", DESIGN, &app).compile().unwrap();
+        let mut plan = App::new(DESIGN, &app).compile().unwrap();
         let named = |name: &str| {
             let mut slots = plan.slots.iter();
             slots.position(|s| plan.str(s.name) == name).unwrap()
@@ -289,7 +281,7 @@ fn a_wrong_use_of_the_two_words_is_refused_by_name() {
             "`dial(\"hue\")` changes while the app runs, and this value is fixed at build".into(),
         ),
     ] {
-        let error = App::new("wrong", DESIGN, &app).compile().unwrap_err();
+        let error = App::new(DESIGN, &app).compile().unwrap_err();
         assert_eq!(error.id, id, "{error}\n{app}");
         assert!(
             error.message.contains(&message),
@@ -303,12 +295,12 @@ fn persist_keeps_the_dials_slot_and_no_other() {
     let design = DESIGN.replace("runtime", "runtime persist");
     let app = APP.replace("  action pick", "  state seen = 0\n  action pick");
     for (design, kept) in [(design.as_str(), vec!["#dial.hue"]), (DESIGN, vec![])] {
-        let plan = App::new("kept", design, &app).compile().unwrap();
+        let plan = App::new(design, &app).compile().unwrap();
         let slots = plan.slots.iter().filter(|s| s.persist);
         assert_eq!(slots.map(|s| plan.str(s.name)).collect::<Vec<_>>(), kept);
     }
     let closed = app.replace("component App:", "app App uses []\n\ncomponent App:");
-    let error = App::new("closed", &design, &closed).compile().unwrap_err();
+    let error = App::new(&design, &closed).compile().unwrap_err();
     let why = "`persist` on the dial `hue` requires `storage` in `app App uses [...]`";
     assert_eq!((error.message.as_str(), error.span.line), (why, 4));
 }
@@ -316,7 +308,7 @@ fn persist_keeps_the_dials_slot_and_no_other() {
 /// An editor and `why` list what the author wrote, not what the two words declare.
 #[test]
 fn no_listing_has_a_name_that_a_dial_declares() {
-    let app = App::new("symbols", DESIGN, APP);
+    let app = App::new(DESIGN, APP);
     let path = app.0.join("app.contract");
     for listing in [
         contract::symbols_json(&path, None).unwrap(),
@@ -341,7 +333,7 @@ fn an_apps_own_dial_and_set_dial_keep_their_meaning_without_a_run_time_dial() {
     };
     let design = DESIGN.replace("  runtime", "");
     let plan = |read: &str, set: &str| {
-        let plan = App::new("own", &design, &app(read, set)).compile().unwrap();
+        let plan = App::new(&design, &app(read, set)).compile().unwrap();
         plan.encode()
     };
     let own = plan("dial", "setDial");
@@ -358,7 +350,7 @@ fn an_apps_own_dial_and_set_dial_keep_their_meaning_without_a_run_time_dial() {
 #[test]
 fn a_preview_shows_a_component_that_reads_and_sets_the_dial() {
     let app = format!("{APP}\npreview \"Swatch\"(width=200, height=60):\n  Swatch(at=9)\n");
-    let app = App::new("preview", DESIGN, &app);
+    let app = App::new(DESIGN, &app);
     let report =
         contract::verify_previews_path_json(&app.0.join("app.contract"), None, None).unwrap();
     assert_eq!(report["ok"], true, "{report}");
@@ -376,7 +368,7 @@ fn the_design_server_names_the_view_row_that_a_write_breaks() {
     let design = "forma t\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  ink = #111111\n  bg.page = oklch(0.985 0.005 hue)\n  mute = #777777\n";
     let contract = "use Card from \"@acme/reading\"\ncomponent App\n  action pick\n    setDial(\"hue\", 3)\n  view\n    column background-color=\"bg.page\" color=\"mute\"\n      button \"Go\" press=pick\n      Card()\n";
     same_words(
-        &reading("rows-runtime-dial"),
+        &reading(),
         design,
         contract,
         serde_json::json!({"op": "remove-token", "name": "mute"}),
@@ -385,8 +377,8 @@ fn the_design_server_names_the_view_row_that_a_write_breaks() {
 }
 
 /// `ui` is the other file of the program.
-fn with_ui(name: &str, design: &str, app: &str, ui: &str) -> App {
-    let app = App::new(name, design, app);
+fn with_ui(design: &str, app: &str, ui: &str) -> App {
+    let app = App::new(design, app);
     std::fs::write(app.0.join("ui.contract"), ui).unwrap();
     app
 }
@@ -424,7 +416,7 @@ fn a_dial_of_another_file_keeps_its_meaning_without_a_run_time_dial() {
         ("Swatch, dial as knob", "knob(\"b\")", OWN),
         ("Swatch, other as dial", "dial(\"b\")", &other),
     ] {
-        let app = with_ui("two", &design, &two_files(names, value), ui);
+        let app = with_ui(&design, &two_files(names, value), ui);
         let plan = app.compile().unwrap();
         let encoded = plan.encode();
         let r = boot(plan);
@@ -435,22 +427,15 @@ fn a_dial_of_another_file_keeps_its_meaning_without_a_run_time_dial() {
         );
         // The word changes nothing in the plan.
         let spelled = |text: &str| text.replace("dial", "diax");
-        let app = with_ui(
-            "diax",
-            &design,
-            &spelled(&two_files(names, value)),
-            &spelled(ui),
-        );
+        let app = with_ui(&design, &spelled(&two_files(names, value)), &spelled(ui));
         let plan = app.compile().unwrap().encode();
         assert_eq!(encoded, plan, "{names}");
     }
     let forgotten = two_files("Swatch", "dial(\"b\")");
-    let error = with_ui("forgotten", &design, &forgotten, OWN)
-        .compile()
-        .unwrap_err();
+    let error = with_ui(&design, &forgotten, OWN).compile().unwrap_err();
     assert_eq!(error.id, "contract-use-missing", "{error}");
 
-    let mut r = boot(App::new("handler", &design, HANDLER).compile().unwrap());
+    let mut r = boot(App::new(&design, HANDLER).compile().unwrap());
     let button = r.kernel().find_by_test_id("call")[0];
     r.dispatch(button, Event::Press).unwrap();
     assert_eq!(text(&r, "text"), "555");
@@ -460,7 +445,7 @@ fn a_dial_of_another_file_keeps_its_meaning_without_a_run_time_dial() {
 fn a_dial_of_another_file_is_ambiguous_only_where_a_file_calls_it_so() {
     let silent = OWN.replace("text dial(\"a\")", "text \"none\"");
     let other = OWN.replace("dial(", "other(");
-    let compile = |app: &str, ui: &str| with_ui("both", DESIGN, app, ui).compile();
+    let compile = |app: &str, ui: &str| with_ui(DESIGN, app, ui).compile();
     for (names, value, ui) in [
         ("Swatch", "\"b\"", OWN),
         ("Swatch, dial", "dial(\"hue\")", &silent),
@@ -488,7 +473,7 @@ fn a_dial_of_another_file_is_ambiguous_only_where_a_file_calls_it_so() {
     let r = boot(compile(&known, &silent).unwrap());
     assert_eq!(text(&r, "text"), "own b 295");
     // `contract fmt --uses` has no `use` to write.
-    let app = with_ui("fixes", DESIGN, &read, &silent);
+    let app = with_ui(DESIGN, &read, &silent);
     let path = app.0.join("app.contract");
     let (written, _) = contract::fix_uses(&path).unwrap();
     assert!(written.is_empty());
@@ -501,11 +486,11 @@ fn a_dial_of_another_file_is_ambiguous_only_where_a_file_calls_it_so() {
 fn set_dial_where_a_value_belongs_is_refused_without_a_run_time_dial_too() {
     let app = "component App:\n  view:\n    input value=\"\" input=setDial(\"hue\", 3) aria-label=\"Hue\" color=\"plain\"\n";
     let design = DESIGN.replace("  runtime", "");
-    let error = App::new("value", &design, app).compile().unwrap_err();
+    let error = App::new(&design, app).compile().unwrap_err();
     assert_eq!(error.id, "type-dial", "{error}");
     let app = "fn setDial(n: string) -> string = `own ${n}`\ncomponent App:\n  view:\n    text setDial(\"b\") testId=\"text\" color=\"plain\"\n";
     for design in [&design, DESIGN] {
-        let r = boot(App::new("setter", design, app).compile().unwrap());
+        let r = boot(App::new(design, app).compile().unwrap());
         assert_eq!(text(&r, "text"), "own b");
     }
 }
@@ -521,7 +506,7 @@ fn the_root_of_a_scene_has_the_accent_that_follows_a_dial() {
     ] {
         let design = format!("{DESIGN}  AccentColor = {accent}\n");
         let view = format!("component App:\n  view:\n    column background-color=\"bg.page\"{root}:\n      column:\n        text \"A\"\n");
-        let plan = App::new("root-accent", &design, &view).compile().unwrap();
+        let plan = App::new(&design, &view).compile().unwrap();
         let id = exact_kernel_style::StyleId::AccentColor as u16;
         let accents = (plan.bindings.iter())
             .filter(|b| b.kind == exact_plan::BindingKind::Style && b.id == id)
