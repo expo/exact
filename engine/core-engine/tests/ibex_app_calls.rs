@@ -6,9 +6,10 @@ use exact_engine_api::{
     Acknowledgement, Engine, Event, Metrics, StyledPlatform, Verdict, Viewport,
 };
 use exact_js_api::EngineConfig;
-use exact_js_ibex::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
+use exact_js_ibex::JsHttpTransport;
 use exact_js_ibex_compile::compile_module;
 use exact_scene::{Kind, Snapshot, Target, Text};
+use exact_service_http::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
 
 struct FixedMeasure;
 impl StyledPlatform for FixedMeasure {
@@ -309,6 +310,8 @@ impl HttpTransport for Recorded {
         })
     }
 }
+
+impl JsHttpTransport for Recorded {}
 
 /// A resource and an action's `send` call the same export. Only the send may request.
 const SAVE_CONTRACT: &str = r#"

@@ -106,8 +106,12 @@ internal class NativeButtons(private val canvas: ExactCanvasView, private val sc
 
     fun attach() = press.attach(canvas, scene.focus)
 
+    fun faceFor(node: SceneNode): View? = faces[node.id]?.takeIf { it.node() === node }
+
     /** Match the views to the scene. The canvas calls this before it draws. */
     fun sync() {
+        // Removing a focused view can itself move focus. Read the command first.
+        val requested = if (FOCUS_GROUPS) canvas.requestedButton() else 0
         val active = canvas.isAnnouncementSurfaceActive()
         val shown = canvas.exposedAccessibilityIds()
         for ((id, face) in faces.toMap()) {
@@ -134,6 +138,7 @@ internal class NativeButtons(private val canvas: ExactCanvasView, private val sc
         }
         placing = false
         switches.sync(shown)
+        if (requested != 0) faces[requested]?.requestFocus()
     }
 
     /** The canvas never draws an empty box, and it draws a link in a paragraph as part of the text. */
@@ -174,6 +179,9 @@ internal class NativeButtons(private val canvas: ExactCanvasView, private val sc
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
             isFocusable = true
             standFor(nodeId)
+            if (FOCUS_GROUPS) setOnFocusChangeListener { _, focused ->
+                canvas.rememberGroup(if (focused) nodeId else 0)
+            }
             setOnClickListener {
                 release?.invoke()
                 release = null
