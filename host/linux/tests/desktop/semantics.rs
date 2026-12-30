@@ -1215,7 +1215,7 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
     }
 }
 
-fn label_matches(widget: &Widget, expected: &std::ffi::CStr) -> bool {
+pub(super) fn label_matches(widget: &Widget, expected: &std::ffi::CStr) -> bool {
     use gtk4::ffi;
     // GTK's variadic label check takes a C string and returns an owned mismatch.
     unsafe {
