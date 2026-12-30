@@ -1,6 +1,6 @@
 use exact_macos::{admit_plan, build::emit_links, select::select_for_plan, MacosAppConfig};
 #[cfg(target_os = "macos")]
-use exact_pkg_webview::artifact_jail::{WEBKIT_DOCUMENT_CSP, WEBKIT_DOCUMENT_RULES};
+use exact_pkg_webview::artifact_jail::{ARTIFACT_SANDBOX_CSP, WEBKIT_DOCUMENT_RULES};
 
 fn frame(attrs: &str) -> exact_plan::Plan {
     contract::compile(&format!(
@@ -487,7 +487,6 @@ fn run_reader(program: &str, others: &[&str], (from, to): (&str, &str)) -> bool 
             edited
         })
         .collect();
-    assert!(found, "{from}");
     let compile = |args: &[&str]| {
         let mut command = Command::new("xcrun");
         command
@@ -526,8 +525,13 @@ fn run_reader(program: &str, others: &[&str], (from, to): (&str, &str)) -> bool 
         use exact_pkg_webview::artifact_jail::{READER_IMAGE_POLICY, READER_IMAGE_RULES};
         [READER_IMAGE_POLICY, READER_IMAGE_RULES]
     } else {
-        [WEBKIT_DOCUMENT_CSP, WEBKIT_DOCUMENT_RULES]
+        [ARTIFACT_SANDBOX_CSP, WEBKIT_DOCUMENT_RULES]
     };
+    let jail = jail.map(|value| {
+        found |= value.contains(from);
+        value.replace(from, to)
+    });
+    assert!(found, "{from}");
     Command::new(bin).args(jail).status().unwrap().success()
 }
 
@@ -721,6 +725,7 @@ fn seeded_a_document_with_scripts_reaches_no_network() {
         // A child frame whose own load is refused keeps the constructor.
         ("sandbox allow-scripts; ", ""),
         ("config.userContentController.add(list)", ""),
+        ("img-src data:; ", ""),
         ("\"exact:document\"", "\"about:blank\""),
     ] {
         assert!(!run_reader(program, &shared, fault), "{fault:?}");

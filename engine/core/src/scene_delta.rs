@@ -983,7 +983,7 @@ impl crate::CoreSession {
     /// Borrow one committed row without retaining the projection or its fields.
     /// Keep snapshots alive while reading the shared pages.
     pub fn with_row<R>(&self, id: SlotId, read: impl FnOnce(&TextNode) -> R) -> Option<R> {
-        self.scene.reader.prior_row(id, read)
+        self.scene.reader.with_row(id, read)
     }
 
     pub fn reader_frame(&self, id: SlotId) -> Option<[f32; 4]> {

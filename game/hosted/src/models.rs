@@ -3,9 +3,22 @@ use super::{refusal, session_refusal, Frame, HostedWorld, Refusal, Session};
 use exact_game_session::Uploads;
 use exact_gpu_device::NoticeWake;
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
+use std::sync::Arc;
 
-type Answer = Sender<Result<bool, String>>;
+// An answer follows the request from the inbox through every upload frame.
+// Dropping it also covers a full inbox and a world that closes mid-upload.
+struct Answer {
+    reply: Sender<Result<bool, String>>,
+    pending: Arc<AtomicUsize>,
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        self.pending.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 struct Request {
     place: String,
@@ -19,9 +32,43 @@ struct Request {
 pub struct Models {
     send: SyncSender<Request>,
     wake: NoticeWake,
+    pending: Arc<AtomicUsize>,
 }
 
 impl Models {
+    /// After a silent display cancels a draw, ask again while a worker awaits a picture.
+    pub fn retry_draw(&self) {
+        if self.pending.load(Ordering::SeqCst) != 0 {
+            self.wake.request_draw();
+        }
+    }
+
+    /// Read a converted bundle on a worker, stopping one byte past the app's limit.
+    /// A failed read leaves the current model and the frame inbox untouched.
+    pub fn read_model(
+        &self,
+        place: &str,
+        reader: impl std::io::Read,
+        limit: usize,
+    ) -> Result<Receiver<Result<bool, String>>, Refusal> {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        reader
+            .take((limit as u64).saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(|why| {
+                Refusal(format!(
+                    "could not read the model: {why}; reopen the file or stream and retry"
+                ))
+            })?;
+        if bytes.len() > limit {
+            return Err(Refusal(format!(
+                "the model exceeds {limit} bytes; load a smaller bundle"
+            )));
+        }
+        self.load_model(place, bytes)
+    }
+
     /// Move one converted bundle to the frame thread. The receiver gives true
     /// after encoding the picture, or the session's refusal in words.
     pub fn load_model(
@@ -42,7 +89,12 @@ impl Models {
         place: &str,
         bundle: Option<Vec<u8>>,
     ) -> Result<Receiver<Result<bool, String>>, Refusal> {
-        let (answer, receive) = mpsc::channel();
+        let (reply, receive) = mpsc::channel();
+        self.pending.fetch_add(1, Ordering::SeqCst);
+        let answer = Answer {
+            reply,
+            pending: self.pending.clone(),
+        };
         let request = Request {
             place: place.into(),
             bundle,
@@ -80,7 +132,11 @@ impl HostedWorld {
             emptied: None,
             generation: 0,
         }));
-        Ok(Models { send, wake })
+        Ok(Models {
+            send,
+            wake,
+            pending: Arc::default(),
+        })
     }
 }
 
@@ -131,7 +187,7 @@ impl ModelFrames for Driver {
             };
             match result {
                 Err(why) => {
-                    let _ = answer.send(Err(why.into()));
+                    let _ = answer.reply.send(Err(why.into()));
                 }
                 Ok(()) if bundle.is_some() => self.loads.push_back(answer),
                 Ok(()) => self.emptied = Some(answer),
@@ -143,7 +199,7 @@ impl ModelFrames for Driver {
                 Ok(true) => self.loaded = self.loads.pop_front(),
                 Err(why) => {
                     let answer = self.loads.pop_front().expect("one answer per load");
-                    let _ = answer.send(Err(why.into()));
+                    let _ = answer.reply.send(Err(why.into()));
                 }
             }
             return true;
@@ -153,10 +209,10 @@ impl ModelFrames for Driver {
 
     fn drawn(&mut self) -> bool {
         if let Some(answer) = self.loaded.take() {
-            let _ = answer.send(Ok(true));
+            let _ = answer.reply.send(Ok(true));
         }
         if let Some(answer) = self.emptied.take() {
-            let _ = answer.send(Ok(false));
+            let _ = answer.reply.send(Ok(false));
         }
         self.uploads.loading()
     }

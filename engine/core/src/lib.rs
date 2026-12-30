@@ -298,7 +298,7 @@ impl CoreSession {
     pub fn any_parent(&self, node: &TextNode, mut accepts: impl FnMut(&TextNode) -> bool) -> bool {
         let mut parent = node.layout.and_then(|l| l.parent);
         while let Some(id) = parent.take() {
-            if self.scene.reader.prior_row(id, |row| {
+            if self.scene.reader.with_row(id, |row| {
                 parent = row.layout.and_then(|l| l.parent);
                 accepts(row)
             }) == Some(true)
