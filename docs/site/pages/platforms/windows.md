@@ -968,13 +968,13 @@ component App:
         image shown alt="The lake at dawn"
 ```
 
-Give each picture a new name. The page caches pictures by address. Two images of the same address share one decode. After the first call opens the module, the image worker can ask its `IMAGE_DECODER` to read a file under `app:/data/modules/photo/`. The built-in readers and Windows codecs go first. The provider can read up to 32 MiB, or 8 MiB for HEIC and AVIF. Both original and decoded sizes must fit 16 megapixels and 8192 pixels on each side.
+Give each picture a new name. The page caches pictures by address. Two images of the same address share one decode. The image worker can ask the module's `IMAGE_DECODER` to read a file under `app:/data/modules/photo/`. The built-in readers and Windows codecs go first. The provider can read up to 32 MiB, or 8 MiB for HEIC and AVIF. Both original and decoded sizes must fit 16 megapixels and 8192 pixels on each side.
 
 Return `None` for another format or `Some(Err(reason))` for a damaged photo. If the first decode fails, the image's `error` action gets the reason. If the decoder refuses a larger size later, the viewer keeps the smaller picture. Windows logs the reason and the action does not run. Return upright pixels in row order from the top left, four bytes per pixel in RGBA order with straight alpha. Convert wide-gamut colours to sRGB first.
 
 This crate decodes the whole photo. A decoder that can reduce it as it reads can use `_target`, the box in device pixels. The worker asks for 2048 by 2048 while the size is unknown. Give the original upright size in `natural` and the decoded size in `width` and `height`. When the box grows beyond the requested and returned sizes, the worker asks again if the original has more detail.
 
-The same [decoder works on Linux](linux.md#show-a-picture-that-a-module-saved). For a provider without this callback, save a PNG and return its address instead.
+The same [decoder works on Linux](linux.md#show-a-picture-that-a-module-saved), which also asks it for [pictures from the web, from the package and from chosen files](linux.md#show-heic-and-avif-photos). For a provider without this callback, save a PNG and return its address instead.
 
 The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
 

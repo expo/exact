@@ -487,7 +487,8 @@ impl Cache {
     fn permits(&self, url: &str) -> bool {
         #[cfg(feature = "providers")]
         if api::own_file(url) {
-            return self.opening.inputs.folder.is_some();
+            let files = self.opening.inputs.folder.as_ref();
+            return files.is_some_and(|files| files.root.is_some());
         }
         #[cfg(feature = "clipboard-paste")]
         if self.pasted(url).is_some() {
@@ -638,7 +639,7 @@ impl Cache {
             });
             #[cfg(feature = "providers")]
             let held = held.or_else(|| {
-                let folder = self.opening.inputs.folder.as_ref()?.root.clone();
+                let folder = self.opening.inputs.folder.as_ref()?.root.clone()?;
                 let source = api::own_file(url).then(|| url.to_owned())?;
                 let read = move || {
                     let file = saved(&folder, &source);

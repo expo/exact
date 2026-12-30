@@ -26,8 +26,6 @@ use std::{
 };
 
 struct Folders {
-    #[cfg(feature = "provider-images")]
-    decoder: Mutex<Option<library::Decode>>,
     app: PathBuf,
     package: PathBuf,
 }
@@ -40,6 +38,9 @@ pub struct Context {
     /// The session and the key of a call that can answer later.
     owner: Option<(Arc<Mutex<Session>>, u64)>,
     answers_later: AtomicBool,
+    /// Whether the root hears a click on a reminder without a path.
+    #[cfg(feature = "notifications")]
+    clicks: bool,
     #[cfg(feature = "reminder-clicks")]
     opener: Option<Opener>,
 }
@@ -118,6 +119,9 @@ pub trait Service: Send {
 pub struct Package {
     pub(crate) schema: ModuleSchema,
     pub(crate) open: Box<dyn FnOnce() -> Box<dyn Service> + Send>,
+    /// The path and the build of a library that has a decoder for pictures. On Windows any
+    /// library is here, and the program names those with a decoder.
+    pub(crate) library: Option<(PathBuf, u64)>,
 }
 
 impl Package {
@@ -129,6 +133,7 @@ impl Package {
         Ok(Self {
             schema,
             open: Box::new(open),
+            library: None,
         })
     }
 }
@@ -163,6 +168,8 @@ pub use stream::Sender;
 
 struct Export {
     folders: Option<Arc<Folders>>,
+    #[cfg(feature = "provider-images")]
+    decoder: Option<Arc<library::Decoder>>,
     package: String,
     operation: String,
     access: LinuxAccess,
@@ -333,6 +340,8 @@ impl Session {
                 output: None,
                 owner: None,
                 answers_later: AtomicBool::new(false),
+                #[cfg(feature = "notifications")]
+                clicks: false,
                 #[cfg(feature = "reminder-clicks")]
                 opener: None,
             },
@@ -533,6 +542,8 @@ struct Gate {
     workers: Mutex<BTreeMap<String, Worker>>,
     #[cfg(feature = "reminders")]
     destinations: Option<Box<Plan>>,
+    #[cfg(feature = "notifications")]
+    clicks: bool,
 }
 
 type Present = Box<dyn Fn(Notice) -> bool + Send>;
@@ -652,7 +663,12 @@ impl Services {
         let mut methods = BTreeMap::new();
         let mut workers = BTreeMap::new();
         let mut schemas = Vec::new();
-        for Package { mut schema, open } in packages {
+        for Package {
+            mut schema,
+            open,
+            library: _library,
+        } in packages
+        {
             let package = &schema.package_id;
             let access = match target {
                 Target::Linux => linux_access(&schema)?,
@@ -674,8 +690,6 @@ impl Services {
                 let slug = exact_module_schema::local::slug(package)?;
                 app_dir.map(|dir| {
                     Arc::new(Folders {
-                        #[cfg(feature = "provider-images")]
-                        decoder: Mutex::default(),
                         app: dir.into(),
                         package: dir.join("modules").join(slug),
                     })
@@ -683,8 +697,6 @@ impl Services {
             } else if package == NOTIFICATIONS {
                 app_dir.map(|dir| {
                     Arc::new(Folders {
-                        #[cfg(feature = "provider-images")]
-                        decoder: Mutex::default(),
                         app: dir.into(),
                         package: dir.into(),
                     })
@@ -692,6 +704,8 @@ impl Services {
             } else {
                 None
             };
+            #[cfg(feature = "provider-images")]
+            let decoder = _library.map(|library| Arc::new(library::Decoder::new(library)));
             if workers.contains_key(package) {
                 return Err(format!("invalid module {package}"));
             }
@@ -728,6 +742,8 @@ impl Services {
                     source.to_string(),
                     Export {
                         folders: folders.clone(),
+                        #[cfg(feature = "provider-images")]
+                        decoder: decoder.clone(),
                         package: package.clone(),
                         operation: op.name.clone(),
                         access,
@@ -813,6 +829,8 @@ impl Services {
                 #[cfg(feature = "reminders")]
                 destinations: exact_module_schema::local::routed_reminders(plan)
                     .then(|| Box::new(plan.clone())),
+                #[cfg(feature = "notifications")]
+                clicks: exact_module_schema::local::notification_clicks(plan),
             }),
             #[cfg(feature = "reminders")]
             reminders: Vec::new(),
@@ -890,6 +908,10 @@ impl Gate {
         let line = export
             .stream
             .map(|policy| Arc::new(Line::new(policy, export.result.clone())));
+        #[cfg(feature = "notifications")]
+        {
+            job.context.clicks = self.clicks;
+        }
         job.context.output = line.clone().map(|line| {
             Arc::new(Output {
                 line,

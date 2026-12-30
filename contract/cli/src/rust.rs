@@ -274,14 +274,24 @@ pub fn rust_with_options(
             writeln!(
                 out,
                 "        let {v}::Record(fields) = value else {{ return None }};\n        \
-                 if fields.len() != {} {{ return None; }}\n        Some(Self {{",
+                 if fields.len() != {} {{ return None; }}",
                 fields.len()
             )
             .unwrap();
+            // A fallible struct initializer needs a cleanup path for each prefix
+            // of initialized fields. Locals let Rust share those paths on wide records.
+            for k in 0..fields.len() {
+                writeln!(
+                    out,
+                    "        let field{k} = ContractValue::from_value(&fields[{k}])?;"
+                )
+                .unwrap();
+            }
+            out.push_str("        Some(Self {\n");
             for (k, f) in fields.iter().enumerate() {
                 writeln!(
                     out,
-                    "            {}: ContractValue::from_value(&fields[{k}])?,",
+                    "            {}: field{k},",
                     field_name(plan.str(f.name))
                 )
                 .unwrap();

@@ -656,11 +656,7 @@ pub(crate) fn prepare_with_expanded_tier(
     // Without the checks that `keep_keyed_calls` leaves out, a shared body can lose a style or
     // a native look of its caller.
     let strict = !allow_frames || !file.vnext().is_some_and(|v| v.keep_keyed_calls);
-    let anchored = |c: &Component| {
-        Node::walk(&c.view).any(|n| {
-            matches!(n, Node::Element { attrs, .. } if attrs.iter().any(|a| a.name == "contextTarget"))
-        })
-    };
+    let anchored = |c: &Component| crate::tags::has_context_target(&c.view);
     if file.components.len() <= 1 || file.components.iter().any(anchored) {
         if let Some(cs) = census.as_deref_mut() {
             cs.reject_all_unset("has-context-target");
