@@ -291,6 +291,12 @@ impl<
         });
         #[cfg(feature = "status-item")]
         self.place_buttons();
+        #[cfg(feature = "app-code")]
+        if let Some(dir) = self.calls.dev_nav_dir() {
+            if let Some(bytes) = self.engine.export_nav_snapshot() {
+                crate::app_code::write_dev_nav(dir, &bytes);
+            }
+        }
     }
 
     pub(super) fn command(&mut self, name: &str, arguments: &[Value]) {

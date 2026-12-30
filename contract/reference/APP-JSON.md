@@ -351,8 +351,66 @@ The list starts again at each full hour while the app runs. After its last entry
 A widget that needs new data while the app is closed, such as a score, depends on the platform:
 
 - **iOS:** use [your own WidgetKit extension](#your-own-widgetkit-extension). Its `TimelineProvider` can [request the data itself](https://developer.apple.com/documentation/widgetkit/making-network-requests-in-a-widget-extension). Or a [background task](docs/recipes/background-work.md) can await a Swift module that writes to the App Group of the extension and reloads the widget. The task opens no window, so it cannot save the `refresh` value of an entry of `widgets`.
-- **Android:** not possible yet. `@exact/background` is for iOS only. A module can run its own `JobService`, but it has no function that saves the values of a widget, and it cannot declare a widget of its own. The files in which Exact keeps the values can change in any version, so do not write them.
+- **Android:** a module gives the widget new values from a job of its own, as [below](#refresh-an-android-widget-from-a-job).
 - **Mac:** export the `refresh` function from `app.ts`, as in [Mac widgets](#mac-widgets).
+
+##### Refresh an Android widget from a job
+
+`saveWidgetValues` gives a placed widget new values from the Kotlin code of a [module](../../modules/AUTHORING.md), such as a job, a receiver or a push. The app can be closed. Pass the `kind` and the JSON of the list that `refresh` names. This job of `local/score` runs about every 15 minutes, for a widget with the props `{ home: string, points: number }`.
+
+```kotlin modules/score/android/Score.kt
+package exact.local.score
+
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
+import android.util.Log
+import exact.android.ExactModuleContext
+import exact.android.saveWidgetValues
+import java.net.URL
+import kotlin.concurrent.thread
+
+suspend fun follow(context: ExactModuleContext): Boolean {
+    val app = checkNotNull(context.androidContext)
+    val job = JobInfo.Builder(1, ComponentName(app, ScoreJob::class.java))
+        .setPeriodic(15 * 60_000L).setPersisted(true)
+        .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build()
+    return app.getSystemService(JobScheduler::class.java).schedule(job) == JobScheduler.RESULT_SUCCESS
+}
+
+class ScoreJob : JobService() {
+    override fun onStartJob(params: JobParameters): Boolean {
+        thread {
+            try {
+                // Answers [{"date": 0, "props": {"home": "Oslo", "points": 3}}]
+                val entries = URL("https://scores.example.org/latest").readText()
+                saveWidgetValues(this, "score", entries)
+            } catch (error: Exception) {
+                Log.w("Score", "The widget keeps its last values", error)
+            }
+            jobFinished(params, false)
+        }
+        return true
+    }
+
+    override fun onStopJob(params: JobParameters) = true
+}
+```
+
+Declare `async follow() -> bool` in `module.contract` and call it each time the app starts. A job with the same id replaces the last one. In the module's `android/AndroidManifest.xml`, ask for `RECEIVE_BOOT_COMPLETED`, which `setPersisted` needs, and `INTERNET`, and declare the service. Then [approve them in the app](../../modules/AUTHORING.md#run-an-android-service-from-a-module).
+
+```xml
+<service android:name="exact.local.score.ScoreJob"
+         android:exported="false"
+         android:permission="android.permission.BIND_JOB_SERVICE"/>
+```
+
+- Exact checks the values against the type in `props`, by the rules for an answer of `app.ts`: it ignores fields that the type does not have. If a value does not fit, the call throws an exception that names the field, and the widget keeps its last values. It also throws for a `kind` that `app.json` does not have.
+- The call gives `false` if the values could not be saved or the APK has no widgets. Call it away from the main thread, because it reads and writes files.
+- When the app leaves the front, it saves its own `refresh` value over these, also an older one. It does the same after a change while it is in the background. So let the app load from the same source when it opens.
+- Android decides when a [periodic job](https://developer.android.com/reference/android/app/job/JobInfo.Builder#setPeriodic(long)) runs, and at most every 15 minutes. A persisted job goes on after a restart of the device. A force stop removes the job until the person opens the app and `follow` schedules it again.
 
 #### Choices in Edit Widget
 
@@ -936,10 +994,10 @@ Standalone iOS, macOS and Android apps without collections can also use the foll
 - Read the clipboard with [`readText`](../../modules/PACKAGES.md#exactclipboard) or [`readImage`](../../modules/PACKAGES.md#paste-a-picture) on a press. Copy HTML with `writeHtml` or a picture with `writeImage`. iOS and macOS also support `writeUrl`, `writeItems`, `hasProbableWebURL` and `clipboardKinds`.
 - Record audio and [read the level](../../modules/PACKAGES.md#show-a-live-recording-level) with `@exact/media`. You can also record video with sound on [iOS](../../modules/PACKAGES.md#exactmedia), [Android](../../modules/PACKAGES.md#record-video-on-android) and [the web](../../modules/PACKAGES.md#record-video-on-the-web).
 - [Ask for biometry or the device passcode](../../modules/PACKAGES.md#exactlocal-auth) with `@exact/local-auth`.
-- Schedule a reminder with `scheduleLocal` and dismiss it by id with `cancelLocal` from [`@exact/notifications`](../../modules/PACKAGES.md#exactnotifications). iOS and Android also support [`subscribePush` and `unsubscribePush`](../../modules/PACKAGES.md#push-on-android).
+- Schedule a reminder with `scheduleLocal` and dismiss it by id with `cancelLocal` from [`@exact/notifications`](../../modules/PACKAGES.md#exactnotifications). iOS and Android also support [`pushSubscription`, `subscribePush` and `unsubscribePush`](../../modules/PACKAGES.md#push-on-android).
 - [Show a number on the app's icon](../../modules/PACKAGES.md#show-a-number-on-the-apps-icon) on iOS and macOS with `setAppBadge`, and remove it with `clearAppBadge`. Linux apps can too, as can installed web apps in browsers that support it.
 
-On Linux, apps with or without a collection can call `readText` on a press and use `writeHtml`, with or without `app.ts`. Apps without an account can also call `readImage` on a press. Ordinary apps and apps with device-local collections can call `scheduleLocal` and `cancelLocal` with or without `app.ts`. For [Linux reminders](../../modules/PACKAGES.md#exactnotifications), omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. On iOS, macOS, Android and Linux, pass `tapUrl` to `scheduleLocal` to open a local path on click.
+On Linux, apps with or without a collection can call `readText` on a press and use `writeHtml`, with or without `app.ts`. Apps without an account can also call `readImage` on a press. Ordinary apps and apps with device-local collections can call `scheduleLocal` and `cancelLocal` with or without `app.ts`. For [Linux reminders](../../modules/PACKAGES.md#exactnotifications), omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. On iOS, macOS, Android, Linux and the web, pass `tapUrl` to `scheduleLocal` to open a local path on click.
 
 On Windows, a Contract action can copy a picture with [`writeImage`](../../modules/PACKAGES.md#copy-a-picture-by-its-address), which needs `clipboard.write`. A button press can paste one with [`readImage`](../../modules/PACKAGES.md#paste-a-picture), which needs `clipboard.read`. Both calls fail unless the app is in front. To copy text on Windows, use the built-in [`copyText`](../../modules/BUILTINS.md#copy-text) with `clipboard.write`.
 
@@ -978,6 +1036,7 @@ Contract accepts these standard package streams.
 - [`callEvents`](../../modules/PACKAGES.md#exactcalls) from `@exact/calls` in standalone iOS apps without collections or Canvas drawers in `data/`.
 - [`pushEvents`](../../modules/PACKAGES.md#push-on-android) from `@exact/notifications` in standalone Android apps without collections and on the [web](../../modules/PACKAGES.md#web-push).
 - [`notificationshow`](../../modules/PACKAGES.md#hear-that-a-reminder-appeared) from `@exact/notifications` on the web and in standalone iOS and macOS apps without collections. Write it as an attribute of the root component's outermost node. On iOS and macOS, the app must also call `scheduleLocal`. On iOS, also omit Canvas drawers in `data/`.
+- [`notificationclick`](../../modules/PACKAGES.md#hear-a-reminder-tap) from `@exact/notifications` on the web, in standalone Android apps and in standalone iOS and macOS apps without collections. Write it as an attribute of the root component's outermost node, and call `scheduleLocal` in the same app. On iOS, also omit Canvas drawers in `data/`.
 
 Contract refuses imports of other standard package streams (`contract-module-stream-unsupported`), other views (`contract-module-view-unsupported`) and operations that require bytes, such as `writePng` (`contract-module-bytes`).
 
@@ -1000,8 +1059,8 @@ The table lists declared capabilities, including ones a host refuses.
 | `media.microphone` | `@exact/media` | `startAudioRecording`, `stopAudioRecording`, the latest-value stream `audioLevel` and all three video recording operations. For live samples on standalone iOS, macOS, Android and the web, see [`local/microphone`](../../modules/AUTHORING.md#hear-the-microphone). |
 | `net.dns-sd` | `@exact/local-network` | The `nearbyServices` stream. Write a grant for each service type, such as `net.dns-sd _example._tcp` |
 | `net.listen.loopback` | `@exact/local-server` | `bindLoopback`, `closeListener` and the `requests` stream |
-| `notifications.deliver` | `@exact/notifications` | `scheduleLocal`, `cancelLocal` (iOS, macOS, Android and Linux), `notificationSettings` (iOS, macOS and Android), `setAppBadge` and `clearAppBadge` (iOS, macOS, Linux and the web), `notificationshow` (iOS, macOS and the web), `notificationclick` (iOS, macOS, Android and the web) and the `actions` stream (unavailable in Contract) |
-| `notifications.push` | `@exact/notifications` | `subscribePush`, `unsubscribePush`, the `pushEvents` stream (Android and the web) and the `silentPush` stream. Android requires `google-services.json` for both calls and for `pushEvents`. The web requires `config["@exact/notifications"]["web.vapidPublicKey"]` for both calls. |
+| `notifications.deliver` | `@exact/notifications` | `scheduleLocal` (iOS, macOS, Android, Linux and the web), `cancelLocal` (iOS, macOS, Android and Linux), `notificationStatus` and `requestNotificationPermission` (iOS, macOS, Android and the web), `notificationSettings` (iOS, macOS and Android), `setAppBadge` and `clearAppBadge` (iOS, macOS, Linux and the web), `notificationshow` (iOS, macOS and the web), `notificationclick` (iOS, macOS, Android and the web) and the `actions` stream (unavailable in Contract) |
+| `notifications.push` | `@exact/notifications` | `pushSubscription`, `subscribePush` and `unsubscribePush` (iOS, Android and the web), the `pushEvents` stream (Android and the web) and the `silentPush` stream (unavailable in Contract). On Android, the three calls and `pushEvents` require `google-services.json`, and on the web the three calls require `config["@exact/notifications"]["web.vapidPublicKey"]`. |
 | `passkeys` | `@exact/passkeys` | `create`, `get`, `isSupported` and `getClientCapabilities` (iOS and macOS also need `config["@exact/passkeys"]["passkeys.rpId"]`) |
 | `photos.library` | `@exact/photos` | `queryLibrary` and `openPhoto`; picking photos (`pickMedia`) needs no grant |
 | `signin.apple` | `@exact/sign-in` | `signInWithApple` and `getAppleCredentialState` (also needs `config["@exact/sign-in"]["apple.clientId"]`) |
@@ -1031,7 +1090,7 @@ The manifest cannot scope a standard package grant to a URL origin or path prefi
 
 [`dataActor`](#data-build-and-run) is available on the web, and in development builds for iOS and macOS. Their release builds refuse it. For those builds, use the CLI built from source on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build macos`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) or use `exact build ios --sdk device --unsigned` for separate signing. `exact test` runs it. Shared hosts, `exact open` and `exact verify` refuse the declaration.
 
-With a collection, use `dataActor` in a single-window [iOS or macOS account app](../../docs/site/pages/sign-in.md#keep-records-per-account) in development. Test with `exact test --target ios` or `exact test --target macos`. The actor can await `fetch` from `exact:http`, set timers, open WebSockets and return an async iterator to a resource. The host adds the bearer only at the issuer origin. The account actor cannot use `exact:fetch` or `local/storage`.
+With a collection, use `dataActor` in a single-window [iOS or macOS account app](../../docs/site/pages/sign-in.md#keep-records-per-account) in development. Test with `exact test --target ios` or `exact test --target macos`. The actor can await `fetch` from `exact:http`, set timers, open WebSockets and return an async iterator to a resource. The host adds the bearer only at the issuer origin. The account actor cannot use `exact:fetch`, `exactBodyFrom`, `exactBodyTo` or `local/storage`.
 
 By default, each native `app.ts` call starts with fresh module state. Grant `clock` for `Date` and `crypto.random` for `crypto.getRandomValues`, `crypto.randomUUID` and `crypto.subtle.digest`. A build reads the grant lines without running the file, so write them as [strings it can join](../../docs/site/pages/typescript.md#what-a-function-can-use).
 
@@ -1091,7 +1150,7 @@ If the app uses a Rust data crate instead, return the literal from `grants()` in
 | `browser.automation` | None | Driving a partitioned web view for a module interface that requests it. |
 | `payment.apple-pay merchant.com.example.shop`, `payment.google-pay` | A merchant ID for Apple Pay, no target for Google Pay | Platform payment sheets for a module interface that requests them. |
 
-No host supports the built-in MIDI commands. For the notes of a keyboard on standalone iOS, Android and web, [install the MIDI module](../../modules/AUTHORING.md#read-notes-from-a-midi-keyboard) and add `device.midi` to `grants` in `app.json`, without a purpose key.
+No host supports the built-in MIDI commands. For the notes and control changes of a keyboard on standalone iOS, macOS, Android and web, [install the MIDI module](../../modules/AUTHORING.md#read-notes-from-a-midi-keyboard) and add `device.midi` to `grants` in `app.json`, without a purpose key.
 
 `exact check` warns when the app starts a program through `@exact/child-process` without a `process.spawn` line, or calls a native module that asks permission without the line its interface names (`grant-missing`). Each warning gives the line to add. A passing check does not validate every grant line.
 
@@ -1464,7 +1523,7 @@ When you reopen a [named window](../../docs/site/pages/windows.md#window-size-an
 
 Exact saves the main window's frame only with `host.macos.workspace`. It saves no frame for an unnamed window.
 
-Separately, macOS can [reopen windows at their last position and size](../../docs/site/pages/platforms/macos.md#what-a-relaunch-opens) in a standalone app with [`restore` state](../../docs/site/pages/data.md#keep-a-value-with-its-window) and without Exact's sign-in. This applies to the main window and any unnamed windows. A local `collection` has only the main window.
+Separately, macOS can [reopen windows at their last position and size](../../docs/site/pages/platforms/macos.md#what-a-relaunch-opens) in a standalone app with [`restore` state](../../docs/site/pages/data.md#keep-a-value-with-its-window). This applies to the main window and any unnamed windows. A local `collection` has only the main window.
 
 ### macOS window appearance
 

@@ -61,7 +61,18 @@ bench = false
 path = "koma/main.rs"
 required-features = ["koma"]
 
+[[test]]
+name = "app_code"
+required-features = ["app-code-direct-http"]
+
 [features]
+# Compiled app code (`app.rs`, `app.c`) loaded as a DLL (LLP 1279), without HTTP or a JS engine.
+app-code = ["display/app-code"]
+# Pooled WinHTTP outbound HTTP for compiled app code under `net.fetch` grants, without a JS engine.
+app-code-http = ["app-code", "display/app-code-http"]
+# Direct functions (`exact:app` and `exact:table`) called from `app.ts` into `app.rs`.
+app-code-direct = ["app-code", "script-http", "display/app-code-direct"]
+app-code-direct-http = ["app-code-direct", "app-code-http"]
 authored-tests = ["semantics", "display/surface-rest", "dep:serde_json"]
 surfaces = ["pointers", "display/app-surfaces", "exact-core-link/desktop"]
 canvas-capture = ["surfaces", "display/surface-snapshots", "dep:exact-grants", "dep:exact-fs", "dep:png"]
@@ -417,10 +428,14 @@ windows-sys = { version = "0.61", features = [
 exact-gpu-surface = { path = "../../gpu/surface", features = ["test-files"] }
 windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_System_SystemServices", "Win32_UI_WindowsAndMessaging"] }
 display = { package = "exact-linux", path = "../linux", features = ["bitmap-wrap"] }
+exact-js-ts-build = { path = "../../js/ts-build" }
+exact-library-build = { path = "../../app-library/build" }
+exact-toolchain-api = { path = "../../toolchain/api" }
 exact-schema = { path = "../../kernel/schema" }
 png = "0.18"
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 contract = { path = "../../contract/cli" }
+serde_json = "1"
 tempfile = "3"
 
 [target.'cfg(windows)'.dev-dependencies]

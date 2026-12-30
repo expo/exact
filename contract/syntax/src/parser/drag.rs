@@ -100,7 +100,7 @@ impl Parser<'_> {
                     "`during` ends a move, followed only by `then`",
                 );
             }
-            match word.as_str() {
+            match word.as_ref() {
                 "mouse" if initial && !mouse => mouse = true,
                 "into" if initial && into.is_none() => {
                     self.expect_word("keyboard")?;
@@ -174,7 +174,8 @@ impl Parser<'_> {
                 );
             }
             let input = op.trim();
-            let tokens = Lexer::tokenize(input, 1).map_err(|e| SyntaxError { span, ..e.into() })?;
+            let tokens =
+                Lexer::source_tokens(input, 1).map_err(|e| SyntaxError { span, ..e.into() })?;
             let mut nested = Parser::for_file(tokens, input);
             let mut step = nested.step().map_err(|e| SyntaxError { span, ..e })?;
             if !matches!(nested.peek_kind(), TokenKind::Eof)

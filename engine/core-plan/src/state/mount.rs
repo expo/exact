@@ -283,20 +283,24 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     } else {
         (None, None)
     };
+    #[cfg(not(exact_core_no_std))]
+    let layout_reads = LayoutReads::of(used);
+    #[cfg(not(exact_core_no_std))]
+    if layout_reads.any && !LayoutReads::LINKED {
+        return Err("Actions read layout. Regenerate the product links for this plan".into());
+    }
     let mut state = State {
         #[cfg(exact_dials)]
         dials: crate::dials::Inks::of(p, &links),
         #[cfg(not(exact_core_no_std))]
         settings: admitted.settings.clone(),
         #[cfg(not(exact_core_no_std))]
-        layout_reads: {
-            let reads = LayoutReads::of(used);
-            if reads.any && !LayoutReads::LINKED {
-                return Err(
-                    "Actions read layout. Regenerate the product links for this plan".into(),
-                );
-            }
-            reads
+        layout_reads,
+        #[cfg(not(exact_core_no_std))]
+        layout_actions: if layout_reads.any {
+            vec![core::cell::OnceCell::new(); p.actions.len()].into_boxed_slice()
+        } else {
+            Box::default()
         },
         #[cfg(not(exact_core_product))]
         sent: admitted
