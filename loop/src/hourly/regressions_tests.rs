@@ -1424,5 +1424,7 @@ fn dispatch_named_rows(names: &[&str]) -> Vec<super::Command> {
     commands
 }
 
+#[path = "archive_recipe_tests.rs"]
+mod archive_recipe_tests;
 #[path = "cargo_admission_tests.rs"]
 mod cargo_admission;

@@ -147,6 +147,9 @@ fn each_suggested_attribute_checks_on_a_host() {
             ("input" | "textarea" | "select" | "dialog", _) => " aria-label=\"Field\"",
             ("datalist", "id") => "",
             ("datalist", _) => " id=\"goals\"",
+            ("template", "id") => " width=300",
+            ("template", "width") => " id=\"card\"",
+            ("template", _) => " id=\"chart\" width=300",
             ("image", "alt") => " \"symbol:add\"",
             ("image", "placeholder" | "fadeDuration") => " \"https://example.org/a.png\" alt=\"A\"",
             ("image", _) => " \"symbol:add\" alt=\"Add\"",
@@ -240,6 +243,7 @@ fn each_suggested_attribute_checks_on_a_host() {
             src.push_str(line.trim_end());
             src.push_str(match tag {
                 "details" => ":\n        summary \"Text\"\n",
+                "template" => ":\n        text \"Text\"\n",
                 _ => "\n",
             });
         }
@@ -268,7 +272,11 @@ fn each_suggested_attribute_checks_on_a_host() {
         // A frame on the web keeps no edge of its page clear; a reader on the Mac does.
         let (mac, rest): (Vec<_>, Vec<_>) = (names.into_iter())
             .partition(|name| tag == "iframe" && name.starts_with("scroll-padding"));
-        let host = if tag == "head" { "ios" } else { "web" };
+        let host = if matches!(tag, "head" | "template") {
+            "ios"
+        } else {
+            "web"
+        };
         for (host, names) in [(host, rest), ("macos", mac)] {
             if names.is_empty() {
                 continue;

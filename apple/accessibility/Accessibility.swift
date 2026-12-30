@@ -783,13 +783,15 @@ import UIKit
       func hiddenProjection(_ scene: Snapshot, _ revision: Revision) -> (
         (UInt32, ((UInt32) -> Bool)?) -> Void, () -> Void
       ) {
-        let changed =
-          revision.roles.filter { hidesAccess($0.state) != accessHidden($0.node) }
-          .map(\.node)
-          + revision.removals.compactMap {
-            guard $0.table == SceneTable.authored.rawValue else { return nil }
-            return UInt32(exactly: $0.key).flatMap { accessHidden($0) ? $0 : nil }
+        var pending = Set<UInt32>()
+        if revision.header.whole == 0 {
+          for row in revision.roles where hidesAccess(row.state) != accessHidden(row.node) {
+            pending.insert(row.node)
           }
+          for row in revision.removals where row.table == SceneTable.authored.rawValue {
+            if let id = UInt32(exactly: row.key), accessHidden(id) { pending.insert(id) }
+          }
+        }
         var resolved: [Int64: Bool] = [-1: false]
         var projected = Set<UInt32>()
         func concealed(_ id: Int64) -> Bool {
@@ -799,25 +801,31 @@ import UIKit
           resolved[id] = hidden
           return hidden
         }
-        func project(_ id: UInt32, _ inert: ((UInt32) -> Bool)? = nil) -> Bool {
-          guard projected.insert(id).inserted else { return false }
-          guard let view = views[id] else { return true }
+        func project(_ id: UInt32, _ inert: ((UInt32) -> Bool)? = nil) {
+          guard projected.insert(id).inserted, let view = views[id] else { return }
           let hidden =
             (inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id))
             || concealed(Int64(id))
           if view.accessibilityElementsHidden != hidden {
             view.accessibilityElementsHidden = hidden
           }
-          return true
         }
         return (
-          { _ = project($0, $1) },
-          {
-            var pending = changed
-            while let id = pending.popLast() {
-              self.worked("hidden-visit", id)
-              if project(id) { pending.append(contentsOf: scene.children(id)) }
+          { id, inert in
+            project(id, inert)
+            // A mounted box can carry children that keep their frames. Leave those
+            // children pending until their own mount or the walk after mounting.
+            if !pending.isEmpty, pending.remove(id) != nil {
+              pending.formUnion(scene.children(id))
             }
+          },
+          {
+            guard !pending.isEmpty else { return }
+            for id in scene.subtree(Array(pending)) {
+              self.worked("hidden-visit", id)
+              project(id)
+            }
+            pending.removeAll()
           }
         )
       }

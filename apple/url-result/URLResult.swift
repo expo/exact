@@ -1,7 +1,7 @@
 import UIKit
 
 extension SessionView {
-  @MainActor func answerURL(_ text: String, _ id: UInt32, _ query: Bool, _ info: [String: Any]) {
+  @MainActor func answerURL(_ url: URL?, _ id: UInt32, _ query: Bool) {
     guard let target = snapshot?.nativeTarget(id), let owner = session else { return }
     // Even a synchronous refusal must wait until the command drain has returned.
     func report(_ result: String) {
@@ -12,17 +12,11 @@ extension SessionView {
         nativeInput(target, .urlresult, value: result, reportError: false)
       }
     }
-    let url = Self.allowedURL(text, in: info)
+    guard let url else { return report(query ? "unavailable" : "failed") }
     if query {
-      guard let url, let scheme = url.scheme?.lowercased(),
-        let schemes = info["LSApplicationQueriesSchemes"] as? [String],
-        schemes.contains(where: { $0.lowercased() == scheme })
-      else { return report("unavailable") }
       report(UIApplication.shared.canOpenURL(url) ? "available" : "unavailable")
-    } else if let url {
-      UIApplication.shared.open(url) { report($0 ? "opened" : "failed") }
     } else {
-      report("failed")
+      UIApplication.shared.open(url) { report($0 ? "opened" : "failed") }
     }
   }
 }
