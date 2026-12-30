@@ -312,22 +312,32 @@ fn field_paths_and_conservative_reads_keep_their_outcomes() {
         ),
         ("box.items.at(0) ?? 0", vec![3, 3, 7], 2),
         ("box.items.at(2) ?? 0", vec![0, 0, 1], 2),
+        ("box.items.at(-2) ?? 0", vec![3, 3, 4], 2),
+        ("box.items.at(-3) ?? 0", vec![0, 0, 7], 2),
         ("selected ? box.inner.value : box.other", vec![1, 1, 2], 3),
         (
             "match box.items.at(index) { case some(n) => n, case none => 0 }",
             vec![3, 3, 7],
-            3,
+            2,
         ),
         (
             "(match box.items.at(index) { case some(n) => n, case none => 0 }) + box.inner.value",
             vec![4, 4, 9],
-            3,
+            2,
         ),
     ] {
         let compiled = contract::compile(&format!(
             "{prefix}  derive value = {body}\n  view\n    text `${{value}}`\n"
         ))
         .unwrap();
+        // Cover the signed literal that the release publisher produces.
+        let compiled = if body == "box.items.at(-3) ?? 0" {
+            crate::known_values::settle(compiled, &Default::default())
+                .unwrap()
+                .plan
+        } else {
+            compiled
+        };
         let mut plan = Plan::new(&compiled);
         plan.facts.development = true;
         plan.facts.derive_cache.set(true);
@@ -343,7 +353,17 @@ fn field_paths_and_conservative_reads_keep_their_outcomes() {
                 )
             })
             .collect::<String>();
-        let script = format!("{prelude}{initial}const $work={{derives:{{}}}};{plain}const values=[{expr}];s0=[[1],10,[3,5],false];values.push({expr});s0=[[2],10,[7,4,1],false];values.push({expr});if(JSON.stringify(values)!=={:?}||$work.derives[0]!=={calls})process.exit(1);", serde_json::to_string(&expected).unwrap());
+        let mut script = format!("{prelude}{initial}const $work={{derives:{{}}}};{plain}const values=[{expr}];s0=[[1],10,[3,5],false];values.push({expr});s0=[[2],10,[7,4,1],false];values.push({expr});if(JSON.stringify(values)!=={:?}||$work.derives[0]!=={calls})process.exit(1);", serde_json::to_string(&expected).unwrap());
+        if body.starts_with("match box.items.at(index)") {
+            let slot = slots(&plan).binary_search(&2).unwrap();
+            // Move the selection, then change only the newly selected entry.
+            script.push_str(&format!(
+                "s{slot}=-1.5;
+                 if({expr}!==1)process.exit(1);
+                 s0=[[2],10,[7,4,6],false];
+                 if({expr}!==6)process.exit(1);"
+            ));
+        }
         assert!(execute(&script), "{body}: {script}");
         if body == "box.inner.value" {
             let seed = script.replace("[s0?.[0]?.[0]]", "[]");

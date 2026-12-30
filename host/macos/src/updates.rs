@@ -393,6 +393,26 @@ fn a_mac_update_keeps_the_canvas_worlds_of_the_installed_app() {
 }
 
 #[test]
+fn a_mac_update_needs_the_share_template_renderer() {
+    let source = r##"component App:
+  action send:
+    share(files=["#report"])
+  view:
+    column:
+      template id="report" width=360:
+        text "Today"
+      button "Share" press=send
+"##;
+    let update = recorded(source, false);
+    // Isolate the renderer from the other capabilities of an inert column.
+    let mut installed = update.clone();
+    assert!(installed.remove("host.macos.v1.share_template"));
+    let reason = stage(&installed, update.clone());
+    assert!(reason.contains("share_template"), "{reason}");
+    assert_eq!(stage(&update, update.clone()), "staged");
+}
+
+#[test]
 fn a_mac_update_needs_swipe_reporting_beside_popover_reporting() {
     let source = r#"component App:
   state shown = false
