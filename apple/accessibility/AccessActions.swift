@@ -1,6 +1,8 @@
 import ObjectiveC
 import UIKit
 
+@MainActor private func presentedRouteView(_: some UIView) -> UIView? { nil }
+
 /// Offers the presses of other buttons as actions on the element that names them (LLP 1114.008).
 @MainActor private final class AccessActions {
   static let key = unsafeBitCast(AccessActions.self, to: UnsafeRawPointer.self)
@@ -52,7 +54,8 @@ import UIKit
 
   private static func barButton(_ host: SessionView, _ id: UInt32) -> UIBarButtonItem? {
     #if NAV_CHROME
-      guard let window = host.window, let (_, item) = host.sharingBarItem(id, in: window),
+      guard let window = host.window ?? presentedRouteView(host)?.window,
+        let (_, item) = host.sharingBarItem(id, in: window),
         item.primaryAction != nil
       else { return nil }
       return item
@@ -67,14 +70,14 @@ import UIKit
 
     @MainActor init(_ host: SessionView, _ scene: Snapshot) {
       covered = coveredControllerRoots(host)
+      // UIKit can change pane coverage between scene revisions. The last
+      // announced modal may no longer be the one VoiceOver can reach.
       #if ALERTS
-        // A banner shares the inline modal of the page or sheet beneath it.
-        if scene.hasModal, let sheet = host.dialogues.frontDialog {
-          modal = host.inlineModal(in: scene, covered: covered, within: sheet)
-          return
-        }
+        let sheet = scene.hasModal ? host.dialogues.frontDialog : nil
+      #else
+        let sheet: UInt32? = nil
       #endif
-      modal = host.openModal
+      modal = host.inlineModal(in: scene, covered: covered, within: sheet)
     }
   }
 

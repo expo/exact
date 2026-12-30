@@ -238,12 +238,13 @@ final class AccessibilityChecks {
       host.views.values.first { $0.accessibilityIdentifier == name } as? UIControl
     }
     func shows(_ text: String) -> Bool { scene.all.contains { scene.text($0) == text } }
-    guard let window = host.window, window.isKeyWindow, let root = window.rootViewController,
-      let control = button(step == 0 || step >= 10 ? "open" : "play"),
+    let anchor = step == 13 ? "fullExit" : (step == 0 || step >= 10 ? "open" : "play")
+    guard let control = button(anchor), let window = control.window, window.isKeyWindow,
+      let root = window.rootViewController,
       let page = sequence(first: control as UIResponder, next: \.next)
         .compactMap({ $0 as? UIViewController }).first,
       let nav = page.navigationController, nav.topViewController === page,
-      nav.transitionCoordinator == nil, control.window === window
+      nav.transitionCoordinator == nil, !nav.isBeingPresented
     else { return poll() }
     func gesture(_ magic: Bool, from start: UIView? = nil) {
       var posts = 0
@@ -397,12 +398,34 @@ final class AccessibilityChecks {
         let body = modal.topViewController?.viewIfLoaded
       else { return poll() }
       guard let info = barButton("playerInfo", in: modal.view, outside: body) else { return poll() }
+      guard page.navigationItem.rightBarButtonItems?.first?.title == "Edit home" else {
+        failures.append("Player did not cover Home")
+        return finish()
+      }
+      _ = page.view.accessibilityElements
+      expect(control, [])
       refuseEdit("covered page")
       gesture(true, from: info)
     case 12:
       guard root.presentedViewController == nil else { return poll() }
-      tap("saveNotice")
+      tap("expand")
     case 13:
+      guard nav.modalPresentationStyle == .fullScreen, host.window == nil else {
+        failures.append("Fullscreen route kept its presenter attached")
+        return finish()
+      }
+      _ = page.view.accessibilityElements
+      expect(page.navigationItem.rightBarButtonItems?.first, ["Exit"])
+      guard let action = control.accessibilityCustomActions?.first, action.name == "Close",
+        action.actionHandler?(action) == true
+      else {
+        failures.append("Fullscreen bar action unavailable")
+        return finish()
+      }
+    case 14:
+      guard root.presentedViewController == nil else { return poll() }
+      tap("saveNotice")
+    case 15:
       guard let saved = button("saved"), saved.window === window else {
         return poll()
       }
@@ -412,22 +435,22 @@ final class AccessibilityChecks {
       if position != expected { failures.append("Saved at \(position), expected \(expected)") }
       tap("saved")
       tap("options")
-    case 14:
+    case 16:
       guard let panel = root.presentedViewController, !panel.isBeingPresented,
         panel.transitionCoordinator == nil, button("back")?.window === window
       else { return poll() }
       _ = panel.view.accessibilityElements
       expect(button("back"), ["Replay"])
       tap("back")
-    case 15:
+    case 17:
       guard root.presentedViewController == nil else { return poll() }
       tap("present")
-    case 16:
+    case 18:
       guard let sheet = root.presentedViewController, !sheet.isBeingPresented,
         sheet.transitionCoordinator == nil, button("show")?.window === window
       else { return poll() }
       tap("show")
-    case 17:
+    case 19:
       guard let listen = button("listen"), listen.window === window else { return poll() }
       let tree = root.presentedViewController?.view.accessibilityElements ?? []
       let modal = tree.first as? NSObject

@@ -2,6 +2,7 @@ routes nav:
   home "/" Home:
     card "/card" Card
     player "/player" modal Player
+    full "/full" fullscreen Full
 
 component App:
   state taps = 0
@@ -41,6 +42,8 @@ component Home(visitId: string):
     edits = edits + 1
   action presentPlayer:
     nav = push(nav, "/player")
+  action expand:
+    nav = push(nav, "/full")
   action open:
     nav = push(nav, path("card"))
   view:
@@ -51,6 +54,7 @@ component Home(visitId: string):
       text `Edits ${edits}`
       button "Open" press=open aria-actions="edit" testId="open"
       button "Player" press=presentPlayer testId="player"
+      button "Expand" press=expand testId="expand"
 
 component Card(visitId: string):
   state playing = false
@@ -102,3 +106,13 @@ component Player(visitId: string):
       text "Now playing"
       row role="toolbar" toolbarPlacement="bottom":
         button "Info" press=stop testId="playerInfo"
+
+component Full(visitId: string):
+  action close:
+    nav = back(nav)
+  view:
+    column padding=32 background-color="#ffffff":
+      header:
+        h1 "Full"
+        button "Close" press=close id="close" aria-actions="exit"
+      button "Exit" press=close id="exit" aria-actions="close" testId="fullExit"
