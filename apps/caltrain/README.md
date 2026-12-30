@@ -12,19 +12,22 @@ Run the compiler and tests from the repository root.
 
 ```sh
 cargo run -p contract -- build apps/caltrain/app.contract -o target/caltrain.plan
-cargo test -p caltrain -p caltrain-data
+cargo test -p caltrain -p caltrain-schedule -p caltrain-data
 ```
 
 `app.contract` owns the views and routes. `app.test.contract` holds the
-authored tests. The Rust tests in `tests/` cover compilation, baking, plan
-round trips and runner behavior. The Rust data source lives in `data/`,
-and `logic/src/lib.rs` exports the module. The manifest in `app.json`
-declares the widgets, live activities and watch app. The watch uses the
-same seeded schedule in its own session. Tap Change station to pick a stop.
+authored tests. `app.rs` implements the typed `App` schedule and widget
+sources over the shared `schedule/` crate (`caltrain-schedule`). `data/` holds
+the Canvas 2D line map drawer (`map`), and `logic/src/lib.rs` exports that
+drawer with `export_draw!`. The Rust integration tests in `harness/` cover
+compilation, native build-time baking, plan round trips and runner behavior.
+The manifest in `app.json` declares the widgets, live activities and watch app.
+The watch app and widget extensions link compiled `app.rs` directly. Tap Change
+station to pick a stop.
 
 ## Run the watch app
 
-The watch reads the schedule directly from the data crate. On an Apple
+The watch app and watch widget link compiled `app.rs` directly. On an Apple
 silicon Mac with Xcode, boot a paired watchOS simulator. From the root of
 the checkout, build and install the watch app by itself, replacing
 `WATCH_UDID` with the identifier from `xcrun simctl list pairs`.
