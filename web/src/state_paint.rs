@@ -252,7 +252,9 @@ pub(crate) fn control_paint(
                 } else {
                     ":focus-visible{outline:none}"
                 };
-                rule.push_str(&format!(r#"[data-exact-control="{site}"]>canvas[data-exact-world]{ring}"#));
+                rule.push_str(&format!(
+                    r#"[data-exact-control="{site}"]>canvas[data-exact-world]{ring}"#
+                ));
             }
             if !css.text.is_empty() {
                 let css = match owner {
