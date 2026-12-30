@@ -354,19 +354,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn test_scroll_horizontal(&self, node: u32) -> Option<bool> {
         let (session, id) = self.mounted_node(node).filter(|_| self.authored_test())?;
         let style = session.core().computed_style(id)?;
+        let horizontal = self.reports_scroll_x(node);
         // Any other box scrolls by its `overflow`, once its content is larger.
         if !session.core().is_scroller(id) {
             let port = session.core().scroll_port(id)?;
             // Layout places a row from the right edge of such a box, which its offsets do not count from.
-            let right = style.horizontal_scroll() && style.scrolls_left();
+            let right = horizontal && style.scrolls_left();
             if right || port.horizontal_maximum.max(port.maximum) <= 0. {
                 return None;
             }
         }
-        // A vertical windowed list takes vertical input even when its rows scroll horizontally.
-        let windowed = SELECT & exact_core_plan::WINDOWS != 0
-            && session.observed_window_position(id).is_some();
-        let horizontal = style.horizontal_scroll() && (!windowed || session.lists_across(id));
         let [x, y] = Self::overflow(session, id, &style);
         let (along, across) = if horizontal { (x, y) } else { (y, x) };
         Self::finger_scrolls(along, across).then_some(horizontal)
@@ -632,9 +629,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if scroller {
                 let port = layout.scroll_port(core.layout_extended(id));
                 let [pt, pr, pb, pl] = scroll_edges(core, id, false).map(|v| f64::from(v) / 64.);
-                let horizontal = core
-                    .computed_style(id)
-                    .is_some_and(|s| s.horizontal_scroll());
+                let Some(node) = reader.number(id) else {
+                    break;
+                };
+                let horizontal = self.reports_scroll_x(node);
                 let [left, top] = Self::travel(session, &self.view.numbers, id);
                 let offset = if horizontal {
                     let low = x - f64::from(port.left);
@@ -642,9 +640,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 } else {
                     let low = y - f64::from(port.top);
                     aligned(top, port.height, [low - mt, low + h + mb], [pt, pb], block)
-                };
-                let Some(node) = reader.number(id) else {
-                    break;
                 };
                 let Some(pos) = self.scroll_event(node, ScrollMotion::Offset(offset), writes)?
                 else {

@@ -2,7 +2,7 @@
 //! 1,500-line source cap).
 use super::*;
 use exact_core_plan::lists::WindowTarget;
-use exact_plan::EventKind::{Reachend, Reachstart, Scroll, Scrollend, Scrollsnapchange};
+use exact_plan::EventKind::{Reachend, Reachstart, Scroll, Scrollend};
 
 fn finite(field: &str) -> Option<f64> {
     field.parse::<f64>().ok().filter(|n| n.is_finite())
@@ -24,10 +24,15 @@ enum Along {
 
 /// If only one axis has travel, a scalar report must follow that axis.
 /// Style breaks ties, including travel supplied entirely by host insets.
-pub(crate) fn report_across(port: &exact_core::layout_seam::ScrollPort, horizontal: bool) -> bool {
-    match (port.horizontal_maximum > 0., port.maximum > 0.) {
-        (across, down) if across != down => across,
-        _ => horizontal,
+pub(crate) fn report_across(
+    style: &exact_core::style_ir::ComputedStyle,
+    (x, y): (f64, f64),
+) -> bool {
+    match style.overflow {
+        [1 | 4, _] => false,
+        [_, 1 | 4] => true,
+        _ if (x > 0.) != (y > 0.) => x > 0.,
+        _ => style.horizontal_scroll(),
     }
 }
 
@@ -412,30 +417,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Verdict::Accepted
     }
 
-    fn listens_for_scroll(session: &Session<DATA, SELECT>, id: SlotId) -> bool {
-        SELECT & exact_core_plan::SCROLL_ACTIONS != 0
-            && (session.handler(id, Scroll).is_some()
-                || session.handler(id, Scrollend).is_some()
-                || session.handler(id, Scrollsnapchange).is_some()
-                || Self::swipe_toggle(session, id).is_some())
-    }
-
     /// How far a scroller's content has travelled across and down.
     pub(crate) fn travel(
-        session: &Session<DATA, SELECT>,
-        numbers: &exact_core::scene_names::NodeNumbers,
-        id: exact_core::SlotId,
-    ) -> [f64; 2] {
-        #[allow(unused_mut)]
-        let mut travelled = Self::travel_along(session, numbers, id);
-        #[cfg(not(exact_core_product))]
-        if let Some(style) = session.core().computed_style(id) {
-            travelled[usize::from(style.horizontal_scroll())] += numbers.crossed(id);
-        }
-        travelled
-    }
-
-    fn travel_along(
         session: &Session<DATA, SELECT>,
         numbers: &exact_core::scene_names::NodeNumbers,
         id: exact_core::SlotId,
@@ -459,13 +442,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some((style, port)) = core.computed_style(id).zip(core.scroll_port(id)) else {
             return [0., offset];
         };
-        if !report_across(&port, style.horizontal_scroll()) {
-            [0., offset]
+        let horizontal = report_across(&style, (port.horizontal_maximum, port.maximum));
+        #[cfg(not(exact_core_product))]
+        let cross = numbers.crossed(id);
+        #[cfg(exact_core_product)]
+        let cross = 0.;
+        if !horizontal {
+            [cross, offset]
         } else if style.scrolls_left() {
-            // The children lie to the right of the left edge that a host scrolls from.
-            [port.horizontal_maximum - offset, 0.]
+            [port.horizontal_maximum - offset, cross]
         } else {
-            [offset, 0.]
+            [offset, cross]
         }
     }
 
@@ -478,18 +465,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if SELECT & exact_core_plan::WINDOWS != 0 && session.list_total_count(id).is_some() {
             return session.lists_across(id);
         }
-        let listens = Self::listens_for_scroll(session, id);
         let core = session.core();
-        if !self.authored_test() && (listens || self.reads_offsets()) {
-            return core
-                .computed_style(id)
-                .zip(core.scroll_port(id))
-                .is_some_and(|(style, port)| report_across(&port, style.horizontal_scroll()));
-        }
-        (listens || session.moves_visible_rows(id))
-            && core
-                .computed_style(id)
-                .is_some_and(|s| s.horizontal_scroll())
+        core.computed_style(id).is_some_and(|style| {
+            let travel = core
+                .layout_extended(id)
+                .and_then(|e| e.scroll())
+                .map_or((0., 0.), |s| s.travel());
+            report_across(&style, travel)
+        })
     }
 
     /// Whether `node` is the scroll that shows a row and hides its Delete.
@@ -792,17 +775,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let extended = core.layout_extended(id);
         let port = layout.scroll_port(extended);
         let style = core.computed_style(id).ok_or(Verdict::AppRefused)?;
-        let horizontal = style.horizontal_scroll();
-        let across = report_across(&port, horizontal);
-        // Authored drags follow style. Only look up listeners when the axes disagree.
-        let horizontal = if across != horizontal
-            && !self.authored_test()
-            && (Self::listens_for_scroll(session, id) || self.reads_offsets())
-        {
-            across
-        } else {
-            horizontal
-        };
+        let horizontal = report_across(&style, (port.horizontal_maximum, port.maximum));
         // A host reports its adjusted range. For a command or an offset alone,
         // use the reachable overflow and end padding in the published document.
         let maximum = if let Some(maximum) = native_maximum {
@@ -849,6 +822,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             offset
         };
+        #[cfg(exact_engine_development)]
+        if let Some(dev) = self.inspect.dev.as_mut().filter(|d| d.authored) {
+            // The action can resize the content before the next layout.
+            dev.drag_axes.insert(id, horizontal);
+        }
         self.view.numbers.remember_offsets(id, offset, reported);
         if previous != offset {
             self.view.forget_frames();

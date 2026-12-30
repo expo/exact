@@ -1323,3 +1323,117 @@ component App
         assert_eq!(overlap(&mut engine, &scene, "pager"), pager);
     }
 }
+
+#[test]
+fn report_axis_tracks_allowed_travel_at_fixed_size() {
+    use exact_scene::ScrollExtent;
+    let plan = compile(
+        r#"component App:
+  state tall = false
+  state last = 0
+  action toggle:
+    tall = !tall
+  action moved(x: number, y: number):
+    last = y
+  view:
+    column:
+      scroll testId="changing" width=200 height=50 overflow="auto" scroll=moved:
+        view width=320 height=(tall ? 100 : 50) flex-shrink=0
+      scroll testId="row" width=200 height=50 flex-direction="row" overflow="auto" scroll=moved:
+        view width=100 height=100 flex-shrink=0
+      button "Toggle" testId="toggle" press=toggle
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(320., 640.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let toggle = node_id(&mut engine, "toggle");
+    for (step, axis) in [1, 2, 1].into_iter().enumerate() {
+        if step != 0 {
+            engine.post(exact_engine_api::Event::Press { node: toggle });
+            assert_eq!(engine.run(), Verdict::Accepted);
+            sync_snapshot(&mut engine, &mut scene);
+        }
+        for (name, expected) in [("changing", axis), ("row", 2)] {
+            let node = node_id(&mut engine, name);
+            let extent = scene.row::<ScrollExtent>(node).unwrap().0;
+            assert_eq!(extent.report_axis, expected, "{name}");
+            assert_eq!(engine.reports_scroll_x(node), expected == 1);
+        }
+    }
+}
+
+#[test]
+fn report_axis_excludes_clipped_travel() {
+    use exact_scene::ScrollExtent;
+    for clip in ["hidden", "clip"] {
+        let plan = compile(&format!(
+            r#"component App:
+  state last = 0
+  action moved(x: number, y: number):
+    last = y
+  view:
+    column:
+      scroll testId="down" width=200 height=50 overflow-x="{clip}" overflow-y="auto" scroll=moved:
+        view width=320 height=50 flex-shrink=0
+      scroll testId="across" width=200 height=50 overflow-y="{clip}" overflow-x="auto" scroll=moved:
+        view width=100 height=100 flex-shrink=0
+"#
+        ));
+        let mut engine = CoreEngine::new(&plan, 1, host(sample_at(320., 640.).viewport())).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        for (name, expected) in [("down", 2), ("across", 1)] {
+            let node = node_id(&mut engine, name);
+            let extent = scene.row::<ScrollExtent>(node).unwrap().0;
+            assert_eq!(extent.report_axis, expected, "{name} {clip}");
+            assert_eq!(engine.reports_scroll_x(node), expected == 1);
+        }
+    }
+}
+
+#[test]
+fn report_axis_for_a_scroll_that_only_moves_watched_rows() {
+    use exact_engine_api::{Event, ScrollMotion};
+    use exact_scene::ScrollExtent;
+    let plan = compile(
+        r#"type Port = { visibleKeys: number[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", threshold=0.5) as shape Seen
+  view:
+    column:
+      scroll width=100 height=100 overflow="auto" testId="outer":
+        list listStyle="none" virtualized=true id="words" margin-left=100 width=100 height=100 estimated-item-height=40:
+          for n in range(100) key=n:
+            text n.toString() height=40
+      text ("Keys " + (seen.scroll?.visibleKeys ?? []).join(",")) testId="keys"
+"#,
+    );
+    let mut inputs = host(sample_at(320., 640.).viewport());
+    inputs.column = exact_kernel_style::style::metrics::Column::Ios;
+    let links = exact_core_plan::Links {
+        native: Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST),
+        ..exact_core_link::DYNAMIC.in_column(inputs.column)
+    };
+    let mut engine: CoreEngine = CoreEngine::product(&plan, 1, inputs, links).unwrap();
+    engine.open("/").unwrap();
+    engine.prepare_list_viewports().unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let node = node_id(&mut engine, "outer");
+    let extent = scene.row::<ScrollExtent>(node).unwrap().0;
+    assert_eq!(extent.report_axis, 1);
+    assert_eq!(node_text(&mut engine, &scene, "keys"), "Keys ");
+    engine.post(Event::Scroll {
+        node,
+        motion: ScrollMotion::Offset(100.),
+        position: None,
+    });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(node_text(&mut engine, &scene, "keys"), "Keys 0,1,2");
+    assert!(engine.reports_scroll_x(node));
+}

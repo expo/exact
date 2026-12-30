@@ -412,7 +412,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // Such a scroller starts at its right end, and a browser counts down from there.
         let left = core.is_scroller(id)
             && style.scrolls_left()
-            && crate::input::input_scroll::report_across(&port, style.horizontal_scroll());
+            && crate::input::input_scroll::report_across(
+                &style,
+                (port.horizontal_maximum, port.maximum),
+            );
         if left {
             offset[0] = port.horizontal_maximum - offset[0];
         }

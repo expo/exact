@@ -1155,3 +1155,27 @@ fn interactive_save_repaints_conditional_text_without_changing_the_program() {
     press(&mut engine, "one");
     check(&mut engine, "Top rated", "1 rating");
 }
+
+#[test]
+fn report_axis_for_an_authored_drag_follows_the_strip() {
+    let (_dir, mut engine) = open(
+        r#"component App:
+  state last = 0
+  action moved(x: number, y: number, e: ScrollEvent):
+    last = e.scrollLeft
+  view:
+    scroll width=200 height=50 overflow="auto" scroll=moved testId="strip":
+      view width=320 height=50 flex-shrink=0
+"#,
+        true,
+    );
+    let strip = node(&mut engine, "strip");
+    let maximum = scroll(&mut engine, "strip", ScrollMotion::By(50.));
+    assert_eq!(
+        (maximum, travelled(&mut engine, "strip")),
+        (120., [50., 0.])
+    );
+    assert_eq!(engine.test_scroll_horizontal(strip), Some(true));
+    assert!(engine.reports_scroll_x(strip));
+    assert_eq!(engine.state(&["last".into()]).unwrap(), ["50"]);
+}

@@ -1108,21 +1108,22 @@ pub(super) fn publish_overflow<const SELECT: u32>(
     } else {
         0
     };
+    let port = row.layout.map(|layout| layout.scroll_port(extended));
     // A native offset is scalar. Send the same axis that will interpret it,
     // even when all travel comes from insets and the layout has no overflow.
     let report_axis = if SELECT & exact_core_plan::WINDOWS != 0 && core.list_across(row.id) {
         1
-    } else if SELECT & exact_core_plan::SCROLL_ACTIONS == 0
+    } else if SELECT & (exact_core_plan::SCROLL_ACTIONS | exact_core_plan::WINDOWS) == 0
         || item.flags & (flag::SCROLLCHANGES | flag::SCROLLCOMPLETION) == 0
     {
         0
     } else if SELECT & exact_core_plan::WINDOWS != 0 && core.list_total_count(row.id).is_some() {
         2
     } else {
-        let horizontal = extended.is_some_and(|e| e.horizontal_scroll());
-        let across = row.layout.map_or(horizontal, |layout| {
-            crate::input::input_scroll::report_across(&layout.scroll_port(extended), horizontal)
-        });
+        let travel = port
+            .as_ref()
+            .map_or((0., 0.), |p| (p.horizontal_maximum, p.maximum));
+        let across = style.is_some_and(|s| crate::input::input_scroll::report_across(s, travel));
         if across {
             1
         } else {
@@ -1153,10 +1154,7 @@ pub(super) fn publish_overflow<const SELECT: u32>(
         publish(sides, 0., 0.);
         return Ok(());
     }
-    let p = row
-        .layout
-        .ok_or("missing scrollport layout")?
-        .scroll_port(extended);
+    let p = port.ok_or("missing scrollport layout")?;
     side(sides, ClipRect::new(node, p.left, p.top, p.width, p.height));
     #[cfg(any(
         exact_scroll_clip,
