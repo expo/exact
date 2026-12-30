@@ -83,8 +83,8 @@ object ImageDiskCacheTest {
                 val refreshed = requireNotNull(cache.get(noCacheUrl)) { "refreshed no-cache entry" }
                 requireEquals(true, refreshed.meta.noCache, "304 without Cache-Control keeps noCache")
                 requireEquals("\"v1\"", refreshed.meta.etag, "304 keeps ETag")
-                requireTrue(stored.bytes.contentEquals(bytes)) { "stored image differs" }
-                requireTrue(refreshed.bytes.contentEquals(bytes)) { "304 changed the image" }
+                requireTrue(stored.read().contentEquals(bytes)) { "stored image differs" }
+                requireTrue(refreshed.read().contentEquals(bytes)) { "304 changed the image" }
                 requireEquals(2_000L, refreshed.meta.storedAtWallMs, "304 updates storedAtWallMs")
                 requireEquals(
                     ImageDiskCache.Freshness.REVALIDATE,
@@ -115,6 +115,8 @@ object ImageDiskCacheTest {
                 requireTrue(cache.awaitIdle()) { "refreshMetadataAsync max-age timed out" }
                 val refreshedMax = requireNotNull(cache.get(maxAgeUrl)) { "refreshed max-age entry" }
                 requireEquals("\"m2\"", refreshedMax.meta.etag, "304 replaces ETag")
+                // The new header is longer than the one that the first entry was read with.
+                requireTrue(storedMax.read().contentEquals(bytes)) { "an entry from before the 304 reads other bytes" }
                 requireEquals(60_000L, refreshedMax.meta.maxAgeMs, "304 preserves positive max-age")
                 requireEquals(30_000L, refreshedMax.meta.swrMs, "304 preserves swr")
                 requireEquals(90_000L, refreshedMax.meta.staleRemainingMs, "304 preserves stale window")
@@ -184,6 +186,7 @@ object ImageDiskCacheTest {
                 )
                 requireTrue(cache.awaitIdle()) { "refreshMetadataAsync no-store timed out" }
                 requireEquals(null, cache.get(url), "304 with no-store deletes stored entry")
+                requireTrue(!replaced.isKept && replaced.read() == null) { "a deleted entry has no bytes" }
             } finally {
                 cache.shutdown()
             }

@@ -1156,6 +1156,9 @@ fn check_grant(
                     local::PROCESS_RUN => format!(
                         "Add `{name}` and the programs that the app runs to grants in app.json, as in `{name} git node`."
                     ),
+                    "fs.read" | "fs.write" => {
+                        format!("Add `{name} app:/tmp` to grants in app.json.")
+                    }
                     _ => format!("Add `{name}` to grants in app.json."),
                 };
                 issues.grant("manifest-grant-missing", call, name, remedy);

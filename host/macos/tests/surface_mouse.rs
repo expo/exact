@@ -7,6 +7,12 @@ fn a_surface_hears_the_mouse_the_wheel_and_a_pinch() {
     let source = include_str!("../../../apple/surface/swift/MouseInput.swift");
     let variants = [
         ("SurfaceView", "", ""),
+        ("LostPen", "event.subtype == .tabletPoint ? 3 : 1", "1"),
+        (
+            "ClaimRefusal",
+            "event.charactersIgnoringModifiers ?? \"\")",
+            "event.charactersIgnoringModifiers ?? \"\") || true",
+        ),
         ("MiddleForRight", "button == 1 ? 2", "button == 1 ? 1"),
         ("SecondButton", "guard free(event) else { return }", ""),
         (
@@ -34,6 +40,11 @@ fn a_surface_hears_the_mouse_the_wheel_and_a_pinch() {
             "MomentumAlone",
             "steps ? !leaves(delta)",
             "steps || momentum ? !leaves(delta)",
+        ),
+        (
+            "WheelWithoutKeys",
+            "Float(delta.y), modifiers(event.modifierFlags)",
+            "Float(delta.y), 0",
         ),
         ("AtRest", "guard delta != .zero else { return }", ""),
         (
