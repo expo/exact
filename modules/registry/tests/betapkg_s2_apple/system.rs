@@ -624,8 +624,8 @@ pub const SEEDS: &[Seed] = &[
         dir: "notifications",
         file: "ExactNotifications.swift",
         edits: &[(
-            "guard !destroyed, router.pending[id]?.contains(call) == true else {",
-            "guard !destroyed else {",
+            "\n        guard !destroyed, router.pending[request]?.contains(call) == true else {",
+            "\n        guard !destroyed else {",
         )],
         message: "a reminder came back after the question",
     },

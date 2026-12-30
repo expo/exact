@@ -23,6 +23,8 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "PointerHold.class",
             "PointerCanvas.class",
             "PointerHit.class",
+            "FocusGroups.class",
+            "FocusNative.class",
             "FocusPairs.class",
             "EventFactsKt.class",
         ] {

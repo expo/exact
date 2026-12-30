@@ -25,6 +25,7 @@ pub mod catalogue;
 mod facts;
 pub mod model;
 pub mod model_picture;
+pub mod morph;
 pub mod record;
 pub mod skeleton;
 

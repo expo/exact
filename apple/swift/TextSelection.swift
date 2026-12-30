@@ -27,6 +27,10 @@ func retireTextSelection(_ host: SessionView, _ owner: UIView) {
   input.bind(nil, to: owner)
 }
 
+@MainActor func clearGroupSelection(_ host: SessionView) {
+  SelectionInput.active(host)?.clear()
+}
+
 @MainActor
 func refreshTextSelection(_ host: SessionView) {
   SelectionInput.active(host)?.reconcile()

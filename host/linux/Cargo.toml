@@ -40,6 +40,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 rustls-platform-verifier = { version = "0.7", optional = true }
 exact-fs = { path = "../../fs", optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
+exact-service-http = { path = "../../services/http", optional = true }
 exact-js-value = { path = "../../js/value", optional = true }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
 url = { version = "2", optional = true }
@@ -270,9 +271,9 @@ canvas-trial = ["query-clock", "exact-core-engine/canvas-draw"]
 world-provider = ["world-trial"]
 swarm-trial = ["world-trial"]
 plant-trial = ["world-trial"]
-script-worker = ["dep:exact-js-ibex"]
+script-worker = ["dep:exact-js-ibex", "dep:exact-service-http"]
 # Send what app.ts asks of `exact:http` (LLP 1209.001 D1).
-app-http = ["script-worker", "http-tls", "dep:exact-fs", "exact-js-ibex/reply-files"]
+app-http = ["script-worker", "http-tls", "dep:exact-fs", "exact-service-http/reply-files"]
 script = ["commands", "exact-linux-api/script", "script-worker"]
 script-http = ["script", "app-http"]
 documents = ["script", "dep:sha2"]

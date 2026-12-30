@@ -465,6 +465,11 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
         })
         .collect::<Vec<_>>()
         .join("\n");
+    let materials = include_str!("../swift/Materials.swift");
+    let membership = &materials[materials
+        .find("@available(macOS 26.0, *)\n@MainActor private func mountGlassContent")
+        .unwrap()
+        ..materials.find("private func inGlassGroup").unwrap()];
     let host = include_str!("../swift/SessionView.swift");
     let focus = &host[host.find("  func acceptsMacEditor(").unwrap()
         ..host.find("  func responderChanged(").unwrap()];
@@ -555,6 +560,11 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             // `Controls.swift` and `Hover.swift` have the same private stubs, and one file takes
             // only one of each.
             &include_str!("../swift/Applier.swift")
+                // Exercise a valid Set order with one child on each side of its moving parent.
+                .replace(
+                    "append(contentsOf: placementSet)",
+                    "append(contentsOf: placementSet.sorted())",
+                )
                 .replace(
                     "private func applyBoxEdges(_: some NSView, _: UInt32) {}\n",
                     "",
@@ -564,6 +574,8 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
                     "",
                 ),
             include_str!("../swift/Hover.swift"),
+            membership,
+            include_str!("../swift/SectionDisclosure.swift"),
             include_str!("../swift/Placement.swift"),
             include_str!("../swift/ViewRecycling.swift"),
             appearance,
