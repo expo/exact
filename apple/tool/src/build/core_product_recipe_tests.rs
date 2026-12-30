@@ -1333,3 +1333,59 @@ fn the_subtitle_reader_and_layout_link_together_in_each_ios_archive() {
 
 #[path = "viewport_recipe_tests.rs"]
 mod viewport;
+
+#[test]
+fn resident_links_the_departure_reply() {
+    let resident = prebuilt::Recipe::new(ResidentKind::Core);
+    assert!(resident
+        .rust_flags(true, None)
+        .contains("exact_leave_reply"));
+}
+
+#[test]
+fn only_editors_that_ask_link_the_departure_reply() {
+    let source = include_str!("../../tests/navigation/departure/app.contract");
+    let plain = source.replace(r#" -exact-confirm-leave=(draft != "")"#, "");
+    for (app, expected) in [(source, true), (plain.as_str(), false)] {
+        let plan = contract::compile(app).unwrap();
+        let mut own = Selected::of(&BuildAction::Link);
+        own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        if expected {
+            assert!(own.is_core());
+        }
+        let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_leave_reply")),
+            expected
+        );
+    }
+}
+
+#[test]
+fn a_world_refuses_the_departure_prompt_at_check_and_build() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.json"), r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"worlds":{"world":"exact-game-vector-swarm"}}"#).unwrap();
+    let source = include_str!("../../tests/navigation/departure/app.contract")
+        .replace("sidebar", "inset-grouped");
+    let plan = contract::compile(&source).unwrap();
+    let refusals = crate::admit::admit_ios_plan(&plan, app.path(), false).unwrap_err();
+    let refusal = refusals
+        .iter()
+        .find(|e| e.message.contains("-exact-confirm-leave"))
+        .unwrap();
+    for (canvas, world, origin) in [
+        (false, true, false),
+        (true, false, false),
+        (false, false, true),
+    ] {
+        let mut selected = Selected::of(&BuildAction::Link);
+        selected.set_worlds(world);
+        let error = selected
+            .configure_plan_providers(&plan, &serde_json::Value::Null, (canvas, false, origin))
+            .unwrap_err();
+        let remedy = refusal.guidance.as_ref().unwrap();
+        assert_eq!(error.to_string(), format!("{} {remedy}", refusal.message));
+    }
+}

@@ -165,6 +165,16 @@ pub(super) trait Backend {
     fn transfer(&mut self, _: &mut drag::Session, _: drag::Event) -> Result<(), String> {
         Ok(())
     }
+    /// Whether the app has the files that were dropped on it. `None` reports a failed copy.
+    #[cfg(feature = "transfers")]
+    fn land(
+        &mut self,
+        _: &mut drag::Session,
+        _: &drag::Landing,
+        _: Option<&str>,
+    ) -> Result<bool, String> {
+        Ok(false)
+    }
     fn blur(&mut self) -> Option<crate::host::Editor> {
         None
     }
@@ -330,6 +340,17 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
         } else {
             self.settle()
         }
+    }
+    #[cfg(feature = "transfers")]
+    fn land(
+        &mut self,
+        session: &mut drag::Session,
+        landing: &drag::Landing,
+        copies: Option<&str>,
+    ) -> Result<bool, String> {
+        let taken = session.land(&mut self.engine, landing, copies)?;
+        self.settle()?;
+        Ok(taken)
     }
     fn advance_height(&mut self, ms: f64) -> Result<(), String> {
         self.advance_height(ms)

@@ -2297,7 +2297,8 @@ Contract has no camera tag. A camera is a view of a package.
   `android.permissions`.
 - To show the camera and take a photo on iOS, Android or the web, list `@exact/media` in
   `packages` and write `use Viewfinder as camera-view, takePhoto from "@exact/media"`.
-  Set `facingMode="user"` for the front camera.
+  Set `facingMode="user"` for the front camera. `startVideoRecording` and
+  `stopVideoRecording` record a video with sound from the same view.
 - To read a QR code or barcode from the live picture on iOS, Android and the web, list
   `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`. `facing="user"`
   scans with the front camera.
