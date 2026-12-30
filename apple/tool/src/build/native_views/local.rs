@@ -88,6 +88,7 @@ pub struct Packages {
     pub reminder_paths: bool,
     notification_clicks: bool,
     notification_shows: bool,
+    push_wakes: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
     call_launch: String,
@@ -333,6 +334,7 @@ pub(crate) fn check_with_requests(
         views: has_views(plan) || !uses.is_empty(),
         reminder_paths: local::routed_reminders(plan) || local::notification_clicks(plan),
         notification_clicks: local::notification_clicks(plan),
+        push_wakes: local::push_messages(plan),
         notification_shows: local::hears_reminders(plan).is_some(),
         ..Packages::default()
     };

@@ -301,6 +301,7 @@ fn entry(name: &str) -> Option<Entry> {
         | "pushEvents"
         | "showNotification"
         | "closeNotification"
+        | "pushmessage"
         | "notificationclick"
         | "notificationshow"
         | "setAppBadge"
@@ -710,6 +711,7 @@ const NOTIFICATIONS: &str = "On the web, on Linux and in standalone iOS, macOS a
     Linux supports device-local collections and an app worker built from `app.ts`. Pass `tapUrl` to open a local route on click. A routed web reminder needs service worker notifications. On iOS, macOS and the web, `notificationclick` on the root hears a tap without a route. On iOS, macOS and Android, pass `at` in epoch milliseconds or `daily=\"08:30\"` for a reminder that the system keeps after the app ends. On all of these hosts except the web, `cancelLocal(id=...)` dismisses a reminder. On iOS, macOS and Android, `notificationSettings()` reads `authorizationStatus`, `alertSetting` and `badgeSetting` without prompting. With the same grant, `setAppBadge(count=...)` and `clearAppBadge()` write the number on the app's icon in the iOS, macOS and Linux apps that can call `scheduleLocal` and in installed web apps. iOS asks for permission at the first number. On Android, `group` bundles reminders under the one that passes `groupSummary=true`. On Linux, omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. The desktop controls visibility without a permission prompt. \
     On iOS, macOS, Android and the web, `resource permission = notificationStatus() as shape NotificationStatus` reads permission without prompting. Ask from a press with `requestNotificationPermission()`. Grant `notifications.push` for `subscribePush()`, `unsubscribePush()` and the passive `resource current = pushSubscription() as shape PushSubscription?`. Standalone iOS apps need an APNs provisioning profile. Android apps need `google-services.json` from Firebase beside app.json. \
     On the web, set `config[\"@exact/notifications\"][\"web.vapidPublicKey\"]` in app.json and subscribe from a button press. \
+    In a standalone iOS app with one window, add `remote-notification` to `host.ios.backgroundModes` and grant `notifications.push`. Import `pushmessage` and `PushMessage` and write `column pushmessage=receive` on the root. A silent push runs `action receive(e: PushMessage)` even before a window opens. Read the JSON text in `e.data`. \
     With the same grant, an open page on Android or the web reads the messages that arrive through `resource alert = pushEvents() as shape PushEvent`. On the web it also gets the clicks. \
     On standalone iOS, macOS and the web, import `notificationshow` and `NotificationEvent` and write `column notificationshow=arrived` on the root component's outermost node. `action arrived(e: NotificationEvent)` runs when a reminder of this page appears while the page is visible, and reads `e.id`, `e.title`, `e.body` and `e.data`.";
 
