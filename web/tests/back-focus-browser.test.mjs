@@ -363,3 +363,353 @@ component App:
     } finally { await browser.close(); }
   }, 60000);
 });
+
+describe('Back gives the focus to the opener while the browser holds it', () => {
+  let dir, sites;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'exact-held-focus-'));
+    const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
+    // A password keeps the keys of ordinary rows out of the browser's history.
+    sites = [['', false], ['', true], ['static', true], ['declared', false]].map(([split, secret]) =>
+      ({split, ...publishLiteral(dir, `${split || 'plain'}-${secret}`, `routes nav:
+  tab home "/"${split === 'declared' ? ' split width=280 minWidth=600' : ''}:
+    detail "/detail"
+    sheet "/sheet" modal:
+      deep "/deep"
+  tab other "/other"
+component App:
+  state opener = "ready"
+  state draft = ""
+  action show(url: string):
+    nav = push(nav, url)
+  action leave:
+    nav = back(nav)
+  action switchTab:
+    nav = select(nav, "other")
+  action change(to: string):
+    opener = to
+  view:
+    main navigationKey=\`\${top(nav).id}\` position="relative" height=600:
+${split ? '' : '      dialog aria-label="Notice":\n        text "Notice"\n'}\
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=\`\${e.id}\`${split === 'static' ? ' navigationSplit=280' : ''}:
+            h1 "Home"
+${split ? '            dialog aria-label="Notice":\n              text "Notice"\n' : ''}\
+${secret ? '            input type="password" autocomplete="new-password" aria-label="Secret"\n' : ''}\
+            if opener != "removed":
+              for name in ["Open"] key=name:
+                column inert=(opener == "inert"):
+                  button name press=show("/detail") disabled=(opener == "disabled")
+            button "Sheet" press=show("/sheet")
+            input aria-label="Filter" bind=draft
+            button "Close" press=leave
+            button "Switch" press=switchTab
+        elif e.name == "sheet":
+          column navigationKey=\`\${e.id}\`:
+            button "Leave sheet" press=leave
+            button "Deep" press=show("/deep")
+            button "Again" press=show("/deep")
+        else:
+          column navigationKey=\`\${e.id}\`:
+            h1 \`Page \${e.name}\`
+            button \`Leave \${e.name}\` press=leave
+            for to in ["removed", "disabled", "inert", "ready"] key=to:
+              button to press=change(to)
+`, cli)}));
+    for (const site of sites) expect(site.ok, JSON.stringify(site.findings)).toBe(true);
+    for (const history of ['memory', 'hash']) {
+      const build = Bun.spawnSync([cli, '--static-web', 'build', join(dir, 'plain-false'),
+        '--out', join(dir, history), '--embed', '--history', history]);
+      expect(build.exitCode, build.stderr.toString()).toBe(0);
+    }
+  }, 120000);
+  afterAll(() => { if (dir) rmSync(dir, {recursive: true, force: true}); });
+
+  // The browser confirms a Back, or refuses it, when the test says so.
+  const hold = () => {
+    const traverse = navigation.traverseTo;
+    navigation.traverseTo = key => {
+      const committed = Promise.withResolvers();
+      self.arrive = () => traverse.call(navigation, key).finished;
+      self.refuse = () => committed.reject(new DOMException('Refused', 'AbortError'));
+      return {committed: committed.promise, finished: new Promise(() => {})};
+    };
+  };
+  test('only a dialog outside the pages needs the focus guard', async () => {
+    for (const site of sites) {
+      const html = await Bun.file(join(site.out, 'index.html')).text();
+      expect(html).toContain('Notice');
+      expect(html.includes('routeDialog')).toBe(!site.split);
+    }
+  });
+
+  for (const engine of ['chromium', 'firefox', 'webkit']) test(`${engine} Back without an earlier entry or traverseTo`, async () => {
+    const browser = await suiteBrowser(engine);
+    const heading = page => page.evaluate(() => document.querySelector('h1:focus')?.textContent);
+    try {
+      await inBrowser(browser, sites[0], 'precommit', async ({page, open, errors}) => {
+        await open('/detail');
+        await page.getByRole('button', {name: 'Leave detail'}).press('Enter');
+        expect(await heading(page)).toBe('Home');
+        expect(errors).toEqual([]);
+      });
+      for (const init of [() => { navigation.traverseTo = undefined; }, () => { delete window.navigation; }])
+        await inBrowser(browser, sites[0], 'precommit', async ({page, open, errors}) => {
+          await open('/');
+          const opener = page.getByRole('button', {name: 'Open'});
+          const leave = page.getByRole('button', {name: 'Leave detail'});
+          // A programmatic click opens the detail without first focusing the button.
+          await opener.evaluate(node => node.click());
+          await leave.press('Enter');
+          expect(await heading(page)).toBe('Home');
+          await opener.press('Enter');
+          await leave.press('Enter');
+          expect(await opener.evaluate(node => node.matches(':focus'))).toBe(true);
+          expect(new URL(page.url()).pathname).toBe('/');
+          expect(errors).toEqual([]);
+        }, {init});
+    } finally { await browser.close(); }
+  }, 30000);
+
+  test('the entry selected by Back owns its focus through another history write', async () => {
+    const browser = await suiteBrowser();
+    try {
+      await inBrowser(browser, sites[0], 'precommit', async ({page, open, errors}) => {
+        await open('/');
+        await page.getByRole('button', {name: 'Open'}).press('Enter');
+        await page.getByRole('button', {name: 'Leave detail'}).evaluate(node => {
+          node.focus();
+          node.click();
+          const state = navigation.currentEntry.getState();
+          navigation.updateCurrentEntry({state});
+          navigation.updateCurrentEntry({state});
+        });
+        expect(errors).toEqual([]);
+        expect(await page.evaluate(() => document.activeElement.textContent)).toBe('Open');
+        await page.evaluate(() => self.arrive());
+        await page.waitForURL(url => url.pathname === '/');
+      }, {init: hold});
+    } finally { await browser.close(); }
+  });
+
+  for (const engine of ['chromium', 'firefox', 'webkit']) for (const history of ['memory', 'hash']) {
+    test(`${engine} returns to the shadow tree's opener with ${history} history`, async () => {
+      const browser = await suiteBrowser(engine);
+      try {
+        const page = await browser.newPage();
+        const url = 'https://site.example/';
+        if (history === 'hash') await page.addInitScript(() => {
+          delete window.navigation;
+          self.returned = new Promise(done => addEventListener('hashchange', event => {
+            if (new URL(event.newURL).hash === '#/') done();
+          }));
+        });
+        await page.route(url + '**', route => route.request().url().endsWith('index.js')
+          ? route.fulfill({path: join(dir, history, 'index.js')})
+          : route.fulfill({contentType: 'text/html', body: '<!doctype html><div id="host"></div>'}));
+        await page.goto(url);
+        await page.evaluate(async () => { (await import('/index.js')).mount(document.querySelector('#host')); });
+        const opener = page.getByRole('button', {name: 'Open'});
+        await opener.press('Enter');
+        await page.getByRole('button', {name: 'Leave detail'}).press('Enter');
+        if (history === 'hash') await page.evaluate(() => self.returned);
+        expect(await opener.evaluate(node => document.querySelector('#host').shadowRoot.activeElement === node)).toBe(true);
+        expect(page.url()).toBe(history === 'hash' ? url + '#/' : url);
+      } finally { await browser.close(); }
+    }, 30000);
+  }
+
+  for (const engine of ['chromium', 'firefox', 'webkit']) test(engine, async () => {
+    const browser = await suiteBrowser(engine);
+    try {
+      for (const site of sites) await inBrowser(browser, site, 'precommit', async ({page, open, errors}) => {
+        const button = name => page.getByRole('button', {name, exact: true});
+        const focused = () => page.evaluate(() => {
+          const {tagName, ariaLabel, textContent} = document.activeElement;
+          return tagName === 'BODY' ? tagName : ariaLabel ?? textContent;
+        });
+        const show = async (opener, name) => {
+          await button(opener).press('Enter');
+          await button(`Leave ${name}`).waitFor();
+        };
+        const leave = async name => {
+          await button(`Leave ${name}`).press('Enter');
+          return focused();
+        };
+        const arrive = async () => {
+          await page.evaluate(() => self.arrive());
+          return focused();
+        };
+        const filter = page.getByRole('textbox', {name: 'Filter'});
+        await open('/');
+        for (const width of site.split ? [1280, 500] : [1280]) {
+          await page.setViewportSize({width, height: 720});
+          // Enter opens the detail again. That push replaces the Back.
+          await show('Open', 'detail');
+          expect(await leave('detail'), 'at once').toBe('Open');
+          await page.keyboard.press('Enter');
+          await button('Leave detail').waitFor();
+          expect(await leave('detail'), 'after the push').toBe('Open');
+          expect(await arrive()).toBe('Open');
+          expect(new URL(page.url()).pathname).toBe('/');
+          // The person moves on, and then types.
+          await show('Open', 'detail');
+          await leave('detail');
+          await filter.focus();
+          expect(await arrive()).toBe('Filter');
+          await page.keyboard.type('x');
+          expect(await filter.inputValue()).toBe('x');
+          await filter.fill('');
+        }
+        for (const change of ['removed', 'disabled', 'inert']) {
+          await show('Open', 'detail');
+          await button(change).click();
+          expect(await leave('detail'), change).toBe('Home');
+          expect(await arrive(), change).toBe('Home');
+          await show('Sheet', 'sheet');
+          await show('Deep', 'deep');
+          await button('ready').click();
+          expect(await leave('deep')).toBe('Deep');
+          expect(await arrive()).toBe('Deep');
+          expect(await leave('sheet')).toBe('Sheet');
+          expect(await arrive()).toBe('Sheet');
+        }
+        // The newly chosen opener replaces the one recorded on the first trip.
+        await show('Sheet', 'sheet');
+        for (const opener of ['Deep', 'Again']) {
+          await show(opener, 'deep');
+          expect(await leave('deep')).toBe(opener);
+          expect(await arrive()).toBe(opener);
+        }
+        // A second Back shows Home while the first still awaits the browser.
+        await show('Deep', 'deep');
+        await leave('deep');
+        expect(await leave('sheet')).toBe('Sheet');
+        await filter.focus();
+        expect(await arrive()).toBe('Filter');
+        expect(await arrive()).toBe('Filter');
+        // With the opener gone, the control that the person chose still counts.
+        await show('Open', 'detail');
+        await button('removed').click();
+        await leave('detail');
+        await filter.focus();
+        expect(await arrive()).toBe('Filter');
+        await show('Sheet', 'sheet');
+        await show('Deep', 'deep');
+        await button('ready').click();
+        await leave('deep');
+        await button('Leave sheet').focus();
+        expect(await arrive()).toBe('Leave sheet');
+        await leave('sheet');
+        await arrive();
+        // The browser refuses the Back. The page still shows the opener, which still works.
+        await show('Open', 'detail');
+        await leave('detail');
+        await page.evaluate(() => self.refuse());
+        expect(await focused()).toBe('Open');
+        await page.keyboard.press('Enter');
+        await button('Leave detail').waitFor();
+        await leave('detail');
+        expect(await arrive()).toBe('Open');
+        if (site.split) {
+          // A control of the list that stays beside the detail keeps the focus.
+          await page.setViewportSize({width: 1280, height: 720});
+          await show('Open', 'detail');
+          // The detail can take the focus a frame after it opens.
+          await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+          await filter.focus();
+          await filter.evaluate(node => {
+            self.events = [];
+            for (const type of ['blur', 'focus']) node.addEventListener(type, () => events.push(type));
+          });
+          await button('Close').evaluate(node => node.click());
+          expect(await focused()).toBe('Filter');
+          expect(await arrive()).toBe('Filter');
+          expect(await page.evaluate(() => events)).toEqual([]);
+          await show('Open', 'detail');
+          await filter.focus();
+          await button('Switch').evaluate(node => node.click());
+          expect(new URL(page.url()).pathname).toBe('/other');
+          expect(await focused()).not.toBe('Filter');
+        }
+        expect(errors).toEqual([]);
+      }, {init: hold});
+    } finally { await browser.close(); }
+  }, 120000);
+});
+
+describe('Back returns to the page after a dialog above it took the focus', () => {
+  let dir, sites;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'exact-dialog-focus-'));
+    const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
+    // A password keeps the keys of ordinary rows out of the browser's history.
+    sites = [false, true].map(secret => publishLiteral(dir, secret ? 'secret' : 'open', `routes nav:
+  home "/":
+    product "/product"
+    offers "/offers"
+component App:
+  action show(url: string):
+    nav = push(nav, url)
+  action leave:
+    nav = back(nav)
+  action suggest:
+    showModal("suggestions")
+  action done:
+    close("suggestions")
+  view:
+    main navigationKey=\`\${top(nav).id}\`:
+      dialog id="suggestions" aria-label="Suggestions":
+        button "Offers" press=show("/offers")
+        button "Leave" press=leave
+        button "Done" press=done
+      button "Suggest" press=suggest
+      for e in stack(nav) key=e.id:
+        column navigationKey=\`\${e.id}\`:
+          h1 \`Page \${e.name}\`
+          for name in ["Product"] key=name:
+            button name press=show("/product")
+${secret ? '      input type="password" autocomplete="new-password" aria-label="Secret"' : ''}
+`, cli));
+    for (const site of sites) expect(site.ok, JSON.stringify(site.findings)).toBe(true);
+  }, 120000);
+  afterAll(() => { if (dir) rmSync(dir, {recursive: true, force: true}); });
+
+  for (const engine of ['chromium', 'firefox', 'webkit']) test(engine, async () => {
+    const browser = await suiteBrowser(engine);
+    try {
+      for (const site of sites) await inBrowser(browser, site, 'precommit', async ({page, open, errors}) => {
+        const press = name => page.getByRole('button', {name, exact: true}).last().press('Enter');
+        const at = path => page.waitForFunction(path => location.pathname === path, path);
+        const focused = text => page.waitForFunction(text => document.activeElement.textContent === text, text);
+        await open('/');
+        await press('Product');
+        await at('/product');
+        await page.goBack();
+        await focused('Product');
+        // The dialog closes on the next page.
+        await press('Suggest');
+        await press('Offers');
+        await at('/offers');
+        await press('Done');
+        await page.goBack();
+        await at('/');
+        await focused('Product');
+        // A dialog that is still open keeps the focus.
+        await press('Suggest');
+        await press('Offers');
+        await at('/offers');
+        await page.goBack();
+        await at('/');
+        await focused('Offers');
+        await press('Offers');
+        await at('/offers');
+        await press('Leave');
+        await at('/');
+        await focused('Leave');
+        expect(errors).toEqual([]);
+      });
+    } finally { await browser.close(); }
+  }, 60000);
+});

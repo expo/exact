@@ -558,7 +558,8 @@
       ],
       "linkUnit": "exact_pkg_notifications_badge",
       "targetRefusals": {
-        "android": "Android has no call that sets the number on an icon. A launcher counts the notifications."
+        "android": "Android has no call that sets the number on an icon. A launcher counts the notifications.",
+        "windows": "Use iOS, macOS, Linux or the web to set the number on an icon."
       }
     },
     "dismiss": {
@@ -570,7 +571,7 @@
       ],
       "linkUnit": "exact_pkg_notifications_dismiss",
       "targetRefusals": {
-        "web": "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it."
+        "web": "Remove cancelLocal() on the web. iOS, macOS, Android, Linux and Windows support it."
       }
     },
     "events": {
@@ -584,7 +585,8 @@
       "targetRefusals": {
         "ios": "Remove pushEvents() or use Android or the web.",
         "linux": "Remove pushEvents() or use Android or the web.",
-        "macos": "Remove pushEvents() or use Android or the web."
+        "macos": "Remove pushEvents() or use Android or the web.",
+        "windows": "Remove pushEvents() or use Android or the web."
       }
     },
     "local": {
@@ -614,7 +616,8 @@
       ],
       "linkUnit": "exact_pkg_notifications_permission",
       "targetRefusals": {
-        "linux": "Use iOS, macOS, Android or the web to check or request permission. Linux lets the desktop decide whether to show a reminder."
+        "linux": "Use iOS, macOS, Android or the web to check or request permission. Linux and Windows show a reminder without a prompt.",
+        "windows": "Use iOS, macOS, Android or the web to check or request permission. Linux and Windows show a reminder without a prompt."
       }
     },
     "push": {
@@ -633,7 +636,8 @@
       ],
       "targetRefusals": {
         "linux": "Use iOS, Android or the web for push registration.",
-        "macos": "Use iOS, Android or the web for push registration."
+        "macos": "Use iOS, Android or the web for push registration.",
+        "windows": "Use iOS, Android or the web for push registration."
       }
     },
     "settings": {
@@ -646,7 +650,8 @@
       "linkUnit": "exact_pkg_notifications_settings",
       "targetRefusals": {
         "linux": "Remove notificationSettings() or use iOS, macOS or Android.",
-        "web": "Remove notificationSettings() or use iOS, macOS or Android."
+        "web": "Remove notificationSettings() or use iOS, macOS or Android.",
+        "windows": "Remove notificationSettings() or use iOS, macOS or Android."
       }
     },
     "show": {
@@ -658,8 +663,9 @@
       ],
       "linkUnit": "exact_pkg_notifications_show",
       "targetRefusals": {
-        "android": "iOS, macOS and the web report when a reminder appears. On Android and Linux, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder.",
-        "linux": "iOS, macOS and the web report when a reminder appears. On Android and Linux, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder."
+        "android": "iOS, macOS and the web report when a reminder appears. On Android, Linux and Windows, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder.",
+        "linux": "iOS, macOS and the web report when a reminder appears. On Android, Linux and Windows, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder.",
+        "windows": "iOS, macOS and the web report when a reminder appears. On Android, Linux and Windows, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder."
       }
     },
     "status": {
@@ -671,7 +677,8 @@
       ],
       "linkUnit": "exact_pkg_notifications_status",
       "targetRefusals": {
-        "linux": "Use iOS, macOS, Android or the web to check or request permission. Linux lets the desktop decide whether to show a reminder."
+        "linux": "Use iOS, macOS, Android or the web to check or request permission. Linux and Windows show a reminder without a prompt.",
+        "windows": "Use iOS, macOS, Android or the web to check or request permission. Linux and Windows show a reminder without a prompt."
       }
     },
     "wake": {
@@ -686,7 +693,8 @@
         "android": "Remove pushmessage or build a standalone iOS app with one window to receive silent pushes.",
         "linux": "Remove pushmessage or build a standalone iOS app with one window to receive silent pushes.",
         "macos": "Remove pushmessage or build a standalone iOS app with one window to receive silent pushes.",
-        "web": "Remove pushmessage or build a standalone iOS app with one window to receive silent pushes."
+        "web": "Remove pushmessage or build a standalone iOS app with one window to receive silent pushes.",
+        "windows": "Remove pushmessage or build a standalone iOS app with one window to receive silent pushes."
       }
     }
   },
@@ -769,8 +777,7 @@
     }
   },
   "targetRefusals": {
-    "tvos": "tvOS does not show interactive notification banners.",
-    "windows": "This host has no notification provider."
+    "tvos": "tvOS does not show interactive notification banners."
   },
   "version": "0.1.0",
   "views": {}

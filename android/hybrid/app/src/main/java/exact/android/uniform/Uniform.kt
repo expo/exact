@@ -32,6 +32,21 @@ private const val REST_MS = 1000L
 /** How often the pixels of pictures are let go while pages are drawn. A scroll brings many, and each is a megabyte. */
 private const val PIXELS_MS = 250L
 
+internal object DecoderNative {
+    /** Whether the renderer's library is here, which has these. */
+    @Volatile var isHere = false
+
+    /**
+     * Opens a picture, and reads its width and height, its type and whether it is opaque. It is [bytes], or what [file] has,
+     * a descriptor that this closes. 0 if only Java's decoder can read it.
+     */
+    @JvmStatic external fun open(bytes: ByteArray?, file: Int, read: IntArray): Long
+    /** The width and the height with only each [sample]th row and column. */
+    @JvmStatic external fun sampled(opened: Long, sample: Int): Long
+    /** Writes the picture into [bitmap], if there is one, and closes the file. */
+    @JvmStatic external fun decode(opened: Long, bitmap: Bitmap?): Boolean
+}
+
 internal object UniformNative {
     init {
         System.loadLibrary("exact_uniform")
@@ -232,6 +247,7 @@ internal class UniformPage {
             val covered = UniformNative.rest(view)
             letGo()
             givePixels(drawn)
+            images?.rest()
             screen?.fields?.rest()
             page?.fieldHost?.settle()
             if (covered) screen?.freeWindow()
@@ -256,6 +272,7 @@ internal class UniformPage {
         val opened = UniformNative.open(shaders(cache))
         if (opened != 0L) UniformScenes.join(session, opened, UniformNative.apply())
         view = opened
+        DecoderNative.isHere = opened != 0L
     }
 
     /** The host has a picture that it did not have before. */
