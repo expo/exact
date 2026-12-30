@@ -133,7 +133,7 @@ Check each package's entry for browser requirements.
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `takeStillPhoto`, `playbackLevel`, the `Viewfinder` view |
-| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `notificationStatus`, `requestNotificationPermission`, `notificationSettings`, `scheduleLocal`, `cancelLocal`, `notificationshow`, `notificationclick`, `pushSubscription`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
+| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `notificationStatus`, `requestNotificationPermission`, `notificationSettings`, `scheduleLocal`, `cancelLocal`, `notificationshow`, `notificationclick`, `pushmessage`, `pushSubscription`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
 | [`@exact/pencil`](#exactpencil) | Handle Apple Pencil double taps and squeezes on iPad | Refused |
@@ -2748,6 +2748,49 @@ The web camera stops when another route covers the view, it scrolls off
 screen, has no area, inherits `visibility: hidden`, or the page is hidden.
 A shutter press after a refusal retries the camera.
 
+On Android and the web, `settingschange` reports the picture size and
+nominal frame rate each time the preview opens a camera. The web sends
+another report when the video changes size. Android keeps the same
+preview buffer and reports a change of rate when recording starts or
+stops. Resizing the view alone crops or scales the same picture.
+Omit the handler on iOS.
+
+```contract
+use Viewfinder as camera-view, CameraReport, CameraFormat from "@exact/media"
+
+component App:
+  state formats: CameraFormat[] = []
+  state front = false
+  state status = "Waiting for camera"
+  action turn:
+    front = !front
+  action describe(info: CameraReport):
+    formats = info.capabilities.formats
+    status = `${info.settings.width} × ${info.settings.height}, ${info.settings.frameRate ?? 0} fps, maximum ${info.capabilities.frameRate?.max ?? 0} fps`
+  view:
+    scroll width="100%" height="100%":
+      camera-view facingMode=(front ? "user" : "environment") settingschange=describe width=320 height=240
+      text status
+      button "Turn" press=turn
+      for mode, i in formats.slice(0, 512).filter(f => f.width == 1280 && f.height == 720) key=i:
+        text `1280 × 720 at ${mode.frameRate.min}–${mode.frameRate.max} fps`
+```
+
+The example shows zero for an unknown rate. On Android,
+`settings.frameRate` is the upper limit of the current exposure range,
+or `none` if the camera gives no range. `settings.facingMode` is the
+direction the camera reports. A browser may omit it even when the app
+requested a particular camera. On the web, `capabilities.frameRate` comes
+from the track when it supplies both limits. Browsers give separate
+limits for size and rate, so `capabilities.formats` is empty.
+
+On Android, each entry in `info.capabilities.formats` has `width`,
+`height` and a `frameRate` range with `min` and `max`. Look for a range
+ending at 60 at the size you want to record. The camera must offer the
+range and an H.264 encoder must accept the size at that rate. The maximum
+across all sizes need not be available at the preview size. For the rate
+actually saved in a movie, read `RecordingOutput.frameRate`.
+
 #### Record video on Android
 
 The calls and the preview work on iOS too. On macOS, omit the `Viewfinder`
@@ -3394,6 +3437,7 @@ and on an ordinary tap.
 |---|---|---|
 | [`notificationshow`](#hear-that-a-reminder-appeared) | Standalone iOS, macOS, web and `exact test` | A local reminder appears while the page is visible |
 | [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS, macOS and web | The person activates a local reminder without a destination |
+| [`pushmessage`](#register-for-push) | Standalone iOS with one window | iOS delivers a silent push, even before a window opens |
 
 #### Hear a reminder tap
 
@@ -3655,8 +3699,8 @@ Unregistering applies to the app on this device. Remove the token
 from your server when the user opts out. The OS delivers visible alerts.
 See [Registering your app with APNs](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns).
 
-If your own Swift uses `CKSyncEngine`, add these entries to `app.json` for
-[background updates on iOS](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app).
+For [background updates on iOS](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app),
+add the grant and mode to `app.json` and rebuild the app.
 
 ```json
 {
@@ -3665,10 +3709,45 @@ If your own Swift uses `CKSyncEngine`, add these entries to `app.json` for
 }
 ```
 
-Keep your CloudKit settings and other grants. Rebuild the app so its
-`Info.plist` includes the mode. This setting alone runs no Contract action.
-iOS decides how often to wake the app and may never wake it. Read again
-when the app opens.
+A Swift module using `CKSyncEngine` needs only these entries alongside its
+CloudKit settings. To run a Contract action in a standalone iOS app with a
+single window, bind `pushmessage` on the outermost node of the root component.
+
+```contract
+use pushmessage, PushMessage from "@exact/notifications"
+
+component App:
+  state seen = ""
+  action receive(e: PushMessage):
+    seen = seen + e.data
+  view:
+    column pushmessage=receive:
+      text seen
+```
+
+Register with `subscribePush()` as above. Send a background push to the
+device token with `apns-push-type: background` and `apns-priority: 5`.
+Omit the alert, badge and sound.
+
+```json
+{"aps":{"content-available":1},"data":{"visitor":"arrived"}}
+```
+
+`e.data` is the JSON text of `data`, here `{"visitor":"arrived"}`. A missing
+value gives the text `null`. The action runs without user activation. If iOS
+starts the app in the background, the first window takes over the same session
+and shows the updated state.
+
+Use a declared HTTP source to send a request before the window opens. The
+[example app](packages/notifications/tests/wake/app.contract) queues a POST
+to a local server for each delivery. Exact waits up to 25 seconds for the
+sends issued by the push action, including time spent in the queue, before
+answering iOS. A mutation sent by that action can update state in `then`
+or `on failed`. Those handlers run after the push action returns, so Exact
+refuses further sends from them. Start each request in the push action or
+wait for a window. Keep sends to `app.ts` in a window action because the
+worker starts with the window.
+Delivery is best effort, so refresh when the app opens too.
 
 #### Exchange a native token for an Expo push token
 

@@ -222,7 +222,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         InitialColour,
         Input(String),
         DateStep,
-        MarkdownPills,
+
         Format,
         Frame(String),
         FrameCommand(String),
@@ -270,12 +270,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         if let Some(step) = exact_core_plan::unkept_date_step(p, &node) {
             let site = AdmissionSite::NodeBinding(NodesId(i as u32), step);
             record(Gap::DateStep, site);
-        }
-        if let Some(id) = crate::atoms::markdown_pills(p, &node) {
-            record(
-                Gap::MarkdownPills,
-                AdmissionSite::NodeBinding(NodesId(i as u32), id),
-            );
         }
         for b in exact_core_plan::node_bindings(p, &node) {
             if exact_core_plan::visibility::declaration(&b) {
@@ -706,11 +700,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.iframe".into(),
                 message,
                 r#"Use an HTTPS source with a `partition`, or an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts". It takes the load, navigate, currententrychange, navigatesuccess and navigateerror handlers, message with `messageOrigins`, and newwindow with a `partition`."#.into(),
-            ),
-            Gap::MarkdownPills => (
-                "prop.markup".into(),
-                r#"Android draws the `atoms` of a plain `textarea` and not of one with `markup="markdown"`."#.into(),
-                "Remove `markup` to keep the pills, or remove `atoms` and `atomFaces` to keep the Markdown styles.".into(),
             ),
             Gap::Format => (
                 "command.format".into(),
