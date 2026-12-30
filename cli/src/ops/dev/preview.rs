@@ -234,6 +234,20 @@ mod tests {
     #[cfg(target_os = "macos")]
     use std::path::PathBuf;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn oversized_preview_messages_are_refused_before_reading_the_body() {
+        use std::io::Write;
+        let (mut sender, reader) = UnixStream::pair().unwrap();
+        for size in [64_i64 * 1024 * 1024 + 1, i64::MIN] {
+            sender.write_all(&size.to_be_bytes()).unwrap();
+        }
+        drop(sender);
+        for _ in 0..2 {
+            assert!(Handoff::receive(&reader).unwrap_err().contains("64 MiB"));
+        }
+    }
+
     #[test]
     fn ios_preview_setup_requires_a_provider_in_the_selected_sample() {
         let app = tempfile::tempdir().unwrap();
@@ -452,7 +466,7 @@ func threeWords(_ folder: URL) throws {
         fs::write(&source, "").unwrap();
         assert_eq!(
             fixture(&app, "words", "empty").unwrap(),
-            source.canonicalize().unwrap()
+            app.join("modules/words/previews/empty.swift")
         );
         let outside = module.join("other.swift");
         fs::write(&outside, "").unwrap();
@@ -473,7 +487,38 @@ func threeWords(_ folder: URL) throws {
     #[test]
     #[ignore = "opens two previews on the Simulator named by EXACT_SIM"]
     fn simulator_memory_previews() {
-        memory_previews(Some(std::env::var("EXACT_SIM").unwrap()))
+        const CHILD: &str = "EXACT_MEMORY_PREVIEW_TEST";
+        if std::env::var_os(CHILD).is_some() {
+            return memory_previews(Some(std::env::var("EXACT_SIM").unwrap()));
+        }
+        let test = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--nocapture",
+                "--exact",
+                std::thread::current().name().unwrap(),
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let log = String::from_utf8(test.stderr).unwrap();
+        eprint!("{log}");
+        assert!(test.status.success());
+        let save = log
+            .split_once("layout save")
+            .unwrap()
+            .1
+            .split_once("layout applied")
+            .unwrap()
+            .0;
+        assert!(
+            !save.contains("linking Swift") && !save.contains("relinking"),
+            "{save}"
+        );
+        assert!(
+            save.contains("reusing the linked simulator executable"),
+            "{save}"
+        );
     }
 
     #[cfg(target_os = "macos")]
@@ -482,7 +527,7 @@ func threeWords(_ folder: URL) throws {
         use std::time::{Duration, Instant};
 
         let app = tempfile::tempdir().unwrap();
-        let root = &app.path().canonicalize().unwrap();
+        let root = app.path();
         let write = |file: &str, value: &str| {
             let path = root.join(file);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -532,6 +577,12 @@ func threeWords(_ folder: URL) throws {
         return "\(words.count)"#);
         let host = if sim.is_some() { "ios" } else { "macos" };
         write(&format!("modules/words/{host}/Words.swift"), &provider);
+        enum Step {
+            Save,
+            InterruptedSave,
+            Reset,
+        }
+        use Step::*;
         let open = |name: &str| {
             let sim = sim.as_deref();
             let mut ios = IosRunner::new(root.to_owned());
@@ -539,7 +590,8 @@ func threeWords(_ folder: URL) throws {
             let mut inputs = InputWatch::new(root);
             ios.preview = Some(name.into());
             mac.preview = Some(name.into());
-            move |reset: bool| -> Result<(PathBuf, u32), String> {
+            move |step: Step| -> Result<(PathBuf, u32), String> {
+                let reset = matches!(step, Reset);
                 if let Some(sim) = &sim {
                     if ios.store.is_none() {
                         let host = ios
@@ -548,6 +600,20 @@ func threeWords(_ folder: URL) throws {
                         ios.stamp_and_launch(host).map_err(|e| e.to_string())?;
                     } else {
                         let changes = [root.join("app.contract")].into_iter().collect();
+                        if matches!(step, InterruptedSave) {
+                            let sim = ios.active_sim.clone().unwrap();
+                            ios.active_sim.as_mut().unwrap().udid = "missing-simulator".into();
+                            let error = ios.reload(Some(&changes)).unwrap_err().to_string();
+                            ios.active_sim = Some(sim);
+                            assert!(error.contains("missing-simulator"), "{error}");
+                            let generations = fs::read_dir(&ios.run_root)
+                                .unwrap()
+                                .map(|e| e.unwrap().file_name())
+                                .filter(|name| name.to_string_lossy().starts_with("gen-"))
+                                .collect::<Vec<_>>();
+                            let live = ios.current_dir.as_ref().unwrap().file_name().unwrap();
+                            assert_eq!(generations, [live], "{error}");
+                        }
                         ios.reload((!reset).then_some(&changes))
                             .map_err(|e| e.to_string())?;
                     }
@@ -582,9 +648,9 @@ func threeWords(_ folder: URL) throws {
             (folder, pid)
         };
         let mut empty = open("Empty");
+        let zero = seen(empty(Save).unwrap(), "0 ");
         let mut three = open("Three words");
-        let zero = seen(empty(false).unwrap(), "0 ");
-        seen(three(false).unwrap(), "3 one,two,three");
+        seen(three(Save).unwrap(), "3 one,two,three");
         write(
             "app.contract",
             &source.replace(
@@ -592,13 +658,15 @@ func threeWords(_ folder: URL) throws {
                 "  task exercise mount:\n    after(100, archiveFirst)\n  action archiveFirst:",
             ),
         );
-        let (archived, _) = seen(three(false).unwrap(), "2 two,three");
+        let (archived, _) = seen(three(Save).unwrap(), "2 two,three");
         fs::remove_file(archived.join("seen")).unwrap();
         write("app.contract", &source.replace("padding=24", "padding=8"));
-        let (_, pid) = seen(three(false).unwrap(), "2 two,three");
+        eprintln!("layout save");
+        let (_, pid) = seen(three(InterruptedSave).unwrap(), "2 two,three");
+        eprintln!("layout applied");
         fs::remove_file(root.join("opened")).unwrap();
         write(file, "import Foundation\nfunc threeWords(_ db: OpaquePointer) throws { throw NSError(domain: \"seed failed\", code: 1) }");
-        let error = three(true).unwrap_err();
+        let error = three(Reset).unwrap_err();
         assert!(
             error.contains("seed failed")
                 && error.contains("words/threeWords")
@@ -608,9 +676,9 @@ func threeWords(_ folder: URL) throws {
         assert!(pid_alive(pid));
         assert!(!root.join("opened").exists());
         write(file, fixture);
-        seen(three(true).unwrap(), "3 one,two,three");
+        seen(three(Reset).unwrap(), "3 one,two,three");
         assert!(pid_alive(zero.1));
         fs::remove_file(zero.0.join("seen")).unwrap();
-        seen(empty(false).unwrap(), "0 ");
+        seen(empty(Save).unwrap(), "0 ");
     }
 }

@@ -64,6 +64,13 @@ pub(super) struct Modules {
     checkout_pack: Option<PathBuf>,
     executable: module_pack::SimulatorLink,
     preview_id: Option<String>,
+    staged: Option<Box<StagedPreview>>,
+}
+
+// Simulator entitlements bind the executable to the identifier it was linked for.
+struct StagedPreview {
+    id: String,
+    executable: module_pack::SimulatorLink,
 }
 
 pub(super) struct Linked {
@@ -109,11 +116,17 @@ impl Modules {
                 setup: None,
             });
         }
-        let id = if preview.is_some() {
-            self.preview_id
-                .clone()
-                .filter(|_| !stage)
-                .unwrap_or_else(|| format!("org.exact.preview.{}", super::run_id()))
+        let new_id = || format!("org.exact.preview.{}", super::run_id());
+        let id = if stage {
+            let staged = self.staged.get_or_insert_with(|| {
+                Box::new(StagedPreview {
+                    id: new_id(),
+                    executable: module_pack::SimulatorLink::default(),
+                })
+            });
+            staged.id.clone()
+        } else if preview.is_some() {
+            self.preview_id.clone().unwrap_or_else(new_id)
         } else {
             bundle_id(app, host).ok_or("Set app.id in app.json for the simulator build.")?
         };
@@ -130,14 +143,20 @@ impl Modules {
             return;
         }
         if success {
-            self.close_preview(sim);
-            self.preview_id = Some(id.into());
+            if let Some(old) = self.preview_id.replace(id.into()) {
+                Self::uninstall(sim, &old);
+                if let Some(staged) = &mut self.staged {
+                    staged.id = old;
+                    std::mem::swap(&mut self.executable, &mut staged.executable);
+                }
+            }
         } else {
             Self::uninstall(sim, id);
         }
     }
 
     pub(super) fn close_preview(&mut self, sim: &str) {
+        self.staged = None;
         if let Some(id) = self.preview_id.take() {
             Self::uninstall(sim, &id);
         }
@@ -177,6 +196,11 @@ impl Modules {
             self.checkout_pack = Some(pack.clone());
             (pack, None, None)
         };
+        let executable = self
+            .staged
+            .as_ref()
+            .filter(|staged| staged.id == id)
+            .map_or(&self.executable, |staged| &staged.executable);
         assemble_selection(
             &StampRequest {
                 app_dir: app,
@@ -193,7 +217,7 @@ impl Modules {
                 part_pin: pin.as_ref(),
             },
             Tools {
-                link: Some(&|input| self.executable.link(input)),
+                link: Some(&|input| executable.link(input)),
                 icons: Some(module_pack::stamp_icons),
                 prepare_signer: Some(&|_| sign::simulator(true)),
                 archive: false,

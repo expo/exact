@@ -7,12 +7,11 @@ pub fn fixture(app: &Path, module: &str, function: &str) -> Result<PathBuf, Stri
     let fail = |e: std::io::Error| format!("Preview setup {}: {e}", path.display());
     let source = path.canonicalize().map_err(fail)?;
     let previews = dir.canonicalize().map_err(fail)?.join("previews");
-    if !source.starts_with(previews) {
-        return Err(format!(
-            "Keep preview setup {module}/{function} inside modules/{module}/previews."
-        ));
-    }
-    Ok(source)
+    // Snapshot the resolved file under the app's spelling of a linked module.
+    let relative = source.strip_prefix(previews).map_err(|_| {
+        format!("Keep preview setup {module}/{function} inside modules/{module}/previews.")
+    })?;
+    Ok(dir.join("previews").join(relative))
 }
 
 impl Packages {
@@ -85,7 +84,7 @@ impl Packages {
                 && provider.library.is_none()
                 && self.preview_database.as_ref() != Some(name)
             {
-                "\nextension ExactModuleContext { var previewDatabase: OpaquePointer? { nil } }\n"
+                "\nimport ExactAppModules\nextension ExactModuleContext { var previewDatabase: OpaquePointer? { nil } }\n"
             } else {
                 ""
             };
