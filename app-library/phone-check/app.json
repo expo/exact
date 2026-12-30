@@ -4,6 +4,11 @@
     "id": "dev.exact.phonecheck",
     "name": "Phone Check"
   },
+  "apple": {
+    "permissions": {
+      "NSFaceIDUsageDescription": "Confirm your identity to read the Exact phone-check secret."
+    }
+  },
   "host": {
     "ios": { "minimumOS": "18.0" },
     "macos": { "minimumOS": "15.0" },

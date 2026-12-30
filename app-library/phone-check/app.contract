@@ -29,6 +29,7 @@ component App:
         button "5. Secure Enclave / StrongBox Keys" press=run("enclave") testId="enclave"
         button "6. Files, Assets, Blocking & Watch" press=run("files") testId="files"
         button "7. Register & Inspect Background Tasks" press=run("background") testId="background"
+        button "8. Document Picker (SAF / UIDocumentPicker)" press=run("picker") testId="picker"
         button "Run bgRefresh directly" press=runBgRefresh testId="bg-refresh"
         button "Run bgProcess directly" press=runBgProcess testId="bg-process"
         text match bgRefreshOut { case some(v) => v, case none => "" } testId="bg-refresh-out"

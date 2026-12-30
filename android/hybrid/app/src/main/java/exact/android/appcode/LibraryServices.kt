@@ -43,6 +43,7 @@ import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECPoint
 import java.security.spec.ECPublicKeySpec
+import java.security.spec.MGF1ParameterSpec
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -53,6 +54,8 @@ import javax.crypto.KeyAgreement
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.OAEPParameterSpec
+import javax.crypto.spec.PSource
 import javax.crypto.spec.SecretKeySpec
 
 internal const val LIBRARY_SERVICES = true
@@ -369,15 +372,15 @@ internal class AndroidNativeSecrets(
                     builder.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
                     builder.setInvalidatedByBiometricEnrollment(true)
                 }
-                4 -> builder.setUserAuthenticationParameters(5, KeyProperties.AUTH_DEVICE_CREDENTIAL)
+                4 -> builder.setUserAuthenticationParameters(15, KeyProperties.AUTH_DEVICE_CREDENTIAL)
                 else -> builder.setUserAuthenticationParameters(
-                    5,
+                    15,
                     KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL,
                 )
             }
         } else {
             @Suppress("DEPRECATION")
-            builder.setUserAuthenticationValidityDurationSeconds(if (policy == 2 || policy == 3) -1 else 5)
+            builder.setUserAuthenticationValidityDurationSeconds(if (policy == 2 || policy == 3) -1 else 15)
         }
         val gen = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore")
         gen.initialize(builder.build())
@@ -398,8 +401,9 @@ internal class AndroidNativeSecrets(
         } else {
             val entry = getOrCreateRsaWrapKey(unlockPolicy)
             val dek = ByteArray(32).also { rng.nextBytes(it) }
+            val oaep = OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA1, PSource.PSpecified.DEFAULT)
             val wrap = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
-            wrap.init(Cipher.ENCRYPT_MODE, entry.certificate.publicKey)
+            wrap.init(Cipher.ENCRYPT_MODE, entry.certificate.publicKey, oaep)
             val wrapped = wrap.doFinal(dek)
             val dataCipher = Cipher.getInstance("AES/GCM/NoPadding")
             dataCipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(dek, "AES"))
@@ -446,9 +450,10 @@ internal class AndroidNativeSecrets(
                 val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
                 val entry = ks.getEntry(rsaAlias(storedPolicy), null) as? KeyStore.PrivateKeyEntry
                     ?: return null
+                val oaep = OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA1, PSource.PSpecified.DEFAULT)
                 val unwrap = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
                 val dek = if (storedPolicy == 2 || storedPolicy == 3) {
-                    unwrap.init(Cipher.DECRYPT_MODE, entry.privateKey)
+                    unwrap.init(Cipher.DECRYPT_MODE, entry.privateKey, oaep)
                     val authed = prompts.authenticate(
                         scope,
                         effectivePolicy,
@@ -459,7 +464,7 @@ internal class AndroidNativeSecrets(
                     c.doFinal(raw, 4, wrappedLen)
                 } else {
                     prompts.authenticate(scope, effectivePolicy, promptWords, null)
-                    unwrap.init(Cipher.DECRYPT_MODE, entry.privateKey)
+                    unwrap.init(Cipher.DECRYPT_MODE, entry.privateKey, oaep)
                     unwrap.doFinal(raw, 4, wrappedLen)
                 }
                 val dataCipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -524,16 +529,16 @@ internal class AndroidHardwareKeys(
                             builder.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
                             builder.setInvalidatedByBiometricEnrollment(true)
                         }
-                        4 -> builder.setUserAuthenticationParameters(5, KeyProperties.AUTH_DEVICE_CREDENTIAL)
+                        4 -> builder.setUserAuthenticationParameters(15, KeyProperties.AUTH_DEVICE_CREDENTIAL)
                         else -> builder.setUserAuthenticationParameters(
-                            5,
+                            15,
                             KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL,
                         )
                     }
                 } else {
                     @Suppress("DEPRECATION")
                     builder.setUserAuthenticationValidityDurationSeconds(
-                        if (unlockPolicy == 2 || unlockPolicy == 3) -1 else 5,
+                        if (unlockPolicy == 2 || unlockPolicy == 3) -1 else 15,
                     )
                 }
             }
@@ -887,6 +892,7 @@ internal class LibraryServicesHost(
     } catch (e: ServiceCallException) {
         encodeError(e.code, e.message ?: e.code)
     } catch (t: Throwable) {
+        Log.w(TAG, "Android service op $op failed", t)
         encodeError("E_UNAVAILABLE", t.message ?: t.javaClass.simpleName)
     }
 

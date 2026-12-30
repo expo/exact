@@ -9,24 +9,25 @@ Small release app exercising the compiled app-code capabilities that require a p
 5. **Secure Enclave / StrongBox Keys** — creates two hardware-backed P-256 keys, reports `hardware_backed` and `strong_box`, signs a challenge, performs ECDH `agree` between both keys, and deletes them.
 6. **Files, Assets, Blocking & Watch** — inspects `files::dirs()`, reads bundled `assets/probe.txt`, performs native `std::fs` I/O on `exact_app::blocking(...)`, and verifies `files::watch(...)` delivers an OS change event.
 7. **Background Tasks** — reports `background::availability()`, registers refresh (`bgRefresh`) and processing (`bgProcess`) tasks, schedules a refresh request, and prints any headless wake timestamps recorded in `files::private`.
+8. **Document Picker** — opens the system document picker (`UIDocumentPickerViewController` on iOS, Storage Access Framework `ACTION_OPEN_DOCUMENT` on Android), activates the returned bookmark/URI lease via `files::open_picked`, reads its contents through standard Rust file I/O (or detached POSIX fd on Android), and releases the lease.
 
 ## Build and install
 
 From the repository root:
 
 ```sh
-# iPhone (unsigned release — sign with your team profile before installing on device)
-exact build ios --release --unsigned app-library/phone-check
+# iPhone (unsigned arm64 release — sign with your team profile before installing on device)
+exact-apple-tool build device core --app app-library/phone-check/app.contract
 
-# Android (release APK)
-exact build android --release app-library/phone-check
+# Android (release APK signed with the debug/test key)
+(cd app-library/phone-check && exact build android --release)
 ```
 
 ## Triggering a background wake on device
 
 - **iOS (LLDB attached while backgrounded):**
   ```lldb
-  e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"dev.exact.phonecheck.exact.bg.refresh"]
+  e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"dev.exact.phonecheck.refresh"]
   ```
 - **Android (ADB):**
   ```sh

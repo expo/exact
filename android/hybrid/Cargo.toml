@@ -425,6 +425,10 @@ name = "orientation_requests"
 path = "tests/orientation_requests.rs"
 
 [[test]]
+name = "phone_check_emulator"
+path = "tests/phone_check_emulator.rs"
+
+[[test]]
 name = "predictive_back"
 path = "tests/predictive_back/main.rs"
 

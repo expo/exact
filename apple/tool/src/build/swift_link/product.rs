@@ -348,6 +348,19 @@ pub(super) fn link_and_finalize(
     }
     opts.minimum_os = ctx.minimum_os.to_owned();
     ctx.own.apply_plist(&mut opts);
+    if ctx.own.config.app_services.secrets {
+        if let Some(desc) = ctx
+            .manifest
+            .json
+            .pointer("/apple/permissions/NSFaceIDUsageDescription")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        {
+            opts.usage_descriptions
+                .entry("NSFaceIDUsageDescription".into())
+                .or_insert_with(|| desc.to_owned());
+        }
+    }
     widgets::package(ctx, &mut opts, &entitlements)?;
     widgets::shortcuts(
         &ctx.own.packages,

@@ -30,7 +30,7 @@ internal class BgCancelHandle(private var raw: Long) {
     }
 }
 
-internal class LibraryBackgroundService : JobService() {
+class LibraryBackgroundService : JobService() {
     private val activeCancels = ConcurrentHashMap<Int, BgCancelHandle>()
     private val executor = Executors.newCachedThreadPool { r ->
         Thread(r, "ExactLibBg").apply { isDaemon = true }

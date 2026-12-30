@@ -15,6 +15,7 @@ struct PhoneCheck {
 exact_app::export!(PhoneCheck: runProbe, bgRefresh, bgProcess);
 
 fn ok(status: &str, detail: String) -> Result<ProbeResult, Error> {
+    eprintln!("PHONE_CHECK {status} | {detail}");
     Ok(ProbeResult {
         status: status.into(),
         detail,
@@ -30,6 +31,7 @@ impl PhoneCheck {
             "face" => self.probe_face_unlock().await,
             "enclave" => self.probe_hardware_keys().await,
             "files" => self.probe_files().await,
+            "picker" => self.probe_picker().await,
             "background" => self.probe_background().await,
             other => Err(Error::code("E_UNKNOWN", other)),
         }
@@ -115,7 +117,10 @@ impl PhoneCheck {
                 task.end();
                 format!("begin_background_task OK (remaining={rem})")
             }
-            Err(err) => format!("begin_background_task refused [{}]: {}", err.code, err.message),
+            Err(err) => format!(
+                "begin_background_task refused [{}]: {}",
+                err.code, err.message
+            ),
         };
         let events = self.life_events.get().join(",");
         ok(
@@ -146,6 +151,7 @@ impl PhoneCheck {
     }
 
     async fn probe_face_unlock(&self) -> Result<ProbeResult, Error> {
+        let t0 = Instant::now();
         let opts = secrets::Options::new()
             .accessible(secrets::Accessible::WhenPasscodeSetThisDeviceOnly)
             .unlock(secrets::UnlockPolicy::UserPresence)
@@ -154,14 +160,19 @@ impl PhoneCheck {
         let got = secrets::read_with("face_secret", &opts)
             .await?
             .ok_or_else(|| Error::code("E_MISSING", "face_secret missing"))?;
+        let elapsed_ms = t0.elapsed().as_millis();
         secrets::delete_with("face_secret", &opts).await?;
         ok(
             "FACE UNLOCK OK",
-            format!("value={}", String::from_utf8_lossy(&got)),
+            format!(
+                "value={} | elapsed={elapsed_ms}ms",
+                String::from_utf8_lossy(&got)
+            ),
         )
     }
 
     async fn probe_hardware_keys(&self) -> Result<ProbeResult, Error> {
+        let t0 = Instant::now();
         let opts = secrets::keys::KeyOptions::new()
             .accessible(secrets::Accessible::WhenUnlockedThisDeviceOnly)
             .prompt("Sign phone-check challenge");
@@ -170,6 +181,7 @@ impl PhoneCheck {
         let sig = secrets::keys::sign("enclave_key", b"exact-phone-challenge", &opts).await?;
         let s1 = secrets::keys::agree("enclave_key", &k2.public_key, &opts).await?;
         let s2 = secrets::keys::agree("peer_key", &k1.public_key, &opts).await?;
+        let elapsed_ms = t0.elapsed().as_millis();
         let agree_ok = s1 == s2 && s1.len() == 32;
         secrets::keys::delete("enclave_key", &opts).await?;
         secrets::keys::delete("peer_key", &opts).await?;
@@ -179,7 +191,7 @@ impl PhoneCheck {
         ok(
             "HARDWARE KEYS OK",
             format!(
-                "hw={} strongbox={} | pub={}B sig={}B | ecdh_match=true",
+                "hw={} strongbox={} | pub={}B sig={}B | ecdh_match=true | elapsed={elapsed_ms}ms",
                 k1.hardware_backed,
                 k1.strong_box,
                 k1.public_key.len(),
@@ -189,12 +201,12 @@ impl PhoneCheck {
     }
 
     async fn probe_files(&self) -> Result<ProbeResult, Error> {
+        let t0 = Instant::now();
         let dirs = files::dirs().await?;
         let asset = files::asset_string("probe.txt").await?;
         let path = dirs.data.join("blocking-probe.txt");
         let written = blocking(move || {
-            std::fs::write(&path, b"blocking-ok")
-                .and_then(|()| std::fs::read_to_string(&path))
+            std::fs::write(&path, b"blocking-ok").and_then(|()| std::fs::read_to_string(&path))
         })
         .await
         .map_err(|e| Error::code("E_THREAD", e.to_string()))?
@@ -214,18 +226,73 @@ impl PhoneCheck {
             .flatten()
             .is_some();
         drop(watcher);
+        let elapsed_ms = t0.elapsed().as_millis();
 
         ok(
             "FILES OK",
             format!(
-                "data={} | asset={} | blocking={written} | watch_event={saw_event}",
+                "data={} | asset={} | blocking={written} | watch_event={saw_event} | elapsed={elapsed_ms}ms",
                 dirs.data.display(),
                 asset.trim()
             ),
         )
     }
 
+    async fn probe_picker(&self) -> Result<ProbeResult, Error> {
+        let t0 = Instant::now();
+        let items = files::pick(&files::PickOptions::default()).await?;
+        let first = items
+            .first()
+            .ok_or_else(|| Error::code("E_EMPTY", "no file selected"))?;
+        let opened = files::open_picked(&first.token, false).await?;
+        let bytes = if let Some(path) = opened.path.clone() {
+            blocking(move || std::fs::read(&path))
+                .await
+                .map_err(|e| Error::code("E_THREAD", e.to_string()))?
+                .map_err(|e| Error::code("E_IO", e.to_string()))?
+        } else if let Some(fd) = opened.fd {
+            #[cfg(unix)]
+            {
+                use std::io::Read;
+                use std::os::unix::io::FromRawFd;
+                blocking(move || {
+                    // SAFETY: `open_picked` detached this POSIX fd for this call's exclusive read.
+                    let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
+                    let mut buf = Vec::new();
+                    file.read_to_end(&mut buf)?;
+                    Ok::<_, std::io::Error>(buf)
+                })
+                .await
+                .map_err(|e| Error::code("E_THREAD", e.to_string()))?
+                .map_err(|e| Error::code("E_IO", e.to_string()))?
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = fd;
+                return Err(Error::code("E_UNSUPPORTED", "fd open requires unix"));
+            }
+        } else {
+            return Err(Error::code(
+                "E_IO",
+                "picked handle returned neither path nor fd",
+            ));
+        };
+        let elapsed_ms = t0.elapsed().as_millis();
+        opened.close();
+        let preview = String::from_utf8_lossy(&bytes);
+        let snippet: String = preview.trim().chars().take(32).collect();
+        ok(
+            "PICKER OK",
+            format!(
+                "name={} | bytes={} | text={snippet} | elapsed={elapsed_ms}ms",
+                first.name,
+                bytes.len()
+            ),
+        )
+    }
+
     async fn probe_background(&self) -> Result<ProbeResult, Error> {
+        let t0 = Instant::now();
         let avail = background::availability().await?;
         background::register(
             "refresh",
@@ -243,7 +310,7 @@ impl PhoneCheck {
         .await?;
         background::request(
             "refresh",
-            &background::RequestSpec::default().earliest(Duration::from_secs(15 * 60)),
+            &background::RequestSpec::default().earliest(Duration::from_millis(1)),
         )
         .await?;
         let log = files::private::read("bg-log.txt")
@@ -251,10 +318,15 @@ impl PhoneCheck {
             .and_then(|b| String::from_utf8(b).ok())
             .unwrap_or_default();
         let wakes = log.lines().count();
+        let elapsed_ms = t0.elapsed().as_millis();
         ok(
-            if wakes > 0 { "BG WOKE OK" } else { "BG REGISTERED OK" },
+            if wakes > 0 {
+                "BG WOKE OK"
+            } else {
+                "BG REGISTERED OK"
+            },
             format!(
-                "lifetime={} ({}) | wakes={wakes} [{}]",
+                "lifetime={} ({}) | wakes={wakes} [{}] | elapsed={elapsed_ms}ms",
                 avail.lifetime,
                 avail.reason,
                 log.replace('\n', "; ")
