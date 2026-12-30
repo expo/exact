@@ -607,10 +607,16 @@ component WatchTrains:
   resource loc = defaultLocation() as shape Location
   resource st = station("mv", loc) as shape Station
   resource note = liveNote() as shape string
+  mutation saved as shape string
+  action keep:
+    send saved = keepTrain("t1")
   view:
     column gap=4:
       text st.name
       text note
+      button "Keep" press=keep
+      if saved != null:
+        text saved
 "#,
     )
     .unwrap();
@@ -620,7 +626,7 @@ component WatchTrains:
             r#"use exact_app::{{http, Error}};
 use exact_types::{{Location, NextTrainsEntry, NextTrainsProps, Station, WidgetDeparture}};
 
-exact_app::export!(App: defaultLocation, station, liveNote, nextTrains);
+exact_app::export!(App: defaultLocation, station, liveNote, keepTrain, nextTrains);
 
 #[derive(Default)]
 struct App;
@@ -642,6 +648,10 @@ impl App {{
     async fn live_note(&self) -> Result<String, Error> {{
         let reply = http::get("http://127.0.0.1:{port}/watch").send().await?;
         Ok(String::from_utf8_lossy(&reply.body).into_owned())
+    }}
+
+    async fn keep_train(&self, id: String) -> Result<String, Error> {{
+        Ok(format!("Kept {{id}}"))
     }}
 
     async fn next_trains(&self, now: f64) -> Result<Vec<NextTrainsEntry>, Error> {{
@@ -790,11 +800,19 @@ impl App {{
     }}
     if let next = try await driver.send(.shown(frame.ack)) {{ frame = next }}
     var iter = stream.makeAsyncIterator()
+    var pressed = false
     for _ in 0..<20 {{
       let texts = frame.items.map(\.title)
       if texts.contains("Mountain View") && texts.contains("WatchLiveOK") {{
-        print("WATCH_OK:" + texts.joined(separator: "|"))
-        return
+        if texts.contains("Kept t1") {{
+          print("WATCH_OK:" + texts.joined(separator: "|"))
+          return
+        }}
+        if !pressed, let button = frame.items.first(where: {{ $0.title == "Keep" }}) {{
+          pressed = true
+          if let next = try await driver.send(.press(button.target)) {{ frame = next }}
+          continue
+        }}
       }}
       _ = await iter.next()
       if let next = try await driver.send(.library) {{
@@ -857,7 +875,7 @@ impl App {{
     )
     .unwrap();
     assert!(
-        watch_out.contains("WATCH_OK:Mountain View|WatchLiveOK"),
+        watch_out.contains("WATCH_OK:Mountain View|WatchLiveOK|Keep|Kept t1"),
         "{watch_out}"
     );
 

@@ -8,13 +8,13 @@ private final class Form: NSView {
 }
 
 @main struct MacReadingEdits {
-  struct Change: Decodable {
+  struct Change<T: Decodable>: Decodable {
     enum CodingKeys: String, CodingKey {
       case event = "exact:event"
       case args
     }
     let event: String
-    let args: [ReadingDocument]
+    let args: [T]
   }
 
   @MainActor static func main() throws {
@@ -24,10 +24,17 @@ private final class Form: NSView {
       styleMask: [.titled], backing: .buffered, defer: false)
     var edits = [ReadingDocument]()
     var submissions = [ReadingDocument]()
+    var requests = [ReadingSelection]()
     var sizes = [CGSize]()
     let events = ExactNativeEvents(
       emit: { _, value in
-        let change = try! JSONDecoder().decode(Change.self, from: Data(value.utf8))
+        let data = Data(value.utf8)
+        if let request = try? JSONDecoder().decode(Change<ReadingSelection>.self, from: data) {
+          precondition(request.event == "editReading")
+          requests.append(request.args[0])
+          return
+        }
+        let change = try! JSONDecoder().decode(Change<ReadingDocument>.self, from: data)
         switch change.event {
         case "changed": edits.append(change.args[0])
         case "submitted": submissions.append(change.args[0])
@@ -42,6 +49,7 @@ private final class Form: NSView {
       ], revision: 0)
     func props(_ doc: ReadingDocument) throws -> [String: String] {
       [
+        "editReadingTitle": "Edit Reading",
         "document": String(decoding: try JSONEncoder().encode(doc), as: UTF8.self),
         "returnKey": "newline",
       ]
@@ -265,5 +273,44 @@ private final class Form: NSView {
     let font = NSFont.preferredFont(forTextStyle: .body)
     precondition(field.font == font && field.textColor == .labelColor)
     precondition(field.defaultParagraphStyle?.lineSpacing == ceil(font.pointSize / 2))
+
+    let pair = ReadingDocument(
+      text: "🌱生と生",
+      readings: [initial.readings[0], Reading(start: 4, end: 5, reading: "い")], revision: 200)
+    try widget.setProps(props(pair))
+    func menu() -> NSMenu {
+      let rect = field.firstRect(forCharacterRange: field.selectedRange(), actualRange: nil)
+      let point = NSPoint(x: rect.midX, y: rect.midY)
+      let event = NSEvent.mouseEvent(
+        with: .rightMouseDown, location: window.convertPoint(fromScreen: point),
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+      return field.menu(for: event)!
+    }
+    field.setSelectedRange(NSRange(4..<5))
+    let choices = menu()
+    precondition(choices.items.contains { $0.action == #selector(NSText.copy(_:)) })
+    let item = choices.item(withTitle: "Edit Reading")!
+    func choose() { precondition(NSApp.sendAction(item.action!, to: item.target, from: item)) }
+    choose()
+    field.setSelectedRange(NSRange(2..<3))
+    choose()
+    field.selectedRanges = [NSValue(range: NSRange(2..<3)), NSValue(range: NSRange(4..<5))]
+    precondition(menu().item(withTitle: "Edit Reading") == nil)
+    field.setSelectedRange(NSRange(4..<5))
+    choose()
+    precondition(requests == [ReadingSelection(revision: 200, start: 4, end: 5, reading: "い")])
+    let stale = menu().item(withTitle: "Edit Reading")!
+    let saved = requests[0]
+    try widget.command(
+      "correctReading",
+      args: [
+        "revision": saved.revision, "start": saved.start, "end": saved.end, "reading": "せい",
+      ])
+    precondition(edits.last?.readings.map(\.reading) == ["なま", "せい"])
+    precondition(NSApp.sendAction(stale.action!, to: stale.target, from: stale))
+    precondition(requests.count == 1)
+    field.setMarkedText("生", selectedRange: NSRange(0..<1), replacementRange: NSRange(4..<5))
+    precondition(field.hasMarkedText() && menu().item(withTitle: "Edit Reading") == nil)
   }
 }

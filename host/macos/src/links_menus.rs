@@ -53,7 +53,8 @@ struct MacSidebarLists {
     // A list with `bind=` that is no sidebar.
     swift_sources!(swift; selected.list_keys() && !selected.sidebar_list => [r#"@MainActor struct MacSidebarColumn {
   var rows: [UInt32] { [] }
-  func move(_: SessionView, up: Bool, toEnd: Bool, at: TimeInterval) -> NSView? { nil }
+  func typedText(_: NSEvent) -> String? { nil }
+  func move(_: SessionView, event: NSEvent, text: String?) -> NSView? { nil }
 }
 extension MacSidebarLists {
   @inline(__always) func column(_: UInt32) -> MacSidebarColumn? { nil }

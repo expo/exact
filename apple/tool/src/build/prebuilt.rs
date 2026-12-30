@@ -288,9 +288,10 @@ impl Recipe {
             (!canvas, "exact_switch_control"),
             (!canvas, "exact_grouped_rows"),
             (!canvas, "exact_key_routes"),
-            (!canvas, "exact_pointer_events"),
-            (!canvas, "exact_pointer_samples"),
-            (!canvas, "exact_context_events"),
+            (!canvas || app.pointer_events, "exact_pointer_events"),
+            (!canvas || app.pointer_samples, "exact_pointer_samples"),
+            (!canvas || app.touch_facts, "exact_touch_facts"),
+            (!canvas || app.context_events, "exact_context_events"),
             (
                 !canvas || app.localized || app.wall_clock,
                 "exact_wall_clock",
