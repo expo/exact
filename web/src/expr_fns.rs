@@ -78,10 +78,6 @@ fn closed(i: &Instruction, push: bool) -> bool {
     }
 }
 
-fn same(a: &Instruction, b: &Instruction) -> bool {
-    (a.pc, a.op, a.args) == (b.pc, b.op, b.args) && a.number.to_bits() == b.number.to_bits()
-}
-
 fn calls_stdlib(ops: &[Instruction], f: Stdlib) -> bool {
     ops.iter()
         .any(|i| i.op == Opcode::Call && i.args[0] == f as u64)
@@ -139,11 +135,19 @@ impl Body {
         })
     }
 
-    fn equals(&self, other: &Self) -> bool {
-        (&self.params, self.result) == (&other.params, other.result)
-            && self.push_work == other.push_work
-            && self.ops.len() == other.ops.len()
-            && self.ops.iter().zip(&other.ops).all(|(a, b)| same(a, b))
+    fn compare(&self, other: &Self) -> std::cmp::Ordering {
+        // Compare the end first. Many functions start by reading the same parameters.
+        let key = |i: &Instruction| (i.op as u8, i.args, i.number.to_bits(), i.pc);
+        let left = self.ops.iter().rev().map(key);
+        let right = other.ops.iter().rev().map(key);
+        (self.ops.len(), self.result, &self.params, self.push_work)
+            .cmp(&(
+                other.ops.len(),
+                other.result,
+                &other.params,
+                other.push_work,
+            ))
+            .then_with(|| left.cmp(right))
     }
 
     /// A declared number or bool can come from an unchecked record field. Conversely,
@@ -172,6 +176,9 @@ impl Bodies {
                 .map(|a| plan.code(a.body))
                 .collect::<HashSet<_>>()
         });
+        // Compare by body but assign numbers in discovery order. A caller needs the
+        // numbers of its callees before the page decides which functions to share.
+        let mut index = Vec::new();
         for (code, notes) in notes {
             let ops: Result<Vec<_>, _> = exact_plan::bytecode::instructions(code).collect();
             let Ok(ops) = ops else { continue };
@@ -218,7 +225,7 @@ impl Bodies {
                     start,
                     end,
                     args: note.params.iter().map(|p| (p.0, u64::from(p.1))).collect(),
-                    body: bodies.intern(body),
+                    body: bodies.intern(body, &mut index),
                 });
             }
             bodies
@@ -228,12 +235,16 @@ impl Bodies {
         bodies
     }
 
-    fn intern(&mut self, body: Body) -> usize {
-        let known = self.all.iter().position(|known| known.equals(&body));
-        known.unwrap_or_else(|| {
-            self.all.push(body);
-            self.all.len() - 1
-        })
+    fn intern(&mut self, body: Body, index: &mut Vec<usize>) -> usize {
+        match index.binary_search_by(|&id| self.all[id].compare(&body)) {
+            Ok(at) => index[at],
+            Err(at) => {
+                let id = self.all.len();
+                index.insert(at, id);
+                self.all.push(body);
+                id
+            }
+        }
     }
 }
 

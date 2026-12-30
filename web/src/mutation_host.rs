@@ -11,6 +11,7 @@ const MEMBER_TARGET: &str = "hostTargets[0][e.resource]";
 pub(super) fn mutation_sends(plan: &Plan) -> Checked<(bool, bool)> {
     use exact_plan::{bytecode::instructions, SlotsId, StrId};
     let (module, mut any_send, mut app_send) = (&plan.facts.app_module, false, false);
+    let results: BTreeSet<_> = plan.mutations.iter().map(|row| row.slot).collect();
     for action in &plan.actions {
         // What each path has done with each result slot. Branches that exclude each other
         // may each do one of the two. Jumps only go forward.
@@ -27,8 +28,9 @@ pub(super) fn mutation_sends(plan: &Plan) -> Checked<(bool, bool)> {
                 used = Some(mutation.slot);
                 app_send |=
                     module.enabled() && module.has_source(plan.str(StrId(op.args[1] as u32)));
-            } else if op.op == Opcode::StoreSlot && !plan.mutations.is_empty() {
-                used = Some(SlotsId(op.args[0] as u32));
+            } else if op.op == Opcode::StoreSlot {
+                let slot = SlotsId(op.args[0] as u32);
+                used = results.contains(&slot).then_some(slot);
             }
             if let Some(slot) = used {
                 let sends = op.op == Opcode::Send;

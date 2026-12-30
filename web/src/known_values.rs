@@ -304,25 +304,26 @@ impl Body {
     /// `None` for code that is not one expression or action in the shape the lowerer writes.
     fn read(plan: &Plan, code: &[u8], notes: &[Expansion], derives: &mut Derives) -> Option<Self> {
         let cx = &mut Context { plan, derives };
-        let body = Self::settle(cx, code, notes, Vec::new())?;
+        let ops: Vec<_> = instructions(code).collect::<Result<_, _>>().ok()?;
+        let last = ops.len().checked_sub(1)?;
+        (ops[last].op == Opcode::Return).then_some(())?;
+        let body = Self::settle(cx, ops, notes, Vec::new())?;
         let mut shared: Vec<_> = notes.iter().filter_map(|note| body.shares(note)).collect();
         if shared.is_empty() {
             return Some(body);
         }
         // Where two calls begin together, the outer one holds their arguments back until it ends.
-        shared.sort_by_key(|call| std::cmp::Reverse(call.range.end));
-        Self::settle(cx, code, notes, shared)
+        shared.sort_by_key(|call| (call.range.start, std::cmp::Reverse(call.range.end)));
+        Self::settle(cx, body.ops, notes, shared)
     }
 
     fn settle(
         cx: &mut Context<'_>,
-        code: &[u8],
+        ops: Vec<Instruction>,
         notes: &[Expansion],
         shared: Vec<Shared>,
     ) -> Option<Self> {
-        let ops: Vec<_> = instructions(code).collect::<Result<_, _>>().ok()?;
-        let last = ops.len().checked_sub(1)?;
-        (ops[last].op == Opcode::Return).then_some(())?;
+        let last = ops.len() - 1;
         let mut body = Self {
             items: Vec::with_capacity(ops.len()),
             bounds: Vec::new(),
@@ -388,10 +389,15 @@ impl Body {
         }
         self.end_calls(at, from);
         self.places[at] = self.items.len();
-        if let Some(locals) = self.starts.get_mut(&at) {
-            *locals = Some(self.locals.clone());
-        }
-        for call in self.shared.iter().filter(|call| call.range.start == at) {
+        let Some(locals) = self.starts.get_mut(&at) else {
+            return;
+        };
+        *locals = Some(self.locals.clone());
+        let first = self.shared.partition_point(|call| call.range.start < at);
+        for call in self.shared[first..]
+            .iter()
+            .take_while(|call| call.range.start == at)
+        {
             for &id in &call.params {
                 if let Some(value) = self.locals[id].value.take() {
                     self.hidden.push((call.range.end, id, value));
