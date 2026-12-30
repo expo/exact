@@ -247,6 +247,18 @@ let macKeyFlags = SceneFlag.fieldKey
         } else {
             "exact_session_viewport_cover(session)".to_owned()
         };
+        let worker_sidebar = selected.sidebar_list && selected.worker_engine;
+        swift_sources!(header; worker_sidebar => ["uint32_t exact_worker_sidebar_size(void *);\n"]);
+        swift_sources!(swift;
+            worker_sidebar => [r#"@MainActor private func macSidebarSceneSize(_ host: SessionView) -> UInt32 {
+  host.session.map(exact_worker_sidebar_size) ?? 0
+}
+"#];
+            selected.sidebar_list && !worker_sidebar => [r#"@MainActor private func macSidebarSceneSize(_ host: SessionView) -> UInt32 {
+  host.sidebarLists.sampledSize
+}
+"#];
+        );
         swift.push_str(&format!(
             "func openingViewportCover(_ session: UnsafeMutableRawPointer) -> Bool {{ {opening} }}\n"
         ));

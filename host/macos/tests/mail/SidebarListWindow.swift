@@ -267,22 +267,57 @@ extension ExactMacAppDelegate {
     until("light again") { !darkScheme() }
     check(gestures() == before, "resize sent a drag: \(before) to \(gestures())")
 
-    // Place the fixed-height link at the bottom, then grow the rows above it.
-    key(.home, 115)
-    stamp += 2
-    send("t", 17)
-    until("Travel") { selects(22) }
     func travel() -> NSRect { row(22).convert(row(22).bounds, to: clip) }
-    check(
-      travel().height == 52 && travel().maxY == clip.bounds.maxY - clip.contentInsets.bottom,
-      "Travel at the lower inset")
-    defaults.set(3, forKey: keyName)
-    until("Travel after the rows above it grow") {
-      selects(22) && row(23).frame.height == 40 && travel().height == 52
-        && travel().maxY <= clip.bounds.maxY - clip.contentInsets.bottom
+    func sample(_ mode: Int) {
+      defaults.set(mode, forKey: keyName)
+      host.needsLayout = true
+      host.layoutSubtreeIfNeeded()
     }
-    defaults.set(2, forKey: keyName)
-    until("medium again") { row(23).frame.height == 32 }
+    func settle() {
+      var settled = false
+      DispatchQueue.main.async { settled = true }
+      until("queued reveals") { settled }
+    }
+    // Place the fixed-height link at the bottom, then grow the rows above it. The window must
+    // sample the new size while the worker still offers the scene of an action at the old size.
+    // A slow worker gets a longer head start on the next attempt.
+    var older = false
+    var lead = 0.01
+    while !older && lead < 10 {
+      key(.home, 115)
+      stamp += 2
+      send("t", 17)
+      until("Travel at the lower inset") {
+        selects(22) && travel().height == 52
+          && travel().maxY == clip.bounds.maxY - clip.contentInsets.bottom
+      }
+      let dark = darkScheme()
+      press("scheme")
+      if macCoreOffMain { Thread.sleep(forTimeInterval: lead) }
+      sample(3)
+      older = !macCoreOffMain || (darkScheme() != dark && row(23).frame.height == 32)
+      until("Travel after the rows above it grow") {
+        darkScheme() != dark && selects(22) && row(23).frame.height == 40
+          && travel().height == 52
+          && travel().maxY <= clip.bounds.maxY - clip.contentInsets.bottom
+      }
+      defaults.set(2, forKey: keyName)
+      until("medium again") { row(23).frame.height == 32 }
+      settle()
+      lead *= 4
+    }
+    check(older, "no scene at the old size after the window sampled the new one")
+
+    // An unset preference is Medium too.
+    key(.home, 115)
+    let top = clip.bounds.minY
+    let dark = darkScheme()
+    sample(0)
+    press("scheme")
+    until("an update at the default size") { darkScheme() != dark }
+    settle()
+    check(
+      clip.bounds.minY == top, "the default size moved the list from \(top) to \(clip.bounds.minY)")
     down()
     until("last row again") { selects(23) }
 
