@@ -1,7 +1,7 @@
 //! Cards that hold a copy of a child that reads the viewport, and cards in a `dialog`.
 
 use super::bare_actions::{shares_alike, uses};
-use super::{accepted, boot, find_by_test_id, same};
+use super::{accepted, boot, find_by_test_id, same, snap_tree};
 use exact_runner::Event;
 
 use super::exact_runner;
@@ -261,6 +261,31 @@ component App:
         let (plan, _) = accepted(&page("aria-labelledby", "b", calls, body));
         assert!(plan.component_uses.is_empty(), "{name}: {:?}", uses(&plan));
     }
+}
+
+#[test]
+fn tied_component_calling_authored_bare_action_in_statement_preserves_external_id_target() {
+    let src = r#"component App:
+  state log = ""
+  action pick(id: string):
+    log = `${log}${id}`
+  view:
+    column:
+      text log
+      column role="region" aria-labelledby="b":
+        text "region"
+      Box(id="a", pick=pick)
+      Box(id="b", pick=pick)
+component Box(id: string, pick: action):
+  action go:
+    pick(id)
+  view:
+    column:
+      text id id=id
+      button press=go testId=id appearance="none":
+        text "go"
+"#;
+    shares_alike("tied bare action statement", src, &[]);
 }
 
 /// A native sheet that holds one `scroll` is a flex column, also when a component draws it.
@@ -553,6 +578,179 @@ fn a_list_that_reads_its_rows_keeps_them_inline() {
     ] {
         shares_alike(list, &page(list, ""), &[("Row", 2)]);
     }
+}
+
+#[test]
+fn web_mounted_references_admits_plain_dialog_ids_while_preserving_default_native_commandfor_alertdialog_and_cache(
+) {
+    let source = r#"component App:
+  view:
+    column:
+      Shell(helper="outside"):
+        input id="f0" aria-label="f0"
+      dialog id="edit" aria-label="Edit":
+        column:
+          Shell(helper="d1"):
+            input id="f1" aria-label="f1"
+          Shell(helper="d2"):
+            input id="f2" aria-label="f2"
+          Shell(helper="cmd"):
+            button "Close" commandfor="edit" command="close" appearance="none"
+          ComboInput(id="c1")
+          ComboInput(id="c2")
+      dialog id="sure" role="alertdialog" aria-label="Sure?":
+        Line(label="alert")
+        button "No" commandfor="sure" command="close"
+      button "Menu" popovertarget="m" appearance="none"
+      column id="m" popover="auto":
+        text "item"
+      Line(label="l1")
+      Line(label="l2")
+component Shell(helper: string):
+  slot
+  view:
+    column width="100%":
+      children
+      if helper != "":
+        text helper
+component ComboInput(id: string):
+  view:
+    input id=id aria-label=id aria-controls=`${id}-menu`
+component Line(label: string):
+  view:
+    text label
+"#;
+    let file = contract_syntax::parse(source).unwrap();
+    let checked = contract_types::check(&file, contract_lower::is_module_tag).unwrap();
+    let analysis = contract_analyze::check(&checked).unwrap();
+    let inline = contract_lower::lower_inline(&checked, &analysis, None).unwrap();
+    let lower_with = |web_target: bool, mounted_refs: bool| {
+        let mut opts = contract_lower::LowerOptions::default();
+        opts.web_target = web_target;
+        opts.web_mounted_references = mounted_refs;
+        let (plan, _) = contract_lower::lower_all_with_options(
+            &checked,
+            &analysis,
+            None,
+            false,
+            contract_lower::Profile::default(),
+            None,
+            contract_lower::ComponentTier::Frames,
+            opts,
+            None,
+        )
+        .unwrap();
+        plan
+    };
+
+    // 1. Default / disabled (web_target=true, web_mounted_references=false) and non-web targets
+    //    keep dialog ids and alertdialog inline.
+    let off_plan = lower_with(true, false);
+    assert_eq!(
+        uses(&off_plan),
+        [("Line", 2)],
+        "disabled mounted_refs keeps dialog ids inline"
+    );
+    let native_plan = lower_with(false, true);
+    assert_eq!(
+        uses(&native_plan),
+        [("Line", 2)],
+        "non-web target ignores web_mounted_references"
+    );
+
+    // 2. Explicitly enabled on web (web_target=true, web_mounted_references=true):
+    //    Shell frames its 3 plain-id uses while keeping commandfor, alertdialog, and ComboInput inline.
+    let on_plan = lower_with(true, true);
+    assert_eq!(uses(&on_plan), [("Line", 2), ("Shell", 3)]);
+    assert_ne!(off_plan.encode(), on_plan.encode());
+    let [t_on, t_inline] =
+        [&on_plan, &inline].map(|p| snap_tree(&boot(p.redecode().unwrap()).unwrap()));
+    assert_eq!(t_on, t_inline, "mounted-refs framed tree matches inline");
+
+    // 3. SessionCache option switch (off -> on -> off) via CompileSession invalidates cache.
+    let dir = std::env::temp_dir().join(format!("exact-mounted-refs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let entry = dir.join("app.contract");
+    std::fs::write(&entry, source).unwrap();
+    let manifest_path = dir.join("app.json");
+    let write_manifest = |mounted: bool| {
+        std::fs::write(
+            &manifest_path,
+            format!(
+                r#"{{"name":"Test","app":{{"id":"dev.exact.test","name":"Test"}},"web_mounted_references":{mounted}}}"#
+            ),
+        )
+        .unwrap();
+    };
+    let mut session = contract::CompileSession::for_target(Some("web"));
+    write_manifest(false);
+    let (p_off_1, _) = session
+        .compile_path_mapped_with_omissions(&entry, true)
+        .unwrap();
+    assert_eq!(uses(&p_off_1), [("Line", 2)], "session off");
+    write_manifest(true);
+    let (p_on_1, _) = session
+        .compile_path_mapped_with_omissions(&entry, true)
+        .unwrap();
+    assert_eq!(
+        uses(&p_on_1),
+        [("Line", 2), ("Shell", 3)],
+        "session switched off -> on invalidates cache"
+    );
+    write_manifest(false);
+    let (p_off_2, _) = session
+        .compile_path_mapped_with_omissions(&entry, true)
+        .unwrap();
+    assert_eq!(
+        uses(&p_off_2),
+        [("Line", 2)],
+        "session switched on -> off invalidates cache"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // 4. Refusal provenance parity inside a mounted-refs dialog.
+    let bad_src = r##"component App:
+  view:
+    column:
+      dialog id="d" aria-label="D":
+        column:
+          Shell(c="#112233", id="a")
+          Shell(c="not-a-color", id="b")
+      button "M" popovertarget="m" appearance="none"
+      column id="m" popover="auto":
+        text "x"
+component Shell(c: string, id: string):
+  view:
+    column id=id:
+      svg width=16 height=16 viewBox="0 0 24 24" color=c:
+        path d="M2 2h20v20H2z" fill="currentColor"
+"##;
+    let bad_file = contract_syntax::parse(bad_src).unwrap();
+    let bad_checked = contract_types::check(&bad_file, contract_lower::is_module_tag).unwrap();
+    let bad_analysis = contract_analyze::check(&bad_checked).unwrap();
+    let mut bad_opts = contract_lower::LowerOptions::default();
+    bad_opts.web_target = true;
+    bad_opts.web_mounted_references = true;
+    let f_err = contract_lower::lower_all_with_options(
+        &bad_checked,
+        &bad_analysis,
+        None,
+        false,
+        contract_lower::Profile::default(),
+        None,
+        contract_lower::ComponentTier::Frames,
+        bad_opts,
+        None,
+    )
+    .expect_err("framed must refuse invalid tint")
+    .into_iter()
+    .next()
+    .unwrap();
+    let i_err = contract_lower::lower_inline(&bad_checked, &bad_analysis, None)
+        .expect_err("inline must refuse invalid tint");
+    assert_eq!(f_err.id, i_err.id);
+    assert_eq!(f_err.span, i_err.span);
 }
 
 /// The shared and the inline plan of `src` for the web. The browser finds the element of each ID
@@ -861,9 +1059,8 @@ test "each call shows its own arm":
   tap "b"
 "#;
 
-/// A wrapper hands the prop on, so its own calls decide. The call in it has one form in every copy
-/// of the wrapper, so one call that opens the arm, or could, keeps both inline. A `for` that binds
-/// the name of the prop keeps its own arm.
+/// Only the wrapper call that might open the sheet expands. A loop variable
+/// named `sheet` keeps its own arm even when the prop is empty.
 #[test]
 fn an_empty_prop_closes_an_arm_through_a_wrapper() {
     let opened = [
@@ -875,8 +1072,9 @@ fn an_empty_prop_closes_an_arm_through_a_wrapper() {
         |first: &str, second: &str| (GUARDED.replace(opened[0], first)).replace(opened[1], second);
     let shared = [("Card", 1), ("Loop", 2), ("Outer", 4)];
     shares_alike("closed", &source(&closed[0], &closed[1]), &shared);
-    shares_alike("literal", &source(opened[0], &closed[1]), &[("Loop", 2)]);
-    shares_alike("state", &source(&closed[0], opened[1]), &[("Loop", 2)]);
+    let mixed = [("Card", 1), ("Loop", 2), ("Outer", 3)];
+    shares_alike("literal", &source(opened[0], &closed[1]), &mixed);
+    shares_alike("state", &source(&closed[0], opened[1]), &mixed);
 }
 
 /// The arm can be all that a body has.
