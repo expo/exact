@@ -246,6 +246,41 @@ fn disjoint_writes_across_passes_and_cleared_targets_open_no_blit_encoder() {
         4,
         0,
     ));
+    // As large as the table of colours for a display.
+    let lut = Handle::new(22, 1);
+    let lut_len = 1089 * 33 * 8;
+    let lut_off = base.bytes.len() as u32;
+    base.bytes.resize(base.bytes.len() + lut_len, 0x3c);
+    base.commands.push(Command::CreateTexture(
+        lut,
+        TextureDesc {
+            size: Size {
+                width: 1089,
+                height: 33,
+            },
+            format: Format::Rgba16Float,
+            usage: TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+            samples: SampleCount::One,
+            layers: 0,
+        },
+    ));
+    base.commands.push(Command::WriteTexture(
+        lut,
+        Rect {
+            x: 0,
+            y: 0,
+            width: 1089,
+            height: 33,
+        },
+        ByteRange {
+            offset: lut_off,
+            length: lut_len as u32,
+        },
+        1089 * 8,
+        0,
+    ));
+    base.commands
+        .push(Command::CreateTextureView(Handle::new(22, 1), lut));
     base.commands.push(Command::WriteBuffer {
         buffer: ubuf2,
         offset: 0,

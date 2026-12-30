@@ -336,7 +336,14 @@ impl Renderer {
             .flatten();
         let cover = cover.map(|cover| (cover.end, cover.colour));
         let from = cover.map_or(0, |(end, _)| end);
-        let (draws, sheets) = self.visible(screen, placed, from..u32::MAX, held, copied);
+        let (draws, sheets) = self.visible(
+            screen,
+            placed,
+            from..u32::MAX,
+            0..self.chunks.len(),
+            held,
+            copied,
+        );
         self.place(frame, screen, placed);
         self.draw_sheets(frame, screen, sheets);
         let over = |end: u32| {
