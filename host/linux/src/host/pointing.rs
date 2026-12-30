@@ -1,6 +1,7 @@
 //! A mouse over a window: scroll bars, hover, the cursor and sideways travel (LLP 1271.005).
 use super::*;
 use crate::bars::{bars, Axis};
+use crate::paint::Target;
 use crate::snap::{stops, Stops};
 
 /// One notch of a wheel, which a snapping scroller takes as one step.
@@ -57,8 +58,12 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         let over = match (self.pointing.at, self.presented()) {
             (Some((x, y)), Some(frame)) => {
                 let (x, y) = (x.floor() as i32, y.floor() as i32);
-                let hits = frame.hovers.iter().filter(|c| c.covers(x, y));
-                let mut over: Vec<u32> = hits.map(|c| c.node).collect();
+                let hits = frame
+                    .hovers
+                    .iter()
+                    .enumerate()
+                    .filter(|(at, c)| c.covers(x, y) && frame.shows(Target::Hover(*at), x, y));
+                let mut over: Vec<u32> = hits.map(|(_, c)| c.node).collect();
                 // Only the topmost of the nodes and its ancestors are hovered.
                 if let Some(&top) = over.last() {
                     over.retain(|&n| n == top || self.inside(top, n));

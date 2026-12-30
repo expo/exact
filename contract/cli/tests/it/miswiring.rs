@@ -730,6 +730,14 @@ fn a_template_location_names_its_path() {
             "{location}: {e}"
         );
     }
+    // A computed route: each address is a call with the route's name.
+    let e = refusal("`/${k}/${k}`");
+    assert_eq!(e.id, "route-template", "{e}");
+    assert!(e.message.contains("To choose between routes"), "{e}");
+    contract::compile(&app(
+        "match k { case \"day\" => path(\"day\", k), case _ => path(\"home\") }",
+    ))
+    .unwrap();
 }
 
 const GEOMETRY: &str = "lower-geometry-id";

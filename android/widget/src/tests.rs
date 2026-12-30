@@ -141,7 +141,7 @@ fn saved(value: &str) -> Option<String> {
         platform: Box::new(Platform(Fixed)),
         column: StyleColumn::Web,
     };
-    let mut engine = Frame::product(input, 1, host, exact_core_link::ANDROID_STYLES).unwrap();
+    let mut engine = Frame::product(input, 1, host, LINKS).unwrap();
     engine.open("/").unwrap();
     assert!(engine.answered_value("other").is_none());
     let (ty, value) = engine.answered_value("next").unwrap();
@@ -271,4 +271,19 @@ fn a_faded_box_counts_what_is_in_it() {
             ("1", "1")
         ]
     );
+}
+
+#[test]
+fn a_widget_reads_its_size() {
+    let source = "type Size = { width: number, height: number }\ncomponent App:\n  resource snapshot_viewport = exactViewport() as shape Size\n  view:\n    text `${snapshot_viewport.width} ${snapshot_viewport.height}`\n";
+    let plan = contract::compile(source).unwrap().encode();
+    for (width, height, text) in [(200., 100., "200 100"), (300., 150., "300 150")] {
+        let size = Viewport {
+            width,
+            height,
+            font: 16.,
+        };
+        let fields = frame(&plan, None, None, size, NOW, Fixed).unwrap();
+        assert!(fields.iter().any(|field| field == text), "{text}");
+    }
 }
