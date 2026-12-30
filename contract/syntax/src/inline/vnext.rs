@@ -144,6 +144,50 @@ pub fn is_popover(attrs: &[Attr]) -> bool {
     attrs.iter().any(|a| a.name == "popover")
 }
 
+/// The name that an `if` tests for content: `name != ""`, or a `name` alone.
+pub fn guard_name(cond: &Expr) -> Option<&str> {
+    match cond {
+        Expr::Typed(inner, ..) => guard_name(inner),
+        Expr::Ident(name, _) => Some(name),
+        Expr::Binary(crate::BinOp::Ne, l, r, _) => match (l.as_ref(), r.as_ref()) {
+            (Expr::Ident(name, _), Expr::Str(s, _)) | (Expr::Str(s, _), Expr::Ident(name, _))
+                if s.is_empty() =>
+            {
+                Some(name)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Replace each `if` that [`guard_name`] ties to one of `props` with its `else`.
+pub(super) fn prune_empty_guard_arms(nodes: &mut Vec<Node>, props: &BTreeSet<String>) {
+    fn go<'a>(nodes: &'a mut Vec<Node>, props: &BTreeSet<String>, bound: &mut Vec<&'a str>) {
+        let dead = |n: &Node| {
+            matches!(n, Node::When { cond, .. } if guard_name(cond)
+                .is_some_and(|name| props.contains(name) && !bound.contains(&name)))
+        };
+        let mut i = 0;
+        while i < nodes.len() {
+            if !dead(&nodes[i]) {
+                i += 1;
+            } else if let Node::When { otherwise, .. } = nodes.remove(i) {
+                nodes.splice(i..i, otherwise);
+            }
+        }
+        for n in nodes {
+            for (list, binds) in n.scoped_child_lists_mut() {
+                let mark = bound.len();
+                bound.extend(binds.iter());
+                go(list, props, bound);
+                bound.truncate(mark);
+            }
+        }
+    }
+    go(nodes, props, &mut Vec::new());
+}
+
 /// The attributes of an element at one use, and what they say about it.
 struct ElementAttrs {
     attrs: Vec<Attr>,

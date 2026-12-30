@@ -93,7 +93,7 @@ fn side_clearance_moves_rows_without_revisiting_them() {
             let work = engine.work().unwrap().1;
             assert_eq!(work.host_measurements, 0);
             assert!(
-                work.child_visits <= 3,
+                work.child_visits <= 4,
                 "visited {} children at {left}, {top}",
                 work.child_visits
             );

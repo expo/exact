@@ -5,6 +5,12 @@ mod items;
 #[cfg(exact_route_flights)]
 mod shared;
 
+const SPLIT_DETAIL_BAR: bool = cfg!(any(
+    exact_host_appkit,
+    exact_split_detail_bar,
+    all(any(test, target_os = "ios"), not(exact_core_product))
+));
+
 const LEADING_TITLES: bool = cfg!(any(not(exact_core_product), exact_leading_titles))
     && !cfg!(any(exact_host_appkit, exact_android_canvas));
 
@@ -51,6 +57,12 @@ pub(crate) struct NavRoute {
     source_selector: Option<String>,
 }
 
+impl NavRoute {
+    fn is_detail(&self) -> bool {
+        SPLIT_DETAIL_BAR && self.key == Some(exact_route::PLACEHOLDER_VISIT_BIT)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct NavUpdate {
     pub(crate) props: NavProps,
@@ -92,6 +104,14 @@ fn node_in_subtree(
             .and_then(|l| l.parent);
     }
     false
+}
+
+/// The page inside the box that receives a split column's bounds.
+fn only_child(children: &[u32]) -> Option<u32> {
+    match children {
+        [page] => Some(*page),
+        _ => None,
+    }
 }
 
 /// A bar reads child order from the same projection as the presenter.
@@ -278,7 +298,7 @@ impl Navigation {
         let name = owned(StringProperty::Id)?;
         let key = owned(StringProperty::NavigationKey)?;
         let scroll_selector = owned(StringProperty::NavigationScroll)?;
-        let detail = cfg!(exact_host_appkit) && crate::publication::is_split_placeholder(row);
+        let detail = SPLIT_DETAIL_BAR && crate::publication::is_split_placeholder(row);
         let route = if key.is_some() || bar.is_some() || scroll_selector.is_some() || detail {
             let mode = bar.as_deref().unwrap_or("auto");
             let mode = Properties::navigation_mode(mode).map_err(|_| {
@@ -363,6 +383,21 @@ impl Navigation {
         self.routes.remove(&node);
         let name = self.nodes.remove(&node).and_then(|n| n.name);
         remove_named_node(&mut self.names, name, node);
+    }
+
+    /// Adding or removing the first header changes the page's children. In a
+    /// split the page is one level below the route that owns the bar.
+    pub(crate) fn bar_roots<'a>(
+        &'a self,
+        scene: &'a exact_scene::Snapshot,
+    ) -> impl Iterator<Item = u32> + 'a {
+        self.routes.iter().map(|(&node, route)| {
+            if route.is_detail() && !cfg!(exact_host_appkit) {
+                (scene.item(node).and_then(|row| only_child(&row.children))).unwrap_or(node)
+            } else {
+                node
+            }
+        })
     }
 
     /// The page beneath the page `key` in the same stack.
@@ -459,6 +494,17 @@ impl Navigation {
                     insert(sides, RouteSource::new(r.node, source), String::new());
                 }
             }
+            let detail = r.is_detail();
+            // A mounted placeholder has no visit key. Only the active one owns a column,
+            // whose visit includes the split route number.
+            let entry = if detail && !cfg!(exact_host_appkit) {
+                let Some(active) = sides.entries.values().find(|(e, _)| e.node == r.node) else {
+                    continue;
+                };
+                Some(active)
+            } else {
+                r.key.and_then(|key| sides.entries.get(&key))
+            };
             let mut scroll = 0;
             if let Some(name) = &r.scroll_selector {
                 self.watched_names.insert(name.clone());
@@ -529,23 +575,32 @@ impl Navigation {
             let pushed = r.key.is_some_and(|k| pushed.contains(&k));
             // The navigation root can carry the key of its top page. Only a page has a bar, so the
             // root draws its own header and toolbar. A Mac window has a toolbar without a page.
-            let page = r
-                .key
-                .and_then(|key| sides.entries.get(&key))
-                .is_none_or(|(entry, _)| {
-                    entry.node == r.node || cfg!(exact_host_appkit) && entry.node == 0
-                });
-            // The outlet wraps its default page in the box that receives the column bounds.
-            // Keep the box as the toolbar owner, but read the page's own header.
-            let shape =
-                if cfg!(exact_host_appkit) && r.key == Some(exact_route::PLACEHOLDER_VISIT_BIT) {
-                    match rows.children(r.node) {
-                        [child] => header_bar(&tree, *child, false),
-                        _ => None,
-                    }
-                } else {
-                    page.then(|| header_bar(&tree, r.node, pushed)).flatten()
-                };
+            let page = entry.is_none_or(|(entry, _)| {
+                entry.node == r.node || cfg!(exact_host_appkit) && entry.node == 0
+            });
+            let implicit_backgrounds = if entry.is_some_and(|(entry, _)| {
+                entry.node == r.node
+                    && (entry.modal_group != 0 || self.column_routes.contains(&entry.route))
+            }) {
+                let implicit =
+                    |id| u32::from(self.nodes.get(&id).is_some_and(|n| n.implicit_background));
+                implicit(r.node) | (implicit(scroll) << 1)
+            } else {
+                0
+            };
+            // UIKit keeps the items on the column and finds the search results and
+            // bottom toolbar beside the projected header inside it.
+            let root = if detail {
+                only_child(rows.children(r.node))
+            } else {
+                page.then_some(r.node)
+            };
+            let shape = root.and_then(|id| header_bar(&tree, id, pushed && !detail));
+            let content = if !cfg!(exact_host_appkit) && shape.is_some() {
+                root.unwrap_or(r.node)
+            } else {
+                r.node
+            };
             let bar = Bar::of(!page || r.mode == 1, shape.is_some(), pushed, true) as u32;
             let header = shape.as_ref().map_or(0, |s| s.header);
             let large = shape.as_ref().is_some_and(|s| s.level == 1);
@@ -598,7 +653,7 @@ impl Navigation {
                     }
                     if let Some(id) = shape.search {
                         let disabled = self.nodes[&id].disabled;
-                        let (flags, results, watched) = tree.search_item(id, r.node, header);
+                        let (flags, results, watched) = tree.search_item(id, content, header);
                         watched_search = watched;
                         insert(
                             sides,
@@ -658,23 +713,9 @@ impl Navigation {
             if page && !self.drawn_bars {
                 let search =
                     bar != Bar::Hidden as u32 && shape.as_ref().is_none_or(|s| s.search.is_none());
-                tree.publish_toolbar(sides, r.node, search);
+                tree.publish_toolbar(sides, r.node, content, search);
             }
             self.watched_names.extend(watched_search);
-            let implicit_backgrounds =
-                if r.key
-                    .and_then(|key| sides.entries.get(&key))
-                    .is_some_and(|(entry, _)| {
-                        entry.node == r.node
-                            && (entry.modal_group != 0 || self.column_routes.contains(&entry.route))
-                    })
-                {
-                    let implicit =
-                        |id| u32::from(self.nodes.get(&id).is_some_and(|n| n.implicit_background));
-                    implicit(r.node) | (implicit(scroll) << 1)
-                } else {
-                    0
-                };
             let (mut grabber, mut available) = (0, 0);
             let (selected, serial) = r
                 .key

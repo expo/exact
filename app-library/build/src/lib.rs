@@ -1,6 +1,7 @@
 //! Shared package builder for compiled app code (`app.rs`, `app.c`, `app.swift`, `app.kt`) beside
 //! `app.contract` (LLP 1279 D2, D5, D6).
 mod c;
+pub mod direct;
 mod kotlin;
 mod swift;
 #[cfg(test)]
@@ -119,6 +120,9 @@ impl Language {
     /// The exported source names declared in the text of this language's app file. The export
     /// line must start in column 0 and appear exactly once.
     pub fn sources_in(self, text: &str) -> Result<Vec<String>, String> {
+        if self == Self::Rust {
+            return Ok(direct::parse_export_header(text)?.sources);
+        }
         let form = self.export_form();
         let file = self.file_name();
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -279,7 +283,7 @@ fn scan_call_items(rest: &str, after_colon: bool) -> Option<Vec<String>> {
     None
 }
 
-fn is_ident(arg: &str) -> bool {
+pub(crate) fn is_ident(arg: &str) -> bool {
     let mut chars = arg.chars();
     let Some(first) = chars.next() else {
         return false;
@@ -339,6 +343,11 @@ pub fn sources(app: &Path) -> Result<Vec<String>, String> {
     lang.sources_in(&text)
 }
 
+/// The sources that an `app.rs` text names.
+pub fn sources_in(text: &str) -> Result<Vec<String>, String> {
+    Language::Rust.sources_in(text)
+}
+
 /// Value export names declared by `app.ts`, following relative `export * from '...'` re-exports
 /// inside `app`.
 pub fn ts_exported_names_in(app: &Path) -> Result<BTreeSet<String>, String> {
@@ -346,6 +355,70 @@ pub fn ts_exported_names_in(app: &Path) -> Result<BTreeSet<String>, String> {
     let mut exports = BTreeSet::new();
     collect_ts_exports(app, &app.join("app.ts"), &mut visited, &mut exports)?;
     Ok(exports)
+}
+
+/// Whether `app.ts` (or a relative local module it imports) imports `"exact:app"` or
+/// `"exact:table"`. Syntax errors return `Ok(false)` so the TypeScript build reports them.
+pub fn ts_imports_direct(app: &Path) -> Result<bool, String> {
+    let entry = app.join("app.ts");
+    if !entry.is_file() {
+        return Ok(false);
+    }
+    let mut visited = BTreeSet::new();
+    collect_ts_direct_imports(app, &entry, &mut visited)
+}
+
+/// Whether `app` has an `app.rs` exporting direct functions imported by `app.ts`.
+pub fn uses_direct(app: &Path) -> bool {
+    matches!(detect(app), Ok(Some((Language::Rust, _))))
+        && ts_imports_direct(app).unwrap_or(false)
+        && direct::inspect(app).is_ok_and(|surface| !surface.functions.is_empty())
+}
+
+pub(crate) fn refuse_non_rust_direct(lang: Language) -> String {
+    format!(
+        "{} cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts.",
+        lang.file_name()
+    )
+}
+
+fn collect_ts_direct_imports(
+    root: &Path,
+    file: &Path,
+    visited: &mut BTreeSet<PathBuf>,
+) -> Result<bool, String> {
+    let key = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    if !visited.insert(key) {
+        return Ok(false);
+    }
+    let source = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let allocator = Allocator::default();
+    let st = SourceType::from_path(file).unwrap_or_else(|_| SourceType::ts());
+    let parsed = OxcParser::new(&allocator, &source, st).parse();
+    if !parsed.diagnostics.is_empty() {
+        return Ok(false);
+    }
+    let Some(dir) = file.parent() else {
+        return Ok(false);
+    };
+    let root_canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    for spec in parsed.module_record.requested_modules.keys() {
+        let spec = spec.as_str();
+        if matches!(spec, "exact:app" | "exact:table") {
+            return Ok(true);
+        }
+        if !(spec.starts_with("./") || spec.starts_with("../")) {
+            continue;
+        }
+        if let Some(target) = resolve_local_ts(dir, spec) {
+            let canon = target.canonicalize().unwrap_or_else(|_| target.clone());
+            if canon.starts_with(&root_canon) && collect_ts_direct_imports(root, &target, visited)?
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn collect_ts_exports(
@@ -429,9 +502,10 @@ fn resolve_local_ts(dir: &Path, spec: &str) -> Option<PathBuf> {
     None
 }
 
-/// Shared source-ownership check for all hosts: refuses sibling `.swift`/`.kt` files and refuses
-/// any source in `plan_sources` that both `app.<lang>` and `app.ts` export. Extra sources exported
-/// by `app.<lang>` for another host, preview, or widget are allowed.
+/// Shared source-ownership check for all hosts: refuses sibling `.swift`/`.kt` files, refuses
+/// `exact:app` / `exact:table` imports beside non-Rust app code, and refuses any source in
+/// `plan_sources` that both `app.<lang>` and `app.ts` export. Extra sources exported by
+/// `app.<lang>` for another host, preview, or widget are allowed.
 pub fn check_sources(
     app: &Path,
     lang: Language,
@@ -462,6 +536,9 @@ pub fn check_sources(
                 ));
             }
         }
+    }
+    if lang != Language::Rust && ts_imports_direct(app)? {
+        return Err(refuse_non_rust_direct(lang));
     }
     let path = app.join(file);
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -813,15 +890,22 @@ impl Package<'_> {
         } else {
             "opt-level = 3\nlto = true\ncodegen-units = 1"
         };
+        let sdk_path = self.root.join("app-library/sdk");
+        let generated = direct::generate_for_package(&app, &package, &sdk_path)?;
+        let types_dep = if generated.has_types_crate {
+            "\nexact-types = { path = \"types\" }"
+        } else {
+            ""
+        };
         let manifest = format!(
             "[package]\nname = \"exact-app-code\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n\
              [lib]\npath = {}\ncrate-type = [\"{}\"]\n\n\
-             [dependencies]\nexact-app = {{ path = {} }}\n\n\
+             [dependencies]\nexact-app = {{ path = {} }}{types_dep}\n\n\
              [profile.dev]\ndebug = \"line-tables-only\"\n\n\
              [profile.release]\n{release_profile}\n\n[workspace]\n",
             path(&app.join(FILE))?,
             self.crate_type.as_str(),
-            path(&self.root.join("app-library/sdk"))?,
+            path(&sdk_path)?,
         );
         let file = package.join("Cargo.toml");
         write_changed(&file, &manifest)?;
@@ -840,6 +924,9 @@ impl Package<'_> {
             .env("CARGO_ENCODED_RUSTFLAGS", "")
             .env("RUSTC_WRAPPER", "")
             .env("RUSTC_WORKSPACE_WRAPPER", "");
+        if let Some(direct_file) = &generated.direct_file {
+            cargo.env("EXACT_APP_DIRECT", direct_file);
+        }
         for &(key, value) in self.env {
             cargo.env(key, value);
         }

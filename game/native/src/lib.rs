@@ -653,6 +653,9 @@ fn live_world<G: Game>(
     let mut world = World::new(session, restored.bindings, display)?
         .keeping(restored.store)
         .seeded(seed);
+    if let Some(limit) = options.start.max_fps {
+        world.max_fps(limit);
+    }
     world.shaders(options.start.bundle())?;
     world.arrive()?;
     world.resume_live()?;
