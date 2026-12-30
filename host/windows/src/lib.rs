@@ -597,6 +597,9 @@ impl Program {
         if C::INPUTS != 0 {
             field::admit::inputs(&plan, C::INPUTS, C::FIND_KEYS)?;
         }
+        if !cfg!(feature = "shell") && exact_core_plan::lists::uses_strip(&plan) {
+            return Err("This display does not scroll sideways. Build exact-windows with --features shell, or omit virtualized=true from the list with display=\"flex\".".into());
+        }
         let mut caption = false;
         for node in plan.nodes.iter() {
             use NodeType::*;

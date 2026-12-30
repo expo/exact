@@ -118,6 +118,7 @@ const PROPS: &[PropId] = {
         ListRows,
         ListItemKey,
         EstimatedItemHeight,
+        EstimatedItemWidth,
         ReachMargin,
         Command,
         Commandfor,

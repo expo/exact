@@ -700,8 +700,15 @@ impl<
         if measured.as_ref().is_some_and(|check| check.list != list) {
             return;
         }
-        let wanted = f64::from(self.offset(node)).clamp(least, greatest);
-        let posted = self.scroll_to(node, wanted as f32, most);
+        let wanted = |at: f32| f64::from(at).clamp(least, greatest) as f32;
+        #[cfg(feature = "pointing")]
+        let across = aim
+            .across
+            .then(|| self.pan_to(node, wanted(self.offset_across(node))));
+        #[cfg(not(feature = "pointing"))]
+        let across = None;
+        let posted =
+            across.unwrap_or_else(|| self.scroll_to(node, wanted(self.offset(node)), most));
         self.align_row(node, aim);
         // A distant row and the end of its list can both be estimates.
         // Apply the same alignment once after measuring that window.

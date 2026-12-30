@@ -3,11 +3,12 @@
 //! exact2's keyboard does (`host/painted/src/presenter/shortcuts.rs` and
 //! `keyboard_tests.rs`), which is what the web does.
 
-use super::{field_value, After, Calls, Editing, Editor, Host, Http, TerminalNodeMeta};
+use super::{field_value, After, Calls, Editing, Editor, Host, Http};
 use crate::answer::Typed;
 use crate::font;
 use crate::keymap;
 use crate::keys::{Held, Keys};
+use exact_core_engine::TerminalNodeMeta;
 use exact_engine_api::{Engine, Event};
 use exact_scene::Kind;
 
@@ -29,6 +30,20 @@ impl<
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
 {
+    /// A native editor sees the same outstanding draft as a painted field.
+    pub fn field_text(&self, node: u32) -> &str {
+        field_value(&self.snapshot, &self.companion, &self.typed, node)
+    }
+
+    /// Show the host's draft or file selection until the app supplies a value.
+    #[cfg(any(feature = "native-fields", feature = "toggles"))]
+    pub fn show_draft(&mut self, node: u32, text: &str) {
+        if self.field_text(node) != text {
+            self.typed.insert(node, text.to_owned());
+            self.stale = true;
+        }
+    }
+
     /// Give the field `node` the text `text`, as typing it would. A native editor calls this
     /// after it has applied `maxlength`, so that Undo can restore a longer text.
     pub fn enter(&mut self, node: u32, text: String) -> Result<(), String> {
@@ -36,7 +51,7 @@ impl<
         self.settle()
     }
 
-    fn type_text(&mut self, field: u32, text: String) {
+    pub(super) fn type_text(&mut self, field: u32, text: String) {
         if self.record_text(field, &text) {
             self.posted = true;
             self.engine.post(Event::Text { node: field, text });
@@ -361,7 +376,7 @@ impl<
         mut next: impl FnMut() -> Option<&'a str>,
         accepts: impl Fn(&Self, &str) -> bool,
     ) -> Result<Option<(After, bool)>, String> {
-        use exact_engine_api::Verdict;
+        use exact_engine_api::{Engine, Verdict};
         let mut key = name;
         let mut remaining = 4;
         let (after, consumed) = loop {

@@ -20,9 +20,6 @@ fn client(target: &str, fetch: &str) -> (World, Host) {
     let script = r#"
 let count = 0
 export function visit(draft: string) {
-  if (draft === "timer") setTimeout(() => {}, 100)
-  if (draft === "iterator") return { async next() { return { done: false as const, value: 42 } } }
-  if (draft === "promise") return new Promise<number>(() => {})
   return ++count
 }
 export function change(): number {
@@ -132,9 +129,10 @@ fn login_changes(target: &str) {
     check(&mut host, 1.);
     host.carrier.hold.store(true, SeqCst);
     host.sign_in(ACCOUNTS[0]);
-    check(&mut host, 1.);
-    host.type_draft("north");
-    check(&mut host, 2.);
+    // A held profile request lets settle return while a visit awaits the store lease.
+    wait_value(&mut host, 1.);
+    post(host.engine(), "draft", Some("north"));
+    wait_value(&mut host, 2.);
     world.provider().expire_access();
     host.carrier.release();
     host.settle();
@@ -251,30 +249,110 @@ fn check_retired(host: &mut Host) {
     );
 }
 
-#[test]
-fn account_actor_rejects_unfinished_calls_and_restarts() {
-    let (_world, mut host) = signed_out();
-    host.sign_in(ACCOUNTS[0]);
-    let refusal =
-        "An account dataActor must return one result. Await only fetch from exact:http and leave no timers running.";
-    for draft in ["timer", "iterator", "promise"] {
-        host.type_draft("before");
-        assert_eq!(host.engine().resource("visits"), Some(&Value::Number(2.)));
-        host.type_draft(draft);
-        let outcome = host.engine().derive("refused").and_then(Value::as_str);
-        assert_eq!(outcome, Some(refusal), "{draft}");
-        host.type_draft("again");
+const FOLLOW: &str = r#"
+import { fetch } from "exact:http"
+export const grants = "net.fetch http://127.0.0.1:PORT"
+let advance: (() => void) | undefined
+let stopped = 0
+let ticks = 0
+export function visit(draft: string) {
+  if (draft === "start") {
+    setTimeout(() => { ticks++ }, 0)
+    return 0
+  }
+  if (draft === "delay") return new Promise<number>(resolve => setTimeout(() => resolve(ticks), 0))
+  if (draft !== "follow") return stopped
+  return follow()
+}
+function follow(): AsyncIterator<number> {
+  let sequence = 0
+  let tick: (() => void) | undefined
+  const timer = setInterval(() => {
+    tick?.()
+    tick = undefined
+  }, 10)
+  return {
+    async next() {
+      if (sequence) await new Promise<void>(resolve => { advance = resolve })
+      await new Promise<void>(resolve => { tick = resolve })
+      return { done: false as const, value: ++sequence }
+    },
+    async return() {
+      clearInterval(timer)
+      stopped++
+      return { done: true as const, value: undefined }
+    }
+  }
+}
+export async function change(): Promise<number> {
+  const response = await fetch("http://127.0.0.1:PORT/api/me", {})
+  if (response.status === 200) advance?.()
+  return response.status
+}
+"#;
+
+fn wait_value(host: &mut Host, expected: f64) {
+    pump_until(host, &format!("visits = {expected}"), |host| {
+        host.present();
         assert_eq!(
             host.engine().derive("refused").and_then(Value::as_str),
-            Some(""),
-            "{draft}"
+            Some("")
         );
-        assert_eq!(
-            host.engine().resource("visits"),
-            Some(&Value::Number(1.)),
-            "{draft}"
-        );
+        host.engine().resource("visits") == Some(&Value::Number(expected))
+    });
+}
+
+#[test]
+fn timer_updates_follow_one_login_through_a_refresh() {
+    for target in ["ios", "macos"] {
+        let (world, mut host) = client(target, FOLLOW);
+        host.sign_in(ACCOUNTS[0]);
+        host.type_draft("start");
+        host.type_draft("delay");
+        assert_eq!(host.engine().resource("visits"), Some(&Value::Number(1.)));
+        host.type_draft("clear");
+        post(host.engine(), "draft", Some("follow"));
+        wait_value(&mut host, 1.);
+        world.provider().expire_access();
+        post(host.engine(), "write", None);
+        wait_value(&mut host, 2.);
+        assert_eq!(world.provider().refreshes(), 1);
+
+        // Let the worker queue the next update, then retire the login before pumping it.
+        host.carrier.hold.store(true, SeqCst);
+        post(host.engine(), "write", None);
+        wait_held(&mut host, 1);
+        let (_, done) = host.carrier.held.lock().unwrap().pop().unwrap();
+        host.carrier.release();
+        done(response(vec![], vec![]));
+        let seen = host.signal.count();
+        host.origin.pump();
+        host.wait_after(seen + 1);
+        post(host.engine(), "sign-out", None);
+        host.settle();
+        assert_eq!(host.engine().resource("visits"), Some(&Value::Number(0.)));
+        host.sign_in(ACCOUNTS[1]);
+        assert_eq!(host.engine().resource("visits"), Some(&Value::Number(0.)));
     }
+}
+
+#[test]
+fn an_iterator_waits_for_the_lease_and_closes_when_replaced() {
+    let (world, mut host) = client("ios", FOLLOW);
+    host.sign_in(ACCOUNTS[0]);
+    post(host.engine(), "draft", Some("follow"));
+    let seen = host.signal.count();
+    host.origin.pump();
+    host.wait_after(seen);
+    let (release, _, holder) = held_elsewhere(&world);
+    host.origin.pump();
+    assert_eq!(host.engine().resource("visits"), Some(&Value::Number(0.)));
+    release.send(()).unwrap();
+    holder.join().unwrap();
+    wait_value(&mut host, 1.);
+    host.type_draft("leave");
+    host.type_draft("check");
+    assert_eq!(host.engine().resource("visits"), Some(&Value::Number(1.)));
 }
 
 #[test]
@@ -404,13 +482,31 @@ fn hold_requests(host: &mut Host, draft: &str, count: usize) {
 }
 
 fn wait_held(host: &mut Host, count: usize) {
+    pump_until(host, &format!("{count} held requests"), |host| {
+        host.carrier.held() == count
+    });
+}
+
+fn pump_until(host: &mut Host, goal: &str, ready: impl Fn(&mut Host) -> bool) {
+    let until = Instant::now() + Duration::from_secs(60);
     loop {
         let seen = host.signal.count();
         host.origin.pump();
-        if host.carrier.held() == count {
+        if ready(host) {
             return;
         }
-        host.wait_after(seen);
+        assert!(
+            Instant::now() < until,
+            "waiting for {goal}, held {}, visits {:?}, resource failure {:?}, mutation failure {:?}",
+            host.carrier.held(),
+            host.engine().resource("visits").cloned(),
+            host.engine().derive("refused").cloned(),
+            host.engine().derive("outcome").cloned(),
+        );
+        host.signal.after(
+            seen,
+            host.origin.deadline().map_or(until, |at| at.min(until)),
+        );
     }
 }
 
@@ -430,7 +526,6 @@ export async function visit(draft: string): Promise<number> {
     shared = status()
     return await shared
   }
-  if (draft === "timer") setTimeout(() => {}, 100)
   return count
 }
 export async function change(): Promise<number> {
@@ -500,23 +595,20 @@ fn an_echoed_bearer_preserves_only_the_401_status_across_one_retry() {
 }
 
 #[test]
-fn reset_and_containment_cancel_a_pending_actor_mutation() {
+fn reset_cancels_a_pending_actor_mutation() {
     for target in ["ios", "macos"] {
         let (_world, mut host) = client(target, SHARED);
         host.sign_in(ACCOUNTS[0]);
         host.carrier.hold.store(true, SeqCst);
-        for (action, draft) in [("reset", None), ("draft", Some("timer"))] {
-            post(host.engine(), "write", None);
-            wait_held(&mut host, 1);
-            let id = host.carrier.held_ids()[0];
-            post(host.engine(), action, draft);
-            host.settle();
-            assert!(host.carrier.cancels().contains(&id), "{action}");
-            assert_eq!(
-                host.engine().derive("outcome").and_then(Value::as_str),
-                Some("change: [js:retired]")
-            );
-        }
+        post(host.engine(), "write", None);
+        wait_held(&mut host, 1);
+        let id = host.carrier.held_ids()[0];
+        host.press("reset");
+        assert!(host.carrier.cancels().contains(&id));
+        assert_eq!(
+            host.engine().derive("outcome").and_then(Value::as_str),
+            Some("change: [js:retired]")
+        );
     }
 }
 
