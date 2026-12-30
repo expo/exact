@@ -254,7 +254,7 @@ fn diagnostic<'a>(
                     || message.contains("AsyncGenerator<")
             }) {
                 messages.push(format!(
-                    "Check `{name}`. Only dataActor sources used exclusively for resources without pages or `each` can return an async iterator. Yield its declared shape or return one result."
+                    "Check `{name}`. Only dataActor sources used exclusively for resources without pages or `each` can return an async iterator. A resource in the screen of a route counts as `each`, so declare it in the root component. Yield its declared shape or return one result."
                 ));
             }
             let (line, col) = export_position(source, name.map(String::as_str));

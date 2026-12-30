@@ -31,7 +31,7 @@ import QuartzCore
     func markText(_ range: NSRange)
   }
 
-  /// Offer a context menu or selection popup to a loaded module in this window.
+  /// Offer a context menu, a page button's menu or a selection popup to a loaded module in this window.
   /// Return false to leave tracking to AppKit. On acceptance, finish once
   /// with an original leaf item or nil on dismissal. Leave the menu intact.
   @MainActor
@@ -140,19 +140,25 @@ public struct ExactFrameTick {
 @MainActor
 public final class ExactModuleContext {
   weak var services: AnyObject?
+
+  /// The preview's private folder or the directory chosen with `exact dev macos --data-dir`.
+  public var developmentDataDirectory: URL? {
+    #if EXACT_MAC_DEVELOPMENT
+      ProcessInfo.processInfo.environment["EXACT_MAC_DEVELOPMENT_DATA"].map {
+        URL(fileURLWithPath: $0, isDirectory: true)
+      }
+    #elseif EXACT_SIMULATOR_DEVELOPMENT
+      guard let index = CommandLine.arguments.firstIndex(of: "--preview-data"),
+        index + 1 < CommandLine.arguments.count
+      else { return nil }
+      return URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true)
+    #else
+      nil
+    #endif
+  }
+
   #if os(macOS)
     public weak var displayView: NSView?
-
-    /// The folder selected by `exact dev macos --data-dir`. Providers opt in before opening files.
-    public var developmentDataDirectory: URL? {
-      #if EXACT_MAC_DEVELOPMENT
-        ProcessInfo.processInfo.environment["EXACT_MAC_DEVELOPMENT_DATA"].map {
-          URL(fileURLWithPath: $0, isDirectory: true)
-        }
-      #else
-        nil
-      #endif
-    }
 
     /// Mount one rooted route in an empty provider view. Passing nil releases it.
     public func setRoute(_ path: String?, in container: ExactNativeView) throws {

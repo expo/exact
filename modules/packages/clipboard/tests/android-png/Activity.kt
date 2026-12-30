@@ -9,6 +9,10 @@ import java.io.File
 import java.nio.file.Files
 
 class Activity : Context() {
+    var focused = true
+    fun hasWindowFocus() = focused
+    val replies = java.util.concurrent.LinkedBlockingQueue<Runnable>()
+    override val mainExecutor = java.util.concurrent.Executor { replies.add(it) }
     val clipboard = ClipboardManager()
     val isDestroyed = false
     val isFinishing = false
