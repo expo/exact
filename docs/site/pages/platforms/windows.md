@@ -625,7 +625,7 @@ component App:
 
 An `image` can show a HEIC or AVIF still from the web, or one that the app's [own Rust](#call-win32) saved. Windows decodes it with extensions from the Microsoft Store: the HEIF Image Extensions, and the HEVC Video Extensions for HEIC or the AV1 Video Extension for AVIF.
 
-Not every computer has them. Without them the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions. To show the photo there, decode it [with a Rust crate](#use-a-rust-crate).
+If the extensions are missing, a [Rust provider](#use-a-rust-crate) can decode a file it saved. If neither decoder can read the file, the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions.
 
 A photo from the web can have 8 MiB and 16 megapixels, and Windows reduces its longer side to 1024 pixels. The check refuses a HEIC or AVIF in the app's package, because it cannot know what the person has installed. Package a JPEG, PNG or WebP.
 
@@ -790,19 +790,18 @@ The stream ends when the last sender is dropped, and the resource keeps the last
 
 A module can use crates when its provider is in `modules/<name>/rust/` instead of `windows/`. It answers `async` and `read` functions and [sends streams](../../../@main/modules/AUTHORING.md#send-a-stream-from-rust) on iOS, macOS, Android, Linux and Windows. Without a stream, [the same provider also runs on the web](../../../@main/modules/AUTHORING.md#write-a-provider-in-rust).
 
-This one shows a HEIC photo on a computer without the [extensions from the Microsoft Store](#show-heic-and-avif-photos). It decodes the photo with a crate and saves a PNG for the page. In `app.json`, list `local/photo` under `packages` and give the app an `app.id`. Then declare the function in `modules/photo/module.contract`.
+A Rust provider can decode a saved photo when Windows lacks the [extensions from the Microsoft Store](#show-heic-and-avif-photos). This example copies an sRGB HEIC to the module's folder and returns its address. For an encrypted library, write the decrypted bytes there instead. Delete each copy when the viewer no longer needs it. In `app.json`, list `local/photo` under `packages` and give the app an `app.id`. Then declare the function in `modules/photo/module.contract`.
 
 ```contract modules/photo/module.contract
 module:
   read picture(path: string) -> string
 ```
 
-Write it in `modules/photo/rust/lib.rs`.
+Write it in `modules/photo/rust/lib.rs`. The guard lets the same file compile on other native hosts. Only Windows and Linux call the decoder. The web has no `data_dir()`.
 
 ```rust
 use super::api::{Context, Operations, PictureArgs};
-use heic_rs::{DecodeOptions, PixelLayout, decode};
-use std::{fs, io::BufWriter, path::Path};
+use std::fs;
 
 #[derive(Default)]
 pub struct Provider {
@@ -812,23 +811,32 @@ pub struct Provider {
 impl Operations for Provider {
     fn picture(&mut self, context: &Context, args: PictureArgs) -> Result<String, String> {
         self.saved += 1;
-        let name = format!("{}.png", self.saved);
-        let png = context.data_dir()?.join(&name);
-        save(Path::new(&args.path), &png).map_err(|e| e.to_string())?;
+        let name = format!("{}.heic", self.saved);
+        let folder = context.data_dir()?;
+        fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+        fs::copy(args.path, folder.join(&name)).map_err(|e| e.to_string())?;
         Ok(format!("app:/data/modules/photo/{name}"))
     }
-}
 
-fn save(photo: &Path, png: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let options = DecodeOptions::default().with_layout(PixelLayout::Rgba8);
-    let image = decode(&fs::read(photo)?, &options)?;
-    fs::create_dir_all(png.parent().ok_or("no folder")?)?;
-    let file = BufWriter::new(fs::File::create(png)?);
-    let mut encoder = png::Encoder::new(file, image.width, image.height);
-    encoder.set_color(png::ColorType::Rgba);
-    let mut writer = encoder.write_header()?;
-    writer.write_image_data(&image.data)?;
-    Ok(writer.finish()?)
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    const IMAGE_DECODER: Option<super::api::picture::ImageDecoder> = Some(|file, _target| {
+        use super::api::picture::Srgb;
+        use heic_rs::{DecodeOptions, PixelLayout, decode};
+
+        if !matches!(file.get(4..12)?, b"ftypheic" | b"ftypheix" | b"ftypmif1" | b"ftypmiaf") {
+            return None;
+        }
+        let options = DecodeOptions::default()
+            .with_layout(PixelLayout::Rgba8)
+            .with_transforms(true)
+            .with_max_pixels(Some(16 << 20));
+        Some(decode(file, &options).map_err(|e| e.to_string()).map(|image| Srgb {
+            natural: (image.width, image.height),
+            width: image.width,
+            height: image.height,
+            rgba: image.data,
+        }))
+    });
 }
 ```
 
@@ -845,7 +853,6 @@ path = "lib.rs"
 
 [dependencies]
 heic-rs = "0.2"
-png = "0.18"
 
 [workspace]
 ```
@@ -867,9 +874,13 @@ component App:
         image shown alt="The lake at dawn"
 ```
 
-The module numbers its files, because the page does not notice a change under the same name. The address `app:/data/modules/photo/` is the folder of its `data_dir()` on Windows and Linux. An `image` takes a PNG of up to 32 MiB, 16 megapixels and 8192 pixels on a side, so reduce a larger photo before you save it.
+Give each picture a new name. The page caches pictures by address. Two images of the same address share one decode. After the first call opens the module, the image worker can ask its `IMAGE_DECODER` to read a file under `app:/data/modules/photo/`. The built-in readers and Windows codecs go first. The provider can read up to 32 MiB, or 8 MiB for HEIC and AVIF. Both original and decoded sizes must fit 16 megapixels and 8192 pixels on each side.
 
-On Linux the module can also [decode its own files on the image worker](linux.md#show-a-picture-that-a-module-saved) and skip the PNG.
+Return `None` for another format or `Some(Err(reason))` for a damaged photo. If the first decode fails, the image's `error` action gets the reason. If the decoder refuses a larger size later, the viewer keeps the smaller picture. Windows logs the reason and the action does not run. Return upright pixels in row order from the top left, four bytes per pixel in RGBA order with straight alpha. Convert wide-gamut colours to sRGB first.
+
+This crate decodes the whole photo. A decoder that can reduce it as it reads can use `_target`, the box in device pixels. The worker asks for 2048 by 2048 while the size is unknown. Give the original upright size in `natural` and the decoded size in `width` and `height`. When the box grows beyond the requested and returned sizes, the worker asks again if the original has more detail.
+
+The same [decoder works on Linux](linux.md#show-a-picture-that-a-module-saved). For a provider without this callback, save a PNG and return its address instead.
 
 The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
 
