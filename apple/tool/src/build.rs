@@ -44,18 +44,23 @@ fn build_at(
     transport: bool,
     unused: bool,
     resident: Option<(&str, &Path, &prebuilt::Recipe)>,
-    action: BuildAction<'_>,
+    mut action: BuildAction<'_>,
     selected_canvas: Option<&canvas::CanvasProduct>,
 ) -> Result<Option<Product>> {
     let compile_only = matches!(action, BuildAction::Compile);
     let mut own = core_product::Selected::for_build(&action, options.development);
     let (qualify_origin, probe) = origin_product::qualification(&action);
-    let unpublished = compile_only || options.reference;
+    let embedded = own.embedded;
+    let unpublished = embedded || compile_only || options.reference;
     let source = &std::path::absolute(source)?;
     let app_dir = source
         .parent()
         .ok_or("app source needs a parent directory")?;
-    let manifest = contract::Manifest::read(app_dir).map_err(Failure::check)?;
+    let manifest = if embedded {
+        contract::Manifest::default()
+    } else {
+        contract::Manifest::read(app_dir).map_err(Failure::check)?
+    };
     let any = manifest
         .updates_use_any_expression("ios")
         .map_err(Failure::check)?;
@@ -82,7 +87,7 @@ fn build_at(
     let (platform, _, _) = catalogue::names(simulator);
     let mut admitted = admission::admit(
         &mut own,
-        &action,
+        &mut action,
         admission::Request {
             source,
             app_dir,

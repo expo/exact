@@ -339,6 +339,8 @@ pub struct Attach {
     /// Whether the person lets clients act in the app.
     pub input: bool,
 }
+/// Why no command reaches the app of [`Attach`] without a socket, and what to use instead.
+pub const NO_LISTENER: &str = "This build has no listener, because the app uses something that the prebuilt host of `exact dev` lacks. Use the app by hand and run `xcrun simctl io booted screenshot screen.png` for a picture of it. For commands that read and press, run `exact open web /`, then `exact show web` and `exact press web`.";
 /// The longest bound a wait takes: a day.
 pub const LONGEST_WAIT_MS: u64 = 86_400_000;
 /// What a wait waits for.

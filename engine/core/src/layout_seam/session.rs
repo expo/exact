@@ -660,6 +660,16 @@ impl CoreSession {
         }
     }
 
+    /// Records the layout that the host shows. Called before texts answer otherwise at the same
+    /// environment revision: the turn that measures them again would settle it with their new
+    /// answers.
+    #[cfg(exact_host_appkit)]
+    pub fn settle_layout(&mut self) {
+        if let Some(driver) = self.layout_links.driver.as_deref_mut() {
+            driver.settle();
+        }
+    }
+
     /// A backing scale change can alter intrinsic widths at a fixed viewport.
     #[cfg(any(exact_host_appkit, exact_button_metrics))]
     pub fn remeasure_text(&mut self) -> Result<(), crate::CoreVerdict> {

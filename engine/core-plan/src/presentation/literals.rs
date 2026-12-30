@@ -214,6 +214,8 @@ impl Edit {
         {
             return Err("The app structure, logic or code addresses changed.".into());
         }
+        #[cfg(exact_date_metrics)]
+        crate::check_date_limits(&before, &after)?;
         for (i, (a, b)) in before
             .bindings
             .iter()
