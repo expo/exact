@@ -79,7 +79,8 @@ component Search:
 - The web, iOS, macOS, Android, Linux and Windows accept [commands to select text](contract-grammar.md#focus-and-selection). On all but Windows, use `selectText("draft")` to focus a field and select all its text. To select a range on iOS, Android or Windows, call `focus("draft")` before `setSelectionRange("draft", 0, 4)`. Android and Windows accept this command only without `then=`.
 - To replace a range, use `setRangeText` on the web, iOS, macOS and Linux. On Android and Windows, assign the new value to the field’s state. `exact check windows` refuses `selectText` and `setRangeText`. On the web, iOS and macOS, you can [save a range to replace later](contract-grammar.md#replace-a-range-later), for example when a transcript arrives.
 - A field can report `selectionchange` on the web, iOS and macOS. A `text` with `user-select="text"` can report it on the web, macOS, Android and Linux, for the part of the selection that is inside it. On Linux, that `text` has no other handler and is outside any button or other `text`. `exact check linux` refuses `selectionchange` and `removeAllRanges()` in an app with Rust queries, live activities, signed updates, server regions or a game. Without a collection, it also refuses them with reminders, or with `openWindow` beside native modules or the clipboard. The web sends `select` from any text field. Linux sends it only from an editable `textarea` with `markup="markdown"`, to report the active formats.
-- Set `user-select="text"` on a `text` to let readers select and copy words on iOS, macOS, Android, Linux and the web. The `text` can hold elements with a background, and on hosts other than Linux elements with a press or a link. On Linux, put it on a single paragraph. On Android, put it on a `column` to let readers drag between paragraphs. **Select all** takes the group and **Copy** puts a line break between paragraphs. Set `user-select="none"` on a text or box to skip it. A tap still opens a link. On Android, macOS and the web you can also [open a menu on that paragraph](#a-menu-on-selectable-text). iOS and macOS accept `user-select="none"` on a separate text, box or button. On iOS you cannot exclude a run inside a selectable paragraph.
+- Set `user-select="text"` on a `text` to let readers select and copy words on iOS, macOS, Android, Linux and the web. The `text` can hold elements with a background, and on hosts other than Linux elements with a press or a link. On Linux, put it on a single paragraph. A tap still opens a link. On Android, macOS and the web you can also [open a menu on that paragraph](#a-menu-on-selectable-text). iOS and macOS accept `user-select="none"` on a separate text, box or button. On iOS and macOS, exclude the whole paragraph if you need to keep a run out of the selection.
+- To select across paragraphs on iOS, macOS and Android, put `user-select="text"` on a `column` or `row` without event handlers, `href`, `tabindex`, `focusable` or `autofocus`. **Select All** takes the group. **Copy** puts a blank line between paragraphs on iOS and macOS and a line break on Android. Set `user-select="none"` on a text or box to skip it. On macOS, the group skips paragraphs that require separate pieces or the glyph renderer. Drag between paragraphs or Shift-click to extend the selection. Double-click for a word or triple-click for a paragraph.
 - Put separate `text` paragraphs in an `article user-select="text"` to keep their selections independent. On iOS 18 and later, VoiceOver can move to the previous or next paragraph. On macOS, the article groups the native text readers in document order. It skips paragraphs drawn as separate pieces, paragraphs with an inline `time` and paragraphs drawn as glyphs. A nested `scroll` keeps its place in the order on both hosts.
 
 ### Dismiss the keyboard with a drag
@@ -1060,10 +1061,24 @@ component Chapters:
 - On iPhone, in an app without a `canvas` drawer, tapping the status bar scrolls one `scroll`, `list` or `textarea` of the page to the top. To choose it, set [`navigationScroll`](navigation.md#what-a-header-becomes) on the route's outer element to the `id` of a `scroll` or `list`. If the route names none, or the named one is hidden or its content fits, the tap goes to the visible one with the tallest box whose content overflows vertically. A `textarea` moves only if no visible `scroll` or `list` can scroll vertically.
 - `scrollBy("id", x, y)` moves one scroller by a distance and stops at its ends. A person's fling on it stops, and the scrollers inside it stay where they are. It works on the web, iOS, Android, macOS, Linux and Windows.
 - On iOS, Android, macOS, Linux and Windows, `scrollBy(x, y)` without an `id` moves the `scroll document` of the open screen. A screen without one moves nothing, and the host logs why in development builds and in all Linux builds, but not on Windows. A scroller that is `inert` or under another screen stays where it is, also when `scrollBy` names it. On the web, `scrollBy(x, y)` without an `id` moves the page itself and leaves the scrollers inside it alone. An app that another page embeds names a scroller of its own, unless it is built with `--history document`.
-- On iOS and macOS, `exact check` refuses `scrollBy(x, y)` in apps with a local or account collection. These hosts cannot deliver page scroll commands. The same limit applies to Canvas on iOS.
+- On iOS and macOS, both forms work in apps with a local or account collection. Canvas on iOS refuses the two-argument form.
 - On every host, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
 - On iOS, the vertical offset of a `scroll` goes below 0 while the content bounces at the top and past the end while it bounces at the bottom. For a value that must stay in range, such as a progress bar, clamp it: `max(0, min(y, e.scrollHeight - e.clientHeight))`, where `e` is the action's [`ScrollEvent`](contract-grammar.md#scrolling-and-layout).
 - There is no `scrollTo`.
+
+A helper can move the page without knowing its scroller’s `id`. Here each press moves the page down 120 points until it reaches the end. The button stays in place.
+
+```contract
+component App:
+  action down:
+    scrollBy(0, 120)
+  view:
+    column:
+      button "Down" press=down
+      scroll document height=300:
+        for i in range(10) key=i:
+          text `Row ${i}` height=100 flex-shrink=0
+```
 
 On macOS, scrollbars follow the system setting. A legacy scrollbar takes space away from the rows. To keep the full width of a compact pane, write `scroll height=300 -exact-scroller-style="overlay"`. Omit the attribute or set it to `"system"` to follow the system again.
 

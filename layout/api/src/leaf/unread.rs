@@ -204,6 +204,11 @@ impl Unread {
         self.0 & 2 != 0
     }
 
+    /// Whether nobody reads the baselines of the boxes in it.
+    pub(crate) fn has_baseline(self) -> bool {
+        self.0 & Self::BASELINE != 0
+    }
+
     /// Whether nobody reads the baseline of a box in it, or how far the lines of that box reach where
     /// they can reach past it.
     pub(crate) fn covers(self, own: Role, can_overflow: bool) -> bool {
@@ -268,9 +273,9 @@ pub(super) fn given_size(
 }
 
 /// The measured boxes of given height in a box that an edit changes, and whether each was read by its
-/// size alone.
+/// size alone. Then the boxes with old baselines that nobody reads.
 #[derive(Default)]
-pub(crate) struct GivenHeights(Vec<(NodeKey, bool)>);
+pub(crate) struct GivenHeights(Vec<(NodeKey, bool)>, Vec<NodeKey>);
 
 impl SimpleTree {
     fn is_unread_now(&self, node: NodeKey) -> bool {
@@ -295,6 +300,9 @@ impl SimpleTree {
         let mut stack = vec![node];
         while let Some(node) = stack.pop() {
             if !self.record_leaf(node, &mut found) {
+                if self.has_unread_old_baselines(node) {
+                    found.1.push(node);
+                }
                 stack.extend_from_slice(self.children(node));
             }
         }
@@ -355,7 +363,7 @@ impl SimpleTree {
     /// Reports the boxes that are now asked for more or for less than before the edit.
     pub(crate) fn asked_otherwise(
         &mut self,
-        GivenHeights(boxes): GivenHeights,
+        GivenHeights(boxes, old): GivenHeights,
         mut crossed: Option<&mut impl FnMut(NodeKey)>,
     ) {
         for (node, by_size) in boxes {
@@ -364,6 +372,17 @@ impl SimpleTree {
                     Some(on_crossed) => on_crossed(node),
                     None => self.touch(node),
                 }
+            }
+        }
+        for node in old {
+            if self.has_unread_old_baselines(node) {
+                continue;
+            }
+            if crossed.is_some() {
+                self.read_anew.push(node);
+            } else {
+                self.touch_style(node);
+                self.touch(node);
             }
         }
     }

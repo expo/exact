@@ -46,14 +46,20 @@ extension ExactMacAppDelegate {
         height: box.height / share)
     }
     func title(_ name: String) -> NSRect { ink(name) { $0.titleRect(forBounds: $1) } }
-    func symbol(_ name: String) -> NSRect { ink(name) { $0.imageRect(forBounds: $1) } }
+    func symbolFrame() -> NSRect {
+      let button = face("symbol")
+      return button.cell.imageRect(forBounds: button.bounds)
+    }
+    func symbolInk() -> NSRect { ink("symbol") { $0.imageRect(forBounds: $1) } }
     func press(_ name: String) {
       control(name).onPress?(nil)
       window.layoutIfNeeded()
     }
     let names = ["title", "symbol"]
     let whole = names.map { title($0) }
-    let icon = symbol("symbol")
+    let frame = symbolFrame()
+    let icon = symbolInk()
+    check(!icon.isEmpty, "missing symbol")
     let height = face("title").bounds.height
     for step in 0...4 {
       let room = step == 1 ? 150.0 : step == 2 ? 125 : step == 3 ? 90 : 240
@@ -73,7 +79,13 @@ extension ExactMacAppDelegate {
         }
         check(abs(shown.midY - whole.midY) < 1.5, "\(step): \(name) moves: \(shown)")
       }
-      check(symbol("symbol").size == icon.size, "\(step): the symbol shrinks")
+      // Centering can move the image from a half point to a whole point. The outermost
+      // column of antialiased pixels can then cross the contrast threshold.
+      let shown = symbolInk()
+      check(
+        symbolFrame().size == frame.size && shown.height == icon.height
+          && abs(shown.width - icon.width) <= 1 / window.backingScaleFactor,
+        "\(step): symbol ink changed from \(icon) to \(shown)")
       let kept = title("kept")
       check(abs(kept.height - whole[0].height) < 1, "\(step): \(kept) shrinks without `text-fit`")
       if step == 2 {
