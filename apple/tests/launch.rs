@@ -495,3 +495,60 @@ fn the_first_window_adopts_the_windowless_session_once() {
         assert!(String::from_utf8_lossy(&seeded.stdout).contains(failure));
     }
 }
+
+#[test]
+fn silent_pushes_finish_once_for_their_own_sends_or_deadline() {
+    let delegate = include_str!("../../modules/packages/notifications/swift/PushWake.swift")
+        .replace("import UIKit", "import Foundation")
+        .replace("DispatchTime.now() + 25", "DispatchTime.now() + 0.2");
+    let transport = include_str!("../transport/TransportHost.swift")
+        .replace("import ExactTransport", "")
+        .replace("import UIKit", "import Foundation");
+    let windowless =
+        include_str!("../intents/Windowless.swift").replace("import UIKit", "import Foundation");
+    let run = |name, delegate: &str, transport: &str| {
+        compile_and_run(
+            name,
+            &[
+                ("Push.swift", include_str!("screen/Push.swift")),
+                ("Delegate.swift", delegate),
+                ("Windowless.swift", &windowless),
+                ("TransportHost.swift", transport),
+            ],
+            &["-parse-as-library", "-D", "TRANSPORT"],
+        )
+    };
+    let output = run("push-wake", &delegate, &transport);
+    assert!(output.status.success(), "{output:?}");
+    for (name, guard, fault, failure) in [
+        (
+            "push-publish",
+            "!finishPushTurn(host)",
+            "true",
+            "published before adoption",
+        ),
+        (
+            "push-adopt",
+            "openedWithoutWindow(view), let current",
+            "false, let current",
+            "lost transport",
+        ),
+        (
+            "push-early",
+            "!exact_push_pending(raw, first, end)",
+            "true",
+            "newData",
+        ),
+    ] {
+        let seeded = run(
+            name,
+            &delegate.replace(guard, fault),
+            &transport.replace(guard, fault),
+        );
+        assert_eq!(seeded.status.code(), Some(1), "{name}: {seeded:?}");
+        assert!(
+            String::from_utf8_lossy(&seeded.stdout).contains(failure),
+            "{name}: {seeded:?}"
+        );
+    }
+}

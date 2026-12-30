@@ -1,7 +1,7 @@
 //! A JPEG above four megapixels, reduced while it decodes (LLP 1231.000 D3).
 #[path = "../../tests/photos/large.rs"]
 mod large;
-use exact_linux_api::{copied_png, own_still, raster, still, Images, Raster, Still};
+use exact_linux_api::{copied_png, own_still, plain_size, raster, still, Images, Raster, Still};
 use image::codecs::jpeg::{JpegDecoder, JpegEncoder};
 use image::ImageDecoder;
 use large::*;
@@ -298,4 +298,53 @@ fn a_packaged_turned_png_keeps_opaque_rows_and_alpha() {
     let kept = raster(&kept).unwrap();
     assert_eq!((kept.width, kept.height), (80, 40));
     assert_eq!(kept.rgba[..4], [9, 9, 9, 7]);
+}
+
+#[test]
+fn seeded_a_picture_is_reduced_to_the_very_size_of_its_box() {
+    let _one = ONE.lock();
+    let picture = |width, height, pixel: &dyn Fn(u32, u32) -> [u8; 4]| Raster {
+        width,
+        height,
+        rgba: (0..height)
+            .flat_map(|y| (0..width).flat_map(move |x| pixel(x, y)))
+            .collect(),
+    };
+    // Five columns in two: the middle one belongs to both.
+    let steps = picture(5, 2, &|x, _| [x as u8 * 10, 0, 200, 255]);
+    let two = steps.reduced(2, 1);
+    assert_eq!((two.width, two.height), (2, 1));
+    assert_eq!(two.rgba, [8, 0, 200, 255, 32, 0, 200, 255]);
+    // What a clear pixel hides stays hidden.
+    let edge = picture(4, 4, &|x, _| {
+        if x < 2 {
+            [250, 0, 0, 255]
+        } else {
+            [0, 250, 0, 0]
+        }
+    });
+    assert_eq!(edge.reduced(1, 1).rgba, [250, 0, 0, 128]);
+    assert_eq!(edge.reduced(2, 1).rgba[4..], [0, 0, 0, 0]);
+    // One color stays that color, at every size and with every alpha.
+    for (width, height) in [(1, 1), (232, 309), (233, 310), (899, 3), (900, 1200)] {
+        for alpha in [255, 97] {
+            let plain = picture(900, 1200, &|_, _| [255, 128, 1, alpha]).reduced(width, height);
+            assert_eq!(plain.rgba.len(), (width * height * 4) as usize);
+            assert!(plain.rgba.chunks(4).all(|p| p == [255, 128, 1, alpha]));
+        }
+    }
+}
+
+#[test]
+fn the_size_of_a_file_is_told_before_it_decodes_only_if_it_will_decode_whole() {
+    let _one = ONE.lock();
+    let photo = jpeg(900, 1200);
+    assert_eq!(plain_size(&photo), Some((900, 1200)));
+    assert_eq!(plain_size(&photo[..photo.len() - 2]), None, "it is cut off");
+    assert_eq!(plain_size(&jpeg(4000, 3000)), None, "it is reduced");
+    assert_eq!(plain_size(b"\x89PNG\r\n\x1a\n"), None);
+    let turned = png(40, 30, 6);
+    let upright = raster(&turned).unwrap();
+    let told = plain_size(&turned);
+    assert!(told.is_none_or(|size| size == (upright.width, upright.height)));
 }

@@ -88,6 +88,7 @@ pub struct Packages {
     pub reminder_paths: bool,
     notification_clicks: bool,
     notification_shows: bool,
+    push_wakes: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
     call_launch: String,
@@ -304,11 +305,12 @@ pub fn check_macos(
         Target::Macos,
         legacy_requests(plan, Target::Macos),
         map,
+        None,
     )
 }
 
 pub(crate) fn check(plan: &Plan, app: &Path, target: Target) -> Result<Packages, Vec<ViewRefusal>> {
-    check_with_requests(plan, app, target, legacy_requests(plan, target), None)
+    check_with_requests(plan, app, target, legacy_requests(plan, target), None, None)
 }
 
 pub(crate) fn check_with_requests(
@@ -320,6 +322,7 @@ pub(crate) fn check_with_requests(
         hatches: reachable_hatches,
     }: LegacyRequests<'_>,
     map: Option<&contract::SourceMap>,
+    bundles: Option<&mut local::IosBundles>,
 ) -> Result<Packages, Vec<ViewRefusal>> {
     let general = |message: String| vec![ViewRefusal::from(message)];
     if target == Target::Ios {
@@ -333,6 +336,7 @@ pub(crate) fn check_with_requests(
         views: has_views(plan) || !uses.is_empty(),
         reminder_paths: local::routed_reminders(plan) || local::notification_clicks(plan),
         notification_clicks: local::notification_clicks(plan),
+        push_wakes: local::push_messages(plan),
         notification_shows: local::hears_reminders(plan).is_some(),
         ..Packages::default()
     };
@@ -368,7 +372,8 @@ pub(crate) fn check_with_requests(
                 .collect());
         }
     }
-    let result = resolve_packages(plan, app, target, result).map_err(|error| vec![error])?;
+    let result =
+        resolve_packages(plan, app, target, result, bundles).map_err(|error| vec![error])?;
     result
         .check_widget_scheme("host.macos.urlSchemes", result.callbacks.iter())
         .map_err(general)?;

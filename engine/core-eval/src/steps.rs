@@ -59,12 +59,14 @@ fn resolve(
         let operand = match op {
             // Preserve the field step and its trap. The high word tells a reader
             // which field follows, plus one so a plain load still carries zero.
-            Opcode::LoadResource => match bytes.get(r.position()..r.position() + 3) {
-                Some([op, a, b]) if *op == Opcode::Field as u8 => {
-                    args[0] | ((u64::from(u16::from_le_bytes([*a, *b])) + 1) << 32)
+            Opcode::LoadResource | Opcode::LoadDerive => {
+                match bytes.get(r.position()..r.position() + 3) {
+                    Some([op, a, b]) if *op == Opcode::Field as u8 => {
+                        args[0] | ((u64::from(u16::from_le_bytes([*a, *b])) + 1) << 32)
+                    }
+                    _ => args[0],
                 }
-                _ => args[0],
-            },
+            }
             Opcode::Ne => 1,
             Opcode::Send if args[0] < 1 << 24 && args[1] < 1 << 24 => {
                 (args[0] << 40) | (args[1] << 16) | args[2]

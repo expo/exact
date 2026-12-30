@@ -267,6 +267,11 @@ does not align blocks with `justify-self`, and where it differs from both the li
 - An item that a flex container stretches leaves room for its percentage margin. Where a ratio and a
   maximum height make the container 3px wide at first and 40px in the end, Chromium moves the item by the
   final margin, 4px, but takes only 0.3px from its height.
+- A least height gives a box with a ratio a least width, which exceeds a `max-width` of `min-content`: that
+  is not a definite size (CSS Sizing 3 §2.1), and only a definite one caps it (CSS Sizing 4 §4.4). In a grid
+  with `width: min-content`, an item with `width: max-content; min-width: fit-content; max-width: min-content;
+  min-height: 120px; aspect-ratio: 1/2` around two words of 40px is 60px wide here, 80px in Chromium and 40px in
+  Firefox. With `max-width: 50px` it is 60px wide too, but should be 50px, as in Firefox.
 - An image with an `aspect-ratio` of its own and no width or height has the size from that ratio before it
   has loaded, here and in Firefox. In Chromium it can be empty until then. An image that is expected to
   load is a replaced element (HTML §15.4.2), which takes its size from the ratio (CSS Sizing 4 §4). The
@@ -466,6 +471,10 @@ Here Exact follows Chromium and not the specification. This is not settled.
   caption in the ratio's height, 75px. Where the table is not stretched, its width follows from that whole height
   here: with `aspect-ratio: 1/2`, a cell 46px wide and that caption it is 51 by 102px. Chromium has 46 by 92px and
   Firefox 46 by 102px.
+- Open: the height of a table's content goes through its ratio into its width, although §4.4 carries over only a
+  definite least height. In a grid with `width: min-content`, a table with `width: max-content; min-width:
+  fit-content; max-width: 50px; aspect-ratio: 2/1` around two words is 52px wide here, 50px in Firefox and 96px
+  in Chromium. With other widths Chromium is at 52px too.
 
 ## Out of an app's reach
 
