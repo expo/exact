@@ -26,7 +26,6 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         ibex_carrier,
         dedicated,
         mut session_archive,
-        archive_root,
     } = inputs;
     let embedded = own.embedded;
     let compile_only = matches!(action, BuildAction::Compile);
@@ -46,9 +45,23 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         origin,
         haptics,
         app_bytecode,
-        share_code,
+        share_handler,
         app_canvas,
     } = admitted;
+    let share_code = share_handler
+        .map(|handler| {
+            let ((_, map), ..) = compiled.as_ref().expect("checked share target");
+            share_target::compile(*handler, map, development).map_err(Failure::check)
+        })
+        .transpose()?;
+    let unpublished = embedded || compile_only || reference;
+    let archive_root = if unpublished || dedicated || session_archive.is_some() {
+        root().join("target/skelios")
+    } else if let BuildAction::PrepareAndLink(prebuild) = action {
+        prebuild(simulator)?
+    } else {
+        catalogue::read(simulator)?
+    };
     let app_code = own.config.app_code;
     let app_http = own.config.app_http;
     let app_upload = own.config.app_upload;

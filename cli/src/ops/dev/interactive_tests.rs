@@ -1465,33 +1465,3 @@ fn ios_literal_save_keeps_the_process_and_refuses_a_new_tree() {
     assert_eq!(ios.launched_pid, Some(pid));
     assert!(pid_alive(pid));
 }
-
-#[test]
-fn phone_requires_a_target_and_the_device_signing_inputs() {
-    let app = tempfile::tempdir().unwrap();
-    fs::write(app.path().join("app.contract"), "").unwrap();
-    for (args, expected) in [
-        ("ios --phone", "--device"),
-        ("web --phone", "dev ios"),
-        ("ios --phone --sim probe", "--sim"),
-        ("ios --phone --device probe", "--sign-identity"),
-        (
-            "ios --phone --device probe --sign-identity cert",
-            "--provisioning-profile",
-        ),
-        ("ios --device probe", "--phone"),
-        ("ios --phone --once", "--once"),
-    ] {
-        let args = std::iter::once("dev")
-            .chain(args.split_whitespace())
-            .map(String::from)
-            .collect::<Vec<_>>();
-        let (_, request) = crate::parse::parse(&crate::grammar(), &args, app.path()).unwrap();
-        let result = run(&request);
-        assert!(
-            result.findings.iter().any(|d| d.message.contains(expected)),
-            "{args:?}: {:?}",
-            result.findings
-        );
-    }
-}

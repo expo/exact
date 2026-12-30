@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn phone_requires_a_target_and_the_device_signing_inputs() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(app.path().join("app.contract"), "").unwrap();
+    for (args, expected) in [
+        ("ios --phone", "--device"),
+        ("web --phone", "dev ios"),
+        ("ios --phone --sim probe", "--sim"),
+        ("ios --phone --device probe", "--sign-identity"),
+        (
+            "ios --phone --device probe --sign-identity cert",
+            "--provisioning-profile",
+        ),
+        ("ios --phone --device probe --sign-identity cert --provisioning-profile app --provisioning-profile widget", "one --provisioning-profile"),
+        ("ios --device probe", "--phone"),
+        ("ios --phone --once", "--once"),
+    ] {
+        let args = std::iter::once("dev")
+            .chain(args.split_whitespace())
+            .map(String::from)
+            .collect::<Vec<_>>();
+        let (_, request) = crate::parse::parse(&crate::grammar(), &args, app.path()).unwrap();
+        let result = run(&request);
+        assert!(
+            result.findings.iter().any(|d| d.message.contains(expected)),
+            "{args:?}: {:?}",
+            result.findings
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 #[ignore = "needs Xcode and a booted, disposable EXACT_PHONE_SIMULATOR"]
 fn phone_saves_on_the_standalone_host() {
     let sim = std::env::var("EXACT_PHONE_SIMULATOR").unwrap();
@@ -44,8 +76,20 @@ fn phone_saves_on_the_standalone_host() {
         .unwrap()
     };
     save("Hello world");
-    let args = ["dev", "ios", "--phone"].map(String::from);
+    let args = [
+        "dev",
+        "ios",
+        "--phone",
+        "--device",
+        &sim,
+        "--sign-identity",
+        "cert",
+        "--provisioning-profile",
+        "profile",
+    ]
+    .map(String::from);
     let (_, request) = crate::parse::parse(&crate::grammar(), &args, &app).unwrap();
+    check(&request).unwrap();
     let mut phone = Phone::build(&request, SdkTarget::Simulator, Ipv4Addr::LOCALHOST).unwrap();
     let product = &phone.first.product;
     let bundle = product.bundle.to_str().unwrap();

@@ -1103,3 +1103,34 @@ component App
     sync_snapshot(&mut engine, &mut scene);
     assert_eq!(node_text(&mut engine, &scene, "answer"), "402 874");
 }
+
+#[test]
+fn geometry_resource_ends_with_its_condition() {
+    let plan = compile(
+        r#"
+type Size = { width: number, height: number }
+type Box = { available: bool, size: Size? }
+component App
+  state open = false
+  resource box = exactGeometry("target") as shape Box when open
+  action toggle
+    open = !open
+  view
+    column id="target" width=40 height=20
+      text `${current(box)} ${box.available}` testId="answer"
+      button "Toggle" press=toggle testId="toggle"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(node_text(&mut engine, &scene, "answer"), "false false");
+    for expected in ["true true", "false true", "true true"] {
+        let node = node_id(&mut engine, "toggle");
+        engine.post(exact_engine_api::Event::Press { node });
+        assert_eq!(engine.run(), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_text(&mut engine, &scene, "answer"), expected);
+    }
+}

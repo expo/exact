@@ -14,19 +14,15 @@ use std::net::Ipv4Addr;
 use tempfile::TempDir;
 
 mod pair;
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests;
 
 pub(super) fn check(request: &Request) -> Result<()> {
     if !request.flag("phone") {
-        if [
-            "device",
-            "sign-identity",
-            "provisioning-profile",
-            "bundle-id",
-        ]
-        .iter()
-        .any(|arg| request.string(arg).is_some())
+        if !request.strings("provisioning-profile").is_empty()
+            || ["device", "sign-identity", "bundle-id"]
+                .iter()
+                .any(|arg| request.string(arg).is_some())
         {
             return Err("Use iPhone signing options with exact dev ios --phone.".into());
         }
@@ -58,6 +54,9 @@ pub(super) fn check(request: &Request) -> Result<()> {
         return Err("Supply --device with the iPhone UDID from the development profile.".into());
     }
     sign::check_development(request)?;
+    if request.strings("provisioning-profile").len() != 1 {
+        return Err("Supply one --provisioning-profile for the standalone iPhone app.".into());
+    }
     if !cfg!(target_os = "macos") {
         return Err("Use exact dev ios --phone on a Mac with Xcode.".into());
     }
@@ -104,7 +103,7 @@ impl Build {
                 self.sdk,
                 false,
                 &out,
-                required,
+                (required, Default::default()),
                 exact_toolchain::payload::unsigned_ios_file,
                 sign::development_driver,
             )
@@ -144,7 +143,13 @@ pub(super) struct Phone {
 
 impl Phone {
     fn build(request: &Request, sdk: SdkTarget, address: Ipv4Addr) -> Result<Self> {
-        let work = tempfile::tempdir()?;
+        let mut private = tempfile::Builder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            private.permissions(fs::Permissions::from_mode(0o700));
+        }
+        let work = private.tempdir()?;
         let (pack, commit, pin) =
             if sdk == SdkTarget::Device && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
                 release::installed_host_pack(&request.cwd, sdk, |_| {})?

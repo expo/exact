@@ -2329,19 +2329,19 @@ output = '''
 verb = "dev"
 summary = "Reload the app on save."
 description = """
-w web, i Simulator, I pick, m Mac, r rebuild, l logs, a toggle input, q quit.
-Linux and Windows restart on valid edits.
-Name ios or macos if both apps are shared."""
+w web, i Simulator, I pick, m Mac, r rebuild, l logs, a input, q quit.
+Linux and Windows relaunch on save.
+If both are shared, name ios or macos."""
 handler = "crate::ops::dev::run"
 hosts = ["web", "ios", "macos", "android", "linux", "windows"]
 without_host = "serves web"
 flags = [
   { name = "pick", help = "Pick Simulator." },
-  { name = "phone", help = "Install and save to iPhone." },
+  { name = "phone", help = "Save to iPhone over LAN." },
   { name = "no-interactive", help = "No keys or picker." },
   { name = "once", help = "Build only." },
-  { name = "agent-input", help = "Allow Apple app input." },
-  { name = "lan", help = "Share web on a trusted IPv4 LAN." },
+  { name = "agent-input", help = "Allow Apple input." },
+  { name = "lan", help = "Share web on trusted LAN." },
 ]
 args = [
   { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "Web port, 0 for any." },
@@ -2350,7 +2350,7 @@ args = [
   { name = "sim", type = "string", required = false, help = "Simulator UDID or name." },
   { name = "device", type = "string", required = false, omit_if_absent = true, help = "iPhone UDID." },
   { name = "sign-identity", type = "string", required = false, omit_if_absent = true, help = "Certificate fingerprint." },
-  { name = "provisioning-profile", type = "string", required = false, omit_if_absent = true, help = "Profile path." },
+  { name = "provisioning-profile", type = "string", required = false, many = true, omit_if_absent = true, help = "App profile." },
   { name = "bundle-id", type = "string", required = false, omit_if_absent = true, help = "iOS app ID." },
 ]
 side_effects = ["writes-files", "network", "spawns", "device"]
@@ -2583,7 +2583,7 @@ args = [
   { name = "notary-profile", type = "string", required = false, help = "Mac Keychain profile." },
   { name = "sign-identity", type = "string", required = false, help = "Mac identity or iOS certificate fingerprint." },
   { name = "installer-identity", type = "string", required = false, help = "Mac App Store package signer." },
-  { name = "provisioning-profile", type = "string", required = false, help = "iOS development or Mac release." },
+  { name = "provisioning-profile", type = "string", required = false, many = true, help = "One per iOS bundle or one for a Mac release." },
   { name = "device", type = "string", required = false, help = "iPhone UDID." },
 ]
 side_effects = ["writes-files", "network", "spawns"]
