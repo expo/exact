@@ -18,7 +18,7 @@ the fixture that attached a pixel view. An unnamed module is refused.
 | Renderer | What defines it in the engine | How the census holds it |
 |---|---|---|
 | Solids, cascades | `Solids::shadows` accepts one to three cascades | swept from one to the first count the engine refuses |
-| Solids, model pools | `exact_game_asset::model_picture::CLASSES` and a border of 0 or 1 | enumerated from `CLASSES`; a side outside it and a border of 2 are asserted refused |
+| Solids, model pools | `exact_game_asset::model_picture::CLASSES` and a border of 0 or 1 | enumerated from `CLASSES`; a side of 2,048, which a game asks for, records a selection of its own (`selections/solids.rs`); a side outside it and a border of 2 are asserted refused |
 | Solids, lights and panes | `Solids::lamps`, `Solids::panes` | swept |
 | Post | `Post::builtins()` | the census's effects are asserted to assemble the text of `builtins()`; every ordering of them, with and without `lit` |
 | Sprites | `Sprites::KINDS` (shapes, numbers, text, pixel placement, particles), each with its builder method | every subset of the listed kinds, nine layer and kept-atlas choices, and the cutout registration; a listed kind the sweep does not apply is refused |

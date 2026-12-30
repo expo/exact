@@ -551,7 +551,7 @@ fn apple_canvas_reads_the_current_scheme_and_accent_only_for_colours() {
     let meter = node(&mut engine, "meter");
     let generation = engine.node_generation(meter).unwrap();
     assert_eq!(
-        engine.apple_surface_args(meter, generation, |_| panic!(
+        engine.placed_surface_args(meter, generation, |_| panic!(
             "plain argument read a colour"
         )),
         engine.surface_args(meter, generation)
@@ -560,7 +560,7 @@ fn apple_canvas_reads_the_current_scheme_and_accent_only_for_colours() {
     for (dark, background) in [false, true].into_iter().zip(pair) {
         for (accent, dot) in [(u64::MAX, 0x010203ffu32), (0x445566ff, 0x445566ff)] {
             let actual = engine
-                .apple_surface_args(board, generation, |role| match role {
+                .placed_surface_args(board, generation, |role| match role {
                     0 => dark.into(),
                     u32::MAX => accent,
                     id => {
