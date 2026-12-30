@@ -14,3 +14,14 @@ component App:
         row role="status":
           text (stage == 1 ? "Upper first" : "Upper second")
       text (stage == 2 ? "Lower second" : "Lower first") role="status"
+      column role="status":
+        text "Outer"
+        row role="status":
+          text (stage == 2 ? "Inner second" : "Inner first")
+      if stage > 0:
+        text role="status":
+          text "10"
+          text "%" font-weight=700
+        row role="status" aria-label="Idle" height=16
+        row role="status" aria-label="Ready" height=16:
+          text "Hidden" aria-hidden=true

@@ -519,14 +519,15 @@ import UIKit
       private func groupsLiveText(_ id: UInt32, _ role: SceneRole, in scene: Snapshot) -> Bool {
         role == .alert
           || (role == .status
-            && (!scene.children(id).isEmpty || nativeDialogOwnsAccessibility(id)))
+            && (scene.node(id)?.kind != SceneKind.text.rawValue || !scene.children(id).isEmpty))
       }
       // A live panel can group a title and a description. Announce them together
       // without reading controls, hidden content or a nested live region twice.
       private func groupedText(_ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?) -> String {
-        var pending = [id]
-        var parts: [String] = []
-        while let child = pending.popLast() {
+        var pending: [(UInt32, UInt32?)] = [(id, nil)]
+        var lastParagraph: UInt32?
+        var result = ""
+        while let (child, paragraph) = pending.popLast() {
           let role = scene.role(child)
           if child != id {
             guard !role.hidesChildren, role != .alert, role != .status,
@@ -536,12 +537,20 @@ import UIKit
           }
           let text = scene.text(child)
           if !text.isEmpty {
-            parts.append(text)
+            if !result.isEmpty && (paragraph == nil || paragraph != lastParagraph) {
+              result.append(" ")
+            }
+            result.append(text)
+            lastParagraph = paragraph
           } else {
-            pending.append(contentsOf: scene.children(child).reversed())
+            let inline = scene.node(child)?.kind == SceneKind.text.rawValue
+            let owner = inline ? (paragraph ?? child) : nil
+            for run in scene.children(child).reversed() {
+              pending.append((run, owner))
+            }
           }
         }
-        return parts.isEmpty ? scene.name(id) : parts.joined(separator: " ")
+        return result.isEmpty ? scene.name(id) : result
       }
 
       /// What a live region says now, or nil while people cannot reach it.
@@ -699,6 +708,8 @@ import UIKit
           var parents = Set<UInt32>()
           var groups: [UInt32] = []
           for id in changed where scene.node(id) != nil {
+            let role = scene.role(id)
+            if role == .alert || role == .status { continue }
             var parent = scene.parent(id)
             while let ancestor = UInt32(exactly: parent), parents.insert(ancestor).inserted {
               let role = scene.role(ancestor)

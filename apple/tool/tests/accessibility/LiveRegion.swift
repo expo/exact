@@ -616,6 +616,7 @@ struct AccessObsMain {
 
     // Updating the body alone must include its heading but omit the button and hidden text.
     s.roles[1] = .alert
+    s.nodes[1]?.kind = SceneKind.box.rawValue
     s.authoredRows[1]?.state = 0
     s.texts[1] = ""
     s.childrenMap[1] = [2, 3, 4, 5]

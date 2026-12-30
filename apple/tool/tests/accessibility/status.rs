@@ -711,7 +711,9 @@ fn order_receipts(log: &str, native: &str) -> Result<()> {
             .collect()
     };
     let (mount, change) = (posted("mount"), posted("change"));
-    if mount != ["Upper first"] || change != ["Upper second", "Lower second"] {
+    if mount != ["Upper first", "10%", "Idle", "Ready"]
+        || change != ["Upper second", "Lower second", "Inner second"]
+    {
         return Err(format!(
             "statuses are announced in the scene's order: mount {mount:?}, change {change:?}"
         )
