@@ -426,20 +426,23 @@ fn passkeys_and_maps_link_together() {
         crate::native_views::stage_android_native_views(&plan, &app, &staged).unwrap();
         let inventory: serde_json::Value =
             serde_json::from_slice(&fs::read(staged.join("ExactLibraries.json")).unwrap()).unwrap();
-        let mut modules = std::collections::BTreeSet::new();
+        let mut modules = std::collections::BTreeMap::new();
         for artifact in inventory["artifacts"].as_array().unwrap() {
             if let Some(id) = artifact["module"].as_str() {
                 assert!(!id.starts_with("com.google.mlkit:"), "{id}");
-                assert!(modules.insert(id), "{id}");
+                let pin = (&artifact["version"], &artifact["digest"]);
+                if let Some(first) = modules.insert(id, pin) {
+                    assert_eq!(first, pin, "{id}");
+                }
             }
         }
-        assert!(modules.contains("androidx.core:core"));
+        assert!(modules.contains_key("androidx.core:core"));
         assert_eq!(
-            modules.contains("androidx.credentials:credentials"),
+            modules.contains_key("androidx.credentials:credentials"),
             keys.is_some()
         );
         assert_eq!(
-            modules.contains("androidx.credentials:credentials-play-services-auth"),
+            modules.contains_key("androidx.credentials:credentials-play-services-auth"),
             keys == Some("signal")
         );
         assert!(staged.join("jni/libmaplibre.so").is_file());
