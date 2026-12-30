@@ -950,3 +950,18 @@ fn ktx2_layers_fit_their_encoded_budget_and_draw_like_rgba() {
         }
     }
 }
+
+#[test]
+fn late_layers_require_the_grants_used_to_open_the_catalogue() {
+    let empty = catalogue(None, &[]).unwrap();
+    for caps in [
+        Capabilities::TEXTURE_COMPRESSION_ASTC,
+        Capabilities::TEXTURE_COMPRESSION_BC,
+    ] {
+        let assets = ModelAssets::new(Shelf::default(), &empty).unwrap();
+        assert!(matches!(
+            assets.reserve_for(room(), caps),
+            Err(Refused::UnsupportedEncoding)
+        ));
+    }
+}

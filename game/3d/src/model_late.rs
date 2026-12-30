@@ -216,7 +216,8 @@ impl ModelAssets {
     }
 
     /// Like [`Self::reserve`], with layers in [`Self::upload_encoding`] for the
-    /// device's granted capabilities. Existing layers in a pool must match.
+    /// device's granted capabilities. The format must be supported by the
+    /// capabilities passed at construction and match existing layers in the pool.
     pub fn reserve_for(
         self,
         room: LateModels,
@@ -292,7 +293,9 @@ impl ModelAssets {
         let more = colour.map(|(side, n)| (pool_of(side, true), n));
         let more = more.chain(data.map(|(side, n)| (pool_of(side, false), n)));
         for (i, n) in more.filter(|(_, n)| *n > 0) {
-            if layers[i] > 0 && encodings[i] != encoding {
+            if !encoding_supported(encoding, s.capabilities)
+                || (layers[i] > 0 && encodings[i] != encoding)
+            {
                 return Err(Refused::UnsupportedEncoding);
             }
             let total = layers[i].checked_add(n).filter(|n| *n <= 256);
