@@ -1206,7 +1206,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `command.motion.then` | Windows, iOS and macOS apps with a `collection`, and iOS apps with a `canvas` drawer | `motion("card", then=advance)`. |
 | `value.style.layout_transition` | Android | A layout transition on a `scroll`, a box whose `overflow` scrolls, a field, a video, a native view, a `dialog`, a popover or a `button` with children. |
 | `host.android.animation` | Android | An animation needs a literal or a choice between complete literal strings. |
-| `host.android.animation.transform` | Android | [`transform` keyframes](#play-a-sequence-with-keyframes) or a `transform` transition that stays a list moves a form control other than a `button` or `progress`, a video, an `iframe` or a native view. Place it outside the animated box. |
+| `host.android.animation.transform` | Android | [`transform` keyframes](#play-a-sequence-with-keyframes) that stay a list, or a `transform` transition, move a form control other than a `button` or `progress`, a video, an `iframe` or a native view. Place it outside the animated box. |
 | `host.android.animation.transform-origin` | Android | `rotate` or `translate` keyframes share a box with `transform-origin` and no list to carry it. Move the keyframes to a surrounding box. |
 | `host.android.exit-animation.transform` | Android | `-exact-exit-animation` uses [`transform` keyframes](#play-a-sequence-with-keyframes) that stay a list. Write `translate`, `rotate` and `scale` separately. |
 | `host.android.transition.<property>` | Android | A transition names `opacity`, `rotate`, `scale`, `translate`, `visibility` or `all` but [Android cannot play it](#animate-a-change-with-transition). |
