@@ -1090,8 +1090,18 @@ macro_rules! window_flags {
 
             pub(crate) fn merge_from(&mut self, other: &Self) {
                 $(self.$field |= other.$field;)+
+                // As in `include`, lists whose margins differ read them from their elements.
+                self.margin = match (self.reach, other.reach) {
+                    (_, false) => self.margin,
+                    (false, true) => other.margin,
+                    (true, true) => {
+                        let uniform = |margin: Option<EdgeMargin>| margin.and_then(EdgeMargin::uniform);
+                        let own = uniform(self.margin);
+                        let margin = own.filter(|_| own == uniform(other.margin));
+                        if self.end { margin } else { Some(EdgeMargin::start_only(margin)) }
+                    }
+                };
                 self.reach |= other.reach;
-                self.margin = self.margin.or(other.margin);
                 self.pages |= other.pages;
                 self.indexed |= other.indexed;
                 self.lazy |= other.lazy;
