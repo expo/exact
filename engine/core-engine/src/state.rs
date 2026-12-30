@@ -892,6 +892,7 @@ pub(super) struct PendingProjection {
 #[cfg(not(exact_core_no_std))]
 #[derive(Default)]
 pub(super) struct CallMetrics {
+    pub(super) decoder: exact_plan::value::ReplyDecoder,
     #[cfg(feature = "app-modules")]
     pub(super) activated: BTreeMap<Ticket, exact_engine_api::ContentOwnerId>,
     /// The action whose input released each call.
@@ -919,6 +920,7 @@ impl CallMetrics {
         self.live.reset();
         #[cfg(exact_names_issuers)]
         self.issuers.clear();
+        self.decoder = Default::default();
         self.refusals.clear();
         self.settled.set(0);
     }

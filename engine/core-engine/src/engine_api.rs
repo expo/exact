@@ -225,6 +225,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if self.session.is_some() {
             let retired = self.take_layout_retirement();
             self.session = None;
+            #[cfg(not(exact_core_no_std))]
+            self.calls.decoder.clear();
             self.closed = retired;
             #[cfg(any(exact_wakelock, feature = "development"))]
             self.wake.close();

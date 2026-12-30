@@ -513,7 +513,7 @@ impl Value {
 
     /// Decode exactly one value from `bytes`. Trailing bytes are a refusal.
     pub fn from_bytes(bytes: &[u8]) -> Result<Value, PlanError> {
-        Self::decode_one(bytes, Self::unbounded)
+        Self::decode_one(bytes, Self::unbounded, None)
     }
 
     /// Decode within the remaining node and UTF-8 byte budgets. Exhaustion
@@ -527,7 +527,7 @@ impl Value {
             text = text.checked_sub(len).ok_or(None)?;
             Ok(())
         };
-        match Self::decode_one(bytes, charge) {
+        match Self::decode_one(bytes, charge, None) {
             Ok(value) => Ok(Some(value)),
             Err(reason) => reason.map_or(Ok(None), Err),
         }
@@ -540,12 +540,20 @@ impl Value {
     fn decode_one<E: From<PlanError>>(
         bytes: &[u8],
         mut charge: impl FnMut(u64, usize) -> Result<(), E>,
+        reply: Option<&mut ReplyDecoder>,
     ) -> Result<Value, E> {
         let mut r = Reader::new(bytes);
         // Each container reserves its immediate children before allocation.
         // A present option uses the node already reserved for its payload.
         charge(1, 0)?;
-        let v = Self::decode_depth(&mut r, 0, &mut Pool::default(), &mut charge)?;
+        let mut pool = Pool {
+            reply,
+            ..Pool::default()
+        };
+        let v = Self::decode_depth(&mut r, 0, &mut pool, &mut charge)?;
+        if let Some(decoder) = pool.reply {
+            *decoder = ReplyDecoder::default();
+        }
         if !r.is_empty() {
             return Err(PlanError::TrailingBytes(r.remaining()).into());
         }
@@ -557,7 +565,7 @@ impl Value {
     fn decode_depth<E: From<PlanError>>(
         r: &mut Reader<'_>,
         depth: u32,
-        pool: &mut Pool,
+        pool: &mut Pool<'_>,
         charge: &mut impl FnMut(u64, usize) -> Result<(), E>,
     ) -> Result<Value, E> {
         if depth > 64 {
@@ -595,10 +603,11 @@ impl Value {
         tag: u8,
         r: &mut Reader<'_>,
         depth: u32,
-        pool: &mut Pool,
+        pool: &mut Pool<'_>,
         charge: &mut impl FnMut(u64, usize) -> Result<(), E>,
     ) -> Result<Value, E> {
         if tag == 5 {
+            pool.children += 1;
             let inner = Self::decode_depth(r, depth + 1, pool, charge)?;
             let inner = pool.options.get(inner, pool.unique, r.remaining());
             pool.unique = true;
@@ -606,6 +615,7 @@ impl Value {
         }
         let n = r.count()?;
         charge(n as u64, 0)?;
+        pool.children += n as u64;
         let record = tag == 7;
         if n == 0 {
             let items = pool.objects.get_empty(record);
@@ -615,6 +625,12 @@ impl Value {
             } else {
                 Value::List(items)
             });
+        }
+        // Try at most one list, even if it contains other lists.
+        if !record && (256..=16384).contains(&n) {
+            if let Some(reply) = pool.reply.take() {
+                return reply.list(r, n, depth, pool, charge);
+            }
         }
         // Gather children on the pool's stack to avoid a temporary vector per object.
         let start = pool.stack.len();
@@ -639,9 +655,14 @@ impl Value {
     }
 }
 
+mod replies;
+pub use replies::ReplyDecoder;
+
 /// One decode shares short strings, small objects and present options.
 #[derive(Default)]
-struct Pool {
+struct Pool<'a> {
+    reply: Option<&'a mut ReplyDecoder>,
+    children: u64,
     strings: Strings,
     objects: Objects,
     options: Options,

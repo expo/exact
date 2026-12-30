@@ -1141,6 +1141,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let refused = asked_for_kept.is_some()
             && matches!(&reply, Some(Reply::Response { status, .. }) if matches!(status, 401 | 403));
         let mut resolved_from_304 = None;
+        #[cfg(not(exact_core_no_std))]
+        let mut decoder = core::mem::take(&mut self.calls.decoder);
         let answer = match (http, reply) {
             (true, Some(Reply::Response { status, body, .. })) if (200..300).contains(&status) => {
                 session.http_answer(cap.record, &body)
@@ -1204,6 +1206,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             .map(|v| v.filter(|value| !value.conforms(&self.plan, ty))),
                         decoded => decoded,
                     },
+                    #[cfg(not(exact_core_no_std))]
+                    None => decoder.decode(&bytes).map(Some),
+                    #[cfg(exact_core_no_std)]
                     None => exact_plan::Value::from_bytes(&bytes).map(Some),
                 };
                 match decoded.transpose() {
@@ -1363,6 +1368,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     source: None,
                 });
             }
+        }
+        #[cfg(not(exact_core_no_std))]
+        if committed.is_some() && !http {
+            drop(value);
+            decoder.release_unused();
+            self.calls.decoder = decoder;
         }
         self.append_writes(&receipt.writes, &mut writes);
         writes.extend(resource_write);
