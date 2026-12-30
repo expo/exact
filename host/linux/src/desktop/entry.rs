@@ -276,7 +276,7 @@ pub(super) fn package_for<const MOTION: bool>(
             #[cfg(feature = "queries")]
             api::Provider::Queries => queries()?,
             #[cfg(feature = "query-clock")]
-            api::Provider::TimedQueries => queries()?,
+            api::Provider::TimedQueries | api::Provider::QueryCommands => queries()?,
             #[cfg(feature = "script")]
             p if matches!(p.base(), api::Provider::Script | api::Provider::Documents) => {
                 let (app, _) = api::script::decode_window::<MOTION>(&bytes, p)?;

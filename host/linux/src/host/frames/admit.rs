@@ -1,7 +1,7 @@
 //! Refuse at opening what a frame would leave out.
 use crate::host::admit;
 use exact_core_plan::{presentation::turns_flat, BindingKey};
-use exact_motion::Keyframes;
+use exact_motion::{Keyframes, TransitionProperty, Transitions};
 use exact_plan::{Opcode, Plan, Stdlib, StrId};
 use exact_schema::{NodeType, PropId, StyleId};
 
@@ -100,6 +100,18 @@ pub(super) fn scrollers(plan: &mut Plan) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether a frame plays all of these transitions.
+pub(super) fn transitions(list: &Transitions) -> Result<(), String> {
+    let played = |one: &TransitionProperty| matches!(one, TransitionProperty::Property(p) if crate::host::motion::plays(*p));
+    match list.0.iter().map(|one| one.property).find(|one| !played(one)) {
+        Some(other) => Err(format!(
+            "remove transition: {}. Frames animate opacity, translate, scale, rotate and background-color, each by its name",
+            other.css_name()
+        )),
+        None => Ok(()),
+    }
+}
+
 pub(super) fn admit(plan: &Plan) -> Result<(), String> {
     if plan.root_settings_required() {
         return Err("remove persist and setLocale. Frames keep no settings".into());
@@ -135,7 +147,7 @@ pub(super) fn admit(plan: &Plan) -> Result<(), String> {
             let other = stop
                 .values
                 .iter()
-                .find(|value| !super::motion::plays(value.0));
+                .find(|value| !crate::host::motion::plays(value.0));
             let other = other.map(|value| value.0.name());
             if let Some(property) = other.or(stop.transform.as_ref().map(|_| "transform")) {
                 return Err(format!(
@@ -163,7 +175,7 @@ pub(super) fn admit(plan: &Plan) -> Result<(), String> {
         let dialog = bindings()
             .any(|b| b.is_prop(PropId::SemanticTag) && b.direct_text(plan) == Some("dialog"));
         // The painter draws a dialog's own surface, and does not move that.
-        if dialog && bindings().any(|b| b.style_id().is_some_and(super::motion::moves)) {
+        if dialog && bindings().any(|b| b.style_id().is_some_and(crate::host::motion::moves)) {
             return Err("a dialog takes no transition, animation or transform in frames. Put them on a box inside it".into());
         }
     }

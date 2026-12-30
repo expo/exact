@@ -854,6 +854,8 @@ mod surface;
 mod video;
 #[cfg(feature = "queries")]
 pub use start::run_queries;
+#[cfg(all(feature = "query-clock", feature = "commands"))]
+pub use start::run_query_windows;
 #[cfg(feature = "sends")]
 pub use start::run_sends;
 pub use start::{present, run};

@@ -146,7 +146,7 @@ impl FragmentArena {
         &self,
         tree: &dyn LayoutTree,
         child: PlacedChild,
-        list: &mut Vec<OutOfFlow>,
+        list: &mut alloc::vec::Vec<OutOfFlow>,
     ) -> Option<()> {
         self.with(child.fragment, |f| {
             for entry in f.out_of_flow.iter() {
