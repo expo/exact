@@ -444,6 +444,8 @@ fn a_duplicate_of_an_unchanged_node_cannot_disappear_from_the_diff() {
     producer.acknowledge(&Acknowledgement::new(15, 1, 1)).unwrap();
     let mut dup = base.clone();
     dup.items.insert(2, base.items[1].clone());
-    assert_eq!(producer.walked(dup).unwrap_err(), "node 2 has two records in one revision");
+    let error = "node 2 has two records in one revision";
+    assert_eq!(Revision::compared(Header::default(), &base, &dup).unwrap_err(), error);
+    assert_eq!(producer.walked(dup).unwrap_err(), error);
     assert_eq!(producer.snapshot().tables(), base);
 }

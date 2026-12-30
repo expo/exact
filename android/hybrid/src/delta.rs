@@ -1254,6 +1254,31 @@ impl Session {
         push_records(&mut buf, AX_VALUE_TAIL_MAGIC, &valued_entries);
         #[cfg(all(exact_native, any(exact_material_backdrop, not(target_os = "android"))))]
         push_records(&mut buf, u32::from_le_bytes(*b"BLUR"), &backdrops);
+        #[cfg(all(exact_native, exact_android_file_drops))]
+        if whole
+            || !removed.is_empty()
+            || _rev.is_some_and(|r| {
+                !r.drop_targets.is_empty()
+                    || r.removals
+                        .iter()
+                        .any(|row| row.table == Table::DropTarget as u32)
+            })
+        {
+            let targets = self.snapshot.rows::<exact_scene::DropTarget>();
+            push_u32(&mut buf, u32::from_le_bytes(*b"DROP"));
+            let count = buf.len();
+            push_u32(&mut buf, 0);
+            let mut total = 0u32;
+            for (row, value) in targets.values() {
+                let filter = &value[..row.type_end as usize];
+                if exact_core_plan::file_drop_filter(filter) {
+                    push_u32(&mut buf, row.node);
+                    push_str(&mut buf, filter);
+                    total += 1;
+                }
+            }
+            buf[count..count + 4].copy_from_slice(&total.to_le_bytes());
+        }
         #[cfg(all(feature = "tier2-text", exact_tier2_text))]
         crate::tier2_text::encode_glyph_lines_tail(
             &mut buf,

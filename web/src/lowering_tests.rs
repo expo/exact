@@ -121,7 +121,7 @@ fn text_calls_leave_the_scripts_of_other_pages_alone() {
         format!("{BUILD_ROUTE}{}", count(&format!("{derive}{add}{field}"))),
     ] {
         let html = build(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
-        assert!(html.contains("67108864"), "{html}");
+        assert_eq!(html.matches("67108864").count(), 1, "{html}");
     }
 }
 
@@ -139,7 +139,7 @@ fn a_derive_that_can_lengthen_text_carries_the_size_check() {
                 "{route}component App:\n  state word = \"a b\"\n  derive caption = {call}\n  action edit(v: string):\n    word = v\n  view:\n    column:\n      input value=word input=edit aria-label=\"Word\"\n      text caption\n"
             );
             let html = build(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
-            assert_eq!(html.contains(",67108864)"), measured, "{call}: {html}");
+            assert_eq!(html.contains("limit=67108864"), measured, "{call}: {html}");
         }
     }
 }
@@ -166,7 +166,7 @@ fn only_stored_text_carries_the_size_check() {
         ("name.length.toFixed(2)", false),
     ] {
         let stored = build(&source.replace("\"b\"", call)).unwrap();
-        let check = stored.contains("=$concat(") && stored.contains(r#","",67108864);"#);
+        let check = stored.contains("=$concat(") && stored.contains(r#","");"#);
         assert_eq!(check, measured, "{call}: {stored}");
     }
 }

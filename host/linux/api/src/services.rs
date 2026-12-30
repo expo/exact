@@ -52,6 +52,13 @@ pub(super) fn check(app: &App, plan: &Plan) -> Result<bool, String> {
         None => return Ok(clock(app, plan)),
         _ => return Ok(false),
     }
+    #[cfg(feature = "app-code")]
+    if app.app_code.is_some() {
+        if !sends(plan) {
+            return Err("Linux presenter does not match the plan's services".into());
+        }
+        return Ok(needs_clock(plan));
+    }
     let provider = app.provider(plan);
     #[cfg(feature = "drawing-activities")]
     let provider = if provider.has_drawing() {
@@ -62,6 +69,8 @@ pub(super) fn check(app: &App, plan: &Plan) -> Result<bool, String> {
     let base = match provider {
         // Its window also shows untimed build facts.
         Provider::TimedCommands if !needs_clock(plan) => Provider::Facts,
+        #[cfg(feature = "query-clock")]
+        Provider::QueryCommands if !needs_clock(plan) => Provider::Queries,
         _ => provider.base(),
     };
     if select(plan) != Some(base) {
