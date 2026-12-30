@@ -806,6 +806,42 @@ mod tests {
     }
 
     #[test]
+    fn covered_replacement_targets_only_the_original_visit() {
+        let t = sample_table();
+        let (r, _) = Router::launch(&t, "/notes/1");
+        let original = crate::top(&r).unwrap().id;
+        let (r, _) = crate::back(&t, r);
+        let (r, _) = push(&t, r, "/notes/1");
+        let current = crate::top(&r).unwrap().id;
+        let (r, _) = push(&t, r, "/compose");
+        let (r, _) = push(&t, r, "/notes/1");
+        let stack = crate::stack(&r);
+        let replace = |visit, url| crate::replace_covered(&t, r.clone(), visit, url, &["edition"]);
+        for id in [original, stack[3].id] {
+            assert_eq!(replace(id, "/notes/2"), (r.clone(), None));
+        }
+        for (id, url) in [(stack[0].id, "/notes/2"), (current, "/missing")] {
+            let (unchanged, refusal) = replace(id, url);
+            assert!(refusal.is_some());
+            assert_eq!(unchanged, r);
+        }
+        for (url, expected) in [
+            ("/notes/1?q=a#text", current),
+            ("/notes/1?edition=2", r.next),
+        ] {
+            let (changed, refusal) = replace(current, url);
+            assert_eq!(refusal, None);
+            let after = crate::stack(&changed);
+            assert_eq!(after[0], stack[0]);
+            assert_eq!(after[2..], stack[2..]);
+            assert_eq!(after[1].id, expected);
+            assert_eq!(after[1].url, crate::canonical(url));
+            assert_eq!(after[1].fragment, crate::fragment_of(url));
+            crate::validate_restored(&t, &changed).unwrap();
+        }
+    }
+
+    #[test]
     fn seeded_replace_entity_mints_on_entity_change_and_keeps_on_query_fragment() {
         let t = sample_table();
         let (r, _) = Router::launch(&t, "/notes/1?edit=false");

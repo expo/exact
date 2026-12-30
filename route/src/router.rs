@@ -566,30 +566,60 @@ pub fn replace(table: &Table, r: Router, location: &str) -> (Router, Option<Refu
 /// query-only or fragment-only updates (LLP 1209 D1).
 pub fn replace_entity(
     table: &Table,
-    mut r: Router,
+    r: Router,
     location: &str,
     identity_queries: &[&str],
 ) -> (Router, Option<Refusal>) {
     if r.tabs.is_empty() {
         return open(table, r, location);
     }
-    let d = match destination(table, &r, location) {
-        Ok(d) => d,
-        Err(err) => return (r, Some(err)),
-    };
+    replace_at(table, r, location, identity_queries, |stack| {
+        stack.len().checked_sub(1)
+    })
+}
+
+/// Replace `visit` anywhere below the top of the selected stack. If it is
+/// absent or on top, leave the stack alone. Entity and tab root rules are
+/// the same as for [`replace_entity`].
+pub fn replace_covered(
+    table: &Table,
+    r: Router,
+    visit: u64,
+    location: &str,
+    identity_queries: &[&str],
+) -> (Router, Option<Refusal>) {
+    replace_at(table, r, location, identity_queries, |stack| {
+        let (_, covered) = stack.split_last()?;
+        covered.iter().position(|entry| entry.id == visit)
+    })
+}
+
+fn replace_at(
+    table: &Table,
+    mut r: Router,
+    location: &str,
+    identity_queries: &[&str],
+    target: impl FnOnce(&[Entry]) -> Option<usize>,
+) -> (Router, Option<Refusal>) {
     let index = match selected(&r) {
         Ok(index) => index,
         Err(err) => return (r, Some(err)),
     };
-    if r.tabs[index].stack.len() == 1 && d.name != r.tabs[index].stack[0].name {
+    let stack = &r.tabs[index].stack;
+    let Some(position) = target(stack) else {
+        return (r, None);
+    };
+    let d = match destination(table, &r, location) {
+        Ok(d) => d,
+        Err(err) => return (r, Some(err)),
+    };
+    let old = &stack[position];
+    if position == 0 && d.name != old.name {
         return (
             r,
             Some(refusal("replace cannot change the tab's root route")),
         );
     }
-    let Some(old) = r.tabs[index].stack.last() else {
-        return (r, Some(refusal("router has no top")));
-    };
     let same = same_entity(old, &d, identity_queries);
     let old_id = old.id;
     let fragment = fragment_of(location);
@@ -610,9 +640,7 @@ pub fn replace_entity(
         minted.fragment = fragment;
         minted
     };
-    if let Some(slot) = r.tabs[index].stack.last_mut() {
-        *slot = replacement;
-    }
+    r.tabs[index].stack[position] = replacement;
     (r, None)
 }
 
