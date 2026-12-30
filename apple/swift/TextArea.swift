@@ -4,6 +4,8 @@ import UIKit
   false
 }
 
+@inline(__always) private func syncTextAreaFind(_: some UITextView, enabled: Bool) {}
+
 @inline(__always) private func syncTextAreaDismissal(_: some UITextView, reset: Bool) {}
 
 @inline(__always) private func layoutTextMaterial<T: UIView>(_: T) {}
@@ -85,6 +87,7 @@ class SceneTextArea: UITextView, TextInputView {
     sceneTraits = []
     _ = syncKeyboardAccessory(self, reset: true)
     syncTextAreaDismissal(self, reset: true)
+    syncTextAreaFind(self, enabled: false)
     isEditable = true
     isUserInteractionEnabled = true
     contentOffset = .zero
@@ -148,6 +151,7 @@ class SceneTextArea: UITextView, TextInputView {
     if isUserInteractionEnabled != interactive { isUserInteractionEnabled = interactive }
     let canEdit = enabled && editable && !readonly
     if isEditable != canEdit { isEditable = canEdit }
+    syncTextAreaFind(self, enabled: enabled)
   }
   func textInputRetireDelegate() { delegate = nil }
 }

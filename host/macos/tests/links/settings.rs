@@ -37,6 +37,35 @@ fn standalone_appkit_links_root_settings_only_for_persisted_slots() {
 }
 
 #[test]
+fn splits_use_the_contract_probe_entry_only_with_persisted_slots() {
+    let config = MacosAppConfig::defaults_for("panes");
+    for persist in [false, true] {
+        let marker = if persist { " persist" } else { "" };
+        let source = include_str!("../panes/app.contract")
+            .replace("state owns = false", &format!("state owns = false{marker}"));
+        let plan = contract::compile(&source).unwrap();
+        for release in [true, false] {
+            let (selection, args) = preview_recipe_args(&plan, &config, release).unwrap();
+            let (header, swift) = exact_macos::links::emit_links(&selection);
+            assert!(swift.contains("struct MacSplitSetting"));
+            assert!(swift.contains("class ProbeFailure"));
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_root_settings")),
+                persist
+            );
+            assert_eq!(
+                header.contains("void exact_mac_prepare_probe_settings"),
+                persist
+            );
+            assert_eq!(
+                swift.contains("func exact_mac_prepare_probe_settings"),
+                !persist
+            );
+        }
+    }
+}
+
+#[test]
 fn standalone_appkit_shares_saves_only_for_a_second_window_and_persisted_slots() {
     let config = MacosAppConfig::defaults_for("draft");
     for (marker, target, expected) in [

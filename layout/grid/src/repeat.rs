@@ -121,3 +121,52 @@ impl RepeatPlan {
         }
     }
 }
+
+/// The columns of a grid in row flow. Without a template its items share one implicit
+/// column, which `grid-auto-columns` sizes (CSS Grid 2 §7.6).
+pub(crate) fn grid_columns(s: &BoxStyle) -> &[GridTrackSize] {
+    const AUTO: &[GridTrackSize] = &[GridTrackSize::Auto];
+    match (&s.grid.columns[..], &s.grid_container.auto_tracks[0][..]) {
+        ([], []) => AUTO,
+        ([], [first, ..]) => core::slice::from_ref(first),
+        (columns, _) => columns,
+    }
+}
+
+/// Whether a grid has a template for its columns.
+pub(crate) fn has_columns(s: &BoxStyle) -> bool {
+    !s.grid.columns.is_empty() || s.grid_container.auto_repeat[0].is_some()
+}
+
+/// The columns of a grid of a given width. `filled` holds those that `auto-fill` repeats. `None` if
+/// there are too many of them, and for `auto-fit`, whose columns without an item have no width.
+#[inline]
+pub(crate) fn columns_in<'a>(
+    s: &'a BoxStyle,
+    geom: &BoxGeometry,
+    calc: &CalcTable,
+    filled: &'a mut Vec<GridTrackSize>,
+) -> Option<&'a [GridTrackSize]> {
+    if s.grid_container.auto_repeat[0].is_none() {
+        return Some(grid_columns(s));
+    }
+    *filled = filled_columns(s, geom, calc)?;
+    Some(filled)
+}
+
+#[cold]
+#[inline(never)]
+fn filled_columns(
+    s: &BoxStyle,
+    geom: &BoxGeometry,
+    calc: &CalcTable,
+) -> Option<Vec<GridTrackSize>> {
+    let repeat = s.grid_container.auto_repeat[0].as_ref();
+    let repeat = repeat.filter(|repeat| !repeat.fit)?;
+    let mut plan = RepeatPlan::default();
+    while !plan.step(s, 0, geom, calc).ok()? {}
+    let columns = &s.grid.columns;
+    let count = plan.count(columns.len());
+    let column = |at| plan.track(at as i64, columns, Some(repeat)).cloned();
+    (count <= crate::simple_inline::MAX_SIMPLE_COLS).then(|| (0..count).map_while(column).collect())
+}

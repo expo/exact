@@ -151,6 +151,12 @@ pub trait Native {
     /// drawn so far.
     fn lift(&mut self, _frame: &mut Frame, _boxes: &[(u32, (f32, f32))]) {}
 
+    /// Whether the delegate shows a node otherwise under the pointer.
+    #[cfg(feature = "drawn-elsewhere")]
+    fn hovers(&self, _id: u32) -> bool {
+        false
+    }
+
     /// Whether a label that this painter still has to draw shows in a box of the frame.
     #[cfg(feature = "drawn-elsewhere")]
     fn waits(&self, _area: Rect) -> bool {
