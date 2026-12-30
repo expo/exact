@@ -4,7 +4,9 @@
 //! compiles the real `apple/swift/OriginStartup.swift` verbatim for `iphonesimulator`
 //! and exercises parked-ready arrival before positive layout, unpark mount without
 //! double-pumping `exact_origin_pump` or resizing to `0x0`, mount-time resize-refusal
-//! cleanup, and `sceneDidDisconnect` cleanup of a parked session.
+//! cleanup, and `sceneDidDisconnect` cleanup of a parked session. The returning
+//! scene runs the collection's quick actions and restoration through the view's
+//! opening code, recording each request to present a revision (LLP 1212.000 D4).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -119,8 +121,20 @@ final class SessionView: UIView {
     }
     return stub.resizeShouldSucceed
   }
-  func open(_ url: String, launching: Bool) { stub.openedURLs.append(url) }
-  func take() {}
+  OPEN_SESSION
+  var restored: NSUserActivity?
+  var frames: [NSUserActivity?] = []
+  func take() { frames.append(restored) }
+  func restoreWindowActivity(_ record: NSUserActivity) -> Bool {
+    guard record.activityType == "saved" else { return false }
+    restored = record
+    take()
+    return true
+  }
+  func exportWindowRestorationActivity() -> NSUserActivity? { current }
+  let current = NSUserActivity(activityType: "current")
+  var failure: String?
+  func refuse(_ error: String) { check(false, error) }
   func sessionError() -> String { "resize refused by stub" }
   func dispose() {
     stub.disposedHosts += 1
@@ -339,6 +353,78 @@ func refusedSitesReleaseTheSessionAndDelivery() {
   check(!stub.deliveryAttached, "site refusal left delivery attached")
 }
 
+@MainActor func openAppSession(
+  _: SessionView, _: UnsafeMutableRawPointer, _ url: String, launching: Bool
+) -> Bool {
+  stub.openedURLs.append(url)
+  return true
+}
+func exact_session_open(_: UnsafeMutableRawPointer, _: UnsafePointer<UInt8>, _: Int) -> Bool { false }
+func pumpAppTransport(_: SessionView) {}
+func pumpIbexCarrier(_: SessionView) -> Bool { false }
+
+typealias IconScreen = OriginStartup
+func holdIconRow(_: IconScreen, _: UIApplicationShortcutItem) {}
+func pressIconRow(_: IconScreen, _: UIApplicationShortcutItem) -> Bool { false }
+
+// UIKit constructs the session and connection options. Lend their Objective-C getters.
+@objcMembers final class Connection: NSObject {
+  var stateRestorationActivity = NSUserActivity(activityType: "saved")
+  var userActivities = Set<NSUserActivity>()
+  @objc(URLContexts) var urlContexts = Set<UIOpenURLContext>()
+  var shortcutItem: UIApplicationShortcutItem?
+}
+final class AppDelegate {
+  func takeLaunchURL() -> String? { nil }
+}
+struct UIApplication {
+  static let shared = UIApplication()
+  var delegate: Any? { nil }
+}
+
+@MainActor
+func returningCollection() {
+  enum Launch: CaseIterable { case restore, corrupt, link, shortcut }
+  for launch in Launch.allCases {
+    stub.reset()
+    let vc = OriginStartup()
+    let connection = Connection()
+    if launch == .corrupt {
+      connection.stateRestorationActivity = NSUserActivity(activityType: "corrupt")
+    }
+    if launch == .link {
+      let link = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
+      link.webpageURL = URL(string: "https://example.org/item")
+      connection.userActivities.insert(link)
+    }
+    let scene = unsafeBitCast(NSObject(), to: UIWindowScene.self)
+    connectOriginRecord(
+      vc, unsafeBitCast(connection, to: UISceneSession.self),
+      unsafeBitCast(connection, to: UIScene.ConnectionOptions.self))
+    let record = connection.stateRestorationActivity
+    let expected = launch == .link ? nil : record
+    check(vc.stateRestorationActivity(for: scene) === expected, "activity before mount: \(launch)")
+    if launch == .shortcut {
+      let item = UIApplicationShortcutItem(
+        type: "exact.button", localizedTitle: "New",
+        localizedSubtitle: nil, icon: nil, userInfo: ["button": "New" as NSString])
+      var accepted = false
+      vc.windowScene(scene, performActionFor: item) { accepted = $0 }
+      check(accepted, "shortcut refused")
+      check(vc.stateRestorationActivity(for: scene) == nil, "shortcut left the old activity pending")
+    }
+    stub.nextStatus = ExactOriginReady
+    stub.nextSession = UnsafeMutableRawPointer(bitPattern: 0x1234)
+    let window = makeHostWindow(for: vc, size: CGSize(width: 390, height: 844))
+    defer { window.isHidden = true }
+    let host = vc.mounted!
+    let saved = launch == .restore ? record : nil
+    check(host.restored === saved, "wrong record after \(launch)")
+    check(vc.stateRestorationActivity(for: scene) === host.current, "still saving old activity")
+    check(host.frames.count == 1 && host.frames[0] === saved, "wrong first frame after \(launch)")
+  }
+}
+
 @main
 struct OriginPrelayoutTests {
   @MainActor
@@ -347,6 +433,7 @@ struct OriginPrelayoutTests {
     runScenarioB_DisconnectWhileParkedFreesSession()
     runScenarioC_ResizeRefusalOnUnparkDisposesHost()
     refusedSitesReleaseTheSessionAndDelivery()
+    returningCollection()
     print("ORIGIN_PRELAYOUT_PARKED_TESTS_PASSED")
   }
 }
@@ -357,7 +444,11 @@ fn compile_simulator_binary(dir: &Path, origin_startup_source: &str) -> PathBuf 
     let harness_path = dir.join("Harness.swift");
     let bin_path = dir.join("origin_prelayout_sim");
     fs::write(&origin_path, origin_startup_source).expect("write OriginStartup.swift");
-    fs::write(&harness_path, HARNESS_SWIFT).expect("write Harness.swift");
+    let applier = include_str!("../../swift/Applier.swift");
+    let open = &applier[applier.find("  func open(_ location:").unwrap()
+        ..applier.find("  func refuse(_ message:").unwrap()];
+    fs::write(&harness_path, HARNESS_SWIFT.replace("  OPEN_SESSION", open))
+        .expect("write Harness.swift");
 
     let sdk_out = Command::new("xcrun")
         .args(["--sdk", "iphonesimulator", "--show-sdk-path"])
@@ -387,9 +478,11 @@ fn compile_simulator_binary(dir: &Path, origin_startup_source: &str) -> PathBuf 
             arch,
             origin_path.to_str().unwrap(),
             harness_path.to_str().unwrap(),
-            "-o",
-            bin_path.to_str().unwrap(),
         ])
+        .arg(repo_root().join("apple/restoration/OriginRecord.swift"))
+        .arg(repo_root().join("apple/quick-actions/Collection.swift"))
+        .arg("-o")
+        .arg(&bin_path)
         .output()
         .expect("compile origin_prelayout_sim");
     assert!(
