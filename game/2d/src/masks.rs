@@ -119,7 +119,7 @@ impl Masks for Clipping {
         let vertex = vertex
             .replaced("fn mesh_vertex", "fn masked_vertex")
             .replaced("VertexOut", "MaskedOut")
-            .replaced("    return out;", "    out.local = local;\n    return out;");
+            .replaced("    return out;", "    out.plane = local;\n    return out;");
         text(&[SHADER, &vertex])
     }
 
@@ -178,7 +178,7 @@ struct MaskedOut {
     @location(1) colour: vec4f,
     @location(2) @interpolate(flat) payload_index: u32,
     @location(3) @interpolate(flat) meta_word: u32,
-    @location(4) local: vec2f,
+    @location(4) plane: vec2f,
 }
 
 fn mask_texel(in: VertexOut) -> vec4f {
@@ -245,7 +245,7 @@ fn masked_colour(in: MaskedOut) -> vec4f {
     let masks = mesh_word(in.payload_index, 14u);
     var cover = 0.0;
     for (var n = 0u; n < (masks & 0xfu); n++) {
-        cover = max(cover, mask_alpha(mesh_word(in.payload_index, 15u + n), in.local));
+        cover = max(cover, mask_alpha(mesh_word(in.payload_index, 15u + n), in.plane));
     }
     if ((masks >> 31u) == 1u) { cover = 1.0 - cover; }
     return vec4f(colour.rgb, colour.a * cover);
