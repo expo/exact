@@ -760,7 +760,8 @@ struct KeyboardResizeMain {
       func checkRow() {
         CATransaction.flush()
         let height = session.layer.presentation()!.bounds.height
-        let top = composerPage.layer.presentation()!.frame.minY
+        let page = composerPage.layer.presentation()!
+        let top = page.convert(page.bounds, to: window.layer.presentation()).minY
         check(abs(top - (44 + 44 * (height - 508) / 336)) < 1, "composer moved the whole page")
         let edge = min(761, height)
         let layer = row.layer.presentation()!
@@ -824,7 +825,9 @@ struct KeyboardResizeMain {
       // Only the keyboard crosses the bottom safe area.
       root.overrideSafeAreaInsets.top = 0
       session.viewportCover = false
-      controller.fitViewport(session, cover: false)
+      // Finish the reversal before measuring the resting frame with the inset.
+      postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: openRect)
+      postKeyboard(UIResponder.keyboardWillHideNotification, screenRect: nil)
       check(session.frame.maxY == 810, "composer must start inside the safe area")
       for opening in [true, false] {
         let outer = UIViewPropertyAnimator(duration: 0.9, dampingRatio: 1)

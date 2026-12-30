@@ -225,9 +225,15 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "composer moved the whole page",
         ),
         (
-            "composer_skips_inset",
+            "composer_skips_inset_on_open",
             "startsHidden ? window.bounds.maxY : frame.maxY",
             "frame.maxY",
+            "composer missed the inherited spring",
+        ),
+        (
+            "composer_skips_inset_on_close",
+            "endsHidden ? window.bounds.maxY : session.convert",
+            "session.convert",
             "composer missed the inherited spring",
         ),
         (
