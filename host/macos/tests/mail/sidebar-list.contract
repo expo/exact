@@ -1,3 +1,5 @@
+use Count from "exact:content"
+
 routes nav:
   tab library "/" split Library width=260 minWidth=600 empty=NoDeck:
     deck "/deck/:name" Deck:
@@ -43,17 +45,18 @@ component Library:
       list id="decks" -exact-scroll-content-inset="42px 0px 24px" testId="decks" listStyle="sidebar" flex=1 min-height=0:
         section:
           header:
-            text "Decks" testId="heading"
+            text "Trees nearby" testId="heading"
           for i in range(loaded ? 24 : 0) key=i:
             link color-scheme=(dark ? "dark" : "light") href=(remote ? "https://example.org/" : path("deck", `${duplicate && i == 1 ? 2 : i}`)) testId=`deck-${i}`:
               image "symbol:sf/folder" aria-hidden=true testId=`icon-${i}`
-              text `Deck ${i}` testId=`title-${i}`
+              text (i == 0 ? "Birds" : i == 22 ? "Travel" : i == 23 ? "Trees" : `Deck ${i}`) testId=`title-${i}`
+              Count(value=42)
               image "symbol:forward-chevron" aria-hidden=true testId=`chevron-${i}`
         section:
           header:
             text "Actions"
           button "Compose" press=compose testId="compose"
-          button "Scheme" press=scheme testId="scheme"
+          button "Scheme" aria-keyshortcuts="Meta+K" press=scheme testId="scheme"
           button "Load" press=load testId="load"
           button "Toggle" press=toggle testId="toggle"
           button "Duplicate" press=twice testId="twice"
@@ -66,11 +69,13 @@ component NoDeck:
     text "Choose a deck"
 
 component Deck(name: string):
+  state query = ""
   action openCard:
     nav = push(nav, path("card", name))
   view:
     column:
       text name testId="page"
+      input type="search" bind=query aria-label="Search" testId="search"
       button "Open card" press=openCard testId="card"
       // The worker engine is only for an app with a virtualized list.
       list virtualized=true height=96 estimated-item-height=24:

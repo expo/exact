@@ -629,13 +629,7 @@ fn occurrence(
         sites.extend(waiting);
         let facts = facts_of(&r.nodes, tabbed, sites, &holes);
         let mut seen = tabbed.seen.borrow_mut();
-        let entry = |facts| {
-            (
-                input.at.1.to_owned(),
-                input.keyed.identity.to_string(),
-                facts,
-            )
-        };
+        let entry = |facts| (input.at.1.to_owned(), input.keyed.identity.clone(), facts);
         match (seen.as_mut(), hook.as_deref_mut().filter(|_| row)) {
             (Some(seen), Some(hook)) => {
                 seen.push(entry(facts.clone()));
