@@ -62,6 +62,10 @@ impl Library {
         }
         let slug = local::slug(&schema.package_id)?;
         let api = codegen::generate_rust_provider(schema, target).map_err(|error| {
+            // The host's own provider takes no bytes, so it is neither the reason nor the remedy.
+            if schema.has_bytes() {
+                return error;
+            }
             let own = match target {
                 Target::Windows => codegen::generate_windows(schema),
                 _ => codegen::generate_linux(schema),

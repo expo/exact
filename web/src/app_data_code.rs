@@ -1420,16 +1420,20 @@ try{if(/[\\0-\\x08\\n-\\x1f\\x7f]/.test(value))throw 0;headers.append(name,value
 }\n\
 }\n\
 const key=token.opening+':'+token.request,ac=new AbortController();\n\
-active.set(key,ac);\n\
+let timedOut=false,timer=null;\n\
+if(typeof req.timeout==='number'&&req.timeout>0){timer=setTimeout(()=>{timedOut=true;ac.abort();},req.timeout);}\n\
+active.set(key,{ac,timer});\n\
 const body=req.body&&req.body.byteLength?req.body:undefined;\n\
 fetch(target,{method,headers,body,credentials:'omit',redirect:'error',signal:ac.signal}).then(async(res)=>{\n\
 const bytes=await $read(res);\n\
+if(timer!==null)clearTimeout(timer);\n\
 if(active.delete(key))replies.give(token,{ok:true,status:res.status,headers:[...res.headers],body:bytes});\n\
 }).catch((err)=>{\n\
-if(active.delete(key))replies.give(token,{ok:false,reason:String(err?.message??err)});\n\
+if(timer!==null)clearTimeout(timer);\n\
+if(active.delete(key))replies.give(token,{ok:false,reason:timedOut?'The request timed out.':String(err?.message??err)});\n\
 });\n\
 },\n\
-stop(token){const key=token.opening+':'+token.request,ac=active.get(key);if(ac){active.delete(key);ac.abort();}},\n\
+stop(token){const key=token.opening+':'+token.request,entry=active.get(key);if(entry){active.delete(key);if(entry.timer!==null)clearTimeout(entry.timer);entry.ac.abort();}},\n\
 }));\n\
 }\n";
 

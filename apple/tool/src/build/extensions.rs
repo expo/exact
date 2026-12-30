@@ -71,16 +71,23 @@ fn inspect(path: &Path, simulator: bool) -> Result<String> {
     Ok(id.to_owned())
 }
 
-pub fn check(root: &Path, manifest: &contract::Manifest, app: &str, simulator: bool) -> Result<()> {
+/// Return the identifiers from the selected products while validating their plists.
+pub fn check(
+    root: &Path,
+    manifest: &contract::Manifest,
+    app: &str,
+    simulator: bool,
+) -> Result<Vec<String>> {
+    let mut compiled = Vec::new();
     let json = &manifest.json;
     let mut names = BTreeSet::new();
     let mut ids = BTreeSet::new();
-    let widgets = json.pointer("/host/ios/widgetBundle").is_some()
-        || ["widgets", "controls", "live_activities"]
-            .iter()
-            .any(|key| json[*key].get(0).is_some());
     for (present, file, suffix) in [
-        (widgets, widgets::EXTENSION, "widgets"),
+        (
+            actor::has_widget_bundle(manifest),
+            widgets::EXTENSION,
+            "widgets",
+        ),
         (
             json.get("share_target").is_some(),
             share_target::EXTENSION,
@@ -91,6 +98,9 @@ pub fn check(root: &Path, manifest: &contract::Manifest, app: &str, simulator: b
             names.insert(apfs_fold(file));
             ids.insert(format!("{app}.{suffix}").to_ascii_lowercase());
         }
+    }
+    if json.get("watch").is_some() {
+        ids.insert(manifest.watch_bundle_id(app).to_ascii_lowercase());
     }
     for name in paths(manifest, simulator) {
         let problem = |why: String| Failure::check(format!("host.ios.extensions: {name}: {why}"));
@@ -116,11 +126,41 @@ pub fn check(root: &Path, manifest: &contract::Manifest, app: &str, simulator: b
         }
         if !ids.insert(id.to_ascii_lowercase()) {
             return Err(problem(format!(
-                "Another extension uses {id}. Choose a unique CFBundleIdentifier."
+                "Another bundle uses {id}. Choose a unique CFBundleIdentifier."
             )));
         }
+        compiled.push(id);
     }
-    Ok(())
+    Ok(compiled)
+}
+
+/// Use the signing projections before a profile supplies the team and App ID prefix.
+/// Compiled extensions are signed separately. Exact requests no groups for them.
+pub fn app_groups(
+    manifest: &contract::Manifest,
+    id: &str,
+    compiled: Vec<String>,
+) -> std::collections::BTreeMap<String, Vec<String>> {
+    use exact_apple_stamp::{plist::Entitlements, SdkTarget};
+    let app = Entitlements::new(manifest, id, SdkTarget::Simulator, false, false, false);
+    let mut bundles = std::collections::BTreeMap::new();
+    for extension in publication::declared_extensions(&app, manifest, false).into_values() {
+        bundles.insert(
+            extension.application_identifier,
+            extension.application_groups,
+        );
+    }
+    if manifest.json.get("watch").is_some() {
+        let watch = app.watch_app(manifest);
+        bundles.insert(watch.application_identifier, watch.application_groups);
+    }
+    for id in compiled {
+        bundles.insert(id, Vec::new());
+    }
+    if !bundles.is_empty() || !app.application_groups.is_empty() {
+        bundles.insert(app.application_identifier, app.application_groups);
+    }
+    bundles
 }
 
 fn copy_product(root: &Path, name: &str, to: &Path) -> Result<()> {
