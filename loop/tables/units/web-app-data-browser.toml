@@ -22,7 +22,7 @@ platform = "linux"
 hourly_seconds = 90.0
 
 package = "exact-static-web"
-paths = ["web", "cli", "apps/web-fixture/data", "tools/browser", "package.json", "bun.lock"]
+paths = ["web", "cli", "apps/web-fixture/data", "modules/packages/vision/tests/corners.png", "tools/browser", "package.json", "bun.lock"]
 requires = [
     "command -v bun",
     'root="${EXACT_TS_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2}"; test -x "$root/bin/esbuild" && { test -x "$root/lib/tsc" || test -x "$root/bin/tsc"; }',
