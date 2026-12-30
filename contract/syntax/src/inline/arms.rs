@@ -216,7 +216,7 @@ fn open_when<'a>(
     if let Some(taken) = decided.filter(|_| !prunes) {
         ctx.decided_arms = true;
         let excluded = if taken { otherwise } else { then };
-        ctx.excluded_calls |= Node::walk(excluded).any(|n| matches!(n, Node::Use { .. }));
+        ctx.excluded_calls |= vnext::mounts(excluded);
     }
     let (then, otherwise): (&[Node], &[Node]) = match decided.filter(|_| prunes) {
         Some(true) => (then, &[]),

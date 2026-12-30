@@ -171,7 +171,7 @@ pub struct Expanded {
     pub bodies: BTreeSet<u32>,
     /// A literal argument rules out a nonempty arm that [`expand_pruned`] can omit.
     pub decided_arms: bool,
-    /// Whether an arm that a call's argument excludes calls a component.
+    /// An excluded arm can call a component directly or through a slot.
     pub excluded_calls: bool,
     /// A constant condition stands here whose taken arm [`expand_pruned`] can put in its place.
     pub folded_arms: bool,

@@ -423,3 +423,36 @@ component Details(label: string):
     );
     assert!(plan.encode().len() < full.encode().len());
 }
+
+/// Both rows supply the same call site. Excluding the fill leaves no reason to share Details.
+#[test]
+fn an_excluded_fill_does_not_keep_its_component_shared() {
+    let source = r#"component App:
+  view:
+    column:
+      Row(label="Item 1")
+      Row(label="Item 2")
+component Row(label: string):
+  view:
+    column:
+      Card(big=false, label=label):
+        Details(label=label)
+component Card(big: bool, label: string):
+  slot
+  view:
+    column:
+      if big:
+        children
+      else:
+        text label
+component Details(label: string):
+  view:
+    column:
+      text label
+"#;
+    let (plan, map) =
+        contract::compile_path_source_mapped("card.contract".as_ref(), source).unwrap();
+    assert_eq!(super::bare_actions::uses(&plan), [("Card", 1), ("Row", 2)]);
+    let (full, _) = map.unpruned().unwrap();
+    assert!(plan.encode().len() < full.encode().len());
+}
