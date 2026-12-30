@@ -511,7 +511,7 @@ struct InstalledAppCode {
     code: String,
 }
 
-fn direct_fingerprint(app: &Path) -> Result<Vec<(String, String)>, String> {
+pub(super) fn direct_fingerprint(app: &Path) -> Result<Vec<(String, String)>, String> {
     let mut sigs: Vec<_> = app_code::direct::inspect(app)?
         .functions
         .into_iter()

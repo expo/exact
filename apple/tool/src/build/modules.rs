@@ -74,9 +74,9 @@ pub use drag_files::emit_drag_files;
 pub use exact_apple_stamp::drag_files::{drag_reads, stage_file_reads};
 mod http_links;
 pub use http_links::{
-    app_download, app_http, app_socket, app_upload, http_reader_link, APP_DOWNLOAD_HEADER,
-    APP_DOWNLOAD_STUB, APP_HTTP_HEADER, APP_HTTP_STUB, APP_SOCKET_HEADER, APP_SOCKET_STUB,
-    APP_UPLOAD_HEADER, APP_UPLOAD_STUB,
+    app_direct, app_download, app_http, app_socket, app_upload, http_reader_link,
+    APP_DOWNLOAD_HEADER, APP_DOWNLOAD_STUB, APP_HTTP_HEADER, APP_HTTP_STUB, APP_SOCKET_HEADER,
+    APP_SOCKET_STUB, APP_UPLOAD_HEADER, APP_UPLOAD_STUB,
 };
 
 pub(crate) mod activities;

@@ -13,7 +13,7 @@ pub use maps::{MapWriter, SourceMap};
 mod native;
 pub use native::{
     actor_product, native_product, native_product_with_map, stateless_product,
-    stateless_product_keeping_secrets, stateless_product_with_direct,
+    stateless_product_with_direct,
 };
 mod snapshot;
 mod web;

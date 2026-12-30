@@ -838,7 +838,7 @@ fn generate_esm(
         let mut scalar_count = 0usize;
         for pid in row.params.iter() {
             let ty = plan.source_params[pid.0 as usize].ty;
-            if flat_list_layout(plan, ty).is_some() {
+            if exact_engine_api::call_tables::flat_list_layout(plan, ty).is_some() {
                 needs_ibsl = true;
             } else {
                 scalar_count += 1;
@@ -897,7 +897,7 @@ fn generate_esm(
         let mut table_exprs = Vec::new();
         for (j, pid) in row.params.iter().enumerate() {
             let ty = plan.source_params[pid.0 as usize].ty;
-            if let Some(layout) = flat_list_layout(plan, ty) {
+            if let Some(layout) = exact_engine_api::call_tables::flat_list_layout(plan, ty) {
                 let spec = ibsl_spec_js(plan, ty, &layout)?;
                 table_exprs.push(format!("$ibsl($a{j},{spec})"));
             } else {
@@ -1074,42 +1074,6 @@ fn decode_value(plan: &Plan, ty: TypesId, depth: usize) -> Result<String, String
             format!("($r.r({}),{{{fields}}})", row.fields.len)
         }
     })
-}
-
-fn scalar_of(plan: &Plan, ty: TypesId) -> Option<(exact_slab::ColKind, bool)> {
-    let row = plan.types.get(ty.0 as usize)?;
-    match row.kind {
-        TypeKind::Number => Some((exact_slab::ColKind::F64, false)),
-        TypeKind::Bool => Some((exact_slab::ColKind::Bool, false)),
-        TypeKind::String => Some((exact_slab::ColKind::Str, false)),
-        TypeKind::Unit => Some((exact_slab::ColKind::Unit, false)),
-        TypeKind::Option => {
-            let (kind, nested) = scalar_of(plan, row.elem?)?;
-            (!nested).then_some((kind, true))
-        }
-        TypeKind::List | TypeKind::Record => None,
-    }
-}
-
-fn flat_list_layout(plan: &Plan, ty: TypesId) -> Option<exact_slab::RowLayout> {
-    let list = plan.types.get(ty.0 as usize)?;
-    let elem = (list.kind == TypeKind::List).then(|| plan.types.get(list.elem?.0 as usize))??;
-    if elem.kind != TypeKind::Record
-        || elem.fields.is_empty()
-        || elem.fields.len as usize > exact_slab::MAX_FIELDS
-    {
-        return None;
-    }
-    let cols: Vec<_> = elem
-        .fields
-        .iter()
-        .map(|fid| {
-            let field = plan.field(fid);
-            let (kind, nullable) = scalar_of(plan, field.ty)?;
-            Some((plan.str(field.name), kind, nullable))
-        })
-        .collect::<Option<_>>()?;
-    exact_slab::RowLayout::new(&cols)
 }
 
 /// Formats the static IBSL layout arguments for `$ibsl` from a flat-record list type.

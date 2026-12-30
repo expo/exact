@@ -38,7 +38,7 @@ exact-core-plan = { path = "../engine/core-plan" }
 exact-core-regions = { path = "../engine/core-regions" }
 exact-core-route = { path = "../engine/core-route" }
 exact-data-seam = { path = "../data/seam" }
-exact-engine-api = { path = "../engine/api" }
+exact-engine-api = { path = "../engine/api", features = ["flat-tables"] }
 exact-kernel-style = { path = "../kernel/style" }
 exact-motion = { path = "../motion" }
 exact-module-schema = { path = "../modules/schema" }

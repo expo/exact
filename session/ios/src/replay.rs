@@ -453,7 +453,9 @@ impl Ios {
         let fresh = available
             .remove(&old.capability.ticket)
             .filter(|fresh| {
-                fresh.target == old.target && fresh.source == old.source && fresh.args == old.args
+                fresh.target == old.target
+                    && fresh.source == old.source
+                    && fresh.args() == old.args()
             })
             .ok_or_else(|| {
                 refused(format!(

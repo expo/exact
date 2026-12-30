@@ -130,14 +130,15 @@ fn build_at(
     let app_code_present = !shared_host && app_code::file(app_dir).is_some();
     let app_code = app_code_present || resident_live;
     let ibex_carrier = live || origin.is_none() && app_bytecode.is_some();
+    let app_direct =
+        resident_live || app_code_present && ibex_carrier && app_direct(app_bytecode.as_deref());
     let app_http = live
         || ibex_carrier && app_http(app_bytecode.as_deref())
         || app_code_present && app_code::sends(&manifest.json);
     let app_upload = live || app_http && app_upload(app_bytecode.as_deref());
     let app_download = live || app_http && app_download(app_bytecode.as_deref());
-    own.config.app_code = app_code;
-    own.config.app_http = app_http;
-    own.config.app_upload = app_upload;
+    (own.config.app_code, own.config.app_direct) = (app_code, app_direct);
+    (own.config.app_http, own.config.app_upload) = (app_http, app_upload);
     own.config.app_download = app_download;
     own.config.app_socket = app_socket(app_bytecode.as_deref(), &own.config.data_actor);
     own.config.app_secrets = ibex_carrier && app_secrets(app_bytecode.as_deref());
@@ -149,9 +150,8 @@ fn build_at(
     );
     if let Some(archive) = &mut session_archive {
         archive.activities &= declares_activities;
-        archive.app_http = app_http;
-        archive.app_upload = app_upload;
-        archive.app_download = app_download;
+        (archive.app_direct, archive.app_http) = (app_direct, app_http);
+        (archive.app_upload, archive.app_download) = (app_upload, app_download);
         archive.app_secrets = own.config.app_secrets;
     }
     let archive_root = if unpublished || dedicated || session_archive.is_some() {

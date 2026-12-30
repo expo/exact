@@ -279,14 +279,6 @@ fn return_record_of(schema: &TableSchema) -> Option<Vec<ReturnField>> {
         .collect()
 }
 
-pub fn has_direct_functions(app: &Path) -> Result<bool, String> {
-    let Some(file) = crate::file(app) else {
-        return Ok(false);
-    };
-    let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    Ok(!parse_export_header(&text)?.direct.is_empty())
-}
-
 pub fn inspect(app: &Path) -> Result<AppDirectSurface, String> {
     let shapes = contract_shapes(app)?;
     let Some(file) = crate::file(app) else {

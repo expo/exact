@@ -415,6 +415,7 @@ has_app_http=0
 has_app_upload=0
 has_app_download=0
 has_app_secrets=0
+has_app_direct=0
 if [ "$app_ibc" = "1" ]; then
     if [ ! -s "$stage/assets/app.ibc" ]; then
         echo "error: app sources require nonempty assets/app.ibc" >&2
@@ -425,6 +426,7 @@ if [ "$app_ibc" = "1" ]; then
     has_app_upload=$(provider_flag app_upload)
     has_app_download=$(provider_flag app_download)
     has_app_secrets=$(provider_flag app_secrets)
+    has_app_direct=$(provider_flag app_direct)
 else
     rm -f "$stage/assets/app.ibc"
 fi
@@ -712,7 +714,7 @@ fi
 if [ "$has_app_code" = 1 ]; then
     rustflags="--cfg exact_app_library $rustflags"
     [ "$app_code_dev" = 0 ] || rustflags="--cfg exact_app_code_dev $rustflags"
-    [ "$has_ibc" = 0 ] || rustflags="--cfg exact_app_direct $rustflags"
+    [ "$has_ibc$has_app_direct" != 11 ] || rustflags="--cfg exact_app_direct $rustflags"
 fi
 if [ "$has_app_http" = 1 ]; then
     rustflags="--cfg exact_app_http $rustflags"

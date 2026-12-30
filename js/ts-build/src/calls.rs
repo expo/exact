@@ -150,31 +150,8 @@ pub fn compile_app(
     compile_app_with(dir, declarations, sources, release, env, actor, None, None)
 }
 
-/// As [`compile_app`], for an iOS host with a secret store: the bytecode carries the
-/// `secret.keep` lines that no name in `reserved` takes.
-pub fn compile_app_keeping_secrets(
-    dir: &Path,
-    declarations: &str,
-    sources: &[String],
-    release: bool,
-    env: &PublicEnv,
-    actor: &[String],
-    reserved: &exact_js_admit::secrets::Reservations,
-) -> Result<Vec<u8>, BuildError> {
-    compile_app_with(
-        dir,
-        declarations,
-        sources,
-        release,
-        env,
-        actor,
-        Some(reserved),
-        None,
-    )
-}
-
-/// As [`compile_app_keeping_secrets`], also exposing `app.rs` direct functions and Contract
-/// tables to `app.ts` via `exact:app` and `exact:table`.
+/// As [`compile_app`], for a host with a secret store, also exposing `app.rs` direct functions
+/// and Contract tables to `app.ts` via `exact:app` and `exact:table`.
 pub fn compile_app_with_direct(
     dir: &Path,
     declarations: &str,

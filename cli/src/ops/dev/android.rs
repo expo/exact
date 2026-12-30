@@ -32,18 +32,7 @@ struct Installed {
     direct: Vec<(String, String)>,
 }
 
-fn direct_fingerprint(app: &Path) -> Result<Vec<(String, String)>, String> {
-    let mut sigs: Vec<_> = app_code::direct::inspect(app)?
-        .functions
-        .into_iter()
-        .map(|f| {
-            let digest = f.digest();
-            (f.name, digest)
-        })
-        .collect();
-    sigs.sort();
-    Ok(sigs)
-}
+use super::direct_fingerprint;
 
 pub(super) struct AndroidRunner {
     app: PathBuf,

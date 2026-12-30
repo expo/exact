@@ -760,7 +760,7 @@ pub enum Reply {
 /// named by a `plan.sources` row that no `fetches` or `modules` row answers and the runner does
 /// not own. A carrier runs it off the engine's thread and answers through [`Engine::deliver`]
 /// with [`Reply::Called`].
-#[cfg(exact_app_library)]
+#[cfg(any(exact_app_library, feature = "flat-tables"))]
 pub mod call_tables;
 #[cfg(exact_app_library)]
 pub use call_tables::RawCallArgs;
