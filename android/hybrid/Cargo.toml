@@ -101,6 +101,12 @@ exact-js-ibex = { path = "../../js/ibex", default-features = false, features = [
 exact-js-value = { path = "../../js/value" }
 serde_json = "1"
 
+[target.'cfg(exact_query_files)'.dependencies]
+exact-engine-carrier = { path = "../../engine/carrier", features = ["files"] }
+
+[target.'cfg(all(exact_app_secrets, exact_rust_sources))'.dependencies]
+exact-engine-carrier = { path = "../../engine/carrier" }
+
 [target.'cfg(exact_app_secrets)'.dependencies]
 exact-grants = { path = "../../grants" }
 
@@ -108,6 +114,8 @@ exact-grants = { path = "../../grants" }
 exact-plan-observe = { path = "../../plan/observe" }
 
 [dev-dependencies]
+exact-engine-carrier = { path = "../../engine/carrier", features = ["files"] }
+exact-data-seam = { path = "../../data/seam" }
 base64 = "0.23"
 exact-grants = { path = "../../grants" }
 exact-app = { path = "../../app-library/sdk" }
@@ -276,6 +284,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_socket_streams)',
   'cfg(exact_single_line_inputs)',
   'cfg(exact_rust_sources)',
+  'cfg(exact_query_files)',
   'cfg(exact_field_length)',
   'cfg(exact_field_decorations)',
   'cfg(exact_markdown_field)',

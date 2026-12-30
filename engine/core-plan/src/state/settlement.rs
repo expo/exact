@@ -786,6 +786,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         self.styles.as_deref(),
                         state.theme.as_ref(),
                         region.descriptions,
+                        state.no_grid,
                         &refused_style,
                     );
                     let mut image = Image::<DATA>::new(state, &candidate.changes);
@@ -972,6 +973,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if let Some(columns) = state.columns::<SELECT>() {
                 (columns.store.lines)(turn, &mut journal);
             }
+            refused_style.report(&mut journal);
             let live_times = if let Some(lt) = state.live_times.as_deref() {
                 let (next, _) = lt.stage(turn, &mut names, state.now_ms, &lt.context)?;
                 Some(Box::new(next))

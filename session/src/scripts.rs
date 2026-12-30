@@ -543,18 +543,18 @@ impl Scripts {
         // calls that share its promise.
         let excused = cause.as_ref().and_then(|cause| {
             let any = cause.any_refused.fetch_or(cause.refused, Relaxed);
-            let (_, reply) = turn
-                .replies
-                .iter()
-                .find(|(key, _)| *key == cause.call.key)?;
-            thrown(reply).filter(|_| any).map(str::to_owned)
+            let mut settled = turn.settled.iter();
+            let (_, error) = settled.find(|(key, _)| *key == cause.call.key)?;
+            error.clone().filter(|_| any)
         });
         let refused = cause.as_ref().is_some_and(|cause| cause.refused);
-        for (key, reply) in turn.replies {
+        for (key, error) in turn.settled {
             if let (Some((call, _)), Some(faults)) = (self.actor.calls.get(&key), faults) {
-                let refused = refused || excused.is_some() && thrown(&reply) == excused.as_deref();
+                let refused = refused || excused.is_some() && error == excused;
                 faults.lock().settled.insert(call.ticket(), refused);
             }
+        }
+        for (key, reply) in turn.replies {
             self.settle(key, reply, faults);
         }
         for (key, reader, read) in turn.reads {

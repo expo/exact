@@ -234,6 +234,7 @@ pub(super) fn account_archive<'a>(
         pointer_titles: hooks.pointer_titles,
         access_options: hooks.access_options,
         list_rotors: hooks.list_rotors,
+        window_rotors: hooks.window_rotors,
         route_motion: hooks.route_motion,
         accessibility_actions: hooks.accessibility_actions,
         access_focus: hooks.access_focus,
@@ -356,6 +357,7 @@ pub(super) fn command(
         (hooks.pointer_titles, "-titles", "exact_pointer_titles"),
         (hooks.access_options, "-access", "exact_access_options"),
         (hooks.list_rotors, "-list-rotors", "exact_list_rotors"),
+        (hooks.window_rotors, "-window-rotors", "exact_window_rotors"),
         (hooks.route_motion, "-route-motion", "exact_route_motion"),
         (
             hooks.accessibility_actions,

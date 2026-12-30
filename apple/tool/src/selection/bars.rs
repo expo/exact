@@ -243,7 +243,7 @@ pub fn hidden_bars(plan: &Plan) -> bool {
 }
 
 /// Whether a bar can keep no background over a scrolled page.
-pub(crate) fn clear_bars(plan: &Plan) -> bool {
+pub fn clear_bars(plan: &Plan) -> bool {
     bar_look(plan, "clear")
 }
 

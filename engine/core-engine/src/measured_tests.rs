@@ -232,8 +232,7 @@ fn scroll_metrics_count_like_a_browser() {
 }
 
 /// A `scroll` or `scrollend` action does not change what a scroller answers, and it hears the
-/// same numbers. AppKit sends the axis that `ScrollExtent::report_axis` names instead.
-#[cfg(not(exact_host_appkit))]
+/// same numbers.
 #[test]
 fn an_observed_scroller_reports_the_way_its_content_overflows() {
     let open = |style: &str| {

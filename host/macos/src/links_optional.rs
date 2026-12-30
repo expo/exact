@@ -244,7 +244,12 @@ let macKeyFlags = SceneFlag.fieldKey
         swift.push_str(&format!(
             "func openingViewportCover(_ session: UnsafeMutableRawPointer) -> Bool {{ {opening} }}\n"
         ));
-        if selected.system_scheme || selected.window_content_insets || selected.screen_insets {
+        if selected.archive_plan.mac_margins
+            || selected.system_scheme
+            || selected.window_content_insets
+            || selected.screen_insets
+        {
+            swift_sources!(swift; selected.archive_plan.mac_margins => [include_str!("../swift/ContainerMargins.swift")]);
             let prefix = selected.session_prefix();
             let scheme = optional(selected.system_scheme, "_and_preferences");
             let flags = optional(
@@ -300,6 +305,7 @@ let macKeyFlags = SceneFlag.fieldKey
                 swift_sources!(swift; !selected.route_inspectors => ["private func reportColumn(_ h: UnsafeMutableRawPointer, _ id: ExactContentOwnerId, _ sample: UnsafePointer<ExactOwnerSample>, _ geometry: UnsafePointer<ExactSheetGeometry>, _ frames: UnsafePointer<ExactWindowFrames>) -> Int32 { -1 }\n"]);
             }
             swift.push_str(include_str!("../swift/WindowInsets.swift"));
+            swift_sources!(swift; selected.archive_plan.glass_availability => [include_str!("../../../apple/glass/Availability.swift")]);
             swift_sources!(swift; selected.archive_plan.screen_turn => [include_str!("../swift/ScreenOrientation.swift")]);
             swift_sources!(swift; selected.system_scheme => [include_str!("../swift/SystemScheme.swift")]
                 else include_str!("../swift/GeometryOnly.swift"));
@@ -517,18 +523,28 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
         @MainActor "macTabKeyView(_ view: NSView?) -> NSView?" => "MacTabStrip.inGroup(view)", "nil";
         @MainActor "macTabFocusNode(_ view: NSView) -> UInt32?" => "(view as? MacTabStrip)?.selectedNode", "nil";
     }
+    let panes = selected.archive_plan.pane_choice;
+    swift_sources!(swift; selected.tab_sidebar || panes => [
+        include_str!("../swift/SidebarPage.swift"),
+        optional(!selected.tab_sidebar, r#"
+@MainActor func placeMacPage(_ window: ExactWindow, _ page: SessionView) {
+  window.contentView = MacSidebarPage(page, minimumHeight: window.contentMinSize.height)
+}
+"#)
+    ]);
     swift_sources!(swift; selected.tab_sidebar => [
         include_str!("../swift/TabSidebar.swift"),
         if selected.archive_plan.mac_sidebar_sections {
             include_str!("../swift/SidebarSections.swift")
         } else {
             "typealias WindowSidebar = MacTabSidebar\n"
-        },
-        optional(!selected.archive_plan.bar_placement, r#"
-@MainActor func syncMacSidebar(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {
-  updateMacSidebar(host, snapshot, revision)
-}
-"#)
+        }
+    ]);
+    swift_sources!(swift; (selected.tab_sidebar || panes) && !selected.archive_plan.bar_placement => [
+        "@MainActor func syncMacSidebar(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {\n",
+        optional(selected.tab_sidebar, "  updateMacSidebar(host, snapshot, revision)\n"),
+        optional(panes, "  host.syncRouteHeader()\n"),
+        "}\n"
     ]);
     let menus = selected.sidebar_menus && selected.context_menus && selected.native_hints;
     swift_sources!(swift; menus => [

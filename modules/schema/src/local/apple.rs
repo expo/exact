@@ -93,6 +93,21 @@ impl From<String> for AppleAccessError {
 pub(super) const CALLS: &str = "device.calls";
 use calls::PUSH;
 const LIVE_ACTIVITIES: &str = "device.live-activities";
+pub const ALARMS: &str = "device.alarms";
+pub const ALARM_PROVIDER: &str = "local/alarms";
+
+pub fn alarm_countdown(app: &Path, plan: &exact_plan::Plan) -> Result<bool, String> {
+    if !provider_ids(plan).any(|id| id == ALARM_PROVIDER) {
+        return Ok(false);
+    }
+    let schema = interface(app, ALARM_PROVIDER)?;
+    let grants = &schema.slices[0].grants;
+    if !capabilities(grants).any(|name| name == ALARMS) {
+        return Ok(false);
+    }
+    apple_access(app, ALARM_PROVIDER, Target::Ios, grants).map_err(|e| e.message)?;
+    Ok(true)
+}
 pub(super) const NO_PUSH: &str =
     "Remove device.calls-push from the local provider. Use callEvents from @exact/calls. \
     Keep device.calls on the iOS transport.";

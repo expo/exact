@@ -78,6 +78,8 @@ pub(crate) struct Selection {
     pub(crate) show_file: bool,
     /// A mutation takes the outcome of a `share`.
     share_send: bool,
+    /// A mutation takes the answer to a `requestPermission`.
+    pub(crate) permission_send: bool,
     copy_text: bool,
     /// Commands and sends of the clipboard package that write.
     copy_commands: bool,
@@ -461,6 +463,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             }
             if instruction.op != Opcode::Command {
                 seen.share_send |= crate::outbound::sent(plan, instruction);
+                seen.permission_send |= crate::world::permission::sent(plan, instruction);
                 seen.copy_sends |= instruction.op == Opcode::Send
                     && crate::modules::copies(
                         plan,
@@ -670,9 +673,11 @@ pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
         && !name.starts_with(exact_plan::MOTION_THEN)
         && !(plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name))
 }
-/// Whether the browser can refuse this command, or this `share` for a mutation, outside a press.
+/// Whether the browser can refuse this command, or this `share` or `requestPermission` for a
+/// mutation, outside a press.
 pub(crate) fn gated(plan: &Plan, op: &exact_plan::bytecode::Instruction) -> bool {
     crate::outbound::sent(plan, op)
+        || crate::world::permission::sent(plan, op)
         || op.op == Opcode::Command
             && needs_activation(plan, plan.str(exact_plan::StrId(op.args[0] as u32)))
 }

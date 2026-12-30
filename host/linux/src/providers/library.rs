@@ -22,16 +22,22 @@ mod interface;
 pub(super) mod tests;
 
 impl Package {
-    /// `file` is beside the program. No other folder can supply it. `window` finds the app's
-    /// window, for a provider that asks for it.
+    /// `file` names a library beside the program or its verified absolute cache path.
+    /// `window` finds the app's window for a provider that asks for it.
     pub fn library(
         bytes: &[u8],
-        file: &str,
+        file: impl AsRef<Path>,
         build: u64,
         window: Option<extern "C" fn() -> *mut c_void>,
     ) -> Result<Self, String> {
-        let program = std::env::current_exe().map_err(|e| e.to_string())?;
-        let path = program.with_file_name(file);
+        let file = file.as_ref();
+        let path = if file.is_absolute() {
+            file.to_owned()
+        } else {
+            std::env::current_exe()
+                .map_err(|e| e.to_string())?
+                .with_file_name(file)
+        };
         Self::linked(bytes, move || Box::new(Library::new(path, build, window)))
     }
 }
