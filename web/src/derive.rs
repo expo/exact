@@ -785,7 +785,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             let cap = callee_cap.borrow();
             let mut body = instantiate_callees(&body_template, &cap.callees, &cap.route_slots);
             if scalar {
-                finite_writes::finish_derive(plan, id, &mut body, true);
+                finite_writes::finish_derive(plan, id, &mut body);
             }
             let mut definition = format!("function d{id}(k{comma}{params}){{");
             definition.push_if(joined && frames, "const v=items[0];");
@@ -811,7 +811,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             if plan.facts.development {
                 crate::expr::Helper::DeriveWork.require(plan);
             }
-            let check_fn = finite_writes::derive_check_fn(plan, id, true);
+            let check_fn = finite_writes::derive_check_fn(plan, id);
             entry.insert(DeriveEntry::Structured(std::sync::Arc::new(
                 StructuredDerive {
                     params: params.into_boxed_str(),
@@ -844,7 +844,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                     definition.push_str(&format!("const s{i}=routeLocal({i},k).value;"));
                 }
             }
-            finite_writes::finish_derive(plan, id, &mut body, true);
+            finite_writes::finish_derive(plan, id, &mut body);
             let nested_arg = if nested { ",1" } else { "" };
             let close = if list_steps {
                 definition.push_str(&format!("return $derive('{id}|'+k,{},$run=>", d.unsettled));

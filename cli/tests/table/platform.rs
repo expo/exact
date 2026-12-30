@@ -276,7 +276,7 @@ fn a_check_gives_the_warnings_that_only_its_host_has() {
 }
 
 #[test]
-fn the_web_and_macos_supply_the_keys_of_a_toolbar_and_a_grid() {
+fn the_web_macos_and_linux_supply_the_keys_of_a_toolbar_and_a_grid() {
     let id = "[lower-role-keys]";
     let names = "  state heard = \"\"\n  action hear(key: string):\n    heard = key\n";
     let toolbar = "row role=ROLE:\n  button \"Bold\"\n  button \"Italic\"\ntext heard";
@@ -289,7 +289,7 @@ fn the_web_and_macos_supply_the_keys_of_a_toolbar_and_a_grid() {
             let out = run_app(&format!("exact check {host}"), &source(&written));
             let warned = finding(&out, id);
             match host {
-                "web" | "macos" => {
+                "web" | "macos" | "linux" => {
                     assert_eq!(out.exit_code, 0, "{host} {role}: {:?}", out.findings);
                     assert!(warned.is_none(), "{host} {role}: {warned:?}");
                 }
@@ -300,7 +300,7 @@ fn the_web_and_macos_supply_the_keys_of_a_toolbar_and_a_grid() {
                     assert_eq!(out.exit_code, 0, "{host} {role}: {:?}", out.findings);
                     let message = &warned.expect(host).message;
                     let named =
-                        format!("Only the web and macOS give `role={written}` one Tab stop");
+                        format!("Only the web, macOS and Linux give `role={written}` one Tab stop");
                     assert!(message.contains(&named), "{message}");
                 }
             }
@@ -325,7 +325,7 @@ fn the_web_and_macos_supply_the_keys_of_a_toolbar_and_a_grid() {
             let out = run_app(&format!("exact check {host}"), &app(names, &typed));
             assert_eq!(
                 finding(&out, id).is_some(),
-                !matches!(host, "web" | "macos" | "ios"),
+                !matches!(host, "web" | "macos" | "linux" | "ios"),
                 "{host} {role}: {:?}",
                 out.findings
             );
@@ -334,7 +334,7 @@ fn the_web_and_macos_supply_the_keys_of_a_toolbar_and_a_grid() {
             let out = run_app(&format!("exact check {host}"), &placed);
             assert_eq!(
                 finding(&out, id).is_some(),
-                role == "grid" && !matches!(host, "web" | "macos" | "ios"),
+                role == "grid" && !matches!(host, "web" | "macos" | "linux" | "ios"),
                 "{host} {role}: {:?}",
                 out.findings
             );
