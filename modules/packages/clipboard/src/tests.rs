@@ -340,6 +340,21 @@ fn c_abi_refuses_null_arguments_and_names_every_status() {
 }
 
 #[test]
+fn picture_read_declares_the_provider_failures() {
+    let s = schema();
+    let read = s
+        .operations
+        .iter()
+        .find(|op| op.name == READ_IMAGE)
+        .unwrap();
+    let types = exact_module_schema::codegen::generate_typescript_dts(&s);
+    assert!(types
+        .content
+        .contains("export function readImage(): Promise<ClipboardImage>;"));
+    assert!(read.errors.iter().any(|code| code == "UNAVAILABLE"));
+}
+
+#[test]
 fn read_text_returns_clipboard_text_record_shape() {
     let s = schema();
     s.validate().unwrap();

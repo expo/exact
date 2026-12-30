@@ -1,19 +1,22 @@
 import Foundation
 import WebKit
 
-/// A passive document never waits for the app to decide whether it can leave.
-@MainActor final class ReaderLinkGate: ExactWebViewNavigationGate {
+/// A local document never waits for the app to decide whether it can leave.
+@MainActor class ReaderLinkGate: ExactWebViewNavigationGate {
   var report: ((UInt64, String) -> Bool)?
   private(set) var waiting: [String] = []
   private(set) var retry: Task<Void, Never>?
   private var sent: UInt64 = 0
 
+  func takePress() -> Bool { true }
+
   override func decision(
     _ url: URL?, _ type: WKNavigationType, fromMain: Bool, toMain: Bool?, current: URL?
   ) async -> WKNavigationActionPolicy {
+    let pressed = takePress()
     let policy = await super.decision(
       url, type, fromMain: fromMain, toMain: toMain, current: current)
-    if policy == .cancel, !detached, type == .linkActivated, fromMain, toMain == true,
+    if pressed, policy == .cancel, !detached, type == .linkActivated, fromMain, toMain == true,
       fragment(current) != nil, let url, let scheme = url.scheme?.lowercased(),
       scheme == "http" || scheme == "https",
       let host = url.host, !host.isEmpty, waiting.count < 64

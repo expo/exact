@@ -138,6 +138,7 @@ grow = [
   [24, "The app code tests for the web compile each app.rs in the shared build directory, which brings the cold replay to 4354.986 seconds."],
   [8, "The tests that compile app.rs, app.c and app.swift for macOS and iOS, measured at 7.95 s, extend the measured cold replay on macOS."],
   [37, "app-library-direct builds and tests the table crate and its consumers one after the other, which brings the cold replay to 4399.263 seconds."],
+  [69, "The rows main landed beside the typed app library, each measured without the others, bring the cold replay to 4464.667 seconds, with 4 s for the rows a merge of two branches adds."],
 ]
 
 [shared_writers]
