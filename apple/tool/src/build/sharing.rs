@@ -47,10 +47,12 @@ pub(super) fn select(
         return Err(refusal);
     }
     let [mut select_text, mut replace_text, mut format, mut range] = [captured; 4];
+    let mut clear_selection = captured;
     let mut directed = false;
     let mut query = false;
     let mut reply = false;
     exact_core_plan::any_command(plan, |name, n| {
+        clear_selection |= name == "removeAllRanges";
         select_text |= name == "selectText";
         replace_text |= name == "setRangeText";
         format |= name == "format";
@@ -127,6 +129,7 @@ pub(super) fn select(
             )
         };
     }
+    reject_if!(limited && clear_selection => captured_only!("removeAllRanges"));
     for (used, refusal) in [
         (select_text, captured_only!("selectText")),
         (replace_text, captured_only!("setRangeText")),
@@ -179,6 +182,7 @@ pub(super) fn select(
     Ok(Commands {
         field,
         field_drain,
+        clear_selection,
         modal_blur: !limited && field_drain && (reloadable || modal_blur(plan)),
         editor_sources,
         share,
@@ -270,6 +274,7 @@ pub(super) struct Commands {
     pub origin: Option<&'static str>,
     pub companion: bool,
     pub field_drain: bool,
+    pub clear_selection: bool,
     pub modal_blur: bool,
     pub field: bool,
     pub editor_sources: Vec<&'static str>,
@@ -322,6 +327,7 @@ impl Commands {
         self.share
             || self.show_file
             || self.open_url
+            || self.clear_selection
             || self.flash
             || self.show_picker
             || self.restart
@@ -358,6 +364,7 @@ pub(super) fn emit(
             || commands.canvas_capture
             || commands.scheme
             || commands.open_url
+            || commands.clear_selection
             || commands.flash
             || commands.show_picker
             || commands.player
@@ -380,6 +387,7 @@ pub(super) fn emit(
 "#,
         );
     }
+    sources.swift(commands.clear_selection, "selection/ClearSelection");
     sources.swift(commands.canvas_capture, "surface/swift/CanvasCapture");
     sources.swift(commands.open_url, "swift/OpenURL");
     sources.swift(commands.open_url, "url-result/URLPolicy");

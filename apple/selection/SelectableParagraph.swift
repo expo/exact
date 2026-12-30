@@ -114,6 +114,14 @@ import UIKit
   #endif
 }
 
+@MainActor func clearParagraphSelections(_ host: SessionView) {
+  for case let reader as SelectableParagraph in host.views.values
+  where reader.selectedRange.length > 0 {
+    reader.selectedRange = NSRange()
+    reader.delegate?.textViewDidChangeSelection?(reader)
+  }
+}
+
 @MainActor func resetRecycledParagraph(_ host: SessionView, _ view: UIView) {
   guard let paragraph = view as? SelectableParagraph else { return }
   paragraph.resetForReuse()

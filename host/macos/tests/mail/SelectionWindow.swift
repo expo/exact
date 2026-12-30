@@ -231,6 +231,21 @@ extension ExactMacAppDelegate {
     guard clears == 1 else {
       fatalError("expected one document selection notification, got \(clears)")
     }
+    for mode in ["normal", "nowrap", "pre-line", "pre", "pre-wrap"] {
+      let label = host.views[find(mode)!] as! SceneTextView
+      let paragraph = MacParagraph.reader(label)!
+      let start = mode == "pre" || mode == "pre-wrap" ? 7 : 4
+      paragraph.setSelectedRange(NSRange(location: start, length: 3))
+      until(mode) { text("reading") == "two" }
+      precondition(
+        text("fragments")?.hasPrefix("7:10:") == true, "\(mode) \(text("fragments") ?? "-")")
+      paragraph.setSelectedRange(NSRange(location: start + 3, length: 4))
+      until(mode) { text("reading") == "🌊é" && text("fragments")?.hasPrefix("10:14:") == true }
+      paragraph.setSelectedRange(NSRange(location: 0, length: start + 3))
+      until(mode) {
+        text("reading") == "One    two" && text("fragments")?.hasPrefix("0:10:") == true
+      }
+    }
     func checkArticle(_ order: [MacParagraph]) {
       for paragraph in order {
         let group = paragraph.accessibilitySharedTextUIElements() as? [MacParagraph]

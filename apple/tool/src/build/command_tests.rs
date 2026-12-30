@@ -67,6 +67,38 @@ fn command_sources(plan: &Plan) -> Vec<PathBuf> {
 }
 
 #[test]
+fn remove_all_ranges_drains_without_a_field() {
+    let plan = contract::compile(
+        r#"component App:
+  action clear:
+    removeAllRanges()
+  view:
+    column:
+      text "Select some of this text" user-select="text"
+      button "Clear" press=clear
+"#,
+    )
+    .unwrap();
+    exact_core_link::admit_ios(&plan, false).unwrap();
+    for (canvas, origin) in [(true, false), (false, true)] {
+        assert_eq!(
+            command_refusal(&plan, canvas, origin).unwrap().0,
+            "command.removeAllRanges"
+        );
+    }
+    let commands = select(&plan, false, false, false).unwrap();
+    let mut sources = Vec::new();
+    emit(
+        None,
+        commands,
+        &mut sources,
+        &mut String::new(),
+        &mut String::new(),
+    );
+    assert_sources(&sources, &["FieldCommands.swift", "ClearSelection.swift"]);
+}
+
+#[test]
 fn seeded_capture_keys_select_editor_commands_in_order() {
     let plan = contract::compile(
         r#"component App:

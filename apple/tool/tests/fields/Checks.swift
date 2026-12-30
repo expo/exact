@@ -1255,8 +1255,8 @@ final class FieldChecks {
     await expect("menu") { shows("saved 2:3:1:生") }
     guard rotor.actionHandler?(rotor) == true else { return failures.append("rotor") }
     await expect("Edit") { shows("saved 2:3:1:生2:3:1:生") }
-    view.selectedRange = NSRange()
-    await expect("collapse") { shows("0:0:0:") }
+    press("Clear")
+    await expect("collapse") { view.selectedRange.length == 0 && shows("0:0:0:") }
     if !menu().isEmpty || view.accessibilityCustomActions?.isEmpty == false
       || rotor.actionHandler?(rotor) == true
     {
@@ -1298,7 +1298,7 @@ final class FieldChecks {
     await expect("retry selection") { shows("2:3:1:本") }
     var saved = "saved 2:3:1:生2:3:1:生"
     for (text, location, expected, action) in [
-      ("A B C", 4, "5:6:1:C", "Save phrase"),
+      ("🌊é B C", 7, "8:9:1:C", "Save phrase"),
       ("By \u{fffc} now", 3, "3:6:1:Red", "Save label"),
     ] {
       guard
@@ -1321,11 +1321,29 @@ final class FieldChecks {
       saved += expected
       await expect("saved \(action)") { shows(saved) }
     }
+    guard
+      let label = host.views.values.compactMap({ $0 as? UILabel }).first(where: {
+        $0.text == "Grouped"
+      }), let group = label.superview?.subviews.first(where: { $0 is UITextInteractionDelegate }),
+      let input = group as? UITextInput
+    else { return failures.append("missing group") }
+    _ = (group as? UITextInteractionDelegate)?.interactionShouldBegin?(
+      UITextInteraction(for: .nonEditable), at: label.convert(CGPoint(x: 4, y: 8), to: group))
+    group.selectAll(nil)
+    guard input.selectedTextRange?.isEmpty == false else { return failures.append("select group") }
+    press("Clear")
+    await expect("clear group") { input.selectedTextRange == nil && !group.isFirstResponder }
     guard let field = host.views.values.compactMap({ $0 as? UITextView & TextInputView }).first,
       field.becomeFirstResponder()
     else { return failures.append("missing field") }
     select(field, NSRange(location: 1, length: 2))
     await expect("field after paragraph") { shows("field 1:3") }
+
+    press("Clear")
+    await expect("keep field") {
+      shows("clears 3") && field.isFirstResponder
+        && field.selectedRange == NSRange(location: 1, length: 2)
+    }
 
     let fragments = FragmentView()
     fragments.text = view.text

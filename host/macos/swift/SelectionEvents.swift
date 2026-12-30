@@ -144,6 +144,22 @@ import AppKit
     }
     changed = false
     last = range
+    var selected = source
+    if paragraph && range.length == 0 {
+      selected = ""
+    } else if paragraph {
+      let original = scene.text(id)
+      let style: ExactSceneTextStyle? = scene.row(id, .textstyle)
+      let white = style.map(snapshotTextStyleExtra)?.whitespace ?? 0
+      let shown = atomWords(owner, NSRange(location: 0, length: value.utf16.count), value)
+      if let own = paragraphSourceRange(offsets, original, shown, white) {
+        offsets = own
+        selected = (original as NSString).substring(with: own)
+      } else {
+        // A paragraph made of child runs has no single source string.
+        selected = (shown as NSString).substring(with: offsets)
+      }
+    }
     var record =
       "\(offsets.location) \(NSMaxRange(offsets)) \(direction) change" + macTextName(self)
     if paragraph, let editor, range.length > 0 {
@@ -152,14 +168,15 @@ import AppKit
       }
     }
     record += "\n"
-    if !secure {
-      record +=
-        paragraph
-        ? atomWords(owner, range, (value as NSString).substring(with: range)) : source
-    }
+    if !secure { record += selected }
     host.editorData.selections.post(host, scene, node, .selectionchange, record)
   }
 }
+
+// A field-only host has no paragraph reader.
+@inline(__always) private func paragraphSourceRange<T>(_: NSRange, _: T, _: String, _: UInt32)
+  -> NSRange?
+{ nil }
 
 // An app with inline atoms links the concrete overloads.
 @inline(__always) private func atomOffsets<T>(_: T, _ range: NSRange) -> NSRange { range }
