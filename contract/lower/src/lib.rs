@@ -46,6 +46,7 @@ mod components_census;
 pub use components_admit::preview_types;
 pub use components_census::{ComponentCensus, FramingCensus, FramingStage};
 mod components_drawings;
+mod components_empty;
 mod components_frames;
 mod components_inputs;
 mod components_styles;

@@ -236,6 +236,9 @@ pub(crate) fn constant_guards<'a>(plan: &'a Plan) -> &'a [(u32, usize)] {
 impl Scope {
     pub(crate) fn proof_scan() -> Self {
         Self {
+            // The proof discards the script. Naming rows locally avoids
+            // deciding whether the page joins routes just to name a row.
+            named_frames: true,
             proofs: Some(Default::default()),
             ..Self::default()
         }

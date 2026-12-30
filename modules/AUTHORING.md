@@ -178,6 +178,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | --- | --- | --- | --- |
 | [`audio`](#schedule-short-sounds) | Standalone iOS, macOS, Android, web | None | None |
 | `camera` | iOS, macOS, Android, web | `media.camera` | `NSCameraUsageDescription` |
+| `face-tracking` | Standalone iOS | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | `desktop-accessibility` | macOS | `device.desktop-accessibility`, `device.global-shortcuts` | None |
 | [`desktop-window`](#move-the-window-and-hold-its-shape) | macOS, Windows | None | None |
@@ -214,6 +215,41 @@ Import the members you use, for example
 Start permission requests from a button press. Show a fallback when the
 call fails or the user declines.
 
+- Run `exact module install face-tracking` to animate one avatar on iOS.
+  Add `media.camera` to `grants`. Set `apple.permissions.NSCameraUsageDescription`
+  to a sentence such as “Use your expressions to animate your avatar on this device.”
+  Explain how you use face data in your privacy policy. The installed provider
+  keeps only the latest sample in memory. The generated `PrivacyInfo.xcprivacy`
+  declares no collection or tracking for this use. Review those disclosures
+  before adding recording or transmission.
+- Import `use { startFaceTracking, stopFaceTracking } from "local/face-tracking"`.
+  Release any camera preview first. From a button action, use
+  `send started = startFaceTracking()` with `mutation started as shape bool`.
+  Starts that overlap a permission request wait for the same result.
+  Starting again during capture returns true. Offer manual controls on
+  unsupported devices or after denial.
+  Call `stopFaceTracking()` when leaving the avatar.
+  After an interruption or failure, start again from a press.
+- Edit the installed file `modules/face-tracking/ios/Provider.swift`. Give
+  `FaceTrackingModule` a reference to your renderer and replace the body of
+  `receive(_:at:)` with these lines, adapting the method names to your renderer.
+
+  ```swift
+  latest = values.map { (time, $0) }
+  guard let values else { return renderer.reset() }
+  renderer.update(values, at: time)
+  ```
+
+  Keep this callback short. It runs on the main queue at up to 60 frames per
+  second. Reset the avatar when the face leaves view or capture ends. Ignore
+  the timestamp on reset. For a binary input queue, copy the bytes of the
+  unwrapped `values` with `withUnsafeBytes(of:)`
+  before returning. Use `time` for the frame timestamp in seconds.
+  The 256 bytes are 64 little-endian floats. Slots 0–51 are weights in
+  `FaceReader.locations` order, each from zero to one. Slots 52–55 give the
+  head rotation in ARKit world space. Slots 56–59 and 60–63 give the left
+  and right eye rotations relative to the head. Each quaternion is x, y, z, w.
+  No sample passes through Contract.
 - Mount `camera-preview(width="100%", height=160, unavailable=onError)`
   after `requestCamera()` returns true. The error action takes a string.
   On Android, approve `android.permission.CAMERA` in `android.permissions`.
@@ -1724,6 +1760,17 @@ component App:
 - For `highlightColor`, use a CSS hex color or two of them in
   `light-dark(#ffe08a, #6b5200)`. The web also takes other CSS colors.
   The default is the view's accent color at a quarter of its strength.
+- Set `lang`, `font-family`, `font-size` and `color` directly on the view.
+  List installed families in order, separated by commas. Empty entries
+  are skipped. Use names such as `Hiragino Sans`. Generic families such as
+  `serif` are refused. Apple uses the first installed face for the whole
+  text, or the system font at the requested size if none is available.
+  The web uses the browser’s font fallback list. Use a positive decimal
+  size such as `21px` or `-exact-scaled(21px, -exact-headline)`. The latter
+  follows the headline size curve on iOS and stays at 21 on macOS and
+  the web. For `color`, use `-exact-label`, `-exact-secondary-label`, a hex
+  color or two hex colors in `light-dark()`. With no overrides, Apple uses
+  the body font and label color.
 - `scale` is the size of a reading relative to its base, above 0 and up
   to 1. The default is 0.5.
 - `spans` marks the parts of a base that a person can press. `start` and
@@ -1732,6 +1779,10 @@ component App:
   `activated`. On the web, Enter and Space do too. A drag selects text and
   sends nothing. On iOS and macOS, a double tap or double click selects
   a word. Selecting text or dismissing a selection sends no action.
+  With VoiceOver, focus the sentence and choose a span from Actions.
+  Each action gives the span’s text and its position among all spans.
+  For 東京に東京 with a span on each 東 and 京, choose 京 4 to send the
+  second 京’s ID to `activated`.
 
 Keep each character in one run, including any combining marks.
 Split a word where its reading ends. For 食べる, put 食 with the reading
@@ -1746,7 +1797,7 @@ accessible name. Let the label shrink so the count keeps its space.
 ```contract
 button press=visit aria-label="東京駅から新宿駅まで" appearance="none" width="100%" height="3.5rem":
   row width="100%" gap=8 pointer-events="none":
-    reading-text runs=route revealed=["tokyo", "shinjuku"] singleLine=true flex=1 min-width=0 min-height=1
+    reading-text lang="ja" font-family="Hiragino Sans" font-size="-exact-scaled(21px, -exact-headline)" color="-exact-secondary-label" runs=route revealed=["tokyo", "shinjuku"] singleLine=true flex=1 min-width=0 min-height=1
     text "12"
 ```
 
@@ -2463,6 +2514,9 @@ must be listed. An import used only for its type brings in no provider.
   iOS and macOS refuse it from a timer, a `focus`, a `blur` or the `input`
   of a `range` during a drag. A development build logs the refused call and
   the name of its action.
+  Exact also refuses the call with `busy` while its window is hidden, the app
+  is not active, or a sheet or another call's screen is in the way. The app's
+  log says which.
 - Read a published value or a stream as a Contract resource, for example
   `resource last = samples() when shown as shape string else empty()`.
   Closing the gate retires the request. Stop the producer on cancellation.
@@ -4927,8 +4981,12 @@ Omit `--device` to skip the check for a specific phone. Exact reads the
 team and App ID prefix separately from the profile. It signs only for
 this build. It never registers devices or creates credentials.
 
-For an app with extensions, build from an Exact checkout without a host
-pack. Supply one profile for the app and one for each extension. For
+The same command signs an app linked from source, including an app with
+`auth`, `event_streams` or `dataActor`. Use a CLI built from an Exact
+checkout and omit `--host-pack`. Set `app.id` in `app.json`. If you set
+`host.ios.bundleId`, use that ID for the profile.
+
+Supply one profile for the app and one for each generated extension. For
 example, an app with a widget and a share target uses three profiles.
 
 ```sh
@@ -4946,7 +5004,10 @@ Activities use one WidgetKit bundle. Omit the profile for an extension
 the build leaves out. Each profile must match just one bundle, include
 the same signing certificate and cover the phone you name. If the phone
 is missing from one profile, the error names that bundle. Add the phone
-to that profile and regenerate it before building again.
+to that profile and regenerate it before building again. Bundles that
+share a Keychain group need the same `ApplicationIdentifierPrefix` in
+their profiles. For compiled extensions in `host.ios.extensions`, use
+`--unsigned` and sign each extension externally before signing the app.
 
 For an app with a `watch` entry in `app.json`, `exact build ios` refuses
 `--sign-identity`, because the watch app needs a provisioning profile of
@@ -7486,7 +7547,20 @@ transport. This includes the installed `local/speech` provider.
 
 To ring a stopped app, add [`@exact/calls`](packages/calls/README.md).
 It uses `app.launch` and `device.calls-push` to register with PushKit before
-the first window opens. Keep `device.calls` on the transport.
+the first window opens. Keep `device.calls` on the transport. Follow the
+[call events example](packages/calls/README.md) to run a transport operation
+on Answer or Decline while the phone is locked. Call the Swift module
+directly from a Contract action. It must work without a window or a user
+gesture. The app’s TypeScript, Rust queries and Contract HTTP requests
+need a scene. Apps with local or account collections and Canvas apps
+queue events until the first scene opens. Request microphone access
+beforehand.
+
+To follow CallKit audio activation, import `ExactCalls` and `AVFAudio` in
+the transport's iOS source and conform its `ExactModule` subclass to
+`ExactCallAudio`. Implement `func callAudio(_ session: AVAudioSession,
+active: Bool)` on the main actor. Forward the session and flag to the
+media engine. CallKit controls activation, so leave `setActive` to it.
 
 ### Continue audio playback on iOS
 
