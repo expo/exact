@@ -195,6 +195,14 @@ impl State {
 }
 
 impl ModelAssets {
+    /// The format for every picture converted for [`Self::reserve_for`].
+    pub fn upload_encoding(caps: exact_gpu_device::Capabilities) -> Encoding {
+        [Encoding::Astc4x4, Encoding::Bc7]
+            .into_iter()
+            .find(|e| encoding_supported(*e, caps))
+            .unwrap_or_default()
+    }
+
     /// Reserves [`LateModels`] beside the catalogue's models, before the
     /// producer takes them. A game that never calls this reserves no memory.
     ///
@@ -204,6 +212,17 @@ impl ModelAssets {
     /// [`with_limit`](Self::with_limit), which also decides here whether 2,048 px
     /// pictures are drawn at 1,024 px.
     pub fn reserve(self, room: LateModels) -> Result<Self, Refused> {
+        self.reserve_for(room, Default::default())
+    }
+
+    /// Like [`Self::reserve`], with layers in [`Self::upload_encoding`] for the
+    /// device's granted capabilities. Existing layers in a pool must match.
+    pub fn reserve_for(
+        self,
+        room: LateModels,
+        caps: exact_gpu_device::Capabilities,
+    ) -> Result<Self, Refused> {
+        let encoding = Self::upload_encoding(caps);
         let mut state = self.0.borrow_mut();
         let s = &mut *state;
         if s.registered || s.late.is_some() {
@@ -273,13 +292,12 @@ impl ModelAssets {
         let more = colour.map(|(side, n)| (pool_of(side, true), n));
         let more = more.chain(data.map(|(side, n)| (pool_of(side, false), n)));
         for (i, n) in more.filter(|(_, n)| *n > 0) {
-            let rgba = Encoding::Rgba8;
-            if layers[i] > 0 && encodings[i] != rgba {
+            if layers[i] > 0 && encodings[i] != encoding {
                 return Err(Refused::UnsupportedEncoding);
             }
             let total = layers[i].checked_add(n).filter(|n| *n <= 256);
             held[i] = (layers[i], vec![None; n.min(256) as usize]);
-            (layers[i], encodings[i]) = (total.ok_or(Refused::Bound)?, rgba);
+            (layers[i], encodings[i]) = (total.ok_or(Refused::Bound)?, encoding);
         }
         let geometry: u64 = models.iter().map(|m| geometry_bytes(&m.entry)).sum();
         if first >= 1 << 24 {
