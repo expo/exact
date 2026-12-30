@@ -187,7 +187,7 @@ const cases = [
   ['morph-capacity', ['morphs', 'a_reservation_without_rows_or_past_64_mib_is_refused', false],
     [morph, 'end < 1 << 24 ||', 'true ||']],
   ['morph-refused', ['morphs', 'a_refused_model_leaves_no_targets', false],
-    [source, 'let (morphs, targets) = self.turns.open(i, &mut bytes)?;', 'let (morphs, targets) = if bytes[5] == 1 { Default::default() } else { self.turns.open(i, &mut bytes)? };']],
+    [morph, 'Err(Refused::Unlike)\n            };', 'Ok(Default::default())\n            };']],
   ['morph-report', ['morphs', 'a_report_places_the_face_at_its_weights', false],
     [draw.replace('_upload', '_draw'), 'p.turns.moved(vertex, weights, &p.weights[4..], position)', 'position']],
   ['morph-stepped', ['morphs', 'weights_mix_between_ticks_and_rest_when_they_hold', false],
