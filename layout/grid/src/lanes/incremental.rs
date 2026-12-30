@@ -70,19 +70,7 @@ impl LanesParams<'_> {
         let (gap, env) = (self.shape.grid_gap, self.space.env);
         starts.into_iter().all(|lane| {
             let end = lane + at.span;
-            check_auto_min_col(
-                ctx,
-                node,
-                lane,
-                end,
-                &self.tracks,
-                gap,
-                env,
-                cold,
-                budget,
-                0,
-            )
-            .is_some()
+            check_auto_min_col(ctx, node, lane, end, &self.tracks, gap, env, cold, budget).is_some()
         })
     }
 

@@ -436,6 +436,8 @@ pub struct Host<
     /// The texts of `postMessage` from the turns up to the applied revision.
     #[cfg(feature = "surfaces")]
     pub(crate) messages: Vec<exact_core_engine::SurfaceMessage>,
+    #[cfg(feature = "surface-snapshots")]
+    captures: Vec<(u32, u32, Box<exact_core_engine::CanvasCapture>)>,
     presented: Option<Painted>,
     focus: Option<u32>,
     scroll: HashMap<u32, f32>,
@@ -608,6 +610,11 @@ impl<
     #[cfg(feature = "app-surfaces")]
     pub fn surface_engine(&mut self) -> &mut CoreEngine<DATA, EDITS, ROUTES, SELECT> {
         &mut self.engine
+    }
+
+    #[cfg(feature = "surface-snapshots")]
+    pub fn take_captures(&mut self) -> Vec<(u32, u32, Box<exact_core_engine::CanvasCapture>)> {
+        std::mem::take(&mut self.captures)
     }
 
     #[cfg(feature = "app-surfaces")]
@@ -836,6 +843,14 @@ impl<
             let mail = self.take_mail(streams && turn == 0);
             self.deliveries += mail.len() as u64;
             let quiet = !called && work.is_empty() && commands.is_empty() && mail.is_empty();
+            #[cfg(any(feature = "web-reads", feature = "reads"))]
+            let pictures_only = !quiet
+                && !called
+                && commands.is_empty()
+                && work.iter().all(|item| item.capability.picture.is_some())
+                && mail
+                    .iter()
+                    .all(|item| matches!(item, Mail::Fetched(cap, _) if cap.picture.is_some()));
             for arrived in mail {
                 match arrived {
                     #[cfg(feature = "loopback-stream")]
@@ -913,6 +928,12 @@ impl<
             }
             // The action after an answer.
             self.obey();
+            // A picture pass already requires another drain. Include ready replies
+            // before taking a revision, without waiting for workers or a new wake.
+            #[cfg(any(feature = "web-reads", feature = "reads"))]
+            if pictures_only {
+                continue;
+            }
             // `take` leaves later changes in the engine while a frame waits.
             let current = self.unshown.is_none() && !self.awaiting_display;
             self.take()?;
@@ -1033,10 +1054,10 @@ impl<
             }
         }
         self.apply_aims();
-        #[cfg(feature = "commands")]
+        #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
         {
             let commands = self.engine.take_host_commands();
-            self.open_pickers(commands);
+            self.resolved_commands(commands);
         }
         Ok(())
     }

@@ -25,6 +25,7 @@ import UIKit
   guard let parent = session.placement(list)?.0, parent.isDescendant(of: target)
   else { return false }
   let view: UIView = tbc.view
+  guard !parent.isDescendant(of: view) else { return false }
   view.layer.zPosition = session.mountedRank(list, scene)
   let siblings = holder.map(scene.children) ?? session.mountedRoots
   let last = lastLayer(siblings, through: list, below: view.layer, in: parent, session, scene)

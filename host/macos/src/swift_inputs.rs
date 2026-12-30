@@ -101,6 +101,10 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
     }
     let live = |selected: bool| s.live_reads && selected;
     for (enabled, path) in [
+        (
+            s.form_controls && s.native_hints,
+            "apple/controls/SwitchWidth.swift",
+        ),
         (s.native_views, "apple/native-views/NativeViewHost.swift"),
         (s.worker_engine, "apple/worker/CoreTextMeasure.swift"),
         (s.tier2, "apple/selection/GlyphLayout.swift"),

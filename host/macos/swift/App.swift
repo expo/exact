@@ -181,7 +181,7 @@ extension NSWindow {
 @main
 final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   private var window: ExactWindow?
-  private var sessionView: SessionView?
+  private(set) var sessionView: SessionView?
   private(set) var started = false
   private var launchParts = MacLaunchParts()
   var retiringSessions: [ObjectIdentifier: SessionView] = [:]
@@ -224,10 +224,12 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   }
   func applicationDidFinishLaunching(_ notification: Notification) {
     captureLoginItemLaunch(self)
-    startIfNeeded()
+    if !waitsForFinder(self) { startIfNeeded() }
   }
 
-  @MainActor func startIfNeeded(at incoming: String? = nil) {
+  @MainActor func startIfNeeded(
+    at incoming: String? = nil, prepare: (ExactWindow, SessionView) -> Void = { _, _ in }
+  ) {
     guard !started else { return }
     started = true
     refuseMacFlags()
@@ -265,10 +267,12 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       title: macAppName, contentRect: ExactWindow.openingRect,
       style: [.titled, .closable, .miniaturizable, .resizable], named: true)
     let view = earlyView ?? makeView()
+    prepare(win, view)
     mountMacSession(view, in: win)
     (self.window, self.sessionView) = (win, view)
     registerAppWindow(self, win, sessionId: 1)
     installMacWorkspace(win, view)
+    attachMacServices(win, view)
 
     view.bootIfNeeded()
     if !macosHasMultiWindow { planData = Data() }
@@ -302,7 +306,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-    !keptWindow.active
+    !keptWindow.active && !waitsForFinder(self)
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -317,7 +321,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   @MainActor private func finishQuit() -> NSApplication.TerminateReply {
     for sheet in window?.sheets ?? [] { window?.endSheet(sheet) }
     let delay = launchParts.quitDelay
-    guard delay > 0 else { return .terminateNow }
+    guard delay > 0 else { return reviewMacServicesQuit(sessionView) }
     // A quit from the main queue can hold that queue while AppKit runs its modal loop.
     let timer = Timer(timeInterval: delay, repeats: false) { _ in
       MainActor.assumeIsolated { NSApp.reply(toApplicationShouldTerminate: true) }
@@ -382,8 +386,10 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       editMenu,
       [
         ("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"),
-        ("Paste", #selector(NSText.paste(_:)), "v"),
       ])
+    let paste = editMenu.addItem(
+      withTitle: macMenuTitle("Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    bindMacServicePaste(paste, self)
     addMacPlainPaste(to: editMenu)
     addMacListDelete(to: editMenu)
     add(editMenu, [("Select All", #selector(NSText.selectAll(_:)), "a")])
@@ -419,6 +425,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   if #available(macOS 14, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
 }
 
+@inline(__always) private func waitsForFinder(_: some NSObject) -> Bool { false }
 @inline(__always) private func waitsForLoginItem(_: some NSObject) -> Bool { false }
 @inline(__always) private func captureLoginItemLaunch(_: some NSObject) {}
 

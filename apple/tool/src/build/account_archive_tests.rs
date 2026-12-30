@@ -1,0 +1,197 @@
+use super::*;
+
+#[test]
+fn an_account_origin_carries_each_stream_format() {
+    for (address, accept, format) in [
+        ("https://feed.example", "", "0"),
+        (
+            "https://feed.example",
+            "  header \"Accept\" \"application/x-ndjson\"\n",
+            "1",
+        ),
+        ("wss://feed.example", "", "socket"),
+    ] {
+        let app = account_app_with(&[
+            ("http://127.0.0.1:8787/api/me", address),
+            (
+                "  header \"Authorization\"",
+                &format!("{accept}  header \"Authorization\""),
+            ),
+            (
+                "  action signIn:",
+                "  action record:\n    draft = profile.subject\n  action signIn:",
+            ),
+        ]);
+        edit_manifest(
+            app.path(),
+            "event_streams",
+            serde_json::json!({"profile":{"on_event":"record"}}),
+        );
+        if format == "socket" {
+            edit_manifest(
+                app.path(),
+                "grants",
+                serde_json::json!(["net.websocket wss://feed.example"]),
+            );
+        }
+        let manifest = contract::Manifest::read(app.path()).unwrap();
+        let action = BuildAction::LinkPath {
+            core: true,
+            out: None,
+        };
+        let (own, admitted) =
+            admit(app.path(), &manifest, action, Options::release(false)).unwrap();
+        let origin = admitted.origin.unwrap();
+        assert!(!own.is_core() && origin.account.is_some());
+        assert_eq!(
+            origin.account_streams,
+            format!("profile record - - 60000 0 {format}")
+        );
+    }
+}
+
+#[test]
+fn account_archive_folders_distinguish_stream_rows_and_readers_on_both_hosts() {
+    let app = account_app(true);
+    let dir = app.path();
+    let (_, origin) = origin::compile_for_build(
+        None,
+        &dir.join("app.contract"),
+        origin::Target::Standalone(dir, false),
+        false,
+        |errors| contract::format_compile_errors(&errors).into(),
+    )
+    .unwrap();
+    let mut origin = origin.unwrap();
+    let mut folders = |(rows, modes, dials): (&str, bool, bool)| {
+        origin.archive.code.theme_modes = modes;
+        origin.archive.code.dials = dials;
+        origin.account_streams = rows.into();
+        let archive =
+            origin_product::account_archive("rust", origin.archive, &origin, &Default::default());
+        let (_, args) = delivery::archive_command(
+            catalogue::target(true),
+            "account-origin",
+            Some(archive),
+            false,
+        )
+        .unwrap();
+        let at = args.iter().position(|s| s == "--target-dir").unwrap();
+        let ios = PathBuf::from(&args[at + 1]);
+        let plan = CoreArchivePlan {
+            piece: "account-origin".into(),
+            catalogue: "rust".into(),
+            event_streams: rows.into(),
+            ..Default::default()
+        };
+        let mac = origin_product::target_directory(
+            dir,
+            origin.archive,
+            false,
+            &plan,
+            &origin_product::target_flags(&plan),
+        );
+        [ios, mac]
+    };
+    let choices = [
+        ("", false, false),
+        ("", true, false),
+        ("", false, true),
+        ("", true, true),
+        ("profile record - - 60000 0 0", false, false),
+        ("profile record - - 60000 1 0", false, false),
+        ("profile record - - 60000 0 socket", false, false),
+    ];
+    let paths = choices.map(&mut folders);
+    assert_eq!(paths, choices.map(folders));
+    let distinct = [0, 1].map(|host| {
+        paths
+            .iter()
+            .map(|pair| &pair[host])
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    });
+    assert_eq!(distinct, [choices.len(); 2], "{paths:?}");
+}
+
+#[test]
+fn password_products_select_a_native_sheet_and_no_callback_scheme() {
+    let app = account_app(true);
+    let path = app.path().join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["auth"] = serde_json::from_str(include_str!(
+        "../../../../contract/tests/fixtures/account/password-auth.json"
+    ))
+    .unwrap();
+    manifest["auth"]["tokenRequest"] = serde_json::json!({
+        "format":"json", "usernameField":"email", "subjectField":"user.id", "headers":{"apikey":"public-key"}
+    });
+    fs::write(&path, manifest.to_string()).unwrap();
+    let plan = collection(app.path()).unwrap();
+    let (_, origin) = origin::compile_for_build(
+        None,
+        &app.path().join("app.contract"),
+        origin::Target::Standalone(app.path(), false),
+        false,
+        |errors| contract::format_compile_errors(&errors).into(),
+    )
+    .unwrap();
+    let mut args = Vec::new();
+    link(&mut args, true, origin.as_ref(), true).unwrap();
+    assert_eq!(args, ["-framework", "Security"]);
+    for (ios, field) in [
+        (true, "isSecureTextEntry = true"),
+        (false, "NSSecureTextField"),
+    ] {
+        let account = select_for(app.path(), &plan, ios).unwrap().unwrap();
+        assert_eq!(account.callback_scheme(), None);
+        let (line, grant) = account.record.split_once('\n').unwrap();
+        assert_eq!(grant, "auth.access_token");
+        let json = line.strip_prefix("password ").unwrap();
+        let config: exact_auth_oauth::AuthConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(config.grant, exact_auth_oauth::Grant::Password);
+        assert_eq!(
+            serde_json::to_value(config.token_request).unwrap(),
+            manifest["auth"]["tokenRequest"]
+        );
+        let swift = hooks(&account.record, false, &mut String::new(), ios);
+        assert!(swift.contains(field));
+        assert!(!swift.contains("startAuthSignIn("));
+    }
+}
+
+#[test]
+fn route_motion_selects_both_origin_archives_and_their_cache_folders() {
+    let (_, _, origin) = account_build();
+    let out = tempfile::tempdir().unwrap();
+    let target = catalogue::target(true);
+    for enabled in [false, true] {
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        hooks.route_motion = enabled;
+        let (_, ordinary) = origin_product::command(
+            out.path(),
+            (target, false),
+            ("rust-native", "shown"),
+            (false, origin.archive, &hooks),
+        )
+        .unwrap();
+        let archive =
+            origin_product::account_archive("rust-native", origin.archive, &origin, &hooks);
+        let (_, account) =
+            delivery::archive_command(target, "account-origin", Some(archive), false).unwrap();
+        for args in [ordinary, account] {
+            let at = args.iter().position(|arg| arg == "--target-dir").unwrap();
+            let folder = Path::new(&args[at + 1])
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap();
+            assert_eq!(folder.contains("-route-motion"), enabled);
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_route_motion")),
+                enabled
+            );
+        }
+    }
+}
