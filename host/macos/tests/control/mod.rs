@@ -81,7 +81,14 @@ fn native_pictures_lifetime() {
                 .find("@MainActor private final class MacNativePictures")
                 .unwrap()..],
         )
-        .replace("// NOTE", page.split_once("```").unwrap().0);
+        .replace(
+            "// NOTE",
+            &page.split_once("```").unwrap().0.replacen(
+                "NotePage: WKWebView",
+                "NotePage: SnapshotWebView",
+                1,
+            ),
+        );
     run_snapshot_probe(source);
 }
 

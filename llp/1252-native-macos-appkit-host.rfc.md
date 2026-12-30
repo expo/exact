@@ -167,14 +167,20 @@ The macOS CLI checks the SDK in `DEVELOPER_DIR`, then the selected developer dir
 when no override is set. An explicit selection takes precedence over the default Xcode bundle.
 The iOS readiness check and the Mac development snapshot follow the same rule.
 The development socket draws the page by default so tests can run offscreen.
-For a page capture from the socket or `--exact-snapshot-png`, ask visible
-native views for a picture of their bounds. Give all replies two seconds
-in total. Keep AppKit drawing for a missing or nil reply and discard a
+For a page capture, ask visible native views for a picture of their
+bounds. The launch probe waits for deferred mounts. The development
+socket asks only views already mounted. Only development builds link
+the socket's asynchronous capture method. All builds with native views
+support `--exact-snapshot-png`. Give all replies two seconds in total.
+Keep AppKit drawing for a missing or nil reply and discard a
 picture if the mount or bounds change. If the front content changes or
 the session retires, draw the current content without the old pictures.
-Cancel the timer on completion. Overlay the pictures only while
-drawing. `native_pictures_in_background_page_captures` checks both paths
-with a WebKit note in a hidden window.
+Cancel the timer on completion. While drawing each picture, hide the
+native child so its pixels do not show through transparent areas. Restore
+its opacity when removing the picture. `native_pictures_lifetime` checks
+the deadline, stale replies and transparent pixels.
+`native_pictures_in_background_page_captures` checks both paths with a
+WebKit note in a hidden window.
 
 For `snapshot` with `scope` set to `window`, the host flushes pending layout and
 asks ScreenCaptureKit for the session window by number. The filter supplies

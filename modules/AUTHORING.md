@@ -6533,12 +6533,10 @@ private final class NotePage: WKWebView, WKNavigationDelegate {
     private var waiting: [@MainActor (NSImage?) -> Void] = []
 
     func picture(_ reply: @escaping @MainActor (NSImage?) -> Void) {
-      if ready {
-        takeSnapshot(with: nil) { image, _ in reply(image) }
-      } else if navigation != nil {
-        waiting.append(reply)
-      } else {
-        reply(nil)
+      guard let navigation else { return reply(nil) }
+      guard ready else { return waiting.append(reply) }
+      takeSnapshot(with: nil) { [weak self] image, _ in
+        reply(self?.navigation === navigation ? image : nil)
       }
     }
   #endif
@@ -6592,8 +6590,11 @@ private final class NotePage: WKWebView, WKNavigationDelegate {
     guard let navigation, navigation === self.navigation else { return }
     ready = true
     #if os(macOS)
-      for reply in waiting { picture(reply) }
+      let replies = waiting
       waiting.removeAll()
+      for reply in replies {
+        if navigation === self.navigation { picture(reply) } else { reply(nil) }
+      }
     #endif
     lastWidth = 0
     measure()
@@ -6668,13 +6669,15 @@ should move up again as the new document fits on one line.
 On macOS, override `ExactNativeInstance.snapshot` when AppKit cannot draw
 the view's contents. Here the note waits for its document to load and asks
 WebKit for the visible page. Reply once on the main actor with an image
-that fills the view or with `nil` to keep AppKit's drawing. All views share
-a two-second deadline. The host ignores late replies.
+that replaces the view's drawing or with `nil` to keep AppKit's drawing.
+The note replies with `nil` if its document changes during capture. All
+views share a two-second deadline. The host ignores late replies.
 
 To capture a hidden page, launch the app with
 `--exact-background --exact-probe report.json --exact-snapshot-png page.png`.
-The control socket's `snapshot` uses the same hook for page captures.
-A capture with `"scope":"window"` uses the window server.
+The launch probe waits for deferred native views to mount. The control
+socket's `snapshot` asks only the views already mounted when the request
+arrives. A capture with `"scope":"window"` uses the window server.
 
 ### Show a sentence on the outer display of iPhone Duo
 

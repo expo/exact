@@ -165,7 +165,8 @@ extension SessionView {
   private var timer: Timer?
   private let host: SessionView
   private let content: NSView
-  private var pictures: [() -> NSImageView?] = []
+  private typealias Restore = () -> Void
+  private var pictures: [() -> Restore?] = []
 
   init(_ host: SessionView, _ content: NSView, _ draw: @escaping () -> Void) {
     self.host = host
@@ -187,13 +188,20 @@ extension SessionView {
         if let image {
           pictures.append { [weak container, weak content] in
             guard let container, let content, container.nonce == nonce, container.bounds == bounds,
-              container.isDescendant(of: content), container.shown
+              container.isDescendant(of: content), container.shown,
+              let child = container.instance?.view, child.superview === container
             else { return nil }
             let overlay = NSImageView(frame: bounds)
             overlay.imageScaling = .scaleAxesIndependently
             overlay.image = image
+            // Keep the first responder in place while drawing transparent pixels.
+            let alpha = child.alphaValue
+            child.alphaValue = 0
             container.addSubview(overlay)
-            return overlay
+            return {
+              overlay.removeFromSuperview()
+              child.alphaValue = alpha
+            }
           }
         }
         answeredOne()
@@ -220,9 +228,9 @@ extension SessionView {
     timer?.invalidate()
     timer = nil
     let current = !host.retired && host.snapshotContent === content
-    let overlays = current ? pictures.compactMap { $0() } : []
+    let restore = current ? pictures.compactMap { $0() } : []
     pictures.removeAll()
-    defer { for overlay in overlays { overlay.removeFromSuperview() } }
+    defer { for undo in restore { undo() } }
     draw()
   }
 }
@@ -239,14 +247,5 @@ extension SessionView {
       return container
     }
     MacNativePictures(self, content, draw).capture(containers)
-  }
-
-  func captureControlPage(to url: URL) async throws {
-    try await withCheckedThrowingContinuation { continuation in
-      withNativePictures(for: url) {
-        continuation.resume(
-          with: Result { _ = try self.captureSnapshotPNG(to: url, complete: true) })
-      }
-    }
   }
 }

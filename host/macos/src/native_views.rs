@@ -119,6 +119,20 @@ struct MacNativeKeyViews {
 extension SessionView {
   @inline(__always) var nativeViewWorkPending: Bool { false }
   @inline(__always) func withNativePictures(for png: URL?, _ draw: () -> Void) { draw() }
+}
+"#];
+        selected.archive_plan.development && selected.native_views => [r#"extension SessionView {
+  func captureControlPage(to url: URL) async throws {
+    try await withCheckedThrowingContinuation { continuation in
+      withNativePictures(for: url) {
+        continuation.resume(
+          with: Result { _ = try self.captureSnapshotPNG(to: url, complete: true) })
+      }
+    }
+  }
+}
+"#];
+        selected.archive_plan.development && !selected.native_views => [r#"extension SessionView {
   @inline(__always) func captureControlPage(to url: URL) async throws {
     _ = try captureSnapshotPNG(to: url, complete: true)
   }
