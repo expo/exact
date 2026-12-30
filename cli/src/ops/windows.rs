@@ -17,6 +17,8 @@ use std::{
 };
 
 pub(super) mod providers;
+#[cfg(any(windows, test))]
+mod receipt;
 #[cfg(windows)]
 pub(super) mod tests_host;
 use stage::Surfaces;
@@ -218,6 +220,9 @@ fn compile_for(root: &Path, dev: bool, testing: bool) -> Result<Package, String>
         all.join("\n")
     };
     let mut app = api::describe(root, dev)?;
+    if testing && !root.join("app.json").exists() {
+        app.id = format!("local.exact.test.{}", std::process::id());
+    }
     app.streams = streams(root, &plan, dev)?;
     // The check also reads what a literal argument left out of the plan.
     if let Some((full, map)) = map.unpruned() {

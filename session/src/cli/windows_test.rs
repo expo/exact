@@ -93,10 +93,90 @@ pub(super) fn run(
                 Action::Text(id, value) => window.expect_text(id, value),
             };
             if let Err(problem) = answer {
+                let independent =
+                    matches!(action, Action::Text(..)) && matches!(problem, Problem::Failed(_));
                 problem.record(step.span(), result);
-                break;
+                if !independent {
+                    break;
+                }
             }
         }
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Window;
+
+    impl WindowsTestHost for Window {
+        fn tap(&mut self, _: &str) -> Result<(), Problem> {
+            Err(Problem::Failed("missed".into()))
+        }
+
+        fn expect_text(&mut self, id: &str, _: &str) -> Result<(), Problem> {
+            Err(Problem::Failed(id.into()))
+        }
+    }
+
+    #[test]
+    fn admit_before_launch_and_continue_only_independent_checks() {
+        let source = r#"test "excluded" on ios
+  tap "title"
+test "unsupported":
+  tap "title"
+  remember screenshot "title" at 0 0 size 2 2 as before
+test "checks" on windows
+  expect text "one" == "1"
+  expect text "two" == "2"
+  tap "missing"
+  expect text "three" == "3"
+"#;
+        let file = contract_syntax::parse(source).unwrap();
+        let root = Path::new(".");
+        let cases: Vec<_> = file
+            .tests
+            .iter()
+            .map(|test| Case { root, source, test })
+            .collect();
+        let rows = run(
+            |_, _| Ok(Box::new(|| Ok(Box::new(Window)))),
+            root,
+            &cases,
+            &mut vec![],
+        );
+        assert!(rows[0].0.unknown.as_ref().unwrap().1.contains("ios"));
+        assert!(rows[1]
+            .0
+            .unknown
+            .as_ref()
+            .unwrap()
+            .1
+            .contains("ScreenshotRegion"));
+        assert_eq!(
+            rows[2]
+                .0
+                .failures
+                .iter()
+                .map(|(_, why)| why.as_str())
+                .collect::<Vec<_>>(),
+            ["one", "two", "missed"]
+        );
+    }
+
+    #[test]
+    fn refusals_name_the_windows_build() {
+        let source = "test \"check\":\n  tap \"title\"\n";
+        let test = &contract_syntax::parse(source).unwrap().tests[0];
+        let root = Path::new(".");
+        let rows = run(
+            |_, _| Err(Unpublished::Refused(vec![])),
+            root,
+            &[Case { root, source, test }],
+            &mut vec![],
+        );
+        assert!(rows[0].0.unknown.as_ref().unwrap().1.contains("Windows"));
+    }
 }

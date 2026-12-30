@@ -696,16 +696,42 @@ fn mac_signing_files_are_environment_failures() {
 
 #[cfg(windows)]
 #[test]
-#[ignore = "set EXACT_WINDOWS_METER to surface-meter with a Windows host and canvas width 320"]
+#[ignore = "builds a Windows test program and a Rust surface"]
 fn seeded_windows_tap_reaches_the_rust_meter() {
-    let app = std::env::var_os("EXACT_WINDOWS_METER").unwrap();
+    use std::fs;
+    let checkout = contract::root::checkout();
+    let source = checkout.join("apps/surface-meter");
     let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::create_dir(app.join("src")).unwrap();
+    for path in ["src/lib.rs", "src/bar.wgsl"] {
+        fs::copy(source.join(path), app.join(path)).unwrap();
+    }
+    let read = |name: &str| fs::read_to_string(source.join(name)).unwrap();
+    let cargo = read("Cargo.toml")
+        .replace(r#"workspace = "../../game""#, "")
+        .replace(
+            "../../gpu/surface",
+            &checkout
+                .join("gpu/surface")
+                .to_string_lossy()
+                .replace('\\', "/"),
+        );
+    fs::write(app.join("Cargo.toml"), cargo).unwrap();
+    let mut manifest: Value = serde_json::from_str(&read("app.json")).unwrap();
+    manifest["host"]["windows"] = serde_json::json!({});
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let view = read("app.contract")
+        .replace(r#"width="100%""#, "width=320")
+        .replace("row gap=12:", r#"row gap=12 testId="buttons":"#);
+    fs::write(app.join("app.contract"), view).unwrap();
     let file = dir.path().join("meter.test.contract");
     std::fs::write(
         &file,
         r#"test "surface":
   tap "meter"
   expect text "taps" == "Taps 1"
+  expect text "buttons" == "Low High"
 test "missed surface":
   tap "high"
   expect text "level" == "Level 0.75"

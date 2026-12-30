@@ -27,10 +27,8 @@ pub(super) fn publish<C: crate::Sources>(
         if bounds.is_empty() {
             continue;
         }
-        let text = host
-            .snapshot()
-            .row::<exact_scene::Text>(place.node)
-            .map(|(_, text)| text);
+        let mut text = String::new();
+        crate::tree::words(host.snapshot(), place.node, &mut text);
         targets.push((id, bounds.x + bounds.w / 2, bounds.y + bounds.h / 2, text));
     }
     let bytes = serde_json::to_vec(&(window, releases, targets)).map_err(|e| e.to_string())?;
@@ -38,6 +36,35 @@ pub(super) fn publish<C: crate::Sources>(
         PathBuf::from(std::env::var_os("EXACT_TEST_DIRECTORY").ok_or("missing test directory")?);
     let next = dir.join("next");
     fs::write(&next, bytes)
-        .and_then(|()| fs::rename(next, dir.join("shown")))
+        .and_then(|()| replace(|| fs::rename(&next, dir.join("shown"))))
         .map_err(|e| e.to_string())
+}
+
+fn replace(mut rename: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        match rename() {
+            // The reader may still hold the previous frame. If the case times
+            // out, leave the window alive for the driver to close.
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                if Instant::now() >= deadline {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            result => return result,
+        }
+    }
+}
+
+#[test]
+fn a_reader_cannot_abort_the_presentation() {
+    let mut errors = [5, 32, 33].into_iter();
+    replace(|| match errors.next() {
+        Some(code) => Err(std::io::Error::from_raw_os_error(code)),
+        None => Ok(()),
+    })
+    .unwrap();
+    assert!(replace(|| Err(std::io::ErrorKind::NotFound.into())).is_err());
 }

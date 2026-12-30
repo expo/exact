@@ -416,3 +416,36 @@ fn redirected_save() {
         assert_eq!(fs::read(dir.join("redirected/Shot.png")).unwrap(), png);
     }
 }
+
+#[test]
+fn windows_test_packages_an_unnamed_app() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    text \"Ready\"\n",
+    )
+    .unwrap();
+    let package = super::super::compile_for(app.path(), false, true).unwrap();
+    assert!(package.app.providers.is_some());
+    assert_ne!(
+        package.app.id,
+        super::super::compile(app.path(), false).unwrap().app.id
+    );
+}
+
+#[test]
+fn windows_test_links_the_picture_cache_runner() {
+    let (files, manifest) = super::program(
+        (&Default::default(), false),
+        &contract::root::checkout(),
+        super::api::Runner::PictureCache,
+        "cache",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(manifest.contains("\"picture-cache\""));
+    assert!(std::str::from_utf8(&files.files["src/main.rs"])
+        .unwrap()
+        .contains("Runner::PictureCache"));
+}

@@ -382,7 +382,8 @@ fn program(
         api::Runner::Web => ("web", "Web"),
         api::Runner::Streams => ("streams", "Streams"),
         api::Runner::Sockets => ("sockets", "Sockets"),
-        _ => ("standard", "Standard"),
+        api::Runner::Standard => ("standard", "Standard"),
+        api::Runner::PictureCache => ("picture-cache", "PictureCache"),
     };
     let mut extra_args = String::new();
     let mut feature = format!("{feature:?}");

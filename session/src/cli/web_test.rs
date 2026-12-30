@@ -1275,12 +1275,17 @@ impl Case<'_> {
                     name_source(range, root, app, self.source);
                 }
                 findings.append(&mut found);
-                Err(if platform == "web" {
-                    "the web build refused the app, so no page opened"
+                let name = match platform {
+                    "ios" => "iOS",
+                    "windows" => "Windows",
+                    other => other,
+                };
+                let suffix = if platform == "web" {
+                    ", so no page opened"
                 } else {
-                    "the iOS build refused the app"
-                }
-                .into())
+                    ""
+                };
+                Err(format!("the {name} build refused the app{suffix}"))
             }
         }
     }

@@ -1,5 +1,8 @@
 //! One child on an invisible desktop, with its own storage and presentation receipts.
-use super::*;
+use super::{
+    receipt::{self, Target},
+    *,
+};
 use exact_session::cli::{
     web_test::{Problem, Unpublished},
     WindowsStart, WindowsTestHost,
@@ -46,7 +49,6 @@ impl Drop for Window {
     }
 }
 
-type Target = (String, i32, i32, Option<String>);
 type Frame = (usize, usize, Vec<Target>);
 
 impl Window {
@@ -119,7 +121,7 @@ impl Window {
     fn wait<T>(&self, read: impl Fn(HWND, &[Target]) -> Result<T, String>) -> Result<T, Problem> {
         let deadline = Instant::now() + Duration::from_secs(15);
         let path = self.data.path().join("shown");
-        let mut why = Problem::Incomplete("Windows did not present the requested frame.".into());
+        let mut mismatch = None;
         loop {
             // SAFETY: This process handle stays open for the case.
             if unsafe { WaitForSingleObject(self.process.hProcess, 0) } != WAIT_TIMEOUT {
@@ -134,43 +136,34 @@ impl Window {
                     if releases == self.releases {
                         match read(window as HWND, &targets) {
                             Ok(value) => return Ok(value),
-                            Err(reason) => why = Problem::Failed(reason),
+                            Err(reason) => {
+                                if receipt::unchanged(&mut mismatch, reason, Instant::now()) {
+                                    return Err(Problem::Failed(mismatch.unwrap().0));
+                                }
+                            }
                         }
                     }
                 }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+                Err(e) if receipt::retry(&e) => (),
                 Err(e) => return Err(Problem::Incomplete(e.to_string())),
             }
             if Instant::now() >= deadline {
-                return Err(why);
+                return Err(match mismatch {
+                    Some((reason, _)) => Problem::Failed(reason),
+                    None => {
+                        Problem::Incomplete("Windows did not present the requested frame.".into())
+                    }
+                });
             }
             std::thread::sleep(Duration::from_millis(10));
         }
     }
 }
 
-fn target<'a>(targets: &'a [Target], id: &str) -> Result<&'a Target, String> {
-    let mut found = targets.iter().filter(|t| t.0 == id);
-    let first = found
-        .next()
-        .ok_or_else(|| format!("No painted element has testId {id:?}."))?;
-    if found.next().is_some() {
-        return Err(format!("Multiple painted targets have testId {id:?}."));
-    }
-    Ok(first)
-}
-
 impl WindowsTestHost for Window {
     fn tap(&mut self, id: &str) -> Result<(), Problem> {
-        let (hwnd, x, y) = self.wait(|hwnd, targets| {
-            let (_, x, y, _) = target(targets, id)?;
-            Ok((hwnd, *x, *y))
-        })?;
-        if !(0..=32767).contains(&x) || !(0..=32767).contains(&y) {
-            return Err(Problem::Failed(format!(
-                "{id:?} is outside the pointer range."
-            )));
-        }
+        let (hwnd, (x, y)) =
+            self.wait(|hwnd, targets| receipt::point(targets, id).map(|point| (hwnd, point)))?;
         // Window handles are local to a desktop. Attach only a new thread and
         // join it before this case can close the desktop or process handle.
         let desktop = self.desktop as usize;
@@ -210,13 +203,13 @@ impl WindowsTestHost for Window {
     }
     fn expect_text(&mut self, id: &str, value: &str) -> Result<(), Problem> {
         self.wait(|_, targets| {
-            let text = &target(targets, id)?.3;
-            match text {
-                Some(actual) if actual == value => Ok(()),
-                Some(actual) => Err(format!(
+            let actual = &receipt::target(targets, id)?.3;
+            if actual == value {
+                Ok(())
+            } else {
+                Err(format!(
                     "Expected text {id:?} to be {value:?}, got {actual:?}."
-                )),
-                None => Err(format!("No text was presented for {id:?}.")),
+                ))
             }
         })
     }
