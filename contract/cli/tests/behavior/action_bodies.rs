@@ -1,4 +1,5 @@
 use super::exact_runner::{Event, Kernel, Runner};
+use crate::folder::Folder;
 use exact_plan::{bytecode::instructions, Opcode, Plan, Value};
 use std::path::Path;
 
@@ -156,10 +157,8 @@ fn lean_distinguishes_action_props_from_value_captures() {
 
 #[test]
 fn only_dispatchable_lifted_actions_need_their_own_bodies() {
-    let path = std::env::temp_dir().join(format!("exact-nested-{}.contract", std::process::id()));
-    std::fs::write(&path, NESTED).unwrap();
+    let path = Folder::app(&[("app.contract", &NESTED)]);
     let compiled = contract::compile_path_mapped_inline(&path, false);
-    std::fs::remove_file(&path).unwrap();
     let (plan, map) = compiled.unwrap();
     let plan = Plan::decode(&plan.encode()).unwrap();
     assert_eq!(plan.actions.len(), 3);

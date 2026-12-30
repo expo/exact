@@ -7,7 +7,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 {
     pub(super) fn dispatch_hover(
         &mut self,
-        #[cfg_attr(not(exact_host_appkit), allow(unused_variables))] target: Target,
+        #[cfg_attr(
+            not(any(exact_host_appkit, all(exact_android_canvas, exact_pointer_events))),
+            allow(unused_variables)
+        )]
+        target: Target,
         id: SlotId,
         kind: exact_scene::NativeEvent,
         value: &str,
@@ -16,21 +20,38 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         use exact_scene::NativeEvent;
         let event_kind = EventKind::Hover;
         let entered = kind == NativeEvent::HoverEnter;
-        #[cfg(any(exact_host_appkit, exact_hover_pointer, test))]
-        let value = if cfg!(exact_hover_pointer) || exact_core_plan::EVENT_FACTS {
+        #[cfg(any(
+            exact_host_appkit,
+            exact_hover_pointer,
+            all(exact_android_canvas, exact_pointer_events),
+            test
+        ))]
+        let value = if cfg!(any(exact_hover_pointer, exact_android_canvas))
+            || exact_core_plan::EVENT_FACTS
+        {
+            #[cfg(not(exact_android_canvas))]
             let (bounds, pointer) = value
                 .split_once('|')
                 .map_or((value, None), |(bounds, pointer)| (bounds, Some(pointer)));
+            #[cfg(exact_android_canvas)]
+            let bounds = value;
             let session = self.session.as_ref().expect("mounted target");
             if session
                 .handler_row(id, event_kind)
                 .is_some_and(|h| self.plan.hover_pointer(&h))
             {
-                #[cfg(exact_host_appkit)]
+                #[cfg(exact_android_canvas)]
+                let args = self.gesture_args(
+                    target,
+                    kind,
+                    value,
+                    self.view.scene.snapshot().padding_edge(target.node),
+                );
+                #[cfg(all(exact_host_appkit, not(exact_android_canvas)))]
                 let args = pointer.and_then(|sample| {
                     self.gesture_args(target, NativeEvent::PointerMove, sample, [0.; 2])
                 });
-                #[cfg(not(exact_host_appkit))]
+                #[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
                 let args = {
                     // A cancelled recognizer has no place. A real exit can be outside the box.
                     let sample = pointer

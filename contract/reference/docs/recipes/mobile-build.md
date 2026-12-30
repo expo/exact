@@ -59,6 +59,8 @@ exact build android --profile play --release --plan --json
 ```
 
 Omit `--plan` on the first command to build a local APK with a test key.
+For an APK that people install directly,
+[sign with your own key](../../../../docs/site/pages/platforms/android.md#sign-with-your-own-key).
 Use `--profile` to select the distribution profile (`app-store`, `play`,
 `enterprise`, `app-drop`, or `direct`). For a Play release, follow the
 [export instructions](../../../../toolchain/guides/store.md#export-for-play).
