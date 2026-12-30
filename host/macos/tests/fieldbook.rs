@@ -166,7 +166,7 @@ fn fieldbook_app_declares_the_workspace_and_receives_storage_calls() {
 }
 
 #[test]
-fn workspace_save_requires_one_button_and_an_observable_write() {
+fn fieldbook_workspace_save_requires_one_button_and_an_observable_write() {
     use exact_macos::build::{emit_links, select_for_plan};
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/fieldbook");
     let mut config = exact_macos::MacosAppConfig::load(&app).unwrap();
@@ -196,7 +196,7 @@ fn workspace_save_requires_one_button_and_an_observable_write() {
 mod review;
 
 #[test]
-fn workspace_save_waits_for_its_own_reply() {
+fn fieldbook_workspace_save_waits_for_its_own_reply() {
     let dir = tempfile::tempdir().unwrap();
     let mut window = Window::open(&fieldbook(), dir.path(), 1);
     window.event("new-note-btn", None);

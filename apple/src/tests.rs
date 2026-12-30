@@ -6,6 +6,7 @@ mod live_return;
 mod page;
 mod refusals;
 mod turn_retention;
+mod workspace_save;
 struct StyledFixed;
 impl exact_scene::text::StyledPlatform for StyledFixed {
     fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
@@ -1294,50 +1295,6 @@ fn translations_use_the_device_place_without_exact_time() {
     engine.refresh_wall_clock().unwrap();
     assert!(session.run(), "{}", session.error);
     assert_eq!(drawn(&presented(&mut session)), "No placeholders");
-}
-
-#[test]
-fn staged_workspace_save_keeps_the_button_indicator_and_write() {
-    let source = r#"component App:
-  mutation saved as shape bool
-  mutation extra as shape bool
-  action save:
-    send saved = writeNote()
-  view:
-    column:
-      text "Edited" testId="dirty"
-      button "Save" testId="save" press=save
-"#;
-    let accepts = |source: &str| {
-        let bytes = contract::compile(source).unwrap().encode();
-        let binding = b"save\0dirty\0saved\0writeNote";
-        unsafe {
-            core_product::exact_mac_save_matches(
-                bytes.as_ptr(),
-                bytes.len(),
-                binding.as_ptr(),
-                binding.len(),
-            )
-        }
-    };
-    assert!(accepts(source));
-    for (old, new) in [
-        ("dirty", "changed"),
-        ("writeNote", "discardDraft"),
-        ("saved", "deleted"),
-        (" press=save", ""),
-        (
-            "send saved = writeNote()",
-            "send saved = writeNote()\n    send extra = writeNote()",
-        ),
-        (
-            "column:",
-            "column:\n      button \"Other\" testId=\"save\" press=save",
-        ),
-    ] {
-        let bad = source.replace(old, new);
-        assert!(!accepts(&bad), "{bad}");
-    }
 }
 
 #[test]

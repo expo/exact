@@ -283,10 +283,13 @@ void exact_mac_calls_close(void *);
         swift.push_str(r#"let macSaveButton: String? = String(decoding: macSaveBinding.prefix { $0 != 0 }, as: UTF8.self)
 @MainActor func beginWorkspaceSave(_ host: SessionView) -> Bool {
   guard let worker = host.callsStorage as? MacCalls else { return false }
-  return exact_mac_calls_begin_save(worker.raw, macSaveBinding, macSaveBinding.count)
+  guard exact_mac_calls_begin_save(worker.raw, macSaveBinding, macSaveBinding.count) else { return false }
+  worker.draft = .saving
+  return true
 }
 @MainActor func endWorkspaceSave(_ host: SessionView) -> Bool {
   guard let worker = host.callsStorage as? MacCalls else { return false }
+  worker.draft = .paused
   return exact_mac_calls_end_save(worker.raw)
 }
 "#);
@@ -299,7 +302,32 @@ void exact_mac_calls_close(void *);
         );
     }
     let sources = &archive.mac_store_sources;
-    if sources.iter().any(|s| s == "discardDraft") {
+    let discard = sources.iter().any(|s| s == "discardDraft");
+    if discard || archive.mac_save {
+        swift.push_str(
+            r#"@MainActor func macDraftReady(_ host: SessionView) -> Bool {
+  guard let worker = host.callsStorage as? MacCalls else { return false }
+  return worker.draft == .editing && !macWorkspaceComposing(host) && macLocalTurnsSettled(host)
+}
+@MainActor func pauseMacDraft(_ host: SessionView, _ paused: Bool) {
+  (host.callsStorage as? MacCalls)?.draft = paused ? .paused : .editing
+"#,
+        );
+        // A press samples the live clock even after the host cancels its wake timer.
+        // The monotonic clock holds its last sample while the callback returns zero.
+        swift_sources!(swift; selected.clock && archive.mac_save => [r#"  if let session = host.session {
+    if paused { _ = exact_session_live_clock(session, { 0 }) }
+    else { _ = exact_session_live_clock(session, macHostNowMs) }
+  }
+"#]);
+        swift.push_str("  if !paused { host.take() }\n}\n");
+    } else {
+        swift_sources!(swift; selected.workspace => ["@MainActor func macDraftReady(_ host: SessionView) -> Bool { macEditsSettled(host) && !macWorkspaceComposing(host) }\n"]);
+        swift.push_str(
+            "@inline(__always) func pauseMacDraft(_ host: SessionView, _ paused: Bool) {}\n",
+        );
+    }
+    if discard {
         header.push_str("void exact_mac_calls_discard(void *, void *, void (*)(void *, bool), void (*)(void *));\n");
         swift.push_str(r#"private final class MacDiscardReply: @unchecked Sendable {
   let completion: @MainActor (Bool) -> Void
@@ -307,16 +335,11 @@ void exact_mac_calls_close(void *);
   init(_ completion: @escaping @MainActor (Bool) -> Void) { self.completion = completion }
   deinit {
     // Release is guaranteed even on worker shutdown. A missing answer is a failure.
-    DispatchQueue.main.async { [completion, ok] in completion(ok) }
+    RunLoop.main.perform(inModes: [.common, .modalPanel]) { [completion, ok] in
+      MainActor.assumeIsolated { completion(ok) }
+    }
+    CFRunLoopWakeUp(CFRunLoopGetMain())
   }
-}
-@MainActor func macDraftReady(_ host: SessionView) -> Bool {
-  guard let worker = host.callsStorage as? MacCalls else { return false }
-  return !worker.reviewing && !macWorkspaceComposing(host) && macLocalTurnsSettled(host)
-}
-@MainActor func pauseMacDraft(_ host: SessionView, _ paused: Bool) {
-  (host.callsStorage as? MacCalls)?.reviewing = paused
-  if !paused { host.take() }
 }
 @MainActor func discardMacDraft(_ host: SessionView, _ completion: @escaping @MainActor (Bool) -> Void) {
   guard let worker = host.callsStorage as? MacCalls else { completion(false); return }
@@ -331,9 +354,7 @@ void exact_mac_calls_close(void *);
 }
 "#);
     } else {
-        swift_sources!(swift; selected.workspace => ["@MainActor func macDraftReady(_ host: SessionView) -> Bool { macEditsSettled(host) && !macWorkspaceComposing(host) }\n"]);
-        swift.push_str(r#"@inline(__always) func pauseMacDraft(_ host: SessionView, _ paused: Bool) {}
-@MainActor func discardMacDraft(_ host: SessionView, _ completion: @escaping @MainActor (Bool) -> Void) { completion(true) }
+        swift.push_str(r#"@MainActor func discardMacDraft(_ host: SessionView, _ completion: @escaping @MainActor (Bool) -> Void) { completion(true) }
 "#);
     }
     if selected.embedded_session {
