@@ -148,6 +148,60 @@ fn list_selection_links_only_for_bound_uikit_lists() {
 }
 
 #[test]
+fn a_list_links_clipboard_commands_only_for_its_own_copy_or_paste() {
+    let app = root().join("apple/tool/tests/list/cards");
+    let linked = |menu: &str, button: &str, paste: &str| {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state selected: string[] = []
+  state keys = "Meta+C"
+  state log = ""
+  action act(e: ListActionEvent):
+    log = e.keys.join(",")
+  action receive(e: ClipboardEvent):
+    log = e.text
+  action touch:
+    log = "touched"
+  view:
+    column:
+      text log
+      button "Other" press=touch{button}
+      column id="actions" role="menu" popover="auto":
+        button "Act" press=act{menu} popovertarget="actions" popovertargetaction="hide"
+      list virtualized=true bind=selected contextPopover="actions"{paste} height=120:
+        for key in ["A"] key=key:
+          button key height=40
+"#
+        ))
+        .unwrap();
+        let mut own = Selected::of(&BuildAction::Link);
+        own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let mut sources = vec![];
+        swift_link::select_opt_in_hosts(&plan, &app, false, false, false, &mut sources, &own)
+            .unwrap();
+        ["ListCopy", "ListClipboard"].map(|name| {
+            (sources.iter()).any(|s| s.ends_with(format!("list-selection/{name}.swift")))
+        })
+    };
+    let other = " aria-keyshortcuts=\"Meta+C\"";
+    for menu in ["", " aria-keyshortcuts=\"Meta+K\""] {
+        assert_eq!(linked(menu, other, ""), [false, false], "{menu}");
+        assert_eq!(
+            linked(menu, other, " paste=receive"),
+            [false, true],
+            "{menu}"
+        );
+    }
+    for menu in [
+        " aria-keyshortcuts=\"Meta+K Meta+C\"",
+        " aria-keyshortcuts=keys",
+    ] {
+        assert_eq!(linked(menu, "", ""), [true, true], "{menu}");
+    }
+}
+
+#[test]
 fn only_pinned_lists_link_keyed_realization() {
     let field = r#"component App:
   view:

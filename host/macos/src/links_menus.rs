@@ -60,6 +60,16 @@ extension MacSidebarLists {
 }
 "#]);
     if selected.list_keys() {
+        swift_sources!(swift; selected.list_paste => [
+            include_str!("../swift/ListPaste.swift")
+        ] else r#"extension FlippedDocumentView {
+  var hearsPaste: Bool { false }
+  var offersPaste: Bool { false }
+}
+"#);
+        swift_sources!(swift; selected.private_paste => [
+            include_str!("../../../apple/scene/PrivatePaste.swift")
+        ]);
         swift_sources!(swift; selected.list_menus && selected.shortcuts => [
             include_str!("../swift/ListClipboard.swift")
         ] else r#"extension FlippedDocumentView {
