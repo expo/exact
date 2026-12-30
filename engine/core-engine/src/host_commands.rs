@@ -617,7 +617,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 n == 1
                     && (apple || exact_core_plan::ANDROID_URL_BRIDGE || cfg!(feature = "web-links"))
             }
-            "removeAllRanges" => appkit,
+            "removeAllRanges" => apple,
             #[cfg(exact_motion_transaction)]
             "motion" => n == 1,
             #[cfg(exact_motion_results)]
@@ -1181,8 +1181,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Format(id, words) => Some(Format(node(&id).unwrap_or(0), words)),
                 #[cfg(any(exact_page_scroll, not(exact_core_product)))]
                 ScrollBy(id, delta) if id.id.is_empty() => {
-                    let scene = self.view.scene.snapshot();
+                    // The incremental publisher settles pending changes on each snapshot read.
+                    // Finish the lookup's borrow before reading the scene again.
                     let mut pages = self.document_scrollers().into_iter();
+                    let scene = self.view.scene.snapshot();
                     let page = pages.rfind(|&n| !scene.inert(n));
                     #[cfg(any(test, exact_names_issuers, exact_android_diagnostics))]
                     if page.is_none() {

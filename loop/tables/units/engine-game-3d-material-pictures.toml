@@ -4,6 +4,6 @@ hourly_seconds = 1.66
 
 gate = false
 
-paths = ["game/3d", "game/asset", "game/asset-bake"]
+paths = ["game/3d", "game/asset", "game/asset-bake", "game/glb"]
 
 reason = "Every slot mutation must change a lit pixel beyond the processor reference's tolerance."

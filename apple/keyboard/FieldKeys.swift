@@ -16,15 +16,23 @@ final class KeyWindow: UIWindow {
   private lazy var inactive = SessionView.releaseKeysWhenInactive(self)
 
   override func sendEvent(_ event: UIEvent) {
-    defer { super.sendEvent(event) }
     guard let keys = event as? UIPressesEvent, let screen = rootViewController as? ScreenController
-    else { return }
+    else { return super.sendEvent(event) }
+    sendPresses(keys.allPresses, on: screen) { super.sendEvent(event) }
+  }
+
+  func sendPresses(_ presses: Set<UIPress>, on screen: ScreenController, dispatch: () -> Void) {
+    var grid: [UIKey] = []
     _ = inactive
-    for press in keys.allPresses {
+    for press in presses {
       guard let key = press.key else { continue }
       switch press.phase {
       case .began, .changed:
-        route(key, from: press.responder, on: screen)
+        if gridNavigationKey(key, screen.soleSession) {
+          grid.append(key)
+        } else {
+          route(key, from: press.responder, on: screen)
+        }
       case .ended, .cancelled:
         // A shortcut may present a controller or change focus before key-up.
         for host in screen.sessions {
@@ -35,6 +43,11 @@ final class KeyWindow: UIWindow {
       default:
         break
       }
+    }
+    dispatch()
+    // UIKit runs the grid command in dispatch. A surrounding listener sees the new cell.
+    for key in grid {
+      route(key, from: windowScene?.focusSystem?.focusedItem as? UIView, on: screen)
     }
   }
 
@@ -134,6 +147,10 @@ final class KeyWindow: UIWindow {
       roots.first { (scene.node($0)?.flags ?? 0) & SceneFlag.fieldKey != 0 } ?? roots.first
     return listener.map { ($0, nil) }
   }
+}
+
+@inline(__always) private func gridNavigationKey<T>(_: UIKey, _: @autoclosure () -> T) -> Bool {
+  false
 }
 
 private func isKeySurface(_: some UIResponder) -> Bool { false }

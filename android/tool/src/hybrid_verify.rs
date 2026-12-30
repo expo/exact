@@ -169,7 +169,17 @@ fn check_host_library(
     library: &[u8],
     tools: &dyn HybridTools,
 ) -> Result<()> {
-    check_needed(name, &tools.needed(name, library)?, &native::PLATFORM)?;
+    let section = tools.needed(name, library)?;
+    if name == uniform::LIB {
+        let engine = "libexact_android.so";
+        reject_if!(!game::needed(&section).any(|lib| lib == engine) =>
+            "{name} needs {engine} for its fonts. Rebuild the APK.");
+        let mut provided = native::PLATFORM.to_vec();
+        provided.push(engine);
+        check_needed(name, &section, &provided)?;
+    } else {
+        check_needed(name, &section, &native::PLATFORM)?;
+    }
     let exports = tools.exported(name, library)?;
     let mut exports: Vec<_> = verify::export_names(&exports).collect();
     exports.sort_unstable();
@@ -1319,7 +1329,12 @@ fn verify_folder(
         tree: &tree,
     };
     delivery::check(&apk, tools)?;
-    uniform::check(expected.manifest.as_ref(), &entries, tools)?;
+    uniform::check(
+        expected.manifest.as_ref(),
+        &entries,
+        &android_exports,
+        tools,
+    )?;
     if !options.all_features || exact_core_plan::sounds_required(&decoded_plan) {
         sounds::check(&decoded_plan, &entries, tools)?;
     }

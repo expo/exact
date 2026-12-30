@@ -247,6 +247,11 @@ pub fn schema() -> ModuleSchema {
                 doc: "What the biometric sensor reads.".into(),
             },
             EnumDecl {
+                name: "LocalAuthHold".into(),
+                members: vec!["foreground".into()],
+                doc: "How long an unlock of a held secret lasts.".into(),
+            },
+            EnumDecl {
                 name: "LocalAuthMethod".into(),
                 members: vec!["biometry".into(), "passcode".into()],
                 doc: "What the person used.".into(),
@@ -349,6 +354,19 @@ pub fn schema() -> ModuleSchema {
                         doc: "A `secret.keep` name with a presence policy. The prompt checks that \
                               name's policy, and on success the next `exact:secrets` operation on \
                               it, within 10 seconds, may use the unlock once (iOS only)."
+                            .into(),
+                    },
+                    FieldDecl {
+                        name: "hold".into(),
+                        ty: TypeRef::Named {
+                            name: "LocalAuthHold".into(),
+                        },
+                        optional: true,
+                        doc: "With `foreground`, the unlock of `secret` serves every read of it \
+                              until its scene leaves the foreground, the device locks or the \
+                              grant's `hold=` time passes. Writes and removals still need their \
+                              own prompt. Only a name whose grant declares `hold=` accepts it \
+                              (iOS only)."
                             .into(),
                     },
                 ],

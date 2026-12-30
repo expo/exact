@@ -184,6 +184,7 @@ final class MacImageLoader {
       .appendingPathComponent("exact-macos-image-cache", isDirectory: true)
       .appendingPathComponent(bundlePart, isDirectory: true)
   }()
+  private var createdCacheDir: URL?
   private lazy var delegate = MacImageSessionDelegate()
   private var session: URLSession?
   private let diskLimitBytes: Int64 = 128 * 1024 * 1024
@@ -424,27 +425,55 @@ final class MacImageLoader {
     return raw[end...]
   }
 
+  private func ensureCacheDir() throws {
+    guard createdCacheDir != cacheDir else { return }
+    try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+    createdCacheDir = cacheDir
+  }
+
+  /// Writes `encoded` atomically to `file` on `diskQueue` and returns a mapped slice of the trailing
+  /// `keepBytes` bytes when `keepBytes > 0`. Must run on `diskQueue`.
+  @discardableResult
+  private func writeToDisk(_ encoded: Data, to file: URL, keepBytes: Int = 0) -> Data? {
+    let size = Int64(encoded.count)
+    var growth = size
+    // Only look up a replacement's old size if it could save a scan.
+    if size < bytesUntilScan && size > diskSpaceLeft {
+      let old = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize
+      growth = max(0, size - Int64(old ?? 0))
+    }
+    let tmp = cacheDir.appendingPathComponent(UUID().uuidString + ".tmp", isDirectory: false)
+    var mapped: Data?
+    do {
+      try ensureCacheDir()
+      try encoded.write(to: tmp)
+      // Map our own file before publishing it so another window replacing `file` cannot invalidate
+      // the slice, and so we avoid reopening, re-parsing, and byte-comparing the written file.
+      if keepBytes > 0, let bytes = try? Data(contentsOf: tmp, options: .mappedIfSafe),
+        bytes.count == encoded.count
+      {
+        mapped = bytes.suffix(keepBytes)
+      }
+      guard rename(tmp.path, file.path) == 0 else {
+        try? FileManager.default.removeItem(at: tmp)
+        return nil
+      }
+    } catch {
+      createdCacheDir = nil
+      try? FileManager.default.removeItem(at: tmp)
+      return nil
+    }
+    diskSpaceLeft -= growth
+    bytesUntilScan -= size
+    if diskSpaceLeft < 0 || bytesUntilScan <= 0 {
+      evictDiskCacheIfNeeded()
+    }
+    return mapped
+  }
+
   private func persist(_ encoded: Data, to file: URL) {
     diskQueue.async {
-      let size = Int64(encoded.count)
-      var growth = size
-      // Only look up a replacement's old size if it could save a scan.
-      if size < self.bytesUntilScan && size > self.diskSpaceLeft {
-        let old = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize
-        growth = max(0, size - Int64(old ?? 0))
-      }
-      do {
-        try FileManager.default.createDirectory(
-          at: self.cacheDir, withIntermediateDirectories: true)
-        try encoded.write(to: file, options: .atomic)
-      } catch {
-        return
-      }
-      self.diskSpaceLeft -= growth
-      self.bytesUntilScan -= size
-      if self.diskSpaceLeft < 0 || self.bytesUntilScan <= 0 {
-        self.evictDiskCacheIfNeeded()
-      }
+      self.writeToDisk(encoded, to: file)
     }
   }
 
@@ -647,25 +676,31 @@ final class MacImageLoader {
     }
     decodeQueue.async { [weak self, weak flight] in
       guard let self, let flight else { return }
-      /// Stores the picture when it is new, and gives its file.
-      func store() -> URL? {
+      /// Stores the picture when it is new, and gives its file (plus mapped body when `keep` is true).
+      func store(keep: Bool) -> (URL, Data?)? {
         let (meta, file) = flight.lock.withLock { () -> (DiskMeta?, URL?) in
           defer { (flight.pendingMeta, flight.diskFile) = (nil, nil) }
           return (flight.pendingMeta, flight.diskFile)
         }
         guard let meta, let file else { return nil }
-        self.persist(Self.encodeExic(meta: meta, body: data), to: file)
-        return file
+        let encoded = Self.encodeExic(meta: meta, body: data)
+        if keep {
+          let mapped = self.diskQueue.sync {
+            self.writeToDisk(encoded, to: file, keepBytes: data.count)
+          }
+          return (file, mapped)
+        }
+        self.persist(encoded, to: file)
+        return (file, nil)
       }
       // The uniform renderer's picture keeps its encoded bytes, so it is made of the stored ones.
-      let file = first.pixels == ImagePixels.whole ? store() : nil
-      let stored = file.flatMap { file in self.diskQueue.sync { Self.diskHit(file, request.url) } }
-      let bytes = stored.flatMap { $0 == data ? $0 : nil } ?? data
+      let stored = first.pixels == ImagePixels.whole ? store(keep: true) : nil
+      let bytes = stored?.1 ?? data
       let result = Result {
         try Self.decodeRemote(bytes, pixels: first.pixels, fit: targetKey.fit)
       }
-      switch (result, file) {
-      case (.success, nil): _ = store()
+      switch (result, stored?.0) {
+      case (.success, nil): _ = store(keep: false)
       case (.failure, let file?):
         self.diskQueue.async { try? FileManager.default.removeItem(at: file) }
       default: break
