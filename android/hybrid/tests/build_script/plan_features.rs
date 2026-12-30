@@ -35,6 +35,7 @@ printf '%s' "$rustflags""#
     };
     let built = [
         "--has-sizing-titles",
+        "--has-file-folders",
         "--has-select",
         "--has-live-options",
         "--has-option-groups",
@@ -67,6 +68,7 @@ printf '%s' "$rustflags""#
         built,
         [
             "--cfg exact_sizing_titles ",
+            "--cfg exact_file_folders ",
             "--cfg exact_select_control ",
             "--cfg exact_live_options ",
             "--cfg exact_option_groups ",

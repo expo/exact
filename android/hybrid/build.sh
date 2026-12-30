@@ -578,6 +578,7 @@ for option in \
     "$has_video_picture:--cfg exact_video_picture" \
     "$has_canvas_capture:--cfg exact_canvas_capture" \
     "$has_show_file:--cfg exact_show_file" \
+    "$has_file_folders:--cfg exact_file_folders" \
     "$has_file_input:--cfg exact_file_input --cfg exact_file_cancel --cfg exact_file_error" \
     "$has_show_picker:--cfg exact_show_picker" \
     "$has_motion_transaction:--cfg exact_motion_transaction" \

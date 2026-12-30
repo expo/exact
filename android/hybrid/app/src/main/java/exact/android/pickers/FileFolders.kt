@@ -1,0 +1,45 @@
+package exact.android
+
+import android.content.ContentResolver
+import android.net.Uri
+import android.provider.DocumentsContract as Docs
+import android.provider.DocumentsContract.Document
+import java.io.IOException
+
+internal const val FOLDER = 512
+
+/** Count matches before opening any stream. Document IDs are opaque, even on local storage. */
+internal fun ContentResolver.folderFiles(tree: Uri, accept: FileAccept): List<PickSource> {
+    val root = Docs.getTreeDocumentId(tree)
+    val name = displayName(Docs.buildDocumentUriUsingTree(tree, root))
+    val pending = ArrayDeque<Pair<String, String>>()
+    pending.add(root to name)
+    val seen = hashSetOf(root)
+    val files = ArrayList<PickSource>()
+    val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
+    while (pending.isNotEmpty()) {
+        val (parent, path) = pending.removeLast()
+        val uri = Docs.buildChildDocumentsUriUsingTree(tree, parent)
+        val cursor = query(uri, columns, null, null, null) ?: throw IOException("Cannot list folder")
+        cursor.use {
+            val key = it.getColumnIndexOrThrow(Document.COLUMN_DOCUMENT_ID)
+            val title = it.getColumnIndexOrThrow(Document.COLUMN_DISPLAY_NAME)
+            val type = it.getColumnIndexOrThrow(Document.COLUMN_MIME_TYPE)
+            while (it.moveToNext()) {
+                val id = it.getString(key)
+                val leaf = leaf(it.getString(title))
+                val mime = it.getString(type).orEmpty().ifEmpty { "application/octet-stream" }
+                if (mime == Document.MIME_TYPE_DIR) {
+                    if (seen.add(id)) pending.add(id to "$path/$leaf")
+                } else if (accept.takes(leaf, mime)) {
+                    if (files.size == 10_000) throw FolderOverflow()
+                    files.add(PickSource(Docs.buildDocumentUriUsingTree(tree, id), "$path/$leaf", mime))
+                }
+            }
+            if (it.extras.getBoolean(Docs.EXTRA_LOADING) || it.extras.containsKey(Docs.EXTRA_ERROR)) {
+                throw IOException("Incomplete folder listing")
+            }
+        }
+    }
+    return files.apply { sortBy { it.path } }
+}

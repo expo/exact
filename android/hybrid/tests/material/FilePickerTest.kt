@@ -10,6 +10,7 @@ import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.provider.DocumentsContract as Docs
 import android.provider.OpenableColumns
 import java.io.File
 import java.io.FileNotFoundException
@@ -39,6 +40,17 @@ private const val GENERATION = 7
 class Files : ContentProvider() {
     val names = mutableMapOf<String, String?>()
 
+    val tree = Docs.buildTreeDocumentUri(FILES, "root")
+    val children = mutableMapOf<String, List<String>>()
+
+    fun photo(key: String, name: String) {
+        names[key] = name
+        shadowOf(context!!.contentResolver).registerInputStreamSupplier(Docs.buildDocumentUriUsingTree(tree, key)) {
+            if (key == "broken") throw FileNotFoundException(key)
+            key.byteInputStream()
+        }
+    }
+
     fun add(key: String, name: String?, text: String = key): Uri {
         names[key] = name
         val uri = Uri.parse("content://$FILES/$key")
@@ -51,8 +63,24 @@ class Files : ContentProvider() {
     }
 
     override fun onCreate() = true
-    override fun query(uri: Uri, columns: Array<String>?, where: String?, values: Array<String>?, order: String?): Cursor =
-        MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME)).apply { addRow(arrayOf(names[uri.lastPathSegment])) }
+    override fun query(uri: Uri, columns: Array<String>?, where: String?, values: Array<String>?, order: String?): Cursor {
+        if (uri.lastPathSegment == "children") {
+            return MatrixCursor(columns!!).apply {
+                for (key in children.getValue(Docs.getDocumentId(uri))) {
+                    val mime = when {
+                        key in children -> Docs.Document.MIME_TYPE_DIR
+                        key == "note" -> "text/plain"
+                        else -> "image/png"
+                    }
+                    newRow().add(Docs.Document.COLUMN_DOCUMENT_ID, key)
+                        .add(OpenableColumns.DISPLAY_NAME, names[key] ?: key)
+                        .add(Docs.Document.COLUMN_MIME_TYPE, mime)
+                }
+            }
+        }
+        return MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME)).apply { addRow(arrayOf(names[uri.lastPathSegment])) }
+
+    }
 
     override fun getType(uri: Uri) = when {
         uri.lastPathSegment == "csv" -> "text/csv; charset=utf-8"
@@ -93,7 +121,7 @@ class FilePickerTest {
     }
 
     /** What a scene with the input does to the state. */
-    private fun mount(accept: String, multiple: Boolean = false, generation: Int = GENERATION) {
+    private fun mount(accept: String, multiple: Boolean = false, generation: Int = GENERATION, folder: Boolean = false) {
         val node = SceneNode(INPUT).apply {
             kind = KIND_BUTTON
             flags = FLAG_PRESSABLE
@@ -102,7 +130,7 @@ class FilePickerTest {
             label = "Import"
         }
         scene.nodes[INPUT] = node
-        val flags = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(if (multiple) 32 else 0)
+        val flags = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(if (folder) 512 else if (multiple) 32 else 0)
         scene.readFileInput(node, flags.flip() as ByteBuffer)
         scene.reconcileFileInputs()
     }
@@ -145,6 +173,61 @@ class FilePickerTest {
     }
 
     private fun copy(path: String) = File(activity.cacheDir, path.removePrefix("app:/")).canonicalFile
+
+    private fun album() {
+        mount("image/*", folder = true)
+        picker.open(INPUT, GENERATION)
+        val intent = shadowOf(activity).nextStartedActivityForResult.intent
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE, intent.action)
+        assertNull(intent.type)
+    }
+
+    @Test fun aFolderFiltersAtEveryDepthAndOrdersByUtf16Path() {
+        provider.names["root"] = "Album"
+        provider.children["root"] = listOf("note", "last", "2026", "first")
+        provider.children["2026"] = listOf("a")
+        provider.photo("a", "a.png")
+        provider.photo("last", "\uE000.png")
+        provider.photo("first", "🌙.png")
+        album()
+        mount(".csv", folder = true)
+        choose(provider.tree)
+        val records = delivered()
+        assertEquals(listOf(
+            listOf("Album/2026/a.png", "image/png", "1"),
+            listOf("Album/🌙.png", "image/png", "5"),
+            listOf("Album/\uE000.png", "image/png", "4"),
+        ), records.map { it.drop(1) })
+        assertEquals(listOf("a", "first", "last"), records.map { copy(it.first()).readText() })
+    }
+
+    @Test fun closingTheChooserDiffersFromChoosingAFolderWithoutMatches() {
+        provider.children["root"] = listOf("note")
+        album()
+        picker.answer(Activity.RESULT_CANCELED, null)
+        album()
+        choose(provider.tree)
+        assertEquals(listOf(listOf(FILE_CANCEL) to "", listOf(PICKED_INPUT, PICKED_CHANGE) to "\u0000"), sent)
+        assertEquals(0, left())
+    }
+
+    @Test fun theFolderLimitIsCheckedBeforeOpeningFiles() {
+        provider.children["root"] = (1..10001).map { "$it.png" }
+        album()
+        choose(provider.tree)
+        assertEquals(listOf(FILE_ERROR) to "too-many-files", sent.single())
+        assertEquals(0, left())
+    }
+
+    @Test fun oneFailedReadDiscardsTheWholeAlbum() {
+        provider.children["root"] = listOf("a", "broken")
+        provider.photo("a", "a.png")
+        provider.photo("broken", "b.png")
+        album()
+        choose(provider.tree)
+        assertEquals(listOf(FILE_ERROR) to "", sent.single())
+        assertEquals(0, left())
+    }
 
     @Test fun theIntentOffersWhatTheInputTakes() {
         shadowOf(android.webkit.MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("epub", "application/epub+zip")

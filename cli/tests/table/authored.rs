@@ -85,7 +85,7 @@ fn a_host_without_folders_or_a_computed_accept_names_what_works() {
         for (attribute, message) in [
             (
                 "webkitdirectory=true",
-                "cannot choose a folder in a file input. On Android",
+                "cannot choose a folder in a file input",
             ),
             (
                 "accept=kinds",
@@ -93,7 +93,7 @@ fn a_host_without_folders_or_a_computed_accept_names_what_works() {
             ),
         ] {
             let out = check(host, attribute);
-            if host == "windows" || (host == "android" && attribute == "webkitdirectory=true") {
+            if host == "windows" {
                 assert!(
                     out.findings.iter().any(|f| f.message.contains(message)),
                     "{host}: {:?}",

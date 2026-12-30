@@ -30,7 +30,13 @@ internal const val PICKED_CHANGE = 20
 internal const val FILE_CANCEL = 48
 internal const val FILE_ERROR = 73
 
-internal class FileInput(val generation: Int, val accept: String, val multiple: Boolean, var caption: String)
+internal class FileInput(
+    val generation: Int,
+    val accept: String,
+    val multiple: Boolean,
+    var caption: String,
+    val folder: Boolean = false,
+)
 
 // Only products with a file input add this state to the scene.
 open class FileInputHost : SelectHost() {
@@ -39,10 +45,14 @@ open class FileInputHost : SelectHost() {
 
 /** The text of the node arrives as its `accept`, and its button shows the caption instead. */
 internal fun SceneState.readFileInput(node: SceneNode, buf: ByteBuffer) {
-    val multiple = buf.int and MULTIPLE != 0
+    val flags = buf.int
+    val folder = flags and FOLDER != 0
     // A whole scene keeps the inputs, so that they keep the names of their files.
     val old = fileInputs[node.id]?.takeIf { it.generation == node.generation }
-    fileInputs[node.id] = FileInput(node.generation, node.text, multiple, old?.caption ?: "Choose file")
+    fileInputs[node.id] = FileInput(
+        node.generation, node.text, flags and MULTIPLE != 0,
+        old?.caption ?: if (folder) "Choose folder" else "Choose file", folder,
+    )
     nameFileInput(node)
 }
 
@@ -96,7 +106,7 @@ internal class FileAccept(accept: String) {
 }
 
 /** A provider chooses the name, so this takes the part after any folder, without control characters. */
-private fun leaf(name: String?): String {
+internal fun leaf(name: String?): String {
     val leaf = name.orEmpty().substringAfterLast('/').filterNot(Char::isISOControl).trim()
     // Half a surrogate pair cannot reach the session. Encoding replaces it.
     return if (leaf in setOf("", ".", "..")) "file" else leaf.encodeToByteArray().decodeToString()
@@ -116,37 +126,50 @@ private class PickedFiles(val directory: File, val caption: String, val value: S
     }
 }
 
+internal class PickSource(val uri: Uri, val path: String, val mime: String)
+internal class FolderOverflow : IOException()
+
+internal fun ContentResolver.displayName(uri: Uri): String =
+    leaf(query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { row ->
+        if (row.moveToFirst()) row.getString(0) else null
+    })
+
+private fun ContentResolver.sources(files: List<Uri>, asked: FileRequest): List<PickSource> {
+    // Another app can answer the intent. A file URI could name the app's own files.
+    if (files.any { it.scheme != ContentResolver.SCHEME_CONTENT }) throw IOException("Missing provider")
+    if (asked.folder) return folderFiles(files.single(), asked.accept)
+    return files.map { uri ->
+        val name = displayName(uri)
+        val mime = getType(uri).orEmpty().ifEmpty { "application/octet-stream" }
+        if (!asked.accept.takes(name, mime)) throw IOException("The input does not take this file")
+        PickSource(uri, name, mime)
+    }
+}
+
 /** Copies every file, or throws and leaves none. [root] is the folder `app:/tmp/picked`. */
-private fun ContentResolver.copyFiles(files: List<Uri>, accept: FileAccept, root: File): PickedFiles {
+private fun ContentResolver.copyFiles(files: List<PickSource>, root: File): PickedFiles {
     val process = "${Process.myPid()}-"
     // What a process left that Android ended before its window closed.
     root.listFiles()?.forEach { if (!it.name.startsWith(process)) it.deleteRecursively() }
     val directory = File(root, process + UUID.randomUUID())
     try {
         if (!directory.mkdirs()) throw IOException("Cannot make a folder for the files")
-        val names = ArrayList<String>()
-        val fields = files.flatMapIndexed { index, uri ->
-            // Another app can answer the intent. A `file:` URI could name the app's own files.
-            if (uri.scheme != ContentResolver.SCHEME_CONTENT) throw IOException("The file has no provider")
-            val shown = query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { row ->
-                if (row.moveToFirst()) row.getString(0) else null
-            }
-            val name = leaf(shown).also(names::add)
-            val mime = getType(uri)?.ifEmpty { null } ?: "application/octet-stream"
-            if (!accept.takes(name, mime)) throw IOException("The input does not take this file")
-            val copy = File(directory, copyName(index, name))
-            val input = openInputStream(uri) ?: throw IOException("The provider has no file")
+        val fields = files.flatMapIndexed { index, file ->
+            val copy = File(directory, copyName(index, file.path.substringAfterLast('/')))
+            val input = openInputStream(file.uri) ?: throw IOException("The provider has no file")
             val size = input.use { from -> copy.outputStream().use { from.copyTo(it) } }
-            listOf("app:/tmp/picked/${directory.name}/${copy.name}", name, mime, size.toString())
+            listOf("app:/tmp/picked/${directory.name}/${copy.name}", file.path, file.mime, size.toString())
         }
-        return PickedFiles(directory, names.singleOrNull() ?: "${names.size} files", fields.joinToString("\u0000"))
+        val caption = files.singleOrNull()?.path?.substringAfterLast('/') ?: "${files.size} files"
+        val value = if (files.isEmpty()) "\u0000" else fields.joinToString("\u0000")
+        return PickedFiles(directory, caption, value)
     } catch (failure: Throwable) {
         directory.deleteRecursively()
         throw failure
     }
 }
 
-internal class FileRequest(val node: Int, val generation: Int, val accept: FileAccept, val multiple: Boolean)
+internal class FileRequest(val node: Int, val generation: Int, val accept: FileAccept, val multiple: Boolean, val folder: Boolean)
 
 /**
  * Opens the system picker for one file input at a time, and delivers copies of the chosen files.
@@ -166,10 +189,11 @@ internal class FilePicker(
     fun open(id: Int, generation: Int): Boolean {
         val input = scene.fileInputs[id] ?: return false
         if (request != null || !scene.canChoose(id, generation)) return true
-        val next = FileRequest(id, generation, FileAccept(input.accept), input.multiple)
+        val next = FileRequest(id, generation, FileAccept(input.accept), input.multiple, input.folder)
         request = next
         try {
-            activity.startActivityForResult(next.accept.intent(next.multiple), PICK_FILES)
+            val intent = if (next.folder) Intent(Intent.ACTION_OPEN_DOCUMENT_TREE) else next.accept.intent(next.multiple)
+            activity.startActivityForResult(intent, PICK_FILES)
         } catch (_: ActivityNotFoundException) {
             request = null
             fail(next)
@@ -196,8 +220,8 @@ internal class FilePicker(
         val resolver = activity.applicationContext.contentResolver
         val root = File(activity.cacheDir, "tmp/picked")
         thread(name = "ExactFiles") {
-            val copied = runCatching { resolver.copyFiles(files, asked.accept, root) }
-            activity.runOnUiThread { deliver(asked, copied.getOrNull()) }
+            val copied = runCatching { resolver.copyFiles(resolver.sources(files, asked), root) }
+            activity.runOnUiThread { deliver(asked, copied) }
         }
     }
 
@@ -208,13 +232,13 @@ internal class FilePicker(
         delivered.clear()
     }
 
-    private fun deliver(asked: FileRequest, files: PickedFiles?) {
+    private fun deliver(asked: FileRequest, copied: Result<PickedFiles>) {
         if (request !== asked) {
-            files?.discard()
+            copied.getOrNull()?.discard()
             return
         }
         request = null
-        if (files == null) return fail(asked)
+        val files = copied.getOrElse { return fail(asked, it is FolderOverflow) }
         send(asked, listOf(PICKED_INPUT, PICKED_CHANGE), files.value) { taken ->
             if (!taken || activity.isDestroyed) return@send files.discard()
             delivered.add(files)
@@ -232,9 +256,14 @@ internal class FilePicker(
         renamed()
     }
 
-    private fun fail(asked: FileRequest) = send(asked, listOf(FILE_ERROR), "") { taken ->
-        if (!taken && scene.canChoose(asked.node, asked.generation)) {
-            Toast.makeText(activity, "The file could not be opened.", Toast.LENGTH_LONG).show()
+    private fun fail(asked: FileRequest, overflow: Boolean = false) {
+        val reason = if (overflow) "too-many-files" else ""
+        send(asked, listOf(FILE_ERROR), reason) { taken ->
+            if (!taken && scene.canChoose(asked.node, asked.generation)) {
+                val message = if (overflow) "Choose a folder with at most 10,000 matching files."
+                    else "The file could not be opened."
+                Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
+            }
         }
     }
 }
