@@ -1093,6 +1093,29 @@ fn writing_the_current_end_does_not_release_following() {
     }
 }
 
+/// A reveal that ends where the list stands moves nothing, so UIKit and Android send no report.
+#[cfg(not(exact_host_appkit))]
+#[test]
+fn a_list_follows_its_end_after_a_reveal_without_a_report() {
+    let mut wrong = Vec::new();
+    for (target, follows) in [
+        (r#""feed", 199, block="end""#, true),
+        (r#""feed", 199, block="end", behavior="smooth""#, true),
+        (r#""feed", 150, block="end""#, false),
+    ] {
+        let app =
+            source("scrollFollowEnd=true", 200).replace(r#""feed", 0, block="start""#, target);
+        let mut lab = Lab::from_source(&app, Some(0.));
+        lab.drag_to(7800., 7800.);
+        lab.press("jump");
+        lab.press("add");
+        if lab.row().is_some_and(|row| row.kind == 0) != follows {
+            wrong.push(target);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 #[cfg(all(target_os = "macos", not(exact_android_canvas)))]
 mod shown;
 

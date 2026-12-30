@@ -72,6 +72,7 @@ impl Trace {
             geometry: self.geometry,
             displacement,
             reveal: false,
+            to_end: false,
         })
     }
 
@@ -576,6 +577,7 @@ fn reveal(mutant: Mutant) -> Checked {
         geometry: trace.geometry,
         displacement: 0.,
         reveal: true,
+        to_end: false,
     });
     ensure!(
         row.is_none() && trace.core.pending().is_none(),
@@ -794,6 +796,7 @@ fn three_x(_: Mutant) -> Checked {
         geometry,
         displacement: 0.,
         reveal: false,
+        to_end: false,
     });
     ensure!(!core.pinned(), "an overflowing page pinned the list");
     core.report(Report {
@@ -1121,6 +1124,30 @@ fn a_reveal_supersedes_follow_for_its_turn() {
 }
 
 #[test]
+fn a_reveal_to_the_end_keeps_the_pin_until_the_reader_moves() {
+    let mut trace = Trace::opened(Mutant::None).unwrap();
+    trace.core.turn(Turn {
+        geometry: trace.geometry,
+        displacement: 0.,
+        reveal: true,
+        to_end: true,
+    });
+    assert!(trace.core.pinned(), "a reveal that moved nothing let go");
+    // The keyboard shortens the port before the first report since the reveal.
+    let rest = trace.host.report(Origin::Directed);
+    trace.core.report(Report {
+        maximum: rest.maximum + 100.,
+        ..rest
+    });
+    assert!(trace.core.pinned(), "a new range let go");
+    trace.core.report(Report {
+        offset: rest.offset - 100.,
+        ..rest
+    });
+    assert!(!trace.core.pinned(), "a move away kept the pin");
+}
+
+#[test]
 fn unmount_retires_work_the_host_has_not_applied() {
     unmount(Mutant::None).unwrap();
 }
@@ -1265,6 +1292,7 @@ fn a_mixed_edit_renews_the_vote_even_when_the_total_stays_the_same() {
         geometry: t.geometry,
         displacement: 0.,
         reveal: false,
+        to_end: false,
     };
     assert!(t.core.turn(reorder).is_none());
     assert_eq!(t.core.pending(), Some(page));
