@@ -172,6 +172,21 @@ fn a_token_that_follows_a_mode_or_a_dial_is_refused_for_a_canvas() {
 }
 
 #[test]
+fn only_a_page_whose_canvas_can_take_text_has_the_field_for_it() {
+    for (mode, has) in [
+        ("", false),
+        (" inputmode=\"none\"", false),
+        (" inputmode=\"text\"", true),
+        (" inputmode=(level > 1 ? \"text\" : \"none\")", true),
+    ] {
+        let app = APP.replace(" height=80", &format!("{mode} height=80"));
+        let (_, files) = build(MANIFEST, &app, compile).unwrap();
+        let field = files.keys().any(|name| name.ends_with("/typing.mjs"));
+        assert_eq!(field, has, "{mode}");
+    }
+}
+
+#[test]
 fn an_app_that_mounts_no_surface_compiles_none_and_keeps_its_page() {
     let plain = "component App:\n  view:\n    text \"Hello\"\n";
     let without = r#"{"app":{"id":"dev.exact.meter","name":"Meter"}}"#;

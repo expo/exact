@@ -51,7 +51,11 @@ impl ResourceRows<'_> {
                 };
                 let mut members = family.live.by_id.iter().flatten();
                 members
-                    .find(|m| m.failure.is_none() && m.asked.answers(args, self.since))
+                    .find(|m| {
+                        m.failure.is_none()
+                            && m.stream().is_none()
+                            && m.asked.answers(args, self.since)
+                    })
                     .map(|m| Taken {
                         value: m.value.clone(),
                         by: m.asked.by,

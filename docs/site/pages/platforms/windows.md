@@ -473,7 +473,8 @@ $to.Dispose(); $copy.Dispose()
 | --- | --- | --- |
 | Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, [bundled fonts](../styles.md#bundled-fonts), spacing, underline and line limits | `text-transform`, and a `font-family` that starts with a font the app does not bundle |
 | Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers and scroll snapping | A scrolling `overflow` that changes with state |
-| Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, any number of them | `markup` and `field-sizing="content"` in a `textarea`, and date, time, file and color inputs |
+| Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, any number of them | `markup` and `field-sizing="content"` in a `textarea`, and date, time and color inputs |
+| Files | `input type="file"` with `accept` and `multiple` | `webkitdirectory` and `showPicker` |
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
 | Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), `hover`, and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |
 | Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
@@ -482,7 +483,7 @@ $to.Dispose(); $copy.Dispose()
 | Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)` and [hints](#show-a-hint) | Popovers, except a [hint](#show-a-hint) and the menu of an [icon](#put-an-icon-in-the-notification-area) |
 | Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, [`setLocale`](../contract.md#translated-text), `focus`, `blur`, `scrollIntoView`, `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `scrollIntoView` with a row number, `openWindow` and other host commands |
 | Facts | `exactTime()`, `exactViewport()`, `exactPage()` (whose `platform` is `"windows"`), `exactFrames()` (`updates` and `late` are both `0`), `exactGeometry()` for `scroll.visibleKeys` alone, and `exactSurface()` in an app with a Rust `canvas` | `exactDelivery()`, `exactCanvasPerformance()`, `exactSurface()` without a Rust `canvas`, other `exactGeometry()` fields, and `exactViewport()` orientation or `prefersReducedResourceUsage` |
-| Keys | [`keydown`](../interactions.md#keyboard), `aria-keyshortcuts` and [`tabindex`](../accessibility.md#focus) | `keyup`, `keycapture` |
+| Keys | [`keydown`](../interactions.md#keyboard), `aria-keyshortcuts`, [`tabindex`](../accessibility.md#focus), and the arrows in [toolbars and grids](../controls.md#toolbars-and-grids) | `keyup`, `keycapture` |
 | Canvas | A `canvas` whose Rust drawer is listed under [`surfaces`](../../../@main/contract/reference/APP-JSON.md#packages-and-modules) in `app.json`, with `postMessage`, `message`, `error`, `exactSurface()`, literal `touch-action` (`auto`, `none`, `pan-x` or `pan-y`), `inputmode` (`"text"` or `"none"`), and [saving a PNG](../contract-grammar.md#save-a-picture-of-a-canvas) with `captureScreenshot` and `capture` | A bare `canvas`, a game under `worlds`, `@exact/shader`, `color(…)` arguments, a `canvas` in a transformed box or in an app with `"renderer": "uniform"` or `host.windows.pictureCache`, and `captureScreenshot` or `capture` without a Rust surface |
 | Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). A Contract action can call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address) from `@exact/clipboard`. A button press can also call [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture). | Native views and other `@exact/` package operations |
 
@@ -497,6 +498,30 @@ component App:
 The transform moves text, pictures, vectors, children and clips together. Presses and hover follow the drawn shape. For `translate` and `transform-origin`, use a literal or a choice of literals such as `translate=(open ? "12px 0" : "0 0")`. For a conditional rotation, test a boolean or compare a number in state, as in `rotate=(open ? 45 : 0)`. To turn inline text, transform the box around the paragraph. Keep text fields, sliders, `iframe`, `canvas`, scroll views, lists and sticky or fixed boxes outside the transformed box. For a dialog, transform a box inside it.
 
 A field's Enter key, input method and undo work as in other Windows programs. Links to web addresses open in the person's browser. The window follows the system's light or dark setting until the app calls `setScheme`. The system's text size enlarges the whole page, and a contrast theme replaces the app's colors with the person's. A [run-time dial](../forma.md#let-a-person-change-a-dial) recolors text, fills, borders, drawings, tinted pictures, text fields and buttons. Screen readers can read the page and use its controls through UI Automation.
+
+Click a file input or focus it and press Enter or Space to open the system **Open** dialog. Windows reads `accept` each time to build the **Matching files** filter. Try choosing two pictures, then press **Choose CSV instead** and press the file button again. You can switch to **All files** in the dialog, so check the contents before importing.
+
+```contract
+component Import:
+  state types = "image/*"
+  state names = ""
+  state problem = ""
+  action csv:
+    types = ".csv, text/csv"
+  action picked(files: Picked[]):
+    names = files.slice(0, 64).map(f => f.name).join(", ")
+    problem = ""
+  action failed(message: string):
+    problem = message
+  view:
+    column:
+      button "Choose CSV instead" press=csv testId="csv"
+      input type="file" accept=types multiple change=picked error=failed aria-label="Import files" testId="files"
+      text names
+      text problem
+```
+
+Cancel keeps the previous selection. If any copy fails, only `error` runs. Choose up to 64 files at once. The window keeps up to 10,000 files or 512 MiB in all. To [send a file](../typescript.md#send-an-app-file), use the `path` of its [`Picked` record](../contract-grammar.md#records-and-lists) in the same window.
 
 A `progress` bar reports its percentage to screen readers. Without a value, it shows a still ring and reports no percentage.
 

@@ -19,7 +19,7 @@ const MAX_BYTES: usize = 512 * MIB;
 // One folder may hold as many, and it needs no more than its entries: the bytes have a limit of
 // their own.
 const MAX_FILES: usize = 10_000;
-const MAX_BATCH: usize = 64;
+pub(in crate::desktop) const MAX_BATCH: usize = 64;
 const FULL: &str = "File limit reached. Choose fewer or smaller files or reopen the window.";
 const UNREADABLE: &str = "Could not read the selection. Choose local files you can open.";
 const TOO_MANY: &str = "The folder holds more than 10,000 files. Choose a smaller one.";
@@ -33,7 +33,7 @@ pub(in crate::desktop) struct Budget {
 }
 
 // A cancelled read from a mounted provider can still block in the kernel.
-struct Reader {
+pub(in crate::desktop) struct Reader {
     budget: Arc<Budget>,
     cancel: gio::Cancellable,
 }
@@ -64,7 +64,7 @@ struct Usage {
     bytes: usize,
 }
 
-struct Reservation {
+pub(in crate::desktop) struct Reservation {
     group: Arc<Budget>,
     window: Usage,
     used: Usage,
@@ -128,10 +128,22 @@ impl Preview {
     }
 }
 
-struct Batch {
+pub(in crate::desktop) struct Batch {
     entries: Vec<(String, Preview)>,
-    wire: String,
+    pub wire: String,
     summary: String,
+}
+
+impl Batch {
+    /// Lets `app.ts` send the files. The action that gets their names can do so already.
+    #[cfg_attr(not(feature = "script-http"), allow(unused_variables))]
+    pub(in crate::desktop) fn announce(&self, host: &impl backend::Backend) {
+        #[cfg(feature = "script-http")]
+        for (id, preview) in &self.entries {
+            let (copy, bytes) = preview.place();
+            host.picked(id, copy, bytes);
+        }
+    }
 }
 
 fn regular(path: &Path) -> Result<File> {
@@ -146,7 +158,11 @@ fn regular(path: &Path) -> Result<File> {
     File::open(format!("/proc/self/fd/{}", pin.as_raw_fd())).map_err(|_| UNREADABLE)
 }
 
-fn copy(paths: Vec<PathBuf>, held: Reservation, cancel: &gio::Cancellable) -> Result<Batch> {
+pub(in crate::desktop) fn copy(
+    paths: Vec<PathBuf>,
+    held: Reservation,
+    cancel: &gio::Cancellable,
+) -> Result<Batch> {
     if paths.is_empty() || paths.len() > MAX_BATCH {
         return Err("Choose between one and 64 files.");
     }
@@ -172,7 +188,7 @@ fn kinds(accept: &str) -> Vec<&str> {
         .collect()
 }
 
-fn accepts(kinds: &[&str], name: &str) -> bool {
+pub(in crate::desktop) fn accepts(kinds: &[&str], name: &str) -> bool {
     if kinds.is_empty() {
         return true;
     }
@@ -404,6 +420,44 @@ impl Store {
         }
     }
 
+    /// Reserves the one import that a window runs at a time.
+    pub(in crate::desktop) fn begin(
+        &mut self,
+        port: Option<&windows::Port>,
+        cancel: &gio::Cancellable,
+    ) -> Result<(Reservation, Arc<Reader>)> {
+        if self.reading.upgrade().is_some() {
+            return Err("Wait for the previous import to finish.");
+        }
+        let group = match port {
+            Some(port) => port.files.clone(),
+            None => self.private.get_or_insert_default().clone(),
+        };
+        let busy = Reader::start(&group, cancel)
+            .ok_or("Wait for an import to finish in another window.")?;
+        self.reading = Arc::downgrade(&busy);
+        let reservation = Reservation {
+            group,
+            window: self.used,
+            used: Usage::default(),
+        };
+        Ok((reservation, busy))
+    }
+
+    /// Whether `busy` is still the import of this window.
+    pub(in crate::desktop) fn reads(&self, busy: &Arc<Reader>) -> bool {
+        self.reading.ptr_eq(&Arc::downgrade(busy))
+    }
+
+    /// Keeps what the app has received until the window closes.
+    pub(in crate::desktop) fn keep(&mut self, batch: Batch) {
+        self.used.files += batch.entries.len();
+        for (id, preview) in batch.entries {
+            self.used.bytes += preview.size;
+            self.previews.insert(id, preview);
+        }
+    }
+
     pub(in crate::desktop) fn handle(
         &mut self,
         request: Request,
@@ -435,23 +489,12 @@ impl Store {
             }
             Step::Read(Err(why)) => return fail(host, target, reply, why),
             step @ (Step::Read(Ok(_)) | Step::Folder(..)) => {
-                if self.reading.upgrade().is_some() {
-                    let _ = reply.send(Err("Wait for the previous import to finish."));
-                    return Ok(false);
-                }
-                let group = match port {
-                    Some(port) => port.files.clone(),
-                    None => self.private.get_or_insert_default().clone(),
-                };
-                let Some(busy) = Reader::start(&group, &cancel) else {
-                    let _ = reply.send(Err("Wait for an import to finish in another window."));
-                    return Ok(false);
-                };
-                self.reading = Arc::downgrade(&busy);
-                let reservation = Reservation {
-                    group,
-                    window: self.used,
-                    used: Usage::default(),
+                let (reservation, busy) = match self.begin(port, &cancel) {
+                    Ok(begun) => begun,
+                    Err(why) => {
+                        let _ = reply.send(Err(why));
+                        return Ok(false);
+                    }
                 };
                 let tx = tx.clone();
                 let _ = thread::Builder::new().spawn(move || {
@@ -473,29 +516,21 @@ impl Store {
                 });
             }
             Step::Done(result, busy) => {
-                if !self.reading.ptr_eq(&Arc::downgrade(&busy)) {
+                if !self.reads(&busy) {
                     return Ok(false);
                 }
                 let batch = match result {
                     Ok(batch) => batch,
                     Err(why) => return fail(host, target, reply, why),
                 };
-                // The action that gets the names can already send the files.
-                #[cfg(feature = "script-http")]
-                for (id, preview) in &batch.entries {
-                    let (copy, bytes) = preview.place();
-                    host.picked(id, copy, bytes);
-                }
+                batch.announce(host);
                 if !host.pick_files(target, Some(&batch.wire))? {
                     let _ = reply.send(Err("This control cannot receive the selection."));
                     return Ok(false);
                 }
-                self.used.files += batch.entries.len();
-                for (id, preview) in batch.entries {
-                    self.used.bytes += preview.size;
-                    self.previews.insert(id, preview);
-                }
-                let _ = reply.send(Ok(Some(batch.summary)));
+                let summary = batch.summary.clone();
+                self.keep(batch);
+                let _ = reply.send(Ok(Some(summary)));
                 return Ok(true);
             }
         }

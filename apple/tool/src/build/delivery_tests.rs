@@ -986,6 +986,21 @@ fn stage(installed: &Names, after: &exact_plan::Plan, listed: Names) -> String {
 }
 
 #[test]
+fn an_ios_update_needs_the_departure_prompt_in_the_binary() {
+    let source = include_str!("../../tests/navigation/departure/app.contract");
+    let (before, installed) =
+        drawing(&source.replace(r#" -exact-confirm-leave=(draft != "")"#, ""));
+    let (after, update) = drawing(source);
+    let needs = &update.linked_capabilities;
+    let refused = stage(&installed.linked_capabilities, &after, needs.clone());
+    assert!(refused.contains("host.ios.v1.confirm_leave"), "{refused}");
+    let error = check_ios_update(Some(&before), &after, &installed).unwrap_err();
+    assert!(error.contains("-exact-confirm-leave"), "{error}");
+    check_ios_update(Some(&before), &after, &update).unwrap();
+    assert_eq!(stage(needs, &after, needs.clone()), "staged");
+}
+
+#[test]
 fn an_ios_update_needs_the_refusal_reader_in_the_binary() {
     let after = contract::compile(
         r#"type Release = { refusedSeq: number }
