@@ -1,5 +1,8 @@
 //! Publishes the bundle and its receipts together on the two supported stamping hosts.
-use crate::{stamp::StampedProduct, SdkTarget, StampError};
+use crate::{
+    stamp::{self, StampedProduct},
+    SdkTarget, StampError,
+};
 use std::fs;
 use std::path::Path;
 
@@ -140,6 +143,12 @@ fn check_output(
                 ]
                 .iter()
                 .any(|file| name == *file)
+                    || (name == stamp::WIDGET_ENTITLEMENTS
+                        && product.signing_inputs.as_ref().is_some_and(|inputs| {
+                            inputs
+                                .extensions
+                                .contains_key(Path::new(stamp::WIDGET_EXTENSION))
+                        }))
                     || product.ipa.as_ref().is_some_and(|path| {
                         path == &previous.with_extension("ipa")
                             && path.file_name() == Some(name.as_os_str())

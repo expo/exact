@@ -11,6 +11,7 @@ fn product_name_derives_safe_xcode_product_names() {
     assert_eq!(product_name("Assets"), "Assets App");
     assert_eq!(product_name("A\u{00DF}ets"), "A\u{00DF}ets App");
     assert_eq!(product_name("info.plist"), "info.plist App");
+    assert_eq!(product_name("exactphone.json"), "exactphone.json App");
     assert_eq!(product_name("Info.pli\u{017F}t"), "Info.pli\u{017F}t App");
     assert_eq!(product_name("Framewor\u{212A}s"), "Framewor\u{212A}s App");
     assert_eq!(

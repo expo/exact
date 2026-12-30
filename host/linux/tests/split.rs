@@ -66,7 +66,13 @@ fn unsplit_hello_keeps_its_storage() {
     assert!(std::mem::size_of_val(d.host.companion()) <= 104);
     // The engine for Linux also caches the sites of repeated rows inline.
     let cache = if cfg!(target_os = "linux") { 32 } else { 0 };
-    let size = std::mem::size_of_val(&d.host) - cache;
+    // Only an app that saves pictures of its Rust canvases links their queue.
+    let captures = if cfg!(feature = "surface-snapshots") {
+        std::mem::size_of::<Vec<u8>>()
+    } else {
+        0
+    };
+    let size = std::mem::size_of_val(&d.host) - cache - captures;
     assert!(size <= 6600, "the host takes {size} bytes inline");
 }
 

@@ -1161,6 +1161,9 @@ pub struct SheetGeometry {
 /// source uses the authored fallback. A measured zero is authoritative.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct WindowInsets {
+    /// AppKit's left and right spacing inside a container's safe area.
+    #[cfg(exact_mac_margins)]
+    pub margins: [f32; 2],
     pub content: Option<SafeAreaInsets>,
     pub screen: Option<SafeAreaInsets>,
     /// With a hierarchy, report session, content and screen in window points.
@@ -1179,8 +1182,8 @@ pub struct WindowInsets {
 
 impl WindowInsets {
     /// Reduce Motion, Reduce Transparency, Increase Contrast, Differentiate
-    /// Without Color, Show Borders and the screen orientation.
-    pub const DISPLAY: u32 = 0b111 | (0b11 << 19) | (0b1111 << 21);
+    /// Without Color, Show Borders, screen orientation and Liquid Glass availability.
+    pub const DISPLAY: u32 = 0b111 | (0b11 << 19) | (0b1111 << 21) | (1 << 28);
 }
 
 /// A native host reports all four insets with the viewport before opening the

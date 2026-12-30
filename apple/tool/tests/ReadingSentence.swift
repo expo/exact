@@ -15,7 +15,8 @@ import ExactAppModules
       ReadingRun(
         id: "tokyo", base: "東京", reading: "とうきょう",
         spans: [
-          ReadingSpan(id: "capital", start: 1, end: 2)
+          ReadingSpan(id: "east", start: 0, end: 1),
+          ReadingSpan(id: "capital", start: 1, end: 2),
         ]),
       ReadingRun(id: "rest", base: "に行きます。", reading: nil, spans: []),
     ]
@@ -211,6 +212,34 @@ import ExactAppModules
       fit(80)
       precondition(text.selectedRange().length == 0)
     }
+    func kana(_ id: String, _ base: String, end: Double = 1) -> ReadingRun {
+      ReadingRun(
+        id: id, base: base, reading: nil,
+        spans: [ReadingSpan(id: id + "-part", start: 0, end: end)])
+    }
+    try replace([kana("a", "が")])
+    text.selectAll(nil)
+    func refusal(_ runs: [ReadingRun]) throws -> String {
+      var update = props
+      update["runs"] = String(decoding: try JSONEncoder().encode(runs), as: UTF8.self)
+      do {
+        try instance.setProps(update)
+        return "accepted"
+      } catch {
+        return String(describing: error)
+      }
+    }
+    let stale = try refusal([kana("a", "か\u{3099}")])
+    let split = try refusal([kana("lead", "か"), kana("mark", "\u{3099}")])
+    let spill = try refusal([kana("east", "東", end: 2), kana("capital", "京")])
+    precondition(spill.contains("east-part"))
+    precondition(
+      stale.contains("a-part") && split.contains("lead") && split.contains("one run"),
+      "\(stale), \(split)")
+    precondition(
+      text.string.utf16.elementsEqual("が".utf16) && text.selectedRange() == NSRange(0..<1))
+    try replace([kana("a", "か\u{3099}", end: 2)])
+    precondition(text.string.utf16.count == 2)
     try replace(adjacent)
     let wrapped = lines()
     props["revealed"] = #"["今日","食","志","承"]"#

@@ -57,7 +57,9 @@ struct ScreenTurnProbe {
     window.shown = scene
     let pad = UIDevice.current.userInterfaceIdiom == .pad
     func matches(_ sample: ExactViewportSample, _ position: UIInterfaceOrientation) -> Bool {
-      sample.preferences & (15 << 21) == screenBits(position, pad: pad)
+      var expected = screenBits(position, pad: pad)
+      if #available(iOS 26, *) { expected |= 1 << 28 }
+      return sample.preferences & ((15 << 21) | (1 << 28)) == expected
     }
     scene.reading.position = .landscapeLeft
     if let error = view.prepareOpeningViewport() { preconditionFailure(error) }

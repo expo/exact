@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioRecord
 import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder.AudioSource
+import exact.android.ExactMicrophone
 import exact.android.ExactModuleContext
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -76,7 +77,15 @@ private fun asksAndChooses() {
     check(session.opening(call = asking).get() == "denied")
     check(session.read().state == "closed")
 
+    val input = session.owner.service(ExactMicrophone::class.java) { ExactMicrophone() }
+    val speech = Any()
+    check(input.acquire(speech))
+    check(session.opening().get() == "unavailable")
+    session.close()
+    check(!input.acquire(Any()))
+    input.release(speech)
     val plain = session.open()
+    check(!input.acquire(speech))
     check(plain.source == AudioSource.VOICE_RECOGNITION)
     // Opening again changes the source.
     val unprocessed = session.open(Context(plain = "true"))

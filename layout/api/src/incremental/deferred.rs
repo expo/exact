@@ -104,7 +104,10 @@ struct Unwritten {
 
 impl Unwritten {
     fn new(resize: &Resize) -> Self {
-        let [mut last, mut about] = [Vec::new(), Vec::new()];
+        let waiting = resize.records().filter(|rec| !rec.is_written());
+        let boxes = waiting.map(|rec| rec.parent.index.max(rec.child.index) as usize + 1);
+        let boxes = boxes.max().unwrap_or(0);
+        let [mut last, mut about] = [alloc::vec![0; boxes], alloc::vec![0; boxes]];
         let mut before = Vec::with_capacity(resize.below.len() + resize.records.len());
         let mut left = 0;
         for list in [&resize.below, &resize.records] {
@@ -114,11 +117,6 @@ impl Unwritten {
                     continue;
                 }
                 let [asker, child] = [rec.parent, rec.child].map(|node| node.index as usize);
-                let boxes = asker.max(child) + 1;
-                if last.len() < boxes {
-                    last.resize(boxes, 0);
-                    about.resize(boxes, 0);
-                }
                 before.push(last[asker]);
                 last[asker] = before.len() as u32;
                 about[child] += 1;
@@ -605,14 +603,20 @@ impl<T: LayoutTree> Asking<'_, T> {
     /// before the boxes around it: where both asked the same box, the outer one's record holds.
     /// A rollback of the open turn keeps these records, which are of an earlier one.
     pub(crate) fn write_asked_by(&mut self, askers: impl Iterator<Item = NodeKey>) {
+        let unwritten = self.state.deferred.unwritten.as_mut().unwrap();
+        let mut taken = Vec::new();
+        askers.for_each(|asker| unwritten.take(asker, &mut taken));
+        if !taken.is_empty() {
+            self.write_taken(taken);
+        }
+    }
+
+    /// Records the waiting records `taken`, by their places.
+    #[inline(never)]
+    fn write_taken(&mut self, taken: Vec<u32>) {
         let state = &mut *self.state;
         let resize = state.deferred.waiting.last_mut().unwrap();
         let unwritten = state.deferred.unwritten.as_mut().unwrap();
-        let mut taken = Vec::new();
-        askers.for_each(|asker| unwritten.take(asker, &mut taken));
-        if taken.is_empty() {
-            return;
-        }
         unwritten.left -= taken.len();
         let all_written = unwritten.left == 0;
         let earlier = resize.below.len();
@@ -632,9 +636,9 @@ impl<T: LayoutTree> Asking<'_, T> {
         let active = core::mem::replace(&mut state.txn.active, false);
         let before = core::mem::replace(&mut state.txn.run_before, start);
         state.deferred.known = Some(start);
-        self.apply_records(&below, Shared(0, &[], &Default::default()), None);
+        self.apply_records(&below, Shared(0, &[], None), None);
         self.state.deferred.known = Some(end);
-        self.apply_records(&records, Shared(start, &[], &Default::default()), None);
+        self.apply_records(&records, Shared(start, &[], None), None);
         let state = &mut *self.state;
         state.deferred.known = None;
         (state.txn.active, state.txn.run_before) = (active, before);
@@ -674,7 +678,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             }
             let (runs, base) = (resize.runs.clone(), resize.runs.start);
             self.state.deferred.known = Some(base);
-            self.apply_records(&resize.below, Shared(0, &[], &Default::default()), None);
+            self.apply_records(&resize.below, Shared(0, &[], None), None);
             if core::mem::take(&mut self.state.stands_anew) {
                 self.forget_standing(&resize);
             }
@@ -682,10 +686,12 @@ impl<T: LayoutTree> Asking<'_, T> {
             // whose record holds what both asked.
             let measured = resize.measured.as_deref();
             let shared = measured.map(|by| self.shared_runs(&resize.records, runs, None, by));
-            let (shared, joined) = shared.unwrap_or_default();
+            let shared = (shared.as_ref()).map_or(Shared(base, &[], None), |(runs, joined)| {
+                Shared(base, runs, Some(joined))
+            });
             let before = core::mem::replace(&mut self.state.txn.run_before, base);
             self.state.deferred.known = Some(resize.runs.end);
-            self.apply_records(&resize.records, Shared(base, &shared, &joined), None);
+            self.apply_records(&resize.records, shared, None);
             self.state.deferred.known = None;
             self.state.txn.run_before = before;
             #[cfg(debug_assertions)]

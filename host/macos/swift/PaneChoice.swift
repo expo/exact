@@ -21,13 +21,29 @@ func macPaneSuccessor(
   return true
 }
 
-/// Keeps each split's choice while the worker's queue is full.
+/// The split toolbar and any choices still waiting for room in the worker queue.
 @MainActor final class AppPaneChoice {
+  fileprivate var header: RouteHeader?
   private var waiting: [UInt32: Bool] = [:]
+  private var previousTitle: String?
+
+  func pageTitle(_ host: SessionView, _ scene: Snapshot) -> String? {
+    if let entry = scene.entries.last(where: {
+      $0.modal_group == 0 && host.routeRoots.toolbarRoutes.contains($0.node)
+    }) {
+      let title = scene.sideText(entry.node, .chrome)
+      if !title.isEmpty {
+        if previousTitle == nil { previousTitle = host.window?.title }
+        return title
+      }
+    }
+    defer { previousTitle = nil }
+    return previousTitle
+  }
 
   func restore(_ host: SessionView) {
     for (route, split) in macSplits where split.choice {
-      if let key = host.splitKey(route), UserDefaults.standard.bool(forKey: key + ".hidden") {
+      if let key = host.splitKey(route), MacSplitSetting(key: key + ".hidden").hidden {
         waiting[route] = true
       }
     }
@@ -41,7 +57,7 @@ func macPaneSuccessor(
     let hidden = !hides(pane)
     waiting[pane.route] = hidden
     if let key = host.splitKey(pane.route) {
-      UserDefaults.standard.set(hidden, forKey: key + ".hidden")
+      MacSplitSetting(key: key + ".hidden").hidden = hidden
     }
     if send(host) { host.take() }
   }
@@ -63,17 +79,41 @@ func macPaneSuccessor(
 
 // The person hides the first column of the split in the key window, and shows it again.
 extension SessionView: NSUserInterfaceValidations {
-  // One column has no pane to hide.
   private var splitPane: ExactSceneEntry? {
-    guard let snapshot else { return nil }
-    return snapshot.entries.last { entry in
-      guard entry.modal_group == 0, entry.column == 0 else { return false }
-      if entry.paneHidden { return true }
-      guard routeRoots.visible.contains(entry.node), let page = views[entry.node] else {
-        return false
-      }
-      return page.frame.width < placement(entry.outlet, in: snapshot).frame.width
+    guard let entries = snapshot?.entries,
+      let detail = entries.last(where: {
+        $0.modal_group == 0 && $0.column == 1 && routeRoots.visible.contains($0.node)
+      })
+    else { return nil }
+    return entries.last {
+      $0.modal_group == 0 && $0.outlet == detail.outlet && $0.column == 0
+        && entryPresentedStack($0) == entryPresentedStack(detail)
+        && ($0.paneHidden || routeRoots.visible.contains($0.node))
     }
+  }
+
+  func syncRouteHeader() {
+    guard let page = superview as? MacSidebarPage else { return }
+    // A tab sidebar owns the window's single tracking separator while it is present.
+    let current = paneChoice.header
+    let available = page.tracked == nil || page.tracked === current?.splitView
+    guard available, let pane = splitPane, let view = views[pane.node] else {
+      if let current {
+        if available { page.track(nil) }
+        sidebarLists.untrack()
+        current.view.removeFromSuperview()
+        paneChoice.header = nil
+      }
+      return
+    }
+    let header = current ?? RouteHeader(page)
+    paneChoice.header = header
+    let frame = sidebarLists.routeFrame(self, pane, view, in: page)
+    let leading =
+      page.userInterfaceLayoutDirection == .rightToLeft
+      ? page.bounds.maxX - frame.minX : frame.maxX
+    header.place(pane.paneHidden ? frame.width : leading, hidden: pane.paneHidden)
+    page.track(header.splitView)
   }
 
   // Tabs in a sidebar keep the command.
@@ -97,5 +137,45 @@ extension SessionView: NSUserInterfaceValidations {
   @objc func toggleSidebar(_ sender: Any?) {
     if let tabs = tabSidebar(sender) { return tabs.toggleSidebar(sender) }
     if let pane = splitPane { paneChoice.toggle(self, pane) }
+  }
+}
+
+/// AppKit tracks the toolbar and supplies the sidebar surface behind the scene.
+/// The scene owns both page frames and the draggable divider.
+@MainActor private final class RouteHeader: NSSplitViewController {
+  private let width: NSLayoutConstraint
+  private unowned let host: SessionView
+
+  init(_ page: MacSidebarPage) {
+    host = page.host
+    let (list, detail) = (NSViewController(), NSViewController())
+    list.view = NSView()
+    detail.view = NSView()
+    width = list.view.widthAnchor.constraint(equalToConstant: 0)
+    super.init(nibName: nil, bundle: nil)
+    let side = NSSplitViewItem(sidebarWithViewController: list)
+    addSplitViewItem(side)
+    addSplitViewItem(NSSplitViewItem(viewController: detail))
+    page.addSubview(view, positioned: .below, relativeTo: host)
+    view.translatesAutoresizingMaskIntoConstraints = false
+    view.setAccessibilityElement(false)
+    NSLayoutConstraint.activate([
+      width, view.leadingAnchor.constraint(equalTo: page.leadingAnchor),
+      view.trailingAnchor.constraint(equalTo: page.trailingAnchor),
+      view.topAnchor.constraint(equalTo: page.topAnchor),
+      host.sidebarLists.track(view, in: page),
+    ])
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  func place(_ points: CGFloat, hidden: Bool) {
+    if width.constant != points { width.constant = points }
+    let side = splitViewItems[0]
+    if side.isCollapsed != hidden { side.isCollapsed = hidden }
+  }
+
+  override func toggleSidebar(_ sender: Any?) {
+    host.toggleSidebar(sender)
   }
 }

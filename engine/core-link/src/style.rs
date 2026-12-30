@@ -916,6 +916,7 @@ pub(super) fn appkit_metric(
             false,
             Some(
                 "-exact-grouped-card-fill"
+                | "-exact-grouped-switch-size"
                 | "-exact-grouped-compact-list-top"
                 | "-exact-grouped-heading-font"
                 | "-exact-grouped-header-weight"

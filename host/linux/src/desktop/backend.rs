@@ -95,8 +95,8 @@ pub(super) trait Backend {
     fn take_asks(&mut self) -> Vec<(u32, crate::host::asks::Ask)> {
         Vec::new()
     }
-    /// The web addresses that actions asked to open. Only an app with an `iframe` can ask.
-    #[cfg(feature = "reader")]
+    /// The web addresses that actions asked to open.
+    #[cfg(feature = "web-links")]
     fn take_links(&mut self) -> Vec<String> {
         Vec::new()
     }
@@ -262,7 +262,7 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     fn take_asks(&mut self) -> Vec<(u32, crate::host::asks::Ask)> {
         self.take_asks()
     }
-    #[cfg(feature = "reader")]
+    #[cfg(feature = "web-links")]
     fn take_links(&mut self) -> Vec<String> {
         std::mem::take(&mut self.links)
     }
@@ -514,7 +514,7 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             #[cfg(feature = "commands")]
             Action::Choose(t, _, choice) => {
                 self.engine.choose(t.node, &choice)?;
-                self.settle_from(cfg!(feature = "web-links"))
+                self.settle_from(true)
             }
             #[cfg(feature = "commands")]
             Action::Selected(ticket, outcome) => {
