@@ -304,6 +304,8 @@ pub(super) struct DevState {
     pub(super) viewport: Viewport,
     /// Held only by an authored test engine whose plan binds a scroll offset.
     scroll_requests: Option<authored_scroll::Requests>,
+    /// Which axis each authored drag used before the latest layout.
+    pub(super) drag_axes: BTreeMap<SlotId, bool>,
     list_error: Option<String>,
     offline_images: Option<Box<offline_images::Images>>,
     sizes: Option<Box<viewport::Sizes>>,
@@ -336,6 +338,7 @@ impl DevState {
             writers: BTreeMap::new(),
             viewport,
             scroll_requests: None,
+            drag_axes: BTreeMap::new(),
             list_error: None,
             offline_images: None,
             sizes: None,
@@ -363,6 +366,7 @@ impl DevState {
         if let Some(sizes) = self.sizes.as_mut() {
             **sizes = Default::default();
         }
+        self.drag_axes.clear();
         if let Some(requests) = self.scroll_requests.as_mut() {
             requests.clear();
         }

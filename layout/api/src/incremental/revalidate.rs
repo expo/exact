@@ -48,6 +48,10 @@ impl LayoutJob {
         slices: &LayoutCheckpoints,
     ) {
         self.child_changed(node);
+        let obs = self.state.caches.observation(&node);
+        if obs.is_some_and(|obs| obs.missed == Missed::Unmatched) {
+            self.state.txn.over_gap = Some(above);
+        }
         self.touch_local_with_undo(above);
         if self.state.txn.scratch_queued.insert(above) {
             let depth = if self.tree.parent(node) == Some(above) {
@@ -263,6 +267,7 @@ impl LayoutJob {
         let posts =
             !self.state.txn.other_dirty && self.state.txn.dirty.len() == self.state.txn.undo.len();
         self.state.txn.walked = None;
+        self.state.txn.over_gap = None;
         self.state.txn.as_wide = AsWide::No;
         if !self.state.txn.other_dirty && self.state.txn.dirty.len() == 1 {
             let leaf = *self.state.txn.dirty.last_mut().expect("one");
