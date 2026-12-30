@@ -39,6 +39,13 @@ pub struct SourceLinks {
 }
 
 impl SourceLinks {
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    pub const fn with_silent_host(self) -> Self {
+        Self {
+            host_facts: Some(exact_core_data::host_facts::silent),
+            ..self
+        }
+    }
     /// Select the committed layout reader only for plans with geometry resources.
     pub const fn with_geometry(&self) -> Self {
         Self {
