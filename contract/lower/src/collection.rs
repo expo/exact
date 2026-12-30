@@ -896,18 +896,21 @@ impl Lowerer<'_> {
             }
             self.check_row_keys(bind, children, scope)?;
         }
-        if tag == "list" {
-            if let Some(press) = literal(attrs, "press") {
-                if self
-                    .handler_target(press)
-                    .is_ok_and(|(_, _, _, tys)| Ty::list_action(tys))
-                    && (literal(attrs, "bind").is_none()
-                        || !self
-                            .row_key(children, scope)
-                            .is_some_and(|ty| ty.is_string()))
-                {
-                    return err("lower-handler-type", "A list press with a `ListActionEvent` needs `bind` and string row keys. Bind a virtualized list to its string selection.", press.span);
-                }
+        if let Some(press) = literal(attrs, "press").filter(|_| tag == "list") {
+            let primary = self
+                .handler_target(press)
+                .is_ok_and(|(_, _, _, tys)| Ty::list_action(tys));
+            let bound = literal(attrs, "bind").is_some();
+            if primary
+                && (!bound
+                    || !self
+                        .row_key(children, scope)
+                        .is_some_and(|ty| ty.is_string()))
+            {
+                return err("lower-handler-type", "A list press with a `ListActionEvent` needs `bind` and string row keys. Bind a virtualized list to its string selection.", press.span);
+            }
+            if bound && !primary && literal(attrs, "role").is_none() {
+                return err("lower-handler-type", "Give the list's `press` action a `ListActionEvent` parameter or put `press` on the row button.", press.span);
             }
         }
         let reorder = literal(attrs, "reorderdrop");

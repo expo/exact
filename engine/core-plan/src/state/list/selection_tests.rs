@@ -1356,6 +1356,21 @@ fn list_primary_press_opens_the_selection_once() {
       for doc in range(100).map(i => `doc-${i}`) key=doc:
         button doc testId=doc height=20
 "#;
+    for invalid in [
+        source.replace("bind=selected ", ""),
+        source
+            .replace("string[]", "number[]")
+            .replace("key=doc", "key=0"),
+        source
+            .replace("press=open", "press=clear")
+            .replace("  view:", "  action clear:\n    selected = []\n  view:"),
+    ] {
+        let error = contract::compile(&invalid)
+            .err()
+            .expect("invalid list press");
+        assert_eq!(error.id, "lower-handler-type", "{error}");
+        assert!(error.message.contains("ListActionEvent"));
+    }
     let mut s = selection_session(source);
     let list = s.target("docs").unwrap();
     s.move_selection(list, 0, None).unwrap().0.unwrap();
