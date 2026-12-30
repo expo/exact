@@ -1,0 +1,5 @@
+{
+  "app": {"id": "dev.exact.pastepicture", "name": "Paste picture"},
+  "packages": ["@exact/clipboard"],
+  "grants": ["clipboard.read"]
+}

@@ -246,7 +246,6 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         sources.swift(hooks.colour_scopes, "swift/ColourScopes");
         sources.swift(hooks.document_head, "swift/Head");
         let mut owner = swift_hooks::owner_policy(&plan);
-        owner.enabled |= hooks.sidebar_content;
         paths::admit_hatches(&owner, &sdk)?;
         let fold_env = owner.select_geometry(&plan, is_resident, dynamic_core, canvas);
         owner.scroll_drag_end |= reloadable && !canvas && origin.is_none();

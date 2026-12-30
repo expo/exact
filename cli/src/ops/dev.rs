@@ -181,6 +181,7 @@ pub fn run(request: &Request) -> Outcome {
     let mut android = android::AndroidRunner::new(app.clone());
     macos.sharing = Some(mac_share);
     ios.sharing = Some(ios_share);
+    ios.keys = interactive;
     let mut last_mac = host == Some("macos");
     if host == Some("macos") {
         macos.data_dir = data_dir;
@@ -564,6 +565,8 @@ struct IosRunner {
     listener: Option<tempfile::TempDir>,
     /// Whether that app takes a save in place.
     accepts_edits: bool,
+    /// Whether a person can press `r`. Without a terminal, a save that needs a new launch gets it.
+    keys: bool,
     /// How the app's session reaches the running app.
     sharing: Option<Sharing>,
     modules: ios::Modules,
@@ -594,6 +597,7 @@ impl IosRunner {
             current: None,
             listener: None,
             accepts_edits: false,
+            keys: false,
             sharing: None,
             modules: ios::Modules::default(),
             watch: interactive::WatchApp::default(),
@@ -850,6 +854,12 @@ impl IosRunner {
                         }
                         Err(why) if self.preview.is_some() => {
                             eprintln!("exact dev (iOS): {why} Reopening the selected preview.");
+                        }
+                        Err(why) if !self.keys => {
+                            eprintln!(
+                                "exact dev (iOS): {why} Opening the app again with this save."
+                            );
+                            restart_url = ios::current_url(listener.path());
                         }
                         Err(why) => {
                             drop(publication);

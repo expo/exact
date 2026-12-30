@@ -427,6 +427,7 @@ pub(super) struct SwiftHooks {
     /// A canvas opens the software keyboard.
     pub canvas_keyboard: bool,
     pub shortcuts: bool,
+    pub find_button: bool,
     pub undo_button: bool,
     pub pad_buttons: bool,
     pub press_detail: bool,
@@ -484,6 +485,7 @@ pub(super) struct SwiftHooks {
     pub language_checks: bool,
     pub selected_run_checks: bool,
     pub measured_checks: bool,
+    pub find_checks: bool,
     pub format_checks: bool,
     /// A label can own the selection of its paragraph.
     pub selected_labels: bool,
@@ -850,6 +852,7 @@ impl SwiftHooks {
             language_checks, "languages", "LanguageChecks";
             selected_run_checks, "selected-runs", "SelectedRunChecks";
             measured_checks, "measured", "MeasuredChecks";
+            find_checks, "find", "FindChecks";
             format_checks, "formats", "FormatProbe";
             fields_acceptance, "fields", "FieldChecks";
             image_acceptance, "image", "ImageProductChecks";

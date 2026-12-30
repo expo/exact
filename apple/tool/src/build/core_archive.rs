@@ -369,6 +369,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_color_input"),
         (true, "exact_field_length"),
         (true, "exact_field_graphemes"),
+        (true, "exact_editor_find"),
         (true, "exact_apple_backdrop"),
         (true, "exact_resource_usage"),
         (true, "exact_glass_availability"),

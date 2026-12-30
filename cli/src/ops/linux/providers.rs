@@ -18,6 +18,8 @@ struct Sources {
     rich: bool,
     /// The app copies a picture, which takes the sanitizer too.
     image: bool,
+    /// The app pastes a picture, which takes the sanitizer too.
+    paste: bool,
     stage: Stage,
 }
 
@@ -39,9 +41,10 @@ impl Sources {
                 out.stage.app_icon(&schema, "exact_linux::providers")?;
                 continue;
             }
-            use local::clipboard::{WRITE_HTML, WRITE_IMAGE, WRITE_URL};
+            use local::clipboard::{READ_IMAGE, WRITE_HTML, WRITE_IMAGE, WRITE_URL};
             let calls = |name| schema.operations.iter().any(|op| op.name == name);
             out.image |= calls(WRITE_IMAGE);
+            out.paste |= calls(READ_IMAGE);
             out.rich |= calls(WRITE_HTML) || calls(WRITE_URL) || calls(WRITE_IMAGE);
             let file = match schema.package_id.as_str() {
                 local::NOTIFICATIONS => REMINDERS,
@@ -110,7 +113,8 @@ impl Sources {
             if self.stage.files.contains_key(file) {
                 let rich = (self.rich && file == READER).then_some(RICH);
                 let image = (self.image && file == READER).then_some(IMAGE);
-                let sources = [Some(source), rich, image].into_iter().flatten();
+                let paste = (self.paste && file == READER).then_some(PASTE);
+                let sources = [Some(source), rich, image, paste].into_iter().flatten();
                 self.bind(id, sources.map(|source| host.join(source)))?;
             }
         }
@@ -200,6 +204,7 @@ const READER: &str = "src/clipboard.json";
 const NEARBY: &str = "src/nearby.json";
 const RICH: &str = "src/desktop/clipboard_read/rich.rs";
 const IMAGE: &str = "src/desktop/clipboard_read/image.rs";
+const PASTE: &str = "src/desktop/clipboard_read/paste.rs";
 
 const PACKAGE: &str = r#"
 pub mod api;
@@ -391,11 +396,12 @@ component App:
   view:
     button "Copy" press=copy
 "#;
-    for (source, reads, rich, image) in [
-        (source("paste"), true, false, false),
-        (source("copy"), true, true, false),
-        (source("image"), true, true, true),
-        (writer.to_owned(), false, false, false),
+    for (source, reads, rich, image, paste) in [
+        (source("paste"), true, false, false, false),
+        (source("paste-picture"), true, false, false, true),
+        (source("copy"), true, true, false, false),
+        (source("image"), true, true, true, false),
+        (writer.to_owned(), false, false, false, false),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -409,8 +415,11 @@ component App:
         .unwrap();
         let (app, plan, _) = super::compile(root, false, None).unwrap();
         let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
-        assert_eq!(sources.clipboard, !image);
-        assert_eq!((sources.rich, sources.image), (rich, image));
+        assert_eq!(sources.clipboard, !image && !paste);
+        assert_eq!(
+            (sources.rich, sources.image, sources.paste),
+            (rich, image, paste)
+        );
         assert_eq!(app.images.photos.get("assets/badge.png").is_some(), image);
         assert_eq!(sources.stage.files.contains_key(READER), reads);
         sources.main(b"");
@@ -423,7 +432,7 @@ component App:
                 .join(source)
                 .exists());
             let host = root.join("linux-sdk/host/linux");
-            let parts = [(rich, RICH), (image, IMAGE)];
+            let parts = [(rich, RICH), (image, IMAGE), (paste, PASTE)];
             let parts = parts.map(|(linked, part)| linked.then(|| host.join(part)));
             for part in parts.iter().flatten() {
                 fs::create_dir_all(part.parent().unwrap()).unwrap();
@@ -713,9 +722,9 @@ fn an_account_links_the_clipboard_beside_its_sign_in() {
                 "button \"Copy\" press=copy\n          button \"Add note\"",
                 1,
             );
+        let source = format!("use readText, ClipboardText from \"@exact/clipboard\"\n{source}");
         let build = |source: &str| {
-            let head = "use readText, ClipboardText from \"@exact/clipboard\"\n";
-            write("app.contract", &format!("{head}{source}"));
+            write("app.contract", source);
             super::compile(root, false, None)
         };
         let (app, plan, _) = build(&source).unwrap();
@@ -727,6 +736,15 @@ fn an_account_links_the_clipboard_beside_its_sign_in() {
         );
         let dependencies = super::debian_dependencies(&app, &plan, false);
         assert!(dependencies.contains("libsecret-1-0"), "{dependencies}");
+
+        let picture = source
+            .replace("readText", "readImage")
+            .replace("ClipboardText", "ClipboardImage");
+        let reason = build(&picture).err().unwrap();
+        assert_eq!(
+            reason,
+            "To use the clipboard in an app with an account on Linux, omit readImage."
+        );
 
         fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
         write("modules/meter/linux/lib.rs", "// boundary double");
@@ -897,6 +915,9 @@ pub(super) fn link(
     if sources.image {
         features.push_str(r#"", "clipboard-image"#);
     }
+    if sources.paste {
+        features.push_str(r#"", "clipboard-paste"#);
+    }
     if sources.stage.files.contains_key(NEARBY) {
         features.push_str(r#"", "nearby"#);
     }
@@ -919,7 +940,7 @@ pub(super) fn link(
         (
             "clipboard",
             sources.clipboard,
-            sources.clipboard || sources.rich,
+            sources.clipboard || sources.rich || sources.paste,
         ),
     ] {
         if feature {

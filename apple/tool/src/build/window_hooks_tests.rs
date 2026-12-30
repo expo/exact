@@ -74,29 +74,50 @@ fn placed_buttons_select_menu_commands_independently_of_shortcuts() {
 }
 
 #[test]
-fn only_a_button_with_the_undo_chord_links_an_undo_manager() {
+fn find_and_undo_buttons_link_only_their_own_menu_actions() {
     let links = |keys: &str, reloadable| {
         let plan = contract::compile(&format!(
-            "component App:\n  state keys = \"\"\n  action undo:\n    keys = \"\"\n  view:\n    button \"Undo\" {keys} press=undo\n"
+            "component App:\n  state keys = \"\"\n  action press:\n    keys = \"\"\n  view:\n    button \"Action\" {keys} press=press\n"
         ))
         .unwrap();
         let mut hooks = super::super::SwiftHooks::default();
-        hooks.configure_window_hosts(&plan, false, false, false, false, reloadable);
+        hooks.configure_window_hosts(&plan, true, false, false, false, reloadable);
         let mut source = String::new();
         hooks.emit(&mut source);
-        source.contains("class UndoButtons: UndoManager")
+        let find = source.contains("override func find(");
+        let undo = source.contains("class UndoButtons: UndoManager");
+        assert_eq!(
+            source.matches("override func canPerformAction(").count(),
+            usize::from(find || undo),
+            "{keys}"
+        );
+        assert_eq!(
+            source.contains("soleSession?.modals.presentedWindow"),
+            find || undo
+        );
+        (find, undo)
     };
-    for (keys, linked) in [
-        ("", false),
-        (r#"aria-keyshortcuts="Meta+s""#, false),
-        (r#"aria-keyshortcuts="z Control+z Meta+Alt+z""#, false),
-        (r#"aria-keyshortcuts="Control+z Meta+z""#, true),
-        (r#"aria-keyshortcuts="Meta+Shift+Z""#, true),
-        ("aria-keyshortcuts=keys", true),
+    for (keys, find, undo) in [
+        ("", false, false),
+        (r#"aria-keyshortcuts="Meta+s""#, false, false),
+        (
+            r#"aria-keyshortcuts="Control+f Meta+Shift+f""#,
+            false,
+            false,
+        ),
+        (r#"aria-keyshortcuts="Control+f Meta+F""#, true, false),
+        (
+            r#"aria-keyshortcuts="z Control+z Meta+Alt+z""#,
+            false,
+            false,
+        ),
+        (r#"aria-keyshortcuts="Control+z Meta+z""#, false, true),
+        (r#"aria-keyshortcuts="Meta+Shift+Z""#, false, true),
+        ("aria-keyshortcuts=keys", true, true),
     ] {
-        assert_eq!(links(keys, false), linked, "{keys}");
+        assert_eq!(links(keys, false), (find, undo), "{keys}");
     }
-    assert!(links("", true));
+    assert_eq!(links("", true), (true, true));
 }
 
 #[test]

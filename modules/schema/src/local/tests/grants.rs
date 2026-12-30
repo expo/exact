@@ -2,6 +2,64 @@
 
 use super::*;
 
+#[test]
+fn alarm_countdowns_require_the_apps_grant_and_a_user_gesture() {
+    let app = App::new();
+    let id = "local/alarms";
+    app.file("app.json", r#"{"packages":["local/alarms"]}"#);
+    for (path, source) in install::files("alarms").unwrap() {
+        app.file(&format!("modules/alarms/{path}"), &source);
+    }
+    let schema = load(&app.0, id, Target::Ios).unwrap();
+    let mut builder = exact_plan::builder::PlanBuilder::new(0, 0);
+    assert!(!alarm_countdown(&app.0, builder.plan()).unwrap());
+    let ty = builder.primitive(exact_plan::TypeKind::String);
+    let source = builder.source("alarmReport", &[], ty);
+    builder.module(
+        source,
+        ("alarms", id),
+        "alarmReport",
+        false,
+        true,
+        "",
+        "",
+        "",
+    );
+    assert_eq!(schema.streams[0].name, "alarmReport");
+    assert_eq!(schema.operations.len(), 5);
+    for op in &schema.operations {
+        let gesture = matches!(
+            op.name.as_str(),
+            "requestAlarmPermission" | "scheduleAlarm" | "resumeAlarm"
+        );
+        assert_eq!(op.requires_user_activation, gesture);
+        assert_eq!(op.requires_foreground, gesture);
+    }
+    assert!(load(&app.0, id, Target::Macos).is_err());
+    let mut doc = serde_json::json!({"packages":[id],"grants":["device.midi"]});
+    let release = |doc: &Value| {
+        app.file("app.json", &doc.to_string());
+        release_for(&app.0, Target::Ios, "practice", &[id])
+    };
+    assert!(release(&doc).unwrap_err().contains("device.alarms"));
+    doc["grants"] = serde_json::json!(["device.alarms"]);
+    let key = "NSAlarmKitUsageDescription";
+    for blank in [Value::Null, "  ".into()] {
+        doc["apple"]["permissions"][key] = blank;
+        assert!(release(&doc).unwrap_err().contains(key));
+        assert!(alarm_countdown(&app.0, builder.plan())
+            .unwrap_err()
+            .contains(key));
+    }
+    doc["apple"]["permissions"][key] = "Ring when practice ends.".into();
+    let first = release(&doc).unwrap();
+    assert!(alarm_countdown(&app.0, builder.plan()).unwrap());
+    doc["apple"]["permissions"]["NSCameraUsageDescription"] = "Unrelated.".into();
+    assert_eq!(release(&doc).unwrap(), first);
+    doc["apple"]["permissions"][key] = "Ring after a break.".into();
+    assert_ne!(release(&doc).unwrap(), first);
+}
+
 const RECORDING: &str = "geolocation.background-updates";
 const PURPOSE: &str = "NSLocationWhenInUseUsageDescription";
 const BOTH: &str = "geolocation\n  requires geolocation.background-updates";

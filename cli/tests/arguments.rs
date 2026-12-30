@@ -694,3 +694,123 @@ fn mac_signing_files_are_environment_failures() {
         assert_eq!(envelope["findings"][0]["id"], "build.signing-unavailable");
     }
 }
+
+#[cfg(windows)]
+#[test]
+#[ignore = "builds a Windows test program and a Rust surface"]
+fn seeded_windows_tap_reaches_the_rust_meter() {
+    use std::fs;
+    let checkout = contract::root::checkout();
+    let source = checkout.join("apps/surface-meter");
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::create_dir(app.join("src")).unwrap();
+    for path in ["src/lib.rs", "src/bar.wgsl"] {
+        fs::copy(source.join(path), app.join(path)).unwrap();
+    }
+    let read = |name: &str| fs::read_to_string(source.join(name)).unwrap();
+    let cargo = read("Cargo.toml")
+        .replace(r#"workspace = "../../game""#, "")
+        .replace(
+            "../../gpu/surface",
+            &checkout
+                .join("gpu/surface")
+                .to_string_lossy()
+                .replace('\\', "/"),
+        );
+    fs::write(app.join("Cargo.toml"), cargo).unwrap();
+    let mut manifest: Value = serde_json::from_str(&read("app.json")).unwrap();
+    manifest["host"]["windows"] = serde_json::json!({});
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let view = read("app.contract")
+        .replace(r#"width="100%""#, "width=320")
+        .replace("row gap=12:", r#"row gap=12 testId="buttons":"#);
+    fs::write(app.join("app.contract"), view).unwrap();
+    let file = dir.path().join("meter.test.contract");
+    std::fs::write(
+        &file,
+        r#"test "surface":
+  tap "meter"
+  expect text "taps" == "Taps 1"
+  expect text "buttons" == "Low High"
+test "missed surface":
+  tap "high"
+  expect text "level" == "Level 0.75"
+  expect text "taps" == "Taps 1"
+"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["test", "windows"])
+        .arg(file)
+        .current_dir(app)
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    assert!(
+        text.contains("2 tests, 1 failed")
+            && text.contains("missed surface")
+            && text.contains("Taps 0")
+            && !text.contains("unknown"),
+        "{text}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "builds a Windows test program on a private desktop"]
+fn seeded_windows_presented_text_and_layout() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"component App:
+  state down = false
+  state pressed = false
+  state failure = ""
+  action move:
+    down = true
+  action hit:
+    pressed = true
+  view:
+    column:
+      text width=110:
+        text "Read "
+        text "one two three four five six" href="https://web.example/" testId="link"
+      row testId="group":
+        text "Low"
+        text failure
+      button "Tap" width=120 height=42 testId="button" pointerdown=move press=hit
+      button "Other" width=(down ? 140 : 100) height=40 press=hit
+      text (pressed ? "Pressed" : (down ? "Down" : "Ready")) testId="status"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.test.contract"),
+        r#"test "text":
+  expect text "link" == "one two three four five six"
+  expect text "group" == "Low"
+test "move":
+  tap "button"
+  expect text "status" == "Pressed"
+"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["test", "windows", "app.test.contract"])
+        .current_dir(app)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
