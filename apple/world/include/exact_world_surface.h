@@ -33,17 +33,33 @@ bool exact_world_take_description(
 void exact_world_read(ExactWorldHandle *handle, bool active);
 
 /* Passes a finger or the mouse, in points from the canvas's top left corner. phase is 0 for
-   down, 1 move, 2 up, 3 cancel, 4 hover and 5 leave. modifiers adds 1 for shift, 2 for
+   down, 1 move, 2 up, 3 cancel, 4 hover and 5 leave. kind is 1 for mouse, 2 for touch
+   and 3 for pen. modifiers adds 1 for shift, 2 for
    control, 4 for option and 8 for command. Returns false when the surface will not hear it. */
 bool exact_world_point(
     ExactWorldHandle *handle,
     uint8_t phase,
     uint8_t contact,
+    uint8_t kind,
     uint8_t button,
     uint8_t modifiers,
     float x,
     float y,
     double timestamp_s);
+
+/* Losing first responder releases keys without cancelling active contacts. */
+void exact_world_release_keys(ExactWorldHandle *handle);
+
+/* code is the physical name on macOS, or empty for a UIKit HID usage. The two
+   text strings are the layout results with and without modifiers. All are UTF-8. */
+bool exact_world_surface_key(
+    ExactWorldHandle *handle,
+    const char *code,
+    uint32_t usage,
+    bool down,
+    uint8_t modifiers,
+    const char *characters,
+    const char *plain);
 
 /* Adds a step of the wheel to those that the next frame takes as one. phase is as above, or
    255 for a wheel with steps. dx and dy are points, positive to the right and down. */
@@ -55,7 +71,8 @@ void exact_world_wheel(
     float x,
     float y,
     float dx,
-    float dy);
+    float dy,
+    uint8_t modifiers);
 
 /* Adds a step of a pinch around x and y. scale multiplies the size of the step before. */
 void exact_world_pinch(ExactWorldHandle *handle, uint8_t phase, float x, float y, float scale);
