@@ -576,12 +576,18 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let platform_events = cfg!(feature = "system-theme");
     #[cfg(feature = "player")]
     let platform_events = platform_events || app.calls.media().is_some();
+    #[cfg(feature = "controls")]
+    let platform_events =
+        platform_events || exact_core_plan::needs_file_picker(app.program.app.plan());
     let notifier = app.program.notifier(&port.tx, platform_events);
     let sender = notifier.as_ref().map(std::sync::Arc::downgrade);
     #[cfg(feature = "system-theme")]
     let _theme = theme::watch(targets.clone(), sender.clone().unwrap());
     #[cfg(feature = "appearance")]
-    let _look = targets.look.watch(hwnd);
+    let _look = targets.look.watch(
+        hwnd,
+        exact_core_plan::plan_reads_orientation(app.program.app.plan()),
+    );
     #[cfg(feature = "dialog-blur")]
     let _effects = (!cfg!(feature = "uniform")
         && exact_core_plan::backdrops::has_blur(app.program.app.plan()))
@@ -838,6 +844,21 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         GetForegroundWindow() == hwnd && focused && IsWindowVisible(hwnd) != 0
     };
     #[cfg(feature = "controls")]
+    if message == options::FAILED {
+        if wparam == 1 {
+            MessageBoxW(
+                hwnd,
+                w!("Wait for the current import to finish."),
+                w!("Importing files"),
+                MB_ICONINFORMATION,
+            );
+        } else {
+            MessageBoxW(hwnd, w!("Choose up to 64 readable files at a time. Each window can hold up to 10,000 files or 512 MiB."),
+                w!("Could not import files"), MB_ICONERROR);
+        }
+        return 0;
+    }
+    #[cfg(feature = "controls")]
     if message == options::SHOW {
         #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
         if let Some(mut event) = options::show(hwnd, &targets) {
@@ -946,7 +967,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
     }
     #[cfg(feature = "appearance")]
-    if hwnd == (*sender).hwnd && targets.look.message(message, wparam) {
+    if hwnd == (*sender).hwnd && targets.look.message(hwnd, message, wparam) {
         post(Input::Tick);
     }
     let x = lparam as i16 as i32;
