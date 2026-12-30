@@ -42,8 +42,6 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["
 [dev-dependencies]
 exact-game-3d = { path = "../../game/3d" }
 exact-game-asset = { path = "../../game/asset" }
-exact-game-asset-bake = { path = "../../game/asset-bake" }
-exact-game-clips-indexed = { path = "../../game/clips/indexed" }
 exact-game-glb = { path = "../../game/glb" }
 exact-game-model-preview = { path = "../../game/fixtures/model-preview" }
 exact-game-post = { path = "../../game/post" }
