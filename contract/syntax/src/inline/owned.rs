@@ -91,8 +91,8 @@ pub(super) fn inline_each(
         ctx.row = Some(Box::new(Row {
             each: ResourceEach {
                 item: var.clone(),
-                list: list.clone(),
-                key: Some(key.clone()),
+                list: with_lets(list.clone(), &ctx.lets),
+                key: Some(with_lets(key.clone(), &ctx.lets)),
                 span: *span,
             },
             index: index.clone(),
@@ -572,12 +572,7 @@ pub(super) fn lift(
                 ctx.refuse("syntax-child-request-place", message, r.span);
                 return None;
             }
-            let mut each = row.each.clone();
-            hold_lets(&mut each.list, &ctx.lets);
-            if let Some(key) = &mut each.key {
-                hold_lets(key, &ctx.lets);
-            }
-            lifted.each = Some(each);
+            lifted.each = Some(row.each.clone());
             lifted.placeholder = None;
         }
         let reads = lifted.request_reads();
@@ -756,6 +751,20 @@ impl Component {
     }
 }
 
+/// Both the root timer and the checks on a framed task read its inputs outside the view.
+pub(super) fn task_inputs(
+    task: &crate::ast::Task,
+    child: &mut Subst<'_, Expr>,
+    lets: &[(String, Expr)],
+) -> (Option<Expr>, Option<Expr>, Expr) {
+    let mut bind = |e: &Expr| with_lets(subst_expr(e, child), lets);
+    (
+        task.gate.as_ref().map(&mut bind),
+        task.key.as_ref().map(&mut bind),
+        bind(&task.timer.0),
+    )
+}
+
 pub(super) fn lift_tasks(
     c: &Component,
     n: u32,
@@ -806,12 +815,9 @@ pub(super) fn lift_tasks(
     };
     let mut wrappers = Vec::new();
     for t in &c.tasks {
-        let (delay, action, at) = &t.timer;
-        let mut lifted_expr = |e: &Expr| with_lets(subst_expr(e, child), &ctx.lets);
-        let own = t.gate.as_ref().map(&mut lifted_expr);
+        let (_, action, at) = &t.timer;
+        let (own, key, delay) = task_inputs(t, child, &ctx.lets);
         let gate = gated(&shown, own, t.span);
-        let key = t.key.as_ref().map(&mut lifted_expr);
-        let delay = lifted_expr(delay);
         // The action's substitution is a call with its captured props.
         let call = child.map().get(action);
         let call = call.map(|call| with_lets(call.clone(), &ctx.lets));

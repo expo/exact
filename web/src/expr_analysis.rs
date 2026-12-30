@@ -45,14 +45,18 @@ pub(crate) fn capture_thunk(plan: &Plan, derive: &exact_plan::DerivesRow) -> boo
         && plan.str(derive.name).starts_with("@argument:")
 }
 
-/// Whether any code of the plan reads a row's position. Every frame then holds one beside its
-/// item. The scan reads all code, since a reply, a timer or a request can read a position that
-/// the view does not.
+/// A reply, timer or request can be the only reader of a position. Visit the bodies the
+/// plan names, since the pool can still contain discarded reads.
 pub(crate) fn indexed(plan: &Plan) -> bool {
     *plan.facts.indexed.get_or_init(|| {
-        exact_plan::bytecode::instructions(&plan.code_bytes())
-            .flatten()
-            .any(|op| op.op == Opcode::LoadIndex)
+        let mut found = false;
+        plan.each_code(&mut |body| {
+            found = found
+                || exact_plan::bytecode::instructions(&plan.code_at(body))
+                    .flatten()
+                    .any(|op| op.op == Opcode::LoadIndex);
+        });
+        found
     })
 }
 

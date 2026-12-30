@@ -52,7 +52,7 @@ component Editor(value: number, id: string):
 "#
     );
     let mut r = boot(&source);
-    let mut save = |r: &mut Runner<Items>, id: &str, status| {
+    let save = |r: &mut Runner<Items>, id: &str, status| {
         press(r, &format!("save-{id}")).unwrap();
         let requests = r.take_requests();
         r.fulfill(requests[0].ticket, reply(status)).unwrap();
@@ -125,7 +125,7 @@ component Reader(id: number):
 "#
     );
     let mut r = boot(&source);
-    let mut asked = |r: &mut Runner<Items>| {
+    let asked = |r: &mut Runner<Items>| {
         let urls = r.take_requests().into_iter().map(|q| q.request.url);
         let mut ids: Vec<_> = urls
             .map(|url| url.rsplit('/').next().unwrap().to_owned())
@@ -136,6 +136,15 @@ component Reader(id: number):
     assert_eq!(asked(&mut r), ["200", "300"]);
     press(&mut r, "raise").unwrap();
     assert_eq!(asked(&mut r), ["4", "400", "500"]);
+
+    // The inner name cannot change the list that owns the requests.
+    let shadow = source
+        .replace("let row = id * 100", "let ids = id * 100")
+        .replace("Reader(id=row)", "Reader(id=id)");
+    assert_eq!(
+        contract::compile(&shadow).unwrap_err().id,
+        "type-let-shadow"
+    );
 }
 
 /// The request of a screen belongs to its visit, whose parameters the `let` reads.
@@ -204,5 +213,42 @@ component Editor(saves: action):
         let requests = r.take_requests();
         r.fulfill(requests[0].ticket, reply(status)).unwrap();
         assert_eq!(text(&r, "total"), total);
+    }
+}
+
+#[test]
+fn a_row_task_checks_the_inputs_behind_a_callback_binding() {
+    let clock = "performanceNow()";
+    let gate = "analyze-task-gate-clock";
+    let delay = "analyze-task-delay-clock";
+    for (value, trigger, timer, refusal) in [
+        ("base * 2", "key=step", "change(go)", "analyze-change-cycle"),
+        (clock, "when step > 0", "after(10, go)", gate),
+        (clock, "key=step", "after(10, go)", gate),
+        (clock, "mount", "after(step, go)", delay),
+        (clock, "when true", "after(step, go)", delay),
+    ] {
+        let source = format!(
+            r#"component App:
+  state base = 1
+  action bump(n: number):
+    base = base + n
+  view:
+    column:
+      for id in [1, 2] key=id:
+        let amount = {value}
+        Clock(step=amount, run=bump(amount))
+component Clock(step: number, run: action):
+  state ready = true
+  task later {trigger}:
+    {timer}
+  action go:
+    run()
+  view:
+    button "Go" press=go
+"#
+        );
+        let error = contract::compile(&source).err().expect(&source);
+        assert_eq!(error.id, refusal, "{error}");
     }
 }

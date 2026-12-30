@@ -1089,26 +1089,22 @@ fn prepare_use<'a>(
     } else {
         let start = ctx.framed_tasks.len();
         for t in &c.tasks {
-            if visit_task || t.gate.is_some() || t.key.is_some() {
-                let mut task = t.clone();
-                task.gate = t.gate.as_ref().map(|e| subst_expr(e, &mut child));
-                task.key = t.key.as_ref().map(|e| subst_expr(e, &mut child));
-                task.timer.0 = subst_expr(&t.timer.0, &mut child);
-                if visit_task {
-                    task.timer.1 = owned::callback(
-                        &t.timer.1,
-                        t.timer.2,
-                        child.map(),
-                        &ctx.lets,
-                        || lifted(&format!("@task:{}", t.name), n),
-                        &[],
-                        &mut callbacks,
-                    );
-                } else if let Some(Expr::Call(action, ..)) = child.map().get(&t.timer.1) {
-                    task.timer.1.clone_from(action);
-                }
-                ctx.framed_tasks.push(task);
+            let mut task = t.clone();
+            (task.gate, task.key, task.timer.0) = owned::task_inputs(t, &mut child, &ctx.lets);
+            if visit_task {
+                task.timer.1 = owned::callback(
+                    &t.timer.1,
+                    t.timer.2,
+                    child.map(),
+                    &ctx.lets,
+                    || lifted(&format!("@task:{}", t.name), n),
+                    &[],
+                    &mut callbacks,
+                );
+            } else if let Some(Expr::Call(action, ..)) = child.map().get(&t.timer.1) {
+                task.timer.1.clone_from(action);
             }
+            ctx.framed_tasks.push(task);
         }
         if visit_task {
             ctx.visit_tasks.push((
