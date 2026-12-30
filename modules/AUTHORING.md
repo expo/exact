@@ -178,6 +178,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | --- | --- | --- | --- |
 | [`audio`](#schedule-short-sounds) | Standalone iOS, macOS, Android, web | None | None |
 | `camera` | iOS, macOS, Android, web | `media.camera` | `NSCameraUsageDescription` |
+| `face-tracking` | Standalone iOS | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | `desktop-accessibility` | macOS | `device.desktop-accessibility`, `device.global-shortcuts` | None |
 | [`desktop-window`](#move-the-window-and-hold-its-shape) | macOS, Windows | None | None |
@@ -214,6 +215,41 @@ Import the members you use, for example
 Start permission requests from a button press. Show a fallback when the
 call fails or the user declines.
 
+- Run `exact module install face-tracking` to animate one avatar on iOS.
+  Add `media.camera` to `grants`. Set `apple.permissions.NSCameraUsageDescription`
+  to a sentence such as “Use your expressions to animate your avatar on this device.”
+  Explain how you use face data in your privacy policy. The installed provider
+  keeps only the latest sample in memory. The generated `PrivacyInfo.xcprivacy`
+  declares no collection or tracking for this use. Review those disclosures
+  before adding recording or transmission.
+- Import `use { startFaceTracking, stopFaceTracking } from "local/face-tracking"`.
+  Release any camera preview first. From a button action, use
+  `send started = startFaceTracking()` with `mutation started as shape bool`.
+  Starts that overlap a permission request wait for the same result.
+  Starting again during capture returns true. Offer manual controls on
+  unsupported devices or after denial.
+  Call `stopFaceTracking()` when leaving the avatar.
+  After an interruption or failure, start again from a press.
+- Edit the installed file `modules/face-tracking/ios/Provider.swift`. Give
+  `FaceTrackingModule` a reference to your renderer and replace the body of
+  `receive(_:at:)` with these lines, adapting the method names to your renderer.
+
+  ```swift
+  latest = values.map { (time, $0) }
+  guard let values else { return renderer.reset() }
+  renderer.update(values, at: time)
+  ```
+
+  Keep this callback short. It runs on the main queue at up to 60 frames per
+  second. Reset the avatar when the face leaves view or capture ends. Ignore
+  the timestamp on reset. For a binary input queue, copy the bytes of the
+  unwrapped `values` with `withUnsafeBytes(of:)`
+  before returning. Use `time` for the frame timestamp in seconds.
+  The 256 bytes are 64 little-endian floats. Slots 0–51 are weights in
+  `FaceReader.locations` order, each from zero to one. Slots 52–55 give the
+  head rotation in ARKit world space. Slots 56–59 and 60–63 give the left
+  and right eye rotations relative to the head. Each quaternion is x, y, z, w.
+  No sample passes through Contract.
 - Mount `camera-preview(width="100%", height=160, unavailable=onError)`
   after `requestCamera()` returns true. The error action takes a string.
   On Android, approve `android.permission.CAMERA` in `android.permissions`.
