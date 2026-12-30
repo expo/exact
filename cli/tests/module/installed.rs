@@ -841,8 +841,16 @@ fn installed_audio_and_midi_check_on_each_playback_host() {
   tap "Start"
   clock +250
   answer call "transportTime" with {"take": 1, "timeMs": 220, "startClockMs": 9300, "clockMs": 9500}
+  defer call "transportTime"
   tap "Add note"
-  clock settle
+  clock +9
+  release call "transportTime"
+  expect sound missing "assets/tick.wav"
+  answer call "transportTime" with {"take": 1, "timeMs": 235, "startClockMs": 9300, "clockMs": 9513}
+  defer call "transportTime"
+  tap "Add note"
+  clock +8
+  release call "transportTime"
   expect sound has "assets/tick.wav" at 3050
   expect no failures
 "#,
