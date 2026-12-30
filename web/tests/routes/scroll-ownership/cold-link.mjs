@@ -520,15 +520,15 @@ export function coldEntryTests({test, label, observe, prepare}) {
     const {root, publication} = prepare();
     full ??= publishUnsplit(root, fixture);
     const html = readFileSync(join(root, 'sites', full, 'release', 'index.html'), 'utf8');
-    const restore = source => source.match(/node\?\.focus\(\{preventScroll:true\}\);(routeScrollRestore\([^;]+\);)/)?.[1];
+    const restore = source => source.match(/node\.focus\(\{preventScroll:true\}\);(routeScrollRestore\([^;]+\);)/)?.[1];
     const expected = 'routeScrollRestore(true);';
     const selected = restore(readFileSync(join(publication.dir, publication.regions.continuation), 'utf8'));
     const reason = 'cold-link-placement-full emits the ordinary scroll restore call';
     const check = source => assert.equal(restore(source), expected, reason);
     check(html);
     assert.equal(selected, "routeScrollRestore(sameVisit?'same':true);");
-    const seed = once(html, 'node?.focus({preventScroll:true});' + expected,
-      'node?.focus({preventScroll:true});' + selected);
+    const seed = once(html, 'node.focus({preventScroll:true});' + expected,
+      'node.focus({preventScroll:true});' + selected);
     assert.throws(() => check(seed), error => {
       assert.equal(error.code, 'ERR_ASSERTION');
       assert.equal(error.message.split('\n', 1)[0], reason);
@@ -555,6 +555,27 @@ export async function coldWindow(page, link) {
   if (link === 'filter') assert.equal(await page.getByTestId('route').textContent(), path);
   else assert.equal(await page.getByTestId('order-page').count(), 1);
   return [before,path,y];
+}
+
+export async function roundedBack(page) {
+  return page.evaluate(async () => {
+    const {node, click, settle} = scrollProbe;
+    const style = document.createElement('style');
+    style.textContent = '[data-testid="shared-scroll"] > * {min-width:2400px}';
+    document.head.append(style);
+    document.documentElement.style.zoom = '1.25';
+    node('shared-scroll').scrollTo(221, 323);
+    click('push');
+    await settle();
+    document.documentElement.style.zoom = '';
+    await navigation.back().finished;
+    await settle();
+    const pane = node('shared-scroll'), placed = [pane.scrollLeft, pane.scrollTop];
+    pane.scrollTo(72, 96);
+    pane.dispatchEvent(new Event('load'));
+    await settle();
+    return [...placed, pane.scrollLeft, pane.scrollTop];
+  });
 }
 
 export async function lateLoad(page) {

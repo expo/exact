@@ -1,6 +1,5 @@
-# The uniform renderer in a window of Windows (LLP 1172.023.007): a scene drawn as tiles that the system's
-# compositor shows. Its own library, and in the checks' workspace, because the root one links no GPU
-# executor.
+# The uniform renderer in a window of Windows (LLP 1172.023.007). Its own library, and in the checks'
+# workspace, because the root one links no GPU executor.
 [package]
 workspace = "../checks"
 name = "exact-uniform-windows"
@@ -22,14 +21,12 @@ skrifa = { version = "0.44", default-features = false, features = ["std"] }
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct2D_Common",
-    "Win32_Graphics_Direct3D11",
     "Win32_Graphics_DirectComposition",
     "Win32_Graphics_DirectWrite",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
 ] }
 windows-core = "0.62"
-windows-numerics = "0.3"
 
 [target.'cfg(target_os = "windows")'.build-dependencies]
 exact-uniform = { path = ".." }
