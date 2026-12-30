@@ -235,6 +235,8 @@ fn stop_heights(plan: &Plan) -> String {
     format!("@media (width < 840px){{{rules}}}\n")
 }
 
+/// The rules in `:where()` give way to the styles of the page, which are an attribute or, when
+/// several elements share them, a class.
 pub(crate) fn sheet_style(plan: &Plan, selector: &str) -> String {
     use std::fmt::Write;
     let css = crate::routes::select_template(
