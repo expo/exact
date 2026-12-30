@@ -291,7 +291,9 @@ fn bench_scene_tables_and_entry_index() {
     let mut diff_samples = Vec::with_capacity(reps);
     for _ in 0..reps {
         let (rev, st) = measure(|| Revision::compared(Header::default(), &base, &edited).unwrap());
-        assert!(rev.is_some());
+        assert_eq!(rev.as_ref().unwrap().texts.len(), 20);
+        // The text change fits in 1 KiB. A placement index for either tree does not.
+        assert!(st.peak_bytes <= 1024, "{st:?}");
         diff_samples.push(st);
         drop(rev);
     }

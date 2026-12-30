@@ -1,6 +1,6 @@
 //! A session whose sources a library answers, through the calls that the host makes.
 use crate::{mac_calls::*, Session};
-use exact_app::__private::{Answering, App, RawTable as Table, Value};
+use exact_app::__private::{Answer, Answering, App, RawTable as Table, Value};
 use exact_app::{abi, http, Error};
 use std::{
     cell::{Cell, RefCell},
@@ -35,11 +35,11 @@ impl App for Probe {
                                 .sum::<f64>()
                         })
                         .map_err(|_| Error::code("E_TABLE", "invalid order table"))?;
-                    Ok(Value::Number(total))
+                    Ok(Answer::Value(Value::Number(total)))
                 }
                 ("count", [_]) => {
                     self.asked.set(self.asked.get() + 1);
-                    Ok(Value::Number(self.asked.get().into()))
+                    Ok(Answer::Value(Value::Number(self.asked.get().into())))
                 }
                 ("held", [gate]) => {
                     let turn = |context: &mut std::task::Context<'_>| {
@@ -50,23 +50,23 @@ impl App for Probe {
                         Poll::Pending
                     };
                     poll_fn(turn).await;
-                    Ok(gate.clone())
+                    Ok(Answer::Value(gate.clone()))
                 }
                 ("release", []) => {
                     self.open.set(true);
                     self.waiting.take().into_iter().for_each(Waker::wake);
-                    Ok(Value::Bool(true))
+                    Ok(Answer::Value(Value::Bool(true)))
                 }
                 ("add", [Value::Text(url)]) => {
                     match http::post(url.as_str()).body("x").send().await?.status {
-                        201 => Ok(Value::Text("added".into())),
+                        201 => Ok(Answer::Value(Value::Text("added".into()))),
                         other => Err(Error::code("E_STATUS", other.to_string())),
                     }
                 }
                 ("boom", []) => panic!("boom"),
                 ("spin", []) => {
                     let _ = exact_app::thread(spin_wait).await;
-                    Ok(Value::Text("done".into()))
+                    Ok(Answer::Value(Value::Text("done".into())))
                 }
                 ("put", [Value::Text(url), Value::Text(name), Value::Text(value)]) => {
                     let reply = http::request("PUT", url.as_str())
@@ -77,7 +77,10 @@ impl App for Probe {
                         .await?;
                     let etag = reply.header("etag").unwrap_or("").to_owned();
                     let body = String::from_utf8_lossy(&reply.body).into_owned();
-                    Ok(Value::Text(format!("{}|{}|{}", reply.status, etag, body)))
+                    Ok(Answer::Value(Value::Text(format!(
+                        "{}|{}|{}",
+                        reply.status, etag, body
+                    ))))
                 }
                 #[cfg(exact_app_http)]
                 ("blocks", [Value::Text(url)]) => {
@@ -85,7 +88,8 @@ impl App for Probe {
                     network::BLOCKED.see(0);
                     network::MAY_GO_ON.until(0, 1);
                     let sent = http::post(url.as_str()).body("late").send().await;
-                    sent.map(|_| Value::Number(0.)).map_err(Into::into)
+                    sent.map(|_| Answer::Value(Value::Number(0.)))
+                        .map_err(Into::into)
                 }
                 _ => Err(Error::code("E_ARGUMENTS", source)),
             }
@@ -107,6 +111,12 @@ unsafe impl exact_app::slab::Row for OrderRow {
     }
     fn to_owned(_: Self::Ref<'_>) -> Self {
         OrderRow
+    }
+    fn str_bytes(&self) -> usize {
+        0
+    }
+    fn write_row<S: exact_app::slab::RowSink>(&self, _: &mut S) -> Result<(), &'static str> {
+        Ok(())
     }
 }
 struct OrderRowRef<'a> {

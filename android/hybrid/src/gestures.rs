@@ -443,7 +443,7 @@ impl HybridGestureSession {
         let rotation = value(Property::Rotate).map_or(0.0, |v| v.x);
         let opacity = value(Property::Opacity).map_or(1.0, |v| v.x);
         let height = value(Property::Height)
-            .filter(|_| self.runtime.height_program_nodes().contains(&node))
+            .filter(|_| self.runtime.has_height_program(node))
             .map_or(f64::NAN, |v| v.x);
         #[cfg(any(test, exact_list_transitions))]
         let moving = self.transitions.get_mut(&node).is_some_and(|(track, _)| {
@@ -565,7 +565,7 @@ impl HybridGestureSession {
         let Some(&prop) = STYLE_PROPERTIES.get(prop_code as usize) else {
             return false;
         };
-        if prop == Property::Height && !self.runtime.height_program_nodes().contains(&node) {
+        if prop == Property::Height && !self.runtime.has_height_program(node) {
             return false;
         }
         let value = Value::four(x, y, z, w);

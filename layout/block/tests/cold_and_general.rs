@@ -41,6 +41,8 @@ mod grid_placement;
 mod grids_in_rows;
 #[path = "cold_and_general/growing_items.rs"]
 mod growing_items;
+#[path = "cold_and_general/handed_up.rs"]
+mod handed_up;
 #[path = "cold_and_general/image_cells.rs"]
 mod image_cells;
 #[path = "cold_and_general/image_widths.rs"]
