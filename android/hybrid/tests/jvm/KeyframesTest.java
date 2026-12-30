@@ -451,7 +451,7 @@ final class KeyframesTest {
 
     private static CanvasMotion timed(float x) {
         var timing = new CanvasTiming(0, 1f, 0f, 0f, 0f, 0f, 0f);
-        return new CanvasMotion(0, 0, 0, x, 0f, 1f, null, timing, null, 0f, 0f, 0, null, 0f, 1f, null, null);
+        return new CanvasMotion(0, 0, 0, x, 0f, 1f, null, timing, null, 0f, 0f, 0, null, 0f, 1f, null);
     }
 
     private void draws(double opacity) {
