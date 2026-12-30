@@ -193,6 +193,9 @@ component App:
   state visible = true
   state limit = 1
   state note: string? = none
+  derive current = labels
+  derive selected = current.names.length > 0 && visible
+  derive threshold = range(limit).length > 0
   view:
     column:
       if visible && labels.names.length > 0:
@@ -204,6 +207,10 @@ component App:
           text "Note"
         none:
           text "Empty"
+      if selected:
+        text "Selected"
+      if threshold:
+        text "Threshold"
       if range(limit).length > 0:
         text "Details"
 "#,
@@ -215,8 +222,28 @@ component App:
     let rows = members::tree(&plan, None, None, &Scope::default(), &mut membership).unwrap();
     let code = rows.join(",");
     assert!(!code.contains("items") && !code.contains("s0"), "{code}");
-    assert_eq!(code.matches("$range(").count(), 1, "{code}");
-    assert_eq!(membership.codes.len(), 1, "{code}");
+    assert_eq!(code.matches("$range(").count(), 2, "{code}");
+    assert_eq!(membership.codes.len(), 2, "{code}");
+}
+
+#[test]
+fn a_covered_guard_keeps_the_number_check_of_a_derive() {
+    let compiled = contract::compile(
+        r#"component App:
+  state on = true
+  state limit = 4
+  derive level = on ? limit : 2
+  view:
+    column:
+      if level > 2:
+        text `${limit / 2}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut membership = members::Membership::default();
+    let rows = members::tree(&plan, None, None, &Scope::default(), &mut membership).unwrap();
+    assert!(rows.join(",").contains("finite("), "{rows:?}");
 }
 
 #[test]

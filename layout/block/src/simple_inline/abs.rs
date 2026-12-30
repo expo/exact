@@ -1,5 +1,6 @@
 //! Simple `position: absolute` child placement for the cold block fast path.
 use super::{place_child, zero_gutter_overflow};
+use crate::geometry::plain_align;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -42,11 +43,18 @@ pub(super) fn place_simple_abs_children(
         if cs.display == Display::None || cs.position != Position::Absolute {
             continue;
         }
+        // An alignment moves the box only in an axis without insets.
+        let is_moved = |axis, [low, high]: [usize; 2]| {
+            cs.inset[low].is_auto()
+                && cs.inset[high].is_auto()
+                && !plain_align(abspos_self_alignment(cs, axis))
+        };
         if !cs.has_simple_absolute_sizing()
             || cinfo.has_text
             || cinfo.deps.nan_lengths != 0
             || !zero_gutter_overflow(cs)
-            || crate::flow::requests_alignment(cs, s)
+            || is_moved(0, [3, 1])
+            || is_moved(1, [0, 2])
             || (cinfo.children.is_empty() && childless_needs_tracks(cs))
             || !matches!(
                 cs.display,

@@ -239,6 +239,9 @@ pub(crate) fn local_bounds<S: Sample + ?Sized>(
     Some(([x0, y0, x1, y1], layer, tint, f32_at(p, 44)))
 }
 
+pub(crate) type Placement =
+    fn(&ViewMath, &exact_game_render_core::Posed<'_>, &dyn Sample) -> Option<Placed>;
+
 pub(super) fn place<S: Sample>(view: &ViewMath, out: &mut Reported<'_>, source: &S) {
     out.each(|posed| place_one(view, posed, source));
 }
