@@ -882,17 +882,37 @@ done
 #[cfg(all(feature = "queries", feature = "providers"))]
 #[test]
 fn a_module_and_the_query_worker_each_answer_their_own_calls() {
+    use exact_engine_carrier::{Given, Need};
+    struct Token;
+    impl exact_engine_carrier::SourceHost for Token {
+        fn give(&mut self, need: Need) -> Given {
+            assert_eq!(need, Need::Read(vec!["token".into()]));
+            Given::Secrets([("token".into(), "one".into())].into())
+        }
+    }
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("app.queries");
     query_worker(&file, "from the worker");
+    // The worker asks for its secret before it answers.
+    let script = fs::read_to_string(&file).unwrap();
+    let asks = r#"    echo "exact-carrier needs [$key,{\"read\":[\"token\"]}]"
+    read -r given
+    echo "$given" > "$0.given"
+    echo '"#;
+    fs::write(&file, script.replace("    echo '", asks)).unwrap();
     let mut calls = Driver::new();
-    let supervisor = calls.services.run_queries(file).unwrap();
+    let supervisor = calls
+        .services
+        .run_queries(file.clone(), Box::new(Token))
+        .unwrap();
     calls.release.send(()).unwrap();
     calls.send(1, "from the module");
     assert_eq!(calls.reply(1), Ok(Value::str("from the module")));
     let answer = Answer::to(2, calls.mail.clone());
     calls.services.call("note", &[], answer);
     assert_eq!(calls.reply(2), Ok(Value::str("from the worker")));
+    let given = fs::read_to_string(file.with_extension("queries.given")).unwrap();
+    assert_eq!(given, "given {\"secrets\":{\"token\":\"one\"}}\n");
     drop(calls);
     supervisor.join().unwrap();
 }
@@ -1201,10 +1221,16 @@ component App:
 }
 
 #[test]
-fn a_windows_image_copy_reports_the_worker_result() {
-    struct Copy;
-    impl Service for Copy {
-        fn invoke(&mut self, _: &Context, name: &str, args: &Fields) -> Result<Json, String> {
+fn windows_picture_calls_need_a_press_only_to_read() {
+    struct Pictures;
+    impl Service for Pictures {
+        fn invoke(&mut self, context: &Context, name: &str, args: &Fields) -> Result<Json, String> {
+            if name == "readImage" {
+                assert!(context.call.user_activation && context.call.foreground);
+                return Ok(
+                    serde_json::json!({"path":"app:/tmp/picked/one/image.png", "type":"image/png", "width":2, "height":1}),
+                );
+            }
             assert_eq!(name, "writeImage");
             match args["source"].as_str().unwrap() {
                 "assets/badge.png" => Ok(Json::Null),
@@ -1213,42 +1239,68 @@ fn a_windows_image_copy_reports_the_worker_result() {
             }
         }
     }
-    let root = contract::root::checkout().join("modules/packages/clipboard/tests/image");
-    let contract::PortCompiled::Ordinary(plan, _) =
-        contract::compile_path_ported_for_target(&root.join("app.contract"), "windows").unwrap()
-    else {
-        panic!()
-    };
-    let id = local::provider_ids(&plan).next().unwrap();
-    let schema =
-        local::clipboard_provider(&plan, id, exact_pkg_clipboard::schema(), Target::Windows)
-            .unwrap();
-    let package = Package {
-        schema,
-        open: Box::new(|| Box::new(Copy)),
-    };
-    let mut grants = SessionGrants::default();
-    grants.allow_capability("clipboard.write");
-    let mut services =
-        Services::start(&plan, vec![package], grants, None, Target::Windows).unwrap();
-    services.foreground.set(true);
-    let source = services.gate.exports.keys().next().unwrap().clone();
-    let mail = Arc::new(Mailbox::default());
-    let (tx, rx) = mpsc::channel();
-    mail.wake_with(Box::new(move || {
-        let _ = tx.send(());
-    }));
-    let mut copy = |key, path: &str| {
-        let args = Value::record(vec![Value::str(path)]);
-        services.call(&source, &[args], Answer::to(key, mail.clone()));
-        rx.recv_timeout(LIMIT).unwrap();
-        let Some(Mail::Called(_, result)) = mail.take(true).pop() else {
+    let start = |fixture: &str, grant: &str| {
+        let root = contract::root::checkout()
+            .join("modules/packages/clipboard/tests")
+            .join(fixture);
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&root.join("app.contract"), "windows")
+                .unwrap()
+        else {
             panic!()
         };
-        result.map(|bytes| Value::from_bytes(&bytes).unwrap())
+        let id = local::provider_ids(&plan).next().unwrap();
+        let schema =
+            local::clipboard_provider(&plan, id, exact_pkg_clipboard::schema(), Target::Windows)
+                .unwrap();
+        let package = Package {
+            schema,
+            open: Box::new(|| Box::new(Pictures)),
+        };
+        let mut grants = SessionGrants::default();
+        grants.allow_capability(grant);
+        let mut services =
+            Services::start(&plan, vec![package], grants, None, Target::Windows).unwrap();
+        services.foreground.set(true);
+        let source = services.gate.exports.keys().next().unwrap().clone();
+        let mail = Arc::new(Mailbox::default());
+        let (tx, rx) = mpsc::channel();
+        mail.wake_with(Box::new(move || {
+            let _ = tx.send(());
+        }));
+        move |key, activated, args: &[Value]| {
+            let mut answer = Answer::to(key, mail.clone());
+            answer.activated = activated;
+            services.call(&source, args, answer);
+            rx.recv_timeout(LIMIT).unwrap();
+            let Some(Mail::Called(_, result)) = mail.take(true).pop() else {
+                panic!()
+            };
+            result.map(|bytes| Value::from_bytes(&bytes).unwrap())
+        }
     };
-    assert!(copy(1, "app:/data/bad.png").is_err());
+    let mut write = start("image", "clipboard.write");
+    let mut copy = |key, path: &str| write(key, false, &[Value::record(vec![Value::str(path)])]);
+    assert_eq!(
+        copy(1, "app:/data/bad.png").unwrap_err().message,
+        "INVALID_IMAGE"
+    );
     assert_eq!(copy(2, "assets/badge.png").unwrap(), Value::Unit);
+
+    let mut paste = start("paste-picture", "clipboard.read");
+    assert!(paste(1, false, &[])
+        .unwrap_err()
+        .message
+        .contains("UserActivationRequired"));
+    assert_eq!(
+        paste(2, true, &[]).unwrap(),
+        Value::record(vec![
+            Value::some(Value::Number(1.)),
+            Value::some(Value::str("app:/tmp/picked/one/image.png")),
+            Value::some(Value::str("image/png")),
+            Value::some(Value::Number(2.)),
+        ])
+    );
 }
 
 #[test]
