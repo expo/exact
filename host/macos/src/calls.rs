@@ -99,7 +99,11 @@ pub(crate) fn compile_mapped(
         "Use Browser in a standalone app without collections.");
     reject_if!(origin && local::has_calls(plan) =>
         "macOS Origin collections cannot run app-owned Swift calls yet");
-    reject_if!(origin && (has_ts || config.store) =>
+    let account_actor = origin
+        && map
+            .and_then(|map| map.admitted_manifest())
+            .is_some_and(|(manifest, _)| !manifest.data_actor().is_empty());
+    reject_if!(origin && (has_ts && !account_actor || config.store) =>
         "macOS Origin collections cannot run an app.ts or store.rs worker. Use an ordinary plan for app calls.");
     let signatures = widgets
         .filter(|w| w.has_refresh())
@@ -114,14 +118,13 @@ pub(crate) fn compile_mapped(
         let (lang, _) = app_code::detect_for(dir, app_code::Host::Macos)?
             .ok_or_else(|| "missing compiled app code file".to_owned())?;
         let file = lang.file_name();
-        if lang == app_code::Language::Swift
-            && config.deployment_target().is_ok_and(|ver| ver[0] < 15)
-        {
-            return Err(
-                "app.swift requires macOS 15.0 or later; set host.macos.minimumOS to \"15.0\" or later in app.json."
-                    .to_owned()
-                    .into(),
-            );
+        if let Some(req) = app_code::capabilities::minimum_os(lang.id(), app_code::Host::Macos) {
+            if config
+                .deployment_target()
+                .is_ok_and(|ver| ver[0] < req.major)
+            {
+                return Err(req.refusal.to_owned().into());
+            }
         }
         reject_if!(origin || config.store =>
             format!("Use {file} in a standalone app without collections and without host.macos.store.").into());
@@ -229,6 +232,9 @@ pub(crate) fn compile_mapped(
     .map_err(|error| app_refusal(dir, error))?;
     exact_apple_tool::build::admit_kept("macOS", &bytes, &reserved, &actor)
         .map_err(|why| format!("app.ts: {why}"))?;
+    if account_actor {
+        exact_apple_tool::build::admit_account_actor(dir, &bytes, &actor)?;
+    }
     let uses_direct = config.app_code && exact_apple_tool::build::app_direct(Some(&bytes));
     Ok(Provider {
         ibc: (!sources.is_empty()).then_some(bytes),

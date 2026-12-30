@@ -132,7 +132,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-pinch", features::pinches),
     ("--has-player-events", native_tables::uses_player_events),
     ("--has-point-reads", exact_core_plan::reads_points),
-    ("--has-pointer-events", features::pointer_events),
+    ("--has-pointer-events", link::android_pointer_events),
     ("--has-pointers", |plan| {
         let mut resources = plan.resources.iter();
         resources.any(|row| features::reads_pointers(plan, &row))
@@ -239,6 +239,7 @@ const FLAGS: &[(&str, Predicate)] = &[
             .any(|b| b.is_prop(PropId::AudiovisualBackgroundPlaybackPolicy))
     }),
     ("--has-video-poster", native_tables::video_poster),
+    ("--has-video-start", native_tables::video_start),
     ("--has-wakelock", features::wakelock_required),
     ("--has-wall-clock", link::plan_uses_android_wall_clock),
     ("--has-window-requests", features::window_requests_required),

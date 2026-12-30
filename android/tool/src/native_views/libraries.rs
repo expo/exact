@@ -459,9 +459,25 @@ pub(super) struct Libraries {
     pub(super) notices: Vec<u8>,
     pub(super) resources: Resources,
     pub(super) refusals: Vec<String>,
-    /// Whether a module links the Car App Library.
     car_service: bool,
+    wear_service: bool,
+    pub(super) has_wear_library: bool,
     pub(super) has_car_library: bool,
+}
+
+/// Before Gradle runs, check the configurations that the SDK export can select.
+fn locked(lock: &str, library: &str) -> bool {
+    lock.lines().any(|row| {
+        let Some((module, configurations)) = row.split_once('=') else {
+            return false;
+        };
+        module
+            .rsplit_once(':')
+            .is_some_and(|(id, version)| id == library && !version.is_empty())
+            && configurations
+                .split(',')
+                .any(|name| matches!(name, "releaseRuntimeClasspath" | "runtimeClasspath"))
+    })
 }
 
 impl Libraries {
@@ -508,9 +524,11 @@ impl Libraries {
         routes: &BTreeMap<String, String>,
         web: &[super::protocol::Filter],
         car_service: bool,
+        wear_service: bool,
     ) -> Result<Self> {
         let mut libs = Self {
             car_service,
+            wear_service,
             natives: native::Natives::for_app(app)?,
             ..Self::default()
         };
@@ -711,7 +729,8 @@ impl Libraries {
             self.approvals.pending_sdk = true;
             // At staging only the classes Gradle resolved count.
             let lock = std::fs::read_to_string(sdk.join("gradle.lockfile")).unwrap_or_default();
-            self.has_car_library |= super::car::locked(&lock);
+            self.has_car_library |= locked(&lock, super::car::LIBRARY);
+            self.has_wear_library |= locked(&lock, super::wear::LIBRARY);
         }
         let has_binary = has_sdk && out.is_some()
             || artifacts
@@ -734,7 +753,12 @@ impl Libraries {
                 .arg(work)
                 .arg(KOTLIN)
                 .arg(self.pins.get(KOTLIN).map_or("", |p| &p.digest))
-                .arg(self.car_service.to_string())
+                .arg(match (self.car_service, self.wear_service) {
+                    (true, true) => "car,wear",
+                    (true, false) => "car",
+                    (false, true) => "wear",
+                    _ => "",
+                })
                 .args(artifacts);
             let bytes = super::output(&mut stage, id)?;
             result = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
@@ -772,6 +796,9 @@ impl Libraries {
         self.refusals
             .extend(result.refusals.into_iter().map(|r| format!("{id} -> {r}")));
         let mut classes = result.runtime.classes.values().flatten();
+        self.has_wear_library |= classes
+            .clone()
+            .any(|name| name == "com.google.android.gms.wearable.WearableListenerService");
         self.has_car_library |= classes.any(|name| name == "androidx.car.app.CarAppService");
         self.runtime.classes.extend(result.runtime.classes);
         self.runtime.rules.extend(result.runtime.rules);
@@ -872,7 +899,7 @@ artifacts = []
 natives = []
 assets = []
 classes = {}
-kotlin, host, car_service = sys.argv[2:5]
+kotlin, host, bindings = sys.argv[2:5]
 notices = []
 
 def refuse(source, problem, remedy):
@@ -1018,8 +1045,8 @@ def targeted_rule(source, name):
     return ((not low or version >= list(map(int, low.split('.'))))
             and (not high or version < list(map(int, high.split('.')))))
 
-def open_bind(source, data):
-    """Clear ACC_FINAL only on the two binding methods (JVMS 4.1 and 4.6)."""
+def open_bind(source, data, car):
+    """Clear ACC_FINAL only on the binding methods the host overrides (JVMS 4.1 and 4.6)."""
     names = {}
     at = 10
     def number(offset, size=2):
@@ -1027,8 +1054,9 @@ def open_bind(source, data):
             raise ValueError
         return int.from_bytes(data[offset:offset + size], 'big')
 
-    required = {(b'onBind', b'(Landroid/content/Intent;)Landroid/os/IBinder;'),
-                (b'onUnbind', b'(Landroid/content/Intent;)Z')}
+    required = {(b'onBind', b'(Landroid/content/Intent;)Landroid/os/IBinder;')}
+    if car:
+        required.add((b'onUnbind', b'(Landroid/content/Intent;)Z'))
     data = bytearray(data)
     try:
         indexes = iter(range(1, number(8)))
@@ -1060,9 +1088,9 @@ def open_bind(source, data):
                     at += 6 + number(at + 2, 4)
         number(at)
         if required:
-            refuse(source, 'missing public ' + min(required)[0].decode(), 'Use androidx.car.app:app 1.7.0 or 1.8.0')
+            refuse(source, 'missing public ' + min(required)[0].decode(), 'Use androidx.car.app:app 1.7.0 or 1.8.0' if car else 'Use play-services-wearable 19.0.0')
     except (ValueError, KeyError, StopIteration):
-        refuse(source, 'truncated or invalid class', 'Supply a complete Car App Library')
+        refuse(source, 'truncated or invalid class', 'Supply a complete Car App Library' if car else 'Supply a complete Wear library')
     return data
 
 version = []
@@ -1205,7 +1233,11 @@ def extract(z, source, data, jars, digest, product, member):
         jars[member or source] = digest
         classes[digest] = definitions
         car = 'androidx/car/app/CarAppService.class'
-        opened = open_bind(source + "!/" + car, z.read(car)) if car_service == 'true' and car in names else None
+        wear = 'com/google/android/gms/wearable/WearableListenerService.class'
+        opened = {}
+        for kind, entry in [('car', car), ('wear', wear)]:
+            if kind in bindings.split(',') and entry in names:
+                opened[entry] = open_bind(source + "!/" + entry, z.read(entry), entry == car)
         if not out or digest == host:
             return
         target = out / (digest+'.jar')
@@ -1215,7 +1247,7 @@ def extract(z, source, data, jars, digest, product, member):
             with zipfile.ZipFile(target, 'x') as jar:
                 for name, entry in {e.filename: e for e in z.infolist()}.items():
                     if not name.startswith(rule_dirs + (service_dir,)):
-                        code = opened if name == car and opened is not None else z.read(entry)
+                        code = opened[name] if name in opened else z.read(entry)
                         jar.writestr(entry, code, zipfile.ZIP_STORED)
         return
     if len(names) != len(set(names)) or 'AndroidManifest.xml' not in names:

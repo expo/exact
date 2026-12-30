@@ -26,7 +26,7 @@ fn zeroed() -> String {
 /// of the design the write leaves refuses it (`refused`: the stated limit, the
 /// build's catch) or accepts it.
 fn accepted(tag: &str, contract: &str, op: Value, written: &str, refused: bool) {
-    let dir = reading(tag);
+    let dir = reading();
     std::fs::write(dir.join("app.forma"), DESIGN).unwrap();
     std::fs::write(dir.join("app.contract"), contract).unwrap();
     contract::compile_path(&dir.join("app.contract")).unwrap();
@@ -41,7 +41,6 @@ fn accepted(tag: &str, contract: &str, op: Value, written: &str, refused: bool) 
         refused,
         "{tag}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A `for`'s item, typed from the list's type (`string[]` gives `string`): a
@@ -50,13 +49,7 @@ fn accepted(tag: &str, contract: &str, op: Value, written: &str, refused: bool) 
 #[test]
 fn a_for_items_computed_row_is_judged() {
     let contract = format!("{HEAD}component App\n  state picks = [\"2\"]\n  view\n    column\n      for p in picks key=p\n        button \"Go\" -exact-press-opacity=p\n      Card()\n");
-    same_words(
-        &reading("rows-bound-each"),
-        DESIGN,
-        &contract,
-        zero(),
-        &zeroed(),
-    );
+    same_words(&reading(), DESIGN, &contract, zero(), &zeroed());
 }
 
 /// A `for`'s position is a number, as lowering types it: a number row
@@ -74,21 +67,9 @@ fn a_for_position_is_a_number() {
 #[test]
 fn a_match_arms_computed_rows_are_judged() {
     let some = format!("{HEAD}component App\n  state picked = some(\"2\")\n  view\n    column\n      match picked\n        case some(p)\n          button \"Go\" -exact-press-opacity=p\n        case none\n          text \"none\"\n      Card()\n");
-    same_words(
-        &reading("rows-bound-some"),
-        DESIGN,
-        &some,
-        zero(),
-        &zeroed(),
-    );
+    same_words(&reading(), DESIGN, &some, zero(), &zeroed());
     let none = format!("{HEAD}component App\n  state picked = some(\"2\")\n  state pick = \"2\"\n  view\n    column\n      match picked\n        case some(p)\n          text p\n        case none\n          button \"Go\" -exact-press-opacity=pick\n      Card()\n");
-    same_words(
-        &reading("rows-bound-none"),
-        DESIGN,
-        &none,
-        zero(),
-        &zeroed(),
-    );
+    same_words(&reading(), DESIGN, &none, zero(), &zeroed());
 }
 
 /// An inner binding shadows an outer one of the same name, as lowering's
@@ -113,13 +94,7 @@ fn a_region_over_a_call_is_the_builds() {
 #[test]
 fn a_row_through_a_let_is_judged() {
     let contract = format!("{HEAD}component App\n  state pick = \"2\"\n  view\n    column\n      Pad(pick=pick)\n      Card()\ncomponent Pad\n  props\n    pick: string\n  derive a = pick\n  derive b = `${{a}}${{a}}`\n  view\n    button \"Go\" -exact-press-opacity=b\n");
-    same_words(
-        &reading("rows-bound-let"),
-        DESIGN,
-        &contract,
-        zero(),
-        &zeroed(),
-    );
+    same_words(&reading(), DESIGN, &contract, zero(), &zeroed());
 }
 
 /// A `let` whose value's type isn't known by its form (a call) is the
@@ -136,13 +111,7 @@ fn a_let_over_a_call_is_the_builds() {
 fn a_records_field_is_typed_at_the_root() {
     let shape = "type Pick = {\n  scale: string,\n}\n";
     let contract = format!("{HEAD}{shape}component App\n  state card = Pick(scale=\"2\")\n  view\n    column\n      button \"Go\" -exact-press-opacity=card.scale\n      Card()\n");
-    same_words(
-        &reading("rows-bound-member"),
-        DESIGN,
-        &contract,
-        zero(),
-        &zeroed(),
-    );
+    same_words(&reading(), DESIGN, &contract, zero(), &zeroed());
     let call = format!("{HEAD}{shape}fn pickOf(s: string) -> Pick = Pick(scale=s)\ncomponent App\n  state s = \"2\"\n  view\n    column\n      button \"Go\" -exact-press-opacity=pickOf(s).scale\n      Card()\n");
     accepted("rows-bound-member-call", &call, zero(), &zeroed(), true);
 }
@@ -165,13 +134,7 @@ fn a_bound_records_field_has_its_own_type() {
     let row = |field: &str| {
         format!("{HEAD}{shape}component App\n  state cards = [Pick(n=2, scale=\"2\")]\n  view\n    column\n      for c in cards key=c.scale\n        button \"Go\" -exact-press-opacity=c.{field}\n      Card()\n")
     };
-    same_words(
-        &reading("rows-bound-field-string"),
-        DESIGN,
-        &row("scale"),
-        zero(),
-        &zeroed(),
-    );
+    same_words(&reading(), DESIGN, &row("scale"), zero(), &zeroed());
     accepted(
         "rows-bound-field-number",
         &row("n"),
@@ -187,21 +150,9 @@ fn a_bound_records_field_has_its_own_type() {
 #[test]
 fn an_if_in_a_region_and_a_region_in_an_instance_are_judged() {
     let when = format!("{HEAD}component App\n  state on = true\n  state picks = [\"2\"]\n  view\n    column\n      for p in picks key=p\n        if on\n          button \"Go\" -exact-press-opacity=p\n      Card()\n");
-    same_words(
-        &reading("rows-bound-when"),
-        DESIGN,
-        &when,
-        zero(),
-        &zeroed(),
-    );
+    same_words(&reading(), DESIGN, &when, zero(), &zeroed());
     let instance = format!("{HEAD}component App\n  state picks = [\"2\"]\n  view\n    column\n      Picks(picks=picks)\n      Card()\ncomponent Picks\n  props\n    picks: string[]\n  view\n    column\n      for p in picks key=p\n        button \"Go\" -exact-press-opacity=p\n");
-    same_words(
-        &reading("rows-bound-instance"),
-        DESIGN,
-        &instance,
-        zero(),
-        &zeroed(),
-    );
+    same_words(&reading(), DESIGN, &instance, zero(), &zeroed());
 }
 
 /// The design server's answers to a propose, a verifying scrub frame and a
@@ -251,7 +202,7 @@ fn at_build(w: &Value, built: &contract::CompileError, file: &str) {
 #[test]
 fn a_row_left_to_the_build_before_a_judged_one_is_refused_first() {
     let contract = format!("{HEAD}fn same(x: string) -> string = x\ncomponent App\n  state pick = \"2\"\n  view\n    column\n      button \"A\" -exact-press-opacity=same(pick)\n      button \"B\" -exact-press-opacity=pick\n      Card()\n");
-    let dir = reading("rows-bound-limit");
+    let dir = reading();
     std::fs::write(dir.join("app.forma"), DESIGN).unwrap();
     std::fs::write(dir.join("app.contract"), &contract).unwrap();
     contract::compile_path(&dir.join("app.contract")).unwrap();
@@ -260,14 +211,13 @@ fn a_row_left_to_the_build_before_a_judged_one_is_refused_first() {
     let built = contract::compile_path(&dir.join("app.contract")).unwrap_err();
     assert_eq!(built.span.line, 7, "{built}");
     at_build(&w, &built, "app.contract");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A motion row the check leaves to the build names a token the write
 /// changes, before a row it judges: the build's refusal of the motion row.
 #[test]
 fn a_motion_refusal_precedes_a_judged_row() {
-    let dir = reading("rows-first-motion");
+    let dir = reading();
     let design = format!("{DESIGN}  duration.fast = 150ms\n");
     let written = design.replace("one = 1", "one = 2").replace("150ms", "8px");
     let source = format!("{HEAD}component App\n  view\n    column\n      text \"Motion\" transition=\"opacity duration.fast\"\n      button \"Go\" -exact-press-opacity=\"one\"\n      Card()\n");
@@ -298,7 +248,6 @@ fn a_motion_refusal_precedes_a_judged_row() {
         std::fs::read_to_string(dir.join("app.forma")).unwrap(),
         design
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A choice of styles, whose rows the check leaves to the build, names a
@@ -308,7 +257,7 @@ fn a_motion_refusal_precedes_a_judged_row() {
 fn a_style_choice_left_to_the_build_precedes_a_judged_row() {
     let design = "forma t\n\ntheme\n  ink = #111111\n  gap = 8px\n";
     let contract = "style Pad\n  padding=\"gap\"\nstyle Flat\n  padding=0\ncomponent App\n  state on = false\n  view\n    column\n      text \"a\" class=(on ? Pad : Flat)\n      text \"b\" padding=\"gap\"\n";
-    let dir = reading("rows-first-style-choice");
+    let dir = reading();
     std::fs::write(dir.join("app.forma"), design).unwrap();
     std::fs::write(dir.join("app.contract"), contract).unwrap();
     contract::compile_path(&dir.join("app.contract")).unwrap();
@@ -320,7 +269,6 @@ fn a_style_choice_left_to_the_build_precedes_a_judged_row() {
     let built = contract::compile_path(&dir.join("app.contract")).unwrap_err();
     assert_eq!(built.span.line, 2, "{built}");
     at_build(&w, &built, "app.contract");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A token a synthetic expression names, made unable to fold there: the
@@ -330,7 +278,7 @@ fn a_style_choice_left_to_the_build_precedes_a_judged_row() {
 fn a_design_refusal_precedes_an_earlier_row() {
     let design = "forma t\n\ntheme\n  ink = #111111\n  gap = 8px\n";
     let contract = "component App\n  view\n    column\n      text \"a\" color=\"ink\"\n      text \"b\" color=\"color-mix(in srgb, ink 50%, white)\"\n";
-    let dir = reading("rows-first-design");
+    let dir = reading();
     std::fs::write(dir.join("app.forma"), design).unwrap();
     std::fs::write(dir.join("app.contract"), contract).unwrap();
     contract::compile_path(&dir.join("app.contract")).unwrap();
@@ -342,18 +290,14 @@ fn a_design_refusal_precedes_an_earlier_row() {
     let built = contract::compile_path(&dir.join("app.contract")).unwrap_err();
     assert_eq!((built.span.line, built.span.col), (5, 22), "{built}");
     at_build(&w, &built, "app.contract");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The build's first refusal in a package's source is named there: a row
 /// the check leaves to the build, and one it judges.
 #[test]
 fn the_first_refusal_keeps_its_package_source() {
-    for (tag, row) in [
-        ("rows-first-package", "same(pick)"),
-        ("rows-first-package-judged", "\"one\""),
-    ] {
-        let dir = reading(tag);
+    for row in ["same(pick)", "\"one\""] {
+        let dir = reading();
         let source = format!("fn same(x: string) -> string = x\ncomponent Card\n  state pick = \"2\"\n  view\n    button \"A\" -exact-press-opacity={row}\n");
         package(&dir, "reading", &source, "forma reading\n");
         let root = format!("{HEAD}component App\n  state pick = \"2\"\n  view\n    column\n      Card()\n      button \"B\" -exact-press-opacity=pick\n");
@@ -368,7 +312,6 @@ fn the_first_refusal_keeps_its_package_source() {
             std::fs::read_to_string(dir.join("node_modules/@acme/reading/index.contract")).unwrap(),
             source
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -376,7 +319,7 @@ fn the_first_refusal_keeps_its_package_source() {
 /// the build, whose first refusal may be one the file had before the write.
 #[test]
 fn an_existing_build_failure_precedes_a_newly_broken_row() {
-    let dir = reading("rows-first-existing");
+    let dir = reading();
     let source = format!("{HEAD}component App\n  view\n    column\n      svg \"oops\" width=20 height=20\n      button \"Go\" -exact-press-opacity=\"one\"\n      Card()\n");
     std::fs::write(dir.join("app.contract"), &source).unwrap();
     std::fs::write(dir.join("app.forma"), DESIGN).unwrap();
@@ -390,14 +333,13 @@ fn an_existing_build_failure_precedes_a_newly_broken_row() {
         std::fs::read_to_string(dir.join("app.forma")).unwrap(),
         DESIGN
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The build stops at a keyframe that names a colour with a run-time dial. A write that
 /// breaks a row too is refused with both, and one that breaks none is taken.
 #[test]
 fn a_dial_refusal_does_not_hide_the_row_that_a_write_breaks() {
-    let dir = reading("rows-dial-refusal");
+    let dir = reading();
     let design = "forma t\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  ink = #111111\n  one = 1\n  chip = oklch(0.5 0.1 hue)\n";
     let source = "keyframes relight\n  from background-color=\"chip\"\n  to background-color=\"transparent\"\ncomponent App\n  view\n    column\n      text \"a\" animation=\"relight 1s\"\n      button \"Go\" -exact-press-opacity=\"one\"\n";
     std::fs::write(dir.join("app.contract"), source).unwrap();
@@ -438,7 +380,6 @@ fn a_dial_refusal_does_not_hide_the_row_that_a_write_breaks() {
         .err()
         .unwrap();
     assert!(left.iter().all(|e| e.message == built.message), "{left:?}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A bundled SVG image a native build refuses is the build's first refusal,
@@ -446,7 +387,7 @@ fn a_dial_refusal_does_not_hide_the_row_that_a_write_breaks() {
 /// refused with it while the background verdict is unknown.
 #[test]
 fn an_asset_refusal_precedes_a_newly_broken_row() {
-    let dir = reading("rows-first-asset");
+    let dir = reading();
     std::fs::write(
         dir.join("app.json"),
         r#"{"app":{"id":"dev.test.rows","name":"Rows"},"host":{"linux":{}}}"#,
@@ -466,14 +407,13 @@ fn an_asset_refusal_precedes_a_newly_broken_row() {
     std::fs::write(dir.join("app.forma"), zeroed()).unwrap();
     let written = contract::compile_path(&dir.join("app.contract")).unwrap_err();
     assert_eq!(written.id, built.id);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Each proposed design reuses the previous check's work only while the
 /// current sources still justify it. None of the proposals reaches disk.
 #[test]
 fn reused_lowering_matches_fresh_lowering_after_design_and_source_edits() {
-    let dir = reading("rows-reused-diagnostics");
+    let dir = reading();
     let design = format!("{DESIGN}  duration.fast = 150ms\n");
     let source = format!("{HEAD}component App\n  view\n    column\n      text \"Motion\" transition=\"opacity duration.fast\"\n      button \"Go\" -exact-press-opacity=\"one\"\n      Card()\n");
     let root = dir.join("app.contract");
@@ -518,5 +458,4 @@ fn reused_lowering_matches_fresh_lowering_after_design_and_source_edits() {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), design);
         }
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }

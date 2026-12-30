@@ -6,6 +6,7 @@
 //! - Verifies `semantics/corpus/refused-*.contract` produces identical refusal diagnostic IDs
 //!   after Slate conversion.
 
+use crate::folder::Folder;
 use contract_syntax::fmt_slate::format_slate;
 use std::path::{Path, PathBuf};
 
@@ -76,8 +77,7 @@ fn llp1248_wave1_copies_only_registered_local_module_manifests_unchanged() {
         "a module interface is not Contract source"
     );
 
-    let tmp = std::env::temp_dir().join(format!("exact-llp1248-w1-local-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
+    let tmp = Folder::new();
     let (src, dst) = (tmp.join("src"), tmp.join("dst"));
     let write = |rel: &str, text: &str| {
         let path = src.join(rel);
@@ -111,8 +111,6 @@ fn llp1248_wave1_copies_only_registered_local_module_manifests_unchanged() {
     for rel in sources {
         assert_eq!(read(rel), slate, "{rel} must be converted");
     }
-
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]
@@ -133,9 +131,7 @@ fn llp1248_wave1_bit_identical_plans_across_flagship_apps() {
         ("apps/web-fixture/products", "app.contract"),
         ("apps/web-fixture/long-list", "app.contract"),
     ];
-    let tmp = std::env::temp_dir().join(format!("exact-llp1248-w1-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).unwrap();
+    let tmp = Folder::new();
 
     for (idx, (app_rel, entry_file)) in entries.iter().enumerate() {
         let src_dir = root().join(app_rel);
@@ -184,8 +180,6 @@ fn llp1248_wave1_bit_identical_plans_across_flagship_apps() {
             after.envelope.len()
         );
     }
-
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]
