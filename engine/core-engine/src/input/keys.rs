@@ -78,11 +78,35 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let deliver = |engine: &mut Self| {
             #[cfg(any(exact_host_appkit, exact_key_routes))]
-            if engine.view.sites.key_capture
+            let group = {
+                #[cfg(all(exact_android_canvas, exact_focus_groups))]
+                {
+                    use exact_scene::{flag, Role};
+                    let scene = engine.view.scene.snapshot();
+                    scene
+                        .item(target.node)
+                        .is_some_and(|item| item.node.flags & flag::PRESSABLE != 0)
+                        && core::iter::successors(scene.parent(target.node), |&id| scene.parent(id))
+                            .find_map(|id| match scene.role(id)? {
+                                Role::Toolbar | Role::Grid | Role::Tablist => Some(true),
+                                Role::Dialog
+                                | Role::Alertdialog
+                                | Role::Menu
+                                | Role::Radiogroup => Some(false),
+                                _ => None,
+                            })
+                            .unwrap_or(false)
+                }
+                #[cfg(not(all(exact_android_canvas, exact_focus_groups)))]
+                false
+            };
+            #[cfg(any(exact_host_appkit, exact_key_routes))]
+            if group
+                || engine.view.sites.key_capture
                 || engine.view.sites.key_release
                 || !engine.view.sites.bubbling_keys.is_empty()
             {
-                return engine.dispatch_routed_key(target, id, up, event, writes);
+                return engine.dispatch_routed_key(target, id, up, group, event, writes);
             }
             engine.deliver_key(id, EventKind::Key, event, writes)
         };
