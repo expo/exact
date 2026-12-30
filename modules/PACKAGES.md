@@ -159,9 +159,9 @@ the iOS, macOS and Android `exitReasons` stream from `@exact/device`, the
 `@exact/clipboard`, the `nearbyServices` stream from `@exact/local-network`,
 the macOS and Windows `loginItem` stream from `@exact/login-item`, the iOS, macOS and
 Android `promptStreaming` stream from `@exact/language-model`, the iOS, macOS
-and web `notificationshow` stream and `notificationclick` event from
-`@exact/notifications` and, on Android and the web, the `pushEvents` stream
-from the same package.
+and web events `notificationshow` and `notificationclick` and the iOS event
+`pushmessage` from `@exact/notifications` and, on Android and the web, the
+`pushEvents` stream from the same package.
 For other standard streams and views, such as `transferProgress`, `exact check` reports
 `contract-module-stream-unsupported` or
 `contract-module-view-unsupported`.
