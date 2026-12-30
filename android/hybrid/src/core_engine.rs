@@ -274,6 +274,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     } else if let Err(error) = link::check_android_commands(
         plan,
         cfg!(exact_field_commands),
+        cfg!(exact_set_range_text),
         cfg!(exact_list_reveals),
         native && cfg!(exact_canvas_capture),
     ) {
