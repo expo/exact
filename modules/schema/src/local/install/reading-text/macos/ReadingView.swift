@@ -67,6 +67,16 @@ final class ReadingView: NSView {
     return manager.usageBoundsForTextContainer.maxY + origin.y
   }
 
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    text.isSelectable ? super.hitTest(point) : nil
+  }
+
+  func setSingleLine(_ enabled: Bool) {
+    text.isSelectable = !enabled
+    text.textContainer!.maximumNumberOfLines = enabled ? 1 : 0
+    text.setAccessibilityElement(!enabled)
+  }
+
   func clearSelection() {
     text.cancelClick()
     text.setSelectedRange(NSRange(0..<0))

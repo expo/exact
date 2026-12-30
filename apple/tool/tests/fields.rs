@@ -1,6 +1,8 @@
 //! Field hints are compared with independently configured UIKit controls.
 #[path = "fields/completed.rs"]
 mod completed;
+#[path = "fields/formats.rs"]
+mod formats;
 #[path = "hourly/mod.rs"]
 mod hourly;
 #[path = "fields/xctest.rs"]
@@ -654,6 +656,12 @@ fn a_paragraph_of_elements_takes_the_touches_that_select_it() -> Result<()> {
 fn fields_and_scrollers_answer_where_they_are() -> Result<()> {
     let source = include_str!("fields/measured.contract");
     run_checks("measured", "measured", source, &[]).map(drop)
+}
+
+#[test]
+#[ignore = "formats a Markdown field on the iOS simulator"]
+fn seeded_format_waits_for_a_composition_and_logs_each_refusal() -> Result<()> {
+    run_checks("formats", "formats", &formats::app(), &[]).map(drop)
 }
 
 #[test]
