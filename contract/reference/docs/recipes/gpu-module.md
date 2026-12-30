@@ -444,7 +444,7 @@ An accent key arrives as `Dead`, and the next character has the accent, such as 
 that AltGr chose, or Option on a Mac, has `alt` unset, so it is not taken for a shortcut.
 
 For a terminal, use `p.kind` to choose what a drag does. The first finger and the mouse can
-both have `p.contact == 0`. Android does not identify the device yet, so handle `Unknown`.
+both have `p.contact == 0`. Handle `Unknown` when the device cannot identify the tool.
 Control and the wheel can zoom even if a plain scroll arrives in the same frame.
 
 ```rust
@@ -647,10 +647,15 @@ that `device` makes everything again.
   the canvas and mount it again. Resizing it alone leaves it stopped.
 - The surface gets its arguments and `postMessage`, and sends messages, errors and `exactSurface`
   values. Use `Pointer`, `Pinch` and `Wheel` for gestures.
+- In [the terminal](../../../../apps/surface-terminal), drag with a finger to scroll or with
+  a mouse or pen to select text. Both ends of a stylus give `PointerKind::Pen`.
+  A right drag with Shift starts with `p.button == 2 && p.modifiers.shift`. The button
+  stays the same through release. The modifiers follow each event.
 - A press on the canvas gives it the keys of a hardware keyboard, Tab too. `Ctrl+Tab` moves the
   focus to the next control and `Ctrl+Shift+Tab` to the one before. Back and the volume keys stay
   with Android, and a press with Meta reaches both. An accent key is `Dead`, and the next
-  character has the accent, such as `é`; a chord in between leaves it. When AltGr chose a character, `k.modifiers.alt` is false.
+  character has the accent, such as `é`. A chord in between leaves the accent waiting.
+  Backspace, Escape and Enter clear it. When AltGr chose a character, `k.modifiers.alt` is false.
 - To type into a drawer, add `inputmode="text"` to its `canvas`, as in
   [the terminal](../../../../apps/surface-terminal). Tap the canvas to open the software keyboard.
   The page makes room as it does for a field. A drag or pinch leaves the keyboard closed.

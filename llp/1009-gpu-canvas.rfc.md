@@ -174,8 +174,10 @@ dialog or sheet over the canvas cancel the contacts too. During a predictive bac
 no new touch. When the surface loses the focus, its held keys are released once. The frame thread
 takes up to 256 queued contact samples, reserving the last 16 slots for releases.
 
-`Pointer.kind` distinguishes a finger, mouse and pen even on contact zero. Android reports
-`Unknown`. Cancellation preserves the device of the last sample.
+`Pointer.kind` distinguishes a finger, mouse and pen even on contact zero. On Android,
+each contact keeps its `MotionEvent` tool and press button through release or cancellation.
+A stylus and its eraser both give `Pen`. Hover and leave keep the pointing device.
+The event supplies the modifiers.
 
 A key has the `code` and the `key` of a `KeyboardEvent`. Every host fills `key`
 and the key and wheel modifiers. On Apple hosts the layout supplies text, including composed
@@ -196,8 +198,8 @@ hardware keyboard and one from the software keyboard keep their places. A press 
 places, and the release of a press that was taken always has room. A press that arrives before the
 surface hears of its focus or its window waits for them, but not past the next loss of focus.
 When Alt chose the character, as AltGr does, the key has no `alt`. An accent joins the next
-character that the surface takes, and never a chord. The surface hears Tab, and Control+Tab
-moves the focus.
+character that the surface takes, and never a chord. Backspace, Escape and Enter discard the accent.
+The surface hears Tab, and Control+Tab moves the focus.
 
 On Linux `GtkIMContextSimple` joins accents and the sequences of the Compose key, and hears no
 chord. A key without a character, such as Escape, takes the accent back. On Windows the text is what
@@ -320,7 +322,7 @@ no gap between them.
 | iOS, macOS | Built. A view in the canvas's node, arguments, fingers, mouse, wheel, pinch, keys, focus, `postMessage`, `message=`, `error=`, `exactSurface`, the described text and glyphs. iOS gives no momentum after a scroll with a trackpad. |
 | Linux | Built for the GTK window (D16). As iOS and macOS, except that glyphs come from installed fonts alone. |
 | Web | Built. A worker for each canvas, with all of the above. The browser gives no phase and no momentum of a scroll, and no pinch of a trackpad in Safari. |
-| Android | Built from API 30, the level that a game needs. Vulkan presents to a `TextureView`. The main page draws it at the displayed canvas size, in paint order and inside the same clips as stacked video. Android refuses a surface in a dialog or sheet. An empty canvas keeps its state. A dimension above the device texture limit or 8192 pixels ends the surface and raises `error=` once. Only a new mount can restart it. It has arguments, `postMessage`, `message=`, `error=`, `exactSurface`, contacts, pinch, wheel, mouse hover and, after a press, physical keys with their layout text and modifiers. The canvas is a polite live region with its label and newest description. It draws glyphs (D11). A tap with `inputmode="text"` opens the software keyboard for text and composition (D14). An app has `surfaces` or `worlds`, not both. |
+| Android | Built from API 30, the level that a game needs. Vulkan presents to a `TextureView`. The main page draws it at the displayed canvas size, in paint order and inside the same clips as stacked video. Android refuses a surface in a dialog or sheet. An empty canvas keeps its state. A dimension above the device texture limit or 8192 pixels ends the surface and raises `error=` once. Only a new mount can restart it. It has arguments, `postMessage`, `message=`, `error=`, `exactSurface`, contacts, pinch, wheel, mouse and pen hover and, after a press, physical keys with their layout text and modifiers. The canvas is a polite live region with its label and newest description. It draws glyphs (D11). A tap with `inputmode="text"` opens the software keyboard for text and composition (D14). An app has `surfaces` or `worlds`, not both. |
 | Windows | The packaged window uses the Vulkan library of D16. It sends arguments, mouse input, wheel steps, physical keys, focus and messages. It delivers records and failures. DirectWrite selects glyphs from installed fonts. The accessibility tree uses the canvas label. |
 
 On Windows the build writes `surface.dll` beside the app and links its digest into the app's
