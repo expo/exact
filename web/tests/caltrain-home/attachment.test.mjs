@@ -60,7 +60,7 @@ for (const mode of ['release', 'development']) {
           for (const seeded of [false, true]) {
             const page = await browser.newPage();
             try {
-              const anchor = 'for(const child of node.children??node._slots.values())retireEvents(child);';
+              const anchor = 'for(let c=node.firstElementChild;c;c=c.nextElementSibling)retireEvents(c);';
               await interceptPublication(page, site.url.href, anchor,
                 'globalThis.retireVisits=(globalThis.retireVisits??0)+1;' + anchor + (seeded ? anchor : ''));
               const errors = [];

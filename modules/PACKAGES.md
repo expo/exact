@@ -90,7 +90,8 @@ draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
 package.
 
 On **Windows**, a Contract action can [copy a picture](#copy-a-picture-by-its-address)
-with `writeImage` or [paste one](#paste-a-picture) with `readImage`.
+with `writeImage`, a button press can [paste one](#paste-a-picture) with `readImage`,
+and apps can [open at login](#exactlogin-item) with `@exact/login-item`.
 `appIcon()` reports that the app keeps its original icon. A call to
 `setAppIcon` fails because Windows keeps the icon fixed.
 
@@ -132,7 +133,7 @@ Check each package's entry for browser requirements.
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `takeStillPhoto`, `playbackLevel`, the `Viewfinder` view |
-| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `notificationStatus`, `requestNotificationPermission`, `notificationSettings`, `scheduleLocal`, `cancelLocal`, `notificationshow`, `notificationclick`, `pushSubscription`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
+| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `notificationStatus`, `requestNotificationPermission`, `notificationSettings`, `scheduleLocal`, `cancelLocal`, `notificationshow`, `notificationclick`, `pushmessage`, `pushSubscription`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
 | [`@exact/pencil`](#exactpencil) | Handle Apple Pencil double taps and squeezes on iPad | Refused |
@@ -3393,6 +3394,7 @@ and on an ordinary tap.
 |---|---|---|
 | [`notificationshow`](#hear-that-a-reminder-appeared) | Standalone iOS, macOS, web and `exact test` | A local reminder appears while the page is visible |
 | [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS, macOS and web | The person activates a local reminder without a destination |
+| [`pushmessage`](#register-for-push) | Standalone iOS with one window | iOS delivers a silent push, even before a window opens |
 
 #### Hear a reminder tap
 
@@ -3654,8 +3656,8 @@ Unregistering applies to the app on this device. Remove the token
 from your server when the user opts out. The OS delivers visible alerts.
 See [Registering your app with APNs](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns).
 
-If your own Swift uses `CKSyncEngine`, add these entries to `app.json` for
-[background updates on iOS](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app).
+For [background updates on iOS](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app),
+add the grant and mode to `app.json` and rebuild the app.
 
 ```json
 {
@@ -3664,10 +3666,45 @@ If your own Swift uses `CKSyncEngine`, add these entries to `app.json` for
 }
 ```
 
-Keep your CloudKit settings and other grants. Rebuild the app so its
-`Info.plist` includes the mode. This setting alone runs no Contract action.
-iOS decides how often to wake the app and may never wake it. Read again
-when the app opens.
+A Swift module using `CKSyncEngine` needs only these entries alongside its
+CloudKit settings. To run a Contract action in a standalone iOS app with a
+single window, bind `pushmessage` on the outermost node of the root component.
+
+```contract
+use pushmessage, PushMessage from "@exact/notifications"
+
+component App:
+  state seen = ""
+  action receive(e: PushMessage):
+    seen = seen + e.data
+  view:
+    column pushmessage=receive:
+      text seen
+```
+
+Register with `subscribePush()` as above. Send a background push to the
+device token with `apns-push-type: background` and `apns-priority: 5`.
+Omit the alert, badge and sound.
+
+```json
+{"aps":{"content-available":1},"data":{"visitor":"arrived"}}
+```
+
+`e.data` is the JSON text of `data`, here `{"visitor":"arrived"}`. A missing
+value gives the text `null`. The action runs without user activation. If iOS
+starts the app in the background, the first window takes over the same session
+and shows the updated state.
+
+Use a declared HTTP source to send a request before the window opens. The
+[example app](packages/notifications/tests/wake/app.contract) queues a POST
+to a local server for each delivery. Exact waits up to 25 seconds for the
+sends issued by the push action, including time spent in the queue, before
+answering iOS. A mutation sent by that action can update state in `then`
+or `on failed`. Those handlers run after the push action returns, so Exact
+refuses further sends from them. Start each request in the push action or
+wait for a window. Keep sends to `app.ts` in a window action because the
+worker starts with the window.
+Delivery is best effort, so refresh when the app opens too.
 
 #### Exchange a native token for an Expo push token
 

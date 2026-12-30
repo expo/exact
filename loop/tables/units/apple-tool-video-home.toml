@@ -1,0 +1,18 @@
+check = "cargo test -p exact-apple-tool --test wave1_host_fixes -- --ignored --nocapture --exact home::home_floats_only_a_playing_video_that_opts_in"
+
+builds = "Build a video app with its generated core links."
+exclusive = ["simulator", "cache:apple-session"]
+simulator_slots = 1
+prebuilt = ["cache:apple-simulator"]
+
+gate = false
+daily = true
+platform = "macos"
+
+package = "exact-apple-tool"
+
+paths = ["apple", "host/macos/tests/mail/clip.mp4"]
+
+requires = ["xcrun --find simctl"]
+
+reason = "Press Home on an iPad while an inline video plays and return to the app."

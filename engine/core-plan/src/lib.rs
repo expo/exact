@@ -366,8 +366,8 @@ pub use theme::{
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
     fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
     linked_colour as theme_linked_colour, paint_value as theme_paint_value, scheme_colour,
-    surface_colour, surface_colour_value, takes_number as theme_takes_number, SurfaceColour,
-    FULL_THEME,
+    surface_colour, surface_colour_value, surface_colours, surface_role,
+    takes_number as theme_takes_number, SurfaceColour, FULL_THEME,
 };
 mod theme;
 use columns::rule_of;
@@ -1114,7 +1114,7 @@ impl Links {
                     "command.scrollIntoView.then" => (apple || host == AdmissionHost::AndroidCanvas) && REVEAL_RESULTS,
                     "command.setSelectionRange.then" => apple && REVEAL_RESULTS,
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
-                    // A test answers it. `contract` refuses each one that a native host could run.
+                    // Contract checks the target. A game host or an authored test answers.
                     "send.@requestPermission" | "completion.@requestPermission" | "send.@loadModel" | "completion.@loadModel"
                     | "send.@unloadModel" | "completion.@unloadModel" => true,
                     "send.@share" | "completion.@share" => apple && cfg!(any(not(exact_core_product), exact_share_results)) || authored && !cfg!(exact_native),

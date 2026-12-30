@@ -315,9 +315,15 @@ fn concat_equality_and_order_keep_string_and_number_semantics() {
     let shared_s = Value::str_shared_for_tests("short");
     assert_eq!(equal(&inline_s, &shared_s), Some(true));
     assert!(equivalent(&inline_s, &shared_s));
-    let nan_opt = Value::some(Value::Number(f64::NAN));
-    assert_eq!(equal(&nan_opt, &nan_opt), Some(false));
-    assert!(equivalent(&nan_opt, &nan_opt));
+    for n in [f64::NAN, f64::from_bits(0xfff8_0000_0000_0042), -0.0] {
+        let option = Value::some(Value::Number(n));
+        let row = Value::record(vec![inline_s.clone(), option.clone()]);
+        let list = Value::list(vec![row.clone()]);
+        for value in [option, row, list] {
+            assert_eq!(equal(&value, &value), Some(!n.is_nan()));
+            assert!(equivalent(&value, &value));
+        }
+    }
     assert_eq!(equal(&Value::Number(-0.0), &Value::Number(0.0)), Some(true));
     assert!(!equivalent(&Value::Number(-0.0), &Value::Number(0.0)));
 
@@ -607,6 +613,41 @@ fn selection_count_uses_includes_equality_and_charges_each_visited_item_once() {
         count(vec![Number(0.); 3], first()),
         Err(Trap::IterationLimit { .. })
     ));
+}
+
+#[test]
+fn whole_lists_keep_their_storage_and_charge_their_steps() {
+    let (plan, s0, s1) = test_plan();
+    let xs = Value::list(vec![Value::Number(-0.0), Value::Number(f64::NAN)]);
+    let empty = Value::list(Vec::new());
+    let call = |op, left, right| {
+        let mut a = Asm::new();
+        a.load_slot(s0);
+        match op {
+            Stdlib::Slice => a.number(-2.0).number(f64::MAX),
+            Stdlib::Concat => a.load_slot(s1),
+            _ => &mut a,
+        };
+        a.call(op);
+        run(
+            &lower(&a.finish()).unwrap(),
+            &plan,
+            &mut TestScope::new(vec![left, right]),
+        )
+    };
+    for (op, left, right) in [
+        (Stdlib::Slice, xs.clone(), Value::Unit),
+        (Stdlib::Concat, xs.clone(), empty.clone()),
+        (Stdlib::Concat, empty.clone(), xs.clone()),
+        (Stdlib::Flat, Value::list(vec![xs.clone()]), Value::Unit),
+    ] {
+        assert!(exact_core_eval::same(&call(op, left, right).unwrap(), &xs));
+    }
+    let too_many = vec![Value::Unit; exact_plan::bytecode::MAX_LIST_STEPS as usize + 1];
+    assert_eq!(
+        call(Stdlib::Concat, empty, Value::list(too_many)),
+        Err(Trap::IterationLimit { pc: 10 })
+    );
 }
 
 #[test]

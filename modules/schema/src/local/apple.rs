@@ -448,12 +448,47 @@ fn background_modes(manifest: &Value) -> &[Value] {
 pub const REMOTE_NOTIFICATION: &str = "remote-notification";
 
 pub fn ios_remote_notification(manifest: &Value, plan: &exact_plan::Plan) -> Result<bool, String> {
-    let event = super::push_messages(plan);
-    if event && !approves(manifest, "notifications.push") {
+    let Some(event) = super::notification_event(plan, PUSH_MESSAGE) else {
+        return Ok(
+            requests_remote_notification(manifest) && approves(manifest, "notifications.push")
+        );
+    };
+    if !approves(manifest, "notifications.push") {
         return Err("Add notifications.push to app.json grants or remove pushmessage.".into());
     }
-    Ok(event
-        || (requests_remote_notification(manifest) && approves(manifest, "notifications.push")))
+    if !requests_remote_notification(manifest) {
+        return Err("Add remote-notification to host.ios.backgroundModes in app.json or remove pushmessage.".into());
+    }
+    // Contract inlines helpers that send. Reply handlers run in a later turn,
+    // outside the range of sends the delegate can wait for.
+    let sends = |action| {
+        exact_plan::bytecode::instructions_of(plan.code_at(plan.action(action).body))
+            .flatten()
+            .filter(|step| step.op == exact_plan::Opcode::Send)
+            .map(|step| {
+                (
+                    step.args[0] as usize,
+                    plan.str(exact_plan::StrId(step.args[1] as u32)),
+                )
+            })
+    };
+    for (index, name) in sends(event.action) {
+        if plan.fetch_named(name).is_none()
+            && plan.module_named(name).is_none()
+            && !exact_plan::host_owned_source(name)
+        {
+            return Err(format!("pushmessage cannot send to `{name}` before a window opens. Use a declared HTTP source or move this send to a window action."));
+        }
+        for (when, action) in [
+            ("then", plan.mutations[index].then),
+            ("on failed", plan.failure_action(index)),
+        ] {
+            if let Some((_, next)) = action.and_then(|id| sends(id).next()) {
+                return Err(format!("pushmessage cannot wait for `{next}` in the `{when}` handler after `{name}`. Send it in the push action or move it to a window action."));
+            }
+        }
+    }
+    Ok(true)
 }
 
 pub fn requests_remote_notification(manifest: &Value) -> bool {

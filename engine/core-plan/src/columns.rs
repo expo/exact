@@ -47,7 +47,7 @@ pub struct ColumnLink {
     #[cfg(not(exact_core_product))]
     pub authored: bool,
     /// Every node carries the `visibility` that it declares.
-    #[cfg(not(exact_core_product))]
+    #[cfg(any(not(exact_core_product), exact_canvas_visibility))]
     pub visibility: bool,
 }
 
@@ -59,10 +59,10 @@ impl ColumnLink {
         false
     }
 
-    pub(crate) fn visibility(&self) -> bool {
-        #[cfg(not(exact_core_product))]
+    pub fn visibility(&self) -> bool {
+        #[cfg(any(not(exact_core_product), exact_canvas_visibility))]
         return self.visibility;
-        #[cfg(exact_core_product)]
+        #[cfg(all(exact_core_product, not(exact_canvas_visibility)))]
         false
     }
 
@@ -94,7 +94,7 @@ pub const COLUMNS: ColumnLink = ColumnLink {
     lenient: false,
     #[cfg(not(exact_core_product))]
     authored: false,
-    #[cfg(not(exact_core_product))]
+    #[cfg(any(not(exact_core_product), exact_canvas_visibility))]
     visibility: false,
     kind: if cfg!(exact_confirm_leave)
         || support::FIELD_PAINT
@@ -472,10 +472,10 @@ fn authored_columns(p: &Plan) -> bool {
 #[inline(always)]
 pub(crate) fn column(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> Option<Lower> {
     match (b.kind, columns) {
-        #[cfg(not(exact_core_product))]
-        (BindingKind::Style, Some(c)) if c.visibility && crate::visibility::declaration(b) => {
-            Some(crate::authored::VISIBILITY)
-        }
+        #[cfg(any(not(exact_core_product), exact_canvas_visibility))]
+        (BindingKind::Style, Some(c)) if c.visibility && crate::visibility::declaration(b) => Some(
+            Lower::Column(crate::visibility::VISIBILITY_COLUMN, Kind::Str),
+        ),
         (BindingKind::Prop, Some(c)) => (c.kind)(b.id).map(|kind| Lower::Column(b.id, kind)),
         _ => None,
     }
@@ -534,9 +534,30 @@ impl ColumnLink {
     }
 
     /// This link for a host that hides any element by its `visibility`.
-    #[cfg(not(exact_core_product))]
+    #[cfg(not(exact_core_no_std))]
+    pub const fn with_canvas_visibility(self) -> Self {
+        Self {
+            state: |properties| {
+                let mut result = state(properties);
+                let Some(set) = properties.carried() else {
+                    return result;
+                };
+                let Some(Value::Str(word)) = set.get(crate::visibility::VISIBILITY_COLUMN) else {
+                    return result;
+                };
+                // The canvas skips a covered subtree after layout.
+                if word.with_str(crate::visibility::word) == Some(false) {
+                    result.authored.0 |= exact_scene::state::DISPLAYNONE;
+                }
+                result
+            },
+            ..self.with_visibility()
+        }
+    }
+
     pub const fn with_visibility(self) -> Self {
         Self {
+            #[cfg(any(not(exact_core_product), exact_canvas_visibility))]
             visibility: true,
             ..self
         }

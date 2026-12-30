@@ -94,7 +94,7 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             "Every file picker reads the current value of an expression such as `accept=kinds` each time it opens.",
         ),
         "webkitdirectory" => Some(
-            r#"On the web, Linux, iOS and macOS, `input type="file" webkitdirectory=true change=picked` lets a person choose a folder. The action receives every file in it that `accept` takes, and `relativePath` in each `Picked` is its path from that folder. On Android and Windows, use `multiple` to choose the files."#,
+            r#"On the web, Linux, Windows, iOS and macOS, `input type="file" webkitdirectory=true change=picked` lets a person choose a folder. The action receives every file in it that `accept` takes, and `relativePath` in each `Picked` is its path from that folder. On Android, use `multiple` to choose the files."#,
         ),
         "-exact-list-only" => Some(
             r#"On iOS, `input type="date" list="days" -exact-list-only=true` lets a person choose only marked days. Each enabled option in the datalist supplies a local `YYYY-MM-DD` within the field's bounds. The default is false."#,

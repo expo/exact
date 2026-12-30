@@ -106,3 +106,24 @@ fn a_button_in_a_fixed_arm_can_move_with_its_parent() {
     assert!(!guarded("fixed"));
     assert!(guarded("open"));
 }
+
+/// A leaf update patches one element through a parent that lists only it.
+#[test]
+fn a_held_patch_claims_only_the_children_its_parent_lists() {
+    let html = crate::expr_tests::build(
+        "component App:\n  state open = true\n  state draft = \"\"\n  action edit(v: string):\n    draft = v\n  action close:\n    open = false\n  view:\n    column:\n      button \"Close\" press=close\n      if open:\n        input value=draft input=edit aria-label=\"Draft\"\n      text draft\n",
+    )
+    .unwrap();
+    let start = html.find("const old=new Map;").unwrap();
+    let claim = &html[start..start + html[start..].find("let cursor=").unwrap()];
+    crate::tests::run_js(&format!(
+        "const gone=new Map,claim=(parent,rows)=>{{{claim}return old}};
+        const child=k=>({{dataset:{{k}}}}),a=child('a'),b=child('b'),again=child('a');
+        a.nextElementSibling=b;b.nextElementSibling=again;
+        const rows=[{{key:'a'}}];
+        if(claim({{children:[a],firstElementChild:a}},rows).get('a')!==a||gone.size)throw Error('left the listed child');
+        if(claim({{children:[a,b,again],firstElementChild:a}},rows).get('a')!==a)throw Error('lost the first of two');
+        const [first,second]=gone.keys();
+        if(first!==b||second!==again||gone.size!==2)throw Error('kept an element without a row');"
+    ));
+}

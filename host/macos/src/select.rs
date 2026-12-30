@@ -482,9 +482,7 @@ selection_flags! {
         contrast: true from selection::reads_resource(plan, "exactViewport", &["prefersContrast"]),
         color_differentiation: true from selection::reads_resource(plan, "exactViewport", &["differentiateWithoutColor"]),
         show_borders: true from selection::reads_resource(plan, "exactViewport", &["showBorders"]),
-        system_scheme: true derived(base.archive_plan.glass_availability || base.archive_plan.screen_turn || base.screen_reader || base.fullscreen || base.color_scheme
-            || base.reduced_motion || base.reduced_transparency || base.contrast
-            || base.color_differentiation || base.show_borders || !config.window.traffic_lights),
+        system_scheme: true derived(base.reads_screen() || base.reads_window_preferences()),
         default_focus: true from exact_core_plan::default_focus(plan),
         access_actions: true from exact_core_plan::access_actions(plan),
         access_details: true from exact_core_plan::access_details(plan),
@@ -1061,6 +1059,27 @@ impl SelectedPlan {
         self.archive_plan.list_selection || self.sidebar_list
     }
 
+    pub(crate) fn reads_screen(&self) -> bool {
+        self.archive_plan.screen_turn || self.archive_plan.glass_availability
+    }
+
+    pub(crate) fn reads_window_preferences(&self) -> bool {
+        self.screen_reader
+            || self.fullscreen
+            || self.color_scheme
+            || self.display_preferences() != 0
+            || self.hide_buttons
+    }
+
+    pub(crate) fn needs_window_geometry(&self, plan: &Plan) -> bool {
+        self.archive_plan.mac_margins
+            || self.page_zoom
+            || self.window_corners
+            || self.window_content_insets
+            || self.screen_insets
+            || selection::appkit_viewport(plan)
+    }
+
     /// The display settings that the app reads, in the bits of the preference report.
     pub(crate) fn display_preferences(&self) -> u32 {
         [
@@ -1093,7 +1112,7 @@ fn uses_button(plan: &Plan, look: &str) -> bool {
 
 pub(crate) enum Session {
     App,
-    /// A local collection, whose session takes no window readings.
+    /// A local collection.
     Origin,
     Account,
     Embedded,
@@ -1159,13 +1178,7 @@ pub(crate) fn select_with_modules(
         s.archive_plan.mac_margins = false;
         s.window_corners = false;
     }
-    s.viewport = s.archive_plan.mac_margins
-        || s.page_zoom
-        || s.system_scheme
-        || s.window_corners
-        || s.window_content_insets
-        || s.screen_insets
-        || selection::appkit_viewport(plan);
+    s.viewport = s.system_scheme || s.needs_window_geometry(plan);
     s.reorder = s.virtual_lists && selection::appkit::single_list_reorder(plan);
     s.pointer = s.reorder
         || s.archive_plan.pinch

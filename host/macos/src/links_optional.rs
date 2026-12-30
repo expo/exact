@@ -235,7 +235,13 @@ let macKeyFlags = SceneFlag.fieldKey
 "#] else r#"struct MacKeyListeners { var order: [UInt32] { [] } }
 @inline(__always) func syncMacKeyListeners(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, _ changed: Set<UInt32>, _ removed: [UInt32], _ reordered: Bool) {}
 "#);
-    if selected.viewport && !selected.origin {
+    if selected.viewport && (!selected.origin || selected.reads_screen()) {
+        if selected.origin {
+            let prefix = selected.view_prefix();
+            bindings! { header, swift, prefix;
+                true, "bool", "viewport_cover", "void *" => "let exact_session_viewport_cover";
+            }
+        }
         let opening = if selected.worker_engine {
             selected.opening_cover.to_string()
         } else {
@@ -250,7 +256,7 @@ let macKeyFlags = SceneFlag.fieldKey
             || selected.screen_insets
         {
             swift_sources!(swift; selected.archive_plan.mac_margins => [include_str!("../swift/ContainerMargins.swift")]);
-            let prefix = selected.session_prefix();
+            let prefix = selected.view_prefix();
             let scheme = optional(selected.system_scheme, "_and_preferences");
             let flags = optional(
                 selected.system_scheme,
@@ -311,6 +317,15 @@ let macKeyFlags = SceneFlag.fieldKey
             swift_sources!(swift; selected.archive_plan.screen_turn => [include_str!("../swift/ScreenOrientation.swift")]);
             swift_sources!(swift; selected.system_scheme => [include_str!("../swift/SystemScheme.swift")]
                 else include_str!("../swift/GeometryOnly.swift"));
+            swift_sources!(swift; selected.account.is_some() && selected.reads_screen() => [r#"@MainActor @_cdecl("exact_account_display") func accountDisplay(_ id: UInt64) -> UInt32 {
+  var reading = SchemeReading()
+  reading.read(fullscreen: false)
+  if let window = NSApp.windows.first(where: { ($0 as? ExactWindow)?.sessionView?.sessionId == id }) {
+    sampleOrientation(window, &reading)
+  }
+  return reading.display
+}
+"#]);
             swift_sources!(swift; display != 0 => [include_str!("../swift/DisplayPreferences.swift")]);
             swift_sources!(swift; display == 0 && selected.system_scheme => [r#"extension WindowSource { @inline(__always) func followDisplay() {} }
 "#]);

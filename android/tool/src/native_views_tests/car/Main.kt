@@ -17,6 +17,11 @@ private const val AUTO = "com.google.android.projection.gearhead"
 private const val SIGNER = "fdb00c43dbde8b51cb312aa81d3b5fa17713adb94b28f598d77f8eb89daceedf"
 
 fun main() {
+    val messages = dev.exact.car.CarMessagingService()
+    check(messages.onBind(Intent()) == null)
+    check(messages.onStartCommand(Intent(), 0, 23) == android.app.Service.START_NOT_STICKY)
+    check(messages.stopped == listOf(23))
+
     val service = ChargeCarService()
     val binder = service.onBind(Intent())
     /** Whether the app's code ran for a caller with this package and signer. */

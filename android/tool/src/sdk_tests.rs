@@ -262,7 +262,7 @@ fn exports_the_link_when_cargo_uses_an_external_target() {
         .unwrap()
         .encode();
     fs::write(&plan, &plan_bytes).unwrap();
-    let stage = |delivery| {
+    let stage = || {
         build::staged_hello_command(
             || {
                 let mut cargo = Command::new(env!("CARGO"));
@@ -275,7 +275,6 @@ fn exports_the_link_when_cargo_uses_an_external_target() {
             &workspace,
             Path::new("clang"),
             &plan,
-            delivery,
         )
         .unwrap()
     };
@@ -287,13 +286,8 @@ fn exports_the_link_when_cargo_uses_an_external_target() {
         let flags: Vec<_> = flags.to_str().unwrap().split('\x1f').collect();
         build::FIXED_TEXT.map(|setting| flags.contains(&setting))
     };
-    let command = stage(false);
+    let command = stage();
     assert_eq!(fixed_text(&command), [true; 2]);
-    assert_eq!(
-        fixed_text(&stage(true)),
-        [false; 2],
-        "an update can bring another plan"
-    );
     let code = |command: &Command| {
         command
             .get_envs()
@@ -306,7 +300,7 @@ fn exports_the_link_when_cargo_uses_an_external_target() {
     assert_eq!(code(&command), "paged");
     let row = contract::compile("type Row = { pin: bool = false }\ncomponent App:\n  state row = Row()\n  view:\n    text (row.pin ? \"yes\" : \"no\")\n").unwrap();
     fs::write(&plan, row.encode()).unwrap();
-    let command_with_state = stage(false);
+    let command_with_state = stage();
     assert_eq!(fixed_text(&command_with_state), [false; 2]);
     assert_eq!(code(&command_with_state), "paged+defaults");
     let shared = contract::compile(
@@ -319,10 +313,10 @@ component App:
     )
     .unwrap();
     fs::write(&plan, shared.encode()).unwrap();
-    assert_eq!(code(&stage(false)), "paged+functions");
+    assert_eq!(code(&stage()), "paged+functions");
     let repeated = contract::compile("component App:\n  state n = 2\n  view:\n    column:\n      let ids = range(n)\n      text `${ids.length}`\n      text `${ids.length}!`\n").unwrap();
     fs::write(&plan, repeated.encode()).unwrap();
-    assert_eq!(code(&stage(false)), "paged+shared");
+    assert_eq!(code(&stage()), "paged+shared");
     let scalars = contract::compile(
         r#"component App:
   state draft = ""
@@ -332,12 +326,12 @@ component App:
     )
     .unwrap();
     fs::write(&plan, scalars.encode()).unwrap();
-    assert_eq!(code(&stage(false)), "paged+scalars");
+    assert_eq!(code(&stage()), "paged+scalars");
     let dates =
         contract::compile("component App:\n  view:\n    text formatDate(0, 0, \"month\")\n")
             .unwrap();
     fs::write(&plan, dates.encode()).unwrap();
-    assert_eq!(code(&stage(false)), "paged+dates");
+    assert_eq!(code(&stage()), "paged+dates");
     use sha2::{Digest, Sha256};
     let snapshot = Path::new(
         command
