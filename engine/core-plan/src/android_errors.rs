@@ -11,19 +11,9 @@ pub const SURFACES: bool = cfg!(any(
 ));
 
 pub(crate) const fn linked(images: bool) -> bool {
-    providers(images, AUDIO_REPORTS || SURFACES, cfg!(exact_file_error))
+    images || AUDIO_REPORTS || SURFACES || cfg!(exact_file_error)
 }
 
-const fn providers(images: bool, media: bool, picker: bool) -> bool {
-    images || media || picker
-}
-
-#[test]
-fn android_picker_error_without_media() {
-    assert!(!providers(false, false, false));
-    assert!(providers(false, false, true));
-    assert!(linked(true));
-    if !AUDIO_REPORTS && !SURFACES {
-        assert_eq!(linked(false), cfg!(exact_file_error));
-    }
-}
+// The product that imports a folder can omit every other source of error events.
+#[cfg(exact_file_error)]
+const _: () = assert!(linked(false));

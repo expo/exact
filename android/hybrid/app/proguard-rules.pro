@@ -31,6 +31,7 @@
 -keep class exact.android.DescriptionKt
 -keep class exact.android.ExactPickerHost
 -keep class exact.android.FileInputHost
+-keep class exact.android.FileFoldersKt
 -keep class exact.android.ShowPickerKt
 -keep class exact.android.TimePickerKt
 -keep class exact.android.SelectHost

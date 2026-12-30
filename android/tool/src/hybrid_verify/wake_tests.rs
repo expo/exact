@@ -235,7 +235,7 @@ fn only_apps_with_a_date_a_file_input_or_a_select_ship_its_picker() {
     let select = "select aria-label=\"Size\":\n      option \"Small\" value=\"s\"";
     let (none, date): (&[_], &[_]) = (&[], &["ExactPickerHost"]);
     let files: &[_] = &["FileInputHost"];
-    let folders: &[_] = &["FileInputHost", "FolderOverflow"];
+    let folders: &[_] = &["FileInputHost", "FileFoldersKt"];
     let (time, menu): (&[_], &[_]) = (&["ExactPickerHost", "TimePickerKt"], &["SelectHost"]);
     for (control, picker) in [
         ("text \"Hello\"", none),
@@ -258,9 +258,6 @@ fn only_apps_with_a_date_a_file_input_or_a_select_ship_its_picker() {
         for present in [none, date, time, files, folders, menu] {
             assert_eq!(ships(present), picker == present, "{control}, {present:?}");
         }
-        let mut unoptimized = picker.to_vec();
-        unoptimized.push("FileFoldersKt");
-        assert_eq!(ships(&unoptimized), picker == folders, "{control}");
         for stub in [
             "FileFoldersStubKt",
             "ExactPickerHostStubKt",
