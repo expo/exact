@@ -8,6 +8,7 @@ use std::thread;
 
 struct ServerState {
     current_revision: String,
+    unexpected: Vec<String>,
 }
 
 fn start_mock_dev_server() -> (u16, Arc<Mutex<ServerState>>) {
@@ -15,6 +16,7 @@ fn start_mock_dev_server() -> (u16, Arc<Mutex<ServerState>>) {
     let port = listener.local_addr().unwrap().port();
     let state = Arc::new(Mutex::new(ServerState {
         current_revision: "rev-1".into(),
+        unexpected: vec![],
     }));
     let shared = Arc::clone(&state);
     thread::spawn(move || {
@@ -69,7 +71,10 @@ fn start_mock_dev_server() -> (u16, Arc<Mutex<ServerState>>) {
                     shared.lock().unwrap().current_revision = "rev-3".into();
                     (200, "text/plain", b"ok".to_vec())
                 }
-                _ => (404, "text/plain", b"Not Found".to_vec()),
+                _ => {
+                    shared.lock().unwrap().unexpected.push(target.to_string());
+                    (404, "text/plain", b"Not Found".to_vec())
+                }
             };
             let mut out = stream;
             let reason = if status == 200 { "OK" } else { "Not Found" };
@@ -87,7 +92,7 @@ fn start_mock_dev_server() -> (u16, Arc<Mutex<ServerState>>) {
 /// Check the revision, page and transport after a refused replacement.
 #[cfg(target_os = "macos")]
 fn check_replacement(device: &exact_apple_tool::simulator::Simulator) {
-    let (port, _state) = start_mock_dev_server();
+    let (port, state) = start_mock_dev_server();
     let dir = tempfile::tempdir().unwrap();
     let harness = dir.path().join("Harness.swift");
     std::fs::write(
@@ -98,6 +103,13 @@ import UIKit
 
 func argument(_ name: String) -> String? {{ name == "--host-socket" ? "driver" : nil }}
 
+final class PollDelegate: NSObject, URLSessionDelegate {{
+  let invalidation = AsyncStream<Void>.makeStream()
+  func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) {{
+    invalidation.continuation.finish()
+  }}
+}}
+
 final class SessionView: UIView {{
   var session = UnsafeMutableRawPointer(bitPattern: 1)
   var failure: String?
@@ -105,7 +117,8 @@ final class SessionView: UIView {{
   var refusesOpen = false
   var interactiveLocation = ""
   var transport = NSObject()
-  func openInteractive(_ path: String) {{
+  func openInteractive(_ path: String, staging: Bool = false) {{
+    if staging {{ removeFromSuperview() }}
     if refusesOpen {{ failure = "open refused" }}
     else {{ interactiveLocation = path }}
   }}
@@ -147,7 +160,12 @@ class ScreenController: UIViewController {{
 struct LiveReloadCheck {{
   @MainActor static func main() async {{
     let base = URL(string: "http://127.0.0.1:{port}")!
-    let reloader = LiveDevReloader()
+    let delegate = PollDelegate()
+    let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+    let reloader = LiveDevReloader(session: session)
+    for bad in ["../other", "a/b", "rev?query", "rev#fragment", "a%2fb"] {{
+      _ = await reloader.fetchCompleteRevision(base: base, expectedRevision: bad)
+    }}
     var commits: [LiveDevRevision] = []
 
     // 1. Complete revision 1 commits both plan and bytecode.
@@ -210,6 +228,7 @@ struct LiveReloadCheck {{
     check(screen.sessions.first?.interactiveLocation == "/detail?q=1", "lost current page")
     check(screen.sessions.first?.transport !== transport, "reused retired transport")
     check(old.disposed && old.superview == nil, "kept replaced session")
+    check(screen.sessions.first?.superview === screen.view, "left the new session detached")
     precondition(failures.isEmpty, failures.joined(separator: ", "))
     precondition(ok3, "rev-3 should recover and commit")
     precondition(commits.count == 2, "expected 2 commits total after rev-3")
@@ -217,6 +236,8 @@ struct LiveReloadCheck {{
     precondition(reloader.currentRevision?.plan == Data("EXPL-plan-3".utf8))
     precondition(reloader.currentRevision?.ibc == Data("IBC0-code-3".utf8))
 
+    reloader.stop()
+    for await _ in delegate.invalidation.stream {{}}
     print("LIVE_RELOAD_CHECK_PASS")
   }}
 }}
@@ -279,6 +300,8 @@ struct LiveReloadCheck {{
     );
 
     let spawn = device.run_probe(&binary).unwrap();
+    let unexpected = &state.lock().unwrap().unexpected;
+    assert!(unexpected.is_empty(), "unexpected requests {unexpected:?}");
     let stdout = String::from_utf8_lossy(&spawn.stdout);
     let stderr = String::from_utf8_lossy(&spawn.stderr);
     assert!(
@@ -288,7 +311,7 @@ struct LiveReloadCheck {{
 }
 
 /// Run the Swift probe and the stamped host on the same device. The host must post V0,
-/// V1-r1 and V3-r3 in order, skipping the revision whose bytecode is missing.
+/// V1-r1 and V3-r3 once each, even with a duplicate, missing bytecode and a refused plan.
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "builds and launches the stamped resident iOS host on an isolated simulator"]
@@ -299,8 +322,37 @@ fn stamped_resident_host_live_reloads_refuses_partial_and_recovers() {
     use std::time::Duration;
 
     fn app_contract(origin: &str, seed: &str) -> String {
+        let color = if seed == "v1" { "#00ff00" } else { "#ff0000" };
         format!(
-            "type Saved = {{\n  saved: string,\n}}\napi desk:\n  url \"{origin}\"\n  source save(word: string) -> Saved:\n    post \"/save\"\n    body json\ncomponent App:\n  resource loud = shout(\"{seed}\") as shape string\n  mutation saved as shape Saved\n  task record when loud != \"\":\n    after(1, keep)\n  action keep:\n    send saved = desk.save(loud)\n  view:\n    text loud overflow-wrap=\"anywhere\"\n"
+            r#"type Saved = {{
+  saved: string,
+}}
+api desk:
+  url "{origin}"
+  source save(word: string) -> Saved:
+    post "/save"
+    body json
+routes nav:
+  home "/" Home:
+    sheet "/sheet" modal Sheet
+component App:
+  resource loud = shout("{seed}") as shape string
+  mutation saved as shape Saved
+  task record when loud != "":
+    after(1, keep)
+  action keep:
+    send saved = desk.save(loud)
+  view:
+    main width="100%" height="100%":
+      outlet
+component Home(visitId: string):
+  view:
+    text "Home"
+component Sheet(visitId: string):
+  view:
+    view width=200 height=200 background-color="{color}":
+      text "Sheet {seed}"
+"#
         )
     }
 
@@ -342,10 +394,7 @@ fn stamped_resident_host_live_reloads_refuses_partial_and_recovers() {
 
     struct LiveState {
         revision: String,
-        rev1: (Vec<u8>, Vec<u8>, Vec<u8>),
-        rev2_plan: Vec<u8>,
-        rev2_sites: Vec<u8>,
-        rev3: (Vec<u8>, Vec<u8>, Vec<u8>),
+        pairs: [(Vec<u8>, Vec<u8>, Vec<u8>); 4],
     }
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -358,18 +407,14 @@ fn stamped_resident_host_live_reloads_refuses_partial_and_recovers() {
         .unwrap();
     let work = work.path();
     let app_v0 = work.join("app-v0");
-    let _ = compile_pair(&app_v0, &origin, "v0", "");
+    let bundled = compile_pair(&app_v0, &origin, "v0", "");
     let rev1 = compile_pair(&work.join("app-v1"), &origin, "v1", "-r1");
-    let (rev2_plan, rev2_sites, _rev2_ibc) =
-        compile_pair(&work.join("app-v2"), &origin, "v2", "-r2");
+    let rev2 = compile_pair(&work.join("app-v2"), &origin, "v2", "-r2");
     let rev3 = compile_pair(&work.join("app-v3"), &origin, "v3", "-r3");
 
     let state = Arc::new(Mutex::new(LiveState {
         revision: String::new(),
-        rev1,
-        rev2_plan,
-        rev2_sites,
-        rev3,
+        pairs: [bundled, rev1, rev2, rev3],
     }));
     let (tx, rx) = mpsc::channel::<String>();
     let shared = Arc::clone(&state);
@@ -405,37 +450,53 @@ fn stamped_resident_host_live_reloads_refuses_partial_and_recovers() {
                 (200, "application/json", br#"{"saved":"yes"}"#.to_vec())
             } else {
                 let mut guard = shared.lock().unwrap();
-                match path {
-                    "/__exact_dev/ios/version" => (200, "text/plain", guard.revision.as_bytes().to_vec()),
-                    "/__exact_dev/ios/rev-1/manifest.json" => (
-                        200,
-                        "application/json",
-                        br#"{"revision":"rev-1","plan":"/__exact_dev/ios/rev-1/ios.plan","sites":"/__exact_dev/ios/rev-1/ios.sites","ibc":"/__exact_dev/ios/rev-1/ios.ibc"}"#.to_vec(),
-                    ),
-                    "/__exact_dev/ios/rev-1/ios.plan" => (200, "application/octet-stream", guard.rev1.0.clone()),
-                    "/__exact_dev/ios/rev-1/ios.sites" => (200, "application/octet-stream", guard.rev1.1.clone()),
-                    "/__exact_dev/ios/rev-1/ios.ibc" => (200, "application/octet-stream", guard.rev1.2.clone()),
-                    "/__exact_dev/ios/rev-2/manifest.json" => (
-                        200,
-                        "application/json",
-                        br#"{"revision":"rev-2","plan":"/__exact_dev/ios/rev-2/ios.plan","sites":"/__exact_dev/ios/rev-2/ios.sites","ibc":"/__exact_dev/ios/rev-2/ios.ibc"}"#.to_vec(),
-                    ),
-                    "/__exact_dev/ios/rev-2/ios.plan" => (200, "application/octet-stream", guard.rev2_plan.clone()),
-                    "/__exact_dev/ios/rev-2/ios.sites" => (200, "application/octet-stream", guard.rev2_sites.clone()),
-                    "/__exact_dev/ios/rev-2/ios.ibc" => {
-                        guard.revision = "rev-3".into();
-                        let _ = tx.send("missing bytecode".into());
-                        (404, "text/plain", b"Not Found".to_vec())
+                if path == "/__exact_dev/ios/version" {
+                    if guard.revision == "refused" {
+                        let _ = tx.send(format!("after refusal {target}"));
+                        guard.revision = "rev-1".into();
+                    } else if target.ends_with("?rev-0") && guard.revision == "rev-0" {
+                        guard.revision = "rev-1".into();
                     }
-                    "/__exact_dev/ios/rev-3/manifest.json" => (
-                        200,
-                        "application/json",
-                        br#"{"revision":"rev-3","plan":"/__exact_dev/ios/rev-3/ios.plan","sites":"/__exact_dev/ios/rev-3/ios.sites","ibc":"/__exact_dev/ios/rev-3/ios.ibc"}"#.to_vec(),
-                    ),
-                    "/__exact_dev/ios/rev-3/ios.plan" => (200, "application/octet-stream", guard.rev3.0.clone()),
-                    "/__exact_dev/ios/rev-3/ios.sites" => (200, "application/octet-stream", guard.rev3.1.clone()),
-                    "/__exact_dev/ios/rev-3/ios.ibc" => (200, "application/octet-stream", guard.rev3.2.clone()),
-                    _ => (404, "text/plain", b"Not Found".to_vec()),
+                    (200, "text/plain", guard.revision.as_bytes().to_vec())
+                } else {
+                    let (prefix, file) = path.rsplit_once('/').unwrap();
+                    let id = prefix.rsplit('/').next().unwrap();
+                    let pair = match id {
+                        "rev-0" => &guard.pairs[0],
+                        "rev-1" => &guard.pairs[1],
+                        "rev-2" | "bad" => &guard.pairs[2],
+                        "rev-3" => &guard.pairs[3],
+                        _ => continue,
+                    };
+                    let bytes = "application/octet-stream";
+                    match file {
+                        "manifest.json" => (
+                            200,
+                            "application/json",
+                            serde_json::to_vec(&serde_json::json!({
+                                "revision": id,
+                                "plan": format!("{prefix}/ios.plan"),
+                                "sites": format!("{prefix}/ios.sites"),
+                                "ibc": format!("{prefix}/ios.ibc"),
+                            }))
+                            .unwrap(),
+                        ),
+                        "ios.plan" if id == "bad" => (200, bytes, b"EXPL".to_vec()),
+                        "ios.plan" => (200, bytes, pair.0.clone()),
+                        "ios.sites" => (200, bytes, pair.1.clone()),
+                        "ios.ibc" if id == "rev-2" => {
+                            guard.revision = "bad".into();
+                            let _ = tx.send("missing bytecode".into());
+                            (404, "text/plain", b"Not Found".to_vec())
+                        }
+                        "ios.ibc" if id == "bad" => {
+                            let ibc = pair.2.clone();
+                            guard.revision = "refused".into();
+                            (200, bytes, ibc)
+                        }
+                        "ios.ibc" => (200, bytes, pair.2.clone()),
+                        _ => (404, "text/plain", b"Not Found".to_vec()),
+                    }
                 }
             };
             let mut out = stream;
@@ -450,7 +511,8 @@ fn stamped_resident_host_live_reloads_refuses_partial_and_recovers() {
     });
 
     std::env::set_var("EXACT_IOS_LIVE_SERVER", &origin);
-    assert!(Resident::live_server(true).is_none());
+    assert!(Resident::live_server(true, false).is_none());
+    assert!(Resident::live_server(false, true).is_none());
     Resident::preflight_interactive("dev-interactive", &app_v0).unwrap();
     let publication = Resident::launch_live("dev-interactive", &work.join("out"), &app_v0).unwrap();
     std::env::remove_var("EXACT_IOS_LIVE_SERVER");
@@ -461,7 +523,7 @@ fn stamped_resident_host_live_reloads_refuses_partial_and_recovers() {
     check_replacement(&device);
     device.install(&publication).unwrap();
     device
-        .start(&publication, &["--interactive", "--url", "exact3:///"])
+        .start(&publication, &["--interactive", "--url", "exact3:///sheet"])
         .unwrap();
 
     let v0 = rx
@@ -469,21 +531,50 @@ fn stamped_resident_host_live_reloads_refuses_partial_and_recovers() {
         .expect("bundled v0 did not post");
     assert_eq!(v0, "V0");
 
-    // 1. Publish rev-1 (complete pair): host reloads and posts "V1-r1".
-    state.lock().unwrap().revision = "rev-1".into();
+    // The first poll finds the bundled revision. Opening it again would post V0 twice.
+    state.lock().unwrap().revision = "rev-0".into();
     let v1 = rx
         .recv_timeout(Duration::from_secs(15))
         .expect("rev-1 did not reload and post");
     assert_eq!(v1, "V1-r1");
 
-    // 2. Publish rev-2 (plan 200, ibc 404): host must refuse and NOT post any mixed/new write.
+    // A missing bytecode response must leave the running pair intact.
     state.lock().unwrap().revision = "rev-2".into();
     assert_eq!(
         rx.recv_timeout(Duration::from_secs(15)).unwrap(),
         "missing bytecode"
     );
 
-    // The server offered revision 3 as soon as it refused the bytecode. Its write must be next.
+    // EXPL passes the header check. The host must reject the truncated plan and keep rev-1.
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(15)).unwrap(),
+        "after refusal /__exact_dev/ios/version?rev-1"
+    );
+    // Only rev-1 has a green sheet. An old presenter or a refusal label would cover it.
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let shot = device
+            .screenshot(work.join("sheet.png").to_str().unwrap())
+            .unwrap();
+        let mut reader = png::Decoder::new(BufReader::new(std::fs::File::open(shot).unwrap()))
+            .read_info()
+            .unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        let green = pixels[..info.buffer_size()]
+            .chunks_exact(info.color_type.samples())
+            .filter(|p| p[0] < 100 && p[1] > 200 && p[2] < 100)
+            .take(10_000)
+            .count();
+        if green == 10_000 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "rev-1 sheet is missing after refusal"
+        );
+    }
+    state.lock().unwrap().revision = "rev-3".into();
     let v3 = rx
         .recv_timeout(Duration::from_secs(15))
         .expect("rev-3 did not recover and post");

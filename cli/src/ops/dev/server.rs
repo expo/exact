@@ -207,7 +207,7 @@ impl DevServer {
         let gen = self.generation;
         let mut revision = format!("{}-{gen}", self.run_id);
         let out = self.run_root.join(format!("gen-{gen}"));
-        let (envelope, source_paths) = self.session.build_observed(&exact_static_web::Build {
+        let (envelope, mut source_paths) = self.session.build_observed(&exact_static_web::Build {
             app: self.app.clone(),
             out: out.clone(),
             development: true,
@@ -246,22 +246,30 @@ impl DevServer {
             .ios_compiler
             .as_deref_mut()
             .filter(|_| passed)
-            .and_then(|compiler| compile_ios_revision(compiler, &self.app, &revision));
+            .and_then(|compiler| {
+                let (candidate, paths) = compiler.observe_source_paths(|compiler| {
+                    compile_ios_revision(compiler, &self.app, &revision)
+                });
+                source_paths.extend(paths);
+                source_paths.extend(exact_js_ts_build::calls::watch_inputs(&self.app));
+                candidate
+            })
+            .filter(|candidate| {
+                force
+                    || active.ios_revisions.last().is_none_or(|prev| {
+                        prev.plan != candidate.plan
+                            || prev.ibc != candidate.ibc
+                            || prev.sites != candidate.sites
+                    })
+            });
         let mut next = ActiveState {
-            revision: revision.clone(),
             retained: active.retained.clone(),
             ios_revisions: active.ios_revisions.clone(),
             ..ActiveState::default()
         };
-        let ios_changed = ios_candidate.as_ref().is_some_and(|cand| {
-            active.ios_revisions.last().is_none_or(|prev| {
-                prev.plan != cand.plan || prev.ibc != cand.ibc || prev.sites != cand.sites
-            })
-        });
         let same = if passed {
             let shown = active.retained.last();
-            !ios_changed
-                && active.error_html.is_none()
+            active.error_html.is_none()
                 && shown.is_some_and(|shown| same_tree(shown, &out).unwrap_or(false))
         } else {
             let _ = fs::remove_dir_all(&out);
@@ -272,25 +280,30 @@ impl DevServer {
             next.error_html = Some(render_error_page(&summary));
             next.error_html == active.error_html
         };
-        let repeated = same && !force && warnings == self.warnings;
+        let publish_web = force || !same;
+        let repeated = !publish_web && warnings == self.warnings;
         self.warnings.clone_from(&warnings);
         // A refused build leaves the assets of the last good one in use.
         if passed {
-            let unshown = (same && !force).then(|| out.clone());
+            let unshown = (!publish_web).then(|| out.clone());
             let old = std::mem::replace(&mut self.unshown, unshown);
             let _ = old.map(fs::remove_dir_all);
         }
-        if same && !force {
+        if !publish_web {
             revision.clone_from(&active.revision);
-        } else {
-            if passed {
+        }
+        if publish_web || ios_candidate.is_some() {
+            next.revision.clone_from(&revision);
+            if !publish_web {
+                next.routes.clone_from(&active.routes);
+            } else if passed {
                 next.routes = read_routes(&out);
                 next.retained.push(out);
-                if let Some(ios) = ios_candidate {
-                    next.ios_revisions.push(Arc::new(ios));
-                    if next.ios_revisions.len() > 4 {
-                        next.ios_revisions.remove(0);
-                    }
+            }
+            if let Some(ios) = ios_candidate {
+                next.ios_revisions.push(Arc::new(ios));
+                if next.ios_revisions.len() > 4 {
+                    next.ios_revisions.remove(0);
                 }
             }
             let expired = (next.retained.len() > 2).then(|| next.retained.remove(0));

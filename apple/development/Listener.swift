@@ -34,7 +34,7 @@ extension SessionView {
     session.map { session in stringBytes { exact_session_url(session, $0) } } ?? ""
   }
 
-  func openInteractive(_ location: String) {
+  func openInteractive(_ location: String, staging: Bool = false) {
     guard let session else { return }
     do { try sizeOpeningScene(self) } catch { return refuse(String(describing: error)) }
     let covered = viewportCover
@@ -48,6 +48,8 @@ extension SessionView {
       guard exact_session_live_clock(session, { hostNow() }) else { return refuse(sessionError()) }
       wake.live = true
     }
+    // Measure in the window, then keep the first frame off the old session's presenter.
+    if staging { removeFromSuperview() }
     pumpAppTransport(self)
     take()
   }

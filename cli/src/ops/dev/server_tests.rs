@@ -815,5 +815,81 @@ fn ios_poll_skips_a_web_build_with_a_broken_ios_import() {
     write("card.ios.contract", &card.replace("First", "Third"));
     let third = server.refresh();
     assert!(third.passed, "{}", third.summary);
-    assert_eq!(request(&server, "GET", &poll, "").2, third.revision);
+    let repaired = request(&server, "GET", &poll, "").2;
+    assert_ne!(repaired, first.revision);
+    let manifest = format!("/__exact_dev/ios/{repaired}/manifest.json");
+    assert_eq!(request(&server, "GET", &manifest, "").0, 200);
+    assert_eq!(third.revision, second.revision);
+}
+
+#[test]
+fn ios_publication_watches_platform_imports_and_skips_web_only_edits() {
+    use super::super::{report_build, InputWatch};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let app = root.join("app");
+    fs::create_dir_all(app.join("node_modules/details")).unwrap();
+    fs::create_dir_all(root.join("node_modules/suffix")).unwrap();
+    let write = |file: &str, text: &str| fs::write(app.join(file), text).unwrap();
+    write("../package.json", r#"{"workspaces":["app"]}"#);
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.ioswatch","name":"Watch"}}"#,
+    );
+    write(
+        "app.contract",
+        "use Card from \"./card.contract\" by platform\ncomponent App:\n  view:\n    Card()\n",
+    );
+    let card = "component Card:\n  view:\n    text \"First\"\n";
+    write("card.contract", card);
+    write(
+        "card.ios.contract",
+        r#"use Detail from "details"
+component Card:
+  resource word = shout("hi") as shape string
+  view:
+    column:
+      Detail()
+      text word
+"#,
+    );
+    write(
+        "node_modules/details/package.json",
+        r#"{"name":"details","version":"1.0.0","exports":"./detail.contract"}"#,
+    );
+    let detail = "node_modules/details/detail.contract";
+    write(detail, "component Detail:\n  view:\n    text \"First\"\n");
+    write("app.ts", "import { suffix } from 'suffix';\nexport const shout = (word: string): string => word + suffix;\n");
+    write(
+        "../node_modules/suffix/package.json",
+        r#"{"name":"suffix","version":"1.0.0","main":"index.ts"}"#,
+    );
+    let suffix = "../node_modules/suffix/index.ts";
+    write(suffix, "export const suffix = '!';\n");
+
+    let mut inputs = InputWatch::new(&app);
+    inputs.opens(Some("web"));
+    let mut server = DevServer::bind(app.clone(), Some(0), false).unwrap();
+    server.ios_compiler = Some(Box::new(contract::CompileSession::new()));
+    let mut publish = |manual| {
+        inputs.rebuild(manual, |watch| {
+            let outcome = server.refresh();
+            assert!(outcome.passed, "{}", outcome.summary);
+            report_build(watch, outcome);
+        });
+        let active = server.state.active.lock().unwrap();
+        (active.revision.clone(), active.version(true).to_owned())
+    };
+    let (web, first) = publish(true);
+    assert!(!first.is_empty());
+    write("card.contract", &card.replace("First", "Browser"));
+    let (edited, second) = publish(false);
+    assert_ne!(web, edited);
+    assert_eq!(second, first, "web-only edit reloaded iOS");
+    write(detail, "component Detail:\n  view:\n    text \"Edited\"\n");
+    let (current, third) = publish(false);
+    assert_ne!(third, second, "missed iOS-only Contract package");
+    assert_eq!(current, edited, "iOS-only edit reloaded the browser");
+    write(suffix, "export const suffix = '!!!!';\n");
+    assert_ne!(publish(false).1, third, "missed hoisted TypeScript package");
 }

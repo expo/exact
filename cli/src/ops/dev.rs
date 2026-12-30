@@ -666,7 +666,7 @@ impl IosRunner {
         // The HTTP client owns automatic reloads. A manual rebuild clears running.
         if self.current.is_some()
             && self.running.is_some()
-            && Resident::live_server(self.preview.is_some()).is_some()
+            && self.listener.is_none()
             && self.launched_pid.is_some_and(pid_alive)
         {
             return Ok(());
@@ -843,7 +843,11 @@ impl IosRunner {
         let listener = make_listener(
             cfg!(unix)
                 && publication.is_some()
-                && Resident::live_server(self.preview.is_some()).is_none(),
+                && Resident::live_server(
+                    self.preview.is_some(),
+                    bundle.join("canvas-drawers.json").is_file(),
+                )
+                .is_none(),
         )?;
         let socket = listener_socket(&listener);
         interactive::boot_and_raise(&sim)?;

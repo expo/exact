@@ -859,7 +859,7 @@ pub(super) fn stamp_with<'a>(
     opts.start_location = opts.start_location.filter(|_| plan.router.is_some());
     module_pack::compile_host_icons(&manifest, app, "iphonesimulator", &bundle, &mut opts)?;
     if interactive {
-        if let Some(live) = resident::Resident::live_server(preview) {
+        if let Some(live) = resident::Resident::live_server(preview, kind.draws()) {
             opts.info_keys
                 .insert("ExactLiveDevServer".into(), serde_json::Value::String(live));
         }

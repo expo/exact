@@ -8,6 +8,15 @@ struct LiveDevRevision {
   let plan: Data
   let sites: Data
   let ibc: Data?
+
+  var matchesBundle: Bool {
+    func bundled(_ file: String) -> Data? {
+      try? Data(
+        contentsOf: Bundle.main.bundleURL.appendingPathComponent(file), options: .mappedIfSafe)
+    }
+    return plan == bundled("hello.plan") && sites == bundled("hello.sites")
+      && ibc == bundled("app.ibc")
+  }
 }
 
 /// Polls a local Exact dev server for paired iOS plan and bytecode revisions.
@@ -88,6 +97,7 @@ final class LiveDevReloader {
   func stop() {
     pollTask?.cancel()
     pollTask = nil
+    session.invalidateAndCancel()
   }
 
   private struct Manifest: Decodable {
@@ -112,6 +122,9 @@ final class LiveDevReloader {
   /// Fetch one complete revision (manifest, plan, and any required bytecode).
   /// Returns nil without mutating `active` if any required artifact is missing, mismatched, or invalid.
   func fetchCompleteRevision(base: URL, expectedRevision: String) async -> LiveDevRevision? {
+    guard !expectedRevision.isEmpty,
+      expectedRevision.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") })
+    else { return nil }
     let prefix = "/__exact_dev/ios/\(expectedRevision)/"
     func artifact(_ name: String, magic: [UInt8]? = nil) async -> Data? {
       guard let url = URL(string: base.absoluteString + prefix + name) else { return nil }
@@ -134,16 +147,14 @@ final class LiveDevReloader {
     return LiveDevRevision(id: manifest.revision, plan: plan, sites: sites, ibc: ibc)
   }
 
-  /// Attempt one poll step. Commits `active` and invokes `onCommit` only when the full revision
-  /// succeeds. A failed fetch or failed commit leaves the previous `active` revision untouched.
+  /// The initial revision can acknowledge the running bundle without replacing the session.
   @discardableResult
   func pollOnce(
     base: URL,
     onCommit: @MainActor (LiveDevRevision) -> Bool
   ) async -> Bool {
     let prev = active?.id ?? ""
-    let query = prev.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-    guard let versionURL = URL(string: "\(base.absoluteString)/__exact_dev/ios/version?\(query)"),
+    guard let versionURL = URL(string: "\(base.absoluteString)/__exact_dev/ios/version?\(prev)"),
       let data = await fetchBytes(versionURL),
       let rev = String(data: data, encoding: .utf8)?.trimmingCharacters(
         in: .whitespacesAndNewlines),
@@ -155,6 +166,7 @@ final class LiveDevReloader {
     }
     let previous = active
     active = candidate
+    if previous == nil && candidate.matchesBundle { return true }
     if !onCommit(candidate) {
       active = previous
       return false
@@ -213,7 +225,7 @@ extension ScreenController {
       prepareAppTransport(self, restartingAt: path)
       mountSessions(index..<(index + 1), location: path) { _ in old.frame }
       let next = sessions[index]
-      if next.failure == nil { next.openInteractive(path) }
+      if next.failure == nil { next.openInteractive(path, staging: true) }
       if next.session == nil || next.failure != nil {
         retire(sessions)
         sessions = previous
@@ -221,6 +233,8 @@ extension ScreenController {
       }
     }
     retire(previous)
+    // didMoveToWindow attaches the navigation stacks and presents waiting sheets.
+    for session in sessions { view.addSubview(session) }
     return true
   }
 

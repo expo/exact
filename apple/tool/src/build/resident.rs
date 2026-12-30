@@ -29,9 +29,9 @@ pub struct InteractivePreview {
 
 pub struct Resident;
 impl Resident {
-    /// Only an interactive app root can follow the dev server's revisions.
-    pub fn live_server(preview: bool) -> Option<String> {
-        if preview {
+    /// Previews and Canvas hosts read their plan from the stamped bundle.
+    pub fn live_server(preview: bool, draws: bool) -> Option<String> {
+        if preview || draws {
             return None;
         }
         std::env::var("EXACT_IOS_LIVE_SERVER")
