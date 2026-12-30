@@ -75,41 +75,6 @@ impl Drop for Live {
 }
 
 impl Live {
-    fn mount(
-        node: u32,
-        generation: u32,
-        name: String,
-        args: Vec<u8>,
-        pans: u32,
-        wake: Wake,
-    ) -> (Self, Out) {
-        let inbox = Arc::new(Inbox::default());
-        inbox.push(Pass::Args(args.clone()));
-        let (send, replies) = mpsc::channel();
-        let out = Out {
-            name: name.clone(),
-            send,
-            wake,
-        };
-        let live = Self {
-            node,
-            generation,
-            name,
-            args,
-            inbox,
-            replies,
-            pans,
-            focused: false,
-            shown: false,
-            captured: false,
-            last: None,
-            keys: Vec::new(),
-            pending: false,
-            ended: false,
-        };
-        (live, out)
-    }
-
     fn focus(&mut self, focused: bool) {
         if self.focused == focused {
             return;
@@ -132,7 +97,18 @@ impl Live {
     }
 }
 
+#[cfg(feature = "outside")]
+fn reader((folder, grants): (std::path::PathBuf, String)) -> thread::OpenFile {
+    Arc::new(move |name| {
+        exact_fs::open_granted_file(&folder, &grants, name).map_err(|error| match error {
+            exact_fs::FsError::Denied { .. } => thread::FileError::Denied,
+            _ => thread::FileError::Unavailable,
+        })
+    })
+}
+
 pub(super) struct Canvases {
+    open_file: Option<thread::OpenFile>,
     library: Option<super::SurfaceLibrary>,
     minimized: bool,
     live: Vec<Live>,
@@ -142,19 +118,59 @@ pub(super) struct Canvases {
 }
 
 impl Canvases {
-    pub fn new(
-        wake: Wake,
-        library: Option<super::SurfaceLibrary>,
-        #[cfg(feature = "canvas-capture")] files: Option<([std::path::PathBuf; 3], String)>,
-    ) -> Self {
+    pub fn new(wake: Wake, calls: &impl Sources) -> Self {
         Self {
-            library,
+            library: calls.surface_library(),
+            #[cfg(feature = "outside")]
+            open_file: calls
+                .preview_files()
+                .filter(|(_, grants)| !grants.is_empty())
+                .map(reader),
+            #[cfg(not(feature = "outside"))]
+            open_file: None,
             minimized: false,
             live: Vec::new(),
             #[cfg(feature = "canvas-capture")]
-            writer: super::canvas_capture::Writer::new(files, wake.clone()),
+            writer: super::canvas_capture::Writer::new(calls.capture_files(), wake.clone()),
             wake,
         }
+    }
+
+    fn mount(
+        &self,
+        node: u32,
+        generation: u32,
+        name: String,
+        args: Vec<u8>,
+        pans: u32,
+    ) -> (Live, Out) {
+        let mut inbox = Inbox::default();
+        inbox.open_file = self.open_file.clone();
+        let inbox = Arc::new(inbox);
+        inbox.push(Pass::Args(args.clone()));
+        let (send, replies) = mpsc::channel();
+        let out = Out {
+            name: name.clone(),
+            send,
+            wake: self.wake.clone(),
+        };
+        let live = Live {
+            node,
+            generation,
+            name,
+            args,
+            inbox,
+            replies,
+            pans,
+            focused: false,
+            shown: false,
+            captured: false,
+            last: None,
+            keys: Vec::new(),
+            pending: false,
+            ended: false,
+        };
+        (live, out)
     }
 
     #[cfg(feature = "canvas-capture")]
@@ -260,8 +276,7 @@ impl Canvases {
                     .surface_engine()
                     .surface_pans(node, generation)
                     .unwrap_or(0);
-                let (live, out) =
-                    Live::mount(node, generation, name, args, pans, self.wake.clone());
+                let (live, out) = self.mount(node, generation, name, args, pans);
                 let worker = live.inbox.clone();
                 if self.live.iter().filter(|l| !l.ended).count() >= 4 {
                     out.say(Said::Failed(format!(
@@ -495,6 +510,10 @@ pub(super) fn physical(lparam: isize) -> Option<&'static str> {
     display::keymap::key(code, false).map(|(code, _)| code)
 }
 
+#[cfg(all(test, feature = "outside"))]
+#[path = "surface_files.rs"]
+mod surface_files;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -516,7 +535,7 @@ mod tests {
                 .surface_engine()
                 .surface_pans(node, generation)
                 .unwrap_or(0);
-            let (live, out) = Live::mount(node, generation, name, args, pans, Arc::new(|| {}));
+            let (live, out) = page.view.surfaces.mount(node, generation, name, args, pans);
             page.view.surfaces.live.push(live);
             outputs.push(out);
         }
