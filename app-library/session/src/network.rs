@@ -332,6 +332,7 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exact_library_carrier::AnswerValue;
     use exact_library_carrier::{abi, Carrier, Library};
     use exact_service_http::{HopRequest, OnHopDone};
     use std::sync::{
@@ -578,7 +579,8 @@ mod tests {
                                 .await?;
                             Ok(exact_app::__private::Value::Text(
                                 String::from_utf8_lossy(&r.body).into_owned(),
-                            ))
+                            )
+                            .into())
                         }
                         "redirect_denied" => {
                             let err = exact_app::http::get("https://a.example.test/escape")
@@ -586,7 +588,7 @@ mod tests {
                                 .await
                                 .err()
                                 .expect("expected outside_grant");
-                            Ok(exact_app::__private::Value::Text(said(err)))
+                            Ok(exact_app::__private::Value::Text(said(err)).into())
                         }
                         "literal_ip" => {
                             let url = match args.first() {
@@ -598,7 +600,7 @@ mod tests {
                                 .await
                                 .err()
                                 .expect("expected refused_address");
-                            Ok(exact_app::__private::Value::Text(said(err)))
+                            Ok(exact_app::__private::Value::Text(said(err)).into())
                         }
                         "spawn_bg" => {
                             exact_app::spawn(async {
