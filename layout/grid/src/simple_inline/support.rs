@@ -420,13 +420,11 @@ pub(crate) fn check_auto_min_col(
     env: EnvRevision,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
-    slack: i64,
 ) -> Option<()> {
-    let (cols, spanned) = (cols, &cols[c0..c1]);
-    let Some(room) = room_for_minimum(spanned, col_gap) else {
+    let spanned = &cols[c0..c1];
+    let Some([mut allowed, narrower]) = room_for_minimum(spanned, col_gap) else {
         return Some(());
     };
-    let [mut allowed, narrower] = room.map(|room| room - slack);
     let mut ask = |allowed| match spanned {
         [_] => minimum_contribution(ctx, ch, env, allowed, cold, budget),
         _ => {

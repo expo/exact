@@ -8,7 +8,7 @@ use exact_layout::no_std_prelude::{self, *};
 mod bands;
 mod button;
 mod button_scope;
-pub use button_scope::check_button_contents;
+pub use button_scope::{check_button_contents, CheckedButton};
 
 // CSS Box Alignment 3 §9.1: flex and grid containers contribute their first
 // baseline to the surrounding flow when one is available.
@@ -43,7 +43,8 @@ mod simple_inline;
 #[cfg(all(test, debug_assertions))]
 mod work_seed;
 
-pub use button::{button_fits, configure_button_content, ButtonFrame};
+use button::button_fits;
+pub use button::configure_button_content;
 pub use clamp::{ClampFrame, ClampSizes};
 use exact_layout::*;
 pub use flow::requests_alignment;

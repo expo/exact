@@ -690,3 +690,32 @@ fn remote_notification_requires_a_standalone_app() {
         "{message}"
     );
 }
+
+#[test]
+fn resident_writing_mode_uses_the_column_presenter() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.preview","name":"Preview"}}"#,
+    )
+    .unwrap();
+    let check = |style: &str| {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl" {style}
+      text "Font size"
+"#
+        );
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        Resident::preflight("preview", app.path())
+    };
+    check("").unwrap();
+    for (name, value) in [("user-select", "text"), ("text-decoration", "underline")] {
+        let error = check(&format!(r#"{name}="{value}""#))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(name) && error.contains("Remove"), "{error}");
+    }
+}
