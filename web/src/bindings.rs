@@ -323,7 +323,7 @@ pub(crate) fn compares_surface_lists(plan: &Plan) -> bool {
                 plan.str(resource.source) == exact_plan_analysis::surface_record::SOURCE
                     && plan
                         .field_type(resource.ty, pair[1].args[0] as usize)
-                        .is_some_and(|ty| plan.type_(ty).kind == TypeKind::List)
+                        .is_some_and(|ty| plan.type_(ty).kind == exact_plan::TypeKind::List)
             });
         });
         found
