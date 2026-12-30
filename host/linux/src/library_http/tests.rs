@@ -527,6 +527,14 @@ fn verify_timeouts_idle_vs_trickle_vs_limit_vs_none() {
                                 let _ = writer.write_all(
                                     b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nlate",
                                 );
+                            } else if path == "/cut" {
+                                let _ = writer.write_all(
+                                    b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\nabcd",
+                                );
+                            } else if path == "/cut-chunk" {
+                                let _ = writer.write_all(
+                                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n",
+                                );
                             } else if path == "/trickle" {
                                 if writer
                                     .write_all(
@@ -597,6 +605,12 @@ fn verify_timeouts_idle_vs_trickle_vs_limit_vs_none() {
     let (res, _) = send(4, "/silent", HopTimeout::None);
     let reply = res.expect("no-timeout request should survive past idle default");
     assert_eq!(reply.body, b"late");
+
+    // 5. A reply that ends before its declared length, or before its last chunk, is a failure.
+    for (id, path) in [(5, "/cut"), (6, "/cut-chunk")] {
+        let (res, _) = send(id, path, HopTimeout::Idle);
+        assert!(res.is_err(), "{path} passed for a whole reply");
+    }
 
     drop(client);
     stop.store(true, Ordering::Relaxed);

@@ -649,6 +649,11 @@ impl RequestState {
 
 impl AsyncHttpClient for WinHttpClient {
     fn start(&self, id: u64, req: HopRequest, done: OnHopDone) {
+        // WinHttpSendRequest takes a 32-bit length.
+        let Ok(body_len) = u32::try_from(req.body.len()) else {
+            done(Err("Windows sends at most 4 GiB in one request.".into()));
+            return;
+        };
         let secure = req.origin.scheme.eq_ignore_ascii_case("https");
         let host = req
             .origin
@@ -838,7 +843,7 @@ impl AsyncHttpClient for WinHttpClient {
         let (opt_ptr, opt_len) = if state.body.is_empty() {
             (ptr::null(), 0u32)
         } else {
-            (state.body.as_ptr().cast(), state.body.len() as u32)
+            (state.body.as_ptr().cast(), body_len)
         };
         let sent = unsafe {
             WinHttpSendRequest(h_req, ptr::null(), 0, opt_ptr, opt_len, opt_len, ctx_ptr)
