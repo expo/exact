@@ -4,7 +4,7 @@
 //! window's half is `win32/tree.rs`.
 use super::*;
 #[cfg(feature = "toggles")]
-use display::host::choosing::Choice;
+use display::host::choosing::{colour, Choice};
 use display::{bars::Axis, frame::Grid, paint::Control, Rect};
 use exact_scene::{flag, state, Authored, Kind as SceneKind, Role, Snapshot, Text};
 use std::{
@@ -74,7 +74,7 @@ pub struct Element {
     pub name: String,
     /// A field's text or a select's option. A password has none.
     pub value: Option<String>,
-    /// A file button’s selection and the text that `aria-describedby` names.
+    /// A file button’s selection or a colour, and the text that `aria-describedby` names.
     pub description: String,
     /// The keys that press it, as `aria-keyshortcuts` spells them.
     pub keys: Option<String>,
@@ -175,6 +175,8 @@ pub enum Action {
     Scroll([Option<Movement>; 2]),
     #[cfg(feature = "toggles")]
     Choose(Choice),
+    #[cfg(feature = "toggles")]
+    Colour(String),
 }
 
 pub(super) struct Request {
@@ -302,6 +304,8 @@ impl Viewport {
             }
             #[cfg(feature = "toggles")]
             Action::Choose(choice) => host.choose(node, &choice)?,
+            #[cfg(feature = "toggles")]
+            Action::Colour(value) => host.pick_colour(node, value)?,
             #[cfg(feature = "toggles")]
             Action::Write(title) if host.choices(node).is_some() => {
                 let all = host.choices(node).unwrap().options;
@@ -463,6 +467,11 @@ fn build<C: Sources>(
             {
                 description.push_str(host.field_text(node));
             }
+            #[cfg(feature = "toggles")]
+            if SceneKind::of(item.node.kind) == Some(SceneKind::Color) {
+                let shown = colour(host.field_text(node)) >> 8;
+                description = format!("#{shown:06x}");
+            }
             if let Some(ids) = facts.and_then(|m| m.described_by.as_deref()) {
                 explain(node, ids, &mut description);
             }
@@ -538,6 +547,10 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
     }
     if SceneKind::of(item.kind) == Some(SceneKind::Select) {
         return Some((Kind::Choice, label()));
+    }
+    if SceneKind::of(item.kind) == Some(SceneKind::Color) {
+        let name = Some(label()).filter(|n| !n.is_empty());
+        return Some((Kind::Button, name.unwrap_or_else(|| "Choose color".into())));
     }
     #[cfg(feature = "web")]
     if SceneKind::of(item.kind) == Some(SceneKind::WebView) {

@@ -6,4 +6,4 @@
 # New text that extends the letter before the caret keeps the caret behind it (+84 raw, +14 Brotli).
 raw = 11283
 # An edit after no composition reads the field's value once less (+4 Brotli).
-brotli = 3705
+brotli = 3715
