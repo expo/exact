@@ -330,6 +330,14 @@ fn field_paths_and_conservative_reads_keep_their_outcomes() {
             "{prefix}  derive value = {body}\n  view\n    text `${{value}}`\n"
         ))
         .unwrap();
+        // Cover the signed literal that the release publisher produces.
+        let compiled = if body == "box.items.at(-3) ?? 0" {
+            crate::known_values::settle(compiled, &Default::default())
+                .unwrap()
+                .plan
+        } else {
+            compiled
+        };
         let mut plan = Plan::new(&compiled);
         plan.facts.development = true;
         plan.facts.derive_cache.set(true);

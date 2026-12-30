@@ -446,19 +446,22 @@ fn projected(plan: &Plan, ops: &[Instruction], mut value: String, collection: bo
     } else if reads.next_if(|i| calls(i, Stdlib::First)).is_some() {
         "?.[0]"
     } else {
-        let Some(i) = reads.next() else { return view };
-        let negated = i.op == Opcode::Number && reads.next_if(|op| op.op == Opcode::Neg).is_some();
+        let Some(mut i) = reads.next() else {
+            return view;
+        };
+        // A release can already have folded the negation into the number.
+        if i.op == Opcode::Number && reads.next_if(|op| op.op == Opcode::Neg).is_some() {
+            i.number = -i.number;
+        }
         if !reads.next().is_some_and(|op| calls(&op, Stdlib::At)) {
             return view;
         }
         match i.op {
             Opcode::Number if i.number == f64::from(i.number as u32) => {
-                let index = i.number as u32;
-                if negated {
-                    &format!("?.at(-{index})")
-                } else {
-                    &format!("?.[{index}]")
-                }
+                &format!("?.[{}]", i.number as u32)
+            }
+            Opcode::Number if i.number < 0.0 && i.number.fract() == 0.0 => {
+                &format!("?.at({})", i.number)
             }
             Opcode::LoadSlot if plan.slots[i.args[0] as usize].owner.is_none() => {
                 let Ok(index) = slots(plan).binary_search(&(i.args[0] as u32)) else {
