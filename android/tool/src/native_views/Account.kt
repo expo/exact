@@ -70,6 +70,7 @@ internal class Account(
 
     private class InvalidGrant : Exception()
 
+    private var ticketCounter = 0L
     private var generation = 0L
     private var login = Login()
     private var store: GrantStore? = null
@@ -92,7 +93,12 @@ internal class Account(
 
             override fun refresh(done: (Boolean) -> Unit): Unit = synchronized(this@Account) {
                 attempted = true
-                if (generation != epoch || login !== initial || initial.refresh == null) return@synchronized done(false)
+                if (generation != epoch) return@synchronized done(false)
+                if (login !== initial) {
+                    if (login.value(android.os.SystemClock.elapsedRealtime()) != null) return@synchronized done(false)
+                    initial = login
+                }
+                if (initial.refresh == null) return@synchronized done(false)
                 val pending = waiting
                 if (pending != null) {
                     pending.add(done)
@@ -119,15 +125,19 @@ internal class Account(
             if (waiting !== callbacks) return@synchronized false
             waiting = null
             if (next == null) return@synchronized false
-            try {
-                if (store?.replace(initial, next) == false) return@synchronized false
+            val disk = store
+            login = try {
+                if (disk == null) next else disk.replace(initial, next) ?: return@synchronized false
             } catch (_: Exception) {
                 if (next.subject.isNotEmpty()) return@synchronized false
                 android.util.Log.e("Exact", "Could not erase the saved account")
+                next
             }
-            login = next
-            if (next.subject.isEmpty()) generation++
-            next.subject.isEmpty()
+            if (login.subject.isEmpty()) {
+                generation++
+                ticketCounter++
+            }
+            login.subject.isEmpty()
         }
         callbacks.forEachIndexed { index, done -> done(signedOut && index == 0) }
     }
@@ -144,7 +154,7 @@ internal class Account(
         if (operation == "exactAccount") return synchronized(this) {
             encode(operation, ResultFields(login.subject, ""))
         }
-        val ticket = synchronized(this) { ++generation }
+        val ticket = synchronized(this) { ++ticketCounter }
         if (operation == "exactSignOut") return finish(operation, ticket, Login(), "signed_out")
         require(operation == "exactSignIn")
         return try {
@@ -159,7 +169,7 @@ internal class Account(
     }
 
     @Synchronized private fun finish(operation: String, ticket: Long, identity: Login?, code: String): ByteArray {
-        if (ticket != generation) return encode(operation, ResultFields("", "cancelled"))
+        if (ticket != ticketCounter) return encode(operation, ResultFields("", "cancelled"))
         if (identity != null) {
             if (identity.subject.isNotEmpty()) store?.save(identity)
             waiting = null
@@ -307,9 +317,10 @@ private class GrantStore(context: android.content.Context, config: List<String>)
     private fun keys() = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     fun load(): Login = synchronized(app) {
-        if (!file.baseFile.exists()) return Login()
         try {
+            if (!file.baseFile.exists()) return Login()
             val bytes = file.readFully()
+            if (bytes.isEmpty()) return Login()
             val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(javax.crypto.Cipher.DECRYPT_MODE, keys().getKey(alias, null),
                 javax.crypto.spec.GCMParameterSpec(128, bytes, 0, 12))
@@ -321,11 +332,14 @@ private class GrantStore(context: android.content.Context, config: List<String>)
         }
     }
 
-    fun replace(previous: Login, next: Login): Boolean = synchronized(app) {
+    fun replace(previous: Login, next: Login): Login? = synchronized(app) {
         val kept = load()
-        if (kept.subject != previous.subject || kept.refresh != previous.refresh) return false
+        if (kept.subject != previous.subject || kept.refresh != previous.refresh) {
+            if (next.subject.isNotEmpty()) return null
+            return if (kept.subject == previous.subject) kept else Login()
+        }
         save(next)
-        true
+        next
     }
 
     private fun newKey(): java.security.Key =
@@ -342,14 +356,41 @@ private class GrantStore(context: android.content.Context, config: List<String>)
             init(javax.crypto.Cipher.ENCRYPT_MODE, key)
         }
 
+    private fun write(bytes: ByteArray) {
+        val output = file.startWrite()
+        try {
+            output.write(bytes)
+            file.finishWrite(output)
+        } catch (e: Exception) {
+            file.failWrite(output)
+            throw e
+        }
+    }
+
+    private fun erase() {
+        try {
+            if (!file.baseFile.exists()) return
+            file.delete()
+            check(!file.baseFile.exists())
+        } catch (_: Exception) {
+            android.util.Log.e("Exact", "Could not delete the saved account")
+            try {
+                write(byteArrayOf())
+                check(file.readFully().isEmpty())
+            } catch (_: Exception) {
+                android.util.Log.e("Exact", "Could not overwrite the saved account")
+            }
+        }
+        try {
+            keys().deleteEntry(alias)
+        } catch (_: Exception) {
+            android.util.Log.e("Exact", "Could not delete the account key")
+        }
+    }
+
     fun save(login: Login) = synchronized(app) {
         if (login.refresh == null) {
-            try {
-                file.delete()
-                check(!file.baseFile.exists())
-            } finally {
-                keys().deleteEntry(alias)
-            }
+            erase()
         } else {
             val cipher = try {
                 keys().getKey(alias, null)?.let(::encrypt)
@@ -360,15 +401,7 @@ private class GrantStore(context: android.content.Context, config: List<String>)
             } ?: encrypt(newKey())
             cipher.updateAAD(aad)
             val bytes = org.json.JSONArray(listOf(login.subject, login.refresh)).toString().toByteArray()
-            val sealed = cipher.iv + cipher.doFinal(bytes)
-            val output = file.startWrite()
-            try {
-                output.write(sealed)
-                file.finishWrite(output)
-            } catch (e: Exception) {
-                file.failWrite(output)
-                throw e
-            }
+            write(cipher.iv + cipher.doFinal(bytes))
         }
     }
 }

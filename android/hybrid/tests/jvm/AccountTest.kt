@@ -19,7 +19,14 @@ private class ExactModuleContext {
     var sealed: ByteArray? = null
     var key: java.security.Key? = null
     fun getKey(alias: String, password: Any?) = key
-    fun deleteEntry(alias: String) { key = null }
+    var cancel = false
+    var failErase = false
+    var failWrite = false
+    val errors = mutableListOf<String>()
+    fun deleteEntry(alias: String) {
+        if (failErase) throw java.security.KeyStoreException()
+        key = null
+    }
     fun newKey() = javax.crypto.KeyGenerator.getInstance("AES").generateKey().also { key = it }
     var signedOut = 0
     var refused = ""
@@ -37,9 +44,15 @@ private class ExactModuleContext {
 private class FileSlot(val app: ExactModuleContext) {
     val baseFile get() = this
     fun exists() = app.sealed != null
-    fun delete() { app.sealed = null }
+    fun delete() {
+        if (app.failErase) throw IOException()
+        app.sealed = null
+    }
     fun readFully() = checkNotNull(app.sealed)
-    fun startWrite() = java.io.ByteArrayOutputStream()
+    fun startWrite(): java.io.ByteArrayOutputStream {
+        if (app.failWrite) throw IOException()
+        return java.io.ByteArrayOutputStream()
+    }
     fun finishWrite(output: java.io.ByteArrayOutputStream) { app.sealed = output.toByteArray() }
     fun failWrite(output: java.io.ByteArrayOutputStream) = Unit
 }
@@ -247,6 +260,89 @@ suspend fun main() {
     provider.seconds = Long.MAX_VALUE
     check(signIn() == "signed_in") { "long lifetime" }
     request("long lifetime", true)
+
+    suspend fun failedErasure() {
+        check(signIn() == "signed_in")
+        provider.failErase = true
+        check(account.reply(provider, "exactSignOut").decodeToString() == "signed_out")
+        request("cleared memory", false)
+        check(provider.sealed?.isEmpty() == true && provider.errors.size == 2)
+        account = window()
+        account.reply(provider, "exactAccount")
+        request("cleared disk", false)
+        check(signIn() == "signed_in")
+        provider.failWrite = true
+        check(account.reply(provider, "exactSignOut").decodeToString() == "signed_out")
+        request("failed overwrite", false)
+        check(provider.errors.size == 5 && provider.errors.any { "overwrite" in it })
+        provider.errors.clear()
+        provider.sealed = null
+        provider.refresh = ""
+        check(signIn() == "signed_in" && provider.errors.isEmpty())
+    }
+
+    suspend fun cancelledSignIn() {
+        check(signIn() == "signed_in")
+        val read = issue(reject = false)
+        provider.cancel = true
+        check(signIn() == "cancelled")
+        read.reject = true
+        checkNotNull(read.respond)(denied)
+        rejected("cancelled sign-in", read, 2)
+    }
+
+    suspend fun expiredReplacement() {
+        check(signIn() == "signed_in")
+        val read = issue(reject = false)
+        provider.refresh = "replacement"
+        rejected("rotate", attempts = 2)
+        provider.now += 2000
+        read.reject = true
+        checkNotNull(read.respond)(denied)
+        rejected("expired replacement", read, 2)
+        check(provider.grants.takeLast(2) == listOf("first", "replacement"))
+    }
+
+    suspend fun staleActivity() {
+        for (subject in listOf("reader", "", "another")) {
+            provider.responseSubject = "reader"
+            provider.subject = "reader"
+            provider.refresh = "first"
+            check(signIn() == "signed_in")
+            val otherWindow = window()
+            if (subject.isEmpty()) {
+                otherWindow.reply(provider, "exactSignOut")
+            } else {
+                provider.refresh = "second"
+                provider.responseSubject = subject
+                provider.subject = subject
+                check(otherWindow.reply(provider, "exactSignIn").decodeToString() == "signed_in")
+            }
+            val saved = provider.sealed
+            val notifications = provider.signedOut
+            provider.refused = "invalid_grant"
+            rejected("stale refusal")
+            provider.refused = ""
+            check(provider.sealed === saved)
+            if (subject == "reader") {
+                val count = provider.grants.size
+                request("adopt grant", true)
+                check(provider.grants.size == count + 1)
+                check(provider.grants.last() == "second" && provider.signedOut == notifications)
+            } else {
+                check(provider.signedOut == notifications + 1)
+                request("discard stale account", false)
+            }
+        }
+    }
+
+    provider.seconds = 2
+    provider.refresh = "first"
+    cancelledSignIn()
+    provider.cancel = false
+    expiredReplacement()
+    staleActivity()
+    failedErasure()
 }
 
 interface ExactOperationEntry {

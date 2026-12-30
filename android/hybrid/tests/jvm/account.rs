@@ -24,6 +24,7 @@ fn only_the_confirmed_bearer_reaches_its_origin() {
             r#"android.util.AtomicFile(java.io.File(app.noBackupFilesDir, "exact.account"))"#,
             "FileSlot(app)",
         )
+        .replace(r#"android.util.Log.e("Exact", "#, "app.errors.add(")
         .replace("org.json.JSONArray", "Strings");
     let store = format!(
         "{}private fun keys() = app\n    private fun newKey() = app.newKey()\n    {}{}",
@@ -35,7 +36,7 @@ fn only_the_confirmed_bearer_reaches_its_origin() {
     let bearer = fs::read_to_string(host.join("localcalls/BearerHttp.kt")).unwrap();
     let bearer = &bearer[bearer.find("fun ExactActivity.dispatchBearer").unwrap()..];
     let source = format!(
-        "{}\n{login}private fun signIn(context: ExactModuleContext): Login? = exchange(\"code\")\n{exchange}}}\n{store}\nprivate {dispatch}\nprivate {bearer}",
+        "{}\n{login}private fun signIn(context: ExactModuleContext): Login? = if (context.cancel) null else exchange(\"code\")\n{exchange}}}\n{store}\nprivate {dispatch}\nprivate {bearer}",
         include_str!("AccountTest.kt")
     )
     .replace("internal fun ExactActivity.sendHttp", "private fun ExactActivity.sendHttp")
