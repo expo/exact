@@ -775,6 +775,21 @@ fn stylesheet(plan: &Plan, leaves_copies: bool, fold_borders: bool) -> String {
         )
         .unwrap();
     }
+    // The browser gives h2 its own size and weight. Keep the section font
+    // on the title and let authored styles override it.
+    if included(plan).any(|(i, node)| {
+        direct(plan, i, PropId::AccessibilityRole) == Some("heading")
+            && node
+                .parent
+                .and_then(|row| plan.node(row).parent)
+                .is_some_and(|header| exact_core_plan::Site::section_header(plan, header))
+    }) {
+        write!(
+            css,
+            ":where([{LIST}] section>header>div>h2:first-child){{font:inherit}}"
+        )
+        .unwrap();
+    }
     if windowed {
         css.push_str("[data-section-pos]:not([data-section-pos='1'])>section{margin-top:var(--exact-section-top)!important}");
         if parts(plan).values().any(|p| p.auto_top) {

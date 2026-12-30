@@ -191,6 +191,29 @@ fn app(path: &Path) -> std::path::PathBuf {
 }
 
 #[test]
+fn grouped_header_title_inherits_the_section_font_on_the_web() {
+    let temp = tempfile::tempdir().unwrap();
+    let out = temp.path().join("site");
+    let source = r#"component App:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        header:
+          row:
+            text "Books"
+            box flex=1
+            text "3 of 8"
+        row:
+          text "One"
+"#;
+    let result = publish(&app(temp.path()), &out, source, false);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(out.join("index.html")).unwrap();
+    assert!(html.contains(">Books</h2>"));
+    assert!(html.contains("header>div>h2:first-child){font:inherit}"));
+}
+
+#[test]
 fn grouped_list_publishes_generated_shapes() {
     let temp = tempfile::tempdir().unwrap();
     let app = app(temp.path());
