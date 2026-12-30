@@ -43,6 +43,16 @@ pub enum Typed {
     #[cfg(feature = "edits")]
     Edit(crate::Edit),
 }
+impl From<Key<'_>> for Typed {
+    fn from(key: Key<'_>) -> Self {
+        Self::Key {
+            code: key.code.into(),
+            key: key.key.into(),
+            down: key.down,
+            modifiers: key.modifiers,
+        }
+    }
+}
 impl Typed {
     pub fn input(&self) -> Input<'_> {
         match self {
@@ -185,12 +195,7 @@ impl Link {
             Some(_) => {}
             None => passed.held.push(key.code.into()),
         }
-        passed.typed.push(Typed::Key {
-            code: key.code.into(),
-            key: key.key.into(),
-            down: key.down,
-            modifiers: key.modifiers,
-        });
+        passed.typed.push(key.into());
         true
     }
     /// End the responder's presses in typing order, even if the frame has yet to take them.
