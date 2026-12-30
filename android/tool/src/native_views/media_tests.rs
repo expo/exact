@@ -117,6 +117,26 @@ fn a_movie_through_generated_calls() {
         .replace("press=begin", "press=begin\n      button \"Photo\" press=capture")
         .replace("column:", "column:\n      camera-view width=320 height=240");
     std::fs::write(source, preview).unwrap();
+    let plain = dir.path().join("plain");
+    stage_package(&app, &plain);
+    assert!(plain.join("SharedTake.kt").exists());
+    assert!(!plain.join("MovieAnalysis.kt").exists());
+
+    let counter = app.join("modules/counter");
+    std::fs::create_dir_all(counter.join("android")).unwrap();
+    for file in ["module.contract", "android/Counter.kt"] {
+        std::fs::copy(tests().join("counter").join(file), counter.join(file)).unwrap();
+    }
+    let config = app.join("app.json");
+    let packages = std::fs::read_to_string(&config)
+        .unwrap()
+        .replace(r#""@exact/media""#, r#""@exact/media", "local/counter""#);
+    std::fs::write(config, packages).unwrap();
+    let source = app.join("app.contract");
+    let preview = std::fs::read_to_string(&source).unwrap()
+        .replace("component App:", "use countFrames, endCount from \"local/counter\"\ncomponent App:\n  mutation count as shape number\n  action arm:\n    countFrames()\n  action detach:\n    send count = endCount()")
+        .replace("press=begin", "press=begin\n      button \"Arm\" press=arm\n      button \"Detach\" press=detach");
+    std::fs::write(source, preview).unwrap();
     stage_package(&app, &staged);
     // The doubles of the test take the place of these classes of the SDK.
     let jdk = tools::Jdk::resolve(&["java"]);

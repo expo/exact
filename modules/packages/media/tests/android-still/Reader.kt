@@ -8,7 +8,8 @@ class ImageReader(private val width: Int, private val height: Int) {
     companion object {
         fun newInstance(w: Int, h: Int, format: Int, count: Int) = ImageReader(w, h)
     }
-    val surface = Surface()
+    val surface = Surface().apply { readerWidth = width }
+    fun acquireLatestImage(): Image? = acquireNextImage()
     fun setOnImageAvailableListener(listener: ((ImageReader) -> Unit)?, handler: Handler?) {
         surface.capture = { listener?.invoke(this) }
     }

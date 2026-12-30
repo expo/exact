@@ -407,7 +407,7 @@ private fun behindPreview() {
     app.context.close()
 }
 
-fun main() {
+suspend fun main() {
     choices()
     val app = App()
     check(app.calls.presentation(ID, "startVideoRecording") == setOf(CAMERA, SOUND)) { "the call cannot ask for its permissions" }
@@ -475,6 +475,7 @@ fun main() {
     delayedRestore(restart = false)
     delayedRestore(restart = true)
     refusedPair()
+    analyzeTake()
     missingPicture()
 
     val before = app.files
@@ -496,4 +497,48 @@ fun main() {
     app.start()()!!.getOrThrow()
     app.calls.close()
     check(app.recorder.state == "released" && app.camera.closed && app.files == 0) { "the session left a recording or a file" }
+}
+
+private suspend fun analyzeTake() {
+    val app = App()
+    app.activity.granted.add(CAMERA)
+    val screen = Screen(app)
+    screen.open()
+    screen.picture()
+    val camera = app.camera
+    exact.local.counter.countFrames(app.context)
+    val duplicate = runCatching { attachVideoAnalyzer(app.context) {} }.exceptionOrNull()
+    check((duplicate as ExactCallFailure).code == "AnalyzerBusy")
+    val starts = MediaRecorder.starts
+    camera.maxAnalysisWidth = 0
+    val error = app.start()()?.exceptionOrNull()
+    check((error as ExactCallFailure).code == "UnsupportedVideoAnalysis")
+    check(MediaRecorder.starts == starts && app.files == 0 && app.recorder.state == "released")
+    screen.picture()
+    camera.maxAnalysisWidth = 320
+    app.start(width = 1280.0, height = 720.0, lasts = 5000.0)()!!.getOrThrow()
+    val targets = camera.targets
+    check(targets.size == 3 && app.recorder.surface in targets)
+    val reader = targets.single { it.texture == null && it !== app.recorder.surface }
+    val pending = mutableListOf<Runnable>()
+    Handler.pending = pending
+    reader.capture()
+    reader.capture()
+    Handler.pending = null
+    pending.single().run()
+    check(exact.local.counter.endCount(app.context) == 1.0)
+    reader.capture()
+    check(exact.local.counter.endCount(app.context) == 1.0)
+    check(camera.targets === targets && app.recorder.state == "recording")
+    screen.stop()
+    exact.local.counter.countFrames(app.context)
+    camera.maxMovieWidth = 640
+    app.start(width = 1280.0, height = 720.0)()!!.getOrThrow()
+    check(app.recorder.size == 640 to 480)
+    screen.stop()
+    exact.local.counter.endCount(app.context)
+    app.start()()!!.getOrThrow()
+    check(camera.targets.size == 2)
+    screen.stop()
+    screen.close()
 }

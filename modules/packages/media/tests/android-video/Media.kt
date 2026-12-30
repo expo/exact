@@ -57,6 +57,7 @@ class MediaRecorder(context: Context? = null) {
         lateinit var last: MediaRecorder
         /** How many pictures the camera delivers before the end. */
         var pictures = 299
+        var starts = 0
     }
 
     init { last = this }
@@ -76,7 +77,10 @@ class MediaRecorder(context: Context? = null) {
     fun setVideoSource(value: Int) {}
     fun setOutputFormat(value: Int) {}
     fun setVideoEncoder(value: Int) {}
-    fun setVideoSize(width: Int, height: Int) { size = width to height }
+    fun setVideoSize(width: Int, height: Int) {
+        size = width to height
+        surface.movieWidth = width
+    }
     fun setVideoFrameRate(value: Int) { rate = value }
     fun setVideoEncodingBitRate(value: Int) {}
     fun setAudioEncoder(value: Int) {}
@@ -91,7 +95,10 @@ class MediaRecorder(context: Context? = null) {
     fun registerAudioRecordingCallback(executor: Executor, callback: AudioManager.AudioRecordingCallback) { sound = callback }
 
     fun prepare() { File(path).writeBytes(ByteArray(1)) }
-    fun start() { state = "recording" }
+    fun start() {
+        starts++
+        state = "recording"
+    }
     fun stop() {
         surface.events.add("recorder stopped")
         check(state == "recording")

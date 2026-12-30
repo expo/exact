@@ -16,9 +16,10 @@ import kotlin.coroutines.Continuation
 internal class PreviewLease(val camera: CameraDevice, val surface: Surface, val release: (CompletableFuture<Unit>) -> Unit)
 
 /** The preview owns the camera. The recorder owns only the session with both outputs. */
-internal class Take(context: ExactModuleContext, activity: Activity, thread: Handler, wish: MovieWish, file: File) :
+internal open class SharedTake(context: ExactModuleContext, activity: Activity, thread: Handler, wish: MovieWish, file: File) :
     MovieTake(context, activity, thread, wish, file) {
-    private var preview: PreviewLease? = null
+    protected var preview: PreviewLease? = null
+        private set
     private var session: CameraCaptureSession? = null
     private var restored: CompletableFuture<Unit>? = null
 

@@ -2,6 +2,8 @@ package android.view
 
 /** What the camera and the recorder did to the pictures, in order. */
 class Surface(val texture: Any? = null) {
+    var readerWidth = 0
+    var movieWidth = 0
     var capture: () -> Unit = { error("No still output") }
     val events = mutableListOf<String>()
     fun release() { events.add("released") }

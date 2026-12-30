@@ -133,7 +133,9 @@ internal open class MovieTake(
 
     protected open fun closeCamera() { camera?.close() }
 
-    protected open fun release() {
+    protected open fun release() = releaseRecorder()
+
+    protected fun releaseRecorder() {
         recorder?.release()
         recorder = null
     }
@@ -175,9 +177,11 @@ internal open class MovieTake(
     }
 
     /** Returns the range of rates for the camera. */
-    protected fun prepare(traits: CameraCharacteristics): Range<Int> {
-        val sizes: Array<Size>? = traits[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]
-            ?.getOutputSizes(MediaRecorder::class.java)
+    protected fun prepare(
+        traits: CameraCharacteristics,
+        sizes: Array<Size>? = traits[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]
+            ?.getOutputSizes(MediaRecorder::class.java),
+    ): Range<Int> {
         check(!sizes.isNullOrEmpty()) { "Unavailable: the camera lists no size for a recording" }
         val ranges = traits[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES].orEmpty()
         val encoders = MediaCodecList(MediaCodecList.REGULAR_CODECS)
@@ -249,13 +253,22 @@ internal open class MovieTake(
                     if (ended) return ready.close()
                     attempt { record(ready, request) }
                 }
-                override fun onConfigureFailed(failed: CameraCaptureSession) =
-                    end(IllegalStateException("Unavailable: the camera refused the recording"))
+                override fun onConfigureFailed(failed: CameraCaptureSession) {
+                    if (!ended) attempt { refused() }
+                }
             },
         )
         // Some cameras choose their mode by the rate before the first picture.
         session.sessionParameters = request
-        device.createCaptureSession(session)
+        try {
+            device.createCaptureSession(session)
+        } catch (_: IllegalArgumentException) {
+            refused()
+        }
+    }
+
+    protected open fun refused() {
+        error("Unavailable: the camera refused the recording")
     }
 
     protected open fun record(session: CameraCaptureSession, request: CaptureRequest) {
