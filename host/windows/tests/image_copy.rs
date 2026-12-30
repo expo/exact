@@ -104,6 +104,12 @@ fn a_bitmap_keeps_row_and_channel_order_and_survives_a_bad_copy() -> Result<()> 
         let visible = || GetWindowLongW(window, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0;
         let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
         assert!(visible());
+        let folder = tempfile::tempdir().unwrap();
+        let mut art = Artwork::default();
+        art.folder = Some(folder.path().to_owned());
+        let asset = "assets/dots.png";
+        art.pictures.insert(asset.into(), bytes.clone());
+        let pictures = Pictures(art.into());
         #[cfg(feature = "clipboard-rgba")]
         {
             let pixels = [255, 0, 0, 255, 0, 0, 0, 128, 0, 0, 255, 255, 255, 0, 0, 0];
@@ -130,13 +136,14 @@ fn a_bitmap_keeps_row_and_channel_order_and_survives_a_bad_copy() -> Result<()> 
             assert_eq!(decoded, pixels);
             let _ = GlobalUnlock(block);
             CloseClipboard()?;
+            #[cfg(feature = "clipboard-read-image")]
+            {
+                let png = pictures.read(window, || true).unwrap();
+                let path = png["path"].as_str().unwrap();
+                pictures.copy(window, path, || true).unwrap();
+                check_bitmap()?;
+            }
         }
-        let folder = tempfile::tempdir().unwrap();
-        let mut art = Artwork::default();
-        art.folder = Some(folder.path().to_owned());
-        let asset = "assets/dots.png";
-        art.pictures.insert(asset.into(), bytes.clone());
-        let pictures = Pictures(art.into());
         let file = folder.path().join("dots.png");
         let data = "app:/data/dots.png";
         fs::write(&file, &bytes).unwrap();
@@ -144,6 +151,20 @@ fn a_bitmap_keeps_row_and_channel_order_and_survives_a_bad_copy() -> Result<()> 
             pictures.copy(window, source, || true).unwrap();
         }
         let sequence = GetClipboardSequenceNumber();
+        #[cfg(feature = "clipboard-read-image")]
+        {
+            let read = pictures.read(window, || true).unwrap();
+            assert_eq!(read["type"], "image/png");
+            assert_eq!(read["width"], 2);
+            assert_eq!(read["height"], 2);
+            let path = read["path"].as_str().unwrap();
+            assert!(exact_linux_api::pasted::names(path));
+            assert_eq!(GetClipboardSequenceNumber(), sequence);
+            assert!(pictures
+                .read(window, || false)
+                .unwrap_err()
+                .contains("PermissionDenied"));
+        }
         fs::write(&file, &bytes[..20]).unwrap();
         assert!(pictures.copy(window, data, || true).is_err());
         fs::File::create(file)
@@ -203,6 +224,14 @@ fn a_bitmap_keeps_row_and_channel_order_and_survives_a_bad_copy() -> Result<()> 
             })
             .is_err());
         assert!(IsClipboardFormatAvailable(CF_UNICODETEXT.0.into()).is_ok());
+        #[cfg(feature = "clipboard-read-image")]
+        {
+            let empty = pictures.read(window, || true).unwrap();
+            assert_eq!(
+                empty,
+                serde_json::json!({"path":null, "type":null, "width":null, "height":null})
+            );
+        }
         DestroyWindow(window)?;
     }
     Ok(())

@@ -119,11 +119,12 @@ pub fn clipboard_provider(
         include_bytes!("../../../registry/declarations/clipboard.json"),
     )?;
     if target == Target::Windows {
-        // Windows links only the image slice. Other targets can name omitted slices.
+        // Other targets' predicates can name slices absent from this program.
         for row in schema.providers.iter_mut().flat_map(|p| &mut p.targets) {
             for rule in &mut row.predicates {
                 if rule.field == crate::SLICE_PREDICATE {
-                    rule.allowed_values.retain(|s| s == IMAGE);
+                    rule.allowed_values
+                        .retain(|name| schema.slices.iter().any(|s| s.name == *name));
                 }
             }
         }
