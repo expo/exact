@@ -75,6 +75,14 @@ fn base_vertex(base: i32, counts: bool, driver: bool) -> Result<(), String> {
     )
 }
 
+/// Refuses a picture that is larger than the driver's signed count of bytes.
+fn readback(size: Size) -> Result<(), String> {
+    require(
+        u64::from(size.width) * u64::from(size.height) * 4 <= i32::MAX as u64,
+        "reads back at most 2147483647 bytes; fix: draw into a smaller texture",
+    )
+}
+
 const EMPTY: &str = "#version 310 es\nprecision highp float;\nvoid main() {}\n";
 
 impl<'a> Preflight<'a> {
@@ -118,10 +126,22 @@ impl<'a> Preflight<'a> {
                 desc.format, desc.usage.0
             ),
         )?;
+        match desc.usage.contains(TextureUsage::RENDER_ATTACHMENT) {
+            true => self.target(desc.format),
+            false => Ok(()),
+        }
+    }
+
+    /// Refuses a format that no pass can draw into.
+    fn target(&self, format: Format) -> Result<(), String> {
         require(
-            desc.format != Format::Rgba16Float
-                || !desc.usage.contains(TextureUsage::RENDER_ATTACHMENT)
-                || limits.half_targets,
+            convert::format(format).is_some(),
+            format_args!(
+                "draws into no {format:?}; fix: use RGBA8, R8, Rgba16Float or Depth32Float"
+            ),
+        )?;
+        require(
+            format != Format::Rgba16Float || self.device.cx.limits.half_targets,
             "GL_EXT_color_buffer_half_float is missing, and the picture is drawn in Rgba16Float; fix: use the Vulkan device",
         )
     }
@@ -197,6 +217,10 @@ impl<'a> Preflight<'a> {
             desc.targets.windows(2).all(same),
             "pipeline that blends its targets apart; fix: give them one blend and mask",
         )?;
+        let targets = desc.targets.iter().map(|target| target.format);
+        for format in targets.chain(desc.depth.as_ref().map(|depth| depth.format)) {
+            self.target(format)?;
+        }
         let attributes = desc.vertices.iter().flat_map(|vertex| &vertex.attributes);
         let fit = |a: &VertexAttribute| {
             a.location < limits.attributes && a.offset <= limits.attribute_offset
@@ -339,6 +363,10 @@ impl<'a> Preflight<'a> {
         if elements.start == elements.end || instances.start == instances.end {
             return Ok(());
         }
+        require(
+            elements.end.max(instances.end - instances.start) <= i32::MAX as u32,
+            "draw above 2147483647 vertices or instances; fix: draw fewer",
+        )?;
         let most = match base {
             Some(_) => self.pass.index.1 / self.pass.index.0,
             None => vertices,
@@ -409,15 +437,20 @@ impl<'a> Preflight<'a> {
                     "texture rows that start inside a pixel; fix: use a pitch of whole pixels",
                 )
             }
-            ReadTexture { texture, .. } => require(
-                matches!(
-                    view.texture(texture)?.format,
-                    Format::Rgba8Unorm | Format::Rgba8UnormSrgb
-                ),
-                "reads back RGBA8 alone; fix: draw the picture into an RGBA8 texture",
-            ),
+            ReadTexture { texture, .. } => {
+                let desc = view.texture(texture)?;
+                require(
+                    matches!(desc.format, Format::Rgba8Unorm | Format::Rgba8UnormSrgb),
+                    "reads back RGBA8 alone; fix: draw the picture into an RGBA8 texture",
+                )?;
+                readback(desc.size)
+            }
             BeginRenderPass(desc) => {
                 self.pass = Pass::default();
+                require(
+                    !desc.colors.is_empty() || desc.depth.is_some(),
+                    "pass with no attachment; fix: attach color or depth",
+                )?;
                 let resolves = desc.colors.iter().any(|color| color.resolve.is_some());
                 require(
                     desc.colors.len() <= TARGETS && !resolves,
@@ -481,6 +514,25 @@ impl<'a> Preflight<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_past_a_signed_count_of_bytes_is_not_read_back() {
+        let side = |side| Size {
+            width: side,
+            height: side,
+        };
+        assert_eq!(readback(side(16_384)), Ok(()));
+        // 2^31 and 2^32 bytes.
+        for size in [
+            Size {
+                width: 32_768,
+                height: 16_384,
+            },
+            side(32_768),
+        ] {
+            assert!(readback(size).unwrap_err().contains("; fix: "));
+        }
+    }
 
     #[test]
     fn a_base_vertex_that_the_driver_must_add_is_refused_with_its_reason() {

@@ -329,6 +329,37 @@ fn what_the_device_does_not_do_is_refused_by_name() {
         max_depth: Scalar::new(1.0),
     };
     refused(|_| (), vec![Command::SetViewport(half)], "viewport");
+    // ES takes these counts as signed.
+    for (vertices, instances) in [
+        (span(0, 1 << 31), span(0, 1)),
+        (span(u32::MAX - 3, u32::MAX), span(0, 1)),
+        (span(0, 3), span(0, 1 << 31)),
+    ] {
+        let draw = Command::Draw(vertices, instances);
+        refused(|_| (), vec![draw], "draw above 2147483647");
+    }
+    let empty = PassDesc {
+        colors: vec![],
+        depth: None,
+        reads: vec![],
+        pass: 1,
+    };
+    let empty = vec![Command::EndRenderPass, Command::BeginRenderPass(empty)];
+    refused(|_| (), empty, "pass with no attachment");
+    // A pipeline is refused when it is made, before a scene has a texture for it.
+    let target = |scene: &mut Scene| scene.pipeline.targets[0].format = Format::Bgra8Unorm;
+    refused(target, vec![], "Bgra8Unorm");
+    let depth = |scene: &mut Scene| {
+        scene.pipeline.depth = Some(DepthState {
+            format: Format::Depth16Unorm,
+            write: true,
+            compare: Compare::Less,
+            bias_constant: 0,
+            bias_slope: Scalar::new(0.0),
+            stencil: StencilState::default(),
+        });
+    };
+    refused(depth, vec![], "Depth16Unorm");
 }
 
 /// A front face, the scissor and a texture's first row are where the other devices have them, and

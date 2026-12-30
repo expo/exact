@@ -399,6 +399,10 @@ fn prepare(cx: &Context, pass: &mut Pass, base: u32, first_instance: u32) -> u32
     let wanted = Some((base, first_instance));
     if std::mem::replace(&mut pass.vertices_bound, wanted) != wanted {
         for (slot, layout) in (0..).zip(&pipeline.desc.vertices) {
+            // Preflight holds a draw to the slices that attributes read, and to no other.
+            if layout.attributes.is_empty() {
+                continue;
+            }
             let (buffer, offset) = &pass.vertices[&slot];
             let first = match layout.step {
                 VertexStep::Vertex => base,
