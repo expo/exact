@@ -6,7 +6,8 @@ import UIKit
 func sizeOpeningScene(_ host: SessionView) throws {
   guard !host.viewportCover else { return }
   var size = host.bounds.size
-  if try loadBundledPlan().withUnsafeBytes({
+  let plan = MainActor.assumeIsolated { liveDevPlan(for: host.window?.rootViewController) }
+  if try (plan ?? loadBundledPlan()).withUnsafeBytes({
     exact_host_routes($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
   }) {
     let probe = UINavigationController(rootViewController: UIViewController())
@@ -29,7 +30,11 @@ func sizeOpeningScene(_ host: SessionView) throws {
 }
 
 extension SessionView {
-  func openInteractive(_ location: String) {
+  var interactiveLocation: String {
+    session.map { session in stringBytes { exact_session_url(session, $0) } } ?? ""
+  }
+
+  func openInteractive(_ location: String, staging: Bool = false) {
     guard let session else { return }
     do { try sizeOpeningScene(self) } catch { return refuse(String(describing: error)) }
     let covered = viewportCover
@@ -43,6 +48,8 @@ extension SessionView {
       guard exact_session_live_clock(session, { hostNow() }) else { return refuse(sessionError()) }
       wake.live = true
     }
+    // Measure in the window, then keep the first frame off the old session's presenter.
+    if staging { removeFromSuperview() }
     pumpAppTransport(self)
     take()
   }
@@ -200,8 +207,7 @@ final class HostListener {
     guard buffer.count >= 4 else { return }
     let length = buffer.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
     if length == 0, buffer.count == 4 {
-      let url = host.session.map { session in stringBytes { exact_session_url(session, $0) } } ?? ""
-      send(["url": url])
+      send(["url": host.interactiveLocation])
       return disconnect()
     }
     guard length > 0, buffer.count <= length + 4 else {
