@@ -2,8 +2,8 @@
 //! The field's text is the source, so every offset is a UTF-16 offset in both.
 
 use exact_markdown::{
-    style, wire, BlockMove, Edit, ParagraphKind, Range, Replacement, BOLD, CODE, ITALIC, LINK,
-    MARKER, STRIKE,
+    wire, BlockMove, Edit, ParagraphKind, Range, Replacement, BOLD, CODE, ITALIC, LINK, MARKER,
+    STRIKE,
 };
 
 /// The bits after those of an inline span: a quoted paragraph, then the level of a heading.
@@ -12,9 +12,13 @@ const HEADING_SHIFT: u32 = 8;
 
 /// A start, an end and a look for each styled range. Negative looks replace source text (MarkdownField.kt).
 pub fn rows(source: &[u16], reveal: Option<Range>) -> Vec<i32> {
+    rows_with(source, reveal, &exact_markdown::Atoms::default())
+}
+
+pub fn rows_with(source: &[u16], reveal: Option<Range>, atoms: &exact_markdown::Atoms) -> Vec<i32> {
     // Half a surrogate pair becomes another character of one unit, which keeps the offsets.
     let text = String::from_utf16_lossy(source);
-    let styled = style(&text, reveal);
+    let styled = exact_markdown::style_with(&text, reveal, atoms);
     let mut rows = Vec::new();
     let mut row = |start: u32, end: u32, look: u32| {
         if look != 0 && start < end {
@@ -43,7 +47,23 @@ pub fn rows(source: &[u16], reveal: Option<Range>) -> Vec<i32> {
     };
     let mut quoted = quote_lookup();
     for span in &styled.spans {
-        let Range { start, end } = span.range;
+        // A metric span ending inside a replacement makes Android draw the pill twice.
+        // Keep the marks around the token and leave its internal link label to the pill.
+        let Range { mut start, mut end } = span.range;
+        let inside = |at| {
+            let i = styled.atoms.partition_point(|a| a.range.end <= at);
+            styled
+                .atoms
+                .get(i)
+                .map(|a| a.range)
+                .filter(|r| r.start < at)
+        };
+        if let Some(range) = inside(start) {
+            start = range.end;
+        }
+        if let Some(range) = inside(end) {
+            end = range.start;
+        }
         let marker = if quoted(start) { 0 } else { MARKER };
         let drawn = BOLD | ITALIC | CODE | STRIKE | LINK | marker;
         row(start, end, (span.style & drawn).into());

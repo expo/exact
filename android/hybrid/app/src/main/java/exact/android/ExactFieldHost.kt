@@ -575,8 +575,8 @@ internal class ExactFieldHost(
             reconcileEngineText(binding, node.fieldText)
 
             if (FIELD_DECORATIONS) syncDecorations(binding)
-            if (INLINE_ATOMS) syncPills(binding)
             if (MARKDOWN_FIELD) syncMarkdown(binding)
+            if (INLINE_ATOMS) syncPills(binding)
 
             if (isNewBinding) {
                 installListeners(binding)
@@ -818,6 +818,7 @@ internal class ExactFieldHost(
                             false
                         }
                     }
+                    if (INLINE_ATOMS && bindings[id]?.view?.pressNamedPill(action) == true) return true
                     if (bindings[id]?.isReadonly == true && isReadonlyBlockedAction(action)) {
                         return false
                     }
@@ -883,8 +884,8 @@ internal class ExactFieldHost(
                 maybeReleaseHeldEngineText(binding)
             }
             if (FIELD_DECORATIONS) syncDecorations(binding)
-            if (INLINE_ATOMS) syncPills(binding)
             if (MARKDOWN_FIELD) syncMarkdown(binding)
+            if (INLINE_ATOMS) syncPills(binding)
         }
         edit.setOnFocusChangeListener { _, hasFocus ->
             val target = scene.nodes[id]
@@ -932,8 +933,8 @@ internal class ExactFieldHost(
                     // The start goes out before the first edit, and the end after the last.
                     if (marked && !isComposing(edit)) edit.onCompositionChanged?.invoke() else startComposition(binding)
                 }
-                if (INLINE_ATOMS && !edit.inImeBatchEdit) syncPills(binding)
                 if (MARKDOWN_FIELD) syncMarkdown(binding)
+                if (INLINE_ATOMS && !edit.inImeBatchEdit) syncPills(binding)
                 if (binding.changeOnlyMode) {
                     binding.changeDraftDirty = !android.text.TextUtils.equals(s ?: "", binding.changeDraftOriginal)
                     return
@@ -1184,8 +1185,8 @@ internal class ExactFieldHost(
             binding.changeStart = null
             setEditTextSafely(binding, value, preserveCursor = binding.view.hasFocus())
             if (FIELD_DECORATIONS) syncDecorations(binding)
-            if (INLINE_ATOMS) syncPills(binding)
             if (MARKDOWN_FIELD) syncMarkdown(binding)
+            if (INLINE_ATOMS) syncPills(binding)
         }
     }
 

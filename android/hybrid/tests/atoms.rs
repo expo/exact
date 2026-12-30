@@ -56,14 +56,13 @@ fn faces_need_a_host_that_draws_them() {
     exact_markdown_field
 ))]
 #[test]
-fn a_dynamic_host_refuses_the_atoms_of_a_markdown_field() {
+fn a_dynamic_host_accepts_the_atoms_of_a_markdown_field() {
     let source = r#"atom who link="who:"
 component App:
   view:
     textarea value="[Sam](who:1)" markup="markdown" atoms="who" atomFaces=[] aria-label="To"
 "#;
-    let error = boot(source).err().unwrap();
-    assert!(error.contains("prop.markup"), "{error}");
+    boot(source).unwrap();
 }
 
 #[cfg(all(
@@ -73,7 +72,7 @@ component App:
     exact_atom_press
 ))]
 #[test]
-fn a_dynamic_host_refuses_atompress_on_a_plain_field() {
+fn a_dynamic_host_accepts_atompress_on_a_plain_field() {
     let source = r#"atom at prefix="@"
 component App:
   state said = ""
@@ -82,13 +81,7 @@ component App:
   view:
     textarea value="@sam" atoms="at" atomFaces=[] atompress=pressed aria-label="To"
 "#;
-    let error = boot(source)
-        .err()
-        .expect("accepted a press on a field atom");
-    assert!(
-        error.contains("prop.atomFaces") && error.contains("`atompress`"),
-        "{error}"
-    );
+    boot(source).unwrap();
 }
 
 #[cfg(all(exact_native, exact_markdown_labels, exact_android_canvas))]
@@ -256,9 +249,30 @@ component App:
     half[0] = 0xD83D;
     for source in [whole, half] {
         assert_eq!(
-            exact_android::fields::atoms(&source, tables[0], tables[1]),
+            exact_android::fields::atoms(&source, tables[0], tables[1], true),
             sam
         );
+    }
+}
+
+#[cfg(all(exact_native, exact_inline_atoms, exact_markdown_field))]
+#[test]
+fn markdown_keeps_bold_around_a_mention_and_link_syntax_inside_one_pill() {
+    let kinds = r#"[{"name":"mention","prefix":"@"},{"name":"who","link":"who:"}]"#;
+    let faces = r#"[{"source":"@ada","label":"Ada"}]"#;
+    let text = "**hi @ada there** [Sam](who:1) `@ada ` [@ada ](url)";
+    let source: Vec<_> = text.encode_utf16().collect();
+    let tokens = exact_android::fields::atoms(&source, kinds, faces, false);
+    assert_eq!(tokens, r#"[[5,9,2,"Ada","Ada"],[18,30,1,"Sam","Sam"]]"#);
+    let atoms = exact_markdown::Atoms::parse(kinds, faces);
+    for reveal in [None, Some(exact_markdown::Range::new(5, 5))] {
+        let rows = exact_android::fields::markdown::rows_with(&source, reveal, &atoms);
+        assert!(rows
+            .chunks_exact(3)
+            .any(|r| r[0] <= 5 && r[1] >= 9 && r[2] > 0 && r[2] & 1 != 0));
+        for row in rows.chunks_exact(3) {
+            assert!(row[..2].iter().all(|at| !(19..30).contains(at)), "{row:?}");
+        }
     }
 }
 
