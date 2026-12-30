@@ -813,7 +813,7 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
         }
         let mut row = Presentation::default();
         let mut transition = None;
-        if uikit {
+        if uikit || host == AdmissionHost::AppKit {
             if let Some(scale) = template_scale(plan, &node) {
                 row.grouped_edges = scale << 14;
             }

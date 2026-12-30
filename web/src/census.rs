@@ -738,10 +738,11 @@ impl Census {
         false
     }
     pub fn plan(&mut self, plan: &Plan) {
-        for node in plan.nodes.iter() {
-            self.expected.extend(sites(&node));
+        for (idx, node) in plan.nodes.iter().enumerate() {
+            let node_id = exact_plan::NodesId(idx as u32);
+            self.expected.extend(sites(node_id, &node));
             if !crate::regions::emitted_node(plan, &node) {
-                self.unshown(&node);
+                self.unshown(node_id, &node);
             }
         }
         self.expected
@@ -754,8 +755,8 @@ impl Census {
         self.expected.retain(|key| !key.starts_with("resource "));
     }
     /// Settle only sites absent from every document and template.
-    pub(crate) fn unshown(&mut self, node: &exact_plan::NodesRow) {
-        for key in sites(node) {
+    pub(crate) fn unshown(&mut self, node_id: exact_plan::NodesId, node: &exact_plan::NodesRow) {
+        for key in sites(node_id, node) {
             if !self.emitted.contains_key(&key) && !self.drops(&key) {
                 self.record(key, "build");
             }
@@ -777,15 +778,16 @@ impl Census {
             let shown = plan.view_nodes().filter(|(_, node)| shows(node));
             active::written_by(plan, shown.flat_map(|(_, node)| node.handlers.iter()))
         });
-        for node in plan.nodes.iter() {
-            if sites(&node).all(|key| self.emitted.contains_key(&key)) {
+        for (idx, node) in plan.nodes.iter().enumerate() {
+            let node_id = exact_plan::NodesId(idx as u32);
+            if sites(node_id, &node).all(|key| self.emitted.contains_key(&key)) {
                 continue;
             }
             if !shows(&node) || !crate::regions::included(plan, node.parent, node.arm) {
-                self.unshown(&node);
+                self.unshown(node_id, &node);
             } else if !live || self.mixed {
                 for id in node.bindings.iter() {
-                    let key = format!("binding {}", id.0);
+                    let key = binding_key(node_id, id);
                     if !self.emitted.contains_key(&key)
                         && !active::reads_any(plan, plan.binding(id).expr, &written)
                     {
@@ -811,15 +813,16 @@ impl Census {
                     })
                 })
                 .collect();
-            for node in plan.nodes.iter() {
+            for (idx, node) in plan.nodes.iter().enumerate() {
+                let node_id = exact_plan::NodesId(idx as u32);
                 let pages: Vec<_> = (views.iter().zip(&written).enumerate())
                     .filter(|(_, (view, _))| crate::regions::included(view, node.parent, node.arm))
                     .collect();
                 if pages.is_empty() {
-                    self.unshown(&node);
+                    self.unshown(node_id, &node);
                 } else if apart && !pages.iter().any(|(route, _)| self.scripted.contains(route)) {
                     for id in node.bindings.iter() {
-                        let key = format!("binding {}", id.0);
+                        let key = binding_key(node_id, id);
                         let expr = plan.binding(id).expr;
                         if !self.emitted.contains_key(&key)
                             && !self.drops(&key)
@@ -837,8 +840,10 @@ impl Census {
             return Ok(());
         }
         let items = format!("Unaccounted plan items: {}", failures.join(", "));
-        let mut lost = (plan.nodes.iter().enumerate())
-            .filter(|(_, node)| sites(node).any(|key| !self.emitted.contains_key(&key)));
+        let mut lost = (plan.nodes.iter().enumerate()).filter(|(idx, node)| {
+            sites(exact_plan::NodesId(*idx as u32), node)
+                .any(|key| !self.emitted.contains_key(&key))
+        });
         let range = |site| crate::provenance::range(map, site, app).ok();
         let first = lost.next();
         let unseen = (first.iter().cloned().chain(lost))
@@ -884,9 +889,17 @@ fn handler_place(plan: &Plan, site: usize, id: exact_plan::HandlersId) -> String
     }
 }
 
-pub(crate) fn sites(node: &exact_plan::NodesRow) -> impl Iterator<Item = String> + '_ {
+/// Nodes can share a binding range, so a binding is accounted for at each node.
+pub(crate) fn binding_key(node: exact_plan::NodesId, id: exact_plan::BindingsId) -> String {
+    format!("binding {}:{}", node.0, id.0)
+}
+
+pub(crate) fn sites(
+    node_id: exact_plan::NodesId,
+    node: &exact_plan::NodesRow,
+) -> impl Iterator<Item = String> + '_ {
     let handlers = node.handlers.iter().map(|id| format!("handler {}", id.0));
-    handlers.chain(node.bindings.iter().map(|id| format!("binding {}", id.0)))
+    handlers.chain(node.bindings.iter().map(move |id| binding_key(node_id, id)))
 }
 
 #[cfg(test)]

@@ -1,0 +1,15 @@
+check = "cargo.exe test --locked --offline -p exact-cli --test arguments -- --ignored --exact seeded_windows_tap_reaches_the_rust_meter seeded_windows_presented_text_and_layout"
+
+builds = "Run Windows Cargo from the Linux subsystem."
+exclusive = ["build-directory"]
+
+gate = false
+daily = true
+platform = "linux"
+paths = ["cli", "host/windows", "session/src", "apps/surface-meter", "gpu/surface"]
+requires = [
+    "command -v cargo.exe",
+    "rustc.exe -vV | grep -q 'host: x86_64-pc-windows-msvc'",
+]
+
+reason = "Run authored tests in an app's window on a private desktop. A tap reaches a Rust surface, a discarded tap fails, and text is read as presented."

@@ -57,14 +57,13 @@ impl<const HISTORY: bool, const REGIONS: bool, const REPORT: bool, const FILES: 
                 (phase * 256.0) as u8
             },
         };
+        let place = self
+            .other
+            .pixel_placement()
+            .unwrap_or(|view, posed, source| crate::report::place_one(view, posed, source));
         out.each_many(|posed, append| {
             if posed.record.words[1] & 15 != KIND {
-                let place = if self.other.pixel_art() {
-                    pixel::place_one(view, posed, source)
-                } else {
-                    crate::report::place_one(view, posed, source)
-                };
-                if let Some(place) = place {
+                if let Some(place) = place(view, posed, source) {
                     append(place, None);
                 }
                 return;
@@ -94,11 +93,8 @@ impl<const HISTORY: bool, const REGIONS: bool, const REPORT: bool, const FILES: 
                             self.table.rows()[held.look.effect.0 as usize].0.definition,
                             Definition::Framed(..)
                         ) {
-                        let base = held.look.effect.0 as usize * 4;
-                        let offset =
-                            u32::from_le_bytes(self.payloads[base + 2][44..48].try_into().unwrap());
-                        let frame =
-                            &self.payloads[base + offset as usize + particle.frame as usize];
+                        let start = first_frame(&self.payloads, held.look.effect.0 as usize);
+                        let frame = &self.payloads[start + particle.frame as usize];
                         match u32::from_le_bytes(frame[44..48].try_into().unwrap()) & 15 {
                             15 => continue,
                             13 => particle.colour = [255, 0, 255, particle.colour[3]],

@@ -1217,7 +1217,7 @@ fn check_answers(
     let answers = typed_answer(m, args)
         .or_else(|| m.answers.clone())
         .unwrap_or_else(|| TypeExpr::Named("unit".into(), m.span));
-    if !shape.is_some_and(|shape| same(shape, &answers)) {
+    if !shape.is_some_and(|shape| accepts(shape, &answers)) {
         errors.push(error(
             "contract-module-answers",
             format!(
@@ -1347,14 +1347,19 @@ fn event_kind(m: &ModuleDecl, span: Span) -> CompileError {
     )
 }
 
-/// Two written types alike, wherever each was written.
-pub(crate) fn same(a: &TypeExpr, b: &TypeExpr) -> bool {
-    match (a, b) {
+/// A resource, mutation or event parameter must hold every value the module sends.
+pub(crate) fn accepts(receiver: &TypeExpr, sent: &TypeExpr) -> bool {
+    match (receiver, sent) {
         (TypeExpr::Named(a, _), TypeExpr::Named(b, _)) => a == b,
         (TypeExpr::Id(a, ca, _), TypeExpr::Id(b, cb, _)) => a == b && ca == cb,
         (TypeExpr::Enum(a, _), TypeExpr::Enum(b, _)) => a == b,
         (TypeExpr::Option(a, _), TypeExpr::Option(b, _))
-        | (TypeExpr::List(a, _), TypeExpr::List(b, _)) => same(a, b),
+        | (TypeExpr::List(a, _), TypeExpr::List(b, _) | TypeExpr::BoundedList(b, _, _)) => {
+            accepts(a, b)
+        }
+        (TypeExpr::BoundedList(a, max, _), TypeExpr::BoundedList(b, actual, _)) => {
+            actual <= max && accepts(a, b)
+        }
         _ => false,
     }
 }
