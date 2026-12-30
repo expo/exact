@@ -1,5 +1,5 @@
 function mix({durationMs, samples, cues}) {
-  if (!Number.isInteger(durationMs) || durationMs < 1 || durationMs > 10000 ||
+  if (!Number.isInteger(durationMs) || durationMs < 1 || durationMs > 60000 ||
       !samples.length || samples.length > 16 || !cues.length || cues.length > 128 ||
       samples.reduce((n, sample) => n + sample.length, 0) > 128000)
     throw RangeError("Check the take duration, sample bank and cue count");
@@ -19,7 +19,8 @@ function mix({durationMs, samples, cues}) {
     const level = Math.fround(gain);
     for (let i = 0; i < sound.length; i++) frames[start + i] += Math.fround(sound[i] * level);
   }
-  return frames.map(value => Math.max(-1, Math.min(1, value)));
+  for (let i = 0; i < frames.length; i++) frames[i] = Math.max(-1, Math.min(1, frames[i]));
+  return frames;
 }
 
 export function implementation(context, host = globalThis) {
@@ -27,6 +28,7 @@ export function implementation(context, host = globalThis) {
   const pending = new Set();
   // When the first frame reached the output, on the clock of performance.now().
   function measureStart() {
+    if (active.loop && startClockMs !== null) return;
     const {contextTime, performanceTime} = audio.getOutputTimestamp?.() ?? {};
     if (contextTime >= start && performanceTime > 0 && performanceTime < Infinity)
       startClockMs = performanceTime - (contextTime - start) * 1000;
@@ -44,51 +46,54 @@ export function implementation(context, host = globalThis) {
     take = duration = 0;
     startClockMs = null;
   }
+  async function schedule(args, loop, {signal} = {}) {
+    const frames = mix(args);
+    if (signal?.aborted) throw Error("Take cancelled");
+    if (audio?.state !== "running" && host.navigator?.userActivation?.isActive === false)
+      throw Error("Start playback from a button press");
+    const ctx = (audio ??= new host.AudioContext());
+    const ticket = ++issued;
+    pending.add(ticket);
+    function retire() {
+      if (pending.delete(ticket)) closeIfIdle();
+    }
+    signal?.addEventListener("abort", retire, {once: true});
+    try {
+      await ctx.resume();
+      if (ctx !== audio || !pending.has(ticket)) throw Error("Take cancelled");
+      const source = ctx.createBufferSource();
+      source.loop = loop;
+      source.buffer = ctx.createBuffer(1, frames.length, 48000);
+      source.buffer.getChannelData(0).set(frames);
+      source.connect(ctx.destination);
+      source.onended = () => {
+        if (source !== active) return;
+        measureStart();
+        active = null;
+        closeIfIdle();
+      };
+      const when = ctx.currentTime + 0.02;
+      source.start(when);
+      for (const earlier of pending) if (earlier < ticket) pending.delete(earlier);
+      active?.stop();
+      active = source;
+      start = when;
+      startClockMs = null;
+      take = ticket;
+      duration = args.durationMs;
+      return take;
+    } finally {
+      signal?.removeEventListener("abort", retire);
+      retire();
+    }
+  }
   return {
-    async scheduleSounds(args, {signal} = {}) {
-      const frames = mix(args);
-      if (signal?.aborted) throw Error("Take cancelled");
-      if (audio?.state !== "running" && host.navigator?.userActivation?.isActive === false)
-        throw Error("Start playback from a button press");
-      const ctx = (audio ??= new host.AudioContext());
-      const ticket = ++issued;
-      pending.add(ticket);
-      function retire() {
-        if (pending.delete(ticket)) closeIfIdle();
-      }
-      signal?.addEventListener("abort", retire, {once: true});
-      try {
-        await ctx.resume();
-        if (ctx !== audio || !pending.has(ticket)) throw Error("Take cancelled");
-        const source = ctx.createBufferSource();
-        source.buffer = ctx.createBuffer(1, frames.length, 48000);
-        source.buffer.getChannelData(0).set(frames);
-        source.connect(ctx.destination);
-        source.onended = () => {
-          if (source !== active) return;
-          measureStart();
-          active = null;
-          closeIfIdle();
-        };
-        const when = ctx.currentTime + 0.02;
-        source.start(when);
-        for (const earlier of pending) if (earlier < ticket) pending.delete(earlier);
-        active?.stop();
-        active = source;
-        start = when;
-        startClockMs = null;
-        take = ticket;
-        duration = args.durationMs;
-        return take;
-      } finally {
-        signal?.removeEventListener("abort", retire);
-        retire();
-      }
-    },
+    scheduleSounds: (args, options) => schedule(args, false, options),
+    loopSounds: (args, options) => schedule(args, true, options),
     transportTime() {
       if (active) measureStart();
       const ms = active ? Math.max(0, (audio.currentTime - start) * 1000) : duration;
-      return {take, timeMs: Math.min(ms, duration), startClockMs};
+      return {take, timeMs: active?.loop ? ms : Math.min(ms, duration), startClockMs};
     },
     stopTransport,
     destroy: stopTransport,

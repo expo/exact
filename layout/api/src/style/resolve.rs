@@ -569,10 +569,14 @@ impl crate::ConstraintSpace {
     ) -> (MinMaxSizes, LayoutUnit) {
         let fit_content = self.auto_inline == crate::AutoInline::FitContent
             || self.orthogonal_flow
-            || matches!(
-                style.display,
-                Display::InlineGrid | Display::InlineFlex | Display::InlineBlock | Display::Table
-            );
+            || self.auto_inline != crate::AutoInline::Stretch
+                && matches!(
+                    style.display,
+                    Display::InlineGrid
+                        | Display::InlineFlex
+                        | Display::InlineBlock
+                        | Display::Table
+                );
         let automatic = match self.available[0] {
             Available::Definite(width) if !fit_content => width,
             offer => sizes.fit(offer),

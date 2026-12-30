@@ -1623,6 +1623,7 @@ dependencies = [
  "exact-scene",
  "exact-schema",
  "exact-svg-parse",
+ "tempfile",
 ]
 
 [[package]]
@@ -2220,6 +2221,7 @@ dependencies = [
  "exact-vector",
  "exact-windows-api",
  "getrandom 0.3.4",
+ "image",
  "png",
  "ring",
  "rustix",
@@ -2233,6 +2235,7 @@ dependencies = [
  "toml",
  "url",
  "wat",
+ "windows-sys 0.61.2",
  "zlib-rs",
 ]
 
@@ -4913,7 +4916,6 @@ dependencies = [
  "skrifa 0.44.0",
  "windows",
  "windows-core",
- "windows-numerics",
 ]
 
 [[package]]
@@ -4949,7 +4951,12 @@ dependencies = [
 name = "exact-web-bake"
 version = "0.1.0"
 dependencies = [
+ "caltrain",
  "contract",
+ "exact-core-engine",
+ "exact-core-plan",
+ "exact-data-seam",
+ "exact-engine-api",
  "exact-plan",
  "exact-static-web",
  "quote",
@@ -5009,6 +5016,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-fs",
+ "exact-gpu-surface",
  "exact-grants",
  "exact-js-ibex-compile",
  "exact-js-ts-build",

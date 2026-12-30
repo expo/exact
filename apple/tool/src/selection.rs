@@ -641,8 +641,12 @@ pub fn inline_paragraphs(plan: &Plan) -> bool {
 
 /// A leaf's authored state is already applied by the accessibility presenter.
 pub(crate) fn accessibility_hidden(plan: &Plan) -> bool {
-    container_nodes(plan)
-        .any(|id| has_prop(plan, &plan.node(id), PropId::AccessibilityElementsHidden))
+    container_nodes(plan).any(|id| {
+        node_bindings(plan, &plan.node(id)).any(|b| {
+            b.is_prop(PropId::AccessibilityElementsHidden)
+                || b.is_style(StyleId::Display) && may_return_word(plan, &b, "none")
+        })
+    })
 }
 
 /// A dynamic role can produce a heading; the property id comes from the kernel table.
@@ -738,7 +742,8 @@ pub use exact_origin_state::time::reads_region;
 pub use fields::{
     alert_default, bare_field, block_handles, block_moves, date_picker, field_graphemes,
     field_submit, field_without_value, growing_textarea, header_default, markdown_editor,
-    password_field, prompt_fields, search_field, spaced_field, textarea, textarea_input,
+    markdown_format, password_field, prompt_fields, search_field, spaced_field, textarea,
+    textarea_input,
 };
 pub(crate) use fields::{
     alert_nodes, caret_color, field_completion, field_handles, field_insets, field_policy,
@@ -1363,11 +1368,11 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 
 mod bars;
 pub(crate) use bars::{
-    back_title, clear_bars, context_menu_actions, large_titles, late_bar, leading_titles,
+    back_title, context_menu_actions, large_titles, late_bar, leading_titles,
     prominent_header_button, tab_targets, uikit_navigation_chrome,
 };
 pub use bars::{
-    header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
+    clear_bars, header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
     search_controls, tab_contexts, tab_drops, tab_fade, tab_menus, uikit_search,
 };
 use bars::{is_header, projects_bar};
@@ -1426,6 +1431,7 @@ pub mod inset_readers;
 pub(crate) use inset_readers::style_reads;
 
 mod viewport;
+pub use viewport::glass_availability;
 pub use viewport::{
     appkit_viewport, appkit_window_insets, color_differentiation, fold_env, geometry_scroll,
     keyboard_geometry, show_borders, viewport, viewport_preferences,

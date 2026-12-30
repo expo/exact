@@ -237,8 +237,16 @@ pub(super) fn math_sources(d: &super::Declaration) -> Vec<super::style::math::So
         .collect()
 }
 
-pub(super) fn named_reader(named: bool, lengths: bool, body: bool, scalar: bool) -> &'static str {
+pub(super) fn named_reader(
+    named: bool,
+    scaled: bool,
+    lengths: bool,
+    body: bool,
+    scalar: bool,
+) -> &'static str {
     match (named, lengths, body) {
+        (_, true, _) if scaled => "named: Some(exact_core::style_ir::named::SCALED_WITH_LENGTHS), ",
+        (_, false, _) if scaled => "named: Some(exact_core::style_ir::named::SCALED_STYLES), ",
         (true, true, _) => "named: Some(exact_core::style_ir::named::WITH_LENGTHS), ",
         (false, true, _) => "named: Some(exact_core::style_ir::named::LENGTHS_ONLY), ",
         (true, false, _) => "named: Some(exact_core_plan::NAMED_STYLES), ",
@@ -663,7 +671,8 @@ pub fn app_clipboard_writer(plan: &Plan, manifest: &std::path::Path) -> Result<b
     clipboard_writer(plan, &app_manifest(manifest)?)
 }
 
-pub(super) fn app_manifest(path: &std::path::Path) -> Result<serde_json::Value, String> {
+/// The app's `app.json`, or null for an app without one.
+pub fn app_manifest(path: &std::path::Path) -> Result<serde_json::Value, String> {
     match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Value::Null),
@@ -748,6 +757,14 @@ pub(super) fn admit_product(
         sites.calculations.extend(length_refusals(plan, links));
     }
     let host = target.presenter();
+    if !matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+        && plan.bindings.iter().any(exact_core_plan::scales_font(plan))
+    {
+        return Err(
+            "Only iOS and macOS support `-exact-scaled()`. Use `font-size=20` for a fixed size."
+                .into(),
+        );
+    }
     if host == AdmissionHost::UIKit {
         sites
             .calculations

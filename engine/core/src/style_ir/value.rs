@@ -88,6 +88,8 @@ pub enum StyleValue {
     NamedFont(u16),
     /// A named size capped in points (positive, finite f32 bits).
     CappedFont(u16, u32),
+    /// A reference text style and the positive, finite base size in points.
+    ScaledFont(u16, u32),
     HeadingWeight,
     /// One physical pixel in the host display grid (LLP 1115.000 D10.3).
     Hairline,

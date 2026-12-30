@@ -338,12 +338,24 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
     swift_sources!(swift; selected.workspace || !selected.route_dividers.is_empty() => [include_str!("../swift/Dividers.swift")]);
     let pane_choice = selected.archive_plan.pane_choice;
     if pane_choice || !selected.route_dividers.is_empty() {
+        swift.push_str("private let macSplits: [UInt32: (name: String, choice: Bool)] = [\n");
+        if selected.split_preferences.is_empty() {
+            swift.push(':');
+        }
+        for (route, name, choice) in &selected.split_preferences {
+            writeln!(swift, "  {route}: ({name:?}, {choice}),").unwrap();
+        }
+        swift.push_str("]\n");
+        swift.push_str(include_str!("../swift/SplitPreferences.swift"));
         bindings! { header, swift, prefix;
             true, "int32_t", "set_split_width", "void *, uint32_t, uint32_t" => "private let macSetSplitWidth";
         }
     }
     swift_sources!(swift; pane_choice => [include_str!("../swift/PaneChoice.swift")]
-        else "struct AppPaneChoice { @inline(__always) func retry(_: SessionView) {} }
+        else "struct AppPaneChoice {
+  @inline(__always) func restore(_: SessionView) {}
+  @inline(__always) func retry(_: SessionView) {}
+}
 @inline(__always) func macPaneHidden(_: ExactSceneEntry) -> Bool { false }
 @inline(__always) func macPaneSuccessor(_: [ExactSceneEntry], _: Set<UInt32>, _: (UInt32) -> Bool) -> UInt32? { nil }
 @inline(__always) func enterMacPage(_ host: SessionView, _ page: UInt32, _ target: UInt32) -> Bool { false }
@@ -358,6 +370,7 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
     } else {
         swift.push_str(
             r#"struct AppRouteDividers {
+  @inline(__always) func restore() -> Bool { false }
   @inline(__always) func sync(_: SessionView, _: Snapshot) {}
   @inline(__always) func appendStops(to _: inout [NSView], in _: NSWindow) {}
   @inline(__always) func retry() {}
@@ -939,11 +952,12 @@ extension SurfaceView {
     );
     swift_sources!(swift; selected.surfaces => ["extension SessionView {\n", &surfaces, "}\n"]);
     if selected.worlds {
+        swift_sources! { swift;
+            true => ["@MainActor func makeAppWorldView(_ id: UInt32, _ snapshot: Snapshot) -> MacWorldView {\n"];
+            selected.surfaces => ["  if drawsSurface(worldSurface(snapshot.row(id, .site))) { return SurfaceView(frame: .zero) }\n"];
+            true => ["  return MacWorldView(frame: .zero)\n}\n"];
+        }
         hooks! { swift, selected.surfaces;
-            @MainActor "makeAppWorldView(_ id: UInt32, _ snapshot: Snapshot) -> MacWorldView" => [r#"{
-  drawsSurface(worldSurface(snapshot.row(id, .site)))
-    ? SurfaceView(frame: .zero) : MacWorldView(frame: .zero)
-}"#], "MacWorldView(frame: .zero)";
             @MainActor "attachMacSurface(_ view: MacWorldView, _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot)" => [r#"{
   guard let view = view as? SurfaceView else { return }
   view.attach(to: host, id)

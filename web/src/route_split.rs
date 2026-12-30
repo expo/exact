@@ -35,6 +35,25 @@ fn stack_depth(plan: &Plan, arm: Option<exact_plan::ArmsId>) -> Option<u64> {
     None
 }
 
+/// Whether `node` is a page of a stack: it has a key and stands in a loop over visits, with no
+/// element between. The key can be the author's, which need not read the visit. A page that
+/// provides values draws the next visit in a loop of its own inside that one.
+pub(crate) fn visit_page(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    if node.parent.is_some() || crate::plan::first_prop(plan, node, PropId::NavigationKey).is_none()
+    {
+        return false;
+    }
+    for (_, id) in plan.arm_path(node.arm) {
+        if crate::route_scroll::visits(plan, id).is_some() {
+            return true;
+        }
+        if plan.region(id).parent.is_some() {
+            break;
+        }
+    }
+    false
+}
+
 // Two entries can have the same URL. The stack row identifies the visit.
 pub(crate) fn visit_entry(
     plan: &Plan,
@@ -293,7 +312,7 @@ pub(crate) fn keep_rails(dom: &mut String, viewport_lists: bool) -> Result<(), S
         "if(row.text!==undefined){",
         "routeSplitRestore(node,row.attrs.style);",
     )?;
-    // The viewport cursor skips unkeyed children and viewportUnkeyedRow excludes rails.
+    // The viewport scan and cursor both skip rails because they have no row key.
     if viewport_lists {
         return Ok(());
     }

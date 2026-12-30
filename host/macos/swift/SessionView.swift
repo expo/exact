@@ -78,6 +78,7 @@ final class SessionView: SessionViewBase {
   var routeOwners = AppRouteOwners()
   let routeDividers = AppRouteDividers()
   let paneChoice = AppPaneChoice()
+  let sidebarLists = MacSidebarLists()
   let scrollGeometry = MacScrollGeometry()
   var deferredWrites = MacDeferredWrites()
   var swipePresentation = MacSwipe.Presentation()
@@ -119,6 +120,7 @@ final class SessionView: SessionViewBase {
       }
       if isWindowKey && !oldValue { prepareMacShortcutEditor(self) }
       if oldValue != isWindowKey {
+        sidebarLists.updateFocus()
         refreshSelectionColours(self)
         publishWindowPage(self)
       }
@@ -166,6 +168,7 @@ final class SessionView: SessionViewBase {
 
   private func retirePointerAndSheets() {
     windowPage.stop()
+    stopMacURLQueries(self)
     viewport.stop()
     retireAppPresentations(self)
     retireMacShares(self)
@@ -188,7 +191,8 @@ final class SessionView: SessionViewBase {
     closeEventStreams(self)
     retirePointerAndSheets()
     retireMacStatusItems(self)
-    callsStorage = nil
+    // An embedded provider may be in a nested take. Close it in the queued teardown.
+    retireMacCalls(self)
     let app = NSApp.delegate as? ExactMacAppDelegate
     let id = ObjectIdentifier(self)
     app?.retiringSessions[id] = self
@@ -200,6 +204,7 @@ final class SessionView: SessionViewBase {
 
   func teardownForTermination() {
     retired = true
+    sidebarLists.clear()
     fileDrops.close()
     importedFiles.close()
     closeMacWakelock(self)
@@ -222,6 +227,7 @@ final class SessionView: SessionViewBase {
     closeMacUniform(self)
     closeClipboardWriter(self)
     cancelAppClock(self)
+    closeMacServices(self)
     callsStorage = nil
     closeAppTransport(self)
     stopMacControlServer(self)
@@ -398,10 +404,7 @@ final class SessionView: SessionViewBase {
     } else {
       _ = exact_session_run(raw)
     }
-    publishWindowPage(self)
-    if isPrimaryWindow { startMacControlServerIfRequested(self) }
-    take()
-    readyForClicks(self)
+    sessionOpened(startControl: isPrimaryWindow)
   }
 
   func mountPreparedOriginSession(_ raw: UnsafeMutableRawPointer) {
@@ -414,8 +417,13 @@ final class SessionView: SessionViewBase {
       exact_session_open(raw, $0.baseAddress, $0.count)
     }
     guard opened else { return presentRefusal(sessionError()) }
+    sessionOpened(startControl: true)
+  }
+
+  private func sessionOpened(startControl: Bool) {
+    paneChoice.restore(self)
     publishWindowPage(self)
-    startMacControlServerIfRequested(self)
+    if startControl { startMacControlServerIfRequested(self) }
     take()
     readyForClicks(self)
   }
@@ -529,6 +537,7 @@ final class SessionView: SessionViewBase {
         finishSelectPicks()
         if macCoreOffMain && !retired { flushAppScrollReports(self) }
         refreshNavigationInsets(self)
+        reconcileMacServices(self, session)
       } else {
         presentRefusal(err)
       }
@@ -584,9 +593,10 @@ final class SessionView: SessionViewBase {
           defaultFocus.offer(self)
           scrollGeometry.schedule(self)
           drainAppHostCommands(self, session, ack)
+          reconcileMacServices(self, session)
           pendingContextMenu?.retry?()
           // Apply the first measured split in this transaction. Nested takes cannot repeat it.
-          if fit { take() }
+          if routeDividers.restore() || fit { take() }
         }
       }
       drainClipboardWrites(self)
@@ -1084,45 +1094,6 @@ final class SessionView: SessionViewBase {
   /// AppKit can leave the key window empty while the person works in another app.
   var commandWindow: ExactWindow? {
     (NSApp.keyWindow ?? NSApp.mainWindow ?? window) as? ExactWindow
-  }
-
-  /// The mounted element with this testId. The page of another tab and the page under the top one
-  /// stay mounted, so the element that is easiest to reach comes first.
-  func nodeByTestId(_ tid: String) -> UInt32? {
-    guard macosHasTestIdentifiers, let snapshot else { return nil }
-    // A box that only lays out has no view. It gives way to a control with the same testId.
-    let ranks = testIds.filter { $0.value == tid }.keys.map {
-      ($0, (reach($0), views[$0] == nil ? 1 : 0, snapshot.place($0) ?? .max))
-    }
-    return ranks.min { $0.1 < $1.1 }?.0
-  }
-
-  /// 0 for an element in the open, 1 behind an open dialog or in a closed one, and 2 in another
-  /// tab, under another page or not displayed.
-  func reach(_ id: UInt32) -> Int {
-    guard let snapshot, let node = snapshot.node(id) else { return 2 }
-    var reach = snapshot.inert(id) ? 1 : 0
-    var at = Int64(id)
-    while let key = UInt32(exactly: at) {
-      if routeRoots.hides(key) { return 2 }
-      // A native bar or menu can show a command that the page does not.
-      if snapshot.displayNone(key), !hasCommandLayout(node, in: snapshot) { return 2 }
-      if macosHasDialogs, isClosedAppDialog(self, key, snapshot) { reach = 1 }
-      at = snapshot.parent(key)
-    }
-    return reach
-  }
-
-  /// The element that a step of a script takes, or why there is none.
-  func stepTarget(_ tid: String) -> (id: UInt32?, refusal: String) {
-    guard let id = nodeByTestId(tid) else {
-      return (nil, "No element with this testId is mounted.")
-    }
-    guard reach(id) < 2 else {
-      let places = "in another tab, under another page or not displayed"
-      return (nil, "The element with this testId is out of sight: \(places).")
-    }
-    return (id, "")
   }
 
   // A worker can accept a post and later drop the edit. Check the displayed target first.

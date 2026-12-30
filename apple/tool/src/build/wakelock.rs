@@ -13,7 +13,9 @@ pub fn visibility_sources() -> [PathBuf; 2] {
     ]
 }
 
-pub(super) fn reject_unlinked_orientation(plan: &exact_plan::Plan) -> Result<(), String> {
+pub(super) fn reject_unlinked_screen_readers(plan: &exact_plan::Plan) -> Result<(), String> {
+    reject_if!(crate::selection::glass_availability(plan) =>
+        "On iOS and macOS, `liquidGlassAvailable` requires a standalone app without collections. Remove it from the `exactViewport()` type for this target.");
     reject_if!(crate::selection::screen_turn(plan) =>
         "On iOS and macOS, `orientationType` and `orientationAngle` require a standalone app without collections. Remove them from the `exactViewport()` type. Use `width > height` to tell whether the window is wide.");
     Ok(())
@@ -27,6 +29,9 @@ impl Selected {
         registry: &mut String,
         sources: &mut Vec<PathBuf>,
     ) -> Result<(), String> {
+        if self.config.glass_availability {
+            sources.push(crate::root().join("apple/glass/Availability.swift"));
+        }
         if self.config.screen_turn || self.config.uikit.orientationlock {
             let dir = crate::root().join("apple/screen-turn");
             sources.push(dir.join("SceneGeometry.swift"));

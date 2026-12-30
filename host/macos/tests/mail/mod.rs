@@ -380,6 +380,19 @@ fn zoomed_navigation_scroll() {
 }
 
 #[test]
+#[ignore = "compares nested rows with AppKit while moving and hiding a split"]
+fn container_margins() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Margins",
+            include_str!("margins.contract"),
+            include_str!("Margins.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "compares view, window and screen edges with AppKit"]
 fn window_content_and_screen_insets() {
     let source = include_str!("window-insets.contract");
@@ -573,6 +586,19 @@ fn a_focused_list_answers_the_keys_of_a_table() {
             "Table",
             include_str!("list-keys.contract"),
             include_str!("ListKeysWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "selects the destinations of a split's sidebar in an offscreen AppKit window"]
+fn a_split_sidebar_selects_its_destination() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Sidebar",
+            include_str!("sidebar-list.contract"),
+            include_str!("SidebarListWindow.swift"),
         );
     }
 }

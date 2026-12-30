@@ -43,7 +43,7 @@ pub(super) fn link_and_finalize(
     package_build: &native_views::local::Build<'_>,
     names: &publication::ProductNames,
     mut args: Vec<String>,
-    action: BuildAction<'_>,
+    mut action: BuildAction<'_>,
     incremental: Option<std::ops::Range<usize>>,
     exported_hooks: &[String],
 ) -> Result<Option<Product>> {
@@ -52,6 +52,16 @@ pub(super) fn link_and_finalize(
         development,
         reference,
     } = ctx.options;
+    let entitlements = actor::entitlements(
+        ctx.own,
+        ctx.manifest,
+        ctx.identifier,
+        ctx.options,
+        ctx.origin,
+    );
+    let reads = ctx
+        .share_code
+        .is_some_and(share_target::ShareCode::reads_secrets);
     let mut delivery_links = None;
     if let Some(canvas) = ctx.canvas_product {
         args.push(canvas.archive.display().to_string());
@@ -138,20 +148,6 @@ pub(super) fn link_and_finalize(
         ctx.own.config.uikit.update_refusals,
     )?;
     account_origin::link(&mut args, ctx.auth.is_some(), ctx.origin, simulator)?;
-    let entitlements = ctx.own.packages.ios_entitlements(
-        ctx.manifest,
-        ctx.identifier,
-        if simulator {
-            exact_apple_stamp::SdkTarget::Simulator
-        } else {
-            exact_apple_stamp::SdkTarget::Device
-        },
-        development,
-        // Kept secrets live in the app's private Keychain group, as account records do.
-        ctx.origin.is_some_and(|origin| origin.account.is_some())
-            || ctx.own.config.app_secrets
-            || (ctx.own.config.queries.as_deref()).is_some_and(queries::Selection::keeps_secrets),
-    );
     let sections = entitle_simulator(&mut args, ctx.bundle, simulator, &entitlements)?;
     if let Some(archive) = &ctx.world_archive {
         world::link(archive, ctx.app_worlds, &mut args);
@@ -216,8 +212,8 @@ pub(super) fn link_and_finalize(
     if let Some(staged) = staged_order_file {
         staged.verify_link_map(&ctx.out.join("link.map"))?;
     }
-    if let BuildAction::RecordSwift { selection, .. } = action {
-        *selection = prebuilt::swift_flag_selection(&args);
+    if let BuildAction::RecordSwift { selection, .. } = &mut action {
+        **selection = prebuilt::swift_flag_selection(&args);
     }
     let symbols = run(
         "xcrun",
@@ -266,7 +262,7 @@ pub(super) fn link_and_finalize(
         super::super::streams::sockets(&ctx.own.config.event_streams), "a WebSocket source", "SocketStream.swift" => ["SocketStream"];
         ctx.own.config.inline_atoms, "atom faces", "AtomText.swift and AtomCopy.swift" => ["AtomPill"];
         hooks.checkbox, "a checkbox", "Checkbox.swift" => ["SceneCheckbox"];
-        hooks.switch_control, "a switch", "Switch.swift and SwitchSurround.swift" => ["SceneSwitch", "SwitchSurround", "SwitchHolder"];
+        hooks.switch_control, "a switch", "Switch.swift, SwitchSurround.swift and SwitchWidth.swift" => ["SceneSwitch", "SwitchSurround", "SwitchHolder", "SwitchWidthWarning"];
         hooks.file_drops, "file drop targets", "FileDrop.swift" => ["FileDrop"];
         hooks.file_picker, "file inputs", "FilePicker.swift" => ["SceneFilePicker"];
         hooks.file_folders, "folder inputs", "FileFolders.swift" => ["FolderOverflow"];
@@ -379,12 +375,11 @@ pub(super) fn link_and_finalize(
         ctx.executable.to_path_buf(),
         ctx.identifier.to_owned(),
         &plist,
-        (!simulator).then(|| {
-            let reads = ctx
-                .share_code
-                .is_some_and(share_target::ShareCode::reads_secrets);
-            (entitlements, ctx.manifest, reads)
-        }),
+        match action {
+            BuildAction::LinkSigned { signer, .. } => publication::Signing::Development(signer),
+            _ if simulator => publication::Signing::Simulator,
+            _ => publication::Signing::External((entitlements, ctx.manifest, reads)),
+        },
         exported_hooks,
         linked_app_code
             .as_ref()

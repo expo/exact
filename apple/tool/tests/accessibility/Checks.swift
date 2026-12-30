@@ -193,7 +193,7 @@ final class AccessibilityChecks {
     guard let window = host.window, window.isKeyWindow else { return poll() }
     window.layoutIfNeeded()
     let paragraphs = inlineElements(host).compactMap { $0 as? UITextView }
-    let mounted = host.views.values.compactMap { $0 as? UITextView }
+    let mounted = scene.order.compactMap { host.views[$0] as? UITextView }
     if step == 0 { lastPage = mounted.first { $0.text == "Page 3" } }
     guard let lastPage, mounted.count == 4, let last = paragraphs.last else {
       failures.append("missing mounted paragraphs")
@@ -216,12 +216,13 @@ final class AccessibilityChecks {
     defer { host.pressSink = nil }
     if scroll(.previous) { failures.append("turned backwards") }
     let traits = paragraphs.map { $0.accessibilityTraits.contains(.causesPageTurn) }
+    let hidden = mounted.map(\.accessibilityElementsHidden)
     let before = scene.header.revision
     let accepted = scroll(.next)
     if host.accessibilityScroll(.next) { failures.append("turned twice at step \(step)") }
     records.append([
       "resumed": host.announcements,
-      "paragraphs": paragraphs.map { $0.text ?? "" }, "turns": traits,
+      "paragraphs": paragraphs.map { $0.text ?? "" }, "turns": traits, "hidden": hidden,
       "accepted": accepted, "presses": presses,
     ])
     host.announcements.removeAll()

@@ -25,9 +25,9 @@ pub mod remote;
 #[cfg(not(exact_core_no_std))]
 pub mod stream;
 pub mod swipes;
-pub use catalog::AdmissionHost;
 /// Whether the selected scene catalogue publishes image nodes.
 pub use catalog::IMAGE_NODES;
+pub use catalog::{AdmissionHost, NOTIFICATIONS_PACKAGE};
 pub mod backdrops;
 pub mod baked;
 pub mod page_motion;
@@ -223,10 +223,10 @@ pub use sites::{
     names_shortcut, needs_checkbox, needs_clips, needs_date_picker, needs_popup, needs_slider_text,
     needs_switch, needs_time_picker, needs_toggle, node_bindings, own_spinbutton, permanent_title,
     pinches, plain_line, pointer_events, popup_button, pressed_look, pressed_row, pressed_rows,
-    range_input, range_inputs, reads_orientation, reads_pointers, relative_paths, scroll_drags,
-    selection_events, shrinking_titles, shrinks_one_line, sizing_titles, snap_changes,
-    takes_load_size, text_fields, unkept_date_step, uses_display_corner, vertical_input,
-    BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
+    range_input, range_inputs, reads_orientation, reads_pointers, relative_paths, scales_font,
+    scroll_drags, selection_events, shrinking_titles, shrinks_one_line, sizing_titles,
+    snap_changes, takes_load_size, text_fields, unkept_date_step, uses_display_corner,
+    vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -262,9 +262,9 @@ pub use state::{
     geometry_keyboard_guide, geometry_keyboard_tracking, geometry_scroll_phase,
     geometry_size_classes, geometry_tab_accessory, geometry_tab_presentation, geometry_view,
     is_carryable_root_slot, mouse_record, needs_session, plain_text_root, reads_resource,
-    types_compatible, ActionError, Admitted, CarryReport, GeometryInsets, NativeBand, NativeReport,
-    NativeSnapshot, OwnerBlock, ReservedRegion, Session, TabGuardVerdict, TerminalCarry,
-    ViewSample, WindowFeedback, MAX_CLOCK,
+    types_compatible, ActionError, Admitted, CarryReport, GeometryInsets, ListName, NativeBand,
+    NativeReport, NativeSnapshot, OwnerBlock, ReservedRegion, Session, TabGuardVerdict,
+    TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES};
 #[cfg(not(exact_core_product))]
@@ -967,6 +967,11 @@ impl Links {
             #[cfg(not(feature = "scroll-spacing"))]
             let spacing = false;
             let metadata = |enabled: bool| enabled.then_some(Lower::Metadata);
+            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+            if host == AdmissionHost::UIKit && self.native.is_some_and(|t| t.sequence_metadata(key))
+            {
+                return Some(Lower::Metadata);
+            }
             // The GTK desktop selects `hideWindow` for one plan at a time.
             if matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk)
                 && self
@@ -1112,7 +1117,7 @@ impl Links {
                             || host == AdmissionHost::Gtk
                             || (support::PICKER_ROWS && host == AdmissionHost::AndroidCanvas)
                     }
-                    "command.canOpenURL" | "command.openURL.reply" => uikit && cfg!(any(not(exact_core_product), exact_url_results)),
+                    "command.canOpenURL" | "command.openURL.reply" => apple && cfg!(any(not(exact_core_product), exact_url_results)),
                     "command.restartSession" => cfg!(any(not(exact_core_product), exact_restart_session))
                         && matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
                         && self.native.is_some_and(|t| t.restart_session),

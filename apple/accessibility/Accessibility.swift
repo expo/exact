@@ -534,15 +534,18 @@ import UIKit
       #endif
     }
     #if STATUS_ANNOUNCEMENTS
-      private func groupsLiveText(_ id: UInt32, _ role: SceneRole) -> Bool {
-        role == .alert || (role == .status && nativeDialogOwnsAccessibility(id))
+      private func groupsLiveText(_ id: UInt32, _ role: SceneRole, in scene: Snapshot) -> Bool {
+        role == .alert
+          || (role == .status
+            && (scene.node(id)?.kind != SceneKind.text.rawValue || !scene.children(id).isEmpty))
       }
       // A live panel can group a title and a description. Announce them together
       // without reading controls, hidden content or a nested live region twice.
       private func groupedText(_ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?) -> String {
-        var pending = [id]
-        var parts: [String] = []
-        while let child = pending.popLast() {
+        var pending: [(UInt32, UInt32?)] = [(id, nil)]
+        var lastParagraph: UInt32?
+        var result = ""
+        while let (child, paragraph) = pending.popLast() {
           let role = scene.role(child)
           if child != id {
             guard !role.hidesChildren, role != .alert, role != .status,
@@ -552,12 +555,20 @@ import UIKit
           }
           let text = scene.text(child)
           if !text.isEmpty {
-            parts.append(text)
+            if !result.isEmpty && (paragraph == nil || paragraph != lastParagraph) {
+              result.append(" ")
+            }
+            result.append(text)
+            lastParagraph = paragraph
           } else {
-            pending.append(contentsOf: scene.children(child).reversed())
+            let inline = scene.node(child)?.kind == SceneKind.text.rawValue
+            let owner = inline ? (paragraph ?? child) : nil
+            for run in scene.children(child).reversed() {
+              pending.append((run, owner))
+            }
           }
         }
-        return parts.isEmpty ? scene.name(id) : parts.joined(separator: " ")
+        return result.isEmpty ? scene.name(id) : result
       }
 
       /// What a live region says now, or nil while people cannot reach it.
@@ -587,7 +598,8 @@ import UIKit
         }
         return (
           node.generation,
-          groupsLiveText(id, role) ? groupedText(id, in: scene, covered: covered) : scene.text(id)
+          groupsLiveText(id, role, in: scene)
+            ? groupedText(id, in: scene, covered: covered) : scene.text(id)
         )
       }
       /// Debounces rapid streaming live-region announcements so 60 tokens/s updates
@@ -673,16 +685,32 @@ import UIKit
       func statusProjection(
         _ scene: Snapshot, _ revision: Revision, moved: [UInt32], entries: [UInt32], inert: [UInt32]
       ) -> ([UInt32]) -> Void {
+        func isLive(_ role: SceneRole?) -> Bool {
+          role == .alert || role == .status
+        }
+        // A child leaving a live role rejoins its parent's message. Compare that
+        // message on both sides of the change, even if the child was empty.
+        var leaving = Set<UInt32>()
         let inputs =
           revision.nodes.map(\.node) + revision.roles.map(\.node) + revision.texts.map(\.node)
+          + revision.labels.compactMap { isLive(scene.role($0.node)) ? $0.node : nil }
           + revision.removals.compactMap { row -> UInt32? in
-            guard row.table == SceneTable.node.rawValue || row.table == SceneTable.text.rawValue
-            else { return nil }
-            return UInt32(exactly: row.key)
+            guard let id = UInt32(exactly: row.key) else { return nil }
+            switch row.table {
+            case SceneTable.node.rawValue, SceneTable.text.rawValue: return id
+            case SceneTable.label.rawValue: return isLive(scene.role(id)) ? id : nil
+            case SceneTable.authored.rawValue where isLive(scene.role(id)):
+              leaving.insert(id)
+              return id
+            default: return nil
+            }
           }
         let gates = revision.roles.filter { row in
-          hidesAccess(row.state) != accessHidden(row.node)
-            || SceneRole(rawValue: row.role)?.hidesChildren != scene.role(row.node).hidesChildren
+          let old = scene.role(row.node)
+          let next = SceneRole(rawValue: row.role)
+          if isLive(old) && !isLive(next) { leaving.insert(row.node) }
+          return hidesAccess(row.state) != accessHidden(row.node)
+            || next?.hidesChildren != old.hidesChildren
         }.map(\.node)
         let removedGates = revision.removals.compactMap { row -> UInt32? in
           guard let id = UInt32(exactly: row.key) else { return nil }
@@ -716,13 +744,15 @@ import UIKit
           var parents = Set<UInt32>()
           var groups: [UInt32] = []
           for id in changed where scene.node(id) != nil {
+            if isLive(scene.role(id)) && !leaving.contains(id) { continue }
             var parent = scene.parent(id)
             while let ancestor = UInt32(exactly: parent), parents.insert(ancestor).inserted {
               let role = scene.role(ancestor)
-              if groupsLiveText(ancestor, role) && seen.insert(ancestor).inserted {
-                groups.append(ancestor)
+              if role == .alert || role == .status {
+                if seen.insert(ancestor).inserted { groups.append(ancestor) }
+                break
               }
-              if role.hidesChildren || role == .alert || role == .status { break }
+              if role.hidesChildren { break }
               parent = scene.parent(ancestor)
             }
           }
@@ -741,7 +771,7 @@ import UIKit
             liveText(id, in: scene, covered: previousCover).map { (id, $0) }
           })
         let priorGroups = previous.filter {
-          scene.node($0) != nil && groupsLiveText($0, scene.role($0))
+          scene.node($0) != nil && groupsLiveText($0, scene.role($0), in: scene)
         }
         return { inertNodes in
           let after = scene.subtree(roots)
@@ -803,13 +833,15 @@ import UIKit
       func hiddenProjection(_ scene: Snapshot, _ revision: Revision) -> (
         (UInt32, ((UInt32) -> Bool)?) -> Void, () -> Void
       ) {
-        let changed =
-          revision.roles.filter { hidesAccess($0.state) != accessHidden($0.node) }
-          .map(\.node)
-          + revision.removals.compactMap {
-            guard $0.table == SceneTable.authored.rawValue else { return nil }
-            return UInt32(exactly: $0.key).flatMap { accessHidden($0) ? $0 : nil }
+        var pending = Set<UInt32>()
+        if revision.header.whole == 0 {
+          for row in revision.roles where hidesAccess(row.state) != accessHidden(row.node) {
+            pending.insert(row.node)
           }
+          for row in revision.removals where row.table == SceneTable.authored.rawValue {
+            if let id = UInt32(exactly: row.key), accessHidden(id) { pending.insert(id) }
+          }
+        }
         var resolved: [Int64: Bool] = [-1: false]
         var projected = Set<UInt32>()
         func concealed(_ id: Int64) -> Bool {
@@ -819,25 +851,31 @@ import UIKit
           resolved[id] = hidden
           return hidden
         }
-        func project(_ id: UInt32, _ inert: ((UInt32) -> Bool)? = nil) -> Bool {
-          guard projected.insert(id).inserted else { return false }
-          guard let view = views[id] else { return true }
+        func project(_ id: UInt32, _ inert: ((UInt32) -> Bool)? = nil) {
+          guard projected.insert(id).inserted, let view = views[id] else { return }
           let hidden =
             (inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id))
             || concealed(Int64(id))
           if view.accessibilityElementsHidden != hidden {
             view.accessibilityElementsHidden = hidden
           }
-          return true
         }
         return (
-          { _ = project($0, $1) },
-          {
-            var pending = changed
-            while let id = pending.popLast() {
-              self.worked("hidden-visit", id)
-              if project(id) { pending.append(contentsOf: scene.children(id)) }
+          { id, inert in
+            project(id, inert)
+            // A mounted box can carry children that keep their frames. Leave those
+            // children pending until their own mount or the walk after mounting.
+            if !pending.isEmpty, pending.remove(id) != nil {
+              pending.formUnion(scene.children(id))
             }
+          },
+          {
+            guard !pending.isEmpty else { return }
+            for id in scene.subtree(Array(pending)) {
+              self.worked("hidden-visit", id)
+              project(id)
+            }
+            pending.removeAll()
           }
         )
       }

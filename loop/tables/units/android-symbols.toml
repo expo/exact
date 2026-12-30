@@ -1,4 +1,4 @@
-check = "cargo test -p exact-android-symbols --test template"
+check = "cargo test -p exact-android-symbols --features cli --test template"
 gate = false
 package = "exact-android-symbols"
 paths = ["android/hybrid/src/symbols.rs", "android/symbols"]

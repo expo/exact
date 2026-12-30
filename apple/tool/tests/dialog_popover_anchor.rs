@@ -17,6 +17,10 @@
 mod applier_helpers;
 #[path = "dialog_popover_anchor/apps.rs"]
 mod apps;
+#[path = "navigation_forms/observer.rs"]
+mod observer;
+#[path = "dialog_popover_anchor/share_fullscreen.rs"]
+mod share_fullscreen;
 #[path = "dialog_popover_anchor/simulator.rs"]
 mod simulator;
 #[path = "support/ui.rs"]
@@ -201,7 +205,10 @@ final class ShareOwner: UIViewController {
   }
 }
 
+@MainActor func presentedRouteView(_ host: SessionView) -> UIView? { host.route }
+
 final class SessionView: UIView {
+  var route: UIView?
   var button: (UIViewController, UIBarButtonItem)?
   func sharingBarItem(_ id: UInt32, in window: UIWindow) -> (UIViewController, UIBarButtonItem)? { id == 77 ? button : nil }
   var session: UnsafeMutableRawPointer? = nil
@@ -387,7 +394,21 @@ struct DialogPopoverAnchorMain {
       checkExcerpt(in: host)
       checkPreview(in: host, report: hero)
       checkTemplate(in: host)
-      checkBox(in: host)
+      checkBox(in: host, on: host)
+      let detached = SessionView()
+      detached.snapshot = snap
+      detached.route = host
+      checkBox(in: detached, on: host)
+      let message = AppleShareDecoder.Request(text: "Text")
+      let link = AppleShareDecoder.Request(origin: 77, url: "https://example.org/")
+      detached.route = child.view
+      check(message.activity(in: detached)?.0 === child, "share from the route without an invoker")
+      check(link.activity(in: detached)?.0 === child, "share after the button leaves")
+      detached.views[81] = UIView(frame: CGRect(x: 0, y: 0, width: 60, height: 20))
+      let report = AppleShareDecoder.Request(pictures: [81])
+      check(report.activity(in: detached)?.0 === child, "share an offscreen report from the route")
+      detached.route = nil
+      check(message.activity(in: detached) == nil, "a retired route cannot present a share")
       host.views[77] = nil
       host.views[78] = nil
       host.session = nil
@@ -1116,7 +1137,7 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
     );
     // Move the same delegate installation past UIKit's adaptation decision.
     let delegate = "panel.presentationController?.delegate = self";
-    let after_present = "      presented[id] = (nextSeq, presentedTarget)\n";
+    let after_present = "      nextSeq += 1\n";
     let without_delegate = dialogs_src.replacen(delegate, "", 1);
     assert_ne!(
         without_delegate, dialogs_src,

@@ -660,13 +660,15 @@ impl MeasuredBlockFrame {
                 kind: QuestionKind::Measure(space),
             });
         }
-        Self::intrinsic_question(ctx, node, &space, self.height_known(ctx))
+        Self::intrinsic_question(ctx, node, &space, self.height_known(ctx), false)
     }
+    /// `fits`: the answer is for the box's own width and not for that of a box around it.
     fn intrinsic_question(
         ctx: &StepContext<'_>,
         node: NodeKey,
         space: &ConstraintSpace,
         height_known: HeightKnown,
+        fits: bool,
     ) -> FrameStep {
         let mut hints = ctx.tree.hints(node);
         if space.ignore_own_bounds[0] {
@@ -679,6 +681,7 @@ impl MeasuredBlockFrame {
                 percent_basis: space
                     .normalize_for(ctx.tree.deps(node), hints)
                     .percent_basis,
+                fits_nested_table: fits && ctx.tree.style(node).part == Some(BoxPart::NestedTable),
                 ..space.intrinsic_input(ctx.tree.epoch(node), height_known)
             }),
         })

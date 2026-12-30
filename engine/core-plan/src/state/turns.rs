@@ -68,6 +68,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             &mut self,
             next: alloc::rc::Rc<exact_core::layout_seam::ButtonMetrics>,
         ) -> Result<(), CoreVerdict>;
+        /// Record the layout that the host shows, before its texts answer otherwise.
+        #[cfg(exact_host_appkit)]
+        pub fn settle_layout(&mut self);
         #[cfg(exact_host_appkit)]
         pub fn remeasure_text(&mut self) -> Result<(), CoreVerdict>;
         /// Constrain every root to a new viewport in one layout turn.

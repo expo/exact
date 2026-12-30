@@ -1422,3 +1422,24 @@ fn modal_popover() -> Result<()> {
     }
     device.delete()
 }
+
+#[test]
+#[ignore = "checks the commands and events of a dialog opened two ways in UIKit"]
+fn panel_commands() -> Result<()> {
+    let out = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "panel-commands",
+        &root().join("apple/tool/tests/alerts/panel-commands.contract"),
+    )?;
+    let device =
+        Simulator::named_for_automation(&format!("panel-commands-{}", std::process::id()))?;
+    device.install(&product)?;
+    let test = include_str!("alerts/PanelCommands.swift").replace("BUNDLE_ID", &product.identifier);
+    observer::observe(&device.id, out.path(), &test, "Test Case")?;
+    Ok(())
+}
