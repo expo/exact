@@ -123,7 +123,7 @@ impl Action {
 
 #[cfg(all(feature = "origin", feature = "providers"))]
 impl Action {
-    /// Whether the person pressed something, or Enter in a field, whose action can use the
+    /// Whether the person pressed something, Enter in a field or a reminder, whose action can use the
     /// clipboard.
     pub(in crate::desktop) fn presses(&self) -> bool {
         #[cfg(feature = "commands")]
@@ -135,6 +135,10 @@ impl Action {
         }
         #[cfg(feature = "tray")]
         if matches!(self, Action::Status(..)) {
+            return true;
+        }
+        #[cfg(feature = "notifications")]
+        if matches!(self, Action::Reminder(reminders::Tap::Run(_))) {
             return true;
         }
         matches!(
@@ -171,7 +175,7 @@ pub(in crate::desktop) enum Action {
     #[cfg(feature = "commands")]
     Open(u64, String),
     #[cfg(feature = "notifications")]
-    Reminder(String),
+    Reminder(reminders::Tap),
     Presented(u64),
     Appearance(appearance::System),
     /// Whether the window fills its display.

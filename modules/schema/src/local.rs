@@ -799,6 +799,11 @@ pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
     reminds_with(plan, REMINDER_PATH)
 }
 
+/// Whether a click on one of the app's reminders opens a page or runs an action.
+pub fn answers_reminders(plan: &exact_plan::Plan) -> bool {
+    routed_reminders(plan) || notification_clicks(plan)
+}
+
 /// Where the app hears that one of its reminders appeared.
 pub fn hears_reminders(plan: &exact_plan::Plan) -> Option<&exact_plan::ModuleEventsRow> {
     plan.module_events.iter().find(|e| {

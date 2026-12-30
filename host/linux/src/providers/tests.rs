@@ -31,7 +31,12 @@ pub(crate) fn private_session() -> bool {
             .arg(&config)
             .args(["--", "sh", "-c", run, "sh"])
             .arg(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap()])
+            .args([
+                "--include-ignored",
+                "--nocapture",
+                "--exact",
+                std::thread::current().name().unwrap(),
+            ])
             .env("EXACT_PRIVATE_REMINDER_BUS", "1")
             .env("XDG_RUNTIME_DIR", dir.path())
             .env("XDG_DATA_HOME", dir.path())

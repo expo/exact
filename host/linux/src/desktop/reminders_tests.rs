@@ -8,6 +8,7 @@ fn seeded_rejected_ticket_does_not_end_activation() {
         requests,
         app: None,
         signal: None,
+        first: None,
     };
     send.unbounded_send(Request::Open("invalid".into(), None))
         .unwrap();
@@ -133,6 +134,7 @@ fn seeded_portable_launch_keeps_the_installed_copys_recent_tickets() {
         requests,
         app: None,
         signal: None,
+        first: None,
     };
     let folder = notifications::tickets(&receiver.directory);
     std::fs::create_dir_all(&folder).unwrap();
@@ -140,4 +142,14 @@ fn seeded_portable_launch_keeps_the_installed_copys_recent_tickets() {
     seed(&folder, 1, 8 * 86400);
     glib::MainContext::new().block_on(receiver.sweep()).unwrap();
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 129);
+}
+
+#[cfg(feature = "origin")]
+#[test]
+fn a_click_that_runs_an_action_counts_as_a_press() {
+    let taps = [Tap::Run(serde_json::json!({})), Tap::Open("/".into())];
+    assert_eq!(
+        taps.map(|tap| Action::Reminder(tap).presses()),
+        [true, false]
+    );
 }

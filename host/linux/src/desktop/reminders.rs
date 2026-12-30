@@ -1,12 +1,31 @@
 //! An installed app exports the action. An uninstalled build receives the portal signal.
 use super::*;
+pub(super) use crate::providers::notifications::Tap;
 use crate::providers::notifications::{self, DESKTOP, INTERFACE, PATH};
+use exact_engine_api::Verdict;
+use exact_module_schema::local::{NOTIFICATIONS, NOTIFICATION_CLICK};
+use exact_plan::{TypesId, Value};
 use gtk4::gio;
 use std::path::PathBuf;
 
 pub(super) fn open(engine: &mut impl exact_engine_api::Engine, url: &str) {
     if let Err(refusal) = engine.open(url) {
         eprintln!("Could not open the reminder. {}", refusal.fix);
+    }
+}
+
+/// Run the root's `notificationclick` as an action of the person.
+pub(super) fn run(
+    event: &serde_json::Value,
+    activate: impl FnOnce(&str, &str, &dyn Fn(&exact_plan::Plan, TypesId) -> Option<Value>) -> Verdict,
+) {
+    let decode = |plan: &exact_plan::Plan, ty| {
+        let shape = exact_js_value::Shape::from_plan(plan, ty).ok()?;
+        exact_js_value::from_json(event, &shape).ok()
+    };
+    let verdict = activate(NOTIFICATIONS, NOTIFICATION_CLICK, &decode);
+    if verdict != Verdict::Accepted {
+        eprintln!("Could not run notificationclick: {verdict:?}");
     }
 }
 
@@ -20,6 +39,8 @@ pub(super) struct Receiver {
     requests: futures_channel::mpsc::UnboundedReceiver<Request>,
     app: Option<gio::Application>,
     signal: Option<gio::SignalSubscription>,
+    /// The click that started the app, until its root can hear it.
+    first: Option<Tap>,
 }
 
 impl Receiver {
@@ -36,6 +57,7 @@ impl Receiver {
             requests,
             app: None,
             signal: None,
+            first: None,
         };
         if notifications::installed(&receiver.directory) {
             let application = gio::Application::new(Some(&app.id), gio::ApplicationFlags::empty());
@@ -99,7 +121,7 @@ impl Receiver {
                 }
             });
             match initial {
-                Some(Some(url)) => {
+                Some(Some(Tap::Open(url))) => {
                     let destination = LaunchUrl::reminder(&url);
                     if destination.check(plan).is_ok() {
                         entry.turn(destination);
@@ -107,7 +129,7 @@ impl Receiver {
                         eprintln!("The reminder page is unavailable. Opening the start page.");
                     }
                 }
-                Some(None) => {}
+                Some(tap) => receiver.first = tap,
                 None => return Ok(None),
             }
         }
@@ -122,34 +144,38 @@ impl Receiver {
         gio::spawn_blocking(move || notifications::prune(&folder, installed))
     }
 
-    async fn next(&mut self) -> Option<Option<String>> {
+    async fn next(&mut self) -> Option<Option<Tap>> {
+        if self.first.is_some() {
+            return Some(self.first.take());
+        }
         loop {
             let Request::Open(token, id) = self.requests.next().await? else {
                 return Some(None);
             };
             let directory = self.directory.clone();
-            if let Some(url) = gio::spawn_blocking(move || {
+            if let Some(tap) = gio::spawn_blocking(move || {
                 notifications::consume(&directory, &token, id.as_deref())
             })
             .await
             .ok()?
             {
-                return Some(Some(url));
+                return Some(Some(tap));
             }
+            eprintln!("The reminder was used, replaced or has expired. Nothing ran.");
         }
     }
 
     pub fn listen(mut self, window: &Window, input: Sender<Action>) -> glib::JoinHandle<()> {
         let window = window.downgrade();
         glib::spawn_future_local(async move {
-            while let Some(url) = self.next().await {
+            while let Some(tap) = self.next().await {
                 let Some(window) = window.upgrade() else {
                     break;
                 };
                 window.unminimize();
                 window.present();
-                if let Some(url) = url {
-                    let _ = input.send(Action::Reminder(url));
+                if let Some(tap) = tap {
+                    let _ = input.send(Action::Reminder(tap));
                 }
             }
         })

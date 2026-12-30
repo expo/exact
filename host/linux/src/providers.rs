@@ -40,6 +40,9 @@ pub struct Context {
     /// The session and the key of a call that can answer later.
     owner: Option<(Arc<Mutex<Session>>, u64)>,
     answers_later: AtomicBool,
+    /// Whether the root hears a click on a reminder without a path.
+    #[cfg(feature = "notifications")]
+    clicks: bool,
 }
 
 impl Context {
@@ -319,6 +322,8 @@ impl Session {
                 output: None,
                 owner: None,
                 answers_later: AtomicBool::new(false),
+                #[cfg(feature = "notifications")]
+                clicks: false,
             },
             operation: export.operation.clone(),
             arguments,
@@ -517,6 +522,8 @@ struct Gate {
     workers: Mutex<BTreeMap<String, Worker>>,
     #[cfg(feature = "notifications")]
     destinations: Option<Box<Plan>>,
+    #[cfg(feature = "notifications")]
+    clicks: bool,
 }
 
 type Present = Box<dyn Fn(Notice) -> bool + Send>;
@@ -797,6 +804,8 @@ impl Services {
                 #[cfg(feature = "notifications")]
                 destinations: exact_module_schema::local::routed_reminders(plan)
                     .then(|| Box::new(plan.clone())),
+                #[cfg(feature = "notifications")]
+                clicks: exact_module_schema::local::notification_clicks(plan),
             }),
             #[cfg(feature = "notifications")]
             reminders: Vec::new(),
@@ -870,6 +879,10 @@ impl Gate {
         let line = export
             .stream
             .map(|policy| Arc::new(Line::new(policy, export.result.clone())));
+        #[cfg(feature = "notifications")]
+        {
+            job.context.clicks = self.clicks;
+        }
         job.context.output = line.clone().map(|line| {
             Arc::new(Output {
                 line,
