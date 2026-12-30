@@ -286,6 +286,20 @@ pub struct SurfaceMessage {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// Refresh regional settings without moving the session's time origin.
+    /// Elapsed time alone must not publish a turn on activation.
+    #[cfg(any(exact_wall_clock, feature = "development"))]
+    pub fn refresh_place(&mut self) -> Result<bool, &'static str> {
+        let Some(sample) = self.timing.wall_clock else {
+            return Ok(false);
+        };
+        self.try_update_host_facts(|facts| {
+            let (_, offset) = sample(facts)?;
+            facts.utc_offset = offset;
+            Ok(())
+        })
+    }
+
     /// Pair the wall sample with the session's elapsed reading without advancing
     /// the session clock or spending its armed deadline.
     #[cfg(any(exact_wall_clock, feature = "development"))]

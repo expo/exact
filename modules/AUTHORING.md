@@ -1654,6 +1654,34 @@ options. If an Exact recorder holds the session, `speak` fails with
 `busy` and leaves the recorder running. The example skips that word.
 Speech that was playing without a hold keeps playing.
 
+On iOS, subscribe to `speechSynthesisAudioStatus()` to decide when to
+offer Listen. Check the same two flags before starting ambient speech
+on a new card. Keep the saved Autoplay preference separate.
+
+```contract
+use speak, SpeechUtteranceInfo, speechSynthesisAudioStatus, SpeechSynthesisAudioStatus from "local/speech-synthesis"
+
+component Card:
+  state autoplay = true persist
+  state word = "tea"
+  resource audio = speechSynthesisAudioStatus() as shape SpeechSynthesisAudioStatus
+  mutation reading as shape SpeechUtteranceInfo
+  action listen:
+    send reading = speak(text=word, lang="en-US")
+  view:
+    column:
+      text word
+      if !autoplay || audio.outputVolumeZero || audio.secondaryAudioShouldBeSilencedHint:
+        button "Listen" press=listen
+```
+
+The first value reports whether output volume is zero and whether iOS
+asks secondary audio to yield. Neither flag reads the silent switch.
+The stream checks both again on volume changes, route changes, silence
+hints and return to the foreground. It never activates the audio session
+or changes its category. iOS sends silence hints only to foreground apps
+with an active audio session. Outside iOS, omit this stream.
+
 To prepare the next sentence while the first plays, call
 `enqueueSpeech(text="本を読む", lang="ja-JP")` or pass `queue=true` to `speak`. Each call returns a
 fresh `id`. Match `word.utterance` to that ID to highlight the sentence
@@ -1797,7 +1825,8 @@ starts from the normal speed again. A voice can have limits of its own:
 on iOS and macOS the slowest is about half the normal speed and the
 fastest about four times.
 
-If your installed `speak` lacks `audioSession`, save any local edits,
+If your module lacks `audioSession` or `speechSynthesisAudioStatus`,
+save any local edits,
 remove `local/speech-synthesis` from `packages`, move the
 `modules/speech-synthesis` directory aside and run
 `exact module install speech-synthesis` again.
