@@ -105,6 +105,9 @@ fn seeded_an_image_shows_the_file_that_a_module_saved() {
     let packed = api::providers::describe(app.path(), &plan, false, [0; 32]).unwrap();
     let mut images = packed.images;
     images.open_saved(&plan, folder.map(Into::into));
+    // Only a library can have a decoder, so a picture never waits for this module.
+    calls.install_decoders(&mut images);
+    assert!(images.folder.as_ref().unwrap().decoders.is_empty());
 
     let links = api::providers::links(&plan);
     let mut host = crate::Host::boot_product(plan, "/", calls, (), (320, 240), links).unwrap();
@@ -303,9 +306,7 @@ fn a_module_decodes_again_only_for_a_larger_box() {
 }
 
 /// Answers a request with the bytes that the address ends in.
-#[cfg(not(feature = "uniform"))]
 struct Web;
-#[cfg(not(feature = "uniform"))]
 impl crate::Http for Web {
     fn image(&self, url: String, answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
         let mut bytes = url.rsplit('/').next().unwrap().as_bytes().to_vec();
@@ -317,9 +318,9 @@ impl crate::Http for Web {
     }
 }
 
-/// The modules are asked in the order of their names. A saved file asks its own module alone.
+/// The modules are asked in the order of their names, away from the thread that brings a picture.
+/// A saved file asks its own module alone.
 #[test]
-#[cfg(not(feature = "uniform"))]
 fn modules_decode_pictures_of_every_source_and_only_their_own_files() {
     const HEIC: &[u8] = include_bytes!("../photos/quarters.heic");
     const WEB: &str = "https://photos.example/";
@@ -353,9 +354,11 @@ fn modules_decode_pictures_of_every_source_and_only_their_own_files() {
         std::fs::write(file, bytes).unwrap();
     }
     let (asked, calls) = mpsc::channel();
+    let caller = thread::current().id();
     let module = |name: &'static str, prefix: &'static [u8], color: [u8; 3]| {
         let asked = asked.clone();
         let decoder: api::providers::Decoder = Arc::new(move |file, _| {
+            assert_ne!(thread::current().id(), caller);
             asked.send(name).unwrap();
             if !file.starts_with(prefix) && file != b"BOTH" {
                 return None;
@@ -415,10 +418,16 @@ fn modules_decode_pictures_of_every_source_and_only_their_own_files() {
     show(&web[0], &["one"], Ok([255, 0, 0]));
     show(&web[1], &["one", "two"], Ok([0, 0, 255]));
     show(&web[2], &["one"], Ok([255, 255, 0]));
-    let unknown = Err("expected a complete PNG");
+    let (unknown, large) = match cfg!(feature = "uniform") {
+        true => (
+            Err("could not be determined"),
+            Err("could not be determined"),
+        ),
+        false => (Err("expected a complete PNG"), Err("8 MiB")),
+    };
     show(&web[3], &["one", "two", "zoo"], unknown);
     show(&web[4], &["one"], Err("the rows end early"));
-    show(&web[5], &[], Err("8 MiB"));
+    show(&web[5], &[], large);
     show("assets/a.heic", &["one", "two", "zoo"], Ok([255, 0, 255]));
     show("app:/data/modules/one/a", &["one"], Ok([0, 255, 0]));
     show("app:/data/modules/one/large", &["one"], Ok([255, 255, 0]));
@@ -426,7 +435,7 @@ fn modules_decode_pictures_of_every_source_and_only_their_own_files() {
     #[cfg(feature = "commands")]
     {
         show("app:/tmp/picked/test/0", &["one", "two"], Ok([0, 0, 255]));
-        show("app:/tmp/picked/test/1", &[], Err("8 MiB"));
+        show("app:/tmp/picked/test/1", &[], large);
     }
 }
 
@@ -486,13 +495,10 @@ impl Operations for Provider {
     library
         .build(root, &root.join("target"), &triple, root)
         .unwrap();
-    let package = Package::library(
-        &serde_json::to_vec(&schema).unwrap(),
-        root.join(library.file()),
-        library.build,
-        None,
-    )
-    .unwrap();
+    let package = |file: &str, build| {
+        let schema = serde_json::to_vec(&schema).unwrap();
+        Package::library(&schema, root.join(file), build, None).unwrap()
+    };
     let data = tempfile::tempdir().unwrap();
     let dir = data.path().join("modules/still");
     fs::create_dir_all(&dir).unwrap();
@@ -500,17 +506,22 @@ impl Operations for Provider {
     fs::write(dir.join("blue"), b"DOT").unwrap();
     fs::write(dir.join("gone"), b"DOTshort").unwrap();
     fs::write(dir.join("link"), b"DOTpanic").unwrap();
-    let calls = Services::start(
-        &plan,
-        vec![package],
-        SessionGrants::default(),
-        Some(data.path()),
-        Target::Linux,
-    )
-    .unwrap();
-    let mut inputs = api::Images::default();
-    inputs.open_saved(&plan, Some(data.path().into()));
-    calls.install_decoders(&mut inputs);
+    let start = |package| {
+        let grants = SessionGrants::default();
+        let folder = Some(data.path());
+        let calls = Services::start(&plan, vec![package], grants, folder, Target::Linux).unwrap();
+        let mut inputs = api::Images::default();
+        inputs.open_saved(&plan, folder.map(Into::into));
+        calls.install_decoders(&mut inputs);
+        (calls, inputs)
+    };
+    let file = library.file();
+    for (file, build) in [("missing.so", library.build), (&file, library.build + 1)] {
+        let (_calls, inputs) = start(package(file, build));
+        let decoder = &inputs.folder.as_ref().unwrap().decoders["still"];
+        assert!(decoder(b"DOT", (1, 1)).is_none(), "{file} {build}");
+    }
+    let (calls, mut inputs) = start(package(&file, library.build));
     let files = inputs.folder.as_mut().unwrap();
     let decoder = files.decoders.get_mut("still").unwrap();
     // A picture from the web can need the module before the page calls it.

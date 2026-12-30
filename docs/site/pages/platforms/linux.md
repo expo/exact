@@ -498,6 +498,7 @@ component App:
 ```
 
 - **Other formats.** The decoder also gets a picture from the web, or a chosen file, in a format that Linux does not know, such as JPEG XL. It never gets a PNG, a JPEG or a WebP, even a damaged one. The app's package takes only PNG, JPEG, WebP, SVG, HEIC and AVIF files.
+- **Declared sources.** The decoder does not read the pictures of a [`source` that returns an `Image`](../contract.md#show-a-picture-that-needs-a-header). They need a format that the computer reads.
 - **Limits.** A picture from the web, the package or a chosen file can have 8 MiB, and one that the module saved 32 MiB. A HEIC or AVIF photo can have at most 8 MiB from any source. The original and the decoded picture can each have 16 megapixels and 8192 pixels on a side.
 - **More than one decoder.** Linux asks the modules in the alphabetical order of their names until one answers something other than `None`. So one module can read HEIC and another JPEG XL. If two read the same format, the first name wins, also when it answers an error.
 

@@ -399,7 +399,8 @@ impl super::Services {
             if !selected(slug) {
                 continue;
             }
-            let Some(folders) = &export.folders else {
+            let folders = export.folders.as_ref();
+            let Some(folders) = folders.filter(|own| own.decoder.library.is_some()) else {
                 continue;
             };
             decoders.entry(slug.into()).or_insert_with(|| {
