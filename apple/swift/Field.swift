@@ -307,6 +307,7 @@ extension SessionView: UITextFieldDelegate {
   #endif
   func resetRecycledInput(_ id: UInt32, _ view: UIView) {
     guard let input = view as? TextInputView else { return }
+    recycleSearch(self, input)
     let composing = input.markedTextRange != nil
     retireField(id, input)
     input.textInputResetRecycled()
@@ -626,5 +627,6 @@ extension SessionView: UITextFieldDelegate {
 @inline(__always) private func watchSuggestions<T>(_: T, _: UITextField) {}
 @inline(__always) private func settleFocusLoss<T>(_: T) {}
 
+@inline(__always) private func recycleSearch(_: some UIView, _: TextInputView) {}
 @inline(__always) private func retireSearchTokens<T>(_: T) {}
 @inline(__always) private func retireSuggestions<T>(_: T, _: UITextField) {}

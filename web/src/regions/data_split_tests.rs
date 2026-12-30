@@ -698,6 +698,38 @@ fn shared_calls_keep_their_receiver_and_live_writes() {
 }
 
 #[test]
+fn a_table_moves_after_the_constants_it_names() {
+    let start = "export default function(r){const read=v=>v;const rows=[{decode:read,at:[read]}];return rows}";
+    let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
+    let (library, routes) = super::super::data_library::share(&modules, &[])
+        .unwrap()
+        .unwrap();
+    assert!(
+        library.contains("const read=v=>v;const rows=[{decode:read,at:[read]}];return{rows}"),
+        "{library}"
+    );
+    assert!(routes["home"].ends_with("return $.rows}"));
+
+    // The table stays where what it names can have another value or stays itself, where it runs
+    // something, and where it is only a second name.
+    for stays in [
+        "let read=v=>v;read=r;const rows=[{decode:read}];",
+        "const read=[r];const rows=[{decode:read}];",
+        "const read=v=>v;const rows=[{decode:read()}];",
+        "const read=v=>v;const rows=[-read];",
+        "const read=v=>v;const rows=read;",
+    ] {
+        let start =
+            format!("export default function(r){{const shared=1;{stays}return [rows,shared]}}");
+        let modules = BTreeMap::from([("home", start.clone()), ("item", start)]);
+        let (library, _) = super::super::data_library::share(&modules, &[])
+            .unwrap()
+            .unwrap();
+        assert!(!library.contains("rows="), "{stays} {library}");
+    }
+}
+
+#[test]
 fn moved_functions_leave_no_empty_lines() {
     let start = "export default function(r){const n=one(r)\n\n\nfunction one(v){return v}\n\nfunction two(v){return v}\n// Kept.\nreturn two(n)}";
     let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);

@@ -1,13 +1,37 @@
 //! The headers, bars and tabs of a page, and the properties of their items.
 use super::*;
+use alloc::collections::BTreeSet;
+use exact_plan::NodesId;
 
 /// The headers that a page can show as its bar, by the rule of `exact_schema::bars::header_shape`.
-pub fn native_bars(
-    plan: &Plan,
-    mounts: &Mounts,
-) -> alloc::collections::BTreeSet<exact_plan::NodesId> {
+pub fn native_bars(plan: &Plan, mounts: &Mounts) -> BTreeSet<NodesId> {
+    page_headers(plan, mounts, |id| keyed(plan, id))
+}
+
+/// A split mounts its detail page directly inside the column wrapper, without a visit key.
+/// The release build selects the wrapper support only for a header in that position.
+pub fn uikit_bars(plan: &Plan, mounts: &Mounts, detail_only: bool) -> BTreeSet<NodesId> {
+    let mut details = BTreeSet::new();
+    if !plan.route_splits.is_empty() {
+        mounts.visit_child_sites(|id, parent, _| {
+            if literal_text(plan, &plan.node(parent), vocab::PropId::NavigationSplit)
+                == Some("placeholder")
+            {
+                details.insert(id);
+            }
+        });
+    }
+    page_headers(plan, mounts, |id| {
+        details.contains(&id) || !detail_only && keyed(plan, id)
+    })
+}
+
+fn keyed(plan: &Plan, id: NodesId) -> bool {
+    node_bindings(plan, &plan.node(id)).any(|b| b.is_prop(vocab::PropId::NavigationKey))
+}
+
+fn page_headers(plan: &Plan, mounts: &Mounts, page: impl Fn(NodesId) -> bool) -> BTreeSet<NodesId> {
     use crate::vocab::{NodeType, PropId, StyleId};
-    use alloc::collections::BTreeSet;
     let appearance_none = |node: &exact_plan::NodesRow| {
         node_bindings(plan, node)
             .filter(|b| b.is_style(StyleId::Appearance))
@@ -25,17 +49,14 @@ pub fn native_bars(
             }
         }
     }
-    let page = |route: &exact_plan::NodesRow| {
-        node_bindings(plan, route).any(|b| b.is_prop(PropId::NavigationKey))
-            && literal_text(plan, route, PropId::NavigationBar) != Some("none")
-    };
     let mut bars = BTreeSet::new();
     mounts.visit_child_sites(|id, parent, order| {
         let header = plan.node(id);
         if order <= first[parent.0 as usize]
             && literal_text(plan, &header, PropId::SemanticTag) == Some("header")
             && !appearance_none(&header)
-            && page(&plan.node(parent))
+            && page(parent)
+            && literal_text(plan, &plan.node(parent), PropId::NavigationBar) != Some("none")
         {
             bars.insert(id);
         }
@@ -51,7 +72,7 @@ pub fn bar_groups(plan: &Plan, compact_only: bool) -> bool {
     }
     let mut index = ComponentCache::default();
     let mounts = Mounts::new(plan, &mut index);
-    let bars = native_bars(plan, &mounts);
+    let bars = uikit_bars(plan, &mounts, false);
     plan.nodes.iter().any(|node| {
         let word = |style| {
             node_bindings(plan, &node)

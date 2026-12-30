@@ -1,5 +1,5 @@
 //! Table captions (CSS Tables 3 §3.3) at the sizes Chromium and Firefox give.
-use super::*;
+use super::{implicit_column::box_of, *};
 
 /// A caption is a block over the table's width, with an automatic height: its automatic margins
 /// take only what a width or maximum leaves, and percentage heights in it have no basis.
@@ -169,6 +169,35 @@ fn a_flex_container_places_a_table_by_what_its_rows_need() {
                     node(flex, vec![table]),
                     &[[0., 0., 100., height], place, all, all],
                 );
+            }
+        }
+    }
+}
+
+/// A caption adds to the height that a ratio gives above a minimum, in a row as in a block. The boxes
+/// are Chromium's and Firefox's.
+#[test]
+fn a_caption_adds_to_the_height_that_a_ratio_gives() {
+    let auto = LengthValue::Auto;
+    let mut row = style(Display::Flex);
+    row.align_items = AlignItems::FlexStart;
+    for around in [&row, &style(Display::Flex), &style(Display::Block)] {
+        for (width, [min, max], used) in [
+            (auto, [px(40.), auto], [160., 50.]),
+            (px(80.), [px(10.), auto], [80., 30.]),
+        ] {
+            let mut table = style(Display::Table);
+            table.box_sizing = BoxSizing::BorderBox;
+            table.grid.columns = vec![GridTrackSize::Auto];
+            table.aspect_ratio = Some(AspectRatio::new(4., 1.));
+            (table.size[0], table.min_size[1], table.max_size[1]) = (width, min, max);
+            let mut caption = style(Display::Block);
+            caption.part = Some(BoxPart::TableCaption);
+            let caption = node(caption, vec![box_of(20., 10.)]);
+            let cell = node(style(Display::TableCell), vec![box_of(20., 4.)]);
+            let root = node(around.clone(), vec![node(table, vec![caption, cell])]);
+            for solve in LAYOUTS {
+                assert_eq!(boxes(&solve(&root))[1][2..], used);
             }
         }
     }

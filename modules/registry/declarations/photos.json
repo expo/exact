@@ -41,7 +41,7 @@
     },
     {
       "activation": true,
-      "answers": "PhotoAsset[]",
+      "answers": "PhotoAsset[64]",
       "grants": [],
       "name": "pickMedia",
       "options": {},
@@ -151,7 +151,7 @@
     "PhotoLibrary": {
       "photos": {
         "optional": false,
-        "type": "LibraryPhoto[]",
+        "type": "LibraryPhoto[500]",
         "wire": {
           "item": {
             "kind": "named",

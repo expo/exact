@@ -554,3 +554,362 @@ fn a_list_that_reads_its_rows_keeps_them_inline() {
         shares_alike(list, &page(list, ""), &[("Row", 2)]);
     }
 }
+
+/// The shared and the inline plan of `src` for the web. The browser finds the element of each ID
+/// reference when `mounted`.
+fn on_the_web(src: &str, mounted: bool) -> (exact_plan::Plan, exact_plan::Plan) {
+    let file = contract_syntax::parse(src).unwrap();
+    let checked = contract_types::check(&file, contract_lower::is_module_tag).unwrap();
+    let analysis = contract_analyze::check(&checked).unwrap();
+    let [shared, inline] = [
+        contract_lower::ComponentTier::Frames,
+        contract_lower::ComponentTier::Inline,
+    ]
+    .map(|tier| {
+        let mut options = contract_lower::LowerOptions::default();
+        options.web_target = true;
+        options.web_mounted_references = mounted;
+        let lowered = contract_lower::lower_all_with_options(
+            &checked,
+            &analysis,
+            None,
+            false,
+            contract_lower::Profile::default(),
+            None,
+            tier,
+            options,
+            None,
+        );
+        lowered.unwrap().0.redecode().unwrap()
+    });
+    (shared, inline)
+}
+
+/// The number of calls of `name` that share a body.
+fn shared_calls(plan: &exact_plan::Plan, name: &str) -> usize {
+    (uses(plan).into_iter().filter(|(n, _)| *n == name))
+        .map(|(_, count)| count)
+        .sum()
+}
+
+/// Press each button in both plans, which show the same after each step.
+fn press_alike(shared: exact_plan::Plan, inline: exact_plan::Plan, buttons: &[&str]) {
+    let [mut a, mut b] = [shared, inline].map(|plan| boot(plan).unwrap());
+    same(&mut a, &mut b, "at first").unwrap();
+    for id in buttons {
+        for r in [&mut a, &mut b] {
+            let button = find_by_test_id(r, id).unwrap();
+            r.dispatch(button, Event::Press).unwrap();
+        }
+        same(&mut a, &mut b, id).unwrap();
+    }
+}
+
+#[test]
+fn a_button_that_names_no_menu_shares_its_body_in_a_dialog() {
+    let src = r##"component App:
+  state hits = ""
+  state dynMenu = "m1"
+  action tapA:
+    hits = `${hits}A`
+  action tapB:
+    hits = `${hits}B`
+  action cancel:
+    close("dlg")
+  view:
+    column:
+      text hits testId="hits"
+      Btn(label="Out1", press=tapA, testId="out1")
+      Btn(label="Out2", press=tapB, testId="out2")
+      dialog id="dlg" aria-label="Confirm" closedby="any":
+        column id="m1" popover="auto":
+          text "Menu item"
+        Btn(label="Save", press=tapA, testId="dlg-save")
+        Btn(label="Apply", press=tapB, testId="dlg-apply")
+        Btn(label="Cancel", press=cancel, testId="dlg-cancel")
+        Btn(label="Menu", menu="m1", press=tapA, testId="dlg-menu")
+        Btn(label="DynMenu", menu=dynMenu, press=tapB, testId="dlg-dyn")
+        DefMenuBtn(label="Def1", press=tapA, testId="dlg-def1")
+        DefMenuBtn(label="Def2", press=tapB, testId="dlg-def2")
+        ShadBtn(items=["m1"], press=tapA)
+        ShadBtn(items=["m1"], press=tapB)
+        TransWrap(label="Tr1", target="m1", press=tapA, testId="dlg-tr1")
+        TransWrap(label="Tr2", target="m1", press=tapB, testId="dlg-tr2")
+component Btn(label: string, appleMenu: string = "", menu: string = "", press: action(), testId: string):
+  state down = false
+  derive opens = appleMenu != "" ? appleMenu : menu
+  action pressDown:
+    down = true
+  view:
+    column:
+      BtnCore(label=label, opens=opens, press=press, pressDown=pressDown, testId=testId)
+component BtnCore(label: string, opens: string = "", press: action(), pressDown: action(), testId: string):
+  view:
+    button press=press
+      pointerdown=pressDown
+      popovertarget=opens
+      aria-haspopup=(opens == "" ? "" : "menu")
+      aria-label=label
+      appearance="none"
+      testId=testId
+      text label
+component DefMenuBtn(label: string, menu: string = "m1", press: action(), testId: string):
+  view:
+    column:
+      BtnCore(label=label, opens=menu, press=press, pressDown=press, testId=testId)
+component ShadBtn(items: string[], menu: string = "", press: action()):
+  view:
+    column:
+      for menu in items key=menu:
+        BtnCore(label=menu, opens=menu, press=press, pressDown=press, testId=menu)
+component TransWrap(label: string, target: string, press: action(), testId: string):
+  view:
+    column:
+      Btn(label=label, menu=target, press=press, testId=testId)
+"##;
+    let (shared, inline) = on_the_web(src, true);
+    // Both calls on the page and three in the dialog.
+    assert_eq!(shared_calls(&shared, "Btn"), 5);
+    for name in ["DefMenuBtn", "ShadBtn", "TransWrap"] {
+        assert_eq!(shared_calls(&shared, name), 0, "{name} names a menu");
+    }
+    press_alike(
+        shared,
+        inline,
+        &["out1", "dlg-save", "dlg-apply", "dlg-menu"],
+    );
+
+    let (shared, _) = on_the_web(src, false);
+    assert_eq!(shared_calls(&shared, "Btn"), 2);
+}
+
+const NAMED_DIALOG: &str = r#"component App:
+  state hits = 0
+  action bump:
+    hits = hits + 1
+  view:
+    column:
+      text `${hits}`
+      dialog id="dlg" aria-labelledby="t1":
+        Title(id="t1", press=bump)
+        Title(id="t2", press=bump)
+        Help(to="t2")
+        Help(to="t2")
+component Title(id: string, press: action()):
+  view:
+    column:
+      text id id=id
+      button press=press appearance="none" testId=`${id}-press`:
+        text "Press"
+component Help(to: string):
+  view:
+    column:
+      text "Help" aria-describedby=to
+"#;
+
+/// The dialog names the title that a shared body holds. The browser finds it once it is mounted.
+#[test]
+fn a_body_with_an_id_is_shared_in_a_dialog_that_the_browser_resolves() {
+    for (mounted, titles) in [(true, 2), (false, 0)] {
+        let (shared, inline) = on_the_web(NAMED_DIALOG, mounted);
+        assert_eq!(shared_calls(&shared, "Title"), titles, "mounted: {mounted}");
+        assert_eq!(shared_calls(&shared, "Help"), 0, "mounted: {mounted}");
+        press_alike(shared, inline, &["t1-press", "t2-press"]);
+    }
+}
+
+/// Only the web build of an app that asks for it leaves the references to the browser.
+#[test]
+fn the_manifest_leaves_the_references_to_the_browser() {
+    let app = std::env::temp_dir().join(format!("exact-named-dialog-{}", std::process::id()));
+    std::fs::create_dir_all(&app).unwrap();
+    let entry = app.join("app.contract");
+    std::fs::write(&entry, NAMED_DIALOG).unwrap();
+    for (mounted, titles) in [(true, 2), (false, 0)] {
+        let manifest = format!(
+            r#"{{"name":"Dialog","app":{{"id":"dialog.test","name":"Dialog"}},"web_mounted_references":{mounted}}}"#
+        );
+        std::fs::write(app.join("app.json"), manifest).unwrap();
+        let (web, _) = contract::compile_path_mapped_with_omissions(&entry, false).unwrap();
+        assert_eq!(shared_calls(&web, "Title"), titles, "mounted: {mounted}");
+        let any = contract::compile_path(&entry).unwrap();
+        assert_eq!(shared_calls(&any, "Title"), 0);
+    }
+    std::fs::remove_dir_all(app).unwrap();
+}
+
+/// Following each derive again for every reader of it would take 2^48 steps here.
+#[test]
+fn a_chain_of_derives_is_followed_once() {
+    let derives: String = (1..=48)
+        .map(|i| format!("  derive d{i} = on ? d{0} : d{0}\n", i - 1))
+        .collect();
+    let src = format!(
+        r#"component App:
+  view:
+    column:
+      dialog id="d" aria-label="D":
+        Btn(on=true)
+        Btn(on=false)
+component Btn(on: bool, menu: string = ""):
+  derive d0 = menu
+{derives}  view:
+    column:
+      button "x" popovertarget=d48
+"#
+    );
+    let (shared, inline) = on_the_web(&src, true);
+    press_alike(shared, inline, &[]);
+}
+
+#[test]
+fn a_scroller_in_an_arm_that_a_call_closes_does_not_keep_it_inline() {
+    let src = r##"component App:
+  state hits = 0
+  action bump:
+    hits = hits + 1
+  view:
+    column viewport-fit="cover":
+      text `${hits}` testId="hits"
+      MediaCard(label="A", press=bump, testId="m1")
+      MediaCard(label="B", press=bump, testId="m2")
+      MediaCard(label="Z", zoomId="z1", press=bump, testId="mz")
+      FlagCard(label="C", press=bump, testId="f1")
+      FlagCard(label="D", press=bump, testId="f2")
+      FlagCard(label="E", expandable=true, press=bump, testId="fe")
+component MediaCard(label: string, zoomId: string = "", press: action(), testId: string):
+  view:
+    column:
+      button press=press appearance="none" testId=testId:
+        text label
+      if zoomId != "":
+        ZoomSheet(id=zoomId)
+component FlagCard(label: string, expandable: bool = false, press: action(), testId: string):
+  view:
+    column:
+      button press=press appearance="none" testId=testId:
+        text label
+      if expandable:
+        ZoomSheet(id="flag")
+component ZoomSheet(id: string):
+  view:
+    dialog id=id aria-label="Zoom" closedby="any":
+      scroll height=120:
+        text id
+"##;
+    let (shared, inline) = accepted(src);
+    assert_eq!(uses(&shared), [("FlagCard", 2), ("MediaCard", 2)]);
+    let [shared, inline] = [shared, inline].map(|plan| plan.redecode().unwrap());
+    press_alike(shared, inline, &["m1", "mz", "f1", "fe"]);
+}
+
+const GUARDED: &str = r#"component App:
+  state now = ""
+  action pick(id: string):
+    now = id
+  view:
+    column:
+      text now
+      Outer(name="a", pick=pick)
+      Outer(name="b", pick=pick)
+      Outer(name="c", pick=pick, sheet="s")
+      Outer(name="d", pick=pick, sheet=now)
+      Loop(names=["e", ""], pick=pick)
+      Loop(names=["g"], pick=pick)
+component Outer(name: string, pick: action(string), sheet: string = ""):
+  view:
+    column:
+      Card(name=name, pick=pick, sheet=sheet)
+component Loop(names: string[], pick: action(string), sheet: string = ""):
+  view:
+    column:
+      if sheet != "":
+        Sheet(id=sheet)
+      for sheet in names key=sheet:
+        column:
+          if sheet != "":
+            text `loop ${sheet}`
+          button press=pick(sheet) appearance="none" testId=`l${sheet}`:
+            text "Loop"
+component Card(name: string, pick: action(string), sheet: string):
+  action tap:
+    pick(name)
+  view:
+    column:
+      button press=tap appearance="none" testId=name:
+        text name
+      if sheet != "":
+        Sheet(id=sheet)
+      else:
+        text "no sheet"
+component Sheet(id: string):
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button press=toggle appearance="none" testId=`sheet-${id}`:
+        text `${id} ${open}`
+      dialog id=`sheet-${id}` aria-label=id:
+        scroll height=120:
+          text id
+test "each call shows its own arm":
+  tap "a"
+  tap "c"
+  tap "d"
+  tap "le"
+  tap "b"
+"#;
+
+/// A wrapper hands the prop on, so its own calls decide. The call in it has one form in every copy
+/// of the wrapper, so one call that opens the arm, or could, keeps both inline. A `for` that binds
+/// the name of the prop keeps its own arm.
+#[test]
+fn an_empty_prop_closes_an_arm_through_a_wrapper() {
+    let opened = [
+        "      Outer(name=\"c\", pick=pick, sheet=\"s\")\n",
+        "      Outer(name=\"d\", pick=pick, sheet=now)\n",
+    ];
+    let closed = opened.map(|call| call.replace(", sheet=\"s\"", "").replace(", sheet=now", ""));
+    let source =
+        |first: &str, second: &str| (GUARDED.replace(opened[0], first)).replace(opened[1], second);
+    let shared = [("Card", 1), ("Loop", 2), ("Outer", 4)];
+    shares_alike("closed", &source(&closed[0], &closed[1]), &shared);
+    shares_alike("literal", &source(opened[0], &closed[1]), &[("Loop", 2)]);
+    shares_alike("state", &source(&closed[0], opened[1]), &[("Loop", 2)]);
+}
+
+/// The arm can be all that a body has.
+#[test]
+fn an_empty_prop_can_leave_a_body_with_nothing() {
+    let source = r#"component App:
+  state hits = 0
+  action bump:
+    hits = hits + 1
+  view:
+    column viewport-fit="cover":
+      button press=bump appearance="none" testId="bump":
+        text `${hits}`
+      Zoom(id="")
+      Zoom(id="")
+      Zoom(id="")
+      Zoom(id="")
+      Zoom(id="z")
+component Zoom(id: string):
+  view:
+    if id != "":
+      column:
+        Sheet(id=id)
+component Sheet(id: string):
+  state n = 0
+  view:
+    dialog id=id aria-label="Zoom":
+      scroll height=120:
+        text `${id}${n}`
+test "the calls stay alike":
+  tap "bump"
+"#;
+    let (shared, inline) = accepted(source);
+    let [shared, inline] = [shared, inline].map(|plan| plan.redecode().unwrap());
+    press_alike(shared, inline, &["bump"]);
+}

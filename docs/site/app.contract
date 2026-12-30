@@ -126,6 +126,7 @@ routes nav:
   docsLearnGames3dPackStaticMeshesForDelivery "/docs/learn/games-3d/pack-static-meshes-for-delivery" render=build
   docsLearnGames3dCatchACharacterWalkingInPlace "/docs/learn/games-3d/catch-a-character-walking-in-place" render=build
   docsLearnGames3dLayerAGestureOverARun "/docs/learn/games-3d/layer-a-gesture-over-a-run" render=build
+  docsLearnGames3dTurnAHeadFromGameState "/docs/learn/games-3d/turn-a-head-from-game-state" render=build
   docsLearnGames3dMakeA3dSceneLookGreat "/docs/learn/games-3d/make-a-3d-scene-look-great" render=build
   docsLearnGames3dSeeWhichSurfacesAPostEffectReaches "/docs/learn/games-3d/see-which-surfaces-a-post-effect-reaches" render=build
   docsLearnGames3dCompareSeveralShotsFromOneReplay "/docs/learn/games-3d/compare-several-shots-from-one-replay" render=build

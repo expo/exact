@@ -193,7 +193,7 @@ impl Manifest {
     /// Shared UIKit hosts have no per-window frame observer.
     pub fn admit_frame_health_host(&self, standalone: bool) -> Result<(), String> {
         if self.frame_health_core() && !standalone {
-            return Err("frame_health.mode \"core\" needs a standalone iOS build with the direct profile. Run `exact check ios` and build from source without a host pack. Sign device builds separately or set frame_health.mode to \"off\".".into());
+            return Err("frame_health.mode \"core\" needs a standalone iOS build with the direct profile. Run `exact check ios` and build from source without a host pack. Otherwise set frame_health.mode to \"off\".".into());
         }
         Ok(())
     }
