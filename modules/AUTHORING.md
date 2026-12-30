@@ -1663,8 +1663,9 @@ A dictionary pronunciation can replace the queue by omitting `queue`.
 
 For Stop All, call `cancelSpeech()`. For cleanup when leaving a card,
 save the ID returned by `speak` and call `cancelSpeech(id=cardId)`.
-The provider stops the whole queue only if that utterance is speaking
-or paused. A late cleanup leaves the next card alone.
+The ID can stop the whole queue as soon as its utterance reaches the
+front, even before playback starts. An ID waiting behind it cannot stop
+speech. A late cleanup leaves the next card alone.
 
 On iOS, macOS and the web, call `pauseSpeech(id=word.utterance)` and
 `resumeSpeech(id=word.utterance)`. On Apple, true means the host accepted
