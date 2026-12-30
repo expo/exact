@@ -47,6 +47,10 @@ fn state_selector<'a>(
         .worlds
         .admits(plan, &plan.node(exact_plan::NodesId(site as u32)));
     match selector {
+        // The hidden field of an input method has the focus in place of its canvas.
+        ":focus-visible" if plan.facts.worlds.types(site) => {
+            ":is(:focus-visible,:has(>canvas[data-exact-world]:is(:focus-visible,[data-world-focused])))"
+        }
         ":focus-visible" if world => {
             ":is(:focus-visible,:has(>canvas[data-exact-world]:focus-visible))"
         }
@@ -243,7 +247,14 @@ pub(crate) fn control_paint(
                     .worlds
                     .admits(plan, &plan.node(exact_plan::NodesId(site as u32)))
             {
-                rule.push_str(&format!(r#"[data-exact-control="{site}"]>canvas[data-exact-world]:focus-visible{{outline:none}}"#));
+                let ring = if plan.facts.worlds.types(site) {
+                    ":is(:focus-visible,[data-world-focused]){outline:none}"
+                } else {
+                    ":focus-visible{outline:none}"
+                };
+                rule.push_str(&format!(
+                    r#"[data-exact-control="{site}"]>canvas[data-exact-world]{ring}"#
+                ));
             }
             if !css.text.is_empty() {
                 let css = match owner {

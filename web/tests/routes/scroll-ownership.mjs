@@ -960,8 +960,13 @@ async function retainedTabWork(page, {rows, count}) {
 const split = 'split-narrow-before-restore';
 const departures = 'departures-before-placement';
 const keyboard = 'keyboard-before-reset';
-const asserted = [
-  // name, fixture, cold entry, journey, expected, assertion, seeded result
+// Remove only the publication-task pass, retaining frame placement and restores.
+const taskGuard = 'if(published&&r.isConnected){';
+const omitTask = html => once(html, taskGuard, 'if(false){');
+const detachedResult = offset => ({placed:420,task:offset,settled:offset,displayed:'Host replacement'});
+const journeys = [
+  // Name, fixture, entry, journey, expected result, assertion, seeded result, optional script mutation.
+  // Without a mutation the journey itself supplies the fault.
   ['saved-same-address', 'saved-same-address', '/', savedAddress, ['/a','/a',0], 'a fresh visit at the same address starts at the origin', ['/a','/a',1]],
   ['link-before-reset', departures, '/', returnToTab, ['/detail','/detail',0], 'the returning tab starts at the origin after the held link', ['/detail','/detail',1]],
   [split, split, '/', narrowSplit, 250, 'narrowing before placement preserves the detail offset', 0],
@@ -973,23 +978,26 @@ const asserted = [
   ['jump-before-restore', 'jump-before-restore', '/', jumpBeforeRestore, [true,0,0], 'the recreated visit owns the departure record at the origin', [false,0,0]],
   ['refuse-before-reset', departures, '/', unchangedBeforeReset(false), ['/other','/other',600,320,0], 'a refused replacement leaves the live offsets without writing a position', ['/other','/other',600,320,1]],
   ['abort-before-reset', departures, '/', unchangedBeforeReset(true), ['/detail','/detail',600,320,0], 'an aborted link leaves the live offsets without writing a position', ['/detail','/detail',600,320,1]],
-];
-
-const taskPlacement = [
-  // Name, fixture, journey, expected result, assertion, result without task placement, optional mutation.
-  ['depart-before-restore', departures, departBeforeRestore, [600,320],
+  ['retained-new-pane', 'receipt-marked', '/', async page => {
+    await page.evaluate(() => scrollProbe.click('push-collection'));
+    await page.evaluate(() => scrollProbe.settle());
+    return (await retainedTabWork(page, {rows:8, count:false})).settled;
+  }, 320, 'a pane that opens after the first view keeps its offset across tabs', 0, html => once(html, 'if(marked||', 'if(')],
+  ['detached-publication', departures, '/', detachedPublication, detachedResult(420),
+    'a disconnected root leaves its replacement at 420 px', detachedResult(0), html => once(html, taskGuard, 'if(published){')],
+  ['depart-before-restore', departures, '/', departBeforeRestore, [600,320],
     'Back restores the saved window and shared scroller after an early departure', [0,0],
     html => once(html, 'routeScrollRestore(true,true);', ';')],
-  ['back-to-detail', departures, backToDetail, ['/detail','/detail',0], detailBackCheck, ['/detail','/detail',600]],
-  ['blur-two-tabs', 'blur-two-tabs', blurTabChange,
+  ['back-to-detail', departures, '/', backToDetail, ['/detail','/detail',0], detailBackCheck, ['/detail','/detail',600], omitTask],
+  ['blur-two-tabs', 'blur-two-tabs', '/', blurTabChange,
     {after:['/b','/b'], paths:['/','/b'], back:['/','/','field'], again:['/b','/b',0]},
     'a blur handler that changes the tab leaves one state in address, text and history',
     {after:['/c','/c'], paths:['/','/c'], back:['/','/','field'], again:['/c','/c',0]},
     html => once(html, 'a?.blur()', '0')],
-  ['bound-offset-reset', 'bound-offset-reset', boundOffsetReset, ['/detail',300,0],
+  ['bound-offset-reset', 'bound-offset-reset', '/', boundOffsetReset, ['/detail',300,0],
     'a fresh visit keeps the bound offset without a scrollend at zero', ['/detail',0,1],
     html => once(html, 'node._offsets?.scrollTop??0', '0')],
-  ['bound-offset-dialog', 'bound-offset-dialog', boundOffsetReset, ['/detail',300,0,120,0],
+  ['bound-offset-dialog', 'bound-offset-dialog', '/', boundOffsetReset, ['/detail',300,0,120,0],
     'Back restores the dialog to its original position after a bound reset', ['/detail',300,0,120,120],
     html => once(html, 'saved?0:node._offsets?.scrollLeft', 'node._offsets?.scrollLeft')],
   ...[
@@ -1001,8 +1009,8 @@ const taskPlacement = [
   ].flatMap(([name, ...steps]) => {
     const journey = departureTrace(...steps);
     return ['window', 'pane'].map((target, axis) => [
-      `${name}-${target}`, departures, async page => (await journey(page))[axis], 0,
-      `${name} resets the ${target} before its next departure`, [600,320][axis],
+      `${name}-${target}`, departures, '/', async page => (await journey(page))[axis], 0,
+      `${name} resets the ${target} before its next departure`, [600,320][axis], omitTask,
     ]);
   }),
 ];
@@ -1061,7 +1069,7 @@ export function scrollOwnershipTests({test, afterAll}) {
     const exact = webPublisher(process.env.EXACT_BIN);
     root = mkdtempSync(join(tmpdir(), 'exact-scroll-ownership-'));
     const fixtures = new Set([
-      ...[...asserted, ...taskPlacement, ...placementChecks].map(([, fixture]) => fixture),
+      ...[...journeys, ...placementChecks].map(([, fixture]) => fixture),
       'receipt', 'receipt-window-only', 'deferred-refusal', 'fallback-back', 'split-handler',
       'cold-link-placement-8', 'cold-link-placement-64', ...literalFixtures,
     ]);
@@ -1076,9 +1084,13 @@ export function scrollOwnershipTests({test, afterAll}) {
         mkdirSync(app);
         copyFileSync(join(import.meta.dir, 'history-app.json'), join(app, 'app.json'));
         const contract = join(app, 'app.contract');
-        if (fixture === 'receipt' || fixture === 'receipt-window-only') {
-          const history = readFileSync(join(import.meta.dir, 'history.contract'), 'utf8');
-          writeFileSync(contract, fixture === 'receipt' ? history : once(once(history,
+        if (fixture.startsWith('receipt')) {
+          let history = readFileSync(join(import.meta.dir, 'history.contract'), 'utf8');
+          if (fixture === 'receipt-marked') {
+            // Reach the marking threshold without mounting extra panes.
+            history += '            if ordinaryRows == 7:\n' + '              scroll height=80\n'.repeat(7);
+          }
+          writeFileSync(contract, fixture !== 'receipt-window-only' ? history : once(once(history,
             'scroll height=180 overflow="auto"', 'column height=180'),
             'scroll height=120 overflow="auto"', 'column height=120'));
         } else if (fixture === 'split-handler') {
@@ -1167,9 +1179,6 @@ export function scrollOwnershipTests({test, afterAll}) {
     }
   }
 
-  // Remove only the publication-task pass, retaining frame placement and restores.
-  const taskGuard = 'if(published&&r.isConnected){';
-  const omitTask = html => once(html, taskGuard, 'if(false){');
   const seedNoRefusal = html => once(html, "throw Error('replace cannot change the root route');", 'return out;');
   const insertAfter = (anchor, code) => html => once(html, anchor, anchor + code);
   const seedQuietFrame = insertAfter('changed=moved||prev[2]!==url;', 'if(published&&!changed)routeScrollRestore(false);');
@@ -1177,7 +1186,6 @@ export function scrollOwnershipTests({test, afterAll}) {
   const ordinaryWalk = '(function routeScrollers(n){if(n.inert||n.hidden)return;for(const child of n.children)routeScrollers(child);})(r);';
   const seedRetainedWalk = insertAfter('function routeScrollRestore(restore,task){', 'if(task)' + ordinaryWalk);
   const seedEarlyLink = insertAfter('try{routeInput(destination,owner);}finally{traversing=false;', earlyReset);
-  const seedDetachedReset = html => once(html, taskGuard, 'if(published){');
   const seedSplitTask = html => once(html, '&&r.isConnected&&!routeScrollKeep)', '&&r.isConnected)');
   const seedSplitCarry = html => once(html, ',skip=routeScrollKeep){', ',skip){');
   const seedReplacedRoot = html => once(html, '&&old[0][2]===now[0][2]', '');
@@ -1315,19 +1323,12 @@ export function scrollOwnershipTests({test, afterAll}) {
           () => check(mutate), assertion, [true, selected, false], expected), 30_000);
       }
     }
-    for (const [name, fixture, entry, journey, expected, assertion, seeded] of asserted) {
-      const check = async seed => assert.deepEqual(
-        await observe(fixture, entry, journey, engine, mode, seed), expected, assertion);
+    for (const [name, fixture, entry, journey, expected, assertion, seeded, mutate] of journeys) {
+      const check = async (seed, change) => assert.deepEqual(
+        await observe(fixture, entry, journey, engine, mode, seed, change), expected, assertion);
       test(label(name, engine, mode), () => check(false), 30_000);
       test(label('seed-' + name, engine, mode),
-        () => seededFailure(() => check(true), assertion, seeded, expected), 30_000);
-    }
-    for (const [name, fixture, journey, expected, assertion, stale, omit = omitTask] of taskPlacement) {
-      const check = async mutate => assert.deepEqual(
-        await observe(fixture, '/', journey, engine, mode, false, mutate), expected, assertion);
-      test(label(name, engine, mode), () => check(), 30_000);
-      test(label('seed-' + name, engine, mode),
-        () => seededFailure(() => check(omit), assertion, stale, expected), 30_000);
+        () => seededFailure(() => check(!mutate, mutate), assertion, seeded, expected), 30_000);
     }
     const refusal = 'the replacement reports its root refusal';
     test(label('seed-missing-root-refusal', engine, mode), () => seededFailure(
@@ -1350,13 +1351,6 @@ export function scrollOwnershipTests({test, afterAll}) {
       test(label('seed-early-' + name, engine, mode), () =>
         seededFailure(() => check(seedEarlyLink), taskCheck, [0,0], [600,320]), 30_000);
     }
-    const detached = 'a disconnected root leaves its replacement at 420 px';
-    const detachedResult = offset => ({placed:420,task:offset,settled:offset,displayed:'Host replacement'});
-    const checkDetached = async mutate => assert.deepEqual(
-      await observe(departures, '/', detachedPublication, engine, mode, false, mutate), detachedResult(420), detached);
-    test(label('detached-publication', engine, mode), () => checkDetached(), 30_000);
-    test(label('seed-detached-publication', engine, mode), () =>
-      seededFailure(() => checkDetached(seedDetachedReset), detached, detachedResult(0), detachedResult(420)), 30_000);
     for (const step of ['back', 'link', 'handler-go', 'handler-back']) {
       const fixture = step.startsWith('handler') ? 'split-handler' : 'fallback-back';
       const entry = step === 'link' ? '/' : '/first';
