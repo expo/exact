@@ -247,7 +247,10 @@ impl<
             let source = self.companion.nodes.get(id)?.image_source.as_deref()?;
             match source.strip_prefix("symbol:") {
                 Some(name) => draw(Subject::Symbol(name)),
-                None => self.picture(source).map(|_| Face::Given(source.into())),
+                None => {
+                    let picture = self.picture(source)?;
+                    (!picture.pixels.is_empty()).then(|| Face::Given(source.into()))
+                }
             }
         })
     }
