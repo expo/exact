@@ -12,6 +12,7 @@ private const val api = "https://example.org"
 private const val name = "auth.access_token"
 private const val EXACT_LOCAL_CALLS = true
 private const val SOURCE_PICTURES = false
+private const val ROOT_SETTINGS = true
 private fun readPicture(id: Long): ((HttpReply, (HttpReply) -> Unit) -> Unit)? = null
 private class ExactModuleContext {
     val androidContext get() = this
@@ -108,6 +109,13 @@ private class ExactActivity(val localCalls: Account, rewrite: String) : HttpBack
     val Native get() = this
     val sent = mutableListOf<Pair<String, List<Pair<String, String>>>>()
     val failures = mutableListOf<Int>()
+    val keptStore get() = this
+    var writeSettings: (() -> Unit)? = null
+    fun execute(block: () -> Unit): Boolean {
+        writeSettings = block
+        return true
+    }
+    fun flushSettings() = check(sent.isEmpty()) { "settings first" }
     fun nowMs() = localCalls.provider.now
     fun drainOwner() = Unit
     fun failHttp(handle: Long, id: Long, kind: Int, message: String, at: Long) {
@@ -148,6 +156,14 @@ suspend fun main() {
             check(host.sent.isEmpty() && host.failures == listOf(HTTP_FAIL_REFUSED)) { case }
         }
     }
+    for (aborted in listOf(false, true)) {
+        val host = ExactActivity(account, "")
+        host.dispatchHttp(DecodedHttpRequest(1, "POST", "$api/say", emptyList(), byteArrayOf(), 0))
+        check(host.sent.isEmpty()) { "settings first" }
+        if (aborted) check(host.httpCoordinator.abortOnOwner(1))
+        checkNotNull(host.writeSettings)()
+        check(host.sent.size == if (aborted) 0 else 1) { "aborted: $aborted" }
+    }
     suspend fun signIn() = account.reply(provider, "exactSignIn").decodeToString()
     request("missing token", false)
     check(signIn() == "invalid_userinfo") { "subject mismatch" }
@@ -173,6 +189,7 @@ suspend fun main() {
     fun issue(method: String = "GET", reject: Boolean = true) = ExactActivity(account, "").also {
         it.reject = reject
         it.dispatchHttp(DecodedHttpRequest(1, method, "$api/me", headers, byteArrayOf(), 0))
+        if (method == "POST") checkNotNull(it.writeSettings)()
     }
     fun rejected(case: String, host: ExactActivity = issue(), attempts: Int = 1) {
         check(host.status.get(10, TimeUnit.SECONDS) === denied && host.sent.size == attempts) { case }

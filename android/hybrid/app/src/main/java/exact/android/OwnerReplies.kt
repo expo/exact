@@ -131,7 +131,7 @@ internal fun ExactActivity.sendHttp(
         priority = priority,
         limitMs = r.limitMs,
         scheduleOwner = scheduleOnOwner,
-        preload = preloaded,
+        preload = preloaded ?: if (ROOT_SETTINGS && priority == HTTP_PRIORITY_HIGH) settingsSaved() else null,
         onAfterReply = { drainOwner() },
         read = read,
     )
