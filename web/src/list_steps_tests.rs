@@ -134,7 +134,7 @@ fn seeded_published_page_has_no_counter() {
 #[test]
 fn rollback_restores_the_step_count_with_the_cached_value() {
     let script = r#"
-const read=n=>$derive(true,run=>derived(0,'',[n],()=>{$step(n);return 1},0,run));
+const read=n=>$derive(true,run=>derived('d|0|',[n],()=>{$step(n);return 1},0,run));
 read(3);
 cacheUndo=[];
 read(8);

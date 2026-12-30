@@ -58,6 +58,11 @@ pub(crate) fn runtime(scoped: bool, journal: bool, root_only: bool) -> String {
     cache_runtime(scoped, journal, root_only, false, false)
 }
 
+pub(crate) fn needed(plan: &Plan) -> bool {
+    !plan.facts.derive_functions.borrow().is_empty()
+        || (plan.facts.tx_split && !plan.derives.is_empty())
+}
+
 pub(crate) fn for_page(plan: &Plan, scoped: bool, journal: bool, root_only: bool) -> String {
     cache_runtime(
         scoped,
@@ -82,7 +87,6 @@ fn cache_runtime(
             ("group_arg", groups || steps),
             ("steps", steps),
             // The unscoped range runtime has no owner path or retirement journal.
-            ("root", root_only),
             ("journal", journal && !root_only),
             ("scoped", scoped && !root_only),
         ],
@@ -905,6 +909,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 StructuredDerive {
                     params: params.into_boxed_str(),
                     joined_frames: joined && frames && !direct,
+                    owned: d.owner.is_some(),
                     direct,
                     unsettled: d.unsettled,
                     list_steps,
@@ -935,7 +940,8 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             }
             finite_writes::finish_derive(plan, id, &mut body, true);
             definition.push_str(emit::return_prefix(list_steps, d.unsettled));
-            definition.push_str(&format!("derived({id},k,{deps},()=>{body}"));
+            let end = emit::key_end(d.owner.is_some());
+            definition.push_str(&format!("derived('d|{id}{end}{deps},()=>{body}"));
             definition.push_str(emit::call_end(nested, list_steps));
             entry.insert(DeriveEntry::Raw(definition.into()));
         }

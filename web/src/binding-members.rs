@@ -93,21 +93,17 @@ fn visit_answer(plan: &Plan, code: Code, depth: usize, name: &str) -> Option<boo
 
 // A guard without members can disappear only if it cannot refuse or read an owned slot.
 fn simple_guard(plan: &Plan, code: Code) -> bool {
-    exact_plan::bytecode::instructions(plan.code(code)).all(|i| {
-        let i = i.unwrap();
-        match i.op {
-            Opcode::LoadSlot => plan.slots[i.args[0] as usize].owner.is_none(),
-            Opcode::Bool
-            | Opcode::Number
-            | Opcode::Str
-            | Opcode::LoadItem
-            | Opcode::LoadIndex
-            | Opcode::Eq
-            | Opcode::Ne
-            | Opcode::Not
-            | Opcode::Return => true,
-            _ => false,
-        }
+    use exact_plan::{Opcode::*, TypeKind};
+    // Walk through derives as well. A numeric result can have its own finite check.
+    !plan.any_instruction(vec![code], |i| match i.op {
+        LoadSlot => plan.slots[i.args[0] as usize].owner.is_some(),
+        LoadDerive => !matches!(
+            plan.type_(plan.derives[i.args[0] as usize].ty).kind,
+            TypeKind::Bool | TypeKind::String
+        ),
+        Bool | Number | Str | LoadItem | LoadIndex | LoadBound | Field | Eq | Ne | Not
+        | BindLocal | LoadLocal | DropLocal | Jump | JumpIfFalse | Pop | Return => false,
+        _ => true,
     })
 }
 

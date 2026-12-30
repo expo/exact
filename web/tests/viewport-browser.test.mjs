@@ -326,7 +326,7 @@ test('paint, reveal, fallback, print and guard-removal seeds fail their unchange
 const primitiveProbe=`globalThis.primitiveWork={turns:0,bindings:0,rows:0,samples:0,writes:0};for(const [proto,name]of [[CharacterData.prototype,'data'],[Node.prototype,'textContent']]){const descriptor=Object.getOwnPropertyDescriptor(proto,name);Object.defineProperty(proto,name,{...descriptor,set(value){if(this.isConnected&&document.body?.contains(this))primitiveWork.writes++;return descriptor.set.call(this,value);}});}for(const [proto,name]of [[Element.prototype,'setAttribute'],[Node.prototype,'insertBefore'],[Element.prototype,'remove'],[CharacterData.prototype,'remove']]){const original=proto[name];proto[name]=function(...args){if(this.isConnected&&document.body?.contains(this))primitiveWork.writes++;return original.apply(this,args);};}`;
 function countPrimitives(s){
  s=once(s,'function turn(body){','function turn(body){primitiveWork.turns++;');
- s=once(s,'function kept(id,key,inputs,compute,site){','function kept(id,key,inputs,compute,site){const uncounted=compute;compute=(...args)=>{if(id.startsWith("binding:"))primitiveWork.bindings++;return uncounted(...args);};');
+ s=once(s,'function kept(id,key,inputs,compute,site){','function kept(id,key,inputs,compute,site){const uncounted=compute;compute=(...args)=>{if(typeof id==="number")primitiveWork.bindings++;return uncounted(...args);};');
  const row=s.includes('rows.flatMap(v=>{')?'rows.flatMap(v=>{':'for(let i=0;i<rows.length;i++){';
  s=once(s,row,row+'primitiveWork.rows++;');
  return once(s,'function platformRead(row){','function platformRead(row){primitiveWork.samples++;');

@@ -185,7 +185,7 @@ function omitInput(seed) {
     const old = (typeof $c === 'undefined' ? bindingCache : $c.bindingCache).get(id + '|' + key);
     const target = seed.catalogue
       ? old?.value?.children?.some(row => row.attrs?.['data-testid'] === 'catalogue')
-      : String(id).startsWith('binding:') && old?.value === seed.before;
+      : typeof id === 'number' && old?.value === seed.before;
     if (target) {
       const index = inputs.findIndex(input => seed.failure
         ? Array.isArray(input) && input[0] === seed.input

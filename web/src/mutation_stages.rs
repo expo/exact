@@ -171,7 +171,7 @@ pub(super) fn host_session(
     census: &mut Census,
     js: &mut String,
     reached: &[u32],
-    (routed, root_only, reply_cause): (bool, bool, bool),
+    (routed, reply_cause): (bool, bool),
 ) -> Checked<Option<std::ops::Range<usize>>> {
     use std::fmt::Write;
     let esc = |s: &str| crate::sanitize::escape_inline_script(s);
@@ -190,7 +190,7 @@ pub(super) fn host_session(
         "const hostSlots={slots_js},hostTargets={targets},hostStateSchema={state_schema};"
     );
     if plan.facts.test_hooks {
-        js.push_str(&crate::test_hooks::runtime(plan, reached, root_only)?);
+        js.push_str(&crate::test_hooks::runtime(plan, reached)?);
     }
     let inline = js.len();
     host::push_host_style_schema(plan, js);

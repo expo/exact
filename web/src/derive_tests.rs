@@ -93,7 +93,7 @@ fn unread_root_refusals_keep_the_copied_runners_turn_boundary() {
 fn cache_leaves_distinguish_signed_zero_and_retain_nan() {
     let plain = runtime(false, false, false);
     let accepts = |comparison: &str| {
-        let script = format!("{comparison}{plain}if(cacheEqual(-0,0)||cacheEqual([-0],[0])||cacheEqual([[-0]],[[0]])||!cacheEqual(NaN,NaN))process.exit(1);let calls=0;derived(0,'',[NaN],()=>{{calls++;return NaN}});derived(0,'',[NaN],()=>{{calls++;return NaN}});if(calls!==1)process.exit(2);");
+        let script = format!("{comparison}{plain}if(cacheEqual(-0,0)||cacheEqual([-0],[0])||cacheEqual([[-0]],[[0]])||!cacheEqual(NaN,NaN))process.exit(1);let calls=0;derived('d|0|',[NaN],()=>{{calls++;return NaN}});derived('d|0|',[NaN],()=>{{calls++;return NaN}});if(calls!==1)process.exit(2);");
         execute(&script)
     };
     assert!(accepts(crate::bindings::EQUALITY));
@@ -109,9 +109,9 @@ fn a_replacement_list_is_compared_by_content_only_once() {
     let equality = crate::bindings::EQUALITY;
     assert!(execute(&format!(
         r#"{equality}{plain}{bindings}
-for(const cache of [derived,kept]){{
+for(const cache of [derived.bind(null,'d|0|'),kept.bind(null,0,'')]){{
 let reads=0, calls=0;
-const read=list=>cache(0,'',[list],()=>{{calls++;return list}});
+const read=list=>cache([list],()=>{{calls++;return list}});
 const first=read([1]), copy=[1];
 Object.defineProperty(copy,0,{{get(){{reads++;return 1;}}}});
 if(read(copy)!==first||read(copy)!==first||reads!==1||calls!==1)process.exit(1);
@@ -270,15 +270,21 @@ component Entry(seed: number):
         .position(|d| plan.str(d.name).starts_with("doubled"))
         .unwrap();
     let scope = Scope::at_arm(&plan, plan.derives[id].owner.unwrap());
+    let rollback = || crate::bindings::cache_runtime(&plan, false, false, false, false);
+    assert!(rollback().contains("typeof deriveCache"));
     let value = call(&plan, id as u32, &scope).unwrap();
+    let bindings = rollback();
+    assert!(!bindings.contains("typeof deriveCache"));
     crate::tests::run_js(&format!(
-        r#"{}{}
+        r#"{}{}{bindings}
 const slots={{a:{{value:1}},b:{{value:2}}}};
 function routeLocal(_,k){{return slots[k]}}
 function read(k){{return {value}}}
 if(read('a')!==2 || read('b')!==4) throw Error('wrong instance');
 slots.a.value=3;
-if(read('a')!==6 || read('b')!==4 || deriveCache.size!==2) throw Error('stale slot');"#,
+if(read('a')!==6 || read('b')!==4 || deriveCache.size!==2) throw Error('stale slot');
+cacheRefuse();
+if(deriveCache.size)throw Error('stale cache');"#,
         runtime(false, false, false),
         prelude(&plan),
     ));
@@ -286,7 +292,7 @@ if(read('a')!==6 || read('b')!==4 || deriveCache.size!==2) throw Error('stale sl
 
 #[test]
 fn moving_a_row_preserves_its_field_and_forwarded_argument() {
-    let plain = runtime(false, false, false);
+    let plain = runtime(true, false, false);
     let source = "type Row = {\n  id: number,\n  label: string,\n}\ncomponent App:\n  state rows = [Row(id=1, label=\"one\"), Row(id=2, label=\"two\")]\n  view:\n    column:\n      for row in rows key=row.id:\n        Label(value=row.label)\ncomponent Label(value: string):\n  view:\n    Caption(label=value)\ncomponent Caption(label: string):\n  derive caption = label + \"!\"\n  view:\n    text caption\n";
     let compiled = contract::compile(source).unwrap();
     let mut plan = Plan::new(&compiled);
@@ -303,11 +309,15 @@ const $work={{derives:{{}}}};
 function read(k,label,index){{const items=[[1,label],index];return {expr};}}
 if([read('x','A',0),read('x','A',1),read('x','B',1),read('y','B',1)].join('')!=='A!A!B!B!')process.exit(1);
 if([0,1,2].some(id=>$work.derives[id]!==3))process.exit(1);
-if(deriveCache.get('0|x').inputs!=='B')process.exit(2);
+if(deriveCache.get('d|0|x').inputs!=='B')process.exit(2);
+if(deriveCache.size!==6||![...deriveCache.keys()].every(k=>routeSeen.entries.has(k)))throw Error('owners');
+scopeRetire(null,routeSeen);
+scopeRetire(routeSeen,null);
+if(deriveCache.size)throw Error('retired');
 "#,
-        prelude(&plan)
+        prelude(&plan) + &crate::bindings::scope_runtime(&plan, "", None)
     );
-    assert!(execute(&script));
+    crate::tests::run_js(&script);
 }
 
 #[test]
@@ -399,7 +409,7 @@ fn field_paths_and_conservative_reads_keep_their_outcomes() {
             assert!(!execute(&seed));
         }
         if body == "box.inner.value" {
-            let seed = script.replace("derived(0,k,s0?.[0]?.[0],", "derived(0,k,0,");
+            let seed = script.replace("derived('d|0|',s0?.[0]?.[0],", "derived('d|0|',0,");
             assert_ne!(script, seed);
             assert!(!execute(&seed));
         }
@@ -1296,6 +1306,7 @@ fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
             DeriveEntry::Structured(std::sync::Arc::new(StructuredDerive {
                 params: "items".into(),
                 joined_frames: true,
+                owned: true,
                 direct: false,
                 unsettled: false,
                 list_steps: false,
@@ -1326,10 +1337,10 @@ fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
     let script = format!(
         r#"
         const $work={{derives:{{}}}}, routeLocal=i=>({{value:i*10}});
-        function derived(id,k,deps,f){{return f()}}
+        function derived(key,deps,f){{if(!key.endsWith('|row'))throw Error(key);return f()}}
         function check(value,label){{return [value,label]}}
         function verify(i,f){{
-            const [v,label]=f('',[3]);
+            const [v,label]=f('row',[3]);
             if(v!==11*i+3||label!=='field#'+i||$work.derives[i]!==1)throw Error(i);
         }}
         {js}{roots}"#
@@ -1337,6 +1348,8 @@ fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
     assert!(execute(&script));
     let one = emit_reachable_definitions(&plan, &["d1('',[3]);obj.d2();$d3();"]);
     assert!(one.contains("function d21("));
+    let cached = emit_reachable_definitions(&plan, &["deriveCache.get('d|1|');"]);
+    assert_eq!(cached, one);
     assert_eq!(one.matches("function d").count(), 2);
 }
 
@@ -1474,7 +1487,7 @@ component Status(broken: bool):
         let js = prelude(&plan);
         for id in 0..5 {
             assert_eq!(
-                js.contains(&format!("derived({id},")),
+                js.contains(&format!("derived('d|{id}|'")),
                 development || hooks || matches!(id, 2 | 3),
                 "{js}"
             );

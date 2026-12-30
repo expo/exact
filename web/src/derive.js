@@ -11,8 +11,8 @@ const deriveCache=/*journal{*/cacheTrack(new Map())/*}else{*/new Map()/*}journal
   }
   return same?a:out??b;
 }
-/*}else{*//*}groups*/function derived(id,key,inputs,compute/*group_arg{*/,groups/*}else{*//*}group_arg*//*steps{*/,run/*}else{*//*}steps*/){const identity=/*root{*/id/*}else{*/id+'|'+key/*}root*//*scoped{*/;scopeUse('d',identity);const /*}else{*/,/*}scoped*/old=deriveCache.get(identity);if(old&&cacheEqual(old.inputs,inputs))/*steps{*/{
+/*}else{*//*}groups*/function derived(key,inputs,compute/*group_arg{*/,groups/*}else{*//*}group_arg*//*steps{*/,run/*}else{*//*}steps*/){const old=deriveCache.get(key);/*scoped{*/scopeUse(key);/*}else{*//*}scoped*/if(old&&cacheEqual(old.inputs,inputs))/*steps{*/{
   if(run)run.steps=old.steps;
   old.inputs=inputs;
   return old.value;
-}/*}else{*/return old.inputs=inputs,old.value;/*}steps*/const next=/*steps{*/run?run(compute):/*}else{*//*}steps*/compute(),value=/*groups{*/groups&&old?shareFields(old.value,next,true):/*}else{*//*}groups*/old&&cacheEqual(old.value,next)?old.value:next;deriveCache.set(identity,{inputs,value/*steps{*/,steps:run?.steps/*}else{*//*}steps*/});return value;}
+}/*}else{*/return old.inputs=inputs,old.value;/*}steps*/const next=/*steps{*/run?run(compute):/*}else{*//*}steps*/compute(),value=/*groups{*/groups&&old?shareFields(old.value,next,true):/*}else{*//*}groups*/old&&cacheEqual(old.value,next)?old.value:next;deriveCache.set(key,{inputs,value/*steps{*/,steps:run?.steps/*}else{*//*}steps*/});return value;}

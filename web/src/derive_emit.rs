@@ -32,6 +32,7 @@ impl CalleeCapture {
 pub(crate) struct StructuredDerive {
     pub(crate) params: Box<str>,
     pub(crate) joined_frames: bool,
+    pub(crate) owned: bool,
     pub(crate) direct: bool,
     pub(crate) unsettled: bool,
     pub(crate) list_steps: bool,
@@ -232,6 +233,15 @@ pub(super) fn return_prefix(steps: bool, unsettled: bool) -> &'static str {
     }
 }
 
+// A root has one entry even when a row calls it. Owned derives also need the row path.
+pub(super) fn key_end(owned: bool) -> &'static str {
+    if owned {
+        "|'+k,"
+    } else {
+        "|',"
+    }
+}
+
 impl StructuredDerive {
     fn raw_len(&self, id: u32) -> usize {
         let id_len = digits_len(id as usize);
@@ -253,9 +263,9 @@ impl StructuredDerive {
             len += "const s".len() + sl + "=routeLocal(".len() + sl + ",k).value;".len();
         }
         len += return_prefix(self.list_steps, self.unsettled).len();
-        len += "derived(".len()
+        len += "derived('d|".len()
             + id_len
-            + ",k,".len()
+            + key_end(self.owned).len()
             + instantiated_len(&self.deps_template, &self.callees, &self.route_slots, None)
             + ",()=>".len();
         if self.development {
@@ -306,7 +316,7 @@ impl StructuredDerive {
             let _ = write!(out, "const s{s}=routeLocal({s},k).value;");
         }
         out.push_str(return_prefix(self.list_steps, self.unsettled));
-        let _ = write!(out, "derived({id},k,");
+        let _ = write!(out, "derived('d|{id}{}", key_end(self.owned));
         write_instantiated(
             out,
             &self.deps_template,
@@ -383,7 +393,8 @@ impl StructuredDerive {
             len += "const $r".len() + pl + "=routeLocal($s".len() + pl + ",k).value;".len();
         }
         len += return_prefix(self.list_steps, self.unsettled).len();
-        len += "derived($id,k,".len()
+        len += "derived('d|'+$id+'".len()
+            + key_end(self.owned).len()
             + instantiated_len(
                 &self.deps_template,
                 &self.callees,
@@ -461,7 +472,8 @@ impl StructuredDerive {
             let _ = write!(out, "const $r{pos}=routeLocal($s{pos},k).value;");
         }
         out.push_str(return_prefix(self.list_steps, self.unsettled));
-        out.push_str("derived($id,k,");
+        out.push_str("derived('d|'+$id+'");
+        out.push_str(key_end(self.owned));
         write_instantiated(
             out,
             &self.deps_template,
@@ -680,13 +692,10 @@ fn scan_derive_refs(script: &str, entries: &BTreeMap<u32, DeriveEntry>, out: &mu
             .filter(|id| entries.contains_key(id)),
     );
     let bytes = script.as_bytes();
-    let needle = "deriveCache.get(";
+    let needle = "deriveCache.get('d|";
     let mut pos = 0;
     while let Some(rel) = script[pos..].find(needle) {
         let mut k = pos + rel + needle.len();
-        if matches!(bytes.get(k), Some(b'\'' | b'"')) {
-            k += 1;
-        }
         let start = k;
         while k < bytes.len() && bytes[k].is_ascii_digit() {
             k += 1;
@@ -829,7 +838,7 @@ fn emit_definitions_filtered(plan: &Plan, live: Option<&BTreeSet<u32>>) -> Strin
         if let DeriveEntry::Structured(t) = entry {
             let key = (
                 &t.params,
-                t.joined_frames,
+                (t.joined_frames, t.owned),
                 t.direct,
                 t.unsettled,
                 t.list_steps,

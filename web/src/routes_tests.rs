@@ -786,6 +786,8 @@ component App:
         rest.split_once("?undefined:v)")?.0.parse::<usize>().ok()
     };
     assert_eq!(omitted(source), Some(0));
+    let filtered = source.replace("group.rows", "group.rows.filter(x => x > 0)");
+    assert_eq!(omitted(&filtered), Some(0));
     // A loop between them moves the group by one item and its index.
     let between = source.replace(
         "              if group.id > 0:",
@@ -803,6 +805,7 @@ component App:
     assert_eq!(omitted(&alias), Some(0));
     let projected = "v.map((x,j)=>j===0?x:undefined)";
     assert!(emit(&source.replace("change(i)", "change(group.id)")).contains(projected));
+    assert!(emit(&filtered.replace("change(i)", "change(group.id)")).contains(projected));
     let named = source
         .replace("group.id + 1", "group.id")
         .replace("change(i)", "change(label)");
@@ -819,8 +822,10 @@ component App:
         .replace("\"Choose\"", "`${group.id}`");
     assert!(emit(&pair).contains("v.map((x,j)=>j===0||j===2?x:undefined)"));
     for read in ["group.rows.length", "group.id + group.rows.length", "label"] {
-        let js = emit(&source.replace("change(i)", &format!("change({read})")));
-        assert!(!js.contains("items.map((v,i)=>i==="), "{read}");
+        for input in [source, &filtered] {
+            let js = emit(&input.replace("change(i)", &format!("change({read})")));
+            assert!(!js.contains("items.map((v,i)=>i==="), "{read}");
+        }
     }
     for (from, to) in [
         ("change(i)", "change(group.id)"),

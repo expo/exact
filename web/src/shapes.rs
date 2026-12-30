@@ -503,7 +503,7 @@ impl Shapes {
         let value = choose(site.stringify, "String(env[0])", "env[0]");
         let count = if dev { "$work.bindings++;" } else { "" };
         let read = self.row_function(&format!("{count}return {value}"));
-        format!("kept('binding:'+s[3],k,[{slot}],{read},s)")
+        format!("kept(s[3],k,[{slot}],{read},s)")
     }
     pub fn data(&self) -> String {
         if self.groups.is_empty() {

@@ -304,7 +304,29 @@ pub(crate) fn enter_row(
         inner.direct_rows = true;
         return Ok((None, Some(inner)));
     }
-    let crate::bindings::RowInputs { deps, fast } = crate::bindings::row_plan(plan, id, scope)?;
+    let crate::bindings::RowInputs { mut deps, fast } = crate::bindings::row_plan(plan, id, scope)?;
+    // A keyed control can check the slots its arm just initialized. Enclosing
+    // lists and panels still need the declaration version across all rows.
+    let node = plan.node(exact_plan::NodesId(id as u32));
+    if let Some(arm) = node.arm.filter(|_| {
+        !development
+            && fast.is_empty()
+            && scope.instances
+            && node.parent.is_none()
+            && node.handlers.len > 0
+            && plan.repeated(node.arm)
+    }) {
+        for &(index, slot) in plan.local_slots(arm) {
+            let kind = plan.type_(plan.slots[slot as usize].ty).kind;
+            if !matches!(kind, TypeKind::Number | TypeKind::Bool | TypeKind::String) {
+                continue;
+            }
+            let version = crate::bindings::instance_version(index);
+            if let Some(input) = deps.iter_mut().find(|s| **s == version) {
+                *input = scope.slot(plan, slot, index);
+            }
+        }
+    }
     let keyed = (plan.facts.tx_split || plan.facts.release_single_session)
         && !development
         && fast.is_empty();

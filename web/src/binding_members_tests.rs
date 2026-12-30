@@ -7,6 +7,7 @@ fn covered_rows_without_locals_share_one_set_of_removed_paths() {
     ))
     .unwrap();
     let runtime = scope_runtime(&Plan::new(&compiled), "", None);
+    assert!(!runtime.contains("deriveCache"));
     let checks = r#"
 const gone='[[1,2]]',nested='[[1,2],[3,4]]',sibling='[[1,20]]';
 const scope={entries:new Set(['b|n0|'+nested,'r|1|'+sibling,'d|2|'+nested]),
@@ -55,8 +56,8 @@ const empty=scopeCapture('empty',()=>0).scope;
 scopeKeep('again',empty);
 check(0,1);
 for(let i=0;i<2;i++)scopeCapture('child'+i,()=>{
-  scopeUse('b','row');
-  scopeUse('b','row');
+  scopeUse('b|row');
+  scopeUse('b|row');
   routeLocal(0,'[[0,1]]');
   routeLocal(0,'[[0,1]]');
 });
@@ -191,10 +192,15 @@ fn covered_text_guards_keep_refusals_without_building_frames() {
   state visible = true
   state limit = 1
   state note: string? = none
+  derive hidden = !visible
+  derive show = !hidden && visible
+  derive enough = range(limit).length > 1
   view:
     column:
       if visible:
         text "Title"
+      if show:
+        text "Subtitle"
       match note:
         some(_value):
           text "Note"
@@ -202,6 +208,8 @@ fn covered_text_guards_keep_refusals_without_building_frames() {
           text "Empty"
       if range(limit).length > 0:
         text "Details"
+      if enough:
+        text "More"
 "#,
     )
     .unwrap();
@@ -211,8 +219,8 @@ fn covered_text_guards_keep_refusals_without_building_frames() {
     let rows = members::tree(&plan, None, None, &Scope::default(), &mut membership).unwrap();
     let code = rows.join(",");
     assert!(!code.contains("items") && !code.contains("s0"), "{code}");
-    assert_eq!(code.matches("$range(").count(), 1, "{code}");
-    assert_eq!(membership.codes.len(), 1, "{code}");
+    assert_eq!(code.matches("$range(").count(), 2, "{code}");
+    assert_eq!(membership.codes.len(), 2, "{code}");
 }
 
 #[test]
@@ -288,4 +296,41 @@ function each(rows,key,emit){{return rows.flatMap((v,i)=>emit(v,key(v,null,i)+':
 const paths=[{code}].map(s=>JSON.parse(s.slice(2)).map(pair=>pair[1]).join('/'));
 if(paths.join()!=="5:0,5:0/0:0,5:0/1:0")throw Error(paths);"#
     ));
+}
+
+#[test]
+fn a_local_write_reuses_the_other_keyed_rows() {
+    use crate::component_factories::component_dom;
+
+    let page = crate::expr_tests::build(
+        r#"component App:
+  view:
+    column:
+      for n in range(3) key=n:
+        Counter(start=n)
+
+component Counter(start: number):
+  state count = start
+  action add:
+    count = count + 1
+  view:
+    button press=add:
+      text count.toString()
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const [a,b,c] = buttons(root);
+const first=a._row, last=c._row;
+assert.ok(first && last);
+b.onclick(ev());
+assert.deepEqual(walk(root), ['0','2','2']);
+const after = buttons(root);
+assert.equal(after[0]._row, first);
+assert.equal(after[2]._row, last);
+"#,
+    );
 }

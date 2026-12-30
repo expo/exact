@@ -1011,7 +1011,7 @@ add('scopeRetire before releaseDialogs', 'route', async (page, url, mode) => {
     const remove = Map.prototype.delete;
     Map.prototype.delete = function (key) {
       const retired = globalThis.probe?.retired;
-      if (retired && String(key).startsWith('binding:') && this.get(key)?.value === 'typed draft') {
+      if (retired && /^[0-9]+\|/.test(key) && this.get(key)?.value === 'typed draft') {
         retired.push(String(key));
       }
       return remove.call(this, key);
