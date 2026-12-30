@@ -235,6 +235,10 @@ fn sanitized_name(raw: &str, extra: char, fallback: &str) -> String {
 }
 
 impl MacosAppConfig {
+    fn uses_uniform(value: &serde_json::Value) -> bool {
+        value["renderer"] == "uniform"
+    }
+
     /// Load and validate macOS app configuration from `app_dir/app.json`, falling back to
     /// deterministic defaults derived from the directory name when `app.json` is absent.
     pub fn load(app_dir: &Path) -> Result<Self, String> {
@@ -306,7 +310,7 @@ impl MacosAppConfig {
         let tips = contract::TooltipSettings::from_manifest(value)
             .map_err(|why| format!("Check web_tooltips in app.json. {why}"))?;
         config.tooltip_delays = [tips.hover_delay_ms, tips.focus_delay_ms];
-        config.uniform = value["renderer"] == "uniform";
+        config.uniform = Self::uses_uniform(value);
         // The build refuses an invalid `worlds`.
         let worlds = exact_apple_tool::build::worlds(value).unwrap_or_default();
         config.default_world = exact_apple_tool::build::default_world(&worlds).map(str::to_owned);
