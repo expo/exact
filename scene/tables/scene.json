@@ -3617,6 +3617,9 @@
         ["pivot_x", "f32"],
         ["pivot_y", "f32"]
       ],
+      "list_transition_fields": [
+        ["functions", "str"]
+      ],
       "rows": "transforms",
       "exclusive_arena": "positions",
       "feature": "native",

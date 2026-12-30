@@ -41,6 +41,7 @@ read_plan_features() {
         has_field_decorations:--has-field-decorations \
         has_field_sizing:--has-field-sizing \
         has_file_input:--has-file-input \
+        has_focus_groups:--has-focus-groups \
         has_focus_pairs:--has-focus-pairs \
         has_focus_stops:--has-focus-stops \
         has_font_typography:--has-font-typography \

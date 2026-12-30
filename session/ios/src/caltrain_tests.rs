@@ -455,25 +455,21 @@ fn census_findings(census: Census, turns: &[AppCallTurn]) -> (Vec<&'static str>,
 
 fn check_remaining_coverage(host: &mut Ios) {
     let deck = host.send(Record::Open("/web-deck".into()));
-    let web_view = matches!(deck.result, Ok(Answered::Opened(Ok(ref url))) if url == "/web-deck")
-        && texts(host, "deck-loaded") == ["true"];
-    if !web_view {
-        eprintln!("Web deck coverage: {:?}", deck.result);
-    }
+    assert!(matches!(deck.result, Ok(Answered::Opened(Ok(ref url))) if url == "/web-deck"));
+    assert_eq!(texts(host, "deck-loaded"), ["false"]);
+    press(host, "deck-card");
+    assert_eq!(texts(host, "deck-message"), ["deck-tapped"]);
     let home = host.send(Record::Open("/".into()));
     assert!(matches!(home.result, Ok(Answered::Opened(Ok(ref url))) if url == "/"));
     let (observation, turns) =
         observe_caltrain(host).expect("read Caltrain pixels, key and committed turns");
     eprintln!("Caltrain UIKit census: {observation:?}");
-    let (mut remaining, failures) = census_findings(observation, &turns);
+    let (remaining, failures) = census_findings(observation, &turns);
     assert!(
         failures.is_empty(),
         "UIKit census observation failed:\n{}",
         failures.join("\n"),
     );
-    if !web_view {
-        remaining.push("WebView");
-    }
     assert!(
         remaining.is_empty(),
         "UIKit census awaiting: {}",
