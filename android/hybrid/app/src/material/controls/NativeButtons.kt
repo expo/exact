@@ -117,7 +117,7 @@ internal class NativeButtons(private val canvas: ExactCanvasView, private val sc
         for ((id, face) in faces.toMap()) {
             val node = face.node()
             // Inert content can still be in sight, under a modal that the page draws.
-            if (node != null && takesKeys(node) && (id in shown || node.inert)) {
+            if (node != null && takesKeys(node) && (id in shown || node.inert && !node.isCovered)) {
                 // Under a sheet, which has a window of its own, the focus waits for the sheet to close.
                 face.isFocusable = !node.inert || !active
             } else {

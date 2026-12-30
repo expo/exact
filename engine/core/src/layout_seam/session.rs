@@ -487,6 +487,11 @@ impl CoreSession {
     pub fn modes(&self) -> &crate::layout_seam::Modes {
         &self.layout.modes
     }
+    /// The mode of a mounted box, whether or not it has a place on the page.
+    #[cfg(exact_theme_modes)]
+    pub fn mode_at(&self, id: SlotId) -> Option<u8> {
+        self.layout.style(id).map(|style| style.mode)
+    }
 
     /// Link the declarations whose paint reads the body, including repeated mounts.
     pub fn link_body_paint(&mut self, reads: impl Fn(u32, Option<u32>) -> bool + 'static) {

@@ -183,8 +183,8 @@ pub(crate) fn instances(
     if !plan.component_def_timers.is_empty() {
         let mounts = crate::component_factories::mounts_tasks(plan, slots);
         tail.patch(
-            "routeLocals=saved.instances;",
-            "routeLocals=saved.instances;clockDraft=new Map(clockRows);",
+            "routeLocals=new Map(saved.instances);",
+            "routeLocals=new Map(saved.instances);clockDraft=new Map(clockRows);",
         )?;
         runtime.push_if(mounts, &select_template(CLOCK_MOUNT, "graph", graph));
         runtime.patch(
