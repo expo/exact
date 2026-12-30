@@ -338,7 +338,7 @@ selection_flags! {
         header_default: true [hint] from selection::header_default(plan),
         bar_priority: true [hint] from exact_core_plan::visibility_priority(plan),
         bar_axis: false,
-        bar_groups: false,
+        bar_groups: true [hint] from toolbar_groups(plan),
         bar_placement: true [hint] from plan.bindings.iter().any(|b|
             b.is_prop(PropId::ToolbarPlacement) && b.direct_text(plan) == Some("window")),
         back_display: false,
@@ -946,8 +946,64 @@ fn can_have_role(plan: &Plan, node: &exact_plan::NodesRow, role: &str) -> bool {
     })
 }
 
+// A permanent non-button rules out the whole row. An optional one can disappear.
+fn toolbar_groups(plan: &Plan) -> bool {
+    use exact_apple_stamp::popovers::last_prop;
+    use exact_core_plan::{
+        button, button_box, literal_text, native_bars, node_bindings, ComponentCache, Mounts,
+    };
+    use std::collections::BTreeSet;
+    if plan.router.is_none() {
+        return false;
+    }
+    let mut index = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut index);
+    let bars = native_bars(plan, &mounts);
+    let mut actions = BTreeSet::new();
+    let mut mixed = BTreeSet::new();
+    mounts.visit_child_sites(|id, parent, _| {
+        let row = plan.node(parent);
+        if !can_have_role(plan, &row, "group") {
+            return;
+        }
+        let child = plan.node(id);
+        let display = node_bindings(plan, &child)
+            .filter(|b| b.is_style(StyleId::Display))
+            .last();
+        if display.is_some_and(|b| b.direct_text(plan) == Some("none")) {
+            return;
+        }
+        if (button(plan, &child) || button_box(plan, &child))
+            && !matches!(
+                literal_text(plan, &child, PropId::AccessibilityRole),
+                Some("menuitemradio" | "menuitemcheckbox" | "link")
+            )
+        {
+            actions.insert(parent);
+        } else if child.arm == row.arm && display.is_none_or(|b| b.direct_text(plan).is_some()) {
+            mixed.insert(parent);
+        }
+    });
+    actions.difference(&mixed).any(|&id| {
+        let row = plan.node(id);
+        let style = |key| {
+            node_bindings(plan, &row)
+                .filter(|b| b.is_style(key))
+                .last()
+                .and_then(|b| b.direct_text(plan))
+        };
+        last_prop(plan, &row, PropId::AccessibilityLabel)
+            .is_some_and(|b| b.direct_text(plan).is_none_or(|s| !s.trim().is_empty()))
+            && style(StyleId::Display).is_none_or(|s| s == "flex")
+            && style(StyleId::FlexDirection).is_none_or(|s| s == "row")
+            && mounts.ancestors(&row).iter().any(|id| bars.contains(id))
+    })
+}
+
 fn menu_groups(plan: &Plan) -> bool {
-    (selection::menu_commands(plan) || selection::native_property(plan, &[PropId::ContextPopover]))
+    (selection::menu_commands(plan)
+        || plan_uses_menu_placement(plan, "status")
+        || selection::native_property(plan, &[PropId::ContextPopover]))
         && role_inside(plan, "group", "menu")
 }
 
