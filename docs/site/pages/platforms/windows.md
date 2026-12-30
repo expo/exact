@@ -32,7 +32,7 @@ The first test run uses your shared files. The [Windows target](../testing.md#ru
 
 ## Install the tools
 
-On Windows x64 or Arm, install [Git](https://git-scm.com), [rustup](https://rustup.rs/), [Bun](https://bun.com/) and the [Visual Studio C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). On Arm, select the ARM64 build tools in the Visual Studio installer. Follow [Install Exact](../start.md#install-exact). The `exact` command looks beside itself for six programs, one of which it copies into each app. Install them from the clone.
+On Windows x64 or Arm, install [Git](https://git-scm.com), [rustup](https://rustup.rs/), [Bun](https://bun.com/) and the [Visual Studio C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). On Arm, select the ARM64 build tools in the Visual Studio installer. Follow [Install Exact](../start.md#install-exact). The `exact` command looks beside itself for seven programs, one of which it copies into each app. Install them from the clone.
 
 ```sh
 cargo install --locked --path host/windows/app --bin exact-windows-plain
@@ -41,18 +41,19 @@ cargo install --locked --path host/windows/app --bin exact-windows-script --feat
 cargo install --locked --path host/windows/app --bin exact-windows-web --features web
 cargo install --locked --path host/windows/app --bin exact-windows-streams --features streams
 cargo install --locked --path host/windows/app --bin exact-windows-sockets --features sockets
+cargo install --locked --path host/windows/app --bin exact-windows-video --features video
 ```
 
-`exact-windows-web` shows an [`iframe`](#show-an-html-document), and `exact-windows-streams` also [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream). `exact-windows-sockets` also [opens a WebSocket](../../../@main/contract/reference/docs/recipes/socket-ticket.md). All three run `app.ts`, as `exact-windows-script` does. These four need LLVM’s `clang-cl` and the [TypeScript tools](../start.md#typescript-tools). Before building them, set `CC_aarch64_pc_windows_msvc=clang-cl` on Arm or `CC_x86_64_pc_windows_msvc=clang-cl` on x64. Skip them if your apps have no `app.ts`, no `iframe`, no declared stream and no WebSocket: `exact setup` then names them as missing, and other apps still build.
+`exact-windows-web` shows an [`iframe`](#show-an-html-document), and `exact-windows-streams` also [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream). `exact-windows-sockets` also [opens a WebSocket](../../../@main/contract/reference/docs/recipes/socket-ticket.md). `exact-windows-video` also [plays a bundled video](#play-part-of-a-video). All four run `app.ts`, as `exact-windows-script` does. These five need LLVM’s `clang-cl` and the [TypeScript tools](../start.md#typescript-tools). Before building them, set `CC_aarch64_pc_windows_msvc=clang-cl` on Arm or `CC_x86_64_pc_windows_msvc=clang-cl` on x64. Skip them if your apps have no `app.ts`, no `iframe`, no declared stream, no WebSocket and no video: `exact setup` then names them as missing, and other apps still build.
 
 Building most apps copies one of these programs and compiles nothing in C++ or Rust. These apps compile a program of their own on your computer:
 
-- An app that [answers live resource queries in Rust](../rust-data.md#live-queries). Use the same checkout for the CLI and both Exact dependencies.
+- An app that [answers resources and mutations in Rust](../rust-data.md#live-queries). Use the same checkout for the CLI and both Exact dependencies.
 - An app that uses a native module, such as one that [calls Win32](#call-win32) or pastes a picture with [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture).
 - An app with a [GPU canvas](../../../@main/contract/reference/docs/recipes/gpu-module.md), which also needs the `spirv-val` tool that its recipe names.
 - An app that sets `"renderer": "uniform"` in `app.json` to [draw with Exact's renderer](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer).
 
-They need Rust and the C++ build tools from the list above. An app that has an `app.ts`, an `iframe`, a declared stream or a WebSocket also needs the `clang-cl` setting above. The build reads the source of the Windows host, so keep the clone that you installed `exact` from.
+They need Rust and the C++ build tools from the list above. An app that has an `app.ts`, an `iframe`, a declared stream, a WebSocket or a `video` also needs the `clang-cl` setting above. The build reads the source of the Windows host, so keep the clone that you installed `exact` from.
 
 ## Run the app
 
@@ -471,13 +472,14 @@ $to.Dispose(); $copy.Dispose()
 
 | Area | Runs | Refused by the check |
 | --- | --- | --- |
-| Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, [bundled fonts](../styles.md#bundled-fonts), spacing, underline and line limits | `text-transform`, and a `font-family` that starts with a font the app does not bundle |
+| Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, [bundled fonts](../styles.md#bundled-fonts), spacing, underline, line limits and `text-transform` | A `font-family` that starts with a font the app does not bundle |
 | Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers and scroll snapping | A scrolling `overflow` that changes with state |
-| Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, any number of them | `markup` and `field-sizing="content"` in a `textarea`, and date, time and color inputs |
+| Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, any number of them | `markup` and `field-sizing="content"` in a `textarea`, and date and time inputs |
 | Files | `input type="file"` with `accept`, `multiple` and `webkitdirectory` | `showPicker` |
-| Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
+| Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, `input type="color"`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
 | Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), `hover`, and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |
 | Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
+| Video | [One bundled MP4](#play-part-of-a-video), playback of a part, loops, `fastSeek`, and the events `ended`, `error`, `timeupdate`, `durationchange` and `ratechange` | Remote video, built-in controls, a separate `audio` element, and the events `play`, `pause` and `playing` |
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
 | Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these, `opacity` and `background-color`. | Transitions and `keyframes` of other properties, `-exact-exit-animation`, 3D transforms, `box-shadow`, `text-shadow` and `filter` |
 | Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)` and [hints](#show-a-hint) | Popovers, except a [hint](#show-a-hint) and the menu of an [icon](#put-an-icon-in-the-notification-area) |
@@ -511,7 +513,7 @@ component App:
 
 A change in the middle of a transition turns around from what the window shows. Write `transition` and `animation` as a literal or a choice of literals. With Animation effects off in the system's settings, the window shows the end at once. A window at rest draws no frames.
 
-The transform moves text, pictures, vectors, children and clips together. Presses and hover follow the drawn shape. For `translate` and `transform-origin`, use a literal or a choice of literals such as `translate=(open ? "12px 0" : "0 0")`. For a conditional rotation, test a boolean or compare a number in state, as in `rotate=(open ? 45 : 0)`. To turn inline text, transform the box around the paragraph. Keep text fields, sliders, `iframe`, `canvas`, scroll views, lists and sticky or fixed boxes outside the transformed box. For a dialog, transform a box inside it. A `dialog` itself can play `opacity` and `background-color` when it has a literal `background-color` that is not transparent.
+The transform moves text, pictures, vectors, children and clips together. Presses and hover follow the drawn shape. For `translate` and `transform-origin`, use a literal or a choice of literals such as `translate=(open ? "12px 0" : "0 0")`. For a conditional rotation, test a boolean or compare a number in state, as in `rotate=(open ? 45 : 0)`. To turn inline text, transform the box around the paragraph. Keep text fields, sliders, `iframe`, `canvas`, `video`, scroll views, lists and sticky or fixed boxes outside the transformed box. For a dialog, transform a box inside it. A `dialog` itself can play `opacity` and `background-color` when it has a literal `background-color` that is not transparent.
 
 A field's Enter key, input method and undo work as in other Windows programs. Links to web addresses open in the person's browser. The window follows the system's light or dark setting until the app calls `setScheme`. The system's text size enlarges the whole page, and a contrast theme replaces the app's colors with the person's. A [run-time dial](../forma.md#let-a-person-change-a-dial) recolors text, fills, borders, drawings, tinted pictures, text fields and buttons. Screen readers can read the page and use its controls through UI Automation.
 
@@ -566,6 +568,25 @@ export function cover(token: string): string {
 ```
 
 Show the returned path in an `image`. Here `7` identifies the account. Give each account and picture version its own path, since changing a file under the same name does not update a visible picture. When the token changes, keep showing the same path. Each call downloads the file again. Remove the picture from the page on sign-out. The file stays on disk.
+
+## Play part of a video
+
+Put one MP4 file of at most 64 MiB in `assets/`. Windows needs a decoder for the file. For example, use H.264. Write the path directly on one `video` in the main view. Give it a width and height. The video uses the same part of the window as pictures, so leave `image`, `svg`, `readImage` and `writeImage` out of this app. A box with a transform cannot hold the video, and an app with `"renderer": "uniform"` or `pictureCache` cannot play one.
+
+```contract
+component App:
+  state start = 0
+  state stop = 2.5
+  action wave:
+    start = 2.5
+    stop = 4
+  view:
+    column:
+      video "assets/character.mp4" muted=true autoplay=true startTime=start endTime=stop loop=true width=240 height=320
+      button "Wave" press=wave
+```
+
+The first 2.5 seconds repeat until you press Wave. The current pass finishes, then the next part plays from 2.5 seconds up to, but excluding, 4 seconds. It repeats until you choose another part. The app receives `ended` when a part finishes without repeating. To change parts immediately, give the video an `id` and call `fastSeek` with that id and a time inside the new part.
 
 ## Choose a folder
 
@@ -625,7 +646,7 @@ component App:
 
 An `image` can show a HEIC or AVIF still from the web, or one that the app's [own Rust](#call-win32) saved. Windows decodes it with extensions from the Microsoft Store: the HEIF Image Extensions, and the HEVC Video Extensions for HEIC or the AV1 Video Extension for AVIF.
 
-Not every computer has them. Without them the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions. To show the photo there, decode it [with a Rust crate](#use-a-rust-crate).
+If the extensions are missing, a [Rust provider](#use-a-rust-crate) can decode a file it saved. If neither decoder can read the file, the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions.
 
 A photo from the web can have 8 MiB and 16 megapixels, and Windows reduces its longer side to 1024 pixels. The check refuses a HEIC or AVIF in the app's package, because it cannot know what the person has installed. Package a JPEG, PNG or WebP.
 
@@ -790,19 +811,18 @@ The stream ends when the last sender is dropped, and the resource keeps the last
 
 A module can use crates when its provider is in `modules/<name>/rust/` instead of `windows/`. It answers `async` and `read` functions and [sends streams](../../../@main/modules/AUTHORING.md#send-a-stream-from-rust) on iOS, macOS, Android, Linux and Windows. Without a stream, [the same provider also runs on the web](../../../@main/modules/AUTHORING.md#write-a-provider-in-rust).
 
-This one shows a HEIC photo on a computer without the [extensions from the Microsoft Store](#show-heic-and-avif-photos). It decodes the photo with a crate and saves a PNG for the page. In `app.json`, list `local/photo` under `packages` and give the app an `app.id`. Then declare the function in `modules/photo/module.contract`.
+A Rust provider can decode a saved photo when Windows lacks the [extensions from the Microsoft Store](#show-heic-and-avif-photos). This example copies an sRGB HEIC to the module's folder and returns its address. For an encrypted library, write the decrypted bytes there instead. Delete each copy when the viewer no longer needs it. In `app.json`, list `local/photo` under `packages` and give the app an `app.id`. Then declare the function in `modules/photo/module.contract`.
 
 ```contract modules/photo/module.contract
 module:
   read picture(path: string) -> string
 ```
 
-Write it in `modules/photo/rust/lib.rs`.
+Write it in `modules/photo/rust/lib.rs`. The guard lets the same file compile on other native hosts. Only Windows and Linux call the decoder. The web has no `data_dir()`.
 
 ```rust
 use super::api::{Context, Operations, PictureArgs};
-use heic_rs::{DecodeOptions, PixelLayout, decode};
-use std::{fs, io::BufWriter, path::Path};
+use std::fs;
 
 #[derive(Default)]
 pub struct Provider {
@@ -812,23 +832,32 @@ pub struct Provider {
 impl Operations for Provider {
     fn picture(&mut self, context: &Context, args: PictureArgs) -> Result<String, String> {
         self.saved += 1;
-        let name = format!("{}.png", self.saved);
-        let png = context.data_dir()?.join(&name);
-        save(Path::new(&args.path), &png).map_err(|e| e.to_string())?;
+        let name = format!("{}.heic", self.saved);
+        let folder = context.data_dir()?;
+        fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+        fs::copy(args.path, folder.join(&name)).map_err(|e| e.to_string())?;
         Ok(format!("app:/data/modules/photo/{name}"))
     }
-}
 
-fn save(photo: &Path, png: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let options = DecodeOptions::default().with_layout(PixelLayout::Rgba8);
-    let image = decode(&fs::read(photo)?, &options)?;
-    fs::create_dir_all(png.parent().ok_or("no folder")?)?;
-    let file = BufWriter::new(fs::File::create(png)?);
-    let mut encoder = png::Encoder::new(file, image.width, image.height);
-    encoder.set_color(png::ColorType::Rgba);
-    let mut writer = encoder.write_header()?;
-    writer.write_image_data(&image.data)?;
-    Ok(writer.finish()?)
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    const IMAGE_DECODER: Option<super::api::picture::ImageDecoder> = Some(|file, _target| {
+        use super::api::picture::Srgb;
+        use heic_rs::{DecodeOptions, PixelLayout, decode};
+
+        if !matches!(file.get(4..12)?, b"ftypheic" | b"ftypheix" | b"ftypmif1" | b"ftypmiaf") {
+            return None;
+        }
+        let options = DecodeOptions::default()
+            .with_layout(PixelLayout::Rgba8)
+            .with_transforms(true)
+            .with_max_pixels(Some(16 << 20));
+        Some(decode(file, &options).map_err(|e| e.to_string()).map(|image| Srgb {
+            natural: (image.width, image.height),
+            width: image.width,
+            height: image.height,
+            rgba: image.data,
+        }))
+    });
 }
 ```
 
@@ -845,7 +874,6 @@ path = "lib.rs"
 
 [dependencies]
 heic-rs = "0.2"
-png = "0.18"
 
 [workspace]
 ```
@@ -867,9 +895,13 @@ component App:
         image shown alt="The lake at dawn"
 ```
 
-The module numbers its files, because the page does not notice a change under the same name. The address `app:/data/modules/photo/` is the folder of its `data_dir()` on Windows and Linux. An `image` takes a PNG of up to 32 MiB, 16 megapixels and 8192 pixels on a side, so reduce a larger photo before you save it.
+Give each picture a new name. The page caches pictures by address. Two images of the same address share one decode. After the first call opens the module, the image worker can ask its `IMAGE_DECODER` to read a file under `app:/data/modules/photo/`. The built-in readers and Windows codecs go first. The provider can read up to 32 MiB, or 8 MiB for HEIC and AVIF. Both original and decoded sizes must fit 16 megapixels and 8192 pixels on each side.
 
-On Linux the module can also [decode its own files on the image worker](linux.md#show-a-picture-that-a-module-saved) and skip the PNG.
+Return `None` for another format or `Some(Err(reason))` for a damaged photo. If the first decode fails, the image's `error` action gets the reason. If the decoder refuses a larger size later, the viewer keeps the smaller picture. Windows logs the reason and the action does not run. Return upright pixels in row order from the top left, four bytes per pixel in RGBA order with straight alpha. Convert wide-gamut colours to sRGB first.
+
+This crate decodes the whole photo. A decoder that can reduce it as it reads can use `_target`, the box in device pixels. The worker asks for 2048 by 2048 while the size is unknown. Give the original upright size in `natural` and the decoded size in `width` and `height`. When the box grows beyond the requested and returned sizes, the worker asks again if the original has more detail.
+
+The same [decoder works on Linux](linux.md#show-a-picture-that-a-module-saved). For a provider without this callback, save a PNG and return its address instead.
 
 The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
 

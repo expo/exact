@@ -399,7 +399,8 @@ than the beta still needs that reason answered.
   the boolean on `hover`. The same waiver covers `PointerEvent.samples` on iOS
   and the web, and `target`, the contact size, the movement, the lock keys
   and the `PointerEvent` of `hover` on Linux. Under the same waiver the owner
-  released the pointer record and its fields for `hover` on iOS.
+  released the pointer record and its fields for `hover`, the four touch
+  handlers and `contextmenu` on iOS.
   On Android the owner released the ordinary pointer record for mouse and pen crossings.
 
 - **Recording one process on macOS** (LLP 1172.008.003). The owner waiver
@@ -469,7 +470,8 @@ than the beta still needs that reason answered.
   in the editable scanner on iOS and macOS, and a separate example of
   choosing a line with the live iOS camera.
   The owner released the app-owned reading editor, including its
-  self-sizing form field with a Next key on iOS and macOS, under the same waiver.
+  self-sizing form field with a Next key and the reading label’s font and
+  language options on iOS and macOS, under the same waiver.
   The same waiver covers the app-owned folder outline in
   `apps/apple-list/outline` on iOS and macOS.
   Under the same waiver the owner released push registration callbacks
@@ -702,8 +704,8 @@ than the beta still needs that reason answered.
   `ratechange` on a `video`. `fastSeek` moves a `video` or `audio` on the Web and on
   Android and a video of a standalone iOS or Mac app. Videos in those standalone apps and on Android
   can float above other apps (picture in picture). The owner waiver of 2026-12-23 also covers playing
-  a part of a video with `startTime` and `endTime` on the web and in standalone iOS, macOS and
-  Android apps, and in Linux apps, whose windows play a `video` from the app's own files or an https address. The same waiver covers these times on standalone iOS `audio`.
+  a part of a video with `startTime` and `endTime` on the web and in standalone iOS, macOS,
+  Android and Windows apps, and in Linux apps, whose windows play a `video` from the app's own files or an https address. The same waiver covers these times on standalone iOS `audio`.
   It also covers `currentTime` on Android `audio` and `playing` with its position on each player.
   On standalone iOS `audio` it covers `waiting` and Now Playing seeks for background audio with
   `currentTime`. The same waiver covers `seeked` and a resolution limit

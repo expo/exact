@@ -282,7 +282,43 @@ In a function that `dataActor` does not name, `new WebSocket` throws a `Referenc
 
 **With a host login**, the host adds the bearer to the WebSocket handshake when the socket matches the issuer’s host, port and security scheme. For example, an issuer of `https://chat.example.com` matches `wss://chat.example.com`. Another granted origin gets no token. If a message echoes the bearer, the host disconnects before the script sees it. A refresh leaves open sockets alone. A new connection uses the current token. Signing in, signing out or switching accounts ends the actor and all its subscriptions.
 
-To follow a conversation, add `"messages"` to `dataActor.sources` and put [`newest.ts` below](#keep-a-client-on-the-web) beside `app.ts`. This source in `app.ts` sends the conversation name. The server sends the complete list as a JSON array of strings whenever it changes.
+To follow a conversation, add `"messages"` to `dataActor.sources` and add these two files. The source in `app.ts` sends the conversation name. The server sends the complete list as a JSON array of strings whenever it changes.
+
+`newest.ts` turns a subscription into an iterator that keeps only the newest value.
+
+```ts newest.ts
+/** An iterator over the newest value that `start` pushes. `start` returns how to stop. */
+export function newest<T>(
+  start: (push: (value: T) => void, fail: (error: Error) => void) => () => void
+): AsyncIterator<T> {
+  let latest: { value: T } | undefined
+  let failure: Error | undefined
+  let closed = false
+  let wake: (() => void) | undefined
+  const stop = start(
+    value => { latest = { value }; wake?.() },
+    error => { failure = error; wake?.() })
+  return {
+    async next(): Promise<IteratorResult<T>> {
+      while (!closed && !failure && !latest) {
+        await new Promise<void>(resolve => { wake = resolve })
+      }
+      wake = undefined
+      if (closed) return { done: true, value: undefined }
+      if (failure) throw failure
+      const { value } = latest!
+      latest = undefined
+      return { done: false, value }
+    },
+    async return() {
+      closed = true
+      stop()
+      wake?.()
+      return { done: true, value: undefined }
+    }
+  }
+}
+```
 
 ```ts feed.ts
 import { newest } from "./newest"
@@ -345,100 +381,75 @@ A mutation ends after the values that the iterators had ready when its source re
 
 When the resource leaves the page, its arguments change or navigation resets, Exact calls `return()` even if `next()` is waiting. If the resource stays on screen after a reset, Exact subscribes again on the new client even when the arguments are unchanged. Unsubscribe before the first `await` in `return()`. An async generator waiting for a message can delay its `finally` block until that message arrives.
 
-For example, install `convex` in the app. Set `CONVEX_URL` to your deployment URL before building and grant the matching WebSocket origin in `app.ts`. This setting is public. Keep credentials out of it.
+### Use Convex
+
+`@exact/convex` keeps queries of a [Convex](https://docs.convex.dev/) deployment live on the web and in standalone iOS and macOS development apps. The package comes with Exact and runs the `convex` package of your app, so install that one:
+
+```sh
+bun add convex
+```
+
+Set `CONVEX_URL` to your deployment URL before building, and name the functions of `app.ts` in `dataActor`. The setting is public. Keep credentials out of it. Leave `packages` as it is, because it lists what Contract imports. For an app without a web build, omit `"modules"`.
 
 ```json
 {
   "app": { "id": "com.example.messages", "name": "Messages" },
   "modules": ["app-sources"],
   "env": ["CONVEX_URL"],
-  "dataActor": { "scope": "session-reset", "sources": ["messages", "send"] }
+  "dataActor": { "scope": "session-reset", "sources": ["messages", "send", "connection"] }
 }
 ```
 
-`newest.ts` turns a subscription into an iterator that keeps only the newest value.
-
-```ts newest.ts
-/** An iterator over the newest value that `start` pushes. `start` returns how to stop. */
-export function newest<T>(
-  start: (push: (value: T) => void, fail: (error: Error) => void) => () => void
-): AsyncIterator<T> {
-  let latest: { value: T } | undefined
-  let failure: Error | undefined
-  let closed = false
-  let wake: (() => void) | undefined
-  const stop = start(
-    value => { latest = { value }; wake?.() },
-    error => { failure = error; wake?.() })
-  return {
-    async next(): Promise<IteratorResult<T>> {
-      while (!closed && !failure && !latest) {
-        await new Promise<void>(resolve => { wake = resolve })
-      }
-      wake = undefined
-      if (closed) return { done: true, value: undefined }
-      if (failure) throw failure
-      const { value } = latest!
-      latest = undefined
-      return { done: false, value }
-    },
-    async return() {
-      closed = true
-      stop()
-      wake?.()
-      return { done: true, value: undefined }
-    }
-  }
-}
-```
-
-Here `messages.list` returns an array of strings. Both the query and the mutation take a channel. Use your generated API in `app.ts`.
+Here `messages.list` returns an array of strings, and both it and `messages.send` take a channel. The types come from your generated `api`.
 
 ```ts app.ts
-import { ConvexClient } from "convex/browser"
+import { convex } from "@exact/convex"
 import { api } from "./convex/_generated/api"
-import { newest } from "./newest"
 
 export const grants = `net.websocket wss://happy-animal-123.convex.cloud
 clock
 crypto.random`
 
-const url = import.meta.env.CONVEX_URL
-if (!url) throw Error("Set CONVEX_URL before building")
-const client = new ConvexClient(url, { unsavedChangesWarning: false })
+const client = convex(import.meta.env.CONVEX_URL)
 
-export function messages(channel: string): AsyncIterator<string[]> {
-  return newest((push, fail) => client.onUpdate(api.messages.list, { channel }, push, fail))
+export const { connection } = client
+
+export function messages(channel: string) {
+  return client.live(api.messages.list, { channel })
 }
 
 export async function send(channel: string) {
   await client.mutation(api.messages.send, { channel })
-  // Wait for the list if the client has just connected again.
-  await client.query(api.messages.list, { channel }).catch(() => {})
   return "ok"
 }
 ```
 
-After a reconnect with a token, the client can end a mutation when the deployment confirms the token, before any query has its results. `client.query` returns at once when the client holds the answer, and otherwise waits for it. Its error is ignored because the write has already happened. Do the same for each query on screen that the mutation changes.
-
 In `app.contract`, a change from another window updates `list` without a `refresh`.
 
-```contract
+```contract app.contract
+type Connection = { open: bool, code: number, reason: string }
+
 component App:
   state channel = "general"
   resource list = messages(channel) as shape string[] else empty()
+  resource connection = connection() as shape Connection else empty(open=false, code=0, reason="")
   mutation sent as shape string
   action post:
     send sent = send(channel)
   view:
     column:
-      text `rows=${list.length}` testId="rows"
-      button("Send", press=post, testId="post")
+      if connection.code != 0:
+        text `Connecting again. ${connection.reason}` role="status"
+      text `Messages: ${list.length}` testId="messages"
+      button "Send" press=post
 ```
 
-With `unsavedChangesWarning: false`, the client skips a page listener that a reset cannot remove. The client connects again after a drop.
+- **`client.live(query, args)` follows a query.** If the resource has another shape than the answer, pass a function that converts it, as in `client.live(api.todos.list, {}, (todos) => todos.map(({ _id, text }) => ({ id: _id, text })))`.
+- **`client.mutation(mutation, args)` ends once the lists on screen show the write.** The client sends a write again after a drop, under the same number, so Convex runs it once.
+- **`client.query` and `client.action`** ask once.
+- **`client.connection()`** has the state of the connection. After a drop, `code` and `reason` say why it closed, as the server gave them. A lost network has code 1006 and no reason. The lists keep their last answers while the client connects again.
 
-In standalone iOS and macOS development apps, omit `app-sources`. The same client uses the clock for timeouts and randomness for its session ID and retry delays. Leave `reportDebugInfoToConvex` off. Its HTTP fallback would call global `fetch`, which the native actor cannot use.
+On iOS and macOS, the client times its retries with the `clock` grant and draws its session ID with `crypto.random`. A function that `dataActor` does not name cannot call the client.
 
 #### Follow a list in each screen
 
@@ -478,216 +489,28 @@ component Chat:
 
 ### Sign in to Convex
 
-This example signs in with a name and a password, sends the token on each connection, replaces it before it expires and shows why a connection closed. It calls `signInWithUsernamePassword`, `refreshSession` and `signOut`, which `convex/auth.ts` exports with [Convex Auth](https://www.npmjs.com/package/@convex-dev/auth) 2.1. Start from the app above, with `newest.ts` and `CONVEX_URL`, and list `"messages"`, `"account"`, `"resume"`, `"signIn"` and `"signOut"` in `dataActor.sources`.
-
-`kept.ts` is where a sign-in stays between launches. This one keeps nothing, so a reload asks for the password again. [On iOS and macOS](#keep-the-convex-sign-in-on-ios-and-macos), replace it.
-
-```ts kept.ts
-export async function load(): Promise<string | null> { return null }
-export async function save(_token?: string): Promise<void> {}
-```
-
-```ts account.ts
-import { ConvexClient, type AuthTokenFetcher } from "convex/browser"
-import type { FunctionArgs, FunctionReference, FunctionReturnType } from "convex/server"
-import { api } from "./convex/_generated/api"
-import { load, save } from "./kept"
-import { newest } from "./newest"
-
-const url: string = import.meta.env.CONVEX_URL ?? ""
-
-type Account = { signedIn: boolean; refused: string; closed: string }
-let account: Account = { signedIn: false, refused: "", closed: "" }
-const watchers = new Set<(account: Account) => void>()
-
-function tell(change: Partial<Account>) {
-  account = { ...account, ...change }
-  for (const push of watchers) push(account)
-}
-
-/** `closed` is why the connection closed, `refused` is why nobody is signed in. */
-export function watchAccount() {
-  return newest<Account>(push => {
-    watchers.add(push)
-    push(account)
-    return () => { watchers.delete(push) }
-  })
-}
-
-type Tokens = { accessToken: string; refreshToken: string }
-let client: ConvexClient | undefined
-let tokens: Tokens | undefined
-// `finish` settles `over` when the sign-in ends.
-let over: Promise<void> | undefined
-let finish: (() => void) | undefined
-
-/** A device that cannot keep the token asks for the password after the next launch. */
-function hold(next?: Tokens) {
-  tokens = next
-  void save(next?.refreshToken).catch(() => {})
-}
-
-/** Rejects after `ms` without an answer. The client itself keeps trying. */
-async function within<T>(ms: number, answer: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(Error("The server did not answer")), ms)
-  })
-  try {
-    return await Promise.race([answer, late])
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-/**
- * Runs a mutation on a connection of its own, because the client's waits for the token.
- * Answers nothing if the sign-in ends first.
- */
-async function apart<T>(run: (door: ConvexClient) => Promise<T>): Promise<T | void> {
-  const door = new ConvexClient(url, { unsavedChangesWarning: false })
-  try {
-    return await Promise.race([run(door), over])
-  } finally {
-    // Do not wait: a connection that is still opening closes only once it has opened or failed.
-    void door.close()
-  }
-}
-
-const fetchToken: AuthTokenFetcher = async ({ forceRefreshToken }) => {
-  const last = tokens
-  if (forceRefreshToken && last) {
-    const { refreshToken } = last
-    const answer = await apart(door => door.mutation(api.auth.refreshSession, { refreshToken }))
-      .catch(() => undefined)
-    // A sign-out can happen during the wait.
-    if (tokens === last) hold(answer?.kind === "rotated" ? answer.tokens : undefined)
-  }
-  return tokens?.accessToken
-}
-
-function end(refused: string) {
-  void client?.close()
-  client = undefined
-  hold()
-  finish?.()
-  tell({ signedIn: false, refused, closed: "" })
-}
-
-/** Signs in with the token of an earlier launch, once there is a network. */
-export async function resume() {
-  // If the device cannot read the token, ask for the password.
-  const refreshToken = client ? null : await load().catch(() => null)
-  if (!refreshToken) return
-  over = new Promise(resolve => { finish = resolve })
-  const answer = await apart(door => door.mutation(api.auth.refreshSession, { refreshToken }))
-  if (answer?.kind === "rotated") await connect(answer.tokens)
-  else if (answer) end("The sign-in ended. Sign in again.")
-}
-
-export async function signIn(username: string, password: string) {
-  end("")
-  over = new Promise(resolve => { finish = resolve })
-  const answer = await apart(door => within(15_000,
-    door.mutation(api.auth.signInWithUsernamePassword, { username, password })))
-  if (!answer) return
-  if (answer.status === "error") {
-    return tell({
-      refused: answer.userError.error === "RATE_LIMITED"
-        ? "Too many tries. Wait a moment."
-        : "Check the name and the password.",
-    })
-  }
-  await connect(answer.tokens)
-}
-
-async function connect(first: Tokens) {
-  hold(first)
-  const next = client = new ConvexClient(url, {
-    initialAuthTokenReuse: true,
-    unsavedChangesWarning: false,
-    webSocketConstructor: class extends WebSocket {
-      constructor(address: string | URL, protocols?: string | string[]) {
-        super(address, protocols)
-        this.addEventListener("close", ({ code, reason }) => {
-          // The client closes with 1000 itself, for example to replace a refused token.
-          if (next === client && code !== 1000) {
-            tell({ closed: reason || `The connection ended (${code})` })
-          }
-        })
-      }
-    },
-  })
-  next.subscribeToConnectionState(({ isWebSocketConnected }) => {
-    if (isWebSocketConnected && account.closed) tell({ closed: "" })
-  })
-  await Promise.race([over, new Promise<void>(resolve => {
-    next.setAuth(fetchToken, signedIn => {
-      if (next !== client) return
-      if (signedIn) tell({ signedIn })
-      else end(tokens ? "Convex refused this sign-in." : "The sign-in ended. Sign in again.")
-      resolve()
-    })
-  })])
-}
-
-export async function signOut() {
-  if (client && tokens) {
-    const { refreshToken } = tokens
-    // Without a connection, let the session end on the server by itself.
-    await within(3000, client.mutation(api.auth.signOut, { refreshToken })).catch(() => {})
-  }
-  end("")
-  // Fail the sign-out if the device may still hold the token.
-  await save()
-}
-
-/** Keeps the answer of a generated query live. */
-export function live<Query extends FunctionReference<"query">>(
-  query: Query, args: FunctionArgs<Query>
-): AsyncIterator<FunctionReturnType<Query>> {
-  const current = client
-  if (!current) throw Error("Sign in first")
-  return newest((push, fail) => current.onUpdate(query, args, push, fail))
-}
-```
-
-`live` takes the arguments and the answer from your generated API, so `app.ts` repeats no types.
+This example signs in with a name and a password through the functions `signInWithUsernamePassword`, `refreshSession` and `signOut`, which `convex/auth.ts` exports with [Convex Auth](https://www.npmjs.com/package/@convex-dev/auth) 2.1. Start from the app above. In `dataActor.sources`, list `"messages"`, `"connection"`, `"account"`, `"resume"`, `"signIn"` and `"signOut"`.
 
 ```ts app.ts
-import * as session from "./account"
+import { convexAccount, convexAuth } from "@exact/convex"
 import { api } from "./convex/_generated/api"
 
 export const grants = `net.websocket wss://happy-animal-123.convex.cloud
 clock
 crypto.random`
 
+const client = convexAccount(import.meta.env.CONVEX_URL, convexAuth(api.auth))
+
+export const { account, connection, resume, signIn, signOut } = client
+
 export function messages(channel: string) {
-  return session.live(api.messages.list, { channel })
-}
-
-export function account() {
-  return session.watchAccount()
-}
-
-export async function resume() {
-  await session.resume()
-  return "ok"
-}
-
-export async function signIn(username: string, password: string) {
-  await session.signIn(username, password)
-  return "ok"
-}
-
-export async function signOut() {
-  await session.signOut()
-  return "ok"
+  return client.live(api.messages.list, { channel })
 }
 ```
 
 ```contract app.contract
-type Account = { signedIn: bool, refused: string, closed: string }
+type Account = { signedIn: bool, refused: string }
+type Connection = { open: bool, code: number, reason: string }
 
 routes nav:
   home "/"
@@ -695,11 +518,12 @@ routes nav:
 component App:
   state username = ""
   state password = ""
-  resource account = account() as shape Account else empty(signedIn=false, refused="", closed="")
-  resource resumed = resume() as shape string else empty()
+  resource account = account() as shape Account else empty(signedIn=false, refused="")
+  resource connection = connection() as shape Connection else empty(open=false, code=0, reason="")
+  resource resumed = resume() as shape bool else empty()
   resource list = messages("general") when account.signedIn as shape string[] else empty()
-  mutation entered as shape string
-  mutation left as shape string then leave
+  mutation entered as shape bool
+  mutation left as shape bool then leave
   action setUsername(value: string):
     username = value
   action setPassword(value: string):
@@ -713,8 +537,8 @@ component App:
     nav = reset(nav, path("home"))
   view:
     column gap=8 padding=16:
-      if account.closed != "":
-        text `Connecting again. ${account.closed}` role="status"
+      if connection.code != 0:
+        text `Connecting again. ${connection.reason}` role="status"
       if account.signedIn:
         text `Messages: ${list.length}`
         button "Sign out" press=exit disabled=pending(left)
@@ -724,52 +548,101 @@ component App:
         input value=username input=setUsername autocomplete="username" placeholder="Name" aria-label="Name"
         input type="password" value=password input=setPassword placeholder="Password" aria-label="Password"
         button "Sign in" press=enter disabled=pending(entered)
-        text account.refused role="status"
+        if account.refused == "SESSION_ENDED":
+          text "The sign-in ended. Sign in again." role="status"
+        elif account.refused == "TOKEN_REFUSED":
+          text "Convex refused this sign-in." role="status"
+        elif account.refused == "RATE_LIMITED":
+          text "Too many tries. Wait a moment." role="status"
+        elif account.refused != "":
+          text "Check the name and the password." role="status"
         if failed(entered):
           text "Could not reach the server." role="alert"
         if failed(left):
           text "This device may still keep the sign-in." role="alert"
 ```
 
-- **The tokens stay in `account.ts`.** No source returns them, and the client does not log them. Leave its `verbose` option off, because it logs the end of each token. Clear the password field after the send, as `enter` does.
-- **The client asks for the next token 10 seconds before the current one expires** and sends it on the same connection. Convex Auth’s tokens last a minute by default. The lists stay subscribed. `authRefreshTokenLeewaySeconds` changes the time. If Convex refuses a token, the client asks for a new one up to three times, then `refused` says so.
-- **`closed` has the reason that the server gave**, or the code when it gave none, as after a lost network. It is empty again once the client has connected.
+- **The tokens stay in the package.** No source returns them, and the client does not log them. Clear the password field after the send, as `enter` does.
+- **The client asks for the next token 10 seconds before the current one expires** and sends it on the same connection. Convex Auth’s tokens last a minute by default. The lists stay subscribed. If Convex refuses a token, the client asks for a new one up to three times, then `refused` is `TOKEN_REFUSED`.
+- **`refused` is `SESSION_ENDED` when the server has ended the session.** The other words are those of Convex Auth, such as `INVALID_CREDENTIALS`. It is empty while someone is signed in.
 - **A sign-in fails after 15 seconds without an answer**, for example without a network, and `failed(entered)` shows it. A refresh waits until the network is back, so a long drop signs nobody out.
-- **Signing out closes the connection.** The `reset` in `then` also discards the module and its last answers. Each window or tab has its own sign-in, unless you add [route guards](sign-in.md#show-screens-only-to-signed-in-people), whose reset ends it in all of them.
-- **Create the client in `signIn`, without `expectAuth`.** With `convex` 1.51.0, a client that waits with `expectAuth` and gets its token after the connection opened leaves out the message that starts the session.
-- **For a sign-in that answers over HTTP**, change the three calls to `api.auth`. Use the browser's `fetch` on the web and [`exact:http`](#share-typescript-state-across-calls) on iOS and macOS, and grant the server's origin with `net.fetch`.
+- **`signIn`, `resume` and `signOut` return whether someone is signed in then.** Before that, `live`, `query`, `mutation` and `action` fail with `Sign in first`.
+- **Signing out closes the connection.** The `reset` in `then` also discards the last answers. Each window or tab has its own sign-in, unless you add [route guards](sign-in.md#show-screens-only-to-signed-in-people), whose reset ends it in all of them.
 
 ### Keep the Convex sign-in on iOS and macOS
 
-In a standalone iOS or macOS development app without a collection, a session actor can [keep a secret](#keep-a-secret). Replace `kept.ts` of the app above to stay signed in after a restart. `account.ts` stays as it is.
+In a standalone iOS or macOS development app without a collection, a session actor can [keep a secret](#keep-a-secret). Pass its functions to `convexAccount` to stay signed in after a restart. This `app.ts` replaces the one above, and `app.contract` stays as it is. Set `app.id` in `app.json`.
 
-```ts kept.ts
+```ts app.ts
+import { convexAccount, convexAuth } from "@exact/convex"
 import { read, remove, write } from "exact:secrets"
+import { api } from "./convex/_generated/api"
 
-const name = "convex.refresh"
-
-export async function load(): Promise<string | null> { return read(name) }
-
-export async function save(token?: string): Promise<void> {
-  if (token) await write(name, token)
-  else await remove(name)
-}
-```
-
-Add the name to the grants in `app.ts`, and set `app.id` in `app.json`:
-
-```ts
 export const grants = `net.websocket wss://happy-animal-123.convex.cloud
 secret.keep convex.refresh
 clock
 crypto.random`
+
+const client = convexAccount(import.meta.env.CONVEX_URL, convexAuth(api.auth), {
+  read: () => read("convex.refresh"),
+  write: (token) => write("convex.refresh", token),
+  remove: () => remove("convex.refresh"),
+})
+
+export const { account, connection, resume, signIn, signOut } = client
+
+export function messages(channel: string) {
+  return client.live(api.messages.list, { channel })
+}
 ```
 
 - **`resume` exchanges the kept token for a new pair at launch,** and each exchange replaces the kept one. Without a network it waits, and `pending(resumed)` shows that. If the device cannot read the token, as on an iPhone before its first unlock, the app asks for the password.
 - **A sign-out removes the token.** So does a session that ended on the server.
 - **Open one window at a time.** Two windows would exchange the same token, and the server can end a session whose token is used twice.
 - **Try it on a Mac in a signed build.** An ad hoc build signs in but cannot reach the Keychain, so it keeps nothing and each sign-out fails. Build with `exact build macos --unsigned` and [sign the app with its profile](platforms/macos.md#keep-a-secret-on-the-mac). A release build refuses a session actor.
-- **The web build refuses `exact:secrets`,** because every script of a page can read what the page stores. Give a web app its own folder with the first `kept.ts`, or let your server keep the login in an `HttpOnly` cookie.
+- **The web build refuses `exact:secrets`,** because every script of a page can read what the page stores. Give a web app its own folder with the first `app.ts`, or let your server keep the login in an `HttpOnly` cookie.
+
+### Sign in to Convex with another service
+
+For a server other than Convex Auth, pass your own `signIn`, `refresh` and `signOut` in place of `convexAuth(api.auth)`. This one uses the HTTP routes of the [Better Auth component](https://www.convex.dev/components/better-auth) from iOS and macOS. Its session token takes the place of the refresh token.
+
+```ts better-auth.ts
+import type { Auth } from "@exact/convex"
+import { fetch } from "exact:http"
+
+const site = "https://happy-animal-123.convex.site"
+
+async function ask(path: string, method: string, headers: Record<string, string>, body?: object) {
+  const reply = await fetch(`${site}/api/auth/${path}`, {
+    method,
+    headers: { "content-type": "application/json", ...headers },
+    body: body && JSON.stringify(body),
+  })
+  if (reply.status === 401) return null
+  if (reply.status !== 200) throw Error(`Status ${reply.status}`)
+  return JSON.parse(new TextDecoder().decode(reply.body))
+}
+
+async function exchange(session: string) {
+  const answer = await ask("convex/token", "GET", { authorization: `Bearer ${session}` })
+  return answer && { accessToken: String(answer.token), refreshToken: session }
+}
+
+export const betterAuth: Auth<[email: string, password: string]> = {
+  async signIn(_, email, password) {
+    const answer = await ask("sign-in/email", "POST", {}, { email, password })
+    return (answer && await exchange(String(answer.token))) ?? { refused: "INVALID_CREDENTIALS" }
+  },
+  refresh: (_, session) => exchange(session),
+  signOut: (_, session) => ask("sign-out", "POST", { authorization: `Bearer ${session}` }, {}),
+}
+```
+
+Pass `betterAuth` to `convexAccount`, and add `net.fetch https://happy-animal-123.convex.site` to the grants in `app.ts`.
+
+- **`refresh` returns `null` only when the session has ended.** If it throws, for example without a network, the package tries again after one second and then after longer pauses of up to 30 seconds. Nobody is signed out.
+- **The first argument calls a mutation of the deployment** before anyone is signed in, for a server whose sign-in is a Convex function.
+- **On the web, use the browser's `fetch`** in place of `exact:http`, and `await reply.json()` for its body. The server must allow your page's origin.
 
 ### Read a reply as it arrives
 

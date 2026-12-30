@@ -14,12 +14,6 @@ sealed class Value {
     data class Option(val value: Value?) : Value()
     data class List(val items: kotlin.collections.List<Value>) : Value()
     data class Record(val items: kotlin.collections.List<Value>) : Value()
-    /** Owned IBSL v1 table bytes handed over to Exact via `EXACT_ANSWER_VIEW` + `drop_view`. */
-    class Table(val bytes: ByteArray) : Value()
-    /** Incoming turn [exact.app.Table] handle passed through without copying via `EXACT_ANSWER_HANDLE`. */
-    class TableHandle internal constructor(val handle: Long) : Value()
-    /** Incoming [Kept] table passed through without copying via `EXACT_ANSWER_HANDLE` and closed after. */
-    class KeptTable internal constructor(val kept: Kept) : Value()
 
     val text: String?
         get() = (this as? Text)?.value
@@ -100,7 +94,6 @@ sealed class Value {
                 }
                 return true
             }
-            is Table, is TableHandle, is KeptTable -> return false
         }
     }
 
@@ -113,9 +106,6 @@ sealed class Value {
     companion object {
         val none: Value = Option(null)
         fun some(value: Value): Value = Option(value)
-        fun table(bytes: ByteArray): Value = Table(bytes)
-        fun passThrough(table: exact.app.Table): Value = TableHandle(table.handle)
-        fun passThrough(kept: Kept): Value = KeptTable(kept)
 
         fun decode(bytes: ByteArray): Value? = decode(ByteArrayReader(bytes))
 

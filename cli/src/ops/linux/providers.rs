@@ -228,7 +228,7 @@ pub(super) fn describe(
         if root.join("rust").exists() {
             return Err("A Linux app with native modules or the clipboard answers its Rust queries while it runs. Use live queries in the folders logic and data in place of rust/answers.json.".into());
         }
-        exact_engine_carrier::live::resource_queries(root, name, plan, false)?;
+        exact_engine_carrier::live::admit(root, name, false)?;
     }
     if root.join("app.ibc").exists() {
         return Err("Use app.ts without app.ibc in a Linux app with native modules.".into());

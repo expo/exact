@@ -588,6 +588,12 @@ fn package(
                 origin: Origin::Pinned(name),
             });
         }
+        if name == "@exact/convex" {
+            return Err((
+                "contract-use-standard-unavailable",
+                format!("`{name}` is a TypeScript package. Import it in app.ts and call your own function from Contract, as in `resource list = messages() as shape string[]`."),
+            ));
+        }
         let built = crate::root::checkout();
         if crate::root::sdk_root() == built && !crate::root::is_checkout(&built) {
             return Err((

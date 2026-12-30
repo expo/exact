@@ -1051,8 +1051,13 @@ impl Engine {
     /// or a colour change reads the same at 60 Hz, so a slow breathing
     /// opacity need not hold a 120 Hz display at 120 Hz.
     pub fn spatial(&self) -> bool {
-        let spatial =
-            |p: Property| !p.is_color() && !matches!(p, Property::Opacity | Property::BoxShadow);
+        let spatial = |p: Property| {
+            !p.is_color()
+                && !matches!(
+                    p,
+                    Property::Opacity | Property::BoxShadow | Property::Visibility
+                )
+        };
         self.running.iter().any(|&(_, p)| spatial(p))
             || self
                 .animating

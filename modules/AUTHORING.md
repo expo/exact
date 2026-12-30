@@ -1663,8 +1663,9 @@ A dictionary pronunciation can replace the queue by omitting `queue`.
 
 For Stop All, call `cancelSpeech()`. For cleanup when leaving a card,
 save the ID returned by `speak` and call `cancelSpeech(id=cardId)`.
-The provider stops the whole queue only if that utterance is speaking
-or paused. A late cleanup leaves the next card alone.
+The ID can stop the whole queue as soon as its utterance reaches the
+front, even before playback starts. An ID waiting behind it cannot stop
+speech. A late cleanup leaves the next card alone.
 
 On iOS, macOS and the web, call `pauseSpeech(id=word.utterance)` and
 `resumeSpeech(id=word.utterance)`. On Apple, true means the host accepted
@@ -1921,9 +1922,11 @@ Undo restores the text and both readings together. The editor sends
 one document when conversion ends.
 
 For a form, set `returnKey="next"` and leave out the height. The editor
-grows and shrinks with the text, including the space above each line for
-readings. The form scrolls as a whole. Replace the `view` above with
-these declarations and the new `view`.
+reserves space above each line only while the document has readings.
+The form scrolls as a whole. Set `lang`, `font-family` and `font-size` as
+on `reading-text`. Here the editor uses Hiragino Sans at 23 points and
+follows the body size curve on iOS. Replace the `view` above with these
+declarations and the new `view`.
 
 ```contract
   state meaning = ""
@@ -1933,7 +1936,7 @@ these declarations and the new `view`.
   view:
     scroll height="100%":
       column gap=12 padding=16:
-        reading-editor(id="sentence", document=doc, changed=edit, width="100%", returnKey="next", submitted=advance)
+        reading-editor(id="sentence", document=doc, changed=edit, width="100%", returnKey="next", submitted=advance, lang="ja", font-family="Hiragino Sans", font-size="-exact-scaled(23px, -exact-body)")
         input id="meaning" bind=meaning placeholder="Meaning" aria-label="Meaning"
 ```
 
@@ -1944,13 +1947,31 @@ the selection without submitting. Pasting drops line breaks.
 With the default `returnKey="newline"`, Return inserts a line break
 and the editor scrolls within its height.
 
-To correct an existing reading, save its range and the document revision
-when the prompt opens. Send those values with the new reading. For example,
-after inserting 今, the second 生 spans UTF-16 offsets 7 through 8 (exclusive).
+To put Edit Reading beside Copy, import `ReadingSelection` from
+`"local/reading-editor"` and set `editReadingTitle="Edit Reading"` and
+`editReading=ask` on the editor. Leave the title empty to omit the command.
+It appears when one selection covers exactly one existing reading and
+the input method has no marked text. Moving the selection cancels the
+open menu's action, even if the text stays the same.
+
+In `🌱生と生`, choosing the second 生 gives `ask` UTF-16 offsets
+`start=4` and `end=5`. Prefill the prompt with `selection.reading` and
+send the saved offsets and revision on submit, as in the
+[complete form](schema/src/local/install/reading-editor/readings.contract).
 
 ```contract
-  action correct(savedRevision: number, value: string):
-    reading-editor.correctReading(target="sentence", revision=savedRevision, start=7, end=8, reading=value)
+  state prompt: ReadingSelection? = none
+  state draft = ""
+  action ask(selection: ReadingSelection):
+    prompt = some(selection)
+    draft = selection.reading
+  action correct:
+    match prompt:
+      some(saved):
+        reading-editor.correctReading(target="sentence", revision=saved.revision, start=saved.start, end=saved.end, reading=draft)
+      none:
+        draft = ""
+    prompt = none
 ```
 
 The editor sends one `changed` document. Undo restores the old reading

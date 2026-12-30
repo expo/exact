@@ -106,8 +106,9 @@ extension FlippedDocumentView {
     let erases =
       (key == .delete || key == .deleteForward) && deletes
       && event.modifierFlags.isDisjoint(with: [.command, .control, .option])
-    guard selects, let scroll = scrollOwner, let host = scroll.host, let key,
-      erases || keys.contains(key)
+    let text = window?.firstResponder === self ? sidebar?.typedText(event) : nil
+    guard selects, let scroll = scrollOwner, let host = scroll.host,
+      erases || key.map(keys.contains) == true || text != nil
     else { return super.keyDown(with: event) }
     // An app's `keydown` hears the key first and can prevent what the list does with it.
     if host.editorData.delivered !== event, host.dispatchMacKeyEvent(event, defaultOf: self) {
@@ -135,10 +136,7 @@ extension FlippedDocumentView {
       // The bits of `keys` in the engine's `selection.rs`.
       let flags = event.modifierFlags
       if let sidebar {
-        guard
-          let row = sidebar.move(
-            host, up: key == .upArrow, toEnd: flags.contains(.option), at: event.timestamp)
-        else { return }
+        guard let row = sidebar.move(host, event: event, text: text) else { return }
         let frame = row.convert(row.bounds, to: clip)
         let top = clip.bounds.minY + clip.contentInsets.top
         let bottom = clip.bounds.maxY - clip.contentInsets.bottom

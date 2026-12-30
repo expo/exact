@@ -144,6 +144,11 @@ fn seeded_a_shared_rust_provider_brings_its_crates() {
 
     let first = compiled(&action, READ, &[lock("version = 4\n")]).unwrap();
     assert!(first.is_some());
+    let picture = format!("{action}        image \"app:/data/modules/meter/a\" alt=\"Meter\"\n");
+    assert_ne!(
+        first,
+        compiled(&picture, READ, &[lock("version = 4\n")]).unwrap()
+    );
     let other = compiled(&action, READ, &[lock("version = 3\n")]).unwrap();
     assert_ne!(first, other);
     // A provider for Windows alone comes first, and reads no lock.
@@ -298,6 +303,58 @@ component App:
         .set_len((64 << 20) + 1)
         .unwrap();
     assert!(compile("example").err().unwrap().contains("64 MiB"));
+}
+
+#[test]
+fn an_app_with_pictures_on_the_clipboard_plays_no_video() {
+    let modules = contract::root::checkout().join("modules/packages/clipboard/tests");
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("assets")).unwrap();
+    fs::copy(
+        modules.join("image/assets/badge.png"),
+        root.join("assets/badge.png"),
+    )
+    .unwrap();
+    fs::write(root.join("assets/clip.mp4"), b"clip").unwrap();
+    for (fixture, names, answer, call) in [
+        (
+            "image",
+            "writeImage",
+            "unit parallel",
+            "writeImage(source=\"assets/badge.png\")",
+        ),
+        (
+            "paste-picture",
+            "readImage, ClipboardImage",
+            "ClipboardImage",
+            "readImage()",
+        ),
+    ] {
+        fs::copy(
+            modules.join(fixture).join("app.json"),
+            root.join("app.json"),
+        )
+        .unwrap();
+        let page = format!(
+            r#"use {names} from "@exact/clipboard"
+component App:
+  mutation answer as shape {answer}
+  action run:
+    send answer = {call}
+  view:
+    column:
+      video "assets/clip.mp4"
+      button "Run" press=run
+"#
+        );
+        fs::write(root.join("app.contract"), page).unwrap();
+        let error = super::super::compile(root, false).err().unwrap();
+        assert!(
+            error.contains("without `readImage` or `writeImage`"),
+            "{error}"
+        );
+    }
 }
 
 #[test]
@@ -556,11 +613,12 @@ fn windows_test_links_the_picture_cache_runner() {
 
 #[test]
 fn portable_program_includes_only_its_own_package_and_libraries() {
-    let stage = super::Stage::default();
     let source = contract::root::checkout();
-    let libraries = [("exact_module_meter.dll".into(), [2; 32])];
-    let main = |portable| {
-        let (files, _) = super::program(
+    let main = |portable, images, decoder| {
+        let mut stage = super::Stage::default();
+        stage.provider_images = images;
+        let libraries = [("exact_module_meter.dll".into(), [2; 32], decoder)];
+        let (files, manifest) = super::program(
             (&stage, false, portable),
             &source,
             super::api::Runner::Standard,
@@ -569,10 +627,17 @@ fn portable_program_includes_only_its_own_package_and_libraries() {
             Some(([1; 32], true)),
         )
         .unwrap();
-        String::from_utf8(files.files["src/main.rs"].clone()).unwrap()
+        assert_eq!(
+            manifest.contains("provider-images"),
+            images && decoder.is_some()
+        );
+        let code = String::from_utf8(files.files["src/main.rs"].clone()).unwrap();
+        assert_eq!(code.contains(r#"&["meter"]"#), images && decoder.is_some());
+        code
     };
-    assert!(!main(false).contains("include_bytes!"));
-    let code = main(true);
+    assert!(!main(false, true, None).contains("include_bytes!"));
+    assert!(!main(false, false, Some("meter")).contains("include_bytes!"));
+    let code = main(true, true, Some("meter"));
     syn::parse_file(&code).unwrap();
     for file in ["app.exact", "surface.dll", "exact_module_meter.dll"] {
         assert!(
@@ -940,4 +1005,14 @@ fn pixels_need_the_modules_clipboard_grant() {
         assert_eq!(manifest.contains("clipboard-rgba"), granted);
         assert!(!manifest.contains("clipboard-image"));
     }
+}
+
+#[test]
+fn seeded_only_a_program_that_runs_typescript_needs_clang() {
+    use super::api::Runner;
+    // The video program has the engine of app.ts in every app.
+    assert!(super::needs_clang(Runner::Video, false));
+    assert!(super::needs_clang(Runner::Sockets, true));
+    assert!(!super::needs_clang(Runner::Sockets, false));
+    assert!(!super::needs_clang(Runner::Standard, false));
 }

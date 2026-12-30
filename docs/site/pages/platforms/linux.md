@@ -449,7 +449,7 @@ impl Operations for Provider {
         Ok("app:/data/modules/snapshots/blue.dot".into())
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     const IMAGE_DECODER: Option<super::api::picture::ImageDecoder> = Some(|file, (width, height)| {
         use super::api::picture::Srgb;
         if file != b"DOT" {
@@ -463,7 +463,7 @@ impl Operations for Provider {
 }
 ```
 
-Only Linux has `IMAGE_DECODER` and `api::picture`. The `#[cfg(target_os = "linux")]` lets the same `rust/lib.rs` compile for the app's other platforms.
+Linux and [Windows](windows.md#use-a-rust-crate) have `IMAGE_DECODER` and `api::picture`. The `#[cfg]` lets the same `rust/lib.rs` compile for the app's other platforms.
 
 The worker calls the decoder only for files under this module’s folder after a call has opened the module. Return `None` for an unknown signature and `Some(Err(reason))` for a damaged still. The image’s `error` action gets the reason. A panic or a wrong buffer length also runs the `error` action.
 
