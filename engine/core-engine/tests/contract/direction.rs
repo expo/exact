@@ -111,31 +111,45 @@ fn a_text_in_a_styled_scope_starts_where_an_inheriting_one_does() {
     }
 }
 
-/// A host turns Left and Right around by the flag on the group itself.
+/// The flag of a scroller says where its content starts, which can differ from its direction.
 #[test]
-fn a_toolbar_and_a_grid_carry_their_direction() {
-    for role in ["toolbar", "grid"] {
-        for direction in ["ltr", "rtl"] {
-            let source = format!(
-                r#"component App:
+fn a_host_reads_the_direction_of_a_group() {
+    use exact_engine_api::{Answered, Question};
+    use exact_scene::flag;
+    let plan = contract::compile(
+        r#"component App:
+  state rtl = true
+  action turn:
+    rtl = !rtl
   view:
-    column direction="{direction}":
-      column role="{role}" aria-label="Group":
-        button "One"
-"#
-            );
-            let plan = contract::compile(&source).unwrap();
-            let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
-            engine.open("/").unwrap();
-            let mut scene = Snapshot::default();
-            present(&mut engine, &mut scene);
-            let tables = scene.tables();
-            let items = tables.items.iter();
-            let marked = items.filter(|i| {
-                i.node.kind == exact_scene::Kind::Box as u32
-                    && i.node.flags & exact_scene::flag::LAYOUTRTL != 0
-            });
-            assert_eq!(marked.count(), usize::from(direction == "rtl"), "{role}");
+    column width=200:
+      button "Turn" testId="turn" press=turn
+      column direction=(rtl ? "rtl" : "ltr"):
+        row role="toolbar" aria-label="Tools" testId="toolbar":
+          button "One"
+        scroll role="grid" aria-label="Days" testId="grid" overflow-x="hidden" overflow-y="auto" height=40:
+          view width=300 height=80
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let mut find = |name: &str| {
+        let test_id = name.into();
+        match engine.sync(Question::Find { test_id }) {
+            Ok(Answered::Node(Some(node))) => node,
+            _ => panic!("no {name}"),
         }
+    };
+    let [turn, toolbar, grid] = ["turn", "toolbar", "grid"].map(&mut find);
+    for rtl in [true, false] {
+        assert_eq!(engine.is_rtl(toolbar), rtl);
+        assert_eq!(engine.is_rtl(grid), rtl);
+        assert_eq!(scene.item(grid).unwrap().node.flags & flag::LAYOUTRTL, 0);
+        assert_eq!(engine.post(Event::Press { node: turn }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        present(&mut engine, &mut scene);
     }
 }

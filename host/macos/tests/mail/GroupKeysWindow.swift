@@ -106,10 +106,7 @@ extension ExactMacAppDelegate {
     tab("one")
     tab("low", back: true)
     tab("one")
-    walk([
-      ("left", "two"), ("left", "three"), ("right", "two"), ("home", "one"), ("right", "three"),
-      ("left", "one"), ("end", "three"),
-    ])
+    walk([("left", "two"), ("left", "one"), ("right", "two"), ("home", "one"), ("end", "two")])
 
     // A grid keeps the column, passes a gap and stops at its edges.
     tab("day-4")

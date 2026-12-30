@@ -195,14 +195,6 @@ fn word(text: &str, i: usize) -> (usize, usize) {
 }
 
 impl Control {
-    // This display does not scroll sideways. Leftward content starts at its right end.
-    pub(in crate::desktop) fn content_left(&self, left: i32) -> i32 {
-        match &self.port {
-            Some(port) if port.leftward => left - (port.extent.0 - self.rect.w).max(0),
-            _ => left,
-        }
-    }
-
     pub(super) fn interactive(&self) -> bool {
         matches!(self.kind, Kind::Button | Kind::Field | Kind::Pressable)
     }
@@ -211,13 +203,15 @@ impl Control {
 impl Model {
     pub fn accept(&mut self, mut frame: Frame) {
         // The only template the plan reader admits is a root list. Refuse
-        // to extrapolate if mounted controls disagree with its bindings.
+        // to extrapolate if mounted controls disagree with its bindings, or
+        // if its built-in keys move between them.
         if let Some((root, children)) = frame.controls.split_first_mut() {
+            let keys = root.keys.is_some();
             if let Some(port) = &mut root.port {
-                port.program = port
-                    .program
-                    .take()
-                    .filter(|data| scroll::surface::matches_template(root.target, data, children));
+                port.program =
+                    port.program.take().filter(|_| !keys).filter(|data| {
+                        scroll::surface::matches_template(root.target, data, children)
+                    });
             }
         }
         let old = std::mem::replace(&mut self.frame, frame);

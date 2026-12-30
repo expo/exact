@@ -18,10 +18,7 @@ impl Model {
             }
             let gone = at(old, *stop).map(|i| old[i].target);
             let next = gone.and_then(|t| recovery::direct(old, t, controls));
-            if let Some(next) = next {
-                *stop = node(next);
-            }
-            true
+            next.map(|next| *stop = node(next)).is_some()
         });
     }
 

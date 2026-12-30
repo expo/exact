@@ -28,6 +28,16 @@ impl Control {
     }
 }
 
+impl Control {
+    /// Where the content of a box at `left` starts. Leftward content starts at its right end.
+    pub fn content_left(&self, left: i32) -> i32 {
+        match &self.port {
+            Some(port) if port.leftward => left - (port.extent.0 - self.rect.w).max(0),
+            _ => left,
+        }
+    }
+}
+
 /// The elements that a fixed box is written in and that hear of the pointer over it. GTK tells only
 /// those whose widgets hold the box.
 pub(super) struct Around {

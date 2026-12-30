@@ -19,8 +19,9 @@ fn node(t: Target) -> Node {
 pub(super) struct Facts {
     owners: Vec<(Target, GroupKeys, bool)>,
     selected: HashSet<Target>,
-    /// The sides of each control of a page with a grid. A widget has none before its first layout.
-    sides: HashMap<Target, (f64, f64)>,
+    /// The sides of each control of a page with a grid, and the left edge of its content. A widget
+    /// has none before its first layout.
+    sides: HashMap<Target, ((i32, i32), i32)>,
 }
 
 impl Facts {
@@ -38,8 +39,8 @@ impl Facts {
         if owners.iter().any(|(_, keys, _)| *keys == GroupKeys::Grid) {
             for c in controls {
                 let around = c.parent.and_then(|p| sides.get(&p));
-                let left = around.map_or(0., |s: &(f64, f64)| s.0) + c.rect.x as f64;
-                sides.insert(c.target, (left, left + c.rect.w as f64));
+                let left = around.map_or(0, |&(_, inside)| inside) + c.rect.x;
+                sides.insert(c.target, ((left, left + c.rect.w), c.content_left(left)));
             }
         }
         Self {
@@ -59,7 +60,7 @@ struct Shown {
     /// The widgets of the stops of the group, and those of its hidden members.
     stops: Vec<Widget>,
     hidden: Vec<Widget>,
-    /// The member that had the focus last. A group behind a dialog has no stops and keeps it.
+    /// The member that had the focus last. A group behind a dialog keeps it.
     last: Option<Node>,
 }
 
@@ -84,8 +85,9 @@ pub(super) struct Groups {
 }
 
 impl Groups {
-    /// Before the widgets change, remember a neighbour of each last member that goes.
-    pub(super) fn hold(&self, controls: &[Control]) {
+    /// Before the widgets change, remember a neighbour of each last member that goes. An open
+    /// `dialog` turns off the members behind it for a while.
+    pub(super) fn hold(&self, controls: &[Control], dialog: bool) {
         let mut shown = self.shown.borrow_mut();
         if shown.is_empty() {
             return;
@@ -93,14 +95,17 @@ impl Groups {
         let live = controls.iter().filter(|c| c.enabled && !c.hidden);
         let live: HashSet<_> = live.map(|c| node(c.target)).collect();
         for group in shown.iter_mut() {
-            let gone = group.last.filter(|last| !live.contains(last));
-            let Some(at) = gone.and_then(|last| group.position(last)) else {
+            let Some(last) = group.last.filter(|last| !live.contains(last)) else {
                 continue;
             };
-            let order = recovery_order(&group.group.cells, at).into_iter();
-            let mut order = order.map(|i| node(group.group.stops[i]));
-            if let Some(next) = order.find(|at| live.contains(at)) {
-                group.last = Some(next);
+            let next = group.position(last).and_then(|at| {
+                let order = recovery_order(&group.group.cells, at).into_iter();
+                let mut order = order.map(|i| node(group.group.stops[i]));
+                order.find(|at| live.contains(at))
+            });
+            let mut owners = controls.iter().filter(|c| c.target == group.owner);
+            if next.is_some() || !dialog || owners.any(|c| c.modal) {
+                group.last = next;
             }
         }
     }
@@ -117,7 +122,10 @@ impl Groups {
                 continue;
             };
             let selected = |t| facts.selected.contains(&t);
-            let sides = |t| facts.sides.get(&t).copied().unwrap_or_default();
+            let sides = |t| {
+                let ((left, right), _) = facts.sides.get(&t).copied().unwrap_or_default();
+                (left.into(), right.into())
+            };
             let group = read(native, &nodes, selected, |t, _| sides(t));
             let widget = |t: &Target| widgets[t].widget.clone();
             let last = old.iter().find(|g| node(g.owner) == node(owner));
@@ -346,6 +354,11 @@ pub(super) const KEYS: &[(&str, &str)] = &[
     // It removes Beta, and Tab returns to the button that followed.
     ("space", "Drop"),
     ("shift+Tab", "Gamma"),
+    // Tab goes around the window.
+    ("Tab", "Drop"),
+    ("Tab", "Before"),
+    ("shift+Tab", "Drop"),
+    ("Tab", "Before"),
 ];
 
 #[cfg(all(test, feature = "context-menus"))]
@@ -480,6 +493,107 @@ mod tests {
             ))
         };
         wrong.is_none()
+    }
+
+    /// GTK takes Tab around the window and shows the focus once the key is up.
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn tab_goes_around_a_window_with_a_toolbar_on_gtk() {
+        let source = r#"component App:
+  view:
+    column:
+      button "Before"
+      row role="toolbar" aria-label="Format":
+        button "Bold"
+        button "Italic"
+"#;
+        let name = "groups::tests::tab_goes_around_a_window_with_a_toolbar_on_gtk";
+        in_window(name, contract::compile(source).unwrap(), async {
+            let hand = Hand::opened("Before").await;
+            for (from, key, to) in [
+                ("Before", "Tab", "Bold"),
+                ("Before", "shift+Tab", "Bold"),
+                ("Italic", "Tab", "Before"),
+                ("Italic", "shift+Tab", "Before"),
+            ] {
+                hand.click("1", from).await;
+                hand.focused(from).await;
+                hand.0.set_focus_visible(false);
+                hand.key(key).await;
+                hand.focused(to).await;
+                hand.eventually(|window| window.gets_focus_visible()).await;
+            }
+            hand.0.close();
+        });
+    }
+
+    /// The cells stay in their columns when one row scrolls sideways, which starts at its right end.
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn a_right_to_left_grid_moves_by_what_shows_on_gtk() {
+        let source = r#"component App:
+  view:
+    column width=200 direction="rtl":
+      scroll role="grid" aria-label="Wide" overflow-x="hidden" overflow-y="auto" height=120 align-items="flex-start":
+        row role="row" width=300 height=40:
+          for name in ["One", "Two"] key=name:
+            button name role="gridcell" width=100 height=30
+        scroll role="row" display="flex" flex-direction="row" overflow-x="auto" overflow-y="hidden" width=200 height=40:
+          for name in ["Three", "Four", "Five"] key=name:
+            button name role="gridcell" width=100 height=30 flex-shrink=0
+"#;
+        let name = "groups::tests::a_right_to_left_grid_moves_by_what_shows_on_gtk";
+        in_window(name, contract::compile(source).unwrap(), async {
+            let hand = Hand::opened("One").await;
+            // The grid itself has nothing to its left, so its view keeps the left end.
+            let view = labelled(hand.0.upcast_ref(), "One").unwrap();
+            let view = view.ancestor(gtk4::Viewport::static_type()).unwrap();
+            assert_eq!(view.direction(), gtk4::TextDirection::Ltr);
+            hand.click("1", "One").await;
+            for (key, name) in [
+                ("Left", "Two"),
+                ("Right", "One"),
+                ("Down", "Three"),
+                ("Left", "Four"),
+                ("Up", "Two"),
+            ] {
+                hand.key(key).await;
+                hand.focused(name).await;
+            }
+            hand.0.close();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn a_toolbar_whose_controls_were_all_off_starts_again_on_gtk() {
+        let source = r#"component App:
+  state busy = false
+  action turn:
+    busy = !busy
+  view:
+    column:
+      row role="toolbar" aria-label="Format":
+        button "Bold" disabled=busy
+        button "Italic" disabled=busy
+      button "Turn" press=turn
+      text (busy ? "Busy" : "Ready")
+"#;
+        let name = "groups::tests::a_toolbar_whose_controls_were_all_off_starts_again_on_gtk";
+        in_window(name, contract::compile(source).unwrap(), async {
+            let hand = Hand::opened("Ready").await;
+            hand.click("1", "Italic").await;
+            hand.focused("Italic").await;
+            hand.key("Tab").await;
+            hand.focused("Turn").await;
+            hand.key("space").await;
+            hand.shows("Busy").await;
+            hand.key("space").await;
+            hand.shows("Ready").await;
+            hand.key("shift+Tab").await;
+            hand.focused("Bold").await;
+            hand.0.close();
+        });
     }
 
     #[test]

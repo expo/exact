@@ -422,7 +422,7 @@ impl WindowState {
             controls
         };
         let groups = groups::Facts::read(&controls);
-        self.groups.groups.hold(&controls);
+        self.groups.groups.hold(&controls, frame.dialog.is_some());
         let recover = recovery::allowed(self.window.is_active(), &frame.aim, &controls);
         let replacements = focused
             .filter(|_| recover && !modal_changed)
