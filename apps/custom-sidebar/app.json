@@ -1,0 +1,43 @@
+{
+  "name": "Custom Sidebar",
+  "short_name": "Sidebar",
+  "id": "com.exact.custom-sidebar",
+  "start_url": "/",
+  "display": "standalone",
+  "theme_color": "#ffffff",
+  "background_color": "#ffffff",
+  "app": {
+    "id": "com.exact.custom-sidebar",
+    "name": "Custom Sidebar"
+  },
+  "host": {
+    "macos": {
+      "minimumOS": "14.0",
+      "window": {
+        "width": 860,
+        "height": 560,
+        "minWidth": 480,
+        "minHeight": 360
+      }
+    },
+    "linux": {
+      "window": {
+        "width": 860,
+        "height": 560
+      }
+    },
+    "windows": {
+      "window": {
+        "width": 860,
+        "height": 560
+      }
+    }
+  },
+  "deploy": {
+    "store": {
+      "macos": "0",
+      "linux": "0",
+      "windows": "0"
+    }
+  }
+}

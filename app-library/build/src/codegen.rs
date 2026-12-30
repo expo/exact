@@ -909,7 +909,105 @@ fn emit_record(
             };
             writeln!(out, "            {rfield}: {owned_expr},").unwrap();
         }
-        writeln!(out, "        }}\n    }}\n}}").unwrap();
+        writeln!(out, "        }}\n    }}").unwrap();
+        writeln!(
+            out,
+            "    fn str_bytes(&self) -> ::core::primitive::usize {{"
+        )
+        .unwrap();
+        let mut str_terms = Vec::new();
+        for ((_, _, rfield, fty, _), laid) in fields.iter().zip(&layout.cols) {
+            if laid.kind != ColKind::Str {
+                continue;
+            }
+            let inner_ty = if laid.nullable {
+                plan.type_(*fty).elem.unwrap()
+            } else {
+                *fty
+            };
+            let is_enum = resolve_string_enum(plan, enums, inner_ty).is_some();
+            let term = match (laid.nullable, is_enum) {
+                (false, false) => format!("self.{rfield}.len()"),
+                (false, true) => format!("self.{rfield}.as_str().len()"),
+                (true, false) => format!("self.{rfield}.as_deref().map_or(0, str::len)"),
+                (true, true) => format!("self.{rfield}.map_or(0, |v| v.as_str().len())"),
+            };
+            str_terms.push(term);
+        }
+        if str_terms.is_empty() {
+            writeln!(out, "        0").unwrap();
+        } else {
+            writeln!(out, "        {}", str_terms.join(" + ")).unwrap();
+        }
+        writeln!(
+            out,
+            "    }}\n    fn write_row<S: ::exact_app::slab::RowSink>(&self, sink: &mut S) -> ::core::result::Result<(), &'static ::core::primitive::str> {{"
+        )
+        .unwrap();
+        for (idx, ((_, _, rfield, fty, _), laid)) in fields.iter().zip(&layout.cols).enumerate() {
+            let off = laid.offset;
+            let inner_ty = if laid.nullable {
+                plan.type_(*fty).elem.unwrap()
+            } else {
+                *fty
+            };
+            match (laid.kind, laid.nullable) {
+                (ColKind::F64, false) => {
+                    writeln!(out, "        sink.write_f64({off}, self.{rfield})?;").unwrap();
+                }
+                (ColKind::F64, true) => {
+                    writeln!(
+                        out,
+                        "        match self.{rfield} {{ ::core::option::Option::Some(v) => sink.write_f64({off}, v)?, ::core::option::Option::None => sink.write_null({idx}) }}"
+                    )
+                    .unwrap();
+                }
+                (ColKind::Bool, false) => {
+                    writeln!(out, "        sink.write_bool({off}, self.{rfield});").unwrap();
+                }
+                (ColKind::Bool, true) => {
+                    writeln!(
+                        out,
+                        "        match self.{rfield} {{ ::core::option::Option::Some(v) => sink.write_bool({off}, v), ::core::option::Option::None => sink.write_null({idx}) }}"
+                    )
+                    .unwrap();
+                }
+                (ColKind::Str, false) => {
+                    if resolve_string_enum(plan, enums, inner_ty).is_some() {
+                        writeln!(
+                            out,
+                            "        sink.write_str({off}, self.{rfield}.as_str())?;"
+                        )
+                        .unwrap();
+                    } else {
+                        writeln!(
+                            out,
+                            "        sink.write_str({off}, self.{rfield}.as_str())?;"
+                        )
+                        .unwrap();
+                    }
+                }
+                (ColKind::Str, true) => {
+                    if resolve_string_enum(plan, enums, inner_ty).is_some() {
+                        writeln!(
+                            out,
+                            "        match self.{rfield} {{ ::core::option::Option::Some(v) => sink.write_str({off}, v.as_str())?, ::core::option::Option::None => sink.write_null({idx}) }}"
+                        )
+                        .unwrap();
+                    } else {
+                        writeln!(
+                            out,
+                            "        match self.{rfield}.as_deref() {{ ::core::option::Option::Some(v) => sink.write_str({off}, v)?, ::core::option::Option::None => sink.write_null({idx}) }}"
+                        )
+                        .unwrap();
+                    }
+                }
+                (ColKind::I64 | ColKind::U32 | ColKind::Unit, _) => {
+                    unreachable!("non-app flat column kind filtered by flat_record_layout")
+                }
+            }
+        }
+        writeln!(out, "        ::core::result::Result::Ok(())\n    }}\n}}").unwrap();
     }
 
     // ContractValue impl.
