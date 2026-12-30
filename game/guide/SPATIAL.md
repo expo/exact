@@ -614,6 +614,53 @@ To test an export before a game names it, pass its bytes to `gltf::bake`, or to 
 cargo test --locked --manifest-path game/Cargo.toml -p exact-game-glb --doc
 ```
 
+## Keep a model's 2K textures
+
+A model's picture is kept at 1,024 pixels a side at most, and the bake refuses a larger one. For a hero character or a digital-art piece whose map has finer detail, ask for 2,048 pixels in an `.import` file:
+
+- `models/fox.glb.import` with the line `picture-side 2048` covers every picture that the model names, also those inside the file.
+- `models/skin.png.import` with the same line covers that one PNG, whichever model names it.
+
+A picture that fits 256, 512 or 1,024 pixels keeps that size, so a small mask in the same model costs what it did before. The bake refuses a 4,096 pixel map: export it at 2,048, or [convert the file](#convert-a-creators-glb-while-the-game-runs), which can halve it.
+
+**Count the memory first.** With its mips, a 2,048 pixel picture takes four times the memory of a 1,024 pixel one. A map used both for colour and for data counts twice.
+
+| Encoding (`pictures` in the manifest) | 1,024 px | 2,048 px |
+|---|---|---|
+| `rgba8`, the default | 5.3 MiB | 21.3 MiB |
+| `astc4x4` or `bc7` | 1.3 MiB | 5.3 MiB |
+| `astc8x8` | 0.3 MiB | 1.3 MiB |
+
+The device holds that much, and the renderer keeps the same bytes in main memory to restore a lost device. Three `rgba8` maps at 2,048 pixels therefore take 64 MiB twice.
+
+**Give a small device a limit.** `ModelAssets::with_limit` takes the most bytes that the geometry and pictures of the models may use on the device. `ModelAssets::new` and `with_capabilities` use 512 MiB, which is the most. If the catalogue needs more than the limit, every 2,048 pixel picture is drawn at 1,024 pixels instead, from the same records. `shrunk_pictures` says how many, so the game can tell the player. The engine can't ask a device how much memory it has, so choose the limit for the devices you support.
+
+```rust
+use exact_game_3d::ModelAssets;
+use exact_game_asset::{Refused, Shelf};
+use exact_gpu_device::Capabilities;
+
+/// The game's models in at most `bytes` of device memory, and what to tell the player.
+fn models_within(
+    catalogue: &[u8],
+    device: Capabilities,
+    bytes: u64,
+) -> Result<(ModelAssets, Option<String>), Refused> {
+    let assets = ModelAssets::with_limit(Shelf::default(), catalogue, device, bytes)?;
+    let note = match assets.shrunk_pictures() {
+        0 => None,
+        n => Some(format!("{n} textures are shown at 1,024 pixels on this device.")),
+    };
+    Ok((assets, note))
+}
+
+let empty = exact_game_glb::catalogue(None, &[]).unwrap();
+let (_, note) = models_within(&empty, Capabilities::default(), 128 << 20).unwrap();
+assert_eq!(note, None);
+```
+
+If the pictures don't fit at 1,024 pixels either, the catalogue is refused with `Refused::Bound`. A game without a 2,048 pixel picture keeps its records, shader and pipelines.
+
 ## Convert a creator's GLB while the game runs
 
 A creator uploads `fox.glb` and wants to see it lit in the game at once. `exact-game-glb` converts the file's bytes to the records that the bake would write, without a GPU or a file system, so an upload server and the app can run the same code. The file can have a skin and animations. A game that does not depend on the crate links none of it.
@@ -694,9 +741,11 @@ nodes[0].mesh[0]: brings `triangles` to 1, and the budget allows 0
 | `decode_bytes` | 256 MiB | Memory held for a moment to decode one picture |
 | `nodes` | 4,096 | Nodes in the file |
 | `triangles` | 500,000 | Triangles drawn, counting each instance |
-| `picture_side` | 1,024 px | The side a picture may be kept at |
+| `picture_side` | 1,024 px | The side a picture may be kept at, 2,048 px at most |
 
-The renderer keeps each model picture as a square of 256, 512 or 1,024 pixels, the smallest that holds the picture. When that square is larger than `picture_side`, the picture is refused by name. With `LargePictures::Shrink` it is made smaller instead, and then the largest pictures are halved until all of them fit `picture_bytes`. A 2,048 or 4,096 pixel picture always needs `Shrink`. A `picture_side` between two of the sizes counts as the smaller one: with 600, a 550 pixel picture is kept at 512. `Converted::pictures` gives each original size, so you can tell the creator.
+The renderer keeps each model picture as a square of 256, 512, 1,024 or 2,048 pixels, the smallest that holds the picture. When that square is larger than `picture_side`, the picture is refused by name. With `LargePictures::Shrink` it is made smaller instead, and then the largest pictures are halved until all of them fit `picture_bytes`. A `picture_side` between two of the sizes counts as the smaller one: with 600, a 550 pixel picture is kept at 512. `Converted::pictures` gives each original size, so you can tell the creator.
+
+To keep the detail of a 2K or 4K map, set `picture_side: 2048`. A 2,048 pixel picture then keeps its size and a 4,096 pixel one is halved with `Shrink`. Each takes 21.3 MiB of `picture_bytes`, so the default 64 MiB holds three. [The same limits on a device](#keep-a-models-2k-textures) apply to converted models.
 
 The file must hold everything it uses: `convert` refuses a buffer in another file, and a material whose picture is in one. The other rules are the bake's. For example, each animation needs a name.
 

@@ -9,7 +9,7 @@ use crate::gltf::{self, model_fault, EmbeddedImage, PictureSource};
 use crate::gltf_json::Json;
 use crate::{picture, Budget, Fault, LargePictures, Seeds};
 use exact_game_asset::model::{MATERIAL, NODE, PART, VERTEX};
-use exact_game_asset::model_picture::{Encoding, CLASSES};
+use exact_game_asset::model_picture::{Encoding, CLASSES, LARGE};
 
 /// Record bytes: a triangle's indices; a skinned vertex's weights; an animated
 /// model's binding for each part, node, joint, track of a node, clip and key;
@@ -313,7 +313,7 @@ pub(crate) fn pictures<const KTX2: bool>(
             fault.message = format!("{place}: {}", fault.message);
             fault
         };
-        let header = picture::header::<KTX2>(bytes, u32::MAX, Seeds::default()).map_err(located)?;
+        let header = picture::header::<KTX2>(bytes, Seeds::default()).map_err(located)?;
         let class = picture::class(header.size);
         let side = match (class, most) {
             (Some(side), Some(most)) if side <= most => side,
@@ -325,12 +325,15 @@ pub(crate) fn pictures<const KTX2: bool>(
                 } else {
                     class.unwrap_or(longest)
                 };
-                let allows = budget.picture_side.min(picture::LARGEST);
+                let allows = budget.picture_side.min(LARGE);
                 let mut fault = over(&place, "picture_side", needs.into(), allows.into());
                 if let Some(most) = most {
                     fault.fix = format!(
                         "export a picture of at most {most} pixels a side, or set `large_pictures` to `Shrink`"
                     );
+                    if most < LARGE {
+                        fault.fix += ", or raise `picture_side`, to 2048 at most";
+                    }
                 }
                 return Err(fault);
             }

@@ -3,7 +3,7 @@
 use crate::Converted;
 use exact_game_asset::animation::AnimatedModel;
 use exact_game_asset::catalogue::{self, Cells, Entry, Place};
-use exact_game_asset::model_picture::{Encoding, Mips, CLASSES};
+use exact_game_asset::model_picture::{pool, Encoding, Mips, POOLS};
 use exact_game_asset::morph::{motion, MorphModel};
 use exact_game_asset::{Catalogue, Kind, Refused, Sampling, START};
 use exact_game_core::data::{fnv1a, Hasher};
@@ -69,10 +69,9 @@ pub fn picture_entry(
     })
 }
 
-/// Which of the six arrays holds a model picture: a class of side, colour first.
+/// Which [array](pool) holds a model picture.
 pub fn layer_pool(entry: &Entry) -> usize {
-    let class = CLASSES.iter().position(|side| *side == entry.size[0]);
-    class.unwrap_or(0) + 3 * usize::from(entry.border == 0)
+    pool(entry.size[0], entry.border == 1)
 }
 
 /// A catalogue of converted models in the `start` group, for `ModelAssets::new`.
@@ -86,7 +85,7 @@ pub fn catalogue(base: Option<&[u8]>, models: &[Converted]) -> Result<Vec<u8>, R
     let (mut entries, mut rects) = (Vec::new(), Vec::new());
     let (mut layer, mut pools) = (LAYER, [0; 2]);
     // The layer of each picture of a pool, by its digest, and the next free one.
-    let mut layers: [(BTreeMap<u64, u32>, u32); 6] = Default::default();
+    let mut layers: [(BTreeMap<u64, u32>, u32); POOLS] = Default::default();
     if let Some(bytes) = base {
         let c = Catalogue::read(bytes)?;
         (layer, pools) = (c.layer, c.pools);

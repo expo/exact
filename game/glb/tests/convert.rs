@@ -22,8 +22,8 @@ fn refusal(bytes: &[u8], budget: &Budget) -> String {
     format!("{}: {}", fault.id, fault.message)
 }
 
-fn baked(files: &[(&str, Vec<u8>)]) -> exact_game_asset_bake::Baked {
-    let input = Inputs {
+fn inputs(files: &[(&str, Vec<u8>)]) -> Inputs {
+    Inputs {
         root: "assets".into(),
         files: (files.iter())
             .map(|(name, bytes)| (name.to_string(), bytes.clone()))
@@ -38,7 +38,11 @@ fn baked(files: &[(&str, Vec<u8>)]) -> exact_game_asset_bake::Baked {
             })
             .collect(),
         hz: 60,
-    };
+    }
+}
+
+fn baked(files: &[(&str, Vec<u8>)]) -> exact_game_asset_bake::Baked {
+    let input = inputs(files);
     bake(&input, &Memo::default(), Seeds::default()).unwrap_or_else(|r| panic!("{}", r[0]))
 }
 
@@ -554,4 +558,52 @@ fn named_rectangles_of_the_games_catalogue_keep_their_places() {
             [Some(own[0]), Some(own[1])]
         );
     }
+}
+
+#[test]
+fn a_caller_keeps_2048_pixels_and_pays_for_them() {
+    let bytes = files::pictured(&[stripes(2048, 2048), stripes(64, 64)]);
+    let ask = Budget {
+        picture_side: 2048,
+        ..Budget::default()
+    };
+    let model = convert(&bytes, "m.glb", 60, &ask).unwrap();
+    let sides = |m: &Converted| -> Vec<_> {
+        let records = m.pictures.iter().map(|p| Mips::read(&p.record).unwrap());
+        records.map(|mips| mips.size).collect()
+    };
+    assert_eq!(sides(&model), [2048, 2048, 256]);
+    let mut input = inputs(&[("m.glb", bytes.clone())]);
+    let settings = ("m.glb.import".into(), b"picture-side 2048".to_vec());
+    input.files.push(settings);
+    let b = bake(&input, &Memo::default(), Seeds::default()).unwrap_or_else(|r| panic!("{}", r[0]));
+    let expected: Vec<_> = b.records.iter().map(|(d, r)| (*d, r.to_vec())).collect();
+    assert!(records(std::slice::from_ref(&model)) == expected);
+    assert_eq!(catalogue(None, &[model]).unwrap(), b.catalogue);
+
+    let [large, usual, small] = [2048, 1024, 256].map(|n| Encoding::Rgba8.chain_bytes(n) as u64);
+    assert_eq!(large, 4 * usual + 4);
+    let fit = |picture_bytes, large_pictures| Budget {
+        picture_bytes,
+        large_pictures,
+        ..ask
+    };
+    let whole = 2 * large + small;
+    let refused = refusal(&bytes, &fit(whole - 1, LargePictures::Refuse));
+    assert!(
+        refused.contains(&format!("brings `picture_bytes` to {whole}")),
+        "{refused}"
+    );
+    let less = convert(&bytes, "m.glb", 60, &fit(whole - 1, LargePictures::Shrink)).unwrap();
+    assert_eq!(sides(&less), [1024, 2048, 256]);
+
+    // A 4K map is halved once.
+    let bytes = files::pictured(&[stripes(4096, 4096)]);
+    let refused = refusal(&bytes, &ask);
+    assert!(
+        refused.contains("to 4096, and the budget allows 2048"),
+        "{refused}"
+    );
+    let halved = convert(&bytes, "m.glb", 60, &fit(64 << 20, LargePictures::Shrink)).unwrap();
+    assert_eq!(sides(&halved), [2048, 2048]);
 }
