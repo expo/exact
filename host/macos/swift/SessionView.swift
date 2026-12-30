@@ -418,6 +418,7 @@ final class SessionView: SessionViewBase {
       exact_session_open(raw, $0.baseAddress, $0.count)
     }
     guard opened else { return presentRefusal(sessionError()) }
+    restoreMacValues(self, raw)
     sessionOpened(startControl: true)
   }
 

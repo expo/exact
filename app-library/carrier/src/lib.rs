@@ -145,12 +145,25 @@ pub struct Reply {
     pub body: Table,
 }
 
+/// How long Exact waits for one HTTP request.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Timeout {
+    /// Ends only silence, not a long transfer.
+    #[default]
+    Idle,
+    /// No time limit.
+    None,
+    /// Ends the request after this many milliseconds in all.
+    LimitMs(u64),
+}
+
 #[derive(Clone)]
 pub struct Request {
     pub method: String,
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: Option<Table>,
+    pub timeout: Timeout,
 }
 
 impl fmt::Debug for Request {
@@ -172,12 +185,20 @@ pub struct Token {
     request: u64,
 }
 
-/// What the host does for the library. Both run on the library's thread and return at once.
+impl Token {
+    pub fn opening(self) -> u64 {
+        self.opening
+    }
+}
+
+/// What the host does for the library. All run on the library's thread and return at once.
 pub trait Services: Send {
     /// Start a request, and give its reply to [`Replies`].
     fn send(&mut self, token: Token, request: Request);
     /// Nobody reads the reply to this request any more.
     fn stop(&mut self, token: Token);
+    /// This opening of the library has closed; release any per-opening client and connections.
+    fn close_opening(&mut self, opening: u64);
 }
 
 pub(crate) enum Message {

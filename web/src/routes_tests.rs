@@ -839,6 +839,19 @@ component App:
         .replace("label = group.id", "label = group.rows")
         .replace("change(label)", "change(label.length)");
     assert!(!emit(&list).contains("items.map((v,i)=>i==="));
+    // Comparing the selection with a label must not add the list to the inputs.
+    for (names, id) in [("", "group.id"), ("let id = group.id", "id")] {
+        let rows = format!(
+            "key=item:\n                  {names}\n                  let active = n == {id}\n"
+        );
+        let js = emit(
+            &source
+                .replace("key=item:\n", &rows)
+                .replace("press=change(i)", "press=change(i) aria-pressed=active"),
+        );
+        assert!(js.contains("[0]===s0"), "{id}: {js}");
+        assert!(js.contains(projected), "{id}: {js}");
+    }
     assert!(emit(&between.replace("key=item", "key=(item + group.id)")).contains(projected));
     let pair = source
         .replace("rows: number[]", "rows: number[], size: number")

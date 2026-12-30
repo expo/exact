@@ -11,7 +11,7 @@ Build this app with Exact: <describe the app and the platforms it runs on>.
 
 Read https://exact.expo.dev/docs/start.md and follow it to install `exact` and create the app's directory. Ask before installing any missing tools.
 
-Read https://exact.expo.dev/docs/agents/contract-card.md before writing Contract. It lists every function, tag and test step. Look up unfamiliar names with `cargo run --locked -p contract -- vocab <name>` in the Exact clone.
+Read https://exact.expo.dev/docs/agents/contract-card.md before writing Contract. In the Exact clone it is `contract/reference/CARD.md`. It lists every function, tag and test step. Look up unfamiliar names with `cargo run --locked -p contract -- vocab <name>` in the Exact clone.
 
 Write the views, state and actions in `app.contract`:
 - Write an element as `button "Add" press=add testId="add"`. Indent its children by two spaces under a line that ends with `:`.

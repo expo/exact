@@ -5,6 +5,11 @@ use std::{
 };
 use tempfile::TempDir;
 
+pub(super) enum Target<'a> {
+    Mac { explicit_folder: bool },
+    Simulator(&'a super::HumanSimulator),
+}
+
 pub(super) struct Store {
     setup: String,
     pub(super) folder: TempDir,
@@ -25,7 +30,7 @@ fn fixture(app: &Path, module: &str, function: &str) -> Result<PathBuf, String> 
 }
 
 impl Store {
-    fn seed(app: &Path, setup: &str) -> Result<Self, String> {
+    fn seed(app: &Path, setup: &str, target: Target<'_>) -> Result<Self, String> {
         let (module, function) = setup.split_once('/').expect("validated preview setup");
         let source = fixture(app, module, function)?;
         let fail = |e: std::io::Error| format!("Preview setup {}: {e}", source.display());
@@ -63,14 +68,31 @@ impl Store {
                 ))
             }
         };
-        run(Command::new("xcrun")
-            .args(["--sdk", "macosx", "swiftc", "-parse-as-library"])
+        let mut compiler = Command::new("xcrun");
+        if matches!(target, Target::Simulator(_)) {
+            let minimum = exact_apple_stamp::plist::LINKED_MINIMUM;
+            compiler
+                .args(["--sdk", "iphonesimulator", "swiftc", "-target"])
+                .arg(format!("arm64-apple-ios{minimum}-simulator"));
+        } else {
+            compiler.args(["--sdk", "macosx", "swiftc"]);
+        }
+        run(compiler
+            .arg("-parse-as-library")
             .arg(&source)
             .arg(main)
             .arg("-o")
             .arg(&exe))?;
         let folder = tempfile::tempdir().map_err(fail)?;
-        run(Command::new(exe).arg(folder.path()))?;
+        if let Target::Simulator(sim) = target {
+            super::interactive::boot_and_raise(sim).map_err(|e| e.to_string())?;
+            run(Command::new("xcrun")
+                .args(["simctl", "spawn", &sim.udid])
+                .arg(exe)
+                .arg(folder.path()))?;
+        } else {
+            run(Command::new(exe).arg(folder.path()))?;
+        }
         Ok(Self {
             setup: setup.to_owned(),
             folder,
@@ -83,14 +105,14 @@ pub(super) fn prepare(
     setup: Option<&str>,
     current: Option<&Store>,
     reset: bool,
-    explicit_folder: bool,
+    target: Target<'_>,
 ) -> Result<Option<Store>, String> {
     match setup {
         None if current.is_some() => Err("This preview lost its setup. Restore setup or restart exact dev to open it without the fixture.".into()),
         None => Ok(None),
-        Some(_) if explicit_folder => Err("Preview setup creates a private folder. Omit --data-dir to run it.".into()),
+        Some(_) if matches!(target, Target::Mac { explicit_folder: true }) => Err("Preview setup creates a private folder. Omit --data-dir to run it.".into()),
         Some(name) if !reset && current.is_some_and(|s| s.setup == name) => Ok(None),
-        Some(name) => Store::seed(app, name).map(Some),
+        Some(name) => Store::seed(app, name, target).map(Some),
     }
 }
 
@@ -99,14 +121,184 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ios_preview_setup_requires_a_provider_in_the_selected_sample() {
+        let app = tempfile::tempdir().unwrap();
+        fs::write(
+            app.path().join("app.json"),
+            r#"{"app":{"id":"org.example.words","name":"Words"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            app.path().join("app.contract"),
+            r#"component App:
+  view:
+    text "Words"
+
+preview "Empty"(setup="words/empty"):
+  App()
+"#,
+        )
+        .unwrap();
+        let mut runner = super::super::IosRunner::new(app.path().to_owned());
+        runner.preview = Some("Empty".into());
+        let error = runner.preflight(std::io::sink()).unwrap_err().to_string();
+        assert!(
+            error.contains("words/empty needs a Swift provider"),
+            "{error}"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "opens two Swift previews on the Simulator named by EXACT_SIM"]
+    fn ios_preview_stores_survive_edits_and_reset_independently() {
+        use super::super::{pid_alive, IosRunner};
+        use std::time::{Duration, Instant};
+
+        let app = tempfile::tempdir().unwrap();
+        let root = app.path();
+        let write = |name: &str, text: &str| fs::write(root.join(name), text).unwrap();
+        fs::create_dir_all(root.join("modules/words/ios")).unwrap();
+        fs::create_dir(root.join("modules/words/previews")).unwrap();
+        write(
+            "app.json",
+            r#"{"app":{"id":"org.example.words","name":"Words"},"packages":["local/words"]}"#,
+        );
+        write("app.contract", "use Words from \"./words.contract\"\ncomponent App:\n  view:\n    text \"Ordinary root\"\n");
+        let source = r#"use read from "local/words"
+component Words:
+  resource value = read() as shape string
+  view:
+    text value
+
+preview "Three words"(setup="words/threeWords"):
+  Words()
+
+preview "Empty"(setup="words/empty"):
+  Words()
+"#;
+        write("words.contract", source);
+        write(
+            "modules/words/module.contract",
+            "module:\n  read read() -> string\n",
+        );
+        write(
+            "modules/words/ios/Words.swift",
+            &r#"import ExactAppModules
+import struct ExactModules.CallContext
+import Foundation
+
+final class WordsModule: ExactModule {
+  func read(context: CallContext, args: LocalWords_ReadArgs) async throws -> String {
+    let folder = self.context.developmentDataDirectory!
+    let file = folder.appendingPathComponent("words")
+    var words = try String(contentsOf: file, encoding: .utf8).split(separator: ",")
+    let marker = URL(fileURLWithPath: "ROOT/archive")
+    if words.count == 3 && FileManager.default.fileExists(atPath: marker.path) {
+      try FileManager.default.removeItem(at: marker)
+      words.removeFirst()
+      try words.joined(separator: ",").write(to: file, atomically: true, encoding: .utf8)
+    }
+    let result = "\(words.count) " + words.joined(separator: ",")
+    try result.write(to: folder.appendingPathComponent("seen"), atomically: true, encoding: .utf8)
+    return result
+  }
+}
+"#
+            .replace("ROOT", root.to_str().unwrap()),
+        );
+        let fixture = r#"import Foundation
+#if !targetEnvironment(simulator)
+#error("Run the fixture on the simulator")
+#endif
+func threeWords(_ folder: URL) throws {
+  try "one,two,three".write(to: folder.appendingPathComponent("words"), atomically: true, encoding: .utf8)
+}
+"#;
+        let file = "modules/words/previews/threeWords.swift";
+        write(file, fixture);
+        write(
+            "modules/words/previews/empty.swift",
+            &fixture
+                .replace("threeWords", "empty")
+                .replace("one,two,three", ""),
+        );
+        let sim = std::env::var("EXACT_SIM").unwrap();
+        let open = |name: &str| {
+            let mut runner = IosRunner::new(root.to_owned());
+            runner.preview = Some(name.into());
+            let host = runner.choose(Some(&sim), false, None).unwrap();
+            runner.stamp_and_launch(host).unwrap();
+            runner
+        };
+        let seen = |runner: &IosRunner, expected: &str| {
+            let start = Instant::now();
+            let folder = runner.store.as_ref().unwrap().folder.path().to_owned();
+            let reply = folder.join("seen");
+            while !reply.exists() {
+                assert!(
+                    pid_alive(runner.launched_pid.unwrap())
+                        && start.elapsed() < Duration::from_secs(30)
+                );
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            assert_eq!(fs::read_to_string(&reply).unwrap(), expected);
+            folder
+        };
+        let empty = open("Empty");
+        let zero = seen(&empty, "0 ");
+        write("archive", "");
+        let mut three = open("Three words");
+        let original = seen(&three, "2 two,three");
+        assert_ne!(original, zero);
+        fs::remove_file(original.join("seen")).unwrap();
+        write(
+            "words.contract",
+            &source.replace("text value", "text value padding=8"),
+        );
+        let save = |path: &str| [root.join(path)].into_iter().collect();
+        three.reload(Some(&save("words.contract"))).unwrap();
+        assert_eq!(seen(&three, "2 two,three"), original);
+        let pid = three.launched_pid.unwrap();
+        write(file, "import Foundation\nfunc threeWords(_ folder: URL) throws {\n  throw NSError(domain: \"seed failed\", code: 1)\n}\n");
+        let error = three.reload(None).unwrap_err().to_string();
+        for detail in ["words/threeWords", "words.contract:7", "seed failed"] {
+            assert!(error.contains(detail), "{error}");
+        }
+        assert!(pid_alive(pid));
+        write(file, "import Foundation\n#error(\"broken fixture\")\n");
+        let error = three.reload(None).unwrap_err().to_string();
+        assert!(error.contains("threeWords.swift:2:"), "{error}");
+        write(file, fixture);
+        three.reload(Some(&save(file))).unwrap();
+        assert_eq!(three.launched_pid, Some(pid));
+        three.reload(None).unwrap();
+        let reset = seen(&three, "3 one,two,three");
+        assert!(!original.exists());
+        assert!(pid_alive(empty.launched_pid.unwrap()));
+        assert_eq!(fs::read_to_string(zero.join("seen")).unwrap(), "0 ");
+        drop((three, empty));
+        assert!(!reset.exists() && !zero.exists());
+    }
+
+    #[test]
     fn edits_keep_only_the_same_setup_and_reset_requires_a_new_seed() {
         let app = tempfile::tempdir().unwrap();
         let store = Store {
             setup: "words/empty".into(),
             folder: tempfile::tempdir().unwrap(),
         };
-        let edit =
-            |setup, reset, explicit| prepare(app.path(), setup, Some(&store), reset, explicit);
+        let edit = |setup, reset, explicit| {
+            prepare(
+                app.path(),
+                setup,
+                Some(&store),
+                reset,
+                Target::Mac {
+                    explicit_folder: explicit,
+                },
+            )
+        };
         let same = Some("words/empty");
         assert!(edit(same, false, false).unwrap().is_none());
         assert!(edit(None, false, false)

@@ -289,7 +289,7 @@ pub(super) struct SimpleLine {
     pub(super) grow_total: f64,
     /// How many growing items a limit can hold, an item that its content widened counted again.
     pub(super) grow_clamped: u32,
-    pub(super) any_shrink: bool,
+    pub(super) shrinking: u32,
     /// Whether an item has `tried`.
     pub(super) unmeasured: bool,
     /// Whether a height that the line gets later can give an image another width.
@@ -1009,23 +1009,6 @@ pub(super) fn block_has_only_abs_children(tree: &dyn LayoutTree, kids: &[NodeKey
         })
 }
 
-#[inline(always)]
-fn nested_child_unsolvable(
-    tree: &dyn LayoutTree,
-    a: usize,
-    cs: &BoxStyle,
-    kids: &[NodeKey],
-) -> bool {
-    // A column item's automatic minimum is its content height, its flex base size: a
-    // growing line keeps it, and a shrinking one declines.
-    a == 0
-        && cs.flex_grow > 0.
-        && cs.size[a].is_auto_or_intrinsic()
-        && cs.flex_basis.is_auto()
-        && cs.automatic_content_minimum(a)
-        && !(cs.display == Display::Block && block_has_only_abs_children(tree, kids))
-}
-
 /// Whether the fast path can lay out a child, which can be out of flow.
 #[inline(always)]
 fn item_is_simple(
@@ -1091,8 +1074,7 @@ fn child_is_simple(
             && cs.min_size[1].is_auto()
             && cs.max_size[1].is_auto()
             && block_has_only_abs_children(tree, cinfo.children);
-        if nested_child_unsolvable(tree, a, cs, cinfo.children)
-            || cinfo.has_leaf
+        if cinfo.has_leaf
             || (cs.uses_ratio() && !abs_ratio_ok)
             || !(if matches!(cs.display, Display::Flex | Display::Block) {
                 cs.has_no_gutter()
@@ -1125,9 +1107,7 @@ fn child_is_simple(
                     || !cs.size[0].is_auto()
                     || !cs.flex_basis.is_auto()
                     || (cs.flex_grow >= 1. && cs.flex_shrink >= 1. && known_min)
-                    || (cs.display != Display::GridLanes
-                        && cs.flex_grow == 0.
-                        && cinfo.deps.calc[0] == 0)
+                    || (cs.display != Display::GridLanes && cinfo.deps.calc[0] == 0)
                     || (cs.display == Display::Block
                         && block_has_only_abs_children(tree, cinfo.children))
             }

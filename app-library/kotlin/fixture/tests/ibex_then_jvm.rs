@@ -34,6 +34,7 @@ struct Offline;
 impl Services for Offline {
     fn send(&mut self, _: Token, _: Request) {}
     fn stop(&mut self, _: Token) {}
+    fn close_opening(&mut self, _: u64) {}
 }
 
 fn sig_handler(sig: libc::c_int) -> usize {
