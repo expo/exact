@@ -1,5 +1,5 @@
 //! The live text stays in a shared Document. Only the app receives its edits.
-use exact_windows_editor::{Document, Edit, Field, Refused};
+use exact_windows_editor::{AfterReplacement, Document, Edit, Field, Refused};
 use std::ops::Range;
 
 #[cfg(windows)]
@@ -116,6 +116,19 @@ impl Password {
             }
         }
         self.replace(at, "")
+    }
+
+    /// Run `setRangeText`. A text that cannot take it stays as it is.
+    pub fn replace_range(
+        &mut self,
+        offsets: Option<[u32; 2]>,
+        text: &str,
+        after: AfterReplacement,
+    ) -> Result<Option<Edit>, Refused> {
+        let (range, next) = self.document.replacement(offsets, text, after)?;
+        let edit = self.document.replace(range, text)?;
+        self.select_command([next.start as u32, next.end as u32])?;
+        Ok(edit)
     }
 
     fn replace(&mut self, at: Range<usize>, text: &str) -> Result<Option<Edit>, Refused> {

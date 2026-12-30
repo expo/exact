@@ -627,6 +627,7 @@ for option in \
     "$has_text_groups:--cfg exact_android_groups" \
     "$has_text_selection:--cfg exact_android_selection" \
     "$has_selection_events:--cfg exact_selection_events" \
+    "$has_visibility:--cfg exact_canvas_visibility" \
     "$has_sizing_titles:--cfg exact_sizing_titles" \
     "$has_popover_anchor:--cfg exact_popover_anchor" \
     "$has_dialog_backdrop:--cfg exact_dialog_backdrop" \

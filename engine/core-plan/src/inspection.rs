@@ -38,7 +38,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     #[cfg(any(not(exact_core_product), feature = "app-modules"))]
     events::check_emissions(p, host)?;
     let preview = links.preview(host);
-    let file_targets = matches!(host, AppKit | UIKit)
+    let file_targets = matches!(host, AppKit | UIKit | AdmissionHost::Gtk)
         && cfg!(any(
             not(exact_core_product),
             exact_core_dynamic,

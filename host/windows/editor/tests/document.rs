@@ -1,4 +1,4 @@
-use exact_windows_editor::{Document, Field, Refused};
+use exact_windows_editor::{AfterReplacement, Document, Field, Refused};
 
 const FIELD: Field = Field {
     session: 7,
@@ -452,6 +452,47 @@ fn fitting_prefix(marked: bool) {
     let mut out = [0; 5];
     assert_eq!(doc.read(0..5, &mut out), Ok(5));
     assert_eq!(String::from_utf16(&out).unwrap(), "ax😀d");
+}
+
+/// Each row holds the text with its selection in brackets, as HTML's `setRangeText` leaves it.
+#[test]
+fn a_range_replacement_moves_the_selection_as_html_does() {
+    use AfterReplacement::*;
+    let marked = |doc: &Document| {
+        let mut units = vec![0; doc.units()];
+        doc.read(0..doc.units(), &mut units).unwrap();
+        let at = doc.selection();
+        let part = |range| String::from_utf16(&units[range]).unwrap();
+        let (before, after) = (part(0..at.start), part(at.end..units.len()));
+        format!("{before}[{}]{after}", part(at))
+    };
+    for (selection, offsets, after, expected) in [
+        (3..3, None, Preserve, "a🦊[]XYb"),
+        (3..3, None, End, "a🦊XY[]b"),
+        (1..3, None, Preserve, "a[XY]b"),
+        (1..3, None, Start, "a[]XYb"),
+        (4..4, Some([4, 4]), End, "a🦊bXY[]"),
+        (4..4, Some([9, 99]), Select, "a🦊b[XY]"),
+        (4..4, Some([0, 1]), Preserve, "XY🦊b[]"),
+        (0..1, Some([3, 4]), Preserve, "[a]🦊XY"),
+        (3..4, Some([1, 3]), Preserve, "a[XYb]"),
+        (0..4, Some([1, 3]), Preserve, "[aXYb]"),
+    ] {
+        let mut doc = Document::new(FIELD, 1, "a🦊b").unwrap();
+        doc.select(selection.clone()).unwrap();
+        let (range, next) = doc.replacement(offsets, "XY", after).unwrap();
+        doc.replace(range, "XY").unwrap();
+        doc.select(next).unwrap();
+        assert_eq!(
+            marked(&doc),
+            expected,
+            "{selection:?} {offsets:?} {after:?}"
+        );
+    }
+    let doc = Document::new(FIELD, 1, "a🦊b").unwrap().with_limit(5);
+    for (offsets, text) in [([2, 3], "x"), ([3, 1], "x"), ([4, 4], "xy")] {
+        assert!(doc.replacement(Some(offsets), text, End).is_err());
+    }
 }
 
 #[cfg(feature = "decorations")]

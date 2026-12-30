@@ -216,21 +216,7 @@ extension MacWorkspace: NSWindowDelegate {
     }
     let dirty = candidates.filter { $0.window?.isDocumentEdited == true }
     guard !dirty.isEmpty else { return .terminateNow }
-    // Keep periodic saves from racing the user's choices in the modal loop.
-    let clocks = candidates.map(\.wakeStorage)
-    for workspace in workspaces { workspace.waitingForReview = true }
-    for host in candidates {
-      cancelAppClock(host)
-      pauseMacDraft(host, true)
-    }
-    func resumeEditing() {
-      for workspace in workspaces { workspace.waitingForReview = false }
-      for (host, clock) in zip(candidates, clocks) where !host.retired {
-        host.wakeStorage = clock
-        pauseMacDraft(host, false)
-        rearmAppClock(host)
-      }
-    }
+    let resumeEditing = pauseForReview(workspaces, candidates)
     func stillOpen() -> Bool {
       zip(candidates, windows).allSatisfy { !$0.retired && $0.window === $1 }
     }
@@ -287,6 +273,26 @@ extension MacWorkspace: NSWindowDelegate {
       }
     }
     return .terminateLater
+  }
+
+  private static func pauseForReview(_ workspaces: [MacWorkspace], _ candidates: [SessionView])
+    -> @MainActor () -> Void
+  {
+    // Keep periodic saves from racing the user's choices in the modal loop.
+    let clocks = candidates.map(\.wakeStorage)
+    for workspace in workspaces { workspace.waitingForReview = true }
+    for host in candidates {
+      cancelAppClock(host)
+      pauseMacDraft(host, true)
+    }
+    return {
+      for workspace in workspaces { workspace.waitingForReview = false }
+      for (host, clock) in zip(candidates, clocks) where !host.retired {
+        host.wakeStorage = clock
+        pauseMacDraft(host, false)
+        rearmAppClock(host)
+      }
+    }
   }
 
   private final class ReviewSheet: NSPanel {
@@ -354,21 +360,39 @@ extension MacWorkspace: NSWindowDelegate {
     retry(settle)
   }
 
+  static func saveBeforeLeaving(
+    _ host: SessionView, completion: @escaping @MainActor (Bool) -> Void
+  ) {
+    guard let window = host.window, let workspace = host.workspace, !workspace.waitingForReview
+    else { return completion(false) }
+    func finish(_ saved: Bool, cancelled: Bool = false) {
+      if saved || cancelled { return completion(saved && !cancelled) }
+      // AppKit still has the preceding sheet attached during its reply. Keep
+      // the move pending until the user acknowledges the failed save.
+      DispatchQueue.main.async {
+        guard !host.retired, host.window === window else { return completion(false) }
+        let warning = NSAlert()
+        warning.messageText = "Couldn’t save this draft"
+        warning.informativeText = "The editor will stay open. Save your changes or try again."
+        warning.beginSheetModal(for: window) { _ in completion(false) }
+      }
+    }
+    guard host.commitActiveFieldDraft(), macDraftReady(host) else { return finish(false) }
+    let resumeEditing = pauseForReview([workspace], [host])
+    let sheet = ReviewSheet(saving: true)
+    window.beginSheet(sheet)
+    func cancelled() -> Bool { sheet.cancelled }
+    save([host], cancelled: cancelled) { saved in
+      window.endSheet(sheet)
+      resumeEditing()
+      finish(saved, cancelled: sheet.cancelled)
+    }
+  }
+
   private func choice() -> MacReview<SessionView>.Choice {
     guard let window = host?.window else { return .cancel }
     window.makeKeyAndOrderFront(nil)
-    let alert = NSAlert()
-    if macSaveButton != nil {
-      alert.messageText = "Save changes before closing?"
-      alert.informativeText = "Discarding will remove the unsaved changes in this window."
-      alert.addButton(withTitle: "Save")
-    } else {
-      alert.messageText = "Discard unsaved changes?"
-      alert.informativeText = "To keep your edits, cancel and save before closing this window."
-    }
-    let cancel = alert.addButton(withTitle: "Cancel")
-    if macSaveButton != nil { cancel.keyEquivalent = "\u{1b}" }
-    alert.addButton(withTitle: "Discard").hasDestructiveAction = true
+    let alert = draftAlert(closing: true, save: macSaveButton != nil)
     let response = alert.runModal()
     if macSaveButton == nil { return response == .alertSecondButtonReturn ? .discard : .cancel }
     switch response {

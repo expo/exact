@@ -177,7 +177,7 @@ pub const FIRST_DAY: bool = cfg!(exact_first_day);
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, binds_dialog, calls_command,
-    closes_bound_dialog, delivery_check_key, dialog_commands_required,
+    closes_bound_dialog, confirms_leave, delivery_check_key, dialog_commands_required,
     direct_dialog_commands_required, document_command, document_commands_required, frame_command,
     frame_partition, frame_veto, haptic_commands_required, has_app_sources, has_focus_stops,
     hears_paste, list_seek_required, lossless_changes, lossless_stream, modal_back_required,
@@ -358,8 +358,8 @@ pub use theme::{
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
     fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
     linked_colour as theme_linked_colour, paint_value as theme_paint_value, scheme_colour,
-    surface_colour, surface_colour_value, takes_number as theme_takes_number, SurfaceColour,
-    FULL_THEME,
+    surface_colour, surface_colour_value, surface_colours, surface_role,
+    takes_number as theme_takes_number, SurfaceColour, FULL_THEME,
 };
 mod theme;
 use columns::rule_of;
@@ -725,7 +725,7 @@ impl Links {
             .is_some_and(|tables| tables.windows_display.is_some())
     }
 
-    fn windows_forms(self) -> bool {
+    pub fn windows_forms(self) -> bool {
         self.native
             .is_some_and(|tables| tables.windows_display == Some(true))
     }
@@ -952,7 +952,9 @@ impl Links {
             if windows_fields
                 && matches!(
                     key,
-                    "command.setSelectionRange" | "handlers.event.compositionstart"
+                    "command.setSelectionRange"
+                        | "command.setRangeText"
+                        | "handlers.event.compositionstart"
                 )
             {
                 return Some(Lower::Metadata);
@@ -1103,7 +1105,8 @@ impl Links {
                     "command.setSelectionRange.then" => apple && REVEAL_RESULTS,
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
                     // A test answers it. `contract` refuses each one that a native host could run.
-                    "send.@requestPermission" | "completion.@requestPermission" => true,
+                    "send.@requestPermission" | "completion.@requestPermission" | "send.@loadModel" | "completion.@loadModel"
+                    | "send.@unloadModel" | "completion.@unloadModel" => true,
                     "send.@share" | "completion.@share" => apple && cfg!(any(not(exact_core_product), exact_share_results)) || authored && !cfg!(exact_native),
                     "command.scrollIntoView" | "command.selectText" | "command.setSelectionRange" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" => apple || host == AdmissionHost::AndroidCanvas,
