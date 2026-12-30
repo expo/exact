@@ -406,11 +406,11 @@ export async function buildKotlinWasm(fixtureSources, outName) {
 export async function buildRustWasm(sourcePath, outName) {
   const { rlibs } = await buildFixtures();
   const outPath = join(WASM_OUT, `${outName}.wasm`);
+  const depDirs = [...new Set(Object.values(rlibs).map((p) => dirname(p)))];
   runChecked([
     'rustc', '--edition=2021', '--crate-type=cdylib', '--target=wasm32-unknown-unknown',
     '-C', 'opt-level=2',
-    '-L', `dependency=${dirname(rlibs.exact_library_abi)}`,
-    '-L', `dependency=${dirname(rlibs.exact_app)}`,
+    ...depDirs.flatMap((dir) => ['-L', `dependency=${dir}`]),
     '--extern', `exact_app=${rlibs.exact_app}`,
     '--extern', `exact_library_abi=${rlibs.exact_library_abi}`,
     '-o', outPath,

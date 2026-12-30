@@ -220,9 +220,9 @@ pub(crate) fn bind_nested_inputs(
 
 pub(crate) fn shared_inputs<'a>(
     c: &'a Component,
-    types: &contract_types::ComponentTypes,
-    all: &contract_types::Types,
+    (types, all): (&contract_types::ComponentTypes, &contract_types::Types),
     file: &contract_syntax::File,
+    views: &BTreeMap<String, crate::DeclaredView>,
     family_tokens: &FamilyTokens<'_>,
     (keep_ids, strict, keyed): (bool, bool, bool),
     styles: &BTreeMap<&str, &[Attr]>,
@@ -308,6 +308,10 @@ pub(crate) fn shared_inputs<'a>(
                 a.value,
                 Expr::Str(..) | Expr::Number(..) | Expr::Bool(..) | Expr::None(..)
             ) {
+                continue;
+            }
+            // The provider checks its own props. Only box rows need style checks.
+            if crate::native_typed::declares_prop(views, tag, &a.name) {
                 continue;
             }
             let name = if let Some((state, row)) = contract_syntax::state::state_of(&a.name) {
