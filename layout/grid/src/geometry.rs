@@ -378,6 +378,9 @@ impl ItemGeometry {
             let definite = child_axis == 0
                 || !caption
                     && (style.part != Some(BoxPart::TableCell) || style.has_cell_height(calc));
+            // The row has taken in the height of the cell, and a percentage is none of the row's.
+            let cell = child_axis == 1 && style.part == Some(BoxPart::TableCell);
+            let min = if cell { LayoutUnit::ZERO } else { min };
             // A table's limits leave out its captions, so it applies them itself.
             if child_axis == 0 || style.display != Display::Table {
                 size = size.min(max).max(min);

@@ -13,6 +13,8 @@ use exact_core_layout::{driver_all_without_inline, driver_grid_without_inline};
 mod anonymous;
 #[path = "table_sparse_grid/captions.rs"]
 mod captions;
+#[path = "table_sparse_grid/heights.rs"]
+mod heights;
 #[path = "table_sparse_grid/positions.rs"]
 mod positions;
 #[path = "table_sparse_grid/widths.rs"]
