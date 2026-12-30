@@ -323,14 +323,36 @@ import UIKit
     pressReturn()
     precondition(submissions == [committed, restored] && edits.count == prior + 2)
 
-    field.selectedRange = NSRange(0..<0)
-    for text in ["\n", "朝\r\n夜"] {
+    func pasteText(_ text: String) {
       _ = field.pasteDelegate?.textPasteConfigurationSupporting?(
         field, performPasteOf: NSAttributedString(string: text), to: field.selectedTextRange!)
     }
+    field.selectedRange = NSRange(0..<0)
+    pasteText("\n")
+    pasteText("朝\r\n夜")
     precondition(edits.count == prior + 3 && edits.last!.text == "朝夜" + inserted.text)
+    field.selectedRange = NSRange(0..<2)
+    pasteText("\n")
+    precondition(edits.count == prior + 4 && edits.last!.text == restored.text)
+    precondition(edits.last!.readings == restored.readings)
+
+    field.selectedRange = NSRange(4..<6)
+    field.insertText("昼\n夜", alternatives: ["夜"], style: .lowConfidence)
+    precondition(edits.count == prior + 5 && edits.last!.text == "🌱今生昼夜を生かす")
+
+    // A replacement can target text away from the caret.
+    field.selectedRange = NSRange(0..<0)
+    for (text, expected) in [("朝\n夜", "🌱今生朝夜を生かす"), ("\r\n", "🌱今生を生かす")] {
+      let count = edits.count
+      let accepted = field.delegate?.textView?(
+        field, shouldChangeTextIn: NSRange(4..<6), replacementText: text)
+      precondition(accepted == false && edits.count == count + 1 && edits.last!.text == expected)
+      precondition(edits.last!.readings == [first] && annotated(3))
+    }
     precondition(submissions.count == 2)
     try widget.setProps(props(edits.last!))
+    field.layoutIfNeeded()
+    precondition(sizes.last == .zero)
     precondition(field.isScrollEnabled && field.returnKeyType == .default)
     field.insertText("\n")
     precondition(edits.last!.text.contains("\n") && submissions.count == 2)

@@ -72,7 +72,10 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
     returnKeyType = type
     isScrollEnabled = key == .newline
     pasteDelegate = key == .next ? self : nil
-    reported = .zero
+    if reported != .zero {
+      reported = .zero
+      owner?.events.intrinsicSize(.zero)
+    }
     setNeedsLayout()
     if isFirstResponder { reloadInputViews() }
   }
@@ -112,10 +115,28 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
     super.insertText(returnKeyType == .next ? singleValue(text) : text)
   }
 
+  // UIKit can insert a dictated phrase without consulting the delegate.
+  override func insertText(_ text: String, alternatives: [String], style: UITextAlternativeStyle) {
+    guard returnKeyType == .next else {
+      return super.insertText(text, alternatives: alternatives, style: style)
+    }
+    super.insertText(singleValue(text), alternatives: alternatives.map(singleValue), style: style)
+  }
+
   func textView(
     _ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String
   ) -> Bool {
-    !handleReturn(text)
+    guard returnKeyType == .next else { return true }
+    if handleReturn(text) { return false }
+    let value = singleValue(text)
+    guard value != text else { return true }
+    if let start = position(from: beginningOfDocument, offset: range.location),
+      let end = position(from: start, offset: range.length),
+      let target = textRange(from: start, to: end)
+    {
+      replace(target, withText: value)
+    }
+    return false
   }
 
   private func singleValue(_ text: String) -> String {
@@ -128,7 +149,7 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
     to range: UITextRange
   ) -> UITextRange {
     let value = singleValue(text.string)
-    guard !value.isEmpty else { return range }
+    guard !value.isEmpty || !range.isEmpty else { return range }
     let start = range.start
     replace(range, withText: value)
     guard let end = position(from: start, offset: value.utf16.count) else { return range }
