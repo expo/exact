@@ -23,7 +23,13 @@ use crate::sites::{node_bindings, BindingKey};
 use crate::state::rows::{self, Failure, Patch, Program, Rows};
 use crate::vocab::PropId;
 use alloc::collections::{BTreeMap, BTreeSet};
-use alloc::{borrow::ToOwned, boxed::Box, string::String, vec, vec::Vec};
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 use core::any::Any;
 use core::cell::RefCell;
 use exact_core::keyed::instances::{Instances, LocalWrites};
@@ -623,7 +629,13 @@ fn occurrence(
         sites.extend(waiting);
         let facts = facts_of(&r.nodes, tabbed, sites, &holes);
         let mut seen = tabbed.seen.borrow_mut();
-        let entry = |facts| (input.at.1.to_owned(), input.keyed.identity.clone(), facts);
+        let entry = |facts| {
+            (
+                input.at.1.to_owned(),
+                input.keyed.identity.to_string(),
+                facts,
+            )
+        };
         match (seen.as_mut(), hook.as_deref_mut().filter(|_| row)) {
             (Some(seen), Some(hook)) => {
                 seen.push(entry(facts.clone()));

@@ -575,7 +575,7 @@ impl Libraries {
         permissions: BTreeSet<String>,
         playback: bool,
         rtl: bool,
-    ) -> Result<(Vec<BundleContribution>, Option<String>)> {
+    ) -> Result<(Vec<BundleContribution>, Option<String>, bool)> {
         self.approvals.selected.extend(
             permissions
                 .into_iter()
@@ -593,10 +593,9 @@ impl Libraries {
                 !matches!(item, BundleContribution::AndroidApplication { attribute, .. } if attribute == "supportsRtl")
             });
         }
-        let package = self
-            .approvals
-            .has_components()
-            .then(crate::hybrid_verify::build_package);
+        let components = self.approvals.has_components();
+        let package =
+            (components || self.approvals.names_task()).then(crate::hybrid_verify::build_package);
         let resolved = package.as_ref().and_then(|value| value.as_deref().ok());
         self.approvals
             .check(resolved.unwrap_or("${applicationId}"), &mut self.refusals);
@@ -627,6 +626,7 @@ impl Libraries {
                 .into_iter()
                 .collect(),
             package.transpose()?,
+            components,
         ))
     }
 

@@ -13,6 +13,8 @@ pub struct ChildSummary {
     pub end_margin_strut: MarginStrut,
     pub bfc_block_offset: Option<LayoutUnit>,
     pub proof: HeightProof,
+    /// Whether it leaves positioned boxes to a box around it.
+    pub hands_up: bool,
 }
 
 impl ChildSummary {
@@ -26,6 +28,7 @@ impl ChildSummary {
             end_margin_strut: f.end_margin_strut,
             bfc_block_offset: f.bfc_block_offset,
             proof: f.proof,
+            hands_up: !f.out_of_flow.is_empty(),
         }
     }
 }
@@ -119,6 +122,44 @@ impl FragmentArena {
             return None;
         }
         Some(child)
+    }
+
+    /// As [`Self::read_child`], for a parent that calls [`Self::take_handed_up`] when the answer
+    /// `hands_up` boxes.
+    #[inline(always)]
+    pub fn read_open_child(&self, id: FragmentId, style: &BoxStyle) -> Option<ChildSummary> {
+        let (child, floats) = self.with(id, |f| {
+            (ChildSummary::new(f, style), f.exclusions_out.is_some())
+        });
+        if floats {
+            self.release(id);
+            return None;
+        }
+        Some(child)
+    }
+
+    /// Adds to `list` the absolute boxes that `child` leaves to a box around it, at their static
+    /// positions in its parent. `None` if it leaves another kind of box.
+    #[cold]
+    #[inline(never)]
+    pub fn take_handed_up(
+        &self,
+        tree: &dyn LayoutTree,
+        child: PlacedChild,
+        list: &mut alloc::vec::Vec<OutOfFlow>,
+    ) -> Option<()> {
+        self.with(child.fragment, |f| {
+            for entry in f.out_of_flow.iter() {
+                let entry = entry.forwarded(child.offset, f, tree);
+                if entry.containing_block.is_some()
+                    || tree.style(entry.node).position != Position::Absolute
+                {
+                    return None;
+                }
+                list.push(entry);
+            }
+            Some(())
+        })
     }
 
     /// Whether the children of `list` overflow neither edge of a patched box that got shorter,

@@ -96,7 +96,7 @@ impl Parser<'_> {
             });
         }
         let field = match self.peek_kind().clone() {
-            TokenKind::Ident(w) if FIELDS.contains(&w.as_str()) => {
+            TokenKind::Ident(w) if FIELDS.contains(&w.as_ref()) => {
                 self.next();
                 w
             }
@@ -110,6 +110,10 @@ impl Parser<'_> {
             }
             _ => Some(self.str_lit("a string")?),
         };
-        Ok(Step::ExpectMediaSession { field, value, span })
+        Ok(Step::ExpectMediaSession {
+            field: field.into_owned(),
+            value,
+            span,
+        })
     }
 }

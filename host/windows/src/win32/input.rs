@@ -1,7 +1,7 @@
 //! Keep input ordered while a live field gets ahead of presentation.
-#[cfg(all(windows, feature = "warp"))]
+#[cfg(all(windows, any(feature = "warp", feature = "motion")))]
 use super::alarm::{channel as fifo, Receiver as Read, Sender as Write};
-#[cfg(not(all(windows, feature = "warp")))]
+#[cfg(not(all(windows, any(feature = "warp", feature = "motion"))))]
 use std::sync::mpsc::{sync_channel as fifo, Receiver as Read, SyncSender as Write};
 use std::{
     sync::{

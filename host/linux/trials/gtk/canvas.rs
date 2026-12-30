@@ -77,7 +77,7 @@ impl Http for Pages {
 #[path = "activation.rs"]
 mod activation;
 
-struct Session<P> {
+struct Session<P, C = crate::live::Queries> {
     #[cfg(all(
         feature = "signed-live",
         feature = "signed-network",
@@ -95,7 +95,7 @@ struct Session<P> {
     size: (u32, u32),
     #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
     probe: Option<crate::live::Probe>,
-    queries: crate::live::Queries,
+    queries: C,
     pending: HashMap<u64, DrawingCapability>,
     mail: Arc<Mailbox>,
     worker: DrawCarrier<DrawingCapability>,
@@ -296,6 +296,8 @@ fn launch<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
         installed: None,
         #[cfg(feature = "drawing-activities")]
         commands: None,
+        #[cfg(feature = "app-code")]
+        app_code: None,
     };
     present(
         ready,
@@ -334,6 +336,8 @@ struct Ready {
     active: Option<updates::live::drawing::Active>,
     #[cfg(feature = "drawing-activities")]
     commands: Option<commands::Policy>,
+    #[cfg(feature = "app-code")]
+    app_code: Option<(PathBuf, [u8; 32], bool)>,
 }
 
 #[cfg(feature = "drawing-activities")]
@@ -483,6 +487,114 @@ pub fn installed_vulkan_page_with_hosts<
     )
 }
 
+#[cfg(all(feature = "vulkan-canvas", feature = "app-code"))]
+pub fn installed_vulkan_app_code<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
+    checksum: &[u8; 32],
+    scale: impl Into<BackingScale>,
+    make: impl Fn() -> (D, Option<Box<dyn Projector<P>>>),
+) -> Result<(), String> {
+    installed_vulkan_app_code_with_hosts(checksum, scale, buttons(make))
+}
+
+#[cfg(all(feature = "vulkan-canvas", feature = "app-code"))]
+pub fn installed_vulkan_app_code_with_hosts<
+    D: DrawingSource + Send + 'static,
+    P: Into<Motion> + 'static,
+>(
+    checksum: &[u8; 32],
+    scale: impl Into<BackingScale>,
+    make: impl Fn() -> (D, Hosts<P>),
+) -> Result<(), String> {
+    vulkan::verify()?;
+    installed_with_app_code(
+        checksum,
+        scale.into(),
+        make,
+        api::activity::Drawing::decode_app_code,
+        vulkan::factory,
+    )
+}
+
+#[cfg(all(feature = "page-activities", feature = "app-code"))]
+pub fn installed_vulkan_page_app_code<
+    D: DrawingSource + Send + 'static,
+    P: Into<Motion> + 'static,
+>(
+    checksum: &[u8; 32],
+    scale: impl Into<BackingScale>,
+    make: impl Fn() -> (D, Option<Box<dyn Projector<P>>>),
+) -> Result<(), String> {
+    installed_vulkan_page_app_code_with_hosts(checksum, scale, buttons(make))
+}
+
+#[cfg(all(feature = "page-activities", feature = "app-code"))]
+pub fn installed_vulkan_page_app_code_with_hosts<
+    D: DrawingSource + Send + 'static,
+    P: Into<Motion> + 'static,
+>(
+    checksum: &[u8; 32],
+    scale: impl Into<BackingScale>,
+    make: impl Fn() -> (D, Hosts<P>),
+) -> Result<(), String> {
+    vulkan::verify()?;
+    installed_with_app_code(
+        checksum,
+        scale.into(),
+        make,
+        api::activity::Drawing::decode_page_app_code,
+        vulkan::factory,
+    )
+}
+
+#[cfg(all(feature = "drawing-activities", feature = "app-code"))]
+fn installed_with_app_code<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
+    checksum: &[u8; 32],
+    scale: BackingScale,
+    make: impl Fn() -> (D, Hosts<P>),
+    decode: fn(&api::activity::Drawing, &[u8], &[u8; 32]) -> Result<api::activity::Local, String>,
+    painter: impl Fn() -> Result<Factory, String> + Send + Copy + 'static,
+) -> Result<(), String> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let (entry, args) = LaunchUrl::split(&args)?;
+    let (verify, dev) = match args {
+        [] => (false, false),
+        [arg] if arg == "--verify" => (true, false),
+        [arg] if arg == "--dev" && cfg!(debug_assertions) => (false, true),
+        [arg] if arg == "--protocol" => {
+            println!("{}", api::Provider::DrawingActivities.protocol());
+            return Ok(());
+        }
+        _ => return Err("expected --protocol, --verify or no arguments".into()),
+    };
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(exe.with_file_name("app.exact")).map_err(|e| e.to_string())?;
+    let lib_path = exe.with_file_name(api::app_code::FILE);
+    loop {
+        let (data, hosts) = make();
+        let drawing = roster(&data, &hosts);
+        let local = decode(&drawing, &bytes, checksum)?;
+        if local.plan.app_id != data.app_id() {
+            return Err("the drawing source belongs to another app".into());
+        }
+        let code = local
+            .app_code
+            .as_ref()
+            .ok_or("missing compiled app code metadata")?;
+        code.check(&lib_path)?;
+        let digest = code.digest_bytes()?;
+        let http = cfg!(feature = "app-code-http") && code.http;
+        if verify {
+            return Ok(());
+        }
+        entry.admit(&local.plan)?;
+        let mut ready = installed_ready(local, drawing, PathBuf::new(), entry.clone(), dev)?;
+        ready.app_code = Some((lib_path.clone(), digest, http));
+        if present(ready, data, scale, painter, hosts)? == Exit::Closed {
+            return Ok(());
+        }
+    }
+}
+
 #[cfg(feature = "drawing-activities")]
 fn installed_with<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
     checksum: &[u8; 32],
@@ -592,6 +704,8 @@ fn installed_ready(
             feature = "vulkan-canvas"
         ))]
         active: None,
+        #[cfg(feature = "app-code")]
+        app_code: None,
     })
 }
 
@@ -723,7 +837,7 @@ fn run_turns(engine: &mut CoreDrawing) -> Result<(), String> {
     Ok(())
 }
 
-impl<P: Into<Motion> + 'static> Session<P> {
+impl<P: Into<Motion> + 'static, C: Calls> Session<P, C> {
     fn resize(&mut self, w: i32, h: i32) -> Result<(), String> {
         let size = worker::dimensions(w, h)?;
         if size != self.size {
@@ -743,6 +857,8 @@ impl<P: Into<Motion> + 'static> Session<P> {
     }
 
     fn pump(&mut self) -> Result<(), String> {
+        #[cfg(feature = "app-code")]
+        self.queries.poll();
         run_turns(&mut self.engine)?;
         for entry in self.mail.take(true) {
             if let Mail::Called(key, value) = entry {
@@ -812,6 +928,10 @@ impl<P: Into<Motion> + 'static> Session<P> {
             if let Some(attempt) = &mut self.attempt {
                 attempt.issued(key, &call.source);
             }
+            #[cfg(feature = "app-code")]
+            let Some(answer) = self.queries.call_bytes(&call.source, &call.args, answer) else {
+                continue;
+            };
             self.queries.call(&call.source, &args, answer);
         }
         self.retire.extend(self.engine.take_draw_retirements());
@@ -960,7 +1080,7 @@ fn projection_canvas<'a>(
     Ok((!nav.covered(scene, binding.node)).then_some(canvas))
 }
 
-impl<P: Into<Motion> + 'static> Backend for Session<P> {
+impl<P: Into<Motion> + 'static, C: Calls> Backend for Session<P, C> {
     fn surface(&self) -> Surface<'_> {
         Surface {
             view: View {

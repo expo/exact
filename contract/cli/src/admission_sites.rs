@@ -712,12 +712,7 @@ pub(crate) fn check_saved_host_support(
     }
     let animated = rules.iter().any(|rule| rule.transforms().next().is_some());
     if let Some(name) = saved_transform(plan, &rules, animated) {
-        errors.extend(transform_list_error(
-            target,
-            name,
-            animated,
-            Span::default(),
-        ));
+        errors.extend(transform_list_error(target, name, Span::default()));
     }
     for (span, message) in backdrops::refusals(target, plan, &backdrops::saved(plan)) {
         errors.push(
@@ -836,34 +831,22 @@ fn saved_transform(
     Some(lists.flatten().next())
 }
 
-fn transform_list_error(
-    target: &str,
-    function: Option<&str>,
-    animated: bool,
-    span: Span,
-) -> Option<CompileError> {
+fn transform_list_error(target: &str, function: Option<&str>, span: Span) -> Option<CompileError> {
     let drawn = match function {
         Some(name) => format!("`{name}()` in `transform`"),
         None => "this `transform` list".into(),
     };
-    if target == "windows" {
-        return animated.then(|| contract_lower::LowerError {
-            id: "lower-keyframes",
-            message: format!("Windows draws {drawn} only at rest. Put the transform on the box and remove the animation."),
-            span,
-        }.into());
-    }
-    (!matches!(target, "web" | "linux" | "ios" | "macos" | "android")).then(|| contract_lower::LowerError {
+    (!matches!(target, "web" | "linux" | "ios" | "macos" | "android" | "windows")).then(|| contract_lower::LowerError {
         id: "lower-attr-tag",
-        message: format!("{drawn} is not drawn on `{target}`, only on the web, iOS, macOS, Android and Linux. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name."),
+        message: format!("{drawn} is not drawn on `{target}`, only on the web, iOS, macOS, Android, Linux and Windows. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name."),
         span,
     }.into())
 }
 
 fn scale_pair_error(target: &str, span: Span) -> Option<CompileError> {
-    (!matches!(target, "web" | "android" | "ios" | "macos" | "linux")).then(|| contract_lower::LowerError {
+    (!matches!(target, "web" | "android" | "ios" | "macos" | "linux" | "windows")).then(|| contract_lower::LowerError {
         id: "lower-keyframes",
-        message: format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS, macOS, Android or Linux."),
+        message: format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS, macOS, Android, Linux or Windows."),
         span,
     }.into())
 }

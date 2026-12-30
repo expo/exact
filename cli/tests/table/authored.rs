@@ -93,7 +93,7 @@ fn file_inputs_read_computed_filters_and_name_the_alternative_to_folders() {
 }
 
 #[test]
-fn only_desktop_targets_for_files_admit_import_errors() {
+fn file_drop_targets_admit_import_errors_on_android_linux_and_macos() {
     let check = |host: &str, attributes: &str| {
         let source = format!(
             r#"component App:
@@ -117,34 +117,16 @@ fn only_desktop_targets_for_files_admit_import_errors() {
     };
     for host in ["ios", "macos", "android", "linux"] {
         let out = check(host, r#"dropAccept="image/*, .csv""#);
-        if host != "android" {
-            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-        } else {
-            assert_ne!(out.exit_code, 0, "{host}");
-            assert!(
-                out.findings
-                    .iter()
-                    .any(|f| f.message.contains("dropAccept")),
-                "{host}: {:?}",
-                out.findings
-            );
-        }
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
     let files = r#"dropAccept="x-exact/file" error=failed"#;
-    for host in ["macos", "linux"] {
+    for host in ["macos", "linux", "android"] {
         let out = check(host, files);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
     for host in ["ios", "android", "linux", "macos"] {
         let local = r#"dropAccept="x-exact/card" error=failed"#;
-        let out = check(
-            host,
-            if matches!(host, "macos" | "linux") {
-                local
-            } else {
-                files
-            },
-        );
+        let out = check(host, if host == "ios" { files } else { local });
         let refusal = finding(&out, "handlers.drop-error").expect(host);
         assert!(refusal.message.contains("Remove `error`"), "{refusal:?}");
     }

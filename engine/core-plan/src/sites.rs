@@ -1110,6 +1110,13 @@ pub fn file_drop_filter(list: &str) -> bool {
     })
 }
 
+/// Only an explicit file filter registers a native destination for files from another app.
+pub fn needs_file_drops(p: &Plan) -> bool {
+    p.bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(p).is_some_and(file_drop_filter))
+}
+
 /// File inputs need a document picker on the target host.
 pub fn file_inputs(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
     controls_of_kind(p, LayoutKind::File)

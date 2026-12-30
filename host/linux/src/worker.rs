@@ -115,12 +115,78 @@ impl Worker<false> {
     }
 }
 
+#[cfg(all(feature = "app-http", feature = "app-code-direct"))]
+impl Worker<false, Arc<AppFiles>> {
+    /// Verifies `app.ts` bytecode with compiled app code (`exact:app` and `exact:table`) without
+    /// loading the native library or starting a worker thread.
+    pub fn verify_sending_with_direct(
+        plan: &Plan,
+        module: &[u8],
+        native: &[String],
+    ) -> Result<(), String> {
+        IbexAppCarrier::verify_sending_with_direct(plan, module, native, false)
+    }
+
+    /// As [`Worker::sending`], sharing compiled app libraries for `exact:app` and `exact:table`.
+    pub fn sending_with_libraries(
+        plan: &Plan,
+        module: Vec<u8>,
+        native: &[String],
+        libraries: Vec<exact_library_session::Library>,
+    ) -> Result<Self, String> {
+        IbexAppCarrier::verify_sending_with_direct(plan, &module, native, false)?;
+        Self::open_with_libraries(plan.clone(), module, None, Default::default(), libraries)
+    }
+}
+
+#[cfg(feature = "app-code-direct")]
+impl Worker<false> {
+    /// As [`Worker::verified`], sharing compiled app libraries for `exact:app` and `exact:table`.
+    pub fn verified_with_libraries(
+        plan: &Plan,
+        module: Vec<u8>,
+        native: &[String],
+        libraries: Vec<exact_library_session::Library>,
+    ) -> Result<Self, String> {
+        IbexAppCarrier::verify_sending_with_direct(plan, &module, native, false)?;
+        Self::open_with_libraries(plan.clone(), module, None, (), libraries)
+    }
+}
+
 impl<const DURABLE: bool, S: Requests> Worker<DURABLE, S> {
     pub(crate) fn open(
         plan: Plan,
         module: Vec<u8>,
+        native: Option<(Vec<String>, Store)>,
+        files: S,
+    ) -> Result<Self, String> {
+        #[cfg(feature = "app-code-direct")]
+        {
+            Self::open_with_libraries(plan, module, native, files, Vec::new())
+        }
+        #[cfg(not(feature = "app-code-direct"))]
+        {
+            Self::open_inner(plan, module, native, files)
+        }
+    }
+
+    #[cfg(feature = "app-code-direct")]
+    pub(crate) fn open_with_libraries(
+        plan: Plan,
+        module: Vec<u8>,
+        native: Option<(Vec<String>, Store)>,
+        files: S,
+        libraries: Vec<exact_library_session::Library>,
+    ) -> Result<Self, String> {
+        Self::open_inner(plan, module, native, files, libraries)
+    }
+
+    fn open_inner(
+        plan: Plan,
+        module: Vec<u8>,
         mut native: Option<(Vec<String>, Store)>,
         files: S,
+        #[cfg(feature = "app-code-direct")] libraries: Vec<exact_library_session::Library>,
     ) -> Result<Self, String> {
         let (send, recv) = mpsc::sync_channel::<Request>(QUEUE_CAPACITY);
         let (ready, started) = mpsc::sync_channel(1);
@@ -132,6 +198,14 @@ impl<const DURABLE: bool, S: Requests> Worker<DURABLE, S> {
             .spawn(move || {
                 let opened = IbexAppCarrier::from_plan(plan, module, Default::default());
                 let opened = opened.and_then(|app| sent.connect(app, &window));
+                #[cfg(feature = "app-code-direct")]
+                let opened = opened.and_then(|app| {
+                    if libraries.is_empty() {
+                        Ok(app)
+                    } else {
+                        app.with_direct_libraries(libraries)
+                    }
+                });
                 let _ = ready.send(opened.as_ref().map(|_| ()).map_err(Clone::clone));
                 let Ok(mut app) = opened else { return };
                 while let Some(request) =

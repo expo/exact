@@ -1,4 +1,6 @@
-//! Transitions and keyframes, sampled at the session's own time.
+//! Transitions and keyframes for a window that paints itself, sampled at its own time.
+#[cfg(feature = "motion-ends")]
+use super::motion_ends::{tracks, Ends};
 use super::{Calls, Host, Http};
 use crate::paint::{Effect, Pose};
 use exact_core_plan::paint::Calculation;
@@ -7,18 +9,43 @@ use exact_core_plan::{
     presentation::{planar_degrees, transition_text},
     BindingKey,
 };
-use exact_motion::{Animations, Change, Engine, Property, TransitionProperty, Transitions, Value};
+#[cfg(feature = "motion-ends")]
+use exact_engine_api::Engine as _;
+use exact_motion::{
+    engine::TransformTrack,
+    transform::{TransformList, IDENTITY},
+    Animations, Change, Engine, Property, Transitions, Value,
+};
 use exact_plan::Plan;
 use exact_schema::StyleId;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-pub(super) struct Motion {
+/// What a box can play beside its `transform` list.
+const SLOTS: [Property; 5] = [
+    Property::Opacity,
+    Property::Translate,
+    Property::Scale,
+    Property::Rotate,
+    Property::BackgroundColor,
+];
+
+pub struct Motion {
     engine: Engine,
     /// The transitions of each declaration that has some. `None` follows the state.
     declared: HashMap<u32, Option<Transitions>>,
+    /// The declarations with a `transform` list, which can have no value at times.
+    listed: HashSet<u32>,
+    /// Each value of `animation` whose keyframes have a `transform` list. The engine's own rows
+    /// leave the lists out.
+    turns: HashMap<String, Animations>,
     /// The generation of each node that declares motion, and the calculation of its `translate`.
     nodes: HashMap<u32, (u32, Calculation)>,
+    /// The `transform` list of each box that has one.
+    lists: HashMap<u64, TransformTrack>,
     effects: HashMap<u32, Effect>,
+    /// Only for an app with an action that awaits a motion.
+    #[cfg(feature = "motion-ends")]
+    ends: Option<Box<Ends>>,
 }
 
 /// Keep the two numbers of a mounted node in one key, so that a reused number starts afresh.
@@ -42,49 +69,56 @@ fn steps(shift: [f64; 2], density: (f32, f32)) -> Option<[i16; 2]> {
 
 /// Whether this style moves a box, or can.
 pub(super) fn moves(style: StyleId) -> bool {
-    use StyleId::{Animation, Rotate, Scale, Transition, Translate, TranslatePercent};
+    use StyleId::{Animation, Rotate, Scale, Transform, Transition, Translate, TranslatePercent};
     matches!(
         style,
-        Translate | TranslatePercent | Scale | Rotate | Transition | Animation
+        Translate | TranslatePercent | Scale | Rotate | Transform | Transition | Animation
     )
 }
 
 /// Whether a frame shows this property between its two values.
+#[cfg(all(target_os = "linux", feature = "frames"))]
 pub(super) fn plays(property: Property) -> bool {
-    use Property::{BackgroundColor, Opacity, Rotate, Scale, Translate};
-    matches!(
-        property,
-        Opacity | Translate | Scale | Rotate | BackgroundColor
-    )
+    SLOTS.contains(&property)
 }
 
-/// The transitions in a value of `transition`, when a frame plays them all.
 fn read(value: &exact_plan::Value) -> Result<Transitions, String> {
     let text = transition_text(value).ok_or("transition: not a text")?;
-    let list = Transitions::parse(text).map_err(|why| format!("transition: {why:?}"))?;
-    let played =
-        |one: &TransitionProperty| matches!(one, TransitionProperty::Property(p) if plays(*p));
-    match list.0.iter().map(|one| one.property).find(|one| !played(one)) {
-        Some(other) => Err(format!(
-            "remove transition: {}. Frames animate opacity, translate, scale, rotate and background-color, each by its name",
-            other.css_name()
-        )),
-        None => Ok(list),
-    }
+    Transitions::parse(text).map_err(|why| format!("transition: {why:?}"))
 }
 
 impl Motion {
-    /// Nothing for a plan in which nothing can move.
-    pub fn of(plan: &Plan) -> Result<Option<Self>, String> {
-        if !plan
-            .bindings
-            .iter()
-            .any(|b| b.style_id().is_some_and(moves))
-        {
+    /// Nothing for a plan in which nothing can move. `check` can refuse a transition.
+    pub fn of(
+        plan: &Plan,
+        check: impl Fn(&Transitions) -> Result<(), String>,
+    ) -> Result<Option<Self>, String> {
+        let moving = |b: exact_plan::BindingsRow| b.style_id().is_some_and(moves);
+        #[cfg(feature = "motion-ends")]
+        let awaited = exact_core_plan::uses_motion_results(plan);
+        #[cfg(not(feature = "motion-ends"))]
+        let awaited = false;
+        if !awaited && !plan.bindings.iter().any(moving) {
             return Ok(None);
         }
-        let mut declared = HashMap::new();
+        let read = |value: &_| read(value).and_then(|list| check(&list).map(|()| list));
+        let (mut declared, mut listed) = (HashMap::new(), HashSet::new());
+        let mut turns = HashMap::new();
         for (declaration, node) in (0..).zip(plan.nodes.iter()) {
+            if node_bindings(plan, &node).any(|b| b.is_style(StyleId::Transform)) {
+                listed.insert(declaration);
+            }
+            for binding in node_bindings(plan, &node).filter(|b| b.is_style(StyleId::Animation)) {
+                binding_closed_values(plan, &binding, |value| {
+                    let text = transition_text(&value)?;
+                    let list = exact_core_plan::named_animations(plan, text)?;
+                    let mut played = list.0.iter();
+                    if played.any(|a| a.keyframes.transforms().next().is_some()) {
+                        turns.insert(text.to_owned(), list);
+                    }
+                    Some(())
+                });
+            }
             for binding in node_bindings(plan, &node).filter(|b| b.is_style(StyleId::Transition)) {
                 let mut refused = None;
                 let closed = binding_closed_values(plan, &binding, |value| {
@@ -94,7 +128,7 @@ impl Motion {
                 if let Some(why) = refused {
                     return Err(why);
                 }
-                closed.ok_or("frames need every choice of a transition written in the app")?;
+                closed.ok_or("write every choice of a transition in the app")?;
                 let fixed = literal_value(plan, &binding);
                 declared.insert(declaration, fixed.map(|value| read(&value)).transpose()?);
             }
@@ -102,17 +136,96 @@ impl Motion {
         Ok(Some(Self {
             engine: Engine::new(),
             declared,
+            listed,
+            turns,
             nodes: HashMap::new(),
+            lists: HashMap::new(),
             effects: HashMap::new(),
+            #[cfg(feature = "motion-ends")]
+            ends: awaited.then(Box::default),
         }))
     }
 
     pub fn advance(&mut self, now_ms: f64) -> Result<(), String> {
-        (self.engine.advance(now_ms / 1000.)).map_err(|why| format!("motion: {why:?}"))
+        (self.engine.advance(now_ms / 1000.)).map_err(|why| format!("motion: {why:?}"))?;
+        #[cfg(feature = "motion-ends")]
+        if let Some(ends) = &mut self.ends {
+            // What ended by now ended before the targets of a new revision.
+            for list in self.lists.values_mut() {
+                list.present(&self.engine);
+            }
+            let (engine, lists) = (&self.engine, &self.lists);
+            ends.retire(|key| tracks(engine, key, &SLOTS, lists.get(&key)));
+        }
+        Ok(())
+    }
+
+    /// When a frame can differ from the last sample, in milliseconds. This is the time of that
+    /// sample while something moves, and nothing at rest.
+    pub fn next_change(&self) -> Option<f64> {
+        let lists = self.lists.iter();
+        let lists = lists.filter_map(|(key, list)| list.next_change(&self.engine, *key));
+        let next = self.engine.next_change().into_iter().chain(lists);
+        #[cfg(feature = "motion-ends")]
+        let next = next.chain(self.ends.as_ref().and_then(|e| e.next(&self.engine)));
+        next.reduce(f64::min).map(|at| at * 1000.)
+    }
+
+    /// Run the actions that wait for a motion which the shown frame has ended, and say whether
+    /// there were any.
+    #[cfg(feature = "motion-ends")]
+    pub fn finish<
+        C: Calls,
+        H: Http,
+        const DATA: bool,
+        const EDITS: bool,
+        const ROUTES: bool,
+        const SELECT: u32,
+    >(
+        &mut self,
+        host: &mut Host<C, H, DATA, EDITS, ROUTES, SELECT>,
+    ) -> Result<bool, String> {
+        let Some(ends) = &mut self.ends else {
+            return Ok(false);
+        };
+        ends.follow(host.engine.take_awaited_motions());
+        let (engine, lists) = (&self.engine, &self.lists);
+        let over = ends.report(|key| tracks(engine, key, &SLOTS, lists.get(&key)));
+        for ended in &over {
+            host.engine.post(ended.event());
+        }
+        if !over.is_empty() {
+            host.settle()?;
+        }
+        Ok(!over.is_empty())
+    }
+
+    /// Take up the motions that an action awaits, and say whether [`Self::finish`] can answer one
+    /// without more time.
+    #[cfg(feature = "motion-ends")]
+    pub fn over<
+        C: Calls,
+        H: Http,
+        const DATA: bool,
+        const EDITS: bool,
+        const ROUTES: bool,
+        const SELECT: u32,
+    >(
+        &mut self,
+        host: &mut Host<C, H, DATA, EDITS, ROUTES, SELECT>,
+    ) -> bool {
+        self.ends.as_mut().is_some_and(|ends| {
+            ends.follow(host.engine.take_awaited_motions());
+            ends.over()
+        })
     }
 
     /// Show the end of each transition and finite animation at once, or play them again.
     pub fn still(&mut self, still: bool) {
+        #[cfg(feature = "motion-ends")]
+        if let Some(ends) = self.ends.as_mut().filter(|_| still) {
+            ends.finish();
+        }
         self.engine.set_still(still);
     }
 
@@ -123,9 +236,16 @@ impl Motion {
     /// Read the targets of the applied revision, and say whether anything is drawn elsewhere
     /// or otherwise than before.
     /// A layout pixel is `density` pixels of the frame.
-    pub fn follow<C: Calls, H: Http>(
+    pub fn follow<
+        C: Calls,
+        H: Http,
+        const DATA: bool,
+        const EDITS: bool,
+        const ROUTES: bool,
+        const SELECT: u32,
+    >(
         &mut self,
-        host: &Host<C, H>,
+        host: &Host<C, H, DATA, EDITS, ROUTES, SELECT>,
         density: (f32, f32),
     ) -> Result<bool, String> {
         let refused = |why| format!("motion: {why:?}");
@@ -159,10 +279,21 @@ impl Motion {
             let degrees = turn.and_then(planar_degrees).unwrap_or_default();
             let [entering, _] = paint.animations;
             let transitions = self.declared.get(&declaration);
+            let written = (!self.turns.is_empty() && !entering.is_empty())
+                .then(|| host.engine.painted_style(id, StyleId::Animation))
+                .flatten();
+            let turns = written.and_then(|v| self.turns.get(transition_text(&v)?).cloned());
+            let listed = self.listed.contains(&declaration) || turns.is_some();
+            let list = match paint.transform_list {
+                Some(list) => TransformList::parse(&list.text)
+                    .ok_or_else(|| format!("motion: cannot read transform {:?}", list.text))
+                    .map(Some)?,
+                None => listed.then(TransformList::default),
+            };
             let still = transitions.is_none() && entering.is_empty();
             let at_rest = [px, percent, scale] == [[0.; 2], [0.; 2], [1.; 2]] && degrees == 0.;
             let before = self.nodes.get(&id).filter(|(held, _)| *held == generation);
-            if still && at_rest && before.is_none() {
+            if still && at_rest && list.is_none() && before.is_none() {
                 continue;
             }
             let calculation = paint.calculation();
@@ -172,10 +303,12 @@ impl Motion {
                 Some(Some(fixed)) => fixed.clone(),
                 Some(None) => host
                     .engine
-                    .painted_transition(id)
+                    .painted_style(id, StyleId::Transition)
                     .map_or(Ok(Transitions::default()), |value| read(&value))?,
                 None => Transitions::default(),
             };
+            #[cfg(feature = "motion-ends")]
+            let played = self.ends.as_ref().map(|_| self.tracks(key));
             self.engine
                 .set_transitions(key, transitions)
                 .map_err(refused)?;
@@ -183,7 +316,8 @@ impl Motion {
             // A playing animation keeps the colours that it started with.
             self.engine.set_node_dark(key, Some(palette.dark), false);
             let at_once = self.engine.is_still();
-            let mut animations = Animations(entering.iter().map(|e| e.animation()).collect());
+            let mut animations = turns
+                .unwrap_or_else(|| Animations(entering.iter().map(|e| e.animation()).collect()));
             if at_once {
                 crate::end_at_once(&mut animations);
             }
@@ -221,21 +355,44 @@ impl Motion {
                     (self.engine.snap(key, property, value)).map_err(refused)?;
                 }
             }
+            if let Some(list) = list {
+                match self.lists.get_mut(&key) {
+                    Some(track) => track.observe(&mut self.engine, key, list),
+                    None => drop(self.lists.insert(key, TransformTrack::new(list))),
+                }
+            } else {
+                self.lists.remove(&key);
+            }
+            let track = self.lists.get_mut(&key).map(|track| {
+                if at_once {
+                    track.snap();
+                }
+                track.present(&self.engine);
+                track.sample(&self.engine, key).matrix()
+            });
+            let list = track.filter(|m| *m != IDENTITY);
+            #[cfg(feature = "motion-ends")]
+            if let Some(played) = played {
+                let after = self.tracks(key);
+                if let Some(ends) = &mut self.ends {
+                    ends.change(key, played, after);
+                }
+            }
             let sample = |property| self.engine.sampled_value(key, property).unwrap_or_default();
             let at = sample(Property::Translate);
             let shown = u32::from_be_bytes(sample(Property::BackgroundColor).to_rgba8());
             let scale = sample(Property::Scale);
             let shift = [at.x + at.z * width / 100., at.y + at.w * height / 100.];
             let degrees = sample(Property::Rotate).x;
-            let upright = scale.x == 1. && scale.y == 1. && degrees % 360. == 0.;
+            let upright = scale.x == 1. && scale.y == 1. && degrees % 360. == 0. && list.is_none();
             let whole = steps(shift, density).filter(|_| upright);
             let pose = || {
                 Pose(exact_core_engine::compose_pose(
                     shift,
                     degrees,
                     [scale.x, scale.y],
-                    [width / 2., height / 2.],
-                    None,
+                    exact_core_engine::pose_origin(&paint, size),
+                    list,
                 ))
             };
             let [dx, dy] = whole.unwrap_or_default();
@@ -251,11 +408,28 @@ impl Motion {
         for (&id, &(generation, _)) in &self.nodes {
             if nodes.get(&id).is_none_or(|(held, _)| *held != generation) {
                 self.engine.remove(key(id, generation));
+                self.lists.remove(&key(id, generation));
+                #[cfg(feature = "motion-ends")]
+                if let Some(ends) = &mut self.ends {
+                    ends.cut(key(id, generation));
+                }
+            }
+        }
+        #[cfg(feature = "motion-ends")]
+        if let Some(ends) = &mut self.ends {
+            let revision = host.snapshot.header.revision;
+            if ends.revision() != revision {
+                ends.commit(revision);
             }
         }
         self.nodes = nodes;
         let moved = effects != self.effects;
         self.effects = effects;
         Ok(moved)
+    }
+
+    #[cfg(feature = "motion-ends")]
+    fn tracks(&self, key: u64) -> Vec<super::motion_ends::Track> {
+        tracks(&self.engine, key, &SLOTS, self.lists.get(&key))
     }
 }
