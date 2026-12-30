@@ -186,9 +186,15 @@ pub(crate) fn uikit_navigation_chrome(plan: &Plan) -> bool {
 }
 
 pub fn navigation_chrome(plan: &Plan) -> bool {
-    use PropId::{NavigationBar, NavigationScroll, ViewportFit};
+    (plan.router.is_some() && native_property(plan, &[PropId::ViewportFit]))
+        || navigation_controls(plan)
+}
+
+/// Extending content under the title bar alone needs no navigation controls.
+pub fn navigation_controls(plan: &Plan) -> bool {
+    use PropId::{NavigationBar, NavigationScroll};
     plan.router.is_some()
-        && (native_property(plan, &[NavigationBar, NavigationScroll, ViewportFit])
+        && (native_property(plan, &[NavigationBar, NavigationScroll])
             || exact_core_plan::native_tables::listeners(plan, EventKind::Navigate)
                 .any(|(_, node)| node.node_type != NodeType::WebView as u8)
             || back_title(plan)

@@ -1359,7 +1359,7 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         if let Some(issue) = android_presenter_refusals(p).next() {
             return Err(format!("{} {}", issue.message, issue.repair));
         }
-        return check_android_commands(p, true, true, true).map_err(String::from);
+        return check_android_commands(p, true, true, true, true).map_err(String::from);
     } else if !apple_scene && super::plan_uses_gradient(p) {
         "linear backgrounds require a native LinearGradient presenter"
     } else if !apple_scene && p.bindings.iter().any(|b| rotates(&b)) {

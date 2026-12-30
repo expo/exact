@@ -193,6 +193,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-scroll-zoom", features::max_zoom),
     ("--has-select", link::plan_uses_select),
     ("--has-selection-events", features::selection_events),
+    ("--has-set-range-text", link::plan_uses_set_range_text),
     ("--has-set-scheme", link::plan_uses_set_scheme),
     ("--has-share", features::share_required),
     ("--has-shared-elements", features::shared_elements),
