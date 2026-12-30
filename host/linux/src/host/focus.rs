@@ -2,6 +2,10 @@
 //! control answers to.
 use super::*;
 use exact_scene::{state, Authored};
+use std::hash::BuildHasherDefault;
+
+pub(super) type NodeSet =
+    std::collections::HashSet<u32, BuildHasherDefault<exact_schema::IdHasher>>;
 
 pub(crate) fn displayed(scene: &exact_scene::Snapshot, node: u32) -> bool {
     !std::iter::successors(Some(node), |&id| scene.parent(id)).any(|id| scene.display_none(id))
@@ -175,18 +179,32 @@ impl<
                         && (keyed || !self.keyed(meta.aria_keyshortcuts.as_deref()))
                 })
         };
-        let all: Vec<(u32, Rect)> = shown
+        let mut stops: Vec<_> = shown
             .controls
             .iter()
             .filter(|control| reachable(control.node))
             .map(|control| (control.node, control.rect))
             .collect();
         #[cfg(feature = "pages")]
-        let all = self.with_pages(all);
-        let holds = |node: u32| all.iter().any(|&(other, _)| self.inside(other, node));
-        let own = |node: u32| keyed && self.tab_index(node).is_some();
-        let stop = |&(node, _): &(u32, Rect)| own(node) || !(self.container(node) && holds(node));
-        all.iter().copied().filter(stop).collect()
+        {
+            stops = self.with_pages(stops);
+        }
+        let container = |node| !(keyed && self.tab_index(node).is_some()) && self.container(node);
+        if stops.iter().any(|&(node, _)| container(node)) {
+            // Mark each ancestor once, independent of paint order.
+            let mut parents = NodeSet::default();
+            for &(node, _) in &stops {
+                let mut at = self.snapshot.parent(node);
+                while let Some(id) = at {
+                    if !parents.insert(id) {
+                        break;
+                    }
+                    at = self.snapshot.parent(id);
+                }
+            }
+            stops.retain(|&(node, _)| !parents.contains(&node) || !container(node));
+        }
+        stops
     }
 
     /// An arrow: the focus moves to the nearest stop that way, which is scrolled into

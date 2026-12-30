@@ -740,7 +740,7 @@ pub(crate) fn wrap(plan: &Plan, node: &NodesRow, row: String) -> String {
 
 pub(crate) const METHODS: &str = concat!(
     "const $art={make(){return document.createElementNS(this.ns,this.tag)},",
-    "paint(n){const s=this.attrs['data-symbol'];if(n.innerHTML!==s)n.innerHTML=s}};"
+    "paint(n){$paintSymbol(n,this.attrs['data-symbol'])}};"
 );
 
 pub(crate) fn namespace(ns: &str, node: &NodesRow, deferred: bool) -> String {

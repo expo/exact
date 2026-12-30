@@ -130,6 +130,8 @@ fn context(folder: Option<&Path>) -> Context {
         answers_later: Default::default(),
         #[cfg(feature = "notifications")]
         clicks: false,
+        #[cfg(feature = "reminder-clicks")]
+        opener: None,
     }
 }
 

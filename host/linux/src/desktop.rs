@@ -225,8 +225,9 @@ impl WindowState {
         match frame.background {
             _ if cfg!(feature = "uniform") => (),
             Some(Background::Fills(fills)) => {
-                let node = self.ground.fills(&fills, frame.size);
-                ground.node.replace(Some(node));
+                ground
+                    .node
+                    .replace(Some(self.ground.fills(&fills, frame.size)));
                 ground.fills.replace(Some((fills, frame.size)));
             }
             Some(Background::Pixels(pixels)) => {
@@ -239,8 +240,11 @@ impl WindowState {
         if frame.watch_focus {
             native::hover::follow_focus(self.window.upcast_ref());
         }
+        if frame.pictured && !self.ground.imp().pictured.replace(true) {
+            scroll::follow_page(&self.body, scroll::QUARTER, &self.input);
+        }
         if frame.observed && !self.ground.imp().follows.replace(true) {
-            scroll::follow_page(&self.body, &self.input);
+            scroll::follow_page(&self.body, 0., &self.input);
             self.layers.follow(&self.card, &self.input);
         }
         self.card.shown.set(frame.dialog.as_ref().map(|d| d.target));
