@@ -6,7 +6,7 @@ use display::{
 };
 use std::{
     fs::File,
-    io::{self, Read},
+    io::{self, Read, Seek},
     ops::Range,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, Weak},
@@ -179,9 +179,14 @@ impl Dialog {
             wake();
         };
         let (count, bytes) = self.remaining;
+        let fits = |chosen: usize| match folder {
+            // What it holds counts, and only the walk knows that.
+            true => chosen == 1,
+            false => chosen <= count && (multiple || chosen == 1),
+        };
         match selected {
             Ok(paths) if paths.is_empty() => done(Ok(None)),
-            Ok(paths) if paths.len() <= count && (multiple || paths.len() == 1) => {
+            Ok(paths) if fits(paths.len()) => {
                 let deliver = done.clone();
                 let work = move || {
                     let batch = if folder {
@@ -229,18 +234,37 @@ fn copy_folder(
     Ok(batch)
 }
 
-/// A file inside a folder that the person may not open, that another program has locked or that has
+/// A file inside a folder that the person may not read, that another program has locked or that has
 /// gone since the walk. A file whose download from the cloud fails is none of these.
 fn left_out(error: &io::Error) -> bool {
     const ERROR_SHARING_VIOLATION: i32 = 32;
+    const ERROR_LOCK_VIOLATION: i32 = 33;
     matches!(
         error.kind(),
         io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound
-    ) || cfg!(windows) && error.raw_os_error() == Some(ERROR_SHARING_VIOLATION)
+    ) || cfg!(windows)
+        && matches!(
+            error.raw_os_error(),
+            Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
+        )
+}
+
+/// Append the file at `path`, of at most `room` bytes.
+fn append(path: &Path, copy: &mut File, room: u64) -> io::Result<u64> {
+    let file = super::open_selection(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > room {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let size = io::copy(&mut file.take(room + 1), copy)?;
+    if size > room {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(size)
 }
 
 /// One unnamed file per selection. The page can name each slice only by its opaque path.
-/// `skips` leaves out a file that cannot be opened. Any other failure ends the import.
+/// `skips` leaves out each file that [`left_out`] names. Any other failure ends the import.
 fn copy(
     files: Vec<(PathBuf, String)>,
     skips: bool,
@@ -256,21 +280,16 @@ fn copy(
         if window.strong_count() == 0 {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        let file = match super::open_selection(&path) {
+        let size = match append(&path, &mut copy, limit - offset) {
             Err(why) if skips && left_out(&why) => {
                 eprintln!("A file input leaves out `{name}`: {why}");
+                // A lock can end the read after some bytes.
+                copy.set_len(offset)?;
+                copy.seek(io::SeekFrom::Start(offset))?;
                 continue;
             }
-            file => file?,
+            size => size?,
         };
-        let metadata = file.metadata()?;
-        if !metadata.is_file() || metadata.len() > limit - offset {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        let size = io::copy(&mut file.take(limit - offset + 1), &mut copy)?;
-        if size > limit - offset {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
         let id = format!("app:/tmp/picked/{key:016x}/{}", entries.len());
         let mime = filter::mime(name.rsplit('/').next().unwrap());
         fields.extend([id.clone(), name, mime, size.to_string()]);
@@ -338,4 +357,84 @@ fn the_file_button_shows_its_selection_without_a_text_editor() {
     rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
     assert_eq!(files.finish(&mut display.host).unwrap(), None);
     assert_eq!(display.host.field_text(node), "Cargo.toml");
+}
+
+#[test]
+fn a_full_window_still_takes_a_folder_without_a_match() {
+    use crate::{Display, Input};
+    let plan = contract::compile(
+        "component App:\n  view:\n    input type=\"file\" webkitdirectory=true accept=\".csv\" aria-label=\"Open\" testId=\"pick\"\n",
+    )
+    .unwrap();
+    let mut display = Display::with_calls(plan, (), (320, 200), 96, || {}).unwrap();
+    display
+        .dispatch(Input::Expose, |frame, _| Ok(frame))
+        .unwrap();
+    let node = display.host.find("pick").unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let mut files = Files {
+        count: MAX_FILES,
+        ..Files::default()
+    };
+    let mut choose = || {
+        display.host.press(node).unwrap();
+        let dialog = files.take(&mut display.host).unwrap().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let folder = root.path().to_owned();
+        dialog.show(|_, _, _| Ok(vec![folder]), move || tx.send(()).unwrap());
+        rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        files.finish(&mut display.host).unwrap()
+    };
+    assert_eq!(choose(), None);
+    std::fs::write(root.path().join("a.csv"), "").unwrap();
+    assert_eq!(choose(), Some(Refused::Unreadable));
+}
+
+/// Windows locks bytes, so another program's lock shows when the file is read.
+#[cfg(windows)]
+#[test]
+fn a_folder_leaves_out_a_file_with_locked_bytes() {
+    let slot = Slot::default();
+    let root = tempfile::tempdir().unwrap();
+    let paths = ["a", "b", "c"].map(|name| root.path().join(name));
+    for path in &paths {
+        std::fs::write(path, path.file_name().unwrap().as_encoded_bytes()).unwrap();
+    }
+    let locked = File::options().write(true).open(&paths[1]).unwrap();
+    locked.lock().unwrap();
+    let files = named(paths.into()).unwrap();
+    let window = Arc::downgrade(&slot);
+    assert!(copy(files.clone(), false, 9, &window).is_err());
+    let batch = copy(files, true, 9, &window).unwrap();
+    let spans: Vec<_> = batch.entries.iter().map(|(_, span)| span.clone()).collect();
+    assert_eq!(spans, [0..1, 1..2]);
+    assert_eq!(batch.copy.metadata().unwrap().len(), 2);
+}
+
+/// The attribute of a file in remote storage makes the host open it a second time.
+#[cfg(windows)]
+#[test]
+fn a_file_marked_as_remote_is_read_and_a_link_is_not() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_OFFLINE;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("remote");
+    let mut file = File::options()
+        .write(true)
+        .create_new(true)
+        .attributes(FILE_ATTRIBUTE_OFFLINE.0)
+        .open(&path)
+        .unwrap();
+    io::Write::write_all(&mut file, b"abc").unwrap();
+    drop(file);
+    let mut text = String::new();
+    let mut file = super::open_selection(&path).unwrap();
+    file.read_to_string(&mut text).unwrap();
+    assert_eq!(text, "abc");
+    // Only a developer or an administrator may create a symbolic link.
+    let link = root.path().join("link");
+    if std::os::windows::fs::symlink_file(&path, &link).is_ok() {
+        let link = super::open_selection(&link).unwrap();
+        assert!(!link.metadata().unwrap().is_file());
+    }
 }

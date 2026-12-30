@@ -1213,7 +1213,7 @@ The folder picker applies the `accept` list it opened with. No match gives an em
 
 On Linux, Windows, iOS and macOS the host matches files by name and skips symbolic links and unreadable entries. Choosing the root folder `/` or a whole Windows drive fails with `"copy-failed"`. Linux and Windows also skip names that are not valid Unicode, and log unreadable entries and names. The copies in one Linux or Windows window hold at most 512 MiB. Windows also [skips junctions and downloads cloud files](platforms/windows.md#choose-a-folder).
 
-On Android and Windows, use `multiple` to choose individual files.
+On Android, use `multiple` to choose individual files.
 
 On Windows, press the [file button](platforms/windows.md#what-windows-shows) to open the system dialog. It combines the extensions and media types in `accept` into one filter and also offers **All files**. The button shows the name or count of the files you chose. Closing the dialog without choosing a file runs only `cancel`.
 

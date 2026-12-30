@@ -69,20 +69,24 @@ pub(super) fn pattern(accept: &str) -> String {
 /// The files of a folder that `accept` takes, by name. A list with no readable entry takes all.
 pub(super) fn matcher(accept: &str) -> impl Fn(&str) -> bool {
     let pattern = pattern(accept);
-    let families: Vec<_> = accept
+    let kinds: Vec<_> = accept
         .split(',')
         .map(|token| token.trim().to_lowercase())
         .filter(|token| file_filter(token))
-        .filter_map(|token| Some(token.strip_suffix('*')?.to_owned()))
         .collect();
+    let all = kinds.is_empty() || kinds.iter().any(|kind| kind == "*/*");
+    let typed = kinds.iter().any(|kind| !kind.starts_with('.'));
     move |name| {
         let name = name.to_lowercase();
-        pattern.is_empty()
-            || pattern.split(';').any(|glob| name.ends_with(&glob[1..]))
-            // The registry can know more pictures than the list above.
-            || !families.is_empty() && {
+        let mut ends = pattern.split(';').filter_map(|glob| glob.strip_prefix('*'));
+        all || ends.any(|end| name.ends_with(end))
+            // The registry can know more extensions of a type than the pattern has.
+            || typed && {
                 let mime = mime(&name);
-                families.iter().any(|family| mime.starts_with(family))
+                kinds.iter().any(|kind| match kind.strip_suffix('*') {
+                    Some(family) => mime.starts_with(family),
+                    None => mime == *kind,
+                })
             }
     }
 }
@@ -174,6 +178,8 @@ fn a_folder_takes_names_by_extension_type_and_family() {
         [true, false, false, false]
     );
     assert_eq!(takes(".tar.gz,text/csv", names), [false, true, true, false]);
+    // The type is unknown here, so no name has it.
+    assert_eq!(takes("application/x-unknown", names), [false; 4]);
     for all in ["", "nonsense", ".csv,*/*"] {
         assert_eq!(takes(all, names), [true; 4]);
     }

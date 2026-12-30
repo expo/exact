@@ -283,10 +283,39 @@ fn a_folder_button_hands_over_the_matching_files_with_their_paths() {
     for i in 0..=MAX_FILES {
         std::fs::File::create(many.join(format!("{i}.png"))).unwrap();
     }
-    choose(&mut page, many, " too-many-files");
+    choose(&mut page, many.clone(), " too-many-files");
     let drive = album.ancestors().last().unwrap().to_owned();
     choose(&mut page, drive, " copy-failed");
     assert_eq!(page.host.field_text(node), "empty");
+
+    // Without a listener the window says why.
+    let source = PAGE.replace(" multiple", " webkitdirectory=true");
+    let mut page = open(&source.replace(" error=failed", ""));
+    click(&mut page, "files");
+    let dialog = files.take(&mut page.host).unwrap().unwrap();
+    let (tx, rx) = mpsc::channel();
+    dialog.show(|_, _, _| Ok(vec![many]), move || tx.send(()).unwrap());
+    rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(
+        files.finish(&mut page.host).unwrap(),
+        Some(Refused::TooMany)
+    );
+}
+
+#[test]
+fn a_button_with_an_empty_label_says_what_it_takes() {
+    let face = |label: &str, folder: bool| {
+        let page = open(&format!(
+            r#"component App:
+  state label = "{label}"
+  view:
+    input type="file" webkitdirectory={folder} aria-label=label testId="files"
+"#
+        ));
+        colours(&page, bounds(&page, "files"))
+    };
+    assert_eq!(face("", false), face("Choose file", false));
+    assert_eq!(face("", true), face("Choose folder", true));
 }
 
 #[cfg(unix)]

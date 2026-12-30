@@ -574,7 +574,7 @@ component Album:
       text problem
 ```
 
-Windows skips symbolic links and junctions, so nothing outside the folder is read. It also skips a file that the person may not open or that another program has locked. Choose a folder inside a drive: a whole drive such as `D:\` has no name for `relativePath` to begin with and fails with `"copy-failed"`.
+Windows skips symbolic links and junctions, so nothing outside the folder is read. It also skips a file that the person may not read or that another program has locked. Choose a folder inside a drive: a whole drive such as `D:\` has no name for `relativePath` to begin with and fails with `"copy-failed"`.
 
 A file that is only in the cloud, for example in OneDrive, counts as part of the folder. Windows downloads each one that matches `accept` when the app copies it, so a large folder can take a while. If a download fails, the app gets no files and `error` receives `"copy-failed"`.
 

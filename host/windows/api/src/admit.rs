@@ -304,6 +304,7 @@ const STANDARD: &[&str] = &[
     "scrollMetrics",
     "headers on a page GET",
     "the turn of the display",
+    "a folder in a file input",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
