@@ -5,13 +5,15 @@ use exact_game_asset::model_picture::{self, Encoding, CLASSES};
 use exact_game_asset::AssetBundle;
 use exact_game_core::math;
 
-/// Decodes a PNG once, refusing its dimensions before allocating its pixels,
+pub(crate) const JPEG_SIGNATURE: [u8; 2] = [0xff, 0xd8];
+
+/// Decodes a PNG or JPEG once, refusing its dimensions before allocating its pixels,
 /// and emits a version-1 uncompressed RGBA8 mip chain.
 pub fn bake(bytes: &[u8], srgb: bool, seeds: Seeds) -> Result<Vec<u8>, Fault> {
     bake_encoded(bytes, srgb, Encoding::Rgba8, seeds)
 }
 
-/// Decodes a PNG (or validates a bounded pre-encoded KTX2 matching `encoding`)
+/// Decodes a PNG or JPEG (or validates a bounded pre-encoded KTX2 matching `encoding`)
 /// and emits a validated `EXAR` v1 (RGBA8) or v2 (ASTC 4×4, ASTC 8×8, BC7) mip chain.
 pub fn bake_encoded(
     bytes: &[u8],
@@ -40,7 +42,7 @@ pub fn bake_ktx2(bytes: &[u8], srgb: bool) -> Result<Vec<u8>, Fault> {
     compress::ingest_ktx2(bytes, srgb).map(|(_, record)| record)
 }
 
-/// Decodes a PNG and resamples its complete RGBA8 mip chain (exact IEEE `f32`,
+/// Decodes a PNG or JPEG and resamples its complete RGBA8 mip chain (exact IEEE `f32`,
 /// no FMA, `exact_game_core::math::powf`) so multiple encodings share one decode.
 pub(crate) fn build_rgba_chain(
     bytes: &[u8],
@@ -64,8 +66,59 @@ fn picture_fault(why: String) -> Fault {
     Fault::new(
         "A-model-picture",
         why,
-        "export a PNG of at most 1024 pixels on either side",
+        "export a PNG or an embedded JPEG of at most 1024 pixels on either side",
     )
+}
+
+fn size_class(width: u32, height: u32) -> Result<u32, Fault> {
+    CLASSES
+        .into_iter()
+        .find(|n| width.max(height) <= *n)
+        .ok_or_else(|| picture_fault("picture exceeds the largest size class".into()))
+}
+
+fn jpeg(bytes: &[u8]) -> Result<(png::Image, u32), Fault> {
+    use zune_jpeg::zune_core::{
+        bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions,
+    };
+    // The decoder can recover a partial frame even in strict mode.
+    if !bytes.ends_with(&[0xff, 0xd9]) {
+        return Err(picture_fault("JPEG is missing its end marker".into()));
+    }
+    let limit = CLASSES[CLASSES.len() - 1] as usize;
+    let options = DecoderOptions::default()
+        .set_max_width(limit)
+        .set_max_height(limit)
+        .set_strict_mode(true)
+        .jpeg_set_out_colorspace(ColorSpace::RGBA);
+    let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), options);
+    decoder.decode_headers().map_err(|_| {
+        picture_fault(format!(
+            "expected a JPEG header within the largest size class ({limit} pixels per side)"
+        ))
+    })?;
+    let (w, h) = decoder
+        .dimensions()
+        .ok_or_else(|| picture_fault("missing JPEG dimensions".into()))?;
+    let (width, height) = (w as u32, h as u32);
+    if width == 0 || height == 0 {
+        return Err(picture_fault("JPEG has a zero width or height".into()));
+    }
+    let size = size_class(width, height)?;
+    let rgba = decoder
+        .decode()
+        .map_err(|_| picture_fault("invalid JPEG data".into()))?;
+    if rgba.len() != w * h * 4 {
+        return Err(picture_fault("invalid JPEG pixel count".into()));
+    }
+    Ok((
+        png::Image {
+            width,
+            height,
+            rgba,
+        },
+        size,
+    ))
 }
 
 fn first_level(
@@ -73,12 +126,14 @@ fn first_level(
     srgb: bool,
     seeds: Seeds,
 ) -> Result<(u32, Vec<u8>, [f32; 256]), Fault> {
-    let [width, height] = png::size(bytes, seeds).map_err(picture_fault)?;
-    let size = CLASSES
-        .into_iter()
-        .find(|n| width.max(height) <= *n)
-        .ok_or_else(|| picture_fault("picture exceeds the largest size class".into()))?;
-    let img = png::decode(bytes, seeds).map_err(picture_fault)?;
+    let (img, size) = if bytes.starts_with(&JPEG_SIGNATURE) {
+        jpeg(bytes)?
+    } else {
+        let [width, height] = png::size(bytes, seeds).map_err(picture_fault)?;
+        let size = size_class(width, height)?;
+        (png::decode(bytes, seeds).map_err(picture_fault)?, size)
+    };
+    let (width, height) = (img.width, img.height);
     let linear: [f32; 256] = std::array::from_fn(|i| {
         let s = i as f32 / 255.0;
         if !srgb {
@@ -137,7 +192,7 @@ fn resample(pixels: &[u8], source: [u32; 2], size: u32, linear: &[f32; 256]) -> 
     out
 }
 
-/// Decodes a PNG once, generates a linear-light mip chain, and encodes every mip
+/// Decodes a PNG or JPEG once, generates a linear-light mip chain, and encodes every mip
 /// level as deterministic pure-integer ASTC 4x4 LDR (`Encoding::Astc4x4`, LLP 1226.001 D2).
 pub fn bake_astc4x4(bytes: &[u8], srgb: bool, seeds: Seeds) -> Result<Vec<u8>, Fault> {
     let (size, mut level, linear) = first_level(bytes, srgb, seeds)?;

@@ -93,6 +93,8 @@ mod glossy;
 mod glow;
 #[path = "ibl_and_surface_fx.rs"]
 mod ibl_and_surface_fx;
+#[path = "joint_turns.rs"]
+mod joint_turns;
 #[path = "light.rs"]
 mod light;
 #[path = "lobe.rs"]

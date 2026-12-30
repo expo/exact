@@ -61,12 +61,17 @@ fn a_card_measured_anew_leaves_its_grid_to_the_fast_solver() {
 /// The least height keeps the row from laying out a line alone.
 #[test]
 fn a_card_measured_anew_leaves_its_wrapping_row_to_the_fast_solver() {
+    let [mut row, card] = wrapping();
+    row.min_size[1] = px(1.);
+    assert_only_the_card_measured_anew_goes_up(&row, &card);
+}
+
+fn wrapping() -> [BoxStyle; 2] {
     let mut row = flex(FlexDirection::Row);
     row.flex_wrap = FlexWrap::Wrap;
-    row.min_size[1] = px(1.);
     let mut card = column();
     card.size[0] = px(100.);
-    assert_only_the_card_measured_anew_goes_up(&row, &card);
+    [row, card]
 }
 
 /// The card grows itself, alone and in one turn with another card.
@@ -82,6 +87,66 @@ fn a_card_measured_anew_grows_in_its_row() {
             let mut edits = edits.clone();
             edits.extend([4, 2, 3, 5].map(grows));
             assert_fresh(page(grid(Display::Grid, 3), column()), &edits);
+        }
+    }
+}
+
+/// Empty cards have a line of their own without a height, so the next line has the same top. One of
+/// them gets a height. Then a card of the next line is hidden, which has no place in a line.
+#[test]
+fn a_line_of_a_wrapping_row_without_a_height_is_not_the_next_one() {
+    let [mut row, card] = wrapping();
+    row.size[0] = px(230.);
+    let changed = |change: &dyn Fn(&mut BoxStyle)| {
+        let mut row = row.clone();
+        change(&mut row);
+        row
+    };
+    let rows = [
+        row.clone(),
+        changed(&|s| s.align_items = AlignItems::FlexStart),
+        changed(&|s| s.justify_content = JustifyContent::Center),
+        changed(&|s| s.justify_content = JustifyContent::FlexEnd),
+        changed(&|s| s.gap[0] = px(40.)),
+    ];
+    // The width of the empty cards, the right margin of the last one, and the width and the left
+    // margin of the card after them.
+    let lines = [
+        (0., 200., 200., 5.),
+        (20., 100., 200., 30.),
+        (0., 40., 200., 0.),
+    ];
+    for row in &rows {
+        for (empty, beside, width, before) in lines {
+            for count in [1, 3] {
+                let wide = |width| BoxStyle {
+                    size: [px(width), LengthValue::Auto],
+                    flex_shrink: 0.,
+                    ..card.clone()
+                };
+                let words = || text(style(Display::Block), 1);
+                let high = |height| sized(LengthValue::Auto, px(height));
+                let mut cards = vec![node(wide(empty), vec![node(high(0.), vec![])]); count];
+                cards[count - 1].0.margin[1] = px(beside);
+                let mut next = wide(width);
+                next.margin[3] = px(before);
+                cards.push(node(next, vec![words(), words()]));
+                cards.extend((0..14).map(|_| node(card.clone(), vec![words()])));
+                // 0 page > 1 row > { 2 empty > 3, ..., next > { text, text }, card > text, ... }
+                let next = 2 + 2 * count;
+                let height = |h| Edit::Style(3, high(h));
+                let edits = [
+                    height(30.),
+                    height(0.),
+                    Edit::AtOnce(vec![Edit::Text(next + 1, 9), height(30.)]),
+                    Edit::Text(next + 4, 5),
+                    Edit::Style(next + 3, style(Display::None)),
+                    Edit::Text(next + 1, 3),
+                    Edit::Text(next + 6, 7),
+                ];
+                let page = node(column(), vec![node(row.clone(), cards)]);
+                assert_fresh(page, &edits);
+            }
         }
     }
 }

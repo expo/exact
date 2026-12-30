@@ -170,13 +170,11 @@ pub(super) fn lower_ops(
                                 yes.js.clone()
                             } else if staged {
                                 let mut names = String::new();
-                                if condition.subject.is_none() {
-                                    for (out, result, tail) in [
-                                        (&mut yes_statements, &mut yes.js, join.check),
-                                        (&mut no_statements, &mut no.js, no_check),
-                                    ] {
-                                        checked_arm(out, result, join.prefix, tail, &mut names);
-                                    }
+                                for (out, result, tail) in [
+                                    (&mut yes_statements, &mut yes.js, join.check),
+                                    (&mut no_statements, &mut no.js, no_check),
+                                ] {
+                                    checked_arm(out, result, join.prefix, tail, &mut names);
                                 }
                                 // A name beyond the shorter arm's range is free in that
                                 // arm. Let it write directly to the longer arm's result.

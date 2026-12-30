@@ -9,7 +9,7 @@ use exact_game_core::Game;
 use exact_game_core::PointerPhase;
 use exact_game_input::PointerButton;
 use exact_game_native::{shared, Display, Event, Gpu, Next, Note, Renewal, Seed, Side};
-use exact_game_native::{Summary, World, VIEW};
+use exact_game_native::{Summary, Wake, World, VIEW};
 use exact_gpu_device::Presentation;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
@@ -395,6 +395,132 @@ fn on_display<G: Game<Args = DriftArgs>>(
     Ok((count, summary, holding))
 }
 
+#[test]
+fn frame_limit_retries_a_busy_display_after_one_period() -> Check {
+    let count = Count::default();
+    count.missed.store(1, Ordering::SeqCst);
+    let mut world = world_moving(None, &count)?;
+    world.max_fps(|_, _| 5);
+    world.apply(Event::Period(TICK))?;
+    assert_eq!(world.turn(Duration::ZERO)?, Next::Sleep(TICK));
+    world.turn(TICK)?;
+    assert_eq!(count.presented(), 1);
+    Ok(())
+}
+
+fn capped(
+    time: Simulated,
+    mailbox: bool,
+    period: Duration,
+    rate: fn(&exact_game_core::Sim, bool) -> u32,
+) -> Result<(Count, Summary), String> {
+    let count = Count {
+        now: Some(time.now.clone()),
+        vsync: Some(period),
+        mailbox,
+        ..Count::default()
+    };
+    let mut options = drift_as::<Marked<20>>(DriftArgs::default());
+    options.bindings = None;
+    let mut world = world_of(options, None, Box::new(count.clone()))?;
+    world.apply(Event::Period(period))?;
+    world.session.advance(1)?;
+    world.timing = true;
+    world.max_fps(rate);
+    Ok((count, simulate(world, time)?))
+}
+
+#[test]
+fn frame_limit_collects_motion_until_focus_changes_or_the_window_closes() -> Check {
+    let ms = Duration::from_millis;
+    let mut script: Vec<_> = (1..40)
+        .map(|x| (ms(x), Event::Pointer([x as f64, 0.], PointerPhase::Move)))
+        .collect();
+    script.push((ms(40), Event::Focus(false)));
+    let (count, summary) = capped(Simulated::new(ms(45), script), true, TICK, |_, focused| {
+        if focused {
+            5
+        } else {
+            30
+        }
+    })?;
+    assert_eq!(summary.turns, 2);
+    assert_eq!(*count.at.lock().unwrap(), [ms(0), ms(40)]);
+    Ok(())
+}
+
+#[test]
+fn frame_limit_lifted_on_a_tick_draws_at_that_tick() -> Check {
+    let ms = Duration::from_millis;
+    for mailbox in [true, false] {
+        let (count, _) = capped(Simulated::new(ms(51), vec![]), mailbox, ms(5), |sim, _| {
+            if sim.tick().0 < 2 {
+                5
+            } else {
+                0
+            }
+        })?;
+        assert_eq!(*count.at.lock().unwrap(), [ms(0), ms(50)]);
+    }
+    Ok(())
+}
+
+#[test]
+fn frame_limit_keeps_the_schedule_when_timers_run_late() -> Check {
+    for mailbox in [false, true] {
+        let mut time = Simulated::new(Duration::from_secs(1), vec![]);
+        time.late = Duration::from_millis(1);
+        let (count, _) = capped(time, mailbox, TICK, |_, _| 30)?;
+        assert_eq!(count.presented(), 30);
+        assert_eq!(
+            count.at.lock().unwrap()[29],
+            Duration::from_nanos(if mailbox { 33_333_334 } else { 33_333_333 }) * 29
+                + Duration::from_millis(1)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn frame_limits_follow_focus_and_game_settings_without_delaying_ticks() -> Check {
+    let ms = Duration::from_millis;
+    for mailbox in [false, true] {
+        let time = Simulated::new(
+            ms(1000),
+            vec![
+                (ms(200), Event::Focus(false)),
+                (ms(450), Event::Focus(true)),
+            ],
+        );
+        let (count, summary) = capped(time, mailbox, ms(5), |sim, focused| {
+            if !focused {
+                5
+            } else if sim.tick().0 < 10 {
+                20
+            } else if sim.tick().0 < 15 {
+                10
+            } else {
+                0
+            }
+        })?;
+        let frames = [
+            count.between(ms(0), ms(200)),
+            count.between(ms(200), ms(450)),
+            count.between(ms(450), ms(700)),
+            count.between(ms(700), ms(1000)),
+        ];
+        assert_eq!(summary.ticks, 20);
+        assert_eq!(frames, [4, 1, 3, 60], "mailbox={mailbox}");
+        assert_eq!(count.unheld.load(Ordering::SeqCst), 0);
+        // FIFO releases an early texture on focus loss and one at close.
+        assert_eq!(
+            count.acquires.load(Ordering::SeqCst),
+            summary.frames + 2 * u64::from(!mailbox)
+        );
+    }
+    Ok(())
+}
+
 type Half = Marked<30>;
 
 fn paced(seed: Option<Seed>) -> Check {
@@ -725,6 +851,45 @@ fn seeded_play_that_keeps_every_frames_times_is_refused() {
 }
 
 // 14 (of the fixes). At rest the loop blocks: turns follow events, not time.
+
+#[test]
+fn a_consumer_can_request_a_tick_from_rest() -> Check {
+    let count = Count::default();
+    let mut world = world(STILL, None, Box::new(count.clone()))?;
+    let mut now = Duration::ZERO;
+    settle(&mut world, &mut now)?;
+    let frames = count.frames();
+    let before = world.sim().tick().0;
+    let (events, rx) = mpsc::channel();
+    let events = Arc::new(events);
+    let wake = Wake::new(&events);
+    now += Duration::from_secs(30);
+    let reader = world.reader();
+    let (sent, taken) = mpsc::channel();
+    world.consume(
+        reader,
+        Box::new(
+            move |sim: &exact_game_core::Sim, _: exact_game_session::Unread<'_>| {
+                sent.send(sim.tick().0).unwrap();
+            },
+        ),
+    );
+    assert!(wake.wake());
+    world.apply(rx.try_recv().unwrap())?;
+    assert_eq!(taken.try_recv().unwrap(), before);
+    assert_eq!(world.turn(now)?, Next::Wait);
+    for _ in 0..2 {
+        assert!(wake.request_tick());
+        world.apply(rx.try_recv().unwrap())?;
+    }
+    settle(&mut world, &mut now)?;
+    assert_eq!(world.sim().tick().0, before + 1);
+    assert_eq!(count.frames(), frames);
+    assert_eq!(taken.try_iter().last(), Some(before + 1));
+    drop(events);
+    assert!(!wake.request_tick());
+    Ok(())
+}
 
 fn blocks(seed: Option<Seed>) -> Check {
     // The bound, stated before the run: at most one turn and one idle turn an
@@ -1143,4 +1308,28 @@ fn suspension_forgets_held_buttons_like_focus_loss() {
         Event::Close,
     ];
     assert_eq!(got, want);
+}
+
+#[test]
+fn frame_limit_suspend_interrupts_the_wait() -> Check {
+    let ms = Duration::from_millis;
+    let time = Simulated::new(ms(30), vec![(ms(10), Event::Suspend(true))]);
+    let (_, summary) = capped(time, false, TICK, |_, _| 5)?;
+    assert_eq!(skipped(&summary, "suspended"), 1);
+    Ok(())
+}
+
+#[test]
+fn frame_limit_resume_keeps_window_focus() -> Check {
+    let ms = Duration::from_millis;
+    let time = Simulated::new(
+        ms(130),
+        vec![
+            (ms(10), Event::Suspend(true)),
+            (ms(80), Event::Suspend(false)),
+        ],
+    );
+    let (count, _) = capped(time, false, TICK, |_, focused| if focused { 10 } else { 1 })?;
+    assert_eq!(count.presented(), 2);
+    Ok(())
 }
