@@ -61,8 +61,8 @@ impl ColdObs {
         let mut space = arena.with_space(self.fragment, |_, space| *space);
         space.fixed[1] = None;
         space.available[1] = Available::MaxContent;
-        if self.parent_solver == Solver::Grid {
-            // The row has no height yet.
+        if self.parent_solver == Solver::Grid || self.content_before_height {
+            // The row or the column has no height yet.
             space.percent_basis[1] = None;
         }
         space
@@ -106,6 +106,16 @@ impl<T: LayoutTree> Asking<'_, T> {
         for &(layout, run, at_once) in measured {
             let known = noted.entry(layout).or_insert((0, false));
             *known = (run.max(known.0), at_once || known.1);
+        }
+        // Where the column around an item was being measured itself, the item's record from then
+        // names the run. It has no mark of its own, but the item's last record has.
+        let unnamed = noted.values().any(|known| known.0 == 0);
+        if unnamed && records.iter().any(|rec| rec.content_before_height) {
+            for rec in records {
+                if let (Some(run), Some(known)) = (rec.child_run, noted.get_mut(&rec.fragment)) {
+                    known.0 = run.get().max(known.0);
+                }
+            }
         }
         let at_once = |layout| noted.get(&layout).is_some_and(|known| known.1);
         // What these runs asked is written under their own serials, or a later run of the box has taken

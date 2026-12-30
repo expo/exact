@@ -203,20 +203,25 @@ fn an_edit_stays_in_the_only_item_that_shrinks() {
         assert_fresh(page, &edits)[0][1..].to_vec()
     };
     for display in [Display::Block, Display::Flex] {
-        let shrinks = shrinking(display, 1.);
-        let work = row_with(&shrinks, 1);
-        assert_eq!(work, row_with(&shrinks, 9), "{display:?}");
-        let given = BoxStyle {
-            flex_shrink: 0.,
-            size: [px(120.), LengthValue::Auto],
-            ..shrinks
-        };
-        let given = row_with(&given, 1);
-        let least = work
-            .iter()
-            .zip(&given)
-            .all(|(work, given)| *work <= given + 1);
-        assert!(least, "{display:?}: {work:?} {given:?}");
+        for flex_grow in [0., 1.] {
+            let shrinks = BoxStyle {
+                flex_grow,
+                ..shrinking(display, 1.)
+            };
+            let work = row_with(&shrinks, 1);
+            assert_eq!(work, row_with(&shrinks, 9), "{display:?} {flex_grow}");
+            let given = BoxStyle {
+                flex_shrink: 0.,
+                size: [px(120.), LengthValue::Auto],
+                ..shrinks
+            };
+            let given = row_with(&given, 1);
+            let least = work
+                .iter()
+                .zip(&given)
+                .all(|(work, given)| *work <= given + 1);
+            assert!(least, "{display:?} {flex_grow}: {work:?} {given:?}");
+        }
     }
 }
 

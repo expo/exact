@@ -334,6 +334,19 @@ fn solve_simple_flex_items(
                 {
                     it.set_obs_content_main(true);
                     grower = Some(n);
+                } else if a == 1 {
+                    // Measured only here, the boxes in it would be laid out twice at each level.
+                    let id = line::content_height_before(it, n, prev, m, space.env, ctx, cold)?;
+                    guard.set(n, id);
+                    it.set_obs_content_main(true);
+                    it.set_needs_auto_min(false);
+                    it.set_reads_definite_main(info_may_read_basis(&cinfo, 1));
+                    let settled = it.read_layout(ctx.arena, id, cs);
+                    if !settled || it.prebuilt_proof == HeightProof::Unproved {
+                        return None;
+                    }
+                    let height = it.prebuilt_size[1];
+                    min_content_main = content_minimum(height, size[1], max[1], edges[1]);
                 } else {
                     min_content_main = line::auto_min_for_opt_base(
                         base, it, grows, m, space.env, ctx, cold, budget, depth,
@@ -368,10 +381,8 @@ fn solve_simple_flex_items(
                 // An abs-only Block child has zero in-flow content width.
                 it.set_needs_auto_min(false);
                 ZERO
-            } else if a == 0 && cs.flex_grow > 0. && !automatic_min {
-                let max_w = if cs.display == Display::Flex {
-                    row_item_content_width(it, m, space.env, ctx, cold, budget, depth)?
-                } else if cs.display == Display::Grid {
+            } else if a == 0 && cs.flex_grow > 0. {
+                let max_w = if cs.display == Display::Grid {
                     cold_path();
                     let input = IntrinsicInput {
                         writing: Writing::default(),
@@ -387,7 +398,7 @@ fn solve_simple_flex_items(
                     let sizes = cold.try_widths(Display::Grid, input, U::MAX, &child, 0, budget)?;
                     it.reads_widest(sizes.max_content)
                 } else {
-                    return None;
+                    row_item_content_width(it, m, space.env, ctx, cold, budget, depth)?
                 };
                 it.set_base_clamped(max[0].is_some_and(|m| max_w >= m));
                 (max_w - edges[0]).max(ZERO)

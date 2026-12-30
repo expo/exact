@@ -287,6 +287,7 @@ pub(super) fn record_flex_child_obs(
             true => ContentHeight::Asked,
             false => ContentHeight::Unread,
         },
+        content_before_height: a == 1 && it.is_container() && it.basis_definite(),
         intrinsic_sizes,
         max_content_only: !allows && (it.min_deferred() || widest),
         allows,

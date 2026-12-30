@@ -11,7 +11,7 @@ use exact_layout::*;
 /// The item's layout in `child_space` from its container's previous layout or the cache.
 /// Without one, its layout in that previous layout.
 #[inline(never)]
-fn earlier_layout(
+pub(super) fn earlier_layout(
     it: &mut SimpleItem,
     info: &NodeInfo<'_>,
     idx: usize,
