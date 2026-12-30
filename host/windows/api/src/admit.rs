@@ -97,6 +97,7 @@ const PROPS: &[PropId] = {
         AccessibilityRole,
         AccessibilityHeadingLevel,
         AccessibilityElementsHidden,
+        AccessibilityOrientation,
         AccessibilityChecked,
         Checked,
         Min,
@@ -118,6 +119,7 @@ const PROPS: &[PropId] = {
         ListRows,
         ListItemKey,
         EstimatedItemHeight,
+        EstimatedItemWidth,
         ReachMargin,
         Command,
         Commandfor,
@@ -1203,6 +1205,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         || frames
         || fonts
         || report.scales
+        || exact_core_plan::key_groups(plan)
         || exact_core_plan::backdrops::has_blur(plan);
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();

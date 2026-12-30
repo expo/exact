@@ -3,6 +3,8 @@
 mod input;
 #[cfg(all(test, feature = "origin"))]
 mod tests;
+#[cfg(all(test, feature = "origin", feature = "context-menus"))]
+mod typing_tests;
 use crate::surface_worker as thread;
 #[cfg(all(test, feature = "origin"))]
 use thread::Message;
@@ -55,6 +57,9 @@ impl Output for Out {
     }
     fn describe(&self, text: String) {
         let _ = self.window.unbounded_send(Shown::Description(text));
+    }
+    fn caret(&self, place: [f32; 3]) {
+        let _ = self.window.unbounded_send(Shown::Caret(place));
     }
 }
 
@@ -263,6 +268,7 @@ impl Event {
 enum Shown {
     Picture(gdk::Texture),
     Description(String),
+    Caret([f32; 3]),
 }
 
 /// A surface as its window keeps it. The state itself is on the surface's thread.
@@ -279,6 +285,10 @@ struct Live {
     pans: Cell<u32>,
     held: RefCell<input::Held>,
     composer: input::Composer,
+    /// Set for a canvas with `inputmode="text"`.
+    typing: RefCell<Option<Rc<input::Typing>>>,
+    /// The left edge, the top and the height of the text cursor in points.
+    caret: Cell<Option<[f32; 3]>>,
 }
 impl Live {
     async fn follow(live: Rc<Self>, mut shown: UnboundedReceiver<Shown>) {
@@ -297,6 +307,10 @@ impl Live {
                         view.update_property(&[Property::Description(&text)]);
                     }
                     live.description.replace(Some(text));
+                }
+                Shown::Caret(place) => {
+                    live.caret.set(Some(place));
+                    live.place_caret();
                 }
             }
         }
@@ -407,6 +421,8 @@ impl App {
             pans: Cell::default(),
             held: RefCell::default(),
             composer: Default::default(),
+            typing: RefCell::default(),
+            caret: Cell::default(),
         });
         if runs {
             glib::MainContext::default().spawn_local(Live::follow(live.clone(), shown));
@@ -468,8 +484,7 @@ impl WidgetImpl for ViewData {
             let painted = clock.connect_after_paint(move |clock| {
                 let Some(view) = weak.upgrade() else { return };
                 // It also does when the canvas only moves.
-                let bounds = view.imp().bounds();
-                if view.imp().placed.replace(bounds) != bounds {
+                if view.imp().place() {
                     view.queue_draw();
                 }
                 if view.imp().snapped.replace(false) {
@@ -519,10 +534,9 @@ impl WidgetImpl for ViewData {
     fn snapshot(&self, frame: &gtk4::Snapshot) {
         // The scale can change without a new layout.
         self.resize();
-        let bounds = self.bounds();
-        self.placed.set(bounds);
+        self.place();
         if let Some(picture) = self.live().and_then(|live| live.picture.borrow().clone()) {
-            let [x, y, w, h] = bounds;
+            let [x, y, w, h] = self.placed.get();
             frame.append_texture(&picture, &graphene::Rect::new(x, y, w, h));
             self.snapped.set(true);
         }
@@ -534,6 +548,16 @@ impl ViewData {
     fn live(&self) -> Option<&Rc<Live>> {
         let live = self.live.get()?;
         (live.view.upgrade().as_ref() == Some(&*self.obj())).then_some(live)
+    }
+
+    /// Notes where the picture goes, and says whether that is a new place.
+    fn place(&self) -> bool {
+        let bounds = self.bounds();
+        let moved = self.placed.replace(bounds) != bounds;
+        if let Some(live) = self.live().filter(|_| moved) {
+            live.place_caret();
+        }
+        moved
     }
 
     /// The place and size of the picture in points. At a scale such as 1.25 the edges of a canvas
@@ -579,6 +603,10 @@ impl View {
         data.size.set((c.rect.w, c.rect.h));
         if let (Some(live), Some(packet)) = (data.live(), &c.drawn) {
             live.pans.set(packet.pans);
+            let preferences = c.meta.preferences.as_deref();
+            let mode = preferences.and_then(|p| p.input_mode.as_deref());
+            let types = mode.is_some_and(|mode| mode.eq_ignore_ascii_case("text"));
+            live.types(self, types && live.runs);
             // A clip at the edge of a canvas between two pixels cuts through the last one.
             self.set_overflow(if packet.clips || c.meta.height_owner {
                 Overflow::Hidden

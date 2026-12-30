@@ -381,7 +381,12 @@ pub(crate) fn saved_suggestions_refusal(plan: &Plan, target: &str) -> Option<Com
 
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
     let clicks = local::notification_clicks(plan);
-    let message = if clicks && !matches!(target, "ios" | "macos" | "web") {
+    let actions = local::reminds_with(plan, local::REMINDER_ACTIONS);
+    let message = if actions && !matches!(target, "ios" | "macos") {
+        format!("Remove actions from scheduleLocal on {target}. Only iOS and macOS support local reminder buttons.")
+    } else if actions && !clicks {
+        "Bind notificationclick on the root to receive scheduleLocal actions.".into()
+    } else if clicks && !matches!(target, "ios" | "macos" | "web") {
         format!("Remove notificationclick on {target}. Use tapUrl on Android and Linux. iOS, macOS and the web deliver reminder clicks.")
     } else if (clicks
         || matches!(target, "ios" | "macos") && local::hears_reminders(plan).is_some())
@@ -424,7 +429,7 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
             "android",
         )
     {
-        return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS and macOS. On `android`, `startVideoRecording` records with sound from start to end."));
+        return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS, macOS and the web. On `android`, `startVideoRecording` records with sound from start to end."));
     }
     if package == local::background::PACKAGE_ID
         && local::background::CALLS.contains(&operation)

@@ -6,7 +6,8 @@ pub enum Input<'a> {
     Wheel(Wheel),
     Pinch(Pinch),
     Key(Key<'a>),
-    /// An input method edits at the drawer's cursor.
+    /// An input method or a software keyboard edits at the drawer's cursor. A key that it takes is
+    /// no [`Input::Key`]. The canvas asks for edits with `inputmode="text"`.
     Edit(&'a Edit),
     /// Whether the surface's window takes input now. Before a loss, a held pointer is cancelled
     /// and every held key is released.
