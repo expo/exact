@@ -94,6 +94,8 @@ impl Context {
 pub type Fields = BTreeMap<String, Json>;
 /// The byte arguments of a call, which app.ts gives beside the others.
 type Bytes = BTreeMap<String, Vec<u8>>;
+/// Only `writePng` takes bytes, so an app without it links none of their code.
+const TAKES_BYTES: bool = cfg!(feature = "clipboard-image");
 
 /// The generated adapter converts fields to the provider's native argument type.
 pub trait Service: Send {
@@ -250,7 +252,7 @@ impl Session {
         if self.pending.contains_key(&key) {
             return Err("the module call has no answer yet".into());
         }
-        let admitted = if bytes.is_empty() {
+        let admitted = if !TAKES_BYTES || bytes.is_empty() {
             self.door.admit_call(
                 &mut self.leases,
                 &export.package,
@@ -286,7 +288,7 @@ impl Session {
             }
             // The length is all that the door checks of bytes.
             exact_module_door::DoorError::InvalidArgument { field, .. }
-                if bytes.contains_key(&field) =>
+                if TAKES_BYTES && bytes.contains_key(&field) =>
             {
                 "PAYLOAD_TOO_LARGE".to_owned()
             }
@@ -788,7 +790,11 @@ impl Gate {
         let prepare = || {
             let export = export.ok_or("unknown module operation")?;
             let mut fields = export.arguments(args)?;
-            let bytes = export.take_bytes(&mut fields, given)?;
+            let bytes = if TAKES_BYTES {
+                export.take_bytes(&mut fields, given)?
+            } else {
+                Bytes::new()
+            };
             #[cfg(feature = "notifications")]
             if export.package == NOTIFICATIONS {
                 notifications::validate(&fields, self.destinations.as_deref())?;

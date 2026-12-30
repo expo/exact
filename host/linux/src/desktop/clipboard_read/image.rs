@@ -50,14 +50,14 @@ impl Pictures {
 
     pub async fn write(&self, parent: &Window, request: &mut Presentation) -> Result<Json, String> {
         let turn = self.take();
-        let source = if request.operation == WRITE_PNG {
-            Source::Made(request.bytes.remove("png").unwrap_or_default())
+        let (source, code) = if request.operation == WRITE_PNG {
+            let png = request.bytes.remove("png").unwrap_or_default();
+            (Source::Made(png), "INVALID_PNG")
         } else {
             let name = request.arguments.get("source").and_then(Json::as_str);
-            self.source(name.unwrap_or_default())?
+            (self.source(name.unwrap_or_default())?, "INVALID_IMAGE")
         };
-        let png = gio::spawn_blocking(move || png(source)).await;
-        let png = png.map_err(|_| "INVALID_IMAGE")??;
+        let png = off_thread(code, move || png(source)).await?;
         if !request.live() || !parent.is_mapped() || !parent.is_active() {
             return Err(format!("{} requires the active window", request.operation));
         }
@@ -87,6 +87,14 @@ impl Pictures {
         };
         source.ok_or_else(|| "UNREADABLE_SOURCE".into())
     }
+}
+
+/// A decoder that panics refuses its picture with `code`.
+async fn off_thread(
+    code: &str,
+    work: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
+) -> Result<Vec<u8>, String> {
+    gio::spawn_blocking(work).await.map_err(|_| code)?
 }
 
 fn png(source: Source) -> Result<Vec<u8>, String> {
@@ -181,6 +189,29 @@ pub(super) mod tests {
         ] {
             let refused = pictures.source(name).and_then(png);
             assert_eq!(refused, Err(code.into()), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_png_with_too_many_pixels_is_too_large_and_a_damaged_one_is_invalid() {
+        let png = |width| {
+            let mut png = Vec::new();
+            let writer = png::Encoder::new(&mut png, width, 8000).write_header();
+            let mut writer = writer.unwrap();
+            writer.write_chunk(png::chunk::IDAT, &[0]).unwrap();
+            writer.finish().unwrap();
+            png
+        };
+        assert_eq!(made(&png(8001)), Err("PAYLOAD_TOO_LARGE".into()));
+        assert_eq!(made(&png(8000)), Err("INVALID_PNG".into()));
+    }
+
+    #[test]
+    fn a_decoder_that_panics_gives_the_code_of_its_call() {
+        for code in ["INVALID_PNG", "INVALID_IMAGE"] {
+            let refused = gtk4::glib::MainContext::new()
+                .block_on(off_thread(code, || panic!("a seeded decoder fault")));
+            assert_eq!(refused, Err(code.into()));
         }
     }
 

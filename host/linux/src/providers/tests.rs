@@ -285,7 +285,9 @@ pub(crate) fn clipboard_app(name: &str) -> (Plan, Vec<u8>, SessionGrants) {
 /// gives its bytes beside the text of the call.
 #[cfg(all(feature = "script", feature = "clipboard-image"))]
 pub(crate) fn picture_module() -> Vec<u8> {
-    let app = include_str!("../../../../modules/packages/clipboard/tests/picture/app.ts");
+    let app = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/clipboard/tests/picture/app.ts");
+    let app = std::fs::read_to_string(app).unwrap();
     let samples: Vec<_> = app
         .lines()
         .filter(|line| line.starts_with("const "))
@@ -297,7 +299,7 @@ function writePng({ png }) {
     return new Promise((resolve, reject) => {
         __exact_turn_host("@open", "");
         const args = JSON.stringify({ png: __exact_turn_host("@give", png) });
-        pending.set(__exact_turn_host("@exact/clipboard#writePng", args), [resolve, reject]);
+        pending.set(__exact_turn_host("{scope}/clipboard#writePng", args), [resolve, reject]);
     });
 }
 export async function copyPicture(sample) {
@@ -320,7 +322,7 @@ export function __exactLocalPump() {
     return true;
 }
 "#;
-    exact_js_ibex_compile::compile_module("app.ts", &bundle)
+    exact_js_ibex_compile::compile_module("app.ts", &bundle.replace("{scope}", "@exact"))
         .unwrap()
         .bytes
 }
