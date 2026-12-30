@@ -133,6 +133,13 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         native_tables, needs_date_picker, open_url_required, presentation, share_required,
         show_file_required, vocab::StyleId,
     };
+    if exact_core_plan::visibility::declared(plan) {
+        if let Some(issue) = link::android_presenter_refusals(plan)
+            .find(|r| r.key.starts_with("host.android.visibility"))
+        {
+            return Err(format!("{} {}", issue.message, issue.repair));
+        }
+    }
     let native = cfg!(exact_native);
     let reason = if !cfg!(exact_android_open_url) && open_url_required(plan) {
         "Android openURL requires --cfg exact_android_open_url"

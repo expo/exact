@@ -68,7 +68,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             let site = self.row_site(core, &host)?;
             if let Some(nav) = crate::native::with_bar::<SELECT, _>(next.nav.as_mut()) {
                 let update =
-                    crate::native::Navigation::extract(node, &host.row, site.1, &self.plan, None)?;
+                    crate::native::Navigation::extract(node, &host.row, site.1, &self.plan)?;
                 nav.apply(node, update);
             }
             if self.has_dialogs() {

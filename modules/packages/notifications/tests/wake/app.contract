@@ -1,0 +1,15 @@
+use pushmessage, PushMessage from "@exact/notifications"
+
+source refresh(id: string) -> string:
+  url "http://127.0.0.1:49721/{id}"
+  method "POST"
+
+component App:
+  state seen = ""
+  mutation result as shape string queue
+  action receive(e: PushMessage):
+    seen = seen + e.data
+    send result = refresh(e.data)
+  view:
+    column pushmessage=receive:
+      text seen

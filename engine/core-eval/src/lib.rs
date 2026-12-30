@@ -711,12 +711,13 @@ impl<'a> Frame<'a> {
             |s| s.pc as u32,
         )
     }
+    // An eager Trap can run its recursive drop code on every successful operand read.
     /// A table operand of a plan that may not be the one the body came from.
     #[inline]
     fn index(&self, s: &Step, len: usize) -> Result<u32, Trap> {
         (s.operand < len as u64)
             .then_some(s.operand as u32)
-            .ok_or(Trap::Malformed { pc: s.pc })
+            .ok_or_else(|| Trap::Malformed { pc: s.pc })
     }
     #[inline]
     fn arguments(&self, count: usize) -> Option<usize> {
@@ -740,13 +741,13 @@ impl<'a> Frame<'a> {
         if self.stack.len() == self.stack_base {
             return Err(Trap::StackUnderflow { pc });
         }
-        self.stack.pop().ok_or(Trap::StackUnderflow { pc })
+        self.stack.pop().ok_or_else(|| Trap::StackUnderflow { pc })
     }
     #[inline]
     fn top_mut(&mut self, pc: usize) -> Result<&mut Value, Trap> {
         self.stack[self.stack_base..]
             .last_mut()
-            .ok_or(Trap::StackUnderflow { pc })
+            .ok_or_else(|| Trap::StackUnderflow { pc })
     }
     fn active_callback(&self) -> Option<&callback::Callback> {
         self.callbacks[self.callback_base..].last()
@@ -930,8 +931,9 @@ pub mod op {
     }
     pub fn string(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let text = f.plan.strings.get(s.operand as usize);
-        f.stack
-            .push(Value::str(text.ok_or(Trap::Malformed { pc: s.pc })?));
+        f.stack.push(Value::str(
+            text.ok_or_else(|| Trap::Malformed { pc: s.pc })?,
+        ));
         Ok(())
     }
     pub fn load_slot(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
@@ -998,7 +1000,7 @@ pub mod op {
                 .scope
                 .cut(region)
                 .filter(|cut| *cut >= f.cut)
-                .ok_or(Trap::BadScope { pc, depth: 0 })?;
+                .ok_or_else(|| Trap::BadScope { pc, depth: 0 })?;
             #[cfg(exact_shared_derives)]
             if SHARE {
                 return shared::read(f, derive, region, cut, |f| derive_body(f, derive, cut, pc));
@@ -1020,7 +1022,10 @@ pub mod op {
         {
             f.fuel.deepest = f.fuel.deepest.max(f.depth + 1);
         }
-        let body = f.scope.executable(derive).ok_or(Trap::Malformed { pc })?;
+        let body = f
+            .scope
+            .executable(derive)
+            .ok_or_else(|| Trap::Malformed { pc })?;
         // A derive starts above the caller's values and suspended callbacks.
         // Whoever began the evaluation clears the storage, after a trap too.
         let mut child = Frame {
@@ -1329,7 +1334,7 @@ handlers! {
 /// (`NaN === NaN` is `false`, `-0.0 === 0.0` is `true`), structural lists/records/options,
 /// and exact UTF-16/UTF-8 strings. Returns `None` on mismatched value kinds.
 pub fn equal(a: &Value, b: &Value) -> Option<bool> {
-    expressions::compare(a, b, false)
+    expressions::compare::<false>(a, b)
 }
 
 /// Whether `a` and `b` are the same object: equal scalars (numbers by bits),
@@ -1351,7 +1356,16 @@ pub fn same(a: &Value, b: &Value) -> bool {
 
 /// Substitution preserves the sign of zero, including within records and lists.
 pub fn equivalent(a: &Value, b: &Value) -> bool {
-    expressions::compare(a, b, true) == Some(true)
+    expressions::compare::<true>(a, b) == Some(true)
+}
+
+fn any_number(value: &Value, test: impl Fn(f64) -> bool + Copy) -> bool {
+    match value {
+        Value::Number(n) => test(*n),
+        Value::List(items) | Value::Record(items) => items.iter().any(|v| any_number(v, test)),
+        Value::Option(Some(inner)) => any_number(inner, test),
+        _ => false,
+    }
 }
 
 /// A value as the core retains it: every NaN in it is the one NaN (LLP 1190 C10). A

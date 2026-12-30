@@ -131,6 +131,14 @@ impl<const SELECT: u32> Sites<SELECT> {
             && self.dialogs
     }
 
+    // A press can arrive before the host sees the next frame. Read the live row.
+    pub(crate) fn canvas_hidden(&self, row: &TextNode) -> bool {
+        self.columns.is_some_and(|c| {
+            c.visibility()
+                && (c.state)(&row.properties).authored.0 & exact_scene::state::DISPLAYNONE != 0
+        })
+    }
+
     pub fn new(
         shared: exact_core_plan::PlanRef,
         _uses: &exact_core_plan::Counts,
@@ -147,7 +155,6 @@ impl<const SELECT: u32> Sites<SELECT> {
         let hidden_text = SELECT & links.property_mask & exact_core_plan::HIDDEN_TEXT != 0
             && exact_core_plan::visibility::selected(_uses);
         // A node that carries its `visibility` keeps its kind while hidden.
-        #[cfg(not(exact_core_product))]
         let hidden_text = hidden_text && !links.carries_visibility();
         let order = if links.mounts_scene() {
             exact_core_plan::mount_order(plan, links.regions)

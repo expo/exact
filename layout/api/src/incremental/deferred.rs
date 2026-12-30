@@ -25,6 +25,10 @@ pub(crate) struct Deferred {
     /// While a resize that waited is recorded: the last run that its records can know of. What a
     /// later one asked was recorded at once, and stays.
     pub(crate) known: Option<u64>,
+    /// While a resize that waited is recorded: its root, and the epoch the root had then. The turn
+    /// can have given the root another style since, and what it asked before answers no question of
+    /// its next layout.
+    pub(crate) resized: Option<(NodeKey, Epoch)>,
     pub(crate) edits: Edits,
     /// The environment that the leaves answer in, if a driver tells it.
     env: Option<EnvRevision>,
@@ -657,11 +661,14 @@ impl<T: LayoutTree> Asking<'_, T> {
         let active = core::mem::replace(&mut state.txn.active, false);
         let before = core::mem::replace(&mut state.txn.run_before, start);
         state.deferred.known = Some(start);
+        let resize = state.deferred.waiting.last().unwrap();
+        let epoch = state.arena.with(resize.layout, |f| f.key.1);
+        state.deferred.resized = Some((resize.root, epoch));
         self.apply_records(&below, Shared(0, &[], None), None);
         self.state.deferred.known = Some(end);
         self.apply_records(&records, Shared(start, &[], None), None);
         let state = &mut *self.state;
-        state.deferred.known = None;
+        (state.deferred.known, state.deferred.resized) = (None, None);
         (state.txn.active, state.txn.run_before) = (active, before);
         for rec in below.iter().chain(&records).filter(|rec| rec.held) {
             state.arena.release(rec.fragment);
@@ -699,6 +706,8 @@ impl<T: LayoutTree> Asking<'_, T> {
             }
             let (runs, base) = (resize.runs.clone(), resize.runs.start);
             self.state.deferred.known = Some(base);
+            let epoch = self.state.arena.with(resize.layout, |f| f.key.1);
+            self.state.deferred.resized = Some((resize.root, epoch));
             self.apply_records(&resize.below, Shared(0, &[], None), None);
             if core::mem::take(&mut self.state.stands_anew) {
                 self.forget_standing(&resize);
@@ -713,7 +722,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             let before = core::mem::replace(&mut self.state.txn.run_before, base);
             self.state.deferred.known = Some(resize.runs.end);
             self.apply_records(&resize.records, shared, None);
-            self.state.deferred.known = None;
+            (self.state.deferred.known, self.state.deferred.resized) = (None, None);
             self.state.txn.run_before = before;
             #[cfg(debug_assertions)]
             self.state.assert_placed(&resize);
