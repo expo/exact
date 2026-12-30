@@ -19,7 +19,13 @@ impl List {
         };
         let compact = [height * 0.25, height * 0.35];
         let lead = if self.jump_buffer.is_some() {
-            compact
+            // At the end, spend the clipped lead above the viewport. A tall
+            // row there can change the first scroll back when measured.
+            if tall::ROWS && tail == 0. && self.options.estimate > compact[1] {
+                shifted(compact)
+            } else {
+                compact
+            }
         } else {
             self.lead_mult.map(|multiple| height * multiple)
         };
@@ -73,7 +79,7 @@ impl List {
             return window(lead);
         };
         if matches!(jump, JumpBuffer::Fixed) {
-            return window(compact);
+            return window(lead);
         }
         // Try a jump threshold on each side when both extensions can fit a row.
         let side = height * JUMP_THRESHOLD;
@@ -436,11 +442,50 @@ impl List {
         // Trading top padding for bottom padding can keep the total
         // height unchanged while moving every row.
         let extent = (index.leading(), index.scroll_extent());
+        #[cfg(exact_window_rotors)]
+        {
+            self.rotor_changed |= extent != before;
+        }
         Ok(WindowFeedback {
             offset: (self.offset + index.leading()).max(0.0),
             maximum: index.max_offset(height) + index.leading(),
             measured: measured && extent == before,
             edge,
         })
+    }
+}
+
+#[cfg(exact_window_rotors)]
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    pub fn published_rotor(&mut self, id: SlotId) {
+        if let Some((list, _)) = self.window_mut(id) {
+            list.rotor_changed = false;
+        }
+    }
+}
+
+impl crate::paint::Reader<'_> {
+    #[cfg(exact_window_rotors)]
+    pub fn rotor_changed(&self, id: SlotId) -> bool {
+        self.windows
+            .and_then(|w| w.get(id))
+            .is_some_and(|(list, _)| list.rotor_changed)
+    }
+
+    /// The index used for keyed reveals and the position of each displayed child.
+    /// A spacer occupies a child slot but has no row.
+    pub fn indexed_rows(
+        &self,
+        id: SlotId,
+    ) -> Option<(
+        core::cell::Ref<'_, SizeIndex>,
+        impl Iterator<Item = Option<usize>> + '_,
+    )> {
+        let list = self.windows?.get(id)?.0;
+        let children = list.mounted.iter().map(|mount| match mount.child {
+            Child::Row(i) => Some(i),
+            Child::Space(..) => None,
+        });
+        Some((list.index.borrow(), children))
     }
 }

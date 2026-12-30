@@ -179,6 +179,7 @@ impl super::Worlds {
                     messages: BTreeMap::new(),
                     worker: true,
                     mixer: false,
+                    shake: false,
                 });
             worlds.names.insert(name);
         }

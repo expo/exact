@@ -508,6 +508,10 @@ fn main() {
     if opens_any_plan() {
         println!("cargo:rustc-cfg=exact_list_pins");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_window_rotors)");
+    if opens_any_plan() && env::var_os("CARGO_CFG_EXACT_NATIVE").is_some() {
+        println!("cargo:rustc-cfg=exact_window_rotors");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     if opens_any_plan() {
         println!("cargo:rustc-cfg=exact_list_selection");

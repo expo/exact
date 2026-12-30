@@ -44,9 +44,17 @@ final class MacTabStrip: MacSegments {
       }
       group.axHidden = true
       let enabled = strip.acceptsFirstResponder
+      strip.applySize(row.size)
       strip.configure(snapshot, group, row.buttons, row.selection, hidden, radio: row.radio)
       if existing == nil || enabled != strip.acceptsFirstResponder { host.keyViewLoopDirty = true }
     }
+  }
+
+  private func applySize(_ size: NSControl.ControlSize) {
+    guard controlSize != size else { return }
+    controlSize = size
+    // The font observer would start another sync while this one is measuring the strip.
+    super.font = .systemFont(ofSize: NSFont.systemFontSize(for: size))
   }
 
   private func restoreButtons(in group: SceneBoxView) {
@@ -63,7 +71,7 @@ final class MacTabStrip: MacSegments {
   private static func tabs(
     in group: SceneBoxView, _ host: SessionView, _ snapshot: Snapshot, _ hidden: Bool
   )
-    -> (buttons: [SceneControlView], selection: Int, radio: Bool)?
+    -> (buttons: [SceneControlView], selection: Int, radio: Bool, size: NSControl.ControlSize)?
   {
     let role = snapshot.role(group.nodeId)
     let own: ExactSceneAuthored? = snapshot.row(group.nodeId, .authored)
@@ -77,6 +85,7 @@ final class MacTabStrip: MacSegments {
     guard children.count >= 2 else { return nil }
     var tabs: [SceneControlView] = []
     var selected: Int?
+    var size: UInt32?
     for child in children {
       guard let button = host.views[child] as? SceneControlView, button.superview === group,
         button.isPressable, !button.hasAuthoredPaint, !button.pointerEventsNone,
@@ -86,6 +95,12 @@ final class MacTabStrip: MacSegments {
         let node = snapshot.node(child), node.kind == SceneKind.button.rawValue,
         let authored: ExactSceneAuthored = snapshot.row(child, .authored)
       else { return nil }
+      if radio {
+        let raw = button.face?.faceSpec.controlSize ?? 0
+        let current = raw == 0 ? 3 : raw
+        if let size, size != current { return nil }
+        size = current
+      }
       let labels = snapshot.children(child)
       // AppKit draws a segment's template in its own ink. Another picture stays a button.
       guard labels.count == 1, let label = snapshot.node(labels[0]), label.width == 0,
@@ -94,8 +109,11 @@ final class MacTabStrip: MacSegments {
           ? button.axLabel == snapshot.text(labels[0]) : radio && button.symbol?.isTemplate == true
       else { return nil }
       if let previous = tabs.last?.frame {
-        guard abs(previous.maxX - button.frame.minX) <= 1, previous.minY == button.frame.minY,
-          previous.height == button.frame.height
+        let next = button.frame
+        let leftward = next.minX < previous.minX
+        guard abs(leftward ? next.maxX - previous.minX : previous.maxX - next.minX) <= 1,
+          tabs.count == 1 || leftward == (previous.minX < tabs[0].frame.minX),
+          previous.minY == next.minY, previous.height == next.height
         else { return nil }
       }
       if authored.state & mask != 0 {
@@ -104,7 +122,7 @@ final class MacTabStrip: MacSegments {
       }
       tabs.append(button)
     }
-    return selected.map { (tabs, $0, radio) }
+    return selected.map { (tabs, $0, radio, macControlSize(size ?? 0)) }
   }
 
   private func configure(
@@ -129,8 +147,13 @@ final class MacTabStrip: MacSegments {
     cell?.setAccessibilityIdentifier(group.axIdentifier)
     setAccessibilityLabel(group.axLabel)
     setAccessibilityIdentifier(group.axIdentifier)
+    // The direction of a row can differ from that of the system.
+    let leftward = tabs.last!.frame.minX < tabs.first!.frame.minX
+    let direction: NSUserInterfaceLayoutDirection = leftward ? .rightToLeft : .leftToRight
+    if userInterfaceLayoutDirection != direction { userInterfaceLayoutDirection = direction }
     let row = tabs.first!.frame.union(tabs.last!.frame)
-    let width = min(row.width, max(0, group.bounds.maxX - row.minX))
+    let left = leftward ? max(row.minX, group.bounds.minX) : row.minX
+    let width = max(0, min(row.maxX, group.bounds.maxX) - left)
     let scale = width / row.width
     for (i, button) in tabs.enumerated() {
       let symbol = button.symbol
@@ -149,7 +172,7 @@ final class MacTabStrip: MacSegments {
     setMacInert(group.isInert)
     if selectedSegment != selection { selectedSegment = selection }
     let height = min(row.height, intrinsicContentSize.height)
-    var box = NSRect(x: row.minX, y: floor(row.midY - height / 2), width: width, height: height)
+    var box = NSRect(x: left, y: floor(row.midY - height / 2), width: width, height: height)
     #if canImport(AppKit, _version: 2700)
       if #available(macOS 27, *) {
         // AppKit can leave the selection highlight at its old width during a role change.

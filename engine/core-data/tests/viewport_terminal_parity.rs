@@ -66,6 +66,7 @@ fn viewport_project_covers_segments_preferences_overflow_fallback_and_refusals()
             ("showBorders", bool_ty),
             ("orientationType", str_ty),
             ("orientationAngle", num),
+            ("liquidGlassAvailable", bool_ty),
         ],
     );
     let bad_seen = b.record("BadSeen", &[("pageTop", num)]);
@@ -104,7 +105,8 @@ fn viewport_project_covers_segments_preferences_overflow_fallback_and_refusals()
         let Value::Record(fields) = viewport::project(&plan, full_ty, &sample).unwrap() else {
             panic!("expected record");
         };
-        assert_eq!(fields.len(), 34);
+        assert_eq!(fields.len(), 35);
+        assert_eq!(fields[34], Value::Bool(false));
         assert_eq!(fields[32], Value::str("landscape-secondary"));
         assert_eq!(fields[33], Value::Number(270.));
         assert_eq!(fields[30], Value::Bool(true));
@@ -122,7 +124,7 @@ fn viewport_project_covers_segments_preferences_overflow_fallback_and_refusals()
         assert_eq!(fields[15], Value::str("browser"));
         assert_eq!(fields[16], Value::Bool(false));
         let full = viewport::Sample {
-            preferences: 2 << 11,
+            preferences: (2 << 11) | (1 << 28),
             ..sample
         };
         let Value::Record(full) = viewport::project(&plan, full_ty, &full).unwrap() else {
@@ -130,6 +132,7 @@ fn viewport_project_covers_segments_preferences_overflow_fallback_and_refusals()
         };
         assert_eq!(full[15], Value::str("fullscreen"));
         assert_eq!(full[16], Value::Bool(true));
+        assert_eq!(full[34], Value::Bool(true));
         assert_eq!(fields[17], Value::Bool(true));
         assert_eq!(
             fields[18],

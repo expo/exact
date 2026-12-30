@@ -1,18 +1,14 @@
-diff --git a/engine/core/src/journal.rs b/engine/core/src/journal.rs
-index 80d144e70..b6ea03529 100644
+# test: exact-core lib journal::tests::failed_first_touch_and_replay_can_record_again_in_the_same_turn
+# expect: left: ("new", {})
 --- a/engine/core/src/journal.rs
 +++ b/engine/core/src/journal.rs
-@@ -226,11 +226,8 @@ impl TxnJournal {
+@@ -454,7 +454,8 @@
                  }
                  Undo::NodePage(slot) => session.nodes.rows.discard_page(slot)?,
                  Undo::Node(slot, old, previous) => {
--                    *session
--                        .nodes
--                        .rows
--                        .get_mut(slot)
--                        .ok_or(CoreFault::OutOfBounds)? = old;
+-                    session.nodes.rows.restore(slot, old)?;
 +                    // Seed: a refused turn keeps a node's new text and properties.
 +                    let _ = old;
-                     *self
-                         .node_marks
-                         .get_mut(slot)
+                     self.node_marks.restore(slot, previous)?;
+                 }
+             }

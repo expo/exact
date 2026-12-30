@@ -243,17 +243,21 @@ fn publish(
         });
         turn.set_style_value(id, StylePropId::LANGUAGE, language)?;
     }
-    // A view has the popover's own layout kind. Text keeps its kind and leaves the flow here.
-    // Without the start edges, its place beside the button would limit its width.
+    // A box takes the popover's own layout kind, at mount where the plan holds the value and here
+    // where it is computed. Text keeps its kind and leaves the flow. Without the start edges, its
+    // place beside the button would limit its width.
     if cfg!(any(
         not(exact_core_product),
         exact_text_popover,
         exact_popovers,
         target_os = "linux"
     )) && column == crate::vocab::PropId::Popover as u16
-        && turn.is_text(id)
     {
-        leave_flow(turn, id, value.is_some())?;
+        if turn.is_text(id) {
+            leave_flow(turn, id, value.is_some())?;
+        } else {
+            turn.popover_present(id, value.is_some())?;
+        }
     }
     if exact_core::layout_seam::SIZING_TITLES
         && column == crate::vocab::PropId::TextReservation as u16
@@ -492,7 +496,7 @@ pub(crate) fn column(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> O
 /// A binding's lowering: its row in the admission table, else its column.
 #[inline(always)]
 pub(crate) fn rule_of(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> Option<Lower> {
-    if crate::implicit_control_size(b) {
+    if !cfg!(exact_host_appkit) && crate::implicit_control_size(b) {
         return Some(Lower::Metadata);
     }
     support::binding(b.kind, b.id).or_else(|| match b.kind {

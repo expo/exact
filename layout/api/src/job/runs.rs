@@ -14,7 +14,7 @@ pub(crate) type MeasuredBy = (FragmentId, u64, bool);
 pub(crate) struct Shared<'a>(
     pub(crate) u64,
     pub(crate) &'a [u64],
-    pub(crate) &'a Measured,
+    pub(crate) Option<&'a Measured>,
 );
 
 impl Shared<'_> {

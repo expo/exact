@@ -869,6 +869,47 @@ fn seeded_sparse_fills_follow_their_nodes_across_a_rank_change() {
 }
 
 #[test]
+fn seeded_long_walk_keeps_the_last_fill_and_every_target() {
+    let page = r##"component App:
+  state batch = 0
+  action replace:
+    batch = batch + 257
+  view:
+    column width=32 height=40:
+      button "New" testId="new" press=replace width=32 height=8
+      scroll width=32 height=32 testId="page":
+        for n in [ROWS] key=(batch + n):
+          view width=8 height=2 tabindex=0 testId=`row-${n}` background-color=(n == 256 ? "#102030" : "#aabbcc")
+"##;
+    let rows = (0..257)
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let plan = contract::compile(&page.replace("ROWS", &rows)).unwrap();
+    let mut host: Host = Host::boot(plan, "/", (), (), (32, 40)).unwrap();
+    for batch in 0..3 {
+        if batch > 0 {
+            host.press(host.find("new").unwrap()).unwrap();
+            host.frame().unwrap();
+        }
+        let last = host.find("row-256").unwrap();
+        for offset in [0, 482] {
+            let scroll = [(host.find("page").unwrap(), offset as f32)].into();
+            let mut view = host.view();
+            view.scroll = &scroll;
+            let painted = exact_linux::paint::paint(&view);
+            assert_eq!(painted.controls.len(), 258);
+            let target = painted.controls.last().unwrap();
+            assert_eq!((target.node, target.rect.y), (last, 520 - offset));
+            assert_eq!(
+                painted.frame.pixel(4, 39),
+                Some(if offset == 0 { 0xffaabbcc } else { 0xff102030 })
+            );
+        }
+    }
+}
+
+#[test]
 fn seeded_pixel_snap_preserves_half_steps_and_saturates() {
     use exact_linux::Rect;
 

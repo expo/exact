@@ -2,7 +2,7 @@
 //! 1,500-line source cap).
 use super::*;
 use exact_core_plan::lists::WindowTarget;
-use exact_plan::EventKind::{Reachend, Reachstart, Scroll, Scrollend, Scrollsnapchange};
+use exact_plan::EventKind::{Reachend, Reachstart, Scroll, Scrollend};
 
 fn finite(field: &str) -> Option<f64> {
     field.parse::<f64>().ok().filter(|n| n.is_finite())
@@ -403,33 +403,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Verdict::Accepted
     }
 
-    fn scroll_listener(
-        session: &Session<DATA, SELECT>,
-        id: SlotId,
-    ) -> Option<exact_plan::ActionsId> {
-        session
-            .handler(id, Scroll)
-            .or_else(|| session.handler(id, Scrollend))
-            .or_else(|| session.handler(id, Scrollsnapchange))
-            .or_else(|| Self::swipe_toggle(session, id))
-    }
-
     /// How far a scroller's content has travelled across and down.
     pub(crate) fn travel(
-        session: &Session<DATA, SELECT>,
-        numbers: &exact_core::scene_names::NodeNumbers,
-        id: exact_core::SlotId,
-    ) -> [f64; 2] {
-        #[allow(unused_mut)]
-        let mut travelled = Self::travel_along(session, numbers, id);
-        #[cfg(not(exact_core_product))]
-        if let Some(style) = session.core().computed_style(id) {
-            travelled[usize::from(style.horizontal_scroll())] += numbers.crossed(id);
-        }
-        travelled
-    }
-
-    fn travel_along(
         session: &Session<DATA, SELECT>,
         numbers: &exact_core::scene_names::NodeNumbers,
         id: exact_core::SlotId,
@@ -453,79 +428,56 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some((style, port)) = core.computed_style(id).zip(core.scroll_port(id)) else {
             return [0., offset];
         };
-        if !Self::scrolls_across(&style, &port) {
-            [0., offset]
+        let horizontal = style.report_across((port.horizontal_maximum, port.maximum));
+        #[cfg(not(exact_core_product))]
+        let cross = numbers.crossed(id);
+        #[cfg(exact_core_product)]
+        let cross = 0.;
+        if !horizontal {
+            [cross, offset]
         } else if style.scrolls_left() {
-            // The children lie to the right of the left edge that a host scrolls from.
-            [port.horizontal_maximum - offset, 0.]
+            [port.horizontal_maximum - offset, cross]
         } else {
-            [offset, 0.]
-        }
-    }
-
-    /// Content that overflows on one side only cannot move along the other.
-    pub(crate) fn scrolls_across(
-        style: &exact_core::style_ir::ComputedStyle,
-        port: &exact_core::layout_seam::ScrollPort,
-    ) -> bool {
-        match (port.horizontal_maximum > 0., port.maximum > 0.) {
-            (across, down) if across != down => across,
-            _ => style.horizontal_scroll(),
-        }
-    }
-
-    /// Whether a host sends the offset of this scroller along the side that its content
-    /// overflows. Otherwise the style alone chooses the axis.
-    #[cfg(any(exact_scroll_metrics, exact_point_reads, not(exact_core_product)))]
-    fn follows_content(&self, session: &Session<DATA, SELECT>, id: SlotId) -> bool {
-        // An authored test drags along the axis of the style.
-        if self.authored_test()
-            || SELECT & exact_core_plan::WINDOWS != 0 && session.window_position(id).is_some()
-        {
-            return false;
-        }
-        match Self::scroll_listener(session, id) {
-            // UIKit and AppKit send what a listener hears along `ScrollExtent::report_axis`.
-            Some(_) => !cfg!(any(exact_host_appkit, target_os = "ios")),
-            None => self.reads_offsets(),
+            [offset, cross]
         }
     }
 
     /// The axis of a scalar host observation (LLP 1172.002 E7). A windowed list
     /// reports along its own axis even when a row overflows the other way.
     pub fn reports_scroll_x(&self, node: u32) -> bool {
-        if SELECT & exact_core_plan::WINDOWS != 0 {
-            if let Some((session, id)) = self.mounted_node(node) {
-                if session.lists_across(id) {
-                    return true;
-                }
-            }
-        }
-        let listener = || {
-            let (session, id) = self.mounted_node(node)?;
-            Self::scroll_listener(session, id)?;
-            if SELECT & exact_core_plan::WINDOWS != 0 && session.window_position(id).is_some() {
-                return None;
-            }
-            session.core().computed_style(id)
+        let Some((session, id)) = self.mounted_node(node) else {
+            return false;
         };
-        // A list inside a shelf shows other rows as the shelf moves.
-        let moves = || {
-            let (session, id) = self.mounted_node(node)?;
-            (session.moves_visible_rows(id) && !self.holds_window(node))
-                .then(|| session.core().computed_style(id))?
-        };
-        #[cfg(any(exact_scroll_metrics, exact_point_reads, not(exact_core_product)))]
-        if let Some((session, id)) = self.mounted_node(node) {
-            if self.follows_content(session, id) {
-                let core = session.core();
-                let seen = core.computed_style(id).zip(core.scroll_port(id));
-                return seen.is_some_and(|(style, port)| Self::scrolls_across(&style, &port));
-            }
+        Self::scroll_axis_x(session, id, || {
+            // Quiet scrollers need no axis in the host's feedback table.
+            let listens = SELECT & exact_core_plan::SCROLL_ACTIONS != 0
+                && (session.handler(id, Scroll).is_some()
+                    || session.handler(id, Scrollend).is_some()
+                    || session.handler(id, EventKind::Scrollsnapchange).is_some()
+                    || Self::swipe_toggle(session, id).is_some());
+            listens || self.reads_offsets() || session.moves_visible_rows(id)
+        })
+    }
+
+    pub(crate) fn scroll_axis_x(
+        session: &Session<DATA, SELECT>,
+        id: SlotId,
+        needed: impl FnOnce() -> bool,
+    ) -> bool {
+        if SELECT & exact_core_plan::WINDOWS != 0 && session.list_total_count(id).is_some() {
+            return session.lists_across(id);
         }
-        SELECT & exact_core_plan::SCROLL_ACTIONS != 0
-            && listener().is_some_and(|s| s.horizontal_scroll())
-            || moves().is_some_and(|s| s.horizontal_scroll())
+        if !needed() {
+            return false;
+        }
+        let core = session.core();
+        core.computed_style(id).is_some_and(|style| {
+            let travel = core
+                .layout_extended(id)
+                .and_then(|e| e.scroll())
+                .map_or((0., 0.), |s| s.travel());
+            style.report_across(travel)
+        })
     }
 
     /// Whether `node` is the scroll that shows a row and hides its Delete.
@@ -828,16 +780,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let extended = core.layout_extended(id);
         let port = layout.scroll_port(extended);
         let style = core.computed_style(id).ok_or(Verdict::AppRefused)?;
-        #[allow(unused_mut)]
-        let mut horizontal = style.horizontal_scroll();
-        #[cfg(any(exact_scroll_metrics, exact_point_reads, not(exact_core_product)))]
-        {
-            // Looking up who hears the scroller is only worth its cost where the axes differ.
-            let across = Self::scrolls_across(&style, &port);
-            if across != horizontal && self.follows_content(session, id) {
-                horizontal = across;
-            }
-        }
+        let horizontal = style.report_across((port.horizontal_maximum, port.maximum));
         // A host reports its adjusted range. For a command or an offset alone,
         // use the reachable overflow and end padding in the published document.
         let maximum = if let Some(maximum) = native_maximum {
@@ -884,6 +827,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             offset
         };
+        #[cfg(exact_engine_development)]
+        if let Some(dev) = self.inspect.dev.as_mut().filter(|d| d.authored) {
+            // The action can resize the content before the next layout.
+            dev.drag_axes.insert(id, horizontal);
+        }
         self.view.numbers.remember_offsets(id, offset, reported);
         if previous != offset {
             self.view.forget_frames();

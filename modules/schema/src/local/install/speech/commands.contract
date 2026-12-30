@@ -1,0 +1,16 @@
+use startListening, stopListening from "local/speech"
+
+component App:
+  mutation started as shape bool
+  mutation words as shape string
+  action listen:
+    send started = startListening(locale="en-US")
+  action finish:
+    send words = stopListening()
+  view:
+    column:
+      button "Listen" press=listen
+      button "Stop" press=finish
+      if started == some(false):
+        text "Listening unavailable"
+      text (words ?? "")

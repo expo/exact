@@ -1,14 +1,12 @@
 # test: exact-core-layout turns lists::a_column_waits_a_poll_for_each_part_of_the_rows_that_held
 # expect: a frame stepped before what its box saved is read
---- a/layout/api/src/incremental.rs
-+++ b/layout/api/src/incremental.rs
-@@ -1168,9 +1168,6 @@ impl LayoutJob {
+--- a/layout/api/src/incremental/layout_job.rs
++++ b/layout/api/src/incremental/layout_job.rs
+@@ -163,7 +163,6 @@
+                 budget.charge(1);
                  self.state.enter(&self.tree, &mut w);
-             }
-             self.state.current = Some(w);
--            if waits {
+                 self.state.current = Some(w);
 -                continue;
--            }
+             }
              let next = self.state.step_frame(&self.tree, budget);
-             let mut w = self.state.current.take().unwrap();
              match next {
