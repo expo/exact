@@ -366,9 +366,10 @@ holds at most 16 branch cursors on the stack
 (`dense_directories_pack_entries_and_iterate_without_allocating`).
 
 When a binding runs twice in a turn, compare its reads with its latest
-staged reads. Equal reads need no subscription edits. Adjacent siblings
-can share an identical read set. Each contributes its reads to the set
-its caller is collecting.
+staged reads. Equal reads need no subscription edits. During one render, up to 64 recent read
+sets can be shared across sites. The first cell and set size select a
+candidate. All cells must match before reuse. Each site contributes
+its reads to the set its caller is collecting.
 
 When the last live reader leaves a derive, retire its reverse subscriptions and memo. Release newly unreferenced ancestors in proportion to retired edges. Reattachment starts from current sources. No sweep over dormant derives is permitted. The uncached evaluator applies the same roots, guard order and phase images under LLP 1172.005 E16 and LLP 1172.013 Q5.
 
@@ -1104,7 +1105,9 @@ A native button takes the direction that it inherits, and the scene reports it o
 
 A painted button centres its label by default, including when it has an `href`. A `link` without an `href` renders as a button and shares that default. A link with a destination inherits alignment from its parent, even with a painted background. An alignment on the pressable overrides the default and one on the label takes precedence over both. When a sheet resolves the alignment to `unset`, the label inherits without a button default. A grouped title button on Mac therefore has no alignment override. The default leaves the authored bit clear so native buttons keep the platform’s alignment (`painted_button_labels_inherit_the_button_alignment`).
 
-A passive measurement box with literal `visibility="hidden"` keeps its frame and the frames of its direct text leaves. The scene publishes each as an inert box without paint or accessible content. Admitted paint and transform styles can select native sources, but produce no visible effects on these hidden nodes. The box can be empty. Controls, dynamic children and nested paragraphs require their own projection and are refused.
+Android uses the passive projection when every declaration hides a measurement box or a passive label. Otherwise the canvas carries `visibility` in a style column. A hidden subtree is inert for live input and covered after layout. The canvas skips that subtree in drawing, hit testing, focus and accessibility. When a focused button hides, its group looks for an available neighbour in the previous order. The linker checks the possible visibility values and refuses each child that can stay visible, each separately painted surface and a declaration that hides a single paragraph run. A plan without the declaration selects no visibility column.
+
+On hosts without a visibility column, a passive measurement box with literal `visibility="hidden"` keeps its frame and the frames of its direct text leaves. The scene publishes each as an inert box without paint or accessible content. Admitted paint and transform styles can select native sources, but produce no visible effects on these hidden nodes. The box can be empty. Controls, dynamic children and nested paragraphs require their own projection and are refused.
 
 A noninteractive text leaf with literal `visibility="hidden"` keeps its measured frame at the root or under a view or scroll view. The scene publishes an inert box with the label’s identity. It carries no paint, text, accessibility label or glyphs. Text queries skip it. After a resize or a change of text, the box and its siblings have the same frames as they would with visible text.
 
@@ -1128,7 +1131,7 @@ Run `RUSTFLAGS='--cfg exact_tier2_text' cargo test -p exact-core-engine --test a
 
 Conditional and keyed rows use the same projection each time they mount. A scroll view counts the hidden frames in its content extent, including the last frame. Removing two hidden labels of 24 points each moves the footer up by 48 points. Remounting them restores both the footer position and the scroll range through its bottom edge. UIKit reads the extent from the scene. Hiding a label alone selects no appearance code.
 
-The product selects `HIDDEN_TEXT` only for a plan with the declaration. The same bit selects the scene projection and lets the region builder omit the binding from its mounted fields. Admission proves that each declaration hides an independent label or a passive measurement box. A product missing either link refuses the plan before opening a session. Scroll callbacks and host controls cannot supply either link or override a visibility refusal. The region builder accounts for host controls when it checks the arm. Its refusals stand at admission because the same builder runs at mount.
+The product selects `HIDDEN_TEXT` only for a plan with the declaration. Without a visibility column the same bit selects the scene projection and lets the region builder omit the binding from its mounted fields. Admission proves that each declaration hides an independent label or a passive measurement box. A product missing either link refuses the plan before opening a session. Scroll callbacks and host controls cannot supply either link or override a visibility refusal. The region builder accounts for host controls when it checks the arm. Its refusals stand at admission because the same builder runs at mount.
 
 The generator copies only executable flags from the property mask. Literal-colour admission on the build host leaves the executable selection unchanged.
 
@@ -1249,7 +1252,9 @@ number field and leaves the integer arguments zero.
 
 Dynamic lowering retains only the executable steps. The compiler collects
 their symbols separately. Both resolve the same forward jumps and reject
-targets inside operands. Build a trap only when a read fails. A numeric
+targets inside operands. A jump of n bytes searches at most the next n
+steps, since each instruction occupies at least one byte.
+Build a trap only when a read fails. A numeric
 binary operation can replace its left operand once both reads succeed.
 Check short stacks before operand types, at the operator's wire position.
 
