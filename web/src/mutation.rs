@@ -792,12 +792,7 @@ pub(crate) fn script(
             js.push_script(&crate::control_emission::select_template(
                 include_str!("cache-lists.js"),
                 "lists",
-                f.worlds.reads_records()
-                    && plan
-                        .resources
-                        .iter()
-                        .any(|r| plan.str(r.source) == exact_plan_analysis::surface_record::SOURCE)
-                    && crate::bindings::retained_each(plan),
+                f.worlds.reads_records() && crate::bindings::compares_surface_lists(plan),
             ));
         } else {
             js.push_str(crate::bindings::EQUALITY);

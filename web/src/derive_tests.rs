@@ -393,6 +393,13 @@ fn field_paths_and_conservative_reads_keep_their_outcomes() {
             .collect::<String>();
         let script = format!("{prelude}{initial}const $work={{derives:{{}}}};{plain}const values=[{expr}];s0=[[1],10,[3,5],false];values.push({expr});s0=[[2],10,[7,4,1],false];values.push({expr});if(JSON.stringify(values)!=={:?}||$work.derives[0]!=={calls})process.exit(1);", serde_json::to_string(&expected).unwrap());
         assert!(execute(&script), "{body}: {script}");
+        if body == "box.items.at(1.7) ?? 0" {
+            let reuse = format!(
+                "{script}s0=[[2],10,[8,4,1],false];if({expr}!==4||$work.derives[0]!==3)process.exit(1);"
+            );
+            assert!(execute(&reuse));
+            assert!(!execute(&reuse.replace("s0?.[2]?.at(1.7)", "s0?.[2]")));
+        }
         if body == "box.items.at(-1) ?? 0" {
             let seed = script.replace("s0?.[2]?.at(-1)", "s0?.[2]?.[0]");
             assert_ne!(script, seed);
