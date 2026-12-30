@@ -1114,12 +1114,18 @@ pub(super) fn publish_overflow<const SELECT: u32>(
         || item.flags & (flag::SCROLLCHANGES | flag::SCROLLCOMPLETION) == 0
     {
         0
-    } else if extended.is_some_and(|e| e.horizontal_scroll())
-        && (SELECT & exact_core_plan::WINDOWS == 0 || core.list_total_count(row.id).is_none())
-    {
-        1
-    } else {
+    } else if SELECT & exact_core_plan::WINDOWS != 0 && core.list_total_count(row.id).is_some() {
         2
+    } else {
+        let horizontal = extended.is_some_and(|e| e.horizontal_scroll());
+        let across = row.layout.map_or(horizontal, |layout| {
+            crate::input::input_scroll::report_across(&layout.scroll_port(extended), horizontal)
+        });
+        if across {
+            1
+        } else {
+            2
+        }
     };
     // A scrollport without travel can still stop a gesture from reaching its parent.
     let overscroll_y = extended.map_or(0, |e| e.overscroll_y());

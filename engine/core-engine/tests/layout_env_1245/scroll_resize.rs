@@ -555,6 +555,44 @@ component App
 }
 
 #[test]
+fn auto_scroll_reports_the_only_overflowing_axis() {
+    use exact_engine_api::{scroll_observation, Event};
+    use exact_scene::{ScrollExtent, Target};
+
+    let plan = compile(
+        r#"component App:
+  state left = 0
+  action moved(x: number, y: number, e: ScrollEvent):
+    left = e.scrollLeft
+  view:
+    column:
+      scroll testId="strip" width=200 height=50 overflow="auto" scroll=moved:
+        column width=320 height=50 flex-shrink=0
+      text `Left ${left}` testId="result"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(320., 640.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let strip = mounted(&mut engine, &scene, "strip");
+    let extent = scene.row::<ScrollExtent>(strip.node).unwrap().0;
+    assert_eq!(extent.width, 320.);
+    assert_eq!(extent.report_axis, 1);
+    assert!(engine.reports_scroll_x(strip.node));
+    let h = scene.header;
+    let target = Target::new(h.revision, strip.node, strip.generation);
+    let (record, value) = scroll_observation(h.session, h.generation, target, 50., 120., false);
+    assert_eq!(
+        engine.post(Event::Observed { record, value }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(node_text(&mut engine, &scene, "result"), "Left 50");
+}
+
+#[test]
 fn horizontal_snap_reports_the_selected_page_with_or_without_explicit_overflow() {
     use exact_engine_api::{scroll_observation, Event};
     use exact_scene::{ScrollExtent, Target};

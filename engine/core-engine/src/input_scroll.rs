@@ -22,6 +22,15 @@ enum Along {
     Row { left: bool },
 }
 
+/// If only one axis has travel, a scalar report must follow that axis.
+/// Style breaks ties, including travel supplied entirely by host insets.
+pub(crate) fn report_across(port: &exact_core::layout_seam::ScrollPort, horizontal: bool) -> bool {
+    match (port.horizontal_maximum > 0., port.maximum > 0.) {
+        (across, down) if across != down => across,
+        _ => horizontal,
+    }
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
@@ -389,15 +398,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Verdict::Accepted
     }
 
-    fn scroll_listener(
-        session: &Session<DATA, SELECT>,
-        id: SlotId,
-    ) -> Option<exact_plan::ActionsId> {
-        session
-            .handler(id, Scroll)
-            .or_else(|| session.handler(id, Scrollend))
-            .or_else(|| session.handler(id, Scrollsnapchange))
-            .or_else(|| Self::swipe_toggle(session, id))
+    fn listens_for_scroll(session: &Session<DATA, SELECT>, id: SlotId) -> bool {
+        SELECT & exact_core_plan::SCROLL_ACTIONS != 0
+            && (session.handler(id, Scroll).is_some()
+                || session.handler(id, Scrollend).is_some()
+                || session.handler(id, Scrollsnapchange).is_some()
+                || Self::swipe_toggle(session, id).is_some())
     }
 
     /// How far a scroller's content has travelled across and down.
@@ -439,7 +445,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some((style, port)) = core.computed_style(id).zip(core.scroll_port(id)) else {
             return [0., offset];
         };
-        if !Self::scrolls_across(&style, &port) {
+        if !report_across(&port, style.horizontal_scroll()) {
             [0., offset]
         } else if style.scrolls_left() {
             // The children lie to the right of the left edge that a host scrolls from.
@@ -449,69 +455,27 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    /// Content that overflows on one side only cannot move along the other.
-    pub(crate) fn scrolls_across(
-        style: &exact_core::style_ir::ComputedStyle,
-        port: &exact_core::layout_seam::ScrollPort,
-    ) -> bool {
-        match (port.horizontal_maximum > 0., port.maximum > 0.) {
-            (across, down) if across != down => across,
-            _ => style.horizontal_scroll(),
-        }
-    }
-
-    /// Whether a host sends the offset of this scroller along the side that its content
-    /// overflows. Otherwise the style alone chooses the axis.
-    #[cfg(any(exact_scroll_metrics, exact_point_reads, not(exact_core_product)))]
-    fn follows_content(&self, session: &Session<DATA, SELECT>, id: SlotId) -> bool {
-        // An authored test drags along the axis of the style.
-        if self.authored_test()
-            || SELECT & exact_core_plan::WINDOWS != 0 && session.window_position(id).is_some()
-        {
-            return false;
-        }
-        match Self::scroll_listener(session, id) {
-            // UIKit and AppKit send what a listener hears along `ScrollExtent::report_axis`.
-            Some(_) => !cfg!(any(exact_host_appkit, target_os = "ios")),
-            None => self.reads_offsets(),
-        }
-    }
-
     /// The axis of a scalar host observation (LLP 1172.002 E7). A windowed list
     /// reports along its own axis even when a row overflows the other way.
     pub fn reports_scroll_x(&self, node: u32) -> bool {
-        if SELECT & exact_core_plan::WINDOWS != 0 {
-            if let Some((session, id)) = self.mounted_node(node) {
-                if session.lists_across(id) {
-                    return true;
-                }
-            }
-        }
-        let listener = || {
-            let (session, id) = self.mounted_node(node)?;
-            Self::scroll_listener(session, id)?;
-            if SELECT & exact_core_plan::WINDOWS != 0 && session.window_position(id).is_some() {
-                return None;
-            }
-            session.core().computed_style(id)
+        let Some((session, id)) = self.mounted_node(node) else {
+            return false;
         };
-        // A list inside a shelf shows other rows as the shelf moves.
-        let moves = || {
-            let (session, id) = self.mounted_node(node)?;
-            (session.moves_visible_rows(id) && !self.holds_window(node))
-                .then(|| session.core().computed_style(id))?
-        };
-        #[cfg(any(exact_scroll_metrics, exact_point_reads, not(exact_core_product)))]
-        if let Some((session, id)) = self.mounted_node(node) {
-            if self.follows_content(session, id) {
-                let core = session.core();
-                let seen = core.computed_style(id).zip(core.scroll_port(id));
-                return seen.is_some_and(|(style, port)| Self::scrolls_across(&style, &port));
-            }
+        if SELECT & exact_core_plan::WINDOWS != 0 && session.list_total_count(id).is_some() {
+            return session.lists_across(id);
         }
-        SELECT & exact_core_plan::SCROLL_ACTIONS != 0
-            && listener().is_some_and(|s| s.horizontal_scroll())
-            || moves().is_some_and(|s| s.horizontal_scroll())
+        let listens = Self::listens_for_scroll(session, id);
+        let core = session.core();
+        if !self.authored_test() && (listens || self.reads_offsets()) {
+            return core
+                .computed_style(id)
+                .zip(core.scroll_port(id))
+                .is_some_and(|(style, port)| report_across(&port, style.horizontal_scroll()));
+        }
+        (listens || session.moves_visible_rows(id))
+            && core
+                .computed_style(id)
+                .is_some_and(|s| s.horizontal_scroll())
     }
 
     /// Whether `node` is the scroll that shows a row and hides its Delete.
@@ -814,16 +778,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let extended = core.layout_extended(id);
         let port = layout.scroll_port(extended);
         let style = core.computed_style(id).ok_or(Verdict::AppRefused)?;
-        #[allow(unused_mut)]
-        let mut horizontal = style.horizontal_scroll();
-        #[cfg(any(exact_scroll_metrics, exact_point_reads, not(exact_core_product)))]
+        let horizontal = style.horizontal_scroll();
+        let across = report_across(&port, horizontal);
+        // Authored drags follow style. Only look up listeners when the axes disagree.
+        let horizontal = if across != horizontal
+            && !self.authored_test()
+            && (Self::listens_for_scroll(session, id) || self.reads_offsets())
         {
-            // Looking up who hears the scroller is only worth its cost where the axes differ.
-            let across = Self::scrolls_across(&style, &port);
-            if across != horizontal && self.follows_content(session, id) {
-                horizontal = across;
-            }
-        }
+            across
+        } else {
+            horizontal
+        };
         // A host reports its adjusted range. For a command or an offset alone,
         // use the reachable overflow and end padding in the published document.
         let maximum = if let Some(maximum) = native_maximum {
