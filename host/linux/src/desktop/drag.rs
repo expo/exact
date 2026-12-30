@@ -315,15 +315,14 @@ impl Display {
         self.aim(root, x, y, |receiver| receiver.accepts(source))
     }
 
-    /// The nearest target at this point, if it `accepts` the drag, and the listeners around it.
+    /// The nearest target at this point, if it `accepts` the drag, and what else hears it there.
     fn aim(
         &self,
         root: &Widget,
         x: f64,
         y: f64,
-        accepts: impl FnOnce(&DropReceiver) -> bool,
+        mut accepts: impl FnMut(&DropReceiver) -> bool,
     ) -> Option<Aim> {
-        let mut accepts = Some(accepts);
         let mut path = Vec::new();
         let mut chosen = None;
         let sites = self.sites.borrow();
@@ -335,13 +334,14 @@ impl Display {
             let p = root.compute_point(&w, &Point::new(x as f32, y as f32))?;
             let point = [x, y, f64::from(p.x()), f64::from(p.y())];
             let inside = hit.enabled && w.contains(point[2], point[3]);
-            if let Some(accepts) = accepts.take_if(|_| receiver.declared()) {
-                if !inside || !accepts(receiver) {
+            let takes = inside && (!receiver.declared() || accepts(receiver));
+            if chosen.is_none() && receiver.declared() {
+                if !takes {
                     return None;
                 }
                 chosen = Some((hit.target, receiver.clone(), point));
             }
-            if inside {
+            if takes {
                 path.push((receiver.clone(), point));
             }
         }
@@ -562,7 +562,15 @@ impl Display {
                     false => ui.files_status(&w, drop, x, y),
                 })
         };
-        target.connect_drag_enter(status.clone());
+        let enter = status.clone();
+        target.connect_drag_enter(move |controller, drop, x, y| {
+            // On X11 GDK enters at the origin, before it knows where the pointer is. A motion
+            // follows.
+            if (x, y) == (0., 0.) {
+                return DragAction::empty();
+            }
+            enter(controller, drop, x, y)
+        });
         target.connect_drag_motion(status);
         let ui = self.clone();
         target.connect_drag_leave(move |_, drop| {

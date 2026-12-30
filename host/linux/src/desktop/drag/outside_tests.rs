@@ -32,6 +32,83 @@ fn a_target_takes_the_files_that_its_list_names() {
     }
 }
 
+#[test]
+fn a_target_takes_only_a_few_regular_local_files() {
+    let folder = tempfile::tempdir().unwrap();
+    let [table, link, trip] = ["sales.csv", "link.csv", "trip.csv"].map(|n| folder.path().join(n));
+    std::fs::write(&table, "a,b\n").unwrap();
+    std::os::unix::fs::symlink(&table, &link).unwrap();
+    std::fs::create_dir(&trip).unwrap();
+    let reads = |second: Option<&PathBuf>| {
+        named(vec![Some(table.clone()), second.cloned()]).is_some_and(|files| files.len() == 2)
+    };
+    assert!(reads(Some(&table)));
+    assert!(!reads(Some(&link)));
+    assert!(!reads(Some(&trip)));
+    // GIO has no path for a file that is only on a server.
+    assert!(!reads(None));
+    assert!(named(vec![Some(table.clone()); MAX_BATCH]).is_some());
+    assert!(named(vec![Some(table); MAX_BATCH + 1]).is_none());
+}
+
+#[test]
+fn a_second_drop_during_an_import_fails_and_leaves_the_first_alone() {
+    let plan = contract::compile(
+        r#"component App:
+  state trail = ""
+  action receive(e: DragEvent):
+    trail = `${trail}${e.files.map(f => f.name).join("+")} `
+  action failed(reason: string):
+    trail = `${trail}${reason} `
+  view:
+    column:
+      column dropAccept=".csv" drop=receive error=failed testId="target":
+        text testId="trail" trail
+"#,
+    )
+    .unwrap();
+    let links = api::desktop_links();
+    let mut host: crate::Host =
+        crate::Host::boot_product(plan, "/", (), (), (300, 300), links).unwrap();
+    host.frame().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let mut store = files::Store::default();
+    let mut session = Session::default();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut release = |host: &mut crate::Host, store: &mut files::Store, id, name| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, "a,b\n").unwrap();
+        let node = host.find("target").unwrap();
+        let (answer, taken) = oneshot::channel();
+        let landing = Landing {
+            id,
+            target: Target {
+                visit: 0,
+                node,
+                generation: 0,
+            },
+            receiver: host.engine.drop_receiver(node).unwrap(),
+            point: [1.; 4],
+            answer,
+        };
+        copy(store, landing, vec![path], &mut session, &tx, None, host).unwrap();
+        taken
+    };
+    let mut first = release(&mut host, &mut store, 1, "first.csv");
+    let mut second = release(&mut host, &mut store, 2, "second.csv");
+    assert_eq!(second.try_recv(), Ok(Some(false)));
+    let Action::Transfer(event) = rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
+        panic!("no copies")
+    };
+    let Event::Copied(copied) = *event else {
+        panic!("no copies")
+    };
+    deliver(&mut store, copied, &mut session, &mut host).unwrap();
+    assert_eq!(first.try_recv(), Ok(Some(true)));
+    host.frame().unwrap();
+    assert_eq!(host.text("trail").unwrap(), "copy-failed first.csv ");
+}
+
 const APP: &str = r##"component App:
   state trail = ""
   state got: Picked[] = []
@@ -63,6 +140,9 @@ const APP: &str = r##"component App:
         text card
       link href="/" draggable=true dataTransfer=DataTransfer(text="Oak", type="x-exact/card", data="oak-1") dragstart=hear("lift") height=40:
         text "Oak"
+      column dropAccept=".csv" dragenter=hear("outer") dragleave=hear("left") drop=receive:
+        column height=40 dropAccept="image/*" dragenter=hear("inner") drop=receive:
+          text "Picture of a table"
       button "Remove" press=remove
       text `Trail ${trail}`
       text `Types ${types}`
@@ -239,14 +319,21 @@ fn files_from_another_application_reach_the_target_that_takes_them() {
         hand.shows("Trail around enter past drop around enter")
             .await;
         hover(&hand, "Remove").await;
-        hand.shows("Trail around enter past drop around enter leave past")
-            .await;
+        let left = "Trail around enter past drop around enter leave past";
+        hand.shows(left).await;
         assert_eq!(manager.release().await, none);
+
+        // A target around the nearest one hears only a drag that it takes too.
+        let manager = Manager::lift(name, &[&photo]).await;
+        hover(&hand, "Picture of a table").await;
+        hand.shows(&format!("{left} inner")).await;
+        assert_eq!(manager.release().await, copy);
+        hand.shows(&format!("{left} inner drop")).await;
 
         // A drag inside the app keeps its own way.
         hover(&hand, "Oak").await;
         xdotool(&["mousedown", "1"]).await;
-        let lifted = "Trail around enter past drop around enter leave past lift";
+        let lifted = &format!("{left} inner drop lift");
         for _ in 0..20 {
             hover(&hand, "Remove").await;
             if says(lifted) {

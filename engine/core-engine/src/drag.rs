@@ -572,7 +572,7 @@ impl CoreEngine {
         })
     }
 
-    /// As [`Self::preview_drag`]. The host has checked the files against the nearest target.
+    /// As [`Self::preview_drag`]. The host has checked the files against each target in `path`.
     pub fn preview_files(
         &mut self,
         drag: &mut FileDrag,

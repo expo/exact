@@ -22,8 +22,8 @@ pub(super) struct Outside {
     drop: gdk::Drop,
     id: u64,
     offer: Offer,
-    /// The last `dropAccept` that the names were checked against, and whether it takes them all.
-    checked: Option<(String, bool)>,
+    /// Each `dropAccept` that the names were checked against, and whether it takes them all.
+    checked: Vec<(String, bool)>,
     hover: (f64, f64, DragAction),
     preview: Option<(u64, Path)>,
 }
@@ -53,26 +53,29 @@ pub(super) fn offers_files(drop: &gdk::Drop) -> bool {
             .contains_type(gdk::FileList::static_type())
 }
 
-/// `None` if one of them is a folder, a link, no local file or without a name in UTF-8.
 async fn read(drop: &gdk::Drop) -> Option<Files> {
     let kind = gdk::FileList::static_type();
     let value = drop.read_value_future(kind, glib::Priority::DEFAULT).await;
     let files = value.ok()?.get::<gdk::FileList>().ok()?.files();
-    if files.is_empty() || files.len() > MAX_BATCH {
+    let paths: Vec<_> = files.iter().map(|file| file.path()).collect();
+    // A file on a network drive can take long to look up.
+    let named = gtk4::gio::spawn_blocking(move || named(paths));
+    named.await.ok()?.map(Rc::from)
+}
+
+/// `None` if there are too many, or one is a folder, a link, no local file or without a name in
+/// UTF-8.
+fn named(paths: Vec<Option<PathBuf>>) -> Option<Vec<(PathBuf, String)>> {
+    if paths.is_empty() || paths.len() > MAX_BATCH {
         return None;
     }
-    let paths: Option<Vec<_>> = files.iter().map(|file| file.path()).collect();
-    let paths = paths?;
-    // A file on a network drive can take long to look up.
-    let named = gtk4::gio::spawn_blocking(move || {
-        let named = paths.into_iter().map(|path| {
-            let regular = std::fs::symlink_metadata(&path).ok()?.is_file();
-            let name = path.file_name()?.to_str()?.to_owned();
-            regular.then_some((path, name))
-        });
-        named.collect::<Option<Vec<_>>>()
+    let named = paths.into_iter().map(|path| {
+        let path = path?;
+        let regular = std::fs::symlink_metadata(&path).ok()?.is_file();
+        let name = path.file_name()?.to_str()?.to_owned();
+        regular.then_some((path, name))
     });
-    named.await.ok()?.map(Rc::from)
+    named.collect()
 }
 
 fn takes(accept: &str, files: &Files) -> bool {
@@ -90,14 +93,12 @@ impl Outside {
         let (Offer::Files(files), Some(accept)) = (&self.offer, receiver.files()) else {
             return false;
         };
-        match &self.checked {
-            Some((last, fits)) if last == accept => *fits,
-            _ => {
-                let fits = takes(accept, files);
-                self.checked = Some((accept.to_owned(), fits));
-                fits
-            }
+        if let Some((_, fits)) = self.checked.iter().find(|(list, _)| list == accept) {
+            return *fits;
         }
+        let fits = takes(accept, files);
+        self.checked.push((accept.to_owned(), fits));
+        fits
     }
 }
 
@@ -126,7 +127,7 @@ impl Display {
                 drop: drop.clone(),
                 id,
                 offer: Offer::Unread,
-                checked: None,
+                checked: Vec::new(),
                 hover: (x, y, DragAction::empty()),
                 preview: None,
             }));
@@ -137,11 +138,11 @@ impl Display {
             return DragAction::empty();
         };
         let mut wanted = false;
+        let copies = drop.actions().contains(DragAction::COPY);
         let aim = self.aim(root, x, y, |receiver| {
-            wanted = receiver.files().is_some();
-            held.fits(receiver)
+            wanted = copies && receiver.files().is_some();
+            copies && held.fits(receiver)
         });
-        let aim = aim.filter(|_| drop.actions().contains(DragAction::COPY));
         if wanted && matches!(held.offer, Offer::Unread) {
             held.offer = Offer::Reading;
             self.read_files(drop.clone());
