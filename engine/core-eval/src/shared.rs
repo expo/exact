@@ -5,24 +5,43 @@
 use super::*;
 use exact_plan::bytecode::CheckedInputs;
 
-/// A call, callback or record construction warrants a lookup. Follow the
-/// inputs through lazy component arguments, which can refuse navigation.
+/// Calls, callbacks and record construction warrant a lookup on their own.
+/// A repeated input can be two adjacent loads or one load bound to a
+/// local. Follow lazy arguments too, as they can refuse navigation.
 fn candidate(plan: &Plan, derive: u32, checked: &mut CheckedInputs) -> bool {
-    use exact_plan::bytecode::instructions;
+    use exact_plan::bytecode::{input_instructions, instructions, Instruction};
     use Opcode::*;
     let Option::Some(row) = plan.unsettled_body(derive) else {
         return false;
     };
     let code = plan.code_at(row.body);
-    if !instructions(&code).any(|s| s.is_ok_and(|s| matches!(s.op, Call | Map | Filter | Record))) {
-        return false;
+    let direct =
+        instructions(&code).any(|s| s.is_ok_and(|s| matches!(s.op, Call | Map | Filter | Record)));
+    if !direct {
+        let mut head = instructions(&code).flatten();
+        let repeated = head.next().is_some_and(|a| {
+            a.op == LoadDerive
+                && plan.unsettled_body(a.args[0] as u32).is_some()
+                && head.next().is_some_and(|b| {
+                    b.op == BindLocal || b.op == LoadDerive && a.args[0] == b.args[0]
+                })
+        });
+        if !repeated {
+            return false;
+        }
     }
-    checked.check(plan, &code, |step| match step.op {
+    let allowed = |step: Instruction| match step.op {
         Call => Stdlib::from_wire(step.args[0] as u8).is_some_and(repeatable),
         LoadParam | StoreSlot | Command | Send | Refresh | MoreResource | RetryResource
         | CallActionProp => false,
         _ => true,
-    })
+    };
+    if direct {
+        return checked.check(plan, &code, allowed);
+    }
+    // A repeated input must fit the same budget whichever reader runs first.
+    let mut steps = input_instructions(plan, &code).enumerate();
+    steps.all(|(index, step)| index < 64 && step.is_ok_and(allowed))
 }
 
 /// A route verb journals each refusal, and a measured box marks its reader for the next
