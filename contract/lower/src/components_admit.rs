@@ -363,6 +363,8 @@ struct Around<'a> {
     tied: BTreeSet<&'a str>,
     /// Those with a `list` or a `scroll`.
     scrollers: BTreeSet<&'a str>,
+    /// Those with an `id`.
+    ids: BTreeSet<&'a str>,
     /// Whether a paragraph can hold a shared call. The Android source host takes only the runs
     /// that the plan has directly in their paragraph.
     runs: bool,
@@ -398,6 +400,7 @@ impl<'a> Around<'a> {
                 naming.contains(c.name.as_str()) || !naming.is_empty() && ids(c)
             }),
             scrollers: holding(components, |c| Node::walk(&c.view).any(scrolls)),
+            ids: holding(components, ids),
             runs,
         }
     }
@@ -609,6 +612,26 @@ pub(crate) struct Prepared {
     pub(crate) a11y_templates: BTreeMap<String, Option<Expr>>,
 }
 
+fn has_constant_arm(c: &Component) -> bool {
+    Node::walk(&c.view).any(|n| {
+        matches!(n, Node::When { cond, .. } if contract_syntax::inline::settled(cond).is_some())
+    })
+}
+
+fn shared_constant(called: &[Component], keep: &BTreeSet<String>) -> bool {
+    called
+        .iter()
+        .skip(1)
+        .any(|c| keep.contains(&c.name) && has_constant_arm(c))
+}
+
+impl Prepared {
+    /// A shared body reads a parameter where the full expansion saw a literal.
+    pub(crate) fn has_constant_condition(&self) -> bool {
+        has_constant_arm(&self.expanded.root) || shared_constant(&self.called, &self.keep)
+    }
+}
+
 /// Select pure display components with two or more uses reachable from the entry,
 /// retaining every `(component, ContextKey)` variant with `>= 2` uses (capped at 2
 /// variants per component) while selectively inlining singleton or tainted uses.
@@ -772,6 +795,13 @@ pub(crate) fn prepare_with_expanded_tier(
     let signatures = std::cell::LazyCell::new(|| {
         crate::components_frames::bare_signatures(file, types, expanded, &around.tied)
     });
+    // A browser draws the elements of an `svg`. On the web an `id` in a shared body, or in the
+    // `children` of its call, is not kept apart by row, so a drawing alone shares neither.
+    let draws = |c: &Component| {
+        options.web_target
+            && !around.ids.contains(c.name.as_str())
+            && !crate::components_frames::has_children_slot(c)
+    };
     let mut untyped_actions = BTreeMap::new();
     let mut svg_tint_props: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (ci, c) in file.components.iter().enumerate().skip(1) {
@@ -839,7 +869,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 &signatures,
                 classes,
                 &style_map,
-                (keyed.contains(c.name.as_str()), strict),
+                (keyed.contains(c.name.as_str()), strict, draws(c)),
                 &around.tied,
                 &options.declared_views,
             )
@@ -1312,12 +1342,8 @@ fn prune_elements(
         return None;
     }
     // Shared bodies can fold conditions independently of the expanded root.
-    for c in called.iter().skip(1).filter(|c| keep.contains(&c.name)) {
-        if Node::walk(&c.view)
-            .any(|n| matches!(n, Node::When {cond, ..} if settled(cond).is_some()))
-        {
-            return None;
-        }
+    if shared_constant(&called, keep) {
+        return None;
     }
     let mut written = BTreeMap::new();
     for node in file.components.iter().flat_map(|c| Node::walk(&c.view)) {

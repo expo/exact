@@ -130,6 +130,7 @@ impl WindowConfig {
 pub struct TransportSecurity {
     pub allows_local_networking: bool,
     pub allows_arbitrary_loads: bool,
+    pub allows_arbitrary_loads_in_web_content: bool,
 }
 
 /// Resolved macOS app metadata read from `app.json` (or synthesized cleanly when `app.json`
@@ -501,7 +502,7 @@ impl MacosAppConfig {
         check_mac_containers(&manifest.json, &self.bundle_id)
     }
 
-    fn deployment_target(&self) -> Result<[u32; 3], String> {
+    pub(crate) fn deployment_target(&self) -> Result<[u32; 3], String> {
         let mut version = [0; 3];
         for (i, part) in self.minimum_os.split('.').enumerate() {
             reject_if!(!part.bytes().all(|c| c.is_ascii_digit()) => "{MINIMUM_OS_HELP}");

@@ -9,6 +9,8 @@ pub(crate) mod accents;
 #[cfg(exact_translate_math)]
 pub(crate) mod offsets;
 mod project;
+#[cfg(all(exact_native, exact_window_rotors))]
+pub(crate) mod rotors;
 mod sites;
 mod structure;
 mod typeset;
@@ -93,11 +95,24 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(all(exact_native, exact_list_rotors))]
         if let Some(name) = carried_ref.and_then(|set| carried::column_text(set, PropId::ListRotor))
         {
-            insert(
-                sides,
-                exact_scene::ListRotor::new(node),
-                name.try_string().map_err(fault)?,
-            );
+            let name = name.try_string().map_err(fault)?;
+            #[cfg(exact_window_rotors)]
+            // Escape a mounted name so a single leading newline always marks a window.
+            let name = if name.starts_with('\n') && cfg!(target_os = "ios") {
+                format!("\n{name}")
+            } else if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+                let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
+                if exact_core_plan::node_bindings(&self.plan, &declaration)
+                    .any(|b| exact_core_plan::window_rotor(&b))
+                {
+                    rotors::project(core, row.id, name)
+                } else {
+                    name
+                }
+            } else {
+                name
+            };
+            insert(sides, exact_scene::ListRotor::new(node), name);
         }
         #[cfg(all(exact_native, exact_keyboard_context))]
         if kind == Kind::Field {
@@ -217,7 +232,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     .and_then(|t| t.try_string().ok());
                 let control = dynamic_type.as_deref().or_else(|| site.control(&self.plan));
                 let margins = extended.map(|e| e.field_margins()).unwrap_or_default();
-                crate::native::field(sides, node, margins, site, control, row, linked)?;
+                crate::native::field(sides, node, margins, site, control, row, linked, &self.plan)?;
                 #[cfg(exact_field_decorations)]
                 crate::native::decorations::publish(
                     &self.plan,
