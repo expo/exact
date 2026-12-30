@@ -1,4 +1,4 @@
-//! Boxes that `scale` draws away from their layout, without motion (LLP 1271.005 D5).
+//! Boxes that transforms draw away from their layout, without motion (LLP 1271.005 D5).
 #![cfg(feature = "standard")]
 mod support;
 use exact_windows::{Button, Held, Input::*};
@@ -35,7 +35,7 @@ fn press(display: &mut Display, x: i32, y: i32) {
 }
 
 /// A box from (100, 50) to (140, 70), and a page that logs what it hears.
-fn page(scale: &str) -> String {
+fn page(style: &str) -> String {
     format!(
         r##"component App:
   state log = ""
@@ -52,7 +52,7 @@ fn page(scale: &str) -> String {
     n = value
   view:
     column width=400 height=400:
-      button testId="box" aria-label="Box" press=go pointerdown=down hover=over position="absolute" left=100 top=50 width=40 height=20 background-color="#ff0000" scale={scale}
+      button testId="box" aria-label="Box" press=go pointerdown=down hover=over position="absolute" left=100 top=50 width=40 height=20 background-color="#ff0000" {style}
       text log testId="log" position="absolute" top=200 left=0
       button press=clear testId="clear" position="absolute" top=300 left=0 width=40 height=20:
         text "x"
@@ -71,7 +71,7 @@ fn heard(display: &mut Display) -> String {
 
 #[test]
 fn a_box_grows_on_one_axis_and_takes_the_pointer_where_it_shows() {
-    let mut display = open(&page("\"2 1\""));
+    let mut display = open(&page("scale=\"2 1\""));
     assert_eq!(red(&display), Some([80, 50, 160, 70]));
     // The half that the scale added. The offset is in the box's own units.
     press(&mut display, 84, 60);
@@ -88,7 +88,7 @@ fn a_box_grows_on_one_axis_and_takes_the_pointer_where_it_shows() {
 
 #[test]
 fn a_scale_that_follows_state_moves_the_pixels_and_the_targets() {
-    let mut display = open(&page("`${n} 1`"));
+    let mut display = open(&page("scale=`${n} 1`"));
     let watch = display.targets().watch();
     for (n, shown) in [
         (1, Some([100, 50, 140, 70])),
@@ -232,4 +232,76 @@ fn a_picture_fills_its_scaled_box() {
     };
     assert_eq!(page("1"), (100, 139));
     assert_eq!(page("\"2 1\""), (80, 159));
+}
+
+#[test]
+fn the_awning_hangs_from_its_top_edge() {
+    let mut display = open(
+        r##"component App:
+  state log = ""
+  action go:
+    log = "hit"
+  view:
+    column width=400 height=400:
+      box position="absolute" left=100 top=50 width=200 height=80 transform="skewX(-3deg) scaleY(1.06)" transform-origin="50% 0" overflow="hidden":
+        button aria-label="Awning" width=240 height=80 flex-shrink=0 background-color="#ff0000" press=go
+      text log testId="log" position="absolute" top=250
+"##,
+    );
+    // The lower corners move 4.44 pixels left. The clip cuts off the extra 40 pixels.
+    for (y, left, right) in [(52, 100, 300), (132, 96, 296)] {
+        for x in [left + 1, right - 2] {
+            assert_eq!(pixel(&display, x, y), RED, "{x},{y}");
+        }
+        for x in [left - 2, right + 1] {
+            assert_ne!(pixel(&display, x, y), RED, "{x},{y}");
+        }
+    }
+    assert_ne!(pixel(&display, 150, 136), RED);
+    press(&mut display, 298, 132);
+    assert_eq!(display.host.text("log").unwrap_or_default(), "");
+    press(&mut display, 97, 132);
+    assert_eq!(display.host.text("log").unwrap(), "hit");
+}
+
+#[test]
+fn a_turn_moves_the_reader_bounds_and_hover_target() {
+    let source = page(r#"rotate=90 translate="30px 0""#);
+    let mut display = open(&source);
+    assert_eq!(red(&display), Some([140, 40, 160, 80]));
+    let watch = display.targets().watch();
+    send(&mut display, Expose);
+    let tree = watch.tree();
+    let r = tree.items.iter().find(|e| e.name == "Box").unwrap().bounds;
+    assert_eq!([r.x, r.y, r.w, r.h], [140, 40, 20, 40]);
+    send(&mut display, MouseMove(150, 45, NONE, Button::Up));
+    send(&mut display, MouseMove(120, 60, NONE, Button::Up));
+    assert_eq!(heard(&mut display), "in out");
+}
+
+#[test]
+fn the_same_matrix_moves_a_label_picture_and_drawing() {
+    const SOURCE: &str = r##"component App:
+  state shown = true
+  view:
+    column width=400 height=400 background-color="white":
+      column width=100 height=100 transform=(shown ? "matrix(1, 0, 0, 1, 120, 40)" : "none"):
+        text "Ink" width=100 height=30 color="black"
+        image "assets/sample.png" alt="Sample" width=100 height=30 object-fit="fill"
+        svg width=100 height=30 viewBox="0 0 100 30":
+          rect width=100 height=30 fill="#ff0000"
+"##;
+    check(open(SOURCE));
+    #[cfg(windows)]
+    check(support::painted(SOURCE, 96));
+}
+
+fn check(display: Display) {
+    let ink =
+        |x, y| (y..y + 30).any(|row| (x..x + 100).any(|col| pixel(&display, col, row) != 0xffffff));
+    for y in [0, 30, 60] {
+        assert!(!ink(0, y), "row {y}");
+        assert!(ink(120, y + 40), "row {y}");
+    }
+    assert_eq!(pixel(&display, 170, 115), RED);
 }

@@ -733,6 +733,11 @@ impl Links {
             .is_some_and(|tables| tables.windows_display.is_some())
     }
 
+    fn windows_forms(self) -> bool {
+        self.native
+            .is_some_and(|tables| tables.windows_display == Some(true))
+    }
+
     pub const fn with_clipboard_writer(self, linked: bool) -> Self {
         self.with_provider(CLIPBOARD_WRITER, linked)
     }
@@ -934,10 +939,7 @@ impl Links {
                 return Some(Lower::Metadata);
             }
             let selected = SELECT & self.property_mask;
-            let windows_fields = host == AdmissionHost::Portable
-                && self
-                    .native
-                    .is_some_and(|tables| tables.windows_display == Some(true));
+            let windows_fields = host == AdmissionHost::Portable && self.windows_forms();
             if host == AdmissionHost::Portable
                 && self.windows_display()
                 && matches!(
@@ -1039,7 +1041,7 @@ impl Links {
             }
             support::lookup_for(key, uikit, host, windows_fields)
                 .filter(|rule| {
-                    (canvas_styles || host == AdmissionHost::Gtk && matches!(key, "style.rotate" | "style.rotate_axis") || !matches!(key, "style.rotate" | "style.rotate_axis" | "style.background_image" | "style.layout_transition"))
+                    (canvas_styles || (windows_fields || host == AdmissionHost::Gtk) && matches!(key, "style.rotate" | "style.rotate_axis") || !matches!(key, "style.rotate" | "style.rotate_axis" | "style.background_image" | "style.layout_transition"))
                         && (!matches!(rule, Lower::Style(exact_core::style_ir::StylePropId::WRITING_MODE)) || self.native.is_some_and(|n| n.vertical_text))
                         // A terminal cell has one size.
                         && (!cfg!(exact_text_fit) || !terminal || key != "style.fit")

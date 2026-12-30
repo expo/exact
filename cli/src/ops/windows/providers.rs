@@ -1,7 +1,6 @@
 //! Compile a program for an app with Rust queries or modules (LLP 1271.008) or with the uniform
 //! renderer (LLP 1172.023.007 D19).
 use crate::ops::providers::{quoted, sdk_identity, uniform, Sdk, Stage, UNIFORM_FLAGS};
-use exact_core_plan::{vocab::StyleId, BindingKey};
 use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
 use exact_windows_api as api;
@@ -241,8 +240,12 @@ fn queries(
 fn drawn(plan: &Plan) -> Result<(), String> {
     let what = if !plan.surfaces.is_empty() {
         "a canvas"
-    } else if plan.bindings.iter().any(|b| b.is_style(StyleId::Scale)) {
-        "a box with `scale`"
+    } else if plan
+        .nodes
+        .iter()
+        .any(|n| exact_core_plan::presentation::transforms_box(plan, &n))
+    {
+        "a box with `scale`, `rotate`, `translate` or `transform`"
     } else {
         return Ok(());
     };

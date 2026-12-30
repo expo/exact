@@ -73,3 +73,33 @@ component Field():
         assert!(refused(&page).contains("does not scale"), "{a} then {b}");
     }
 }
+
+#[test]
+fn resting_transforms_use_the_painted_layer() {
+    for body in [
+        r#"box width=200 height=80 background-color="red" transform="skewX(-3deg) scaleY(1.06)" transform-origin="50% 0""#,
+        r#"text "Photo" rotate=5"#,
+        r#"box translate="50% 2px""#,
+    ] {
+        assert_eq!(
+            admit(&view(body), &App::default()).unwrap(),
+            Runner::Standard
+        );
+    }
+    for (style, child, name) in [
+        ("rotate=5", r#"input aria-label="Name""#, "text field"),
+        (
+            r#"translate="5px""#,
+            r#"iframe src="https://example.com/" title="a""#,
+            "iframe",
+        ),
+        (
+            r#"transform="skewX(5deg)""#,
+            "scroll height=20:\n          text \"a\"",
+            "scroll",
+        ),
+    ] {
+        let why = refused(&view(&format!("row {style}:\n        {child}")));
+        assert!(why.contains(name) && why.contains("Move"), "{why}");
+    }
+}

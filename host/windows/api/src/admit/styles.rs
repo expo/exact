@@ -62,6 +62,13 @@ pub(super) const ANY: &[StyleId] = {
         BackgroundColor,
         Opacity,
         Scale,
+        Translate,
+        TranslatePercent,
+        TranslateZ,
+        Rotate,
+        RotateAxis,
+        Transform,
+        TransformOrigin,
         // Each change shows at once, which `none` asks for.
         Transition,
         BorderWidthTop,
@@ -218,9 +225,7 @@ impl Report<'_> {
                     );
                 }
                 let mut message = format!("Windows does not draw the style `{name}` yet.");
-                if matches!(style, StyleId::Rotate | StyleId::RotateAxis) {
-                    message.push_str(" Remove `rotate` from the Windows entry.");
-                } else if style == StyleId::TextDecorationColor {
+                if style == StyleId::TextDecorationColor {
                     message.push_str(" Remove it from the Windows entry. `text-decoration` draws the line in the text's own colour.");
                 } else if style == StyleId::TextUnderlineOffset {
                     message.push_str(" Remove it from the Windows entry. The underline is where the font puts it.");
@@ -230,6 +235,23 @@ impl Report<'_> {
                 return self.refuse(message, Some(site));
             }
             _ => (),
+        }
+        if style == StyleId::Rotate && !exact_core_plan::presentation::turns_flat(self.plan, b) {
+            return self.refuse("Windows turns a box only about the z axis. Remove `rotate` or give it a planar angle such as `5deg`.".into(), Some(site));
+        }
+        if style == StyleId::TranslateZ {
+            let depth = |text: &str| {
+                exact_kernel_style::style::space::translate_z(text).is_some_and(|z| z != 0.)
+            };
+            if result_literals(self.plan, b.expr)
+                .is_some_and(|values| values.iter().any(|v| v.as_str().is_some_and(depth)))
+            {
+                return self.refuse(
+                    "Windows draws only 2D transforms. Remove the third length from `translate`."
+                        .into(),
+                    Some(site),
+                );
+            }
         }
         if style == StyleId::FontFamily {
             // A name the page computes can be any installed font.

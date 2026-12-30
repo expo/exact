@@ -12,33 +12,15 @@ const DENSEST: f32 = 32.;
 /// Keep the numbers of a rectangle far from the end of their type.
 const FAR: f64 = (1 << 28) as f64;
 
-/// How a box is drawn away from its layout: moved, then turned and scaled about its middle.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Pose {
-    /// In layout pixels.
-    pub shift: [f64; 2],
-    pub degrees: f64,
-    pub scale: [f64; 2],
-}
-
 /// `x` and `y` of a point become `a·x + c·y + e` and `b·x + d·y + f`, as for a CSS `matrix()`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Matrix([f64; 6]);
+pub struct Pose(pub(crate) [f64; 6]);
 
-impl Matrix {
-    fn new(pose: Pose, [x, y]: [f64; 2]) -> Self {
-        // A quarter turn keeps edges exact, which the sine of its radians does not.
-        let (sin, cos) = match pose.degrees.rem_euclid(360.) {
-            0. => (0., 1.),
-            90. => (1., 0.),
-            180. => (0., -1.),
-            270. => (-1., 0.),
-            turn => turn.to_radians().sin_cos(),
-        };
-        let ([across, down], [dx, dy]) = (pose.scale, pose.shift);
-        let [a, b, c, d] = [cos * across, sin * across, -sin * down, cos * down];
-        let (e, f) = (x + dx - a * x - c * y, y + dy - b * x - d * y);
-        Self([a, b, c, d, e, f])
+impl Pose {
+    /// Move the local origin to the box's corner in the enclosing layer.
+    fn placed(self, x: f64, y: f64) -> Self {
+        let [a, b, c, d, e, f] = self.0;
+        Self([a, b, c, d, e + x - a * x - c * y, f + y - b * x - d * y])
     }
 
     fn at(self, x: f64, y: f64) -> (f64, f64) {
@@ -93,7 +75,7 @@ impl Matrix {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Upright {
     /// From the frame to where the posed box was drawn upright.
-    back: Matrix,
+    back: Pose,
     /// The whole target, and the part of it that its clips let through.
     whole: Rect,
     part: Rect,
@@ -120,10 +102,10 @@ pub(super) struct Layer {
     grid: Grid,
     clip: Clip,
     /// From where the box is upright to where it shows, in layout pixels.
-    turned: Matrix,
+    turned: Pose,
     /// The other way, in layout pixels and from the frame's pixels to the layer's. Nothing for
     /// a box that does not show.
-    back: Option<(Matrix, Matrix)>,
+    back: Option<(Pose, Pose)>,
     controls: usize,
     scrollers: usize,
     posed: usize,
@@ -151,27 +133,29 @@ pub(super) fn open(
     native: &mut impl Native,
 ) -> Layer {
     let (x, y) = (from.origin.0 + node.x, from.origin.1 + node.y);
-    let middle = [x + node.width / 2., y + node.height / 2.].map(f64::from);
-    let turned = Matrix::new(pose, middle);
+    let turned = pose.placed(x.into(), y.into());
+    // Each unit vector gives the sampling density along that local axis.
+    let [a, b, c, d, _, _] = pose.0;
+    let density = [a.hypot(b), c.hypot(d)];
     let outer = native.grid();
     let shown = outer.clip(from.clip).rect.intersect(out.frame.bounds());
     let mut grid = outer;
     let mut part = Rect::default();
-    let back = turned.inverse().zip(Matrix::pixels(outer).inverse());
-    let back = back.filter(|_| !shown.is_empty() && pose.scale.iter().all(|n| n.abs() >= LEAST));
+    let back = turned.inverse().zip(Pose::pixels(outer).inverse());
+    let back = back.filter(|_| !shown.is_empty() && density.iter().all(|n| n.abs() >= LEAST));
     let back = back.and_then(|(upright, pixels)| {
         let from = upright.after(pixels);
-        let mut fine = pose.scale;
+        let mut fine = density;
         loop {
             let next = outer.denser(fine);
             // The blend at the edges reads one pixel further.
-            let room = Matrix::pixels(next).after(from).around(shown);
+            let room = Pose::pixels(next).after(from).around(shown);
             let room = room.inset([-2; 4]);
             let (now, before) = (next.scale(), outer.scale());
             let sharp = now.0.max(now.1) > DENSEST.max(before.0).max(before.1);
             if !sharp && i64::from(room.w) * i64::from(room.h) <= MOST {
                 (grid, part) = (next.from_pixel((room.x, room.y)), room);
-                return Some((upright, Matrix::pixels(grid).after(from)));
+                return Some((upright, Pose::pixels(grid).after(from)));
             }
             // No grid is coarser than at the least scale.
             if fine.iter().all(|n| n.abs() <= LEAST) {
@@ -181,7 +165,7 @@ pub(super) fn open(
         }
     });
     let whole = Rect::new(0, 0, part.w, part.h);
-    let seen = Matrix::pixels(grid).inverse().filter(|_| back.is_some());
+    let seen = Pose::pixels(grid).inverse().filter(|_| back.is_some());
     let layer = Layer {
         around: std::mem::replace(&mut out.frame, Frame::clear_of(whole)),
         grid: outer,
@@ -273,7 +257,7 @@ pub(super) fn close(layer: Layer, out: &mut Painted, native: &mut impl Native) {
         return;
     }
     #[cfg(feature = "native-fields")]
-    if let Some(layout) = Matrix::pixels(layer.grid).inverse() {
+    if let Some(layout) = Pose::pixels(layer.grid).inverse() {
         let drawn = layout.around(shown);
         if let Some(covers) = &mut out.covers {
             covers.add(drawn);

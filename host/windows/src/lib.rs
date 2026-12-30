@@ -1024,9 +1024,10 @@ impl<C: Sources> Display<C> {
         let platform = display::font::platform(program.app.plan())?;
         #[cfg(feature = "scales")]
         let scales = {
-            use exact_core_plan::{vocab::StyleId, BindingKey};
-            let mut bindings = program.app.plan().bindings.iter();
-            bindings.any(|b| b.is_style(StyleId::Scale))
+            let plan = program.app.plan();
+            plan.nodes
+                .iter()
+                .any(|n| exact_core_plan::presentation::transforms_box(plan, &n))
         };
         #[cfg(feature = "surfaces")]
         let wake = Arc::new(wake);

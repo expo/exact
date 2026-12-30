@@ -989,10 +989,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 site(at, key);
                 a.count_str(key, usize::from(count), true);
             };
-            if let Some(reason) = selected::style_refusal::<
-                SELECT,
-                { cfg!(any(not(exact_core_product), exact_vector_clips)) },
-            >(p, &n, &b, rule.is_some(), host)
+            if let Some(reason) =
+                selected::style_refusal::<
+                    SELECT,
+                    { cfg!(any(not(exact_core_product), exact_vector_clips)) },
+                >(p, &n, &b, rule.is_some(), host, links.windows_forms())
             {
                 mark(location, reason, true);
             }
@@ -1065,7 +1066,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             if b.is_style(StyleId::TransformOrigin)
                 && !match host {
                     // The window moves a box around any one point.
-                    AdmissionHost::Gtk => b.direct_text(p).is_some(),
+                    _ if host == AdmissionHost::Gtk || links.windows_forms() => {
+                        b.direct_text(p).is_some()
+                    }
                     _ if apple || host == AndroidCanvas => styles
                         .and_then(|unit| unit.paint?.scale_origin)
                         .is_some_and(|check| check(p, &n, &b)),

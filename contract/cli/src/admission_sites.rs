@@ -846,6 +846,13 @@ fn transform_list_error(
         Some(name) => format!("`{name}()` in `transform`"),
         None => "this `transform` list".into(),
     };
+    if target == "windows" {
+        return animated.then(|| contract_lower::LowerError {
+            id: "lower-keyframes",
+            message: format!("Windows draws {drawn} only at rest. Put the transform on the box and remove the animation."),
+            span,
+        }.into());
+    }
     if target == "android" {
         return animated.then(|| contract_lower::LowerError {
             id: "lower-keyframes",
