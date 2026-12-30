@@ -5,6 +5,7 @@ mod android;
 #[cfg(test)]
 mod interactive_tests;
 mod ios;
+mod preview;
 mod server;
 mod sharing;
 mod simulators;
@@ -298,7 +299,7 @@ pub fn run(request: &Request) -> Outcome {
                     report_ios_error(request, err);
                 }
                 inputs.observe(SourceTarget::Ios, ios.code_files.clone(), false);
-                if let Err(err) = macos.reload(inputs) {
+                if let Err(err) = macos.rebuild(inputs, manual) {
                     report_macos_error(request, err);
                 }
                 for refusal in android.reload(inputs).err().into_iter().flatten() {
@@ -1001,6 +1002,7 @@ fn checked_directory(path: &Path) -> Result<PathBuf, String> {
 }
 
 struct MacosRunner {
+    store: Option<preview::Store>,
     data_dir: Option<PathBuf>,
     sharing: Option<Sharing>,
     listener: Option<tempfile::TempDir>,
@@ -1040,6 +1042,7 @@ impl MacosRunner {
             sharing: None,
             listener: None,
             preview: None,
+            store: None,
             data_dir: None,
             generation: 0,
             current_bundle: None,
@@ -1073,23 +1076,42 @@ impl MacosRunner {
     /// Non-destructive staged reload (`LLP 1258.002` D2, `P13`): stamp, sign, and launch the
     /// next generation bundle BEFORE terminating the running app or deleting the prior bundle.
     fn reload(&mut self, inputs: &mut InputWatch) -> Result<(), BuildError> {
+        self.rebuild(inputs, false)
+    }
+
+    fn rebuild(&mut self, inputs: &mut InputWatch, reset: bool) -> Result<(), BuildError> {
         if !self.active {
             return Ok(());
         }
         eprintln!("exact dev (macOS): stamping and launching native AppKit host...");
         let next_gen = self.generation + 1;
         let mut paths = Vec::new();
-        let product = build::build_dev_selection(
+        // Two launchers for the same app share a build cache.
+        let generation = self.preview.as_ref().map_or(next_gen, |name| {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut hash = DefaultHasher::new();
+            (std::process::id(), name, next_gen).hash(&mut hash);
+            hash.finish()
+        });
+        let product = build::build_dev_launch(
             &self.app,
             &self.cache_dir,
-            Some(next_gen),
+            Some(generation),
             Some(&mut paths),
             self.preview.as_deref(),
         );
         inputs.observe(SourceTarget::Macos, paths, product.is_ok());
-        let mut product = product?;
+        let (mut product, setup) = product?;
+        let candidate = preview::prepare(
+            &self.app,
+            setup.as_deref(),
+            self.store.as_ref(),
+            reset,
+            self.data_dir.is_some(),
+        )
+        .inspect_err(|_| Self::prune_generation_bundle(&self.cache_dir, &product.bundle))?;
         let built = MacosDigest::of(&product.bundle);
-        if self.is_running() && built.is_some() && built == self.running {
+        if candidate.is_none() && self.is_running() && built.is_some() && built == self.running {
             Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
             eprintln!("exact dev (macOS): nothing in the app changed, so it keeps running");
             return Ok(());
@@ -1117,7 +1139,9 @@ impl MacosRunner {
         }
         let mut command = Command::new(&product.executable);
         command.env_remove(DATA_DIR);
-        if let Some(folder) = folder {
+        if let Some(store) = candidate.as_ref().or(self.store.as_ref()) {
+            command.env(DATA_DIR, store.folder.path());
+        } else if let Some(folder) = folder {
             command.env(DATA_DIR, folder);
         }
         let listener = make_listener(self.sharing.is_some()).map_err(|e| e.to_string())?;
@@ -1148,6 +1172,9 @@ impl MacosRunner {
         if let Some(mut old) = prev_child {
             let _ = old.kill();
             let _ = old.wait();
+        }
+        if candidate.is_some() {
+            self.store = candidate;
         }
         if let Some(old_bundle) = prev_bundle {
             if old_bundle != product.bundle {
@@ -1195,6 +1222,9 @@ impl MacosRunner {
 impl Drop for MacosRunner {
     fn drop(&mut self) {
         self.stop();
+        if let (Some(_), Some(bundle)) = (&self.preview, &self.current_bundle) {
+            Self::prune_generation_bundle(&self.cache_dir, bundle);
+        }
     }
 }
 
