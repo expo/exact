@@ -1,5 +1,7 @@
 import AppKit
 
+func macProbeFailure(_ reason: CFString) { fatalError(reason as String) }
+
 let macRouteDividers: [UInt32: (CGFloat, CGFloat, CGFloat)] = [
   1: (440, 390, 610), 3: (300, 220, 420),
 ]

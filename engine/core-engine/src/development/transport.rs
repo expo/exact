@@ -108,7 +108,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         inputs: Option<&[String]>,
         outputs: Option<&[String]>,
     ) -> Result<(), String> {
-        self.midi_mut()?.prefer(state, inputs, outputs)?;
+        let midi = self.midi_mut()?;
+        midi.prefer(state, inputs, outputs)?;
+        let ports = Box::new(midi.ports.clone());
+        if self.session.is_none() {
+            // The page that opens next reads them.
+            self.try_update_host_facts(|facts| {
+                facts.midi = Some(ports);
+                Ok(())
+            })?;
+        }
         self.publish_midi()
     }
 
