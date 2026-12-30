@@ -1181,16 +1181,9 @@ impl<'a> NodeContext<'a> {
                 })
                 .map(|kind| events::node_field(plan, node_id, kind))
                 .unwrap_or_default();
-            // A flat row can take its ID from the cache. Joined routes pass the frame
-            // there, shells move the row to another function and inline children share a site.
             let own_site = level.is_none()
-                && !crate::routes::joined(plan)
-                && scope.flat
                 && shell_children.is_none()
-                && matches!(row_plan, Some(crate::binding_elide::RowPlan::Shared(..)));
-            if own_site {
-                plan.facts.kept_site.set(true);
-            }
+                && range_rows::own_site(plan, scope, row_plan.as_ref());
             let mut fields = range_rows::fields(census, scope, id, level, own_site, &attrs);
             fields.push_str(&plan.facts.motion.exit_row(
                 plan,
