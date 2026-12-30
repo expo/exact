@@ -16,7 +16,7 @@ pub(crate) mod host_checks;
 mod loaded;
 mod selected;
 pub(crate) use host_checks::word;
-use host_checks::{alternates, multiple_selects, selection_actions, sidebar_tabs};
+use host_checks::{alternates, multiple_selects, selection_actions, serving_origin, sidebar_tabs};
 use loaded::compile_loaded_once;
 use selected::{compile_loaded_lowered_with_holes, declare_inferred_types};
 pub(crate) use selected::{infer_selected_types, CheckedSelection};

@@ -1,0 +1,5 @@
+*.ttf
+*.log
+/build/
+/narrow/build/
+/narrow/parents/
