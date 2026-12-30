@@ -1050,7 +1050,7 @@ component Chapters:
 - On Linux, `scrollend` does not wait until scrolling stops. With a `scroll` action on the same element, it runs on each offset change. Without one it can miss the movement, so bind both. An app that shows a [module's view](../../@main/modules/AUTHORING.md#build-a-widget) gets no `scrollend` there.
 - On iOS, macOS, Android and Linux, `scroll` reports the axis on which the content overflows. If it overflows both ways, the action receives [one offset and zero for the other](geometry.md#is-there-more-below).
 - `scroll` runs each time the reported position changes, whatever moved it: a finger, `scrollIntoView`, content that became too short, or rows that changed height above the visible ones in a virtualized list. A page that comes back at the position it had sends nothing. To react to a person alone, see [Follow until a person scrolls](#follow-until-a-person-scrolls).
-- Use `scrollIntoView("end")` for the last element in this example. For a virtualized row, use `scrollIntoView("list-id", key)`. Windows refuses the keyed form. The Android presenter handles both. In a Linux app that keeps a [collection](data.md#keep-records-in-a-collection), neither form moves the scroller.
+- Use `scrollIntoView("end")` for the last element in this example. For a virtualized row, use `scrollIntoView("list-id", key)`. Windows refuses the keyed form. The Android presenter handles both. Without `block` and `inline`, the element's top moves to the top of its scroller, and a sideways scroller moves only as far as it must. On Linux, `behavior="smooth"` animates the element form, and the keyed form moves at once. An app that draws its own Wayland window ignores `inline` and `behavior`. Windows always moves at once.
 - When two screens that stay mounted use the same `id`, `scrollIntoView` takes the one on the open screen.
 - A `testId` does not replace the `id`, except on Linux and Windows. `exact check` warns when `scrollIntoView`, `focus` or `showModal` names an `id` that nothing in the app has.
 - If no element on the screen has the `id`, nothing moves. A development build says so on the web in the browser console, on macOS in the terminal and on iOS in the device log.
@@ -1059,7 +1059,6 @@ component Chapters:
 - `scrollBy("id", x, y)` moves one scroller by a distance and stops at its ends. A person's fling on it stops, and the scrollers inside it stay where they are. It works on the web, iOS, Android, macOS, Linux and Windows.
 - On iOS, Android, macOS, Linux and Windows, `scrollBy(x, y)` without an `id` moves the `scroll document` of the open screen. A screen without one moves nothing, and the host logs why in development builds and in all Linux builds, but not on Windows. A scroller that is `inert` or under another screen stays where it is, also when `scrollBy` names it. On the web, `scrollBy(x, y)` without an `id` moves the page itself and leaves the scrollers inside it alone. An app that another page embeds names a scroller of its own, unless it is built with `--history document`.
 - On iOS and macOS, `exact check` refuses `scrollBy(x, y)` in apps with a local or account collection. These hosts cannot deliver page scroll commands. The same limit applies to Canvas on iOS.
-- `exact check linux` refuses both forms of `scrollBy` in an app that keeps a [collection](data.md#keep-records-in-a-collection).
 - On every host, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
 - On iOS, the vertical offset of a `scroll` goes below 0 while the content bounces at the top and past the end while it bounces at the bottom. For a value that must stay in range, such as a progress bar, clamp it: `max(0, min(y, e.scrollHeight - e.clientHeight))`, where `e` is the action's [`ScrollEvent`](contract-grammar.md#scrolling-and-layout).
 - There is no `scrollTo`.
@@ -1465,6 +1464,28 @@ component Feed:
         row height=48:
           text i.title
 ```
+
+For a grid of squares, make each row of the list a `row` of squares and compute the side from the width of the window:
+
+```contract
+type Viewport = {
+  width: number,
+}
+
+component Album:
+  resource size = exactViewport() as shape Viewport
+  state photos = range(1000)
+  derive side = floor((size.width - 8) / 3)
+  derive lines = range(ceil(photos.length / 3))
+  view:
+    list virtualized=true height=400 estimated-item-height=124:
+      for line in lines key=line:
+        row gap=4 padding=0 height=(side + 4):
+          for photo in photos.slice(line * 3, line * 3 + 3) key=photo:
+            box width=side height=side background-color="#8888AA"
+```
+
+On macOS, a scrollbar that always shows takes its width from the squares. A height that can only be a number may be computed. Put a longer calculation in a `derive`, and write a number from a record as `photo.height + 0`. On iOS, macOS and Android, an element inside a `row` can take a percentage as its height only if that `row` has a height.
 
 On the web, iOS and macOS, `keep-mounted` on a virtualized list keeps the rows with the given keys mounted outside the visible area. This list keeps the row that a person is editing. The web keeps the row that has focus even without the attribute.
 

@@ -78,6 +78,7 @@ macro_rules! selection_flags {
             pub reader_scrolls: Vec<usize>,
             pub launch: Vec<String>,
             pub tooltip_delays: [Option<u16>; 2],
+            pub(crate) default_world: String,
             pub(crate) world_selector: String,
             pub(crate) embedded_session: bool,
             pub captured: Option<CapturedInputs>,
@@ -134,6 +135,7 @@ macro_rules! selection_flags {
                 $plan: &Plan, $config: &MacosAppConfig, $release: bool, $views: bool, $modules: bool,
             ) -> Self {
                 use EventKind::*;
+                let default_world = default_world($plan, $config);
                 let $base = Self {
                     archive_plan: CoreArchivePlan {
                         $($($core: $core_test,)?)*
@@ -151,7 +153,8 @@ macro_rules! selection_flags {
                     worker_font_weights: worker_font_weights($plan),
                     launch: $config.launch.clone(),
                     tooltip_delays: $config.tooltip_delays,
-                    world_selector: exact_apple_tool::build::world_surface_selector($plan, crate::links::updates::DEFAULT_WORLD),
+                    world_selector: exact_apple_tool::build::world_surface_selector($plan, default_world),
+                    default_world: default_world.to_owned(),
                     ..Self::default()
                 };
                 Self {
@@ -1129,6 +1132,17 @@ fn paragraph_menus(plan: &Plan) -> bool {
                             .any(|b| b.is_prop(PropId::ContextPopover))
                 }))
     })
+}
+
+/// The world of a `canvas` that names none. An app lists this name for its updates, so a plan
+/// whose canvases all name a world keeps one name whatever `app.json` declares.
+fn default_world<'a>(plan: &Plan, config: &'a MacosAppConfig) -> &'a str {
+    let unnamed =
+        |n: exact_plan::NodesRow| n.node_type == NodeType::Canvas as u8 && n.surface.is_none();
+    let world = config.default_world.as_deref();
+    world
+        .filter(|_| plan.nodes.iter().any(unnamed))
+        .unwrap_or("world")
 }
 
 fn has_style(plan: &Plan, id: StyleId) -> bool {

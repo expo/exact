@@ -23,7 +23,7 @@ pub(in crate::state) mod forest;
 pub(crate) use forest::Windows;
 mod generations;
 mod invalidation;
-pub use feedback::WindowFeedback;
+pub use feedback::{ListName, WindowFeedback};
 use invalidation::EnclosingChange;
 mod nodes;
 mod place;
