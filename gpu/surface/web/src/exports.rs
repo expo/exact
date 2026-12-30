@@ -42,10 +42,10 @@ exports! {
             button: button as u8,
             modifiers: modifiers(flags),
             kind: match flags >> 4 {
-                1 => Some(PointerKind::Mouse),
-                2 => Some(PointerKind::Touch),
-                3 => Some(PointerKind::Pen),
-                _ => None,
+                1 => PointerKind::Mouse,
+                2 => PointerKind::Touch,
+                3 => PointerKind::Pen,
+                _ => PointerKind::Unknown,
             },
         });
         match phase(step) {

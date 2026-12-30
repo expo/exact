@@ -121,7 +121,7 @@ pub(crate) fn product(manifest: &contract::Manifest) -> Option<&str> {
 /// The source folder replaces the generated WidgetBundle and its entry point.
 fn files(app: &Path, manifest: &contract::Manifest) -> Result<Option<Files>> {
     let_or_return!(Some(name) = folder(manifest) => Ok(None));
-    for key in ["widgets", "live_activities", "controls"] {
+    for key in ["live_activities", "controls"] {
         if manifest.json.get(key).is_some() {
             return Err(Failure::check(format!(
                 "Both {key} and host.ios.widgetBundle define the widget extension. Move the {key} into `{name}`, or remove host.ios.widgetBundle."

@@ -173,9 +173,23 @@ dialog or sheet over the canvas cancel the contacts too. During a predictive bac
 no new touch. When the surface loses the focus, its held keys are released once. The frame thread
 takes up to 256 queued contact samples, reserving the last 16 slots for releases.
 
-A key has the `code` and the `key` of a `KeyboardEvent`. iOS and macOS leave `key` empty and
-set no modifiers on a key or a wheel. `repeat`, and the `key` of a release, come from the keys that
-the surface already holds, on every host. On Android
+`Pointer.kind` distinguishes a finger, mouse and pen even on contact zero. Android reports
+`Unknown`. Cancellation preserves the device of the last sample.
+
+A key has the `code` and the `key` of a `KeyboardEvent`. Every host fills `key`
+and the key and wheel modifiers. On Apple hosts the layout supplies text, including composed
+characters. An accepted touch on an interactive iOS canvas asks for keyboard focus.
+A shader takes no keys. Losing first responder releases held keys in typing order
+without ending active contacts. Hiding, suspension and window focus loss also clear
+the host's held keys so a later release passes on. Control and Command keep
+their flags and use the shortcut letter. Named keys and Apple function-key characters
+give no text. A refused press stays with the responder chain. Option drops out
+when it selects a character. AppKit keeps Shift in the comparison string. UIKit
+removes it, so the comparison uses uppercase letters and US shifted symbols. An empty layout result on a printable press gives `Dead`.
+Check `a_canvas_hears_text_and_shortcuts`.
+
+`repeat`, and the `key` of a release, come from the keys that the surface already holds, on every
+host. On Android
 the keys wait beside the mount's queue in one order with the edits, so a character from a
 hardware keyboard and one from the software keyboard keep their places. A press takes one of 63
 places, and the release of a press that was taken always has room. A press that arrives before the
@@ -191,9 +205,8 @@ layout has without Control and Alt. Windows sends AltGr as Control and Alt, and 
 something with both has neither, on its press and its release. A browser gives the `key` itself, and
 Option on a Mac counts as AltGr there. None of the three passes on the drafts of an input method.
 
-A pointer has the `pointerType` of a `PointerEvent` as its `kind`. GDK names the device, and Windows
-signs the mouse messages that it makes from a finger or a pen. Android, iOS and macOS leave it
-`None`.
+On Linux GDK names the pointer's device, and Windows signs the mouse messages that it makes from a
+finger or a pen.
 
 On Android, a tap on a surface with `inputmode="text"` opens the software keyboard. The page
 makes room as it does for a field. While the keyboard moves, the page scales the last buffer

@@ -944,9 +944,7 @@ impl WorkerSession {
                     // A newer edit may supersede a pending app reply.
                     #[cfg(any(exact_mac_calls, exact_mac_modules))]
                     Verdict::Cancelled => {}
-                    v => {
-                        self.error = format!("worker turn {v:?}");
-                    }
+                    v => self.error = format!("worker turn {v:?}"),
                 },
                 Notification::Opened { sequence, result } => {
                     opened(sequence, result.is_ok());
@@ -954,12 +952,13 @@ impl WorkerSession {
                         self.error = format!("open refused: {r:?}");
                     }
                 }
-                Notification::Stopped { panicked: true, .. } => {
+                Notification::Stopped { .. } => {
+                    #[cfg(exact_mac_calls)]
+                    self.worker.take();
                     if let Some(err) = self.meta.0.lock().unwrap().error.take() {
                         self.error = err;
                     }
                 }
-                _ => {}
             }
         }
         if self.drained.notifications.capacity() > 64 {

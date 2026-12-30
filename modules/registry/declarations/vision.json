@@ -100,6 +100,32 @@
   "publishedValues": {},
   "schemaVersion": 1,
   "shapes": {
+    "AndroidDetectedFace": {
+      "leftEyeOpenProbability": {
+        "optional": false,
+        "type": "option<number>",
+        "wire": {
+          "inner": {
+            "kind": "float",
+            "max": null,
+            "min": null
+          },
+          "kind": "option"
+        }
+      },
+      "rightEyeOpenProbability": {
+        "optional": false,
+        "type": "option<number>",
+        "wire": {
+          "inner": {
+            "kind": "float",
+            "max": null,
+            "min": null
+          },
+          "kind": "option"
+        }
+      }
+    },
     "DetectedBarcode": {
       "boundingBox": {
         "optional": false,
@@ -159,6 +185,17 @@
       }
     },
     "DetectedFace": {
+      "android": {
+        "optional": false,
+        "type": "option<AndroidDetectedFace>",
+        "wire": {
+          "inner": {
+            "kind": "named",
+            "name": "AndroidDetectedFace"
+          },
+          "kind": "option"
+        }
+      },
       "boundingBox": {
         "optional": false,
         "type": "VisionBox",
@@ -405,10 +442,16 @@
         ]
       },
       "grants": [],
-      "linkUnit": "exact_pkg_vision_barcodes"
+      "linkUnit": "exact_pkg_vision_barcodes",
+      "targetRefusals": {
+        "android": "On Android use detectFaces. Use detectBarcodes and detectText on iOS or macOS."
+      }
     },
     "faces": {
       "adapterSources": {
+        "android": [
+          "android/Faces.kt"
+        ],
         "ios": [
           "swift/Picture.swift",
           "swift/Faces.swift"
@@ -433,16 +476,18 @@
         ]
       },
       "grants": [],
-      "linkUnit": "exact_pkg_vision_text"
+      "linkUnit": "exact_pkg_vision_text",
+      "targetRefusals": {
+        "android": "On Android use detectFaces. Use detectBarcodes and detectText on iOS or macOS."
+      }
     }
   },
   "streams": {},
   "targetRefusals": {
-    "android": "Use @exact/vision on iOS or macOS. On other hosts, let a person enter the value or check the picture.",
-    "linux": "Use @exact/vision on iOS or macOS. On other hosts, let a person enter the value or check the picture.",
-    "tvos": "Use @exact/vision on iOS or macOS. On other hosts, let a person enter the value or check the picture.",
-    "web": "Use @exact/vision on iOS or macOS. On other hosts, let a person enter the value or check the picture.",
-    "windows": "Use @exact/vision on iOS or macOS. On other hosts, let a person enter the value or check the picture."
+    "linux": "Use @exact/vision on iOS or macOS, or detectFaces on Android.",
+    "tvos": "Use @exact/vision on iOS or macOS, or detectFaces on Android.",
+    "web": "Use @exact/vision on iOS or macOS, or detectFaces on Android.",
+    "windows": "Use @exact/vision on iOS or macOS, or detectFaces on Android."
   },
   "version": "0.1.0",
   "views": {}

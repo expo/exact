@@ -87,8 +87,7 @@ impl Surface for Probe {
     fn input(&mut self, input: Input<'_>, cx: &mut Cx) {
         let text = match input {
             Input::Pointer(p) => {
-                let kind = p.kind.map(|kind| format!(" {kind:?}")).unwrap_or_default();
-                format!("{:?} {} {} {:?}{kind}", p.phase, p.contact, p.button, p.at)
+                format!("{:?} {} {} {:?} {:?}", p.phase, p.contact, p.button, p.at, p.kind)
             }
             Input::Wheel(w) => {
                 format!("Wheel {:?} {}{}", w.delta, w.precise, held(w.modifiers))

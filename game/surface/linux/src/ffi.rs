@@ -267,11 +267,11 @@ pub unsafe extern "C" fn exact_linux_surface_point_v1(
             contact,
             button,
             modifiers,
-            kind: Some(match flags >> 4 {
+            kind: match flags >> 4 {
                 0 => PointerKind::Mouse,
                 1 => PointerKind::Touch,
                 _ => PointerKind::Pen,
-            }),
+            },
         }),
         (1, phase) => Input::Wheel(Wheel {
             at: place,

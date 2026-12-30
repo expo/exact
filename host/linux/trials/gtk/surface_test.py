@@ -199,7 +199,7 @@ impl Surface for Probe {
                 format!("{} {} {}{}{typed}", key.code, key.down, key.key, held(key.modifiers))
             }
             Input::Pointer(p) if p.phase == Phase::Down => {
-                format!("press {:.0} {:.0} {} {:?}", p.at[0], p.at[1], p.button, p.kind.unwrap())
+                format!("press {:.0} {:.0} {} {:?}", p.at[0], p.at[1], p.button, p.kind)
             }
             Input::Message("draws") => {
                 let [width, height] = self.size;

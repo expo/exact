@@ -242,7 +242,7 @@ impl Surface for Ear {
                 key.modifiers,
             ),
             Input::Wheel(wheel) => (format!("wheel {}", wheel.precise), wheel.modifiers),
-            Input::Pointer(p) => (format!("{:?} {:?}", p.phase, p.kind.unwrap()), p.modifiers),
+            Input::Pointer(p) => (format!("{:?} {:?}", p.phase, p.kind), p.modifiers),
             _ => return,
         };
         let held = [held.shift, held.control, held.alt, held.meta].map(u8::from);

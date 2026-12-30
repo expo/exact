@@ -618,7 +618,8 @@ class WorldView: UIView, WorldGamepadHost {
     }
   }
 
-  private func forwardPresses(_ presses: Set<UIPress>, down: Bool, timestamp: TimeInterval) -> Bool
+  @objc dynamic func forwardPresses(_ presses: Set<UIPress>, down: Bool, timestamp: TimeInterval)
+    -> Bool
   {
     guard let handle else { return false }
     var handled = false

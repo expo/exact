@@ -34,10 +34,22 @@ pub enum Edit {
     },
 }
 
-/// A finger, the mouse or a pen. Two fingers that pinch cancel their contacts, and
+/// The device behind a contact. Contact zero can belong to any of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerKind {
+    /// The host did not identify the device. Android never does.
+    Unknown,
+    /// Also a trackpad.
+    Mouse,
+    Touch,
+    Pen,
+}
+
+/// A finger, a pen or the mouse. Two fingers that pinch cancel their contacts, and
 /// [`Input::Pinch`] follows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pointer {
+    pub kind: PointerKind,
     pub phase: Phase,
     /// Points from the canvas's top left corner.
     pub at: [f32; 2],
@@ -47,16 +59,6 @@ pub struct Pointer {
     /// press: 0 for the main one and for a finger, 1 for the middle, 2 for the right.
     pub button: u8,
     pub modifiers: Modifiers,
-    /// What points. Linux, Windows and the web say, and the other hosts leave it `None`.
-    pub kind: Option<PointerKind>,
-}
-/// A [`PointerEvent.pointerType`](https://www.w3.org/TR/pointerevents/#dom-pointerevent-pointertype).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PointerKind {
-    Touch,
-    /// Also a trackpad.
-    Mouse,
-    Pen,
 }
 impl Pointer {
     /// The first finger, or the mouse with its main button, and no modifier.
@@ -64,10 +66,10 @@ impl Pointer {
         Self {
             phase,
             at,
+            kind: PointerKind::Unknown,
             contact: 0,
             button: 0,
             modifiers: Modifiers::default(),
-            kind: None,
         }
     }
 }
@@ -108,8 +110,7 @@ pub struct Wheel {
     pub precise: bool,
     /// None from a wheel with steps, which has no start and no end.
     pub phase: Option<Phase>,
-    /// Those of the steps that arrive as one. Steps with others arrive apart. iOS and macOS
-    /// set none.
+    /// Those of the steps that arrive as one. Steps with others arrive apart.
     pub modifiers: Modifiers,
     /// Whether the fingers are off the trackpad and the scroll runs out by itself. It has a
     /// `Down` and an `Up` of its own.
@@ -135,12 +136,11 @@ pub struct Key<'a> {
     /// The [`KeyboardEvent.key`](https://www.w3.org/TR/uievents-key/) value of the press: the text
     /// that the keyboard's layout gives it, such as `é`, or a name, such as `Enter`. A dead key is
     /// `Dead`, and the next press has the whole character. A release has the value of its press.
-    /// Empty on iOS and macOS.
     pub key: &'a str,
     pub down: bool,
     /// Whether the key was down already.
     pub repeat: bool,
-    /// `alt` is false when it chose the character, as AltGr does. iOS and macOS set none.
+    /// `alt` is false when it chose the character, as AltGr does.
     pub modifiers: Modifiers,
 }
 impl<'a> Key<'a> {

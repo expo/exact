@@ -818,10 +818,10 @@ fn an_edit_shrinks_an_item_that_a_long_word_held_wider_than_its_line() {
     assert_fresh(block(vec![node(narrow, items)]), &edits);
 }
 
-/// A resize asks a block in a row for its content width, which reads all the boxes in it. The next
-/// resizes do not, until an edit in the block.
+/// The first layout asks a block in a row for its content width, which reads all the boxes in it.
+/// The resizes do not, also after an edit in the block.
 #[test]
-fn resizes_ask_a_block_in_a_row_for_its_width_once() {
+fn a_resize_does_not_ask_a_block_in_a_row_for_its_width() {
     let words = |n| text(style(Display::Block), n);
     let page = |width| BoxStyle {
         size: [px(width), LengthValue::Auto],
@@ -842,8 +842,9 @@ fn resizes_ask_a_block_in_a_row_for_its_width_once() {
         work
     };
     let (few, many) = (work(5), work(15));
-    for first in [1, 4] {
-        let [asks, keeps] = [first, first + 1].map(|n| many[n] - few[n]);
+    let asks = many[0] - few[0];
+    for resize in [1, 2, 4, 5] {
+        let keeps = many[resize] - few[resize];
         assert!(keeps * 4 < asks * 3, "{few:?} {many:?}");
     }
 }
