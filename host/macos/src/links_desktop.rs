@@ -1,6 +1,4 @@
-//! Opt-in macOS link emitters for native form controls (`Select`/`Checkbox`/`Switch`/`Range`),
-//! multi-layer `BoxShadow`, `Shortcut`s, `ContextMenu`s, `ExactApp` multi-window, ordered
-//! `HostCommand`s and text selection (`LLP 1258.001` D1-D3, `LLP 1258.003` D2, `P9`).
+//! Emit only the AppKit links the plan needs (LLP 1258.001 D1 to D3, LLP 1258.003 D2, P9).
 
 use crate::build::SelectedPlan;
 use crate::links::{bindings, hooks, optional};
