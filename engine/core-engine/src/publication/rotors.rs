@@ -30,7 +30,12 @@ pub(super) fn project(core: &Reader<'_>, id: SlotId, value: String) -> String {
         write!(out, " {}", row.map_or(0, |i| i + 1)).unwrap();
     }
     for (pos, top, key) in matches {
-        write!(out, "\n{pos} {top} {key}").unwrap();
+        // Keep a collapsed row's identity while measurement removes its scroll target.
+        if index.height(pos) == Some(0.) {
+            write!(out, "\n{pos} - {key}").unwrap();
+        } else {
+            write!(out, "\n{pos} {top} {key}").unwrap();
+        }
     }
     out
 }

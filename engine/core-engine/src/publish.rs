@@ -581,7 +581,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session
             .taken(&mut self.view.status, next.map(|r| r.header.revision))
             .map_err(|e| format!("freeze published core epoch: {e:?}"))?;
-        #[cfg(all(exact_native, exact_list_rotors))]
+        #[cfg(all(exact_native, exact_window_rotors))]
         if const { SELECT & exact_core_plan::WINDOWS != 0 } {
             if let Some(last) = &self.view.last {
                 for id in publication::rotors::windows(&self.view.numbers, last) {

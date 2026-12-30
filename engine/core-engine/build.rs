@@ -121,6 +121,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_slider_limits)");
     println!("cargo:rustc-check-cfg=cfg(exact_keyboard_context)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_rotors)");
+    println!("cargo:rustc-check-cfg=cfg(exact_window_rotors)");
     println!("cargo:rustc-check-cfg=cfg(exact_suggestions)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
@@ -252,6 +253,7 @@ fn main() {
             println!("cargo:rustc-cfg=exact_slider_limits");
             println!("cargo:rustc-cfg=exact_keyboard_context");
             println!("cargo:rustc-cfg=exact_list_rotors");
+            println!("cargo:rustc-cfg=exact_window_rotors");
             println!("cargo:rustc-cfg=exact_suggestions");
         }
         println!("cargo:rustc-cfg=exact_dynamic_host");

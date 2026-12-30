@@ -9,7 +9,7 @@ pub(crate) mod accents;
 #[cfg(exact_translate_math)]
 pub(crate) mod offsets;
 mod project;
-#[cfg(all(exact_native, exact_list_rotors))]
+#[cfg(all(exact_native, exact_window_rotors))]
 pub(crate) mod rotors;
 mod sites;
 mod structure;
@@ -96,16 +96,23 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some(name) = carried_ref.and_then(|set| carried::column_text(set, PropId::ListRotor))
         {
             let name = name.try_string().map_err(fault)?;
-            // A window binding starts with a URI component. Double a mounted
-            // name's leading newline so only a window has a single one.
-            let value = if cfg!(target_os = "ios") && name.starts_with('\n') {
+            #[cfg(exact_window_rotors)]
+            // Escape a mounted name so a single leading newline always marks a window.
+            let name = if name.starts_with('\n') && cfg!(target_os = "ios") {
                 format!("\n{name}")
             } else if const { SELECT & exact_core_plan::WINDOWS != 0 } {
-                rotors::project(core, row.id, name)
+                let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
+                if exact_core_plan::node_bindings(&self.plan, &declaration)
+                    .any(|b| exact_core_plan::window_rotor(&b))
+                {
+                    rotors::project(core, row.id, name)
+                } else {
+                    name
+                }
             } else {
                 name
             };
-            insert(sides, exact_scene::ListRotor::new(node), value);
+            insert(sides, exact_scene::ListRotor::new(node), name);
         }
         #[cfg(all(exact_native, exact_keyboard_context))]
         if kind == Kind::Field {

@@ -1131,7 +1131,8 @@ impl Lowerer<'_> {
                         expr::compile(self, &mut asm, &fields[1], scope, &mut depth)?;
                         self.encode_list(&mut asm, a.span, &mut depth)?;
                         asm.simple(exact_plan::Opcode::Concat);
-                        bindings.push(prop_row(prop, self.b.code(asm), a.written));
+                        // The list owns this declaration. A membership test on a row is inherited.
+                        bindings.push(prop_row(prop, self.b.code(asm), true));
                         return Ok(());
                     }
                     if let Some(sites) = &mut self.sites {

@@ -17,7 +17,7 @@ extension SessionView: ListRotorScope {
     let root = scope === self ? nil : UInt32(exactly: scope.tag)
     for id in scene.order {
       let name = listRotorName(scene, id)
-      if name.hasPrefix("\n"), !name.hasPrefix("\n\n") {
+      if supportsWindowRotors(self), name.hasPrefix("\n"), !name.hasPrefix("\n\n") {
         if accessReachable(id, in: scene, covered: covered, within: root),
           showsList(id, in: scope), let rotor = windowRotor(self, scope, id, name)
         {
@@ -50,11 +50,12 @@ extension SessionView: ListRotorScope {
   _ host: SessionView, _ scope: UIView, _ list: UInt32, _ generation: UInt32, _ name: String
 ) -> UIAccessibilityCustomRotor {
   let root = scope === host ? nil : UInt32(exactly: scope.tag)
-  let label = name.hasPrefix("\n\n") ? String(name.dropFirst()) : name
+  let label = supportsWindowRotors(host) && name.hasPrefix("\n\n") ? String(name.dropFirst()) : name
   return UIAccessibilityCustomRotor(name: label) { [weak host, weak scope] predicate in
     guard let host, let scope, host.session != nil, let current = host.snapshot,
       current.node(list)?.generation == generation, host.showsList(list, in: scope)
     else { return nil }
+    cancelWindowRotor(host)
     let covered = coveredControllerRoots(host)
     guard host.accessReachable(list, in: current, covered: covered, within: root) else {
       return nil
@@ -95,3 +96,6 @@ private func windowRotor(_: some UIView, _: UIView, _: UInt32, _: String)
 {
   nil
 }
+
+private func supportsWindowRotors(_: some UIView) -> Bool { false }
+private func cancelWindowRotor(_: some UIView) {}

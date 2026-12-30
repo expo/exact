@@ -442,7 +442,7 @@ impl List {
         // Trading top padding for bottom padding can keep the total
         // height unchanged while moving every row.
         let extent = (index.leading(), index.scroll_extent());
-        #[cfg(exact_list_rotors)]
+        #[cfg(exact_window_rotors)]
         {
             self.rotor_changed |= extent != before;
         }
@@ -455,7 +455,7 @@ impl List {
     }
 }
 
-#[cfg(exact_list_rotors)]
+#[cfg(exact_window_rotors)]
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn published_rotor(&mut self, id: SlotId) {
         if let Some((list, _)) = self.window_mut(id) {
@@ -465,7 +465,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 }
 
 impl crate::paint::Reader<'_> {
-    #[cfg(exact_list_rotors)]
+    #[cfg(exact_window_rotors)]
     pub fn rotor_changed(&self, id: SlotId) -> bool {
         self.windows
             .and_then(|w| w.get(id))

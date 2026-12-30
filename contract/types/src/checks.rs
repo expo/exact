@@ -1156,7 +1156,9 @@ fn check_rotor_key(
     shapes: &Shapes,
     sink: &mut Sink,
 ) {
-    let Some(rotor) = attrs.iter().find(|a| a.name == "-exact-rotor") else {
+    let Some(rotor) = attrs.iter().find(|a| {
+        a.name == "-exact-rotor" && matches!(&a.value, Expr::Call(op, ..) if op == "Rotor")
+    }) else {
         return;
     };
     let [Node::Each {

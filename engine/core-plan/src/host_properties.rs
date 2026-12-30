@@ -133,13 +133,13 @@ pub fn list_rotors(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ListRotor)
 }
 
-/// Only a virtualized list binds the rotor to the list instead of each row.
+/// A mounted row inherits its parent's membership test, even if the row is itself a list.
+pub fn window_rotor(binding: &exact_plan::BindingsRow) -> bool {
+    binding.written && binding.is_prop(crate::vocab::PropId::ListRotor)
+}
+
 pub fn window_rotors(plan: &Plan) -> bool {
-    list_rotors(plan)
-        && plan.nodes.iter().enumerate().any(|(i, node)| {
-            node_bindings(plan, &node).any(|b| b.is_prop(crate::vocab::PropId::ListRotor))
-                && crate::lists::enabled(plan, exact_plan::NodesId(i as u32))
-        })
+    plan.bindings.iter().any(|b| window_rotor(&b))
 }
 
 /// Whether a button has other names for Voice Control.

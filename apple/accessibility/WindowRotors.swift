@@ -3,7 +3,7 @@ import UIKit
 private struct RotorWindow {
   struct Match {
     let position: Int
-    let top: Double
+    let top: Double?
     let key: Substring
   }
 
@@ -24,15 +24,15 @@ private struct RotorWindow {
     positions = numbers.dropFirst().map { $0 - 1 }
     matches = lines.compactMap { line in
       let parts = line.split(separator: " ", omittingEmptySubsequences: false)
-      guard parts.count == 3, let position = Int(parts[0]), let top = Double(parts[1]),
-        top.isFinite
-      else { return nil }
+      guard parts.count == 3, let position = Int(parts[0]) else { return nil }
+      let top = Double(parts[1])
+      guard parts[1] == "-" || top?.isFinite == true else { return nil }
       return Match(position: position, top: top, key: parts[2])
     }
   }
 
   func sameOrder(as prior: RotorWindow) -> Bool {
-    name == prior.name && count == prior.count
+    name == prior.name
       && matches.elementsEqual(prior.matches) {
         $0.position == $1.position && $0.key == $1.key
       }
@@ -41,6 +41,12 @@ private struct RotorWindow {
 
 private var searchKey: UnsafeRawPointer {
   unsafeBitCast(RotorWindow.Match.self, to: UnsafeRawPointer.self)
+}
+
+@MainActor func supportsWindowRotors(_: SessionView) -> Bool { true }
+
+@MainActor func cancelWindowRotor(_ host: SessionView) {
+  objc_setAssociatedObject(host, searchKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
 }
 
 @MainActor func settlingRotor(_ host: SessionView) -> Bool {
@@ -74,9 +80,7 @@ private var searchKey: UnsafeRawPointer {
     objc_setAssociatedObject(host, searchKey, token, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     func active() -> Bool { objc_getAssociatedObject(host, searchKey) as? NSObject === token }
     defer {
-      if active() {
-        objc_setAssociatedObject(host, searchKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-      }
+      if active() { cancelWindowRotor(host) }
     }
     let item: UIAccessibilityCustomRotorItemResult? = predicate.currentItem
     let next = predicate.searchDirection == .next
@@ -89,6 +93,20 @@ private var searchKey: UnsafeRawPointer {
         }
       }
     }
+    let origin = scroll.contentOffset
+    @MainActor func move(_ change: () -> Void) {
+      // Report the exact landing even at a clamped edge. A delegate report
+      // during the write may otherwise prefetch past it or stay quiet.
+      let applying = host.reports.applying
+      host.reports.applying = true
+      let before = scroll.contentOffset
+      change()
+      host.reports.applying = applying
+      guard active() else { return }
+      host.enqueueScroll(
+        scroll, allowQuiet: false, interactive: false, written: before != scroll.contentOffset)
+      host.flushReports(finishedOnly: true)
+    }
     for i in shown.matches.indices {
       let index = next ? i : shown.matches.count - 1 - i
       let position = shown.matches[index].position
@@ -96,6 +114,7 @@ private var searchKey: UnsafeRawPointer {
       // Measuring the new window can move the row beyond the estimated landing.
       var seeks = 0
       while active(), let applied = host.snapshot {
+        guard let top = shown.matches[index].top else { break }
         if let offset = shown.positions.firstIndex(of: position) {
           let row = applied.children(list)[offset]
           guard
@@ -112,20 +131,14 @@ private var searchKey: UnsafeRawPointer {
         }
         guard seeks < 4, host.acknowledgement == nil, !host.applyingRevision else { return nil }
         seeks += 1
-        // Report the exact landing even at a clamped edge. A delegate report
-        // during the write may otherwise prefetch past it or stay quiet.
-        let applying = host.reports.applying
-        host.reports.applying = true
-        let before = scroll.contentOffset
-        host.seekRow(scroll, at: shown.matches[index].top)
-        host.reports.applying = applying
-        guard active() else { return nil }
-        host.enqueueScroll(
-          scroll, allowQuiet: false, interactive: false, written: before != scroll.contentOffset)
-        host.flushReports(finishedOnly: true)
+        move { host.seekRow(scroll, at: top) }
         guard active(), let updated = current(), updated.sameOrder(as: shown) else { return nil }
         shown = updated
       }
+    }
+    // A hidden match can only be identified after mounting it.
+    if active(), scroll.contentOffset != origin {
+      move { scroll.setContentOffset(origin, animated: false) }
     }
     return nil
   }

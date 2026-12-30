@@ -444,9 +444,9 @@ component App:
 ```
 
 - Give `name` a nonempty string literal. Use stable string keys for the rows and put the keys you want in `keys`.
-- The rotor follows display order. If no row matches, VoiceOver omits the entry.
+- The rotor follows display order and skips hidden rows. If no key matches, VoiceOver omits the entry.
 - Moving to a row leaves the selection alone and never presses a button. In a row with several controls, VoiceOver goes to the first one.
-- If you move or delete a match while the list scrolls, the search stops. Swipe again to search the updated list.
+- If you move or delete a match while the list scrolls, the search stops. Swipe again to search the updated list. You can append a page of other answers without interrupting the search.
 - Put one keyed `for` in the list and one element, such as a `button` or `column`, in each row. The compiler refuses a header beside the loop, a section, and a component or an `if` as the row.
 - The web, Android, Linux and Windows refuse the attribute. There, add a button that toggles a state such as `onlyMissed`, and show the chosen rows with `for row in rows.filter(r => !onlyMissed || missedIds.includes(r)) key=row:`.
 

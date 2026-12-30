@@ -1114,6 +1114,7 @@ fn embedded_list_rotors_link_both_sides_of_the_reader() {
         contract::compile(include_str!("../../../../apps/apple-list/a-rotor.contract")).unwrap();
     let bindings = host_without("").emit(&plan).unwrap();
     assert!(bindings.required_cfgs.contains(&"exact_list_rotors"));
+    assert!(!bindings.required_cfgs.contains(&"exact_window_rotors"));
     assert!(bindings.header.contains("exact_snapshot_list_rotor"));
     assert!(bindings.swift.contains("func listRotorName("));
     assert!(bindings
@@ -1125,6 +1126,7 @@ fn embedded_list_rotors_link_both_sides_of_the_reader() {
     ))
     .unwrap();
     let bindings = host_without("").emit(&plan).unwrap();
+    assert!(bindings.required_cfgs.contains(&"exact_window_rotors"));
     assert!(bindings
         .required_sources
         .iter()

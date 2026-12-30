@@ -384,7 +384,23 @@ mod refill_equivalence {
         );
     }
 
-    #[cfg(exact_list_rotors)]
+    #[cfg(exact_window_rotors)]
+    #[test]
+    fn virtualized_child_keeps_the_mounted_row_name() {
+        let src = r#"component App:
+  view:
+    list height=200 -exact-rotor=Rotor(name="Groups", keys=["A"]):
+      for group in ["A", "B"] key=group:
+        list height=80 virtualized=true estimated-item-height=40:
+          for item in ["X", "Y"] key=item:
+            text item height=40
+"#;
+        let (_, scene, _, _) = boot_pair(src);
+        let rows = &scene.tables().sides.sparse.list_rotors;
+        assert!(rows.values().any(|(_, name)| name == "Groups"), "{rows:?}");
+    }
+
+    #[cfg(exact_window_rotors)]
     #[test]
     fn rotor_tracks_an_edit_beyond_the_window() {
         let src = r#"component App:

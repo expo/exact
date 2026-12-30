@@ -81,7 +81,7 @@ pub(crate) struct List {
     /// Whether any kept row carries a numbered duplicate identity (`d<n>:...`).
     duplicates: bool,
     index: Rc<RefCell<SizeIndex>>,
-    #[cfg(exact_list_rotors)]
+    #[cfg(exact_window_rotors)]
     rotor_changed: bool,
     sections: section::Sections,
     subject: Rc<BTreeSet<usize>>,
@@ -463,7 +463,7 @@ impl Patch {
     fn install(self, target: &mut List, live: &mut Instances<Value>) {
         // An edit rebuilds the mounted sequence even when only distant keys
         // move. A scroll that confirms the same window retains it.
-        #[cfg(exact_list_rotors)]
+        #[cfg(exact_window_rotors)]
         let changed = self.index_turn.is_some() && !Rc::ptr_eq(&target.mounted, &self.list.mounted);
         if let Some(armed) = self.index_turn {
             armed.0.borrow_mut().disarm();
@@ -471,7 +471,7 @@ impl Patch {
         }
         *live = self.live;
         *target = self.list;
-        #[cfg(exact_list_rotors)]
+        #[cfg(exact_window_rotors)]
         {
             target.rotor_changed |= changed;
         }
@@ -571,7 +571,7 @@ impl List {
             #[cfg(all(test, debug_assertions))]
             compare_unchanged: false,
             index: Rc::new(RefCell::new(index)),
-            #[cfg(exact_list_rotors)]
+            #[cfg(exact_window_rotors)]
             rotor_changed: false,
             sections: section::Sections::new(p, parent),
             subject: Default::default(),

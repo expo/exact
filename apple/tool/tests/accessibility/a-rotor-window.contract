@@ -1,12 +1,15 @@
 component App:
-  state rows: string[2000] = range(2000).map(i => i == 0 ? "A" : i == 1 ? "B" : i == 1500 ? "C" : `Answer ${i}`)
-  state missedIds: string[3] = ["C", "A", "B"]
+  state rows: string[2001] = range(2000).map(i => i == 0 ? "A" : i == 1 ? "B" : i == 1500 ? "C" : `Answer ${i}`)
+  state missedIds: string[4] = ["C", "A", "B", "Answer 1999"]
   state picked = "none"
   state presses = 0
   state edit = ""
   action choose(id: string):
     picked = id
     presses = presses + 1
+  action more:
+    if rows.length == 1999:
+      rows = rows.concat(["New answer"])
   action arm(change: string):
     edit = change
   action moved(x: number, y: number):
@@ -21,6 +24,9 @@ component App:
       button "Remove on scroll" press=arm("remove") testId="remove"
       text edit
       text `Presses ${presses} picked ${picked} count ${rows.length}`
-      list id="answers" testId="answers" height=240 virtualized=true estimated-item-height=44 scroll=moved -exact-rotor=Rotor(name="Missed answers", keys=missedIds):
+      list id="answers" testId="answers" height=240 virtualized=true estimated-item-height=44 scroll=moved reachend=more -exact-rotor=Rotor(name="Missed answers", keys=missedIds):
         for row in rows key=row:
           button row press=choose(row) testId=row height=44
+      list height=90 -exact-rotor=Rotor(name="Other", keys=["X"]):
+        for key in ["X"] key=key:
+          button key press=choose(key) testId=key height=44

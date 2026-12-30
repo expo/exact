@@ -140,3 +140,24 @@ fn only_ios_seeks_a_virtualized_rotor() {
         assert!(error.to_string().contains("Give `-exact-rotor`"), "{error}");
     }
 }
+
+#[test]
+fn mounted_rotor_checks_only_the_outer_key() {
+    let path = std::path::Path::new("app.contract");
+    let source = r#"component App:
+  view:
+    list height=200 -exact-rotor=Rotor(name="Groups", keys=["A"]):
+      for group in ["A", "B"] key=group:
+        list height=80 virtualized=true estimated-item-height=40:
+          for item in ["X", "Y"] key=item:
+            text item height=40
+"#;
+    let plan = contract::compile(source).unwrap();
+    contract::check_plan_target(&plan, "macos", None, path).unwrap();
+    contract::compile(
+        &source
+            .replace(r#"["X", "Y"]"#, "range(2)")
+            .replace("text item", "text group"),
+    )
+    .unwrap();
+}

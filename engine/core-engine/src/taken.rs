@@ -42,7 +42,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let placing = false;
         // A reorder outside the mounted window can move a rotor entry without
         // changing any visible row.
-        #[cfg(all(exact_native, exact_list_rotors))]
+        #[cfg(all(exact_native, exact_window_rotors))]
         let rotor_ready = SELECT & exact_core_plan::WINDOWS != 0
             && self.view.status.dirty()
             && !self.view.status.in_flight()
@@ -52,7 +52,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 publication::rotors::windows(&self.view.numbers, last)
                     .any(|id| reader.rotor_changed(id))
             });
-        #[cfg(not(all(exact_native, exact_list_rotors)))]
+        #[cfg(not(all(exact_native, exact_window_rotors)))]
         let rotor_ready = false;
         if !self.view.status.ready(session.core()) && !dialog_ready && !placing && !rotor_ready {
             #[cfg(test)]

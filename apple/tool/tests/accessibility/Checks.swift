@@ -415,6 +415,13 @@ final class AccessibilityChecks {
     scroll.contentOffset.y = scroll.contentSize.height - scroll.bounds.height
     scroll.delegate = delegate
     let clamped = view("Row 1999") == nil && seek("Row 1999", backwards: true)
+    let prior = scroll.contentOffset
+    if search(rotor, from: view("Row 1999")) != nil || scroll.contentOffset != prior
+      || view("Row 1999") == nil
+    {
+      failures.append(
+        "An inaccessible last match moved the list from \(prior) to \(scroll.contentOffset)")
+    }
     records.append([
       "overscan": overscan, "distant": distant, "tail": tail, "previous": previous,
       "clamped": clamped,
@@ -487,6 +494,21 @@ final class AccessibilityChecks {
       default:
         let removed = search(retainedRotor, from: b) == nil
         records.append(["removed": removed, "state": state()])
+        let last = search(rotor, backwards: true)
+        if last == nil || last !== view("Answer 1999") || !state().hasSuffix("count 2000") {
+          failures.append("Lost the last match while loading another page at \(state())")
+        }
+        var mountedWon = false
+        let watch = scroll.observe(\.contentOffset) { _, _ in
+          guard let x = view("X") else { return }
+          let other = host.accessibilityCustomRotors?.first { $0.name == "Other" }
+          mountedWon = self.search(other) === x
+        }
+        let stale = search(rotor)
+        watch.invalidate()
+        if !mountedWon || stale != nil {
+          failures.append("Mounted search won \(mountedWon), stale answer \(stale != nil)")
+        }
         return finish()
       }
     }
