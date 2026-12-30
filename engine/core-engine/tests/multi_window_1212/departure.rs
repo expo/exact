@@ -503,6 +503,7 @@ component App:
             |_, _| payload,
         )
     };
+    let first = engine.send_count();
     assert_eq!(wake(&mut engine, None), Verdict::AppRefused);
     assert!(engine.take_work().is_empty());
     assert_eq!(
@@ -512,6 +513,21 @@ component App:
     let work = engine.take_work();
     assert_eq!(work.len(), 1);
     assert_eq!(work[0].url, "https://example.test/visitor");
+    let end = engine.send_count();
+    assert!(engine.sends_pending(first, end));
+    assert!(!engine.sends_pending(0, first));
+    assert_eq!(
+        engine.deliver(
+            &work[0].capability,
+            Reply::Response {
+                status: 200,
+                headers: vec![("content-type".into(), "application/json".into())],
+                body: br#""ok""#.to_vec(),
+            }
+        ),
+        Verdict::Accepted
+    );
+    assert!(!engine.sends_pending(first, end));
 }
 
 #[test]
