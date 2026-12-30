@@ -232,7 +232,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let Some(row) = reader.get(id) else {
                 break;
             };
-            if row.properties.flag(inert) == Some(true) {
+            if row.properties.flag(inert) == Some(true) || self.view.sites.canvas_hidden(&row) {
                 return true;
             }
             #[cfg(exact_native)]
@@ -618,7 +618,8 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             return None;
         }
         let carried = SELECT & exact_core_plan::CARRIED != 0;
-        let inert = carried && p.flag(PropId::Inert as u16) == Some(true);
+        let inert =
+            carried && (p.flag(PropId::Inert as u16) == Some(true) || sites.canvas_hidden(row));
         let parent = row.layout.and_then(|l| l.parent);
         if created {
             // The parent splice checks where the new subtree attaches.

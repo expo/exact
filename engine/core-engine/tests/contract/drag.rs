@@ -652,3 +652,105 @@ fn seeded_drag_an_empty_public_text_is_no_private_item() {
     assert!(engine.drag_source(row.children[0]).is_none());
     assert_eq!(engine.drag_source(row.children[1]).unwrap().public(), None);
 }
+
+#[test]
+fn files_from_another_application_reach_only_a_live_target_for_files() {
+    let plan = contract::compile(
+        r#"component App:
+  state trail = ""
+  state shows = true
+  action hear(what: string):
+    trail = trail + what
+  action receive(e: DragEvent):
+    trail = `${trail}[${e.types.join("+")} ${e.items.length} ${e.dropEffect} ${e.clientX} ${e.offsetY} ${e.files.map((f) => `${f.name}=${f.size}`).join("+")}]`
+  action failed(reason: string):
+    trail = trail + reason
+  action remove:
+    shows = false
+  view:
+    column dragenter=hear("P") dragleave=hear("p"):
+      text trail
+      view dropAccept="x-exact/card" drop=receive:
+        text "Cards"
+      button "Remove" press=remove
+      if shows:
+        view dropAccept="image/*, .csv" drop=receive dragenter=hear("C") dragover=hear("O") dragleave=hear("c") error=failed:
+          text "Files"
+      link href="/item" draggable=true dataTransfer=DataTransfer(text="Card", type="x-exact/card", data="a"):
+        text "Card"
+"#,
+    )
+    .unwrap();
+    let mut links = exact_core_link::dynamic(exact_core_plan::StyleColumn::Web);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::GTK);
+    let mut engine =
+        exact_core_engine::CoreEngine::selected(&plan, 1, host(VIEWPORT), links).unwrap();
+    let mut scene = Snapshot::default();
+    engine.open("/").unwrap();
+    let shown = received(&mut engine, &mut scene);
+    assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+    let column = scene.tables().roots[0];
+    let children = scene.item(column).unwrap().children.to_vec();
+    let [trail, cards, remove, files, ..] = children[..] else {
+        panic!("{children:?}")
+    };
+    let mut says = |engine: &mut exact_core_engine::CoreEngine, text: &str| {
+        let shown = received(engine, &mut scene);
+        assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+        assert_eq!(scene.row::<Text>(trail).unwrap().1, text);
+    };
+    let around = engine.drop_receiver(column).unwrap();
+    let target = engine.drop_receiver(files).unwrap();
+    let wrong = engine.drop_receiver(cards).unwrap();
+    assert_eq!(target.files(), Some("image/*, .csv"));
+    assert_eq!((wrong.files(), around.files()), (None, None));
+    let point = [28., 42., 3., 9.];
+    let path = [(target.clone(), point), (around.clone(), point)];
+    let copies =
+        "app:/tmp/picked/k/0\0b.csv\0text/csv\x004\0app:/tmp/picked/k/1\0a.png\0image/png\x009";
+
+    // The other listeners hear the end of a drag that is over the target alone.
+    let mut drag = engine.begin_files().unwrap();
+    for _ in 0..2 {
+        engine.preview_files(&mut drag, &path).unwrap();
+    }
+    engine.preview_files(&mut drag, &path[..1]).unwrap();
+    says(&mut engine, "PCOp");
+    assert!(engine
+        .drop_files(drag, &target, point, Some(copies))
+        .unwrap());
+    says(&mut engine, "PCOp[Files 0 copy 28 9 b.csv=4+a.png=9]");
+
+    // A target for cards takes no files, and shields what is around it.
+    let mut drag = engine.begin_files().unwrap();
+    let shielded = [(wrong.clone(), point), (around, point)];
+    engine.preview_files(&mut drag, &shielded).unwrap();
+    assert!(!engine
+        .drop_files(drag, &wrong, point, Some(copies))
+        .unwrap());
+
+    // The leave precedes the failure.
+    let mut drag = engine.begin_files().unwrap();
+    engine.preview_files(&mut drag, &path[..1]).unwrap();
+    assert!(!engine.drop_files(drag, &target, point, None).unwrap());
+    says(
+        &mut engine,
+        "PCOp[Files 0 copy 28 9 b.csv=4+a.png=9]COccopy-failed",
+    );
+
+    // A target that left while its files were copied hears nothing.
+    let mut drag = engine.begin_files().unwrap();
+    engine.preview_files(&mut drag, &path[..1]).unwrap();
+    assert_eq!(engine.post(Event::Press { node: remove }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    says(
+        &mut engine,
+        "PCOp[Files 0 copy 28 9 b.csv=4+a.png=9]COccopy-failedCO",
+    );
+    assert!(!engine
+        .drop_files(drag, &target, point, Some(copies))
+        .unwrap());
+    let drag = engine.begin_files().unwrap();
+    assert!(!engine.drop_files(drag, &target, point, None).unwrap());
+    assert!(engine.take_revision().unwrap().is_none());
+}

@@ -571,6 +571,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let (Some(at), Some((list, _))) = (target(self), self.window_mut(slot)) else {
             return Ok(None);
         };
+        let follows_end = how != Seek::Smooth || list.placement.planner.pinned();
         list.placement.reveal(nearest);
         let row = list.index.borrow().held_key(pos);
         // The presenter aligns the laid-out wrapper. If rows above it still
@@ -602,22 +603,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         } else if !stands {
             self.settle_window(slot, target)?;
         }
+        // A smooth reveal reports on its way.
+        if follows_end {
+            self.note_end(slot, target);
+        }
         if let Some(row) = mounted(self) {
             return Ok(Some((row, offset)));
         }
         // The host needs a mounted row to carry the command out.
         let shown = target(self).filter(|_| !force && offset.is_some());
         Ok(shown.and_then(|at| self.row_at(slot, at)))
-    }
-
-    pub fn hostless_lists(&self) -> bool {
-        #[cfg(exact_core_product)]
-        return false;
-        #[cfg(not(exact_core_product))]
-        self.state
-            .as_ref()
-            .and_then(|s| s.region.as_ref())
-            .is_some_and(|r| r.hostless_lists)
     }
 
     /// A mounted row can replace an estimate and move the target. A native

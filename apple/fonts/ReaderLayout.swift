@@ -17,13 +17,14 @@ import CoreText
       (lines as? NSMutableAttributedString)?.addAttribute(
         readerWhite, value: white, range: NSRange(0..<lines.length))
     }
-    setReaderLayout(reader, lines !== text)
+    setReaderLayout(reader, lines !== text, fixed: (style?.maximumLineHeight ?? 0) > 0)
     return lines
   }
 
-  @MainActor func setReaderLayout(_ reader: UITextView, _ enabled: Bool) {
+  @MainActor func setReaderLayout(_ reader: UITextView, _ enabled: Bool, fixed: Bool = false) {
     let layout = reader.textLayoutManager
-    if layout?.usesFontLeading == enabled { layout?.usesFontLeading = !enabled }
+    let leading = !enabled && !fixed
+    if layout?.usesFontLeading != leading { layout?.usesFontLeading = leading }
     installLines(layout, enabled, ReaderLines(), width: \.width)
   }
 

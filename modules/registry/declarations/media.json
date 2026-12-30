@@ -311,7 +311,7 @@
       "targetRefusals": {
         "ios": "Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web.",
         "macos": "Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web. Use Viewfinder with takePhoto on iOS, Android or the web.",
-        "web": "Use startVideoRecording and stopVideoRecording on iOS, macOS or Android. Use setVideoRecordingMuted on iOS or macOS. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web."
+        "web": "Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web."
       }
     },
     "video": {
@@ -330,9 +330,6 @@
         }
       ],
       "linkUnit": "exact_pkg_media_video",
-      "targetRefusals": {
-        "web": "Use startVideoRecording and stopVideoRecording on iOS, macOS or Android. Use setVideoRecordingMuted on iOS or macOS. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web."
-      },
       "usageDescriptions": [
         "NSCameraUsageDescription",
         "NSMicrophoneUsageDescription"
