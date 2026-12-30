@@ -26,7 +26,13 @@ extension ExactMacAppDelegate {
       return item(name)!
     }
     func press(_ name: String) {
+      let revision = host.snapshot!.header.revision
       precondition(host.performAccessiblePress(find(name)), "press \(name)")
+      let deadline = Date().addingTimeInterval(8)
+      while host.snapshot!.header.revision == revision {
+        precondition(Date() < deadline, "no revision after pressing \(name)")
+        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+      }
     }
 
     let today = wait("Today, 2 tasks, due")
@@ -42,17 +48,32 @@ extension ExactMacAppDelegate {
     let point = window.convertPoint(toScreen: star.convert(center, to: nil))
     precondition(star.accessibilityHitTest(point) as? NSView === rating)
 
-    let revision = host.snapshot!.header.revision
+    let signal = wait("Signal")
+    precondition(signal.accessibilityRole() == .image && elements(signal).isEmpty)
+    host.rebuildKeyViewLoopIfNeeded()
+    precondition(host.keyGroups.rank(find("signal"), host.snapshot!) == 0)
+    press("toggle")
+    precondition(item("Rated 2 of 3") == nil && item("Signal") == nil)
+    host.rebuildKeyViewLoopIfNeeded()
+    precondition(host.keyGroups.rank(find("toggle"), host.snapshot!) == 0)
+    press("toggle")
+    precondition(item("Rated 2 of 3") === rating && elements(rating).isEmpty)
+    precondition(item("Signal") === signal && elements(signal).isEmpty)
+
+    let status = wait("Online")
+    precondition(elements(status).isEmpty)
     press("strip")
-    let deadline = Date().addingTimeInterval(8)
-    while host.snapshot!.header.revision == revision {
-      precondition(Date() < deadline, "the background was not removed")
-      _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
-    }
+    precondition(host.views[find("status")] === status)
+    precondition(!status.isAccessibilityElement() && elements(status).isEmpty)
     precondition(item("Today, 2 tasks, due") === today, "the summary went with its background")
     precondition(item("Rated 2 of 3") === rating && rating.accessibilityRole() == .group)
     precondition(elements(rating).count == 3, "the group lost its stars")
     precondition(star.accessibilityHitTest(point) as? NSView === star)
+
+    press("strip")
+    precondition(item("Rated 2 of 3") === rating && rating.accessibilityRole() == .image)
+    precondition(elements(rating).isEmpty && star.accessibilityHitTest(point) as? NSView === rating)
+    precondition(item("Online") === status)
 
     press("add")
     precondition(wait("Today, 3 tasks, due") === today, "Add replaced the summary")

@@ -103,8 +103,10 @@ extension Snapshot {
     let hidden = sceneApplyHiddenRoots(
       revision, exact_revision_header(revision.raw)!, into: &hiddenRoots
     ) { row in
-      macosHasImageRole && row.role == SceneRole.image.rawValue
-        && self.node(row.node)?.kind == SceneKind.box.rawValue
+      guard macosHasImageRole, row.role == SceneRole.image.rawValue,
+        let kind = self.node(row.node)?.kind
+      else { return false }
+      return kind == SceneKind.box.rawValue || kind == SceneKind.pressable.rawValue
     }
     return displayChanges.isEmpty ? hidden : hidden + displayChanges
   }

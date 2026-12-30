@@ -1,10 +1,13 @@
 component App:
   state tasks = 2
   state painted = true
+  state hidden = false
+  action toggle:
+    hidden = !hidden
   action add:
     tasks = tasks + 1
   action strip:
-    painted = false
+    painted = !painted
   view:
     column padding=24 gap=12:
       column role="status" aria-live="off" a11y-merge=true testId="painted" background-color=(painted ? "#dbe7ff" : "transparent"):
@@ -19,9 +22,17 @@ component App:
         button "Open" press=add testId="open"
       column testId="layout":
         text "Notes"
-      row role=(painted ? "image" : "group") aria-label="Rated 2 of 3":
+      row role=(painted ? "image" : "group") aria-label="Rated 2 of 3" aria-hidden=hidden:
         text "★"
         text "★"
         text "☆"
+      row role="toolbar" aria-label="Tools":
+        button role="img" appearance="none" press=add tabindex=0 aria-hidden=hidden aria-label="Signal" testId="signal":
+          column role="group" aria-label="Bars":
+            text "▂▄▆"
+        button "Toggle" press=toggle testId="toggle"
+      row role="image" background-color="-exact-fill" aria-label=(painted ? "Online" : "") testId="status":
+        scroll height=24 aria-label="Activity":
+          text "●"
       button "Add" press=add testId="add"
       button "Strip" press=strip testId="strip"

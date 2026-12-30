@@ -510,8 +510,12 @@ extension SessionView {
         continue
       }
       if previous == nil { newlyMountedIds.append(id) }
+      // Hiding an image can change a toolbar or grid stop while its children stay hidden.
+      let member = macosHasImageRole && MacKeyGroups.enabled ? view as? SceneControlView : nil
+      let wasHidden = member?.axHidden
       try configureView(
         view, id: id, node: node, snapshot: snapshot, fonts: &fonts, fresh: fresh)
+      if member?.axHidden != wasHidden { focusTopologyChanged = true }
       // A text edit or resize can reveal a link behind an ellipsis without
       // changing the link control's own empty frame.
       if MacInlineRuns.enabled, macosHasLinks,
