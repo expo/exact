@@ -114,14 +114,13 @@ pub(crate) fn compile_mapped(
         let (lang, _) = app_code::detect_for(dir, app_code::Host::Macos)?
             .ok_or_else(|| "missing compiled app code file".to_owned())?;
         let file = lang.file_name();
-        if lang == app_code::Language::Swift
-            && config.deployment_target().is_ok_and(|ver| ver[0] < 15)
-        {
-            return Err(
-                "app.swift requires macOS 15.0 or later; set host.macos.minimumOS to \"15.0\" or later in app.json."
-                    .to_owned()
-                    .into(),
-            );
+        if let Some(req) = app_code::capabilities::minimum_os(lang.id(), app_code::Host::Macos) {
+            if config
+                .deployment_target()
+                .is_ok_and(|ver| ver[0] < req.major)
+            {
+                return Err(req.refusal.to_owned().into());
+            }
         }
         reject_if!(origin || config.store =>
             format!("Use {file} in a standalone app without collections and without host.macos.store.").into());

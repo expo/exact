@@ -2,8 +2,8 @@
 //! surface asks for something.
 #[path = "library.rs"]
 mod library;
-pub use library::Point;
 use library::{Again, Session, Text, Told};
+pub use library::{Key, Point};
 
 use std::{
     collections::VecDeque,
@@ -46,7 +46,7 @@ pub const HOVER: u8 = 4;
 pub enum Input {
     Args(Vec<u8>),
     Message(String),
-    Key { code: &'static str, down: bool },
+    Key(Key),
     Point(Point),
     Focus(bool),
     Show(bool),
@@ -326,10 +326,7 @@ fn draw(
             match input {
                 Input::Args(args) => session.pass(at, Text::Args, &args),
                 Input::Message(text) => session.pass(at, Text::Message, text.as_bytes()),
-                Input::Key { code, down } => {
-                    let kind = if down { Text::KeyDown } else { Text::KeyUp };
-                    session.pass(at, kind, code.as_bytes());
-                }
+                Input::Key(key) => session.key(at, key),
                 Input::Point(point) => session.point(at, point),
                 Input::Focus(focused) => session.focus(at, focused),
                 Input::Show(shown) => session.show(at, shown),
