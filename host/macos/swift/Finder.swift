@@ -63,7 +63,7 @@ extension ExactMacAppDelegate {
         }
       }
       registry.files.pending -= 1
-      if registry.files.pending == 0 { startIfNeeded() }
+      finishWindowLaunch()
       if !failed.isEmpty {
         let alert = NSAlert()
         alert.messageText = "Could not open " + failed.joined(separator: ", ")

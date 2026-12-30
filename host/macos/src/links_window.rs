@@ -86,7 +86,9 @@ struct MacPickerFocus {
             swift.push_str(include_str!("../swift/WorkerRecord.swift"));
         } else {
             let prefix = selected.session_prefix();
-            writeln!(header, "const uint8_t *{prefix}export_nav(void *, size_t *);\nbool {prefix}restore_nav(void *, const uint8_t *, size_t);").unwrap();
+            if selected.captured.is_none() || !(selected.router || selected.multi_window) {
+                writeln!(header, "const uint8_t *{prefix}export_nav(void *, size_t *);\nbool {prefix}restore_nav(void *, const uint8_t *, size_t);").unwrap();
+            }
             writeln!(swift, "let restoreMacRecord = {prefix}restore_nav\nlet exportMacRecord = {prefix}export_nav").unwrap();
             swift.push_str(
                 r#"private final class MacWindowReply: @unchecked Sendable {

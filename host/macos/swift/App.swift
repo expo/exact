@@ -227,17 +227,16 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   }
   func applicationDidFinishLaunching(_ notification: Notification) {
     captureLoginItemLaunch(self)
-    finishMacRestoration(self)
-    if !waitsForFinder(self) { startIfNeeded() }
+    finishWindowLaunch()
   }
 
-  enum MacPresentation { case show, restore, auxiliariesOnly }
+  @MainActor func finishWindowLaunch() {
+    guard !waitsForFinder(self) else { return }
+    finishMacRestoration(self)
+    startIfNeeded()
+  }
 
-  @MainActor func startIfNeeded(
-    at incoming: String? = nil, presentation: MacPresentation = .show,
-    prepare: (ExactWindow, SessionView) -> Void = { _, _ in }
-  ) {
-    guard !started else { return }
+  @MainActor private func startHost() {
     started = true
     refuseMacFlags()
     installSigtermHandler()
@@ -258,6 +257,19 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
         refuseLaunch("exact-macos: cannot open Resources/plan.bin. Rebuild the app.\n")
       }
       self.appHandle = handle
+    }
+  }
+
+  enum MacPresentation { case show, restore, auxiliariesOnly }
+
+  @MainActor func startIfNeeded(
+    at incoming: String? = nil, presentation: MacPresentation = .show,
+    prepare: (ExactWindow, SessionView) -> Void = { _, _ in }
+  ) {
+    if started {
+      guard presentation == .restore && sessionView == nil else { return }
+    } else {
+      startHost()
     }
     guard presentation != .auxiliariesOnly else { return }
     let info = Bundle.main.infoDictionary ?? [:]

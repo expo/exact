@@ -33,7 +33,8 @@ private final class MacWindowReply: @unchecked Sendable {
     RunLoop.main.perform(inModes: [.common, .modalPanel]) {
       MainActor.assumeIsolated {
         for (window, reply) in pending {
-          MacWindowRecord.state(window).saved = reply.bytes
+          // An empty answer also completes the export. AppKit must not ask again during teardown.
+          MacWindowRecord.state(window).saved = reply.bytes ?? Data()
           window.invalidateRestorableState()
         }
         finish()

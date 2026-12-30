@@ -58,6 +58,9 @@ mod restoration {
         /// # Safety
         /// The live session owns the queue. The record is readable for this call.
         unsafe fn exact_worker_restore_window(&s, bytes: *const u8, len: usize) -> bool {
+            if bytes.is_null() || len == 0 {
+                return false;
+            }
             let record = slice::from_raw_parts(bytes, len).to_vec();
             s.queue_signal(WorkerSignal::RestoreWindow(record)).is_ok()
         }

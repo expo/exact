@@ -31,8 +31,8 @@ import AppKit
       completionHandler(nil, nil)
       return
     }
-    if main, let existing = app.sessionView?.window {
-      completionHandler(existing, nil)
+    if main, app.sessionView != nil {
+      completionHandler(nil, nil)
       return
     }
     // AppKit needs the window during restoration. Mount the session after it
@@ -59,7 +59,12 @@ import AppKit
   let state = MacWindowRecord.state(app)
   guard let window = state.primaryWindow else { return nil }
   state.primaryWindow = nil
-  if incoming != nil { MacWindowRecord.state(window).pending = nil }
+  if incoming != nil {
+    MacWindowRecord.state(window).pending = nil
+    window.setContentSize(ExactWindow.openingRect.size)
+    window.center()
+    if window.isMiniaturized { window.deminiaturize(nil) }
+  }
   return window
 }
 
@@ -91,7 +96,7 @@ extension ExactWindow {
     guard isRestorable else { return }
     let record = MacWindowRecord.state(self)
     if let saved = record.saved ?? record.pending {
-      coder.encode(saved, forKey: MacWindowRecord.field)
+      if !saved.isEmpty { coder.encode(saved, forKey: MacWindowRecord.field) }
     } else {
       guard let view = sessionView, !view.retired, let raw = view.session else { return }
       let reply = MacWindowReply(raw)

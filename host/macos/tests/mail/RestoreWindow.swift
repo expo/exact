@@ -133,7 +133,7 @@ extension ExactMacAppDelegate {
         precondition(!started, "restoration overtook Finder")
         startIfNeeded(at: "/") { win, _ in precondition(win === opened[1]) }
         reviewApp.pendingFile = false
-        finishMacRestoration(self)
+        finishWindowLaunch()
       }
       if late {
         precondition(
