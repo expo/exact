@@ -855,8 +855,7 @@ fn live_rust_queries_link_each_archive() {
     let app = tempfile::tempdir().unwrap();
     let dir = app.path().canonicalize().unwrap();
     query_app(&dir, "https://example.com");
-    let plan = exact_macos::build::compile_app_plan(&dir).unwrap().0;
-    let source = queries::select(&dir, "reader-logic", &plan, false).unwrap();
+    let source = queries::select(&dir, "reader-logic", false).unwrap();
     // App calls currently select the clock even without an authored timer. Exercise
     // the HTTP and shown-input archives independently of that selection.
     let mut archive = CoreArchivePlan {

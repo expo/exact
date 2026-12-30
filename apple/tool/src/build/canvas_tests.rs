@@ -575,6 +575,10 @@ fn resident_canvas_captures_presses_and_hover_without_a_reader_in_the_initial_pl
             .any(|flag| flag == "CANVAS_FIELD_EVENTS");
         assert_eq!(config.hover_look, resident);
         assert_eq!(rust.contains("exact_hover_pointer"), resident);
+        assert_eq!(rust.contains("exact_pointer_events"), resident);
+        assert_eq!(rust.contains("exact_pointer_samples"), resident);
+        assert_eq!(rust.contains("exact_touch_facts"), resident);
+        assert_eq!(rust.contains("exact_context_events"), resident);
         assert_eq!(config.hover, resident);
         if let Host::Resident(kind) = host {
             assert!(config
@@ -787,7 +791,7 @@ fn one_library_links_the_crate_once_for_its_drawer_and_its_queries() {
     let contract::PortCompiled::Ordinary(plan, _) = plan.unwrap() else {
         panic!("expected an ordinary plan");
     };
-    let queries = queries::select(&app, "caltrain-logic", &plan, false).unwrap();
+    let queries = queries::select(&app, "caltrain-logic", false).unwrap();
     let host = Host::Standalone {
         declares_activities: false,
         ibex_carrier: false,
@@ -853,6 +857,40 @@ fn canvas_keyboard_context_follows_the_plan_or_reload_capability() {
                 flags.contains("exact_keyboard_context"),
                 resident || selected
             );
+        }
+    }
+}
+
+#[test]
+fn canvas_links_the_pointer_readers_its_handlers_need() {
+    let recipe = prebuilt::Recipe::new(ResidentKind::Canvas);
+    for (handler, field, facts, samples) in [
+        ("pointerdown", "e.offsetX", false, false),
+        ("pointerdown", "e.width", true, false),
+        ("pointermove", "e.width + e.samples.length", true, true),
+        ("contextmenu", "e.height", true, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state n = 0
+  action read(e: PointerEvent):
+    n = {field}
+  view:
+    column {handler}=read:
+      canvas surface=rectangle(36, "red") width=100 height=32
+"#
+        ))
+        .unwrap();
+        let flags = recipe.rust_flags(false, Some(Configuration::for_plan(&plan, false)));
+        let menu = handler == "contextmenu";
+        for (flag, needed) in [
+            ("exact_touch_facts", facts),
+            ("exact_pointer_events", !menu),
+            ("exact_context_events", menu),
+            ("exact_pointer_samples", samples),
+            ("exact_canvas_field_events", true),
+        ] {
+            assert_eq!(flags.contains(flag), needed, "{handler} {flag}");
         }
     }
 }
