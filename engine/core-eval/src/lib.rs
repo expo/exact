@@ -529,7 +529,7 @@ pub trait Scope {
     fn command(&mut self, _name: StrId, _args: Vec<Value>, pc: usize) -> Result<(), Trap> {
         Err(Trap::Malformed { pc })
     }
-    /// Only an action scope can call a component binding (LLP 1243.002 D1).
+    /// Only an action scope can run another action in the same turn (LLP 1243.002).
     fn call_action_prop(
         &mut self,
         _prop: ActionsId,
@@ -1193,7 +1193,7 @@ pub mod op {
     }
     pub fn call_action_prop(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let prop = ActionsId((s.operand >> 16) as u32);
-        if f.plan.component_action_prop(prop).is_none() {
+        if (prop.0 as usize) >= f.plan.actions.len() {
             return Err(Trap::Malformed { pc: s.pc });
         }
         let args = f.intent_args(s)?;

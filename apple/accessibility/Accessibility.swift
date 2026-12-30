@@ -277,6 +277,7 @@ import UIKit
       defer {
         refreshPageTurn(self)
         refreshAccessActions(self)
+        if !forAutomation { refreshListActions(self, nil) }
         refreshAccessDetails(self)
         refreshSpokenText(self, nil)
         // The lists above are filtered by the nearest box. UIKit's hit test needs the listing view.
@@ -492,7 +493,10 @@ import UIKit
       }
       let element = held ?? ListedElement(accessibilityContainer: parent)
       accessObjects[id] = (n.generation, element)
-      if held == nil { applyViewlessHint(n, snapshot) }
+      if held == nil {
+        applyViewlessHint(n, snapshot)
+        listElementCreated(self, snapshot, id)
+      }
       // UIKit gives a hit test's point in the coordinates of the view that lists the element.
       let list = sequence(first: parent, next: \.superview).first {
         $0 === self || $0.isAccessibilityElement || $0.accessibilityContainerType != .none
@@ -926,6 +930,8 @@ private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
 private func isSpokenGrip(_: some UIView, _: UIView) -> Bool { false }
 private func isSpokenSurface(_: some UIView, _: UIView) -> Bool { false }
 @inline(__always) private func scanDisabled(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
+private func listElementCreated(_: some UIView, _: Snapshot, _: UInt32) {}
+private func refreshListActions(_: some UIView, _: Revision?) {}
 private func refreshAccessActions(_: some UIView) {}
 private func refreshPageTurn(_: some UIView) {}
 @MainActor private func authoredValue(_: some UIView, _: UInt32) -> String? { nil }

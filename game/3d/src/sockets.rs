@@ -60,4 +60,22 @@ impl crate::Solids {
     > {
         crate::animate::socket_models(self, assets, instances, rows)
     }
+    /// [`Self::morphed_models`](crate::Solids::morphed_models) with the named
+    /// attachments of [`Self::socket_models`]. `T` is `()`, or [`crate::Turned`]
+    /// to draw [`crate::JointTurns`] too.
+    #[inline(always)]
+    pub fn morphed_socket_models<T: crate::animate::Layer>(
+        self,
+        assets: impl Into<crate::ModelAssets>,
+        instances: u32,
+        rows: u32,
+    ) -> Result<
+        (
+            crate::Solids<crate::Animated>,
+            crate::AnimationState<crate::Morphed<T>>,
+        ),
+        &'static str,
+    > {
+        crate::animate::socket_models(self, assets, instances, rows)
+    }
 }
