@@ -487,7 +487,8 @@ async function journey(page, port) {
   });
   expect(position, 'prepend updates the anchored row in the same task').toBe('19');
   await frames(page);
-  expect(await page.evaluate(() => String(document.getSelection())), 'prepend preserves selected text').toBe('Details');
+  const selected = await page.evaluate(() => document.getSelection().getRangeAt(0).toString());
+  expect(selected, 'prepend preserves selected text').toBe('Details');
   expect(await snapshot(page, port, 6), 'prepend preserves the row-relative anchor').toEqual({
     ...appended, extent:appended.extent + 12 * pitch, offset:appended.offset + 12 * pitch,
   });
