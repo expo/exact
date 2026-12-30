@@ -381,6 +381,7 @@ fn subtree_static_pure(plan: &Plan, id: usize, allow_local_item: bool) -> bool {
         || (allow_local_item && route_scroll::is_scroller(plan, id, &node))
         || !node.handlers.is_empty()
         || crate::control::row_kind(plan, id, &node) != 0
+        || crate::projection::props::has_prop(plan, id, exact_kernel_style::PropId::Decorations)
         || crate::list_window::pitch(plan, node_id).is_some()
         || crate::mode::has_pin(plan, node_id)
         || crate::projection::props::artwork::role_inputs(plan, node_id)

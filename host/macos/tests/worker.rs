@@ -243,7 +243,7 @@ fn only_possible_toolbars_and_grids_link_group_keys() {
         let (header, swift) = emit_links(&selected);
         assert_eq!(header.contains("ExactFocusCell"), linked, "{attr}");
         assert_eq!(
-            header.contains("exact_mac_recovery_order"),
+            header.contains("exact_apple_recovery_order"),
             linked,
             "{attr}"
         );
