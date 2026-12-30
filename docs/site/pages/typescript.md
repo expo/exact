@@ -1076,7 +1076,7 @@ Write functions that use only their arguments and constants, so they behave the 
 
 Casts, `!`, `satisfies` and generic functions work on every host. The native build refuses [a text key in brackets](#check-your-code), which the web accepts. To hear of both, run `exact check web` and `exact check ios` early.
 
-ibex gives a call two seconds to run, with a [fresh deadline after a local operation](#keep-a-client-for-one-ios-session). Waiting for `fetch` from `exact:http` or `exact:fetch` does not count. Each runtime has 64 MiB of memory and 1 MiB of stack. ibex refuses `eval` and `Function`.
+ibex gives a call two seconds to run, with a [fresh deadline after a local operation](#keep-a-client-for-one-ios-session). Waiting for `fetch` from `exact:http` or `exact:fetch` does not count, nor does a function of `app.rs` that you import from `exact:app`. Each runtime has 64 MiB of memory and 1 MiB of stack. ibex refuses `eval` and `Function`.
 
 ## Check your code
 

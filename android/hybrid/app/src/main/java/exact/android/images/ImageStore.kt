@@ -12,18 +12,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.LruCache
 import android.util.Size
-import exact.android.UNIFORM
-import exact.android.FIT_MASK
-import exact.android.FIT_NONE
-import exact.android.HTTP_PRIORITY_HIGH
-import exact.android.HTTP_PRIORITY_LOW
-import exact.android.HTTP_PRIORITY_NORMAL
-import exact.android.HttpCallHandle
-import exact.android.HttpTransport
-import exact.android.IMAGE_BODY_CEILING_BYTES
-import exact.android.IMAGE_BLUR
-import exact.android.IMAGE_EVENTS
-import exact.android.blurred
+import exact.android.*
 import java.io.IOException
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
@@ -106,6 +95,7 @@ class ImageStore(
         }
     }
     internal var pictures: SourcePictures? = null
+    private val decoder = pictureDecoder()
     private val diskCache = ImageDiskCache(context.cacheDir)
     private val appImages = AppImages<ImageCacheKey, Decoded>(
         AppFiles.forApp(context.filesDir, context.cacheDir),
@@ -344,8 +334,18 @@ class ImageStore(
         while (true) {
             val (url, bitmap) = dropped.poll() ?: return
             // The garbage collector would wait, as it does not count the memory of the pixels.
-            if (free(url)) bitmap.get()?.recycle()
+            if (free(url)) bitmap.get()?.let { letGo(url, it) }
         }
+    }
+
+    private fun letGo(url: String, bitmap: Bitmap) {
+        // The scene can still have a file of the app.
+        if (UNIFORM && !url.startsWith("app:/")) decoder.takeBack(bitmap) else bitmap.recycle()
+    }
+
+    /** Lets go of memory that only the next pictures could use. */
+    fun rest() {
+        if (UNIFORM) decoder.rest()
     }
 
     /** Drops the pixels of the pictures of [url], which the uniform renderer has, if they can be decoded again. */
@@ -356,7 +356,7 @@ class ImageStore(
             if (key.url != url || key in liveKeys || image.isGiven) continue
             cache.put(key, image.given())
             // The garbage collector does not count the memory of the pixels.
-            image.bitmap.recycle()
+            letGo(url, image.bitmap)
         }
     }
 
@@ -382,7 +382,7 @@ class ImageStore(
     fun getOrFetch(url: String, reqWidthPx: Int, reqHeightPx: Int, fit: Int = 0): Bitmap? {
         val key = cacheKey(url, reqWidthPx, reqHeightPx, fit)
         if (UNIFORM && cache.get(key)?.isGiven == true) cache.remove(key)
-        return find(key)
+        return find(key).also { if (UNIFORM && it != null) decoder.draws(it) }
     }
 
     /** Runs [block], in which [getUnlessGiven] leaves the order in which the cache drops pictures as it is. */
@@ -794,6 +794,11 @@ class ImageStore(
         val isEmpty get() = bytes == null && asset == null && kept == null
         val changes get() = kept?.meta?.let { it.noCache || it.mustRevalidate } == true
 
+        fun decode(boxW: Int, boxH: Int, fit: Int): Decoded? {
+            val file = kept?.open()
+            return file.use { decoder.decode(bytes, it?.fd, boxW, boxH, fit, maxRamBytes / 16) }
+        }
+
         fun source(): ImageDecoder.Source? = when {
             asset != null -> ImageDecoder.createSource(assets, asset)
             bytes != null -> ImageDecoder.createSource(ByteBuffer.wrap(bytes))
@@ -844,6 +849,8 @@ class ImageStore(
         dataHeader: String? = null,
     ): Decoded? {
         return try {
+            val isPlain = dataHeader == null && (!IMAGE_BLUR || fit <= FIT_MASK)
+            if (UNIFORM && isPlain) encoded.decode(bucketW, bucketH, fit)?.let { return it }
             val src = encoded.source() ?: return null
             var width = 0
             var height = 0
