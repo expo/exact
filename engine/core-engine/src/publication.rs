@@ -879,19 +879,37 @@ impl<const SELECT: u32> Sites<SELECT> {
                 use exact_scene::motion::hover_flag::{HAS_BG, HAS_OPACITY, HAS_SCALE};
                 let background = if look.roles & 255 == 0 { HAS_BG } else { 0 };
                 let flags = look.flags & (HAS_OPACITY | HAS_SCALE | background);
-                if look.up == 0 && flags != 0 {
-                    side(
-                        sides,
-                        exact_scene::FocusFeedback {
-                            node,
-                            flags,
-                            opacity: look.opacity,
-                            scale_x: look.scale_x,
-                            scale_y: look.scale_y,
-                            bg_light: look.bg_light,
-                            bg_dark: look.bg_dark,
-                        },
-                    );
+                if look.up == 0 {
+                    #[cfg_attr(not(target_os = "ios"), allow(unused_mut))]
+                    let mut focus = exact_scene::FocusFeedback {
+                        node,
+                        flags,
+                        opacity: look.opacity,
+                        scale_x: look.scale_x,
+                        scale_y: look.scale_y,
+                        bg_light: look.bg_light,
+                        bg_dark: look.bg_dark,
+                        ..Default::default()
+                    };
+                    #[cfg(target_os = "ios")]
+                    if let Some(line) = looks
+                        .of(site.declaration, core, row)
+                        .and_then(|l| l.outline)
+                    {
+                        [focus.outline_width, focus.outline_offset] = line.dimensions(core, row);
+                        focus.outline = if focus.outline_width == 0. {
+                            1
+                        } else if let Some(colour) = line.colour {
+                            [focus.outline_light, focus.outline_dark] =
+                                hover::outline_ink(row, colour);
+                            2
+                        } else {
+                            3
+                        };
+                    }
+                    if flags != 0 || focus.outline != 0 {
+                        side(sides, focus);
+                    }
                 }
             }
         }

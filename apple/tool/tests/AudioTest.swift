@@ -4,7 +4,9 @@ import AVFoundation
   let context = Permission()
   func destroy() {}
 }
-struct TransportPosition { let take: Double, timeMs: Double, startClockMs: Double? }
+struct TransportPosition {
+  let take: Double, timeMs: Double, startClockMs: Double?, clockMs: Double
+}
 struct CallContext {}
 struct LocalAudio_TransportTimeArgs {}
 struct LocalAudio_StopTransportArgs {}
@@ -317,7 +319,10 @@ extension AudioModule {
       return try await module.scheduleSounds(context: context, args: .init(cues: cues, gate: gate))
     }
     func expect(_ take: Double, _ ms: Double, start: Double? = nil) async throws {
+      let before = AVAudioTime.seconds(forHostTime: mach_absolute_time()) * 1000
       let value = try await module.transportTime(context: context, args: .init())
+      let after = AVAudioTime.seconds(forHostTime: mach_absolute_time()) * 1000
+      precondition((before...after).contains(value.clockMs))
       precondition(
         value.take == take && value.timeMs == ms, "Expected \(take) at \(ms), got \(value)")
       precondition(

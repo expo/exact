@@ -1,7 +1,6 @@
+use crate::models;
+use crate::skin;
 use exact_game_asset_bake::gltf;
-mod models;
-#[path = "models/skin.rs"]
-mod skin;
 
 #[test]
 fn accepted_motion_and_rigid_records_keep_their_canonical_bytes() {

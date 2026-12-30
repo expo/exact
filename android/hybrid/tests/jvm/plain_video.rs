@@ -62,6 +62,7 @@ pub fn check(jdk: &tools::Jdk, stub_video_classes: &Path) {
     for stub in [
         "VideoAlphaStubKt",
         "VideoPartStubKt",
+        "VideoStartStubKt",
         "VideoPictureStubKt",
         "VideoPosterStubKt",
     ] {
@@ -75,6 +76,7 @@ pub fn check(jdk: &tools::Jdk, stub_video_classes: &Path) {
     );
     assert!(!plain_video.contains("VideoAlphaStubKt."));
     assert!(!plain_video.contains("VideoPartStubKt."));
+    assert!(!plain_video.contains("VideoStartStubKt."));
     assert!(!plain_video.contains("VideoPictureStubKt."));
     for absent in [
         "VideoPosterStubKt.",
