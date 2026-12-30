@@ -25,9 +25,9 @@ pub mod remote;
 #[cfg(not(exact_core_no_std))]
 pub mod stream;
 pub mod swipes;
-pub use catalog::AdmissionHost;
 /// Whether the selected scene catalogue publishes image nodes.
 pub use catalog::IMAGE_NODES;
+pub use catalog::{AdmissionHost, NOTIFICATIONS_PACKAGE};
 pub mod backdrops;
 pub mod baked;
 pub mod page_motion;
@@ -967,6 +967,11 @@ impl Links {
             #[cfg(not(feature = "scroll-spacing"))]
             let spacing = false;
             let metadata = |enabled: bool| enabled.then_some(Lower::Metadata);
+            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+            if host == AdmissionHost::UIKit && self.native.is_some_and(|t| t.sequence_metadata(key))
+            {
+                return Some(Lower::Metadata);
+            }
             // The GTK desktop selects `hideWindow` for one plan at a time.
             if matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk)
                 && self

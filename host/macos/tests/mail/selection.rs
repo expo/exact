@@ -36,6 +36,22 @@ fn selection_commands_on_appkit() {
     }
 }
 
+#[path = "../../../../apple/tool/tests/fields/formats.rs"]
+mod formats;
+
+#[test]
+#[ignore = "formats a Markdown field on both session owners"]
+fn seeded_format_waits_for_a_composition_and_logs_each_refusal() {
+    let fixture = [
+        include_str!("../../../../apple/tool/tests/fields/FormatChecks.swift"),
+        include_str!("FormatsWindow.swift"),
+    ]
+    .concat();
+    for worker in [false, true] {
+        super::exercise_list_fixture(worker, "Formats", &with_list(&formats::app()), &fixture);
+    }
+}
+
 #[test]
 #[ignore = "opens the selection menus of AppKit editors on both session owners"]
 fn app_actions_join_the_appkit_selection_menu() {
