@@ -366,13 +366,26 @@ pub(crate) fn commands<C: Sources>(host: &mut Host<C>) -> Vec<EditorCommand> {
     commands
 }
 
-/// Whether these commands name no place in a text. They then keep their meaning when
-/// the person has typed since the app gave them.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn placeless(commands: &[EditorCommand]) -> bool {
-    commands
-        .iter()
-        .all(|c| matches!(c, EditorCommand::Replace(edit) if edit.range.is_none()))
+/// Each frame uses offsets in its published text. An earlier frame's pending
+/// edit will change that text before the next frame's commands can run.
+#[cfg(any(windows, test))]
+pub(crate) fn append(kept: &mut Vec<EditorCommand>, mut next: Vec<EditorCommand>, same_text: bool) {
+    if !same_text {
+        forget_places(kept);
+    }
+    if kept.is_empty() {
+        *kept = next;
+    } else if !next.is_empty() {
+        if kept.iter().any(|c| matches!(c, EditorCommand::Replace(_))) {
+            forget_places(&mut next);
+        }
+        kept.append(&mut next);
+    }
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn forget_places(commands: &mut Vec<EditorCommand>) {
+    commands.retain(|c| matches!(c, EditorCommand::Replace(edit) if edit.range.is_none()));
 }
 
 fn multiline<C: Sources>(host: &Host<C>, node: u32) -> bool {
@@ -446,5 +459,46 @@ impl Targets {
         repeat: bool,
     ) -> crate::Message {
         self.route(field, Input::Stroke(key, held, repeat))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use display::{ReplacementSelection, TextReplacement};
+
+    fn replace(text: &str, range: Option<[u32; 2]>) -> EditorCommand {
+        EditorCommand::Replace(Box::new(TextReplacement {
+            text: text.into(),
+            range,
+            selection: ReplacementSelection::Preserve,
+        }))
+    }
+
+    #[test]
+    fn a_delayed_edit_invalidates_later_offsets_but_keeps_insertions() {
+        let insert = || replace("X", None);
+        let offset = || replace("Y", Some([0, 1]));
+        for next in [offset(), EditorCommand::NO_RANGE] {
+            let mut kept = vec![insert()];
+            append(&mut kept, vec![next, replace("Z", None)], false);
+            assert_eq!(kept, [insert(), replace("Z", None)]);
+        }
+        let mut kept = vec![offset()];
+        append(&mut kept, vec![EditorCommand::NO_RANGE], false);
+        assert_eq!(kept, [EditorCommand::NO_RANGE]);
+    }
+
+    #[test]
+    fn a_new_edit_or_composition_only_expires_offsets() {
+        let mut kept = Vec::new();
+        append(
+            &mut kept,
+            vec![replace("X", None), EditorCommand::NO_RANGE],
+            true,
+        );
+        assert_eq!(kept.len(), 2);
+        forget_places(&mut kept);
+        assert_eq!(kept, [replace("X", None)]);
     }
 }

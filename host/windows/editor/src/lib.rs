@@ -202,25 +202,26 @@ impl Document {
         start.min(end)..end
     }
 
-    /// The range that `setRangeText` replaces and what it then selects, or None if the
-    /// text cannot take it. Offsets clamp to the text, and no offsets mean the selection.
+    /// What `setRangeText` replaces and then selects. Offsets clamp to the text.
+    /// Without offsets the command replaces the current selection.
     pub fn replacement(
         &self,
         offsets: Option<[u32; 2]>,
         text: &str,
         after: AfterReplacement,
-    ) -> Option<(Range<usize>, Range<usize>)> {
+    ) -> Result<(Range<usize>, Range<usize>), Refused> {
         let old = self.selection();
         let range = match offsets {
             Some([a, b]) if a <= b => {
                 (a as usize).min(self.units())..(b as usize).min(self.units())
             }
-            Some(_) => return None,
+            Some(_) => return Err(Refused::Position),
             None => old.clone(),
         };
+        self.chars(&range)?;
         let inserted = text.encode_utf16().count();
-        if self.chars(&range).is_err() || inserted > self.available(range.len()) {
-            return None;
+        if inserted > self.available(range.len()) {
+            return Err(Refused::TooLong);
         }
         let start = range.start;
         let end = start + inserted;
@@ -239,7 +240,7 @@ impl Document {
             AfterReplacement::Start => start..start,
             AfterReplacement::End => end..end,
         };
-        Some((range, selection))
+        Ok((range, selection))
     }
 
     pub fn composition(&self) -> Option<Range<usize>> {

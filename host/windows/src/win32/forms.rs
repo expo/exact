@@ -5,7 +5,7 @@
 use super::{entry::INSTALL, keys, modifiers, Display, Message, Port};
 use crate::{
     field::{Control, Face, FieldHost},
-    forms::{placeless, Active, Shown, MOST},
+    forms::{append, forget_places, Active, Shown, MOST},
     labels, Fonts,
 };
 use display::{EditorCommand, Rect};
@@ -57,11 +57,12 @@ pub(super) fn publish<C: crate::Sources>(
     let earlier = pending.next.take();
     let notify = earlier.is_none();
     if let Some((old, mut kept)) = earlier {
-        let same = old.active.zip(shown.active.as_ref()).is_some_and(|(a, b)| {
-            a.face.field == b.face.field && (a.published == b.published || placeless(&kept))
-        });
-        if same {
-            kept.append(&mut commands);
+        if let Some((a, b)) = old
+            .active
+            .zip(shown.active.as_ref())
+            .filter(|(a, b)| a.face.field == b.face.field)
+        {
+            append(&mut kept, commands, a.published == b.published);
             commands = kept;
         }
     }
@@ -77,9 +78,14 @@ pub(super) fn publish<C: crate::Sources>(
 /// A field the person has edited. A password has no parked document.
 struct Kept {
     draft: Draft,
-    parked: Option<Parked>,
+    parked: Option<Saved>,
     /// Where a field of several lines was scrolled to when it was left.
     top: Option<Top>,
+}
+
+enum Saved {
+    Text(Parked),
+    Password(std::ops::Range<usize>),
 }
 
 struct Open {
@@ -406,7 +412,7 @@ impl Editor {
             .store()
             .set_writing_suggestions(active.writing_suggestions)?;
         if open.active.borrow().published != active.published {
-            open.forget_places();
+            forget_places(&mut open.commands.borrow_mut());
         }
         open.held.set(true);
         open.active.replace(active);
@@ -434,9 +440,10 @@ impl Editor {
             self.click.take();
             open.press(at);
         }
-        if !open.control.store().is_composing() || placeless(&commands) {
-            open.commands.borrow_mut().append(&mut commands);
+        if open.control.store().is_composing() {
+            forget_places(&mut commands);
         }
+        append(&mut open.commands.borrow_mut(), commands, true);
         // An app write is painted by now, and no message to the editor has to follow.
         if !self.busy.get() {
             self.report(port, &open)?;
@@ -480,10 +487,13 @@ impl Editor {
         if face.secure {
             let end = text.encode_utf16().count();
             open.control.rewrite(&text, end)?;
+            if let Some(Saved::Password(range)) = parked {
+                open.control.restore_mask(range)?;
+            }
         } else {
             let parked = match parked {
-                Some(parked) => parked,
-                None => Parked::new(field, &text).map_err(|_| E_INVALIDARG)?,
+                Some(Saved::Text(parked)) => parked,
+                _ => Parked::new(field, &text).map_err(|_| E_INVALIDARG)?,
             };
             open.control.store().resume(parked);
         }
@@ -508,12 +518,14 @@ impl Editor {
         }
         control.finish_input(&Window { port, editor: self })?;
         self.open.take();
-        if !open.active.borrow().face.secure {
-            let parked = control.store().park()?;
-            if let Some(kept) = self.kept.borrow_mut().get_mut(&control.id) {
-                kept.parked = Some(parked);
-                kept.top = Some(open.top.get().unwrap_or_default());
-            }
+        let saved = if open.active.borrow().face.secure {
+            Saved::Password(control.store().selection())
+        } else {
+            Saved::Text(control.store().park()?)
+        };
+        if let Some(kept) = self.kept.borrow_mut().get_mut(&control.id) {
+            kept.parked = Some(saved);
+            kept.top = Some(open.top.get().unwrap_or_default());
         }
         SetWindowLongPtrW(control.hwnd, GWLP_USERDATA, 0);
         DestroyWindow(control.hwnd)
@@ -524,7 +536,7 @@ impl Editor {
         // The field can have lost its editor while a menu was open over it.
         let live = self.current().is_some_and(|now| std::ptr::eq(&*now, open));
         if !live || open.control.store().is_composing() {
-            open.forget_places();
+            forget_places(&mut open.commands.borrow_mut());
             return Ok(());
         }
         if !open.held.get() {
@@ -590,7 +602,7 @@ impl Editor {
                 !kept.draft.waits() && kept.draft.serial() == open.active.borrow().published.serial
             });
         if !current {
-            open.forget_places();
+            forget_places(&mut open.commands.borrow_mut());
         }
         let control = &open.control;
         if GetFocus() != control.hwnd || !control.writable() {
@@ -607,7 +619,9 @@ impl Editor {
                     let window = Window { port, editor: self };
                     let replaced = control.replace_range(&window, None, &edit);
                     control.set_limit(open.active.borrow().face.max_length);
-                    replaced?;
+                    if !replaced? {
+                        continue;
+                    }
                 }
                 _ => continue,
             }
@@ -672,14 +686,6 @@ impl Active {
 }
 
 impl Open {
-    /// Drop commands that count offsets in a text that is no longer there.
-    fn forget_places(&self) {
-        let mut commands = self.commands.borrow_mut();
-        if !placeless(&commands) {
-            commands.clear();
-        }
-    }
-
     /// Repeat a press that landed beside the text, so that a drag selects too.
     unsafe fn press(&self, (x, y): (i32, i32)) {
         let area = self.control.area.get();

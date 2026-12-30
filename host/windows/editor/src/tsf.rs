@@ -436,7 +436,7 @@ impl Store {
             return Ok(false);
         }
         let replacement = self.document.borrow().replacement(offsets, text, mode);
-        let Some((range, selection)) = replacement else {
+        let Ok((range, selection)) = replacement else {
             return Ok(false);
         };
         self.commit_replacement(&target, range, text, selection)

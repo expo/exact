@@ -125,9 +125,7 @@ impl Password {
         text: &str,
         after: AfterReplacement,
     ) -> Result<Option<Edit>, Refused> {
-        let Some((range, next)) = self.document.replacement(offsets, text, after) else {
-            return Ok(None);
-        };
+        let (range, next) = self.document.replacement(offsets, text, after)?;
         let edit = self.document.replace(range, text)?;
         self.select_command([next.start as u32, next.end as u32])?;
         Ok(edit)

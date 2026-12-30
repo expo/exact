@@ -2680,7 +2680,7 @@ When the app changes the value of a focused field, the caret stays beside the te
 
 #### Replace part of a field
 
-`setRangeText` changes the text that the field holds and sends one `input`. The app does not assign the text as well.
+`setRangeText` replaces part of a field. When the text changes, the field sends one `input`. You do not need to assign the text as well.
 
 ```contract
 component App:
@@ -2698,7 +2698,9 @@ component App:
 
 Without offsets it replaces the selection. The new text is then selected, and if nothing was selected the caret stays in front of it. With offsets, `"end"` puts the caret after the new text, `"start"` puts it in front, `"select"` selects the text and `"preserve"` leaves the selection on the words it was on. The offsets count UTF-16 units, and one past the text means its end.
 
-On Windows each call is one step of Undo, which also brings the selection back. A call with offsets does nothing there if the person has typed since the app last heard from the field or if an input method has marked text, because the offsets are for an older text. A call without offsets waits for the input method. `maxlength` does not cut the new text.
+On Windows, a change to a plain input or textarea is one step of Undo. Undo restores the selection too. A password field keeps its selection when a button takes focus, but has no undo history. A read-only or disabled field ignores the command and keeps focus where it was.
+
+Windows skips a call with offsets when an earlier edit has yet to reach the app or an input method is composing. A call without offsets waits for composition to end and uses the live selection. Replacing text with itself can move the selection without sending `input`. The command can insert text past `maxlength`.
 
 #### Merge another person's edit
 

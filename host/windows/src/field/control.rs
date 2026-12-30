@@ -370,8 +370,17 @@ impl Control {
             ReplacementSelection::Preserve => AfterReplacement::Preserve,
         };
         if let Some(private) = &self.private {
-            let replace = |p: &mut Password| p.replace_range(edit.range, &edit.text, mode);
-            self.change(window, private, replace)?;
+            if private.read_only {
+                return Ok(false);
+            }
+            let Ok(change) = private
+                .password
+                .borrow_mut()
+                .replace_range(edit.range, &edit.text, mode)
+            else {
+                return Ok(false);
+            };
+            self.show_change(window, private, change)?;
             self.paint()?;
             return Ok(true);
         }
@@ -422,6 +431,15 @@ impl Control {
             Err(Refused::TooLong) => return Ok(()),
             other => other.map_err(|_| E_INVALIDARG)?,
         };
+        self.show_change(window, private, edit)
+    }
+
+    fn show_change(
+        &self,
+        window: &dyn FieldHost,
+        private: &Private,
+        edit: Option<Edit>,
+    ) -> Result<()> {
         if let Some(edit) = edit {
             self.post(window, edit)?;
         }
@@ -441,6 +459,18 @@ impl Control {
     pub fn writable(&self) -> bool {
         let store = self.store();
         store.edit_target().is_some() && !store.has_pending_edits()
+    }
+
+    /// Restore the two bullet positions saved when the password field lost focus.
+    #[cfg(feature = "forms")]
+    pub fn restore_mask(&self, range: std::ops::Range<usize>) -> Result<()> {
+        let private = self.private.as_ref().ok_or(E_UNEXPECTED)?;
+        private
+            .password
+            .borrow_mut()
+            .select_mask(range.clone())
+            .map_err(|_| E_INVALIDARG)?;
+        self.store().select_span(range)
     }
 
     /// Show the app's text in place of the person's. Check `writable` first,

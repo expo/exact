@@ -761,6 +761,8 @@ fn an_action_edits_the_field_it_names_in_order() {
     focus("draft")
     setSelectionRange("draft", 1, 3)
     setRangeText("draft", "Z")
+  action same:
+    setRangeText("draft", "a", 0, 1, "select")
   action last:
     setRangeText("draft", "!", 99, 99, "end")
   view:
@@ -770,6 +772,7 @@ fn an_action_edits_the_field_it_names_in_order() {
       button "Emoji" press=emoji testId="emoji"
       button "Over" press=over testId="over"
       button "Last" press=last testId="last"
+      button "Same" press=same testId="same"
       text `${inputs}` testId="inputs"
 "#,
     );
@@ -791,7 +794,10 @@ fn an_action_edits_the_field_it_names_in_order() {
     obey(&mut window, &mut document);
     assert_eq!(window.text("draft"), "aZXYb!");
     assert_eq!(document.selection(), 6..6);
-    // Each edit reached the app once, and as the person's own text.
+    // Replacing like with like can change the selection without another input.
+    window.click("same");
+    obey(&mut window, &mut document);
+    assert_eq!(document.selection(), 0..1);
     assert_eq!(window.display.host.text("inputs").unwrap(), "3");
     assert_eq!(window.active().published.serial, 0);
 }
@@ -826,6 +832,9 @@ fn a_replacement_goes_only_to_a_field_that_can_take_it() {
     }
     for field in [
         r#"input id="draft" value=draft disabled=true"#,
+        r#"input id="draft" value=draft readonly=true"#,
+        r#"input type="password" id="draft" value=draft readonly=true"#,
+        r#"textarea id="draft" value=draft readonly=true"#,
         r#"input id="other" value=draft"#,
         r#"button "Not a field" id="draft""#,
         "input id=\"draft\" value=draft aria-label=\"One\"\n      input id=\"draft\" value=draft",

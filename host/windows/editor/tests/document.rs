@@ -491,7 +491,7 @@ fn a_range_replacement_moves_the_selection_as_html_does() {
     }
     let doc = Document::new(FIELD, 1, "a🦊b").unwrap().with_limit(5);
     for (offsets, text) in [([2, 3], "x"), ([3, 1], "x"), ([4, 4], "xy")] {
-        assert!(doc.replacement(Some(offsets), text, End).is_none());
+        assert!(doc.replacement(Some(offsets), text, End).is_err());
     }
 }
 

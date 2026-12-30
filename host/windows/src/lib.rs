@@ -30,10 +30,10 @@ pub use display::{
     Http,
 };
 pub use display::{Answer, Calls, Frame, Held};
-#[cfg(feature = "forms")]
-pub use display::{EditorCommand, ReplacementSelection, TextReplacement};
 #[cfg(feature = "player")]
 pub use display::{AudioEvent, AudioTrack};
+#[cfg(feature = "forms")]
+pub use display::{EditorCommand, ReplacementSelection, TextReplacement};
 #[cfg(all(windows, feature = "own-pictures"))]
 pub use exact_fs::copy_screenshot;
 /// An off-thread interpreter for packaged TypeScript functions.

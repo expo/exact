@@ -544,13 +544,17 @@ fn an_action_replaces_a_range_as_one_step_of_undo() -> Result<()> {
     inputs = inputs + 1
   action insert:
     setRangeText("note", "XYZ", 1, 3, "select")
+  action choose:
+    focus("secret")
+    setSelectionRange("secret", 1, 5)
   action hide:
-    setRangeText("secret", "x", 1, 5)
+    setRangeText("secret", "x")
   view:
     column:
       textarea id="note" value=note input=edit maxlength=4 aria-label="Note" width=200 height=60
       input type="password" id="secret" bind=secret aria-label="Secret" width=200 height=32
       button "Insert" press=insert
+      button "Choose" press=choose
       button "Hide" press=hide
       text `Note ${note} ${inputs}`
       text `Replaced ${secret == "axb"}`
@@ -574,7 +578,22 @@ fn an_action_replaces_a_range_as_one_step_of_undo() -> Result<()> {
         PostMessageW(Some(editor), WM_UNDO, WPARAM(0), LPARAM(0))?;
         window.shows("Note a🦊b 2");
         selected("");
-        window.press("Hide")?;
+        window.press("Choose")?;
+        let password = until("password focus", || {
+            let child = FindWindowExW(Some(window.hwnd), None, None, None).ok()?;
+            (child != editor && thread_input(&window)?.hwndFocus == child).then_some(child)
+        });
+        // Let the button take focus and close the editor before firing its action.
+        let button = area(&window, "Hide");
+        let origin = corner(&window)?;
+        let x = (button.left + button.right) / 2 - origin.x;
+        let y = (button.top + button.bottom) / 2 - origin.y;
+        let point = LPARAM((y as isize) << 16 | x as isize);
+        PostMessageW(Some(window.hwnd), WM_LBUTTONDOWN, WPARAM(1), point)?;
+        until("the password editor to close", || {
+            (!IsWindow(Some(password)).as_bool()).then_some(())
+        });
+        PostMessageW(Some(window.hwnd), WM_LBUTTONUP, WPARAM(0), point)?;
         window.shows("Replaced true");
         window.close()
     }

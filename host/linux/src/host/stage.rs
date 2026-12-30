@@ -521,13 +521,13 @@ impl<
                         continue;
                     };
                     // `setRangeText` brings the focus. The other commands need it there.
-                    if matches!(command, EditorCommand::Replace(_))
-                        && self.focus != Some(node)
-                        && self.enabled(node)
-                        && self.editable(node)
-                        && !self.inert(node)
-                    {
-                        self.focus_on(node);
+                    if matches!(command, EditorCommand::Replace(_)) {
+                        if !self.editable(node) || !self.accepts_text(node) {
+                            continue;
+                        }
+                        if self.focus != Some(node) {
+                            self.focus_on(node);
+                        }
                     }
                     if self.focused_field() == Some(node) {
                         let generation = self.snapshot.item(node).unwrap().node.generation;
