@@ -48,7 +48,13 @@ impl PictureSource {
 #[doc(hidden)]
 pub fn references<'a>(bytes: &'a [u8], path: &str) -> Located<(Vec<PictureSource>, Cow<'a, [u8]>)> {
     let (json, bin) = crate::gltf_document::read(bytes)?;
-    Ok((materials(&json, &bin, path)?.1, bin))
+    let file = File {
+        json: &json,
+        bin: &bin,
+        path,
+        whole: false,
+    };
+    Ok((materials(file)?.1, bin))
 }
 
 /// Reads binary glTF, refusing unsupported or malformed input before output
@@ -102,14 +108,11 @@ pub(crate) fn animated(json: &Json) -> std::result::Result<bool, Fault> {
     {
         return Err(model_fault("expected glTF 2.0"));
     }
-    if !json
-        .get("extensionsRequired")
-        .optional_list()
-        .within("extensionsRequired")
-        .map_err(model_fault)?
-        .is_empty()
-    {
-        return Err(model_fault("required extensions are unsupported"));
+    let required = json.get("extensionsRequired").optional_list();
+    for extension in required.within("extensionsRequired").map_err(model_fault)? {
+        if extension.text().ok() != Some(BASISU) {
+            return Err(model_fault("required extensions are unsupported"));
+        }
     }
     Ok(!json
         .get("skins")
@@ -147,7 +150,7 @@ pub fn model_fault(why: impl std::fmt::Display) -> Fault {
     Fault::new(
         "A-model",
         why.to_string(),
-        "export glTF triangles with embedded geometry, then embed PNG or JPEG images or use relative PNG files",
+        "export glTF triangles with embedded geometry, then embed PNG, JPEG or KTX2 images or use relative PNG files",
     )
 }
 
@@ -160,7 +163,12 @@ pub(crate) fn geometry<'a>(
     path: &str,
     animated: bool,
 ) -> Located<(BakedModel, Vec<u32>, Meshes<'a>)> {
-    let (materials, pictures) = materials(json, bin, path)?;
+    let (materials, pictures) = materials(File {
+        json,
+        bin,
+        path,
+        whole: false,
+    })?;
     let mut meshes = Vec::new();
     for (m, mesh) in json
         .get("meshes")
@@ -325,11 +333,23 @@ impl Pictures {
     }
 }
 
-pub(crate) fn materials(
-    json: &Json,
-    bin: &[u8],
-    path: &str,
-) -> Located<(Vec<Material>, Vec<PictureSource>)> {
+/// A file whose materials are read.
+#[derive(Clone, Copy)]
+pub(crate) struct File<'a> {
+    pub json: &'a Json,
+    pub bin: &'a [u8],
+    pub path: &'a str,
+    /// Refuse a picture outside the file, with [`OUTSIDE`].
+    pub whole: bool,
+}
+
+pub(crate) const OUTSIDE: &str = "the picture is outside the file";
+
+/// The extension that names a texture's KTX2 picture.
+const BASISU: &str = "KHR_texture_basisu";
+
+pub(crate) fn materials(file: File) -> Located<(Vec<Material>, Vec<PictureSource>)> {
+    let json = file.json;
     let (mut out, mut pictures) = (Vec::new(), Pictures::default());
     let rows = json.get("materials").optional_list().within("materials")?;
     if rows.len() >= 65535 {
@@ -347,19 +367,13 @@ pub(crate) fn materials(
         .chain(default_needed.then_some(&Json::Null))
         .enumerate()
     {
-        let material = material(json, bin, path, m, &mut pictures);
+        let material = material(file, m, &mut pictures);
         out.push(material.within(format_args!("materials[{i}]"))?);
     }
     Ok((out, pictures.rows))
 }
 
-fn material(
-    json: &Json,
-    bin: &[u8],
-    path: &str,
-    m: &Json,
-    pictures: &mut Pictures,
-) -> Located<Material> {
+fn material(file: File, m: &Json, pictures: &mut Pictures) -> Located<Material> {
     const PBR: &str = "pbrMetallicRoughness";
     let pbr = m.get(PBR);
     let mode = match m.get("alphaMode") {
@@ -406,31 +420,30 @@ fn material(
         let info = owner.get(name.rsplit('.').next().unwrap_or(name));
         if !info.absent() {
             let srgb = slot == 0 || slot == 3;
-            material.pictures[slot] =
-                texture(json, bin, path, info, srgb, pictures).within(name)?;
+            material.pictures[slot] = texture(file, info, srgb, pictures).within(name)?;
         }
     }
     Ok(material)
 }
 
 /// The picture a texture names, as its place in `pictures` and its addressing.
-fn texture(
-    json: &Json,
-    bin: &[u8],
-    path: &str,
-    info: &Json,
-    srgb: bool,
-    pictures: &mut Pictures,
-) -> Located<[u32; 2]> {
+fn texture(file: File, info: &Json, srgb: bool, pictures: &mut Pictures) -> Located<[u32; 2]> {
+    let json = file.json;
     if info.get("texCoord").index_or(0).within("texCoord")? != 0 {
         return Err("only TEXCOORD_0 is supported; export that coordinate set").within("texCoord");
     }
     let index = info.get("index").index().within("index")?;
     let place = format!("textures[{index}]");
     let texture = json.get("textures").at(index).within(&place)?;
-    let source = (texture.get("source").index()).within(format_args!("{place}.source"))?;
-    let name =
-        picture_source(json, bin, path, source, srgb).within(format_args!("images[{source}]"))?;
+    // A texture may name a PNG or JPEG beside its KTX2. That one has lost less.
+    let basisu = texture.get("extensions").get(BASISU);
+    let source = if texture.get("source").absent() && !basisu.absent() {
+        let source = basisu.get("source").index();
+        source.within(format_args!("{place}.extensions.{BASISU}.source"))?
+    } else {
+        (texture.get("source").index()).within(format_args!("{place}.source"))?
+    };
+    let name = picture_source(file, source, srgb).within(format_args!("images[{source}]"))?;
     let index = pictures.index(name);
     let (sampler, place) = match texture.get("sampler") {
         Json::Null => (&Json::Null, place),
@@ -463,16 +476,16 @@ fn texture(
     Ok([index, wrap("wrapS")? | (wrap("wrapT")? << 2)])
 }
 
-fn picture_source(
-    json: &Json,
-    bin: &[u8],
-    path: &str,
-    index: usize,
-    srgb: bool,
-) -> Located<PictureSource> {
+fn picture_source(file: File, index: usize, srgb: bool) -> Located<PictureSource> {
+    let File {
+        json, bin, path, ..
+    } = file;
     let image = json.get("images").at(index)?;
     let uri = image.get("uri");
     let view = image.get("bufferView");
+    if file.whole && !uri.absent() {
+        return Err(OUTSIDE).within("uri");
+    }
     if !uri.absent() || view.absent() {
         let uri = uri.text().within("uri")?;
         if !view.absent() {
@@ -494,7 +507,12 @@ fn picture_source(
     let signature: &[u8] = match image.get("mimeType").text() {
         Ok("image/png") => &crate::png::SIGNATURE,
         Ok("image/jpeg") => &crate::picture::JPEG_SIGNATURE,
-        _ => return Err("set the embedded image mimeType to image/png or image/jpeg".into()),
+        Ok("image/ktx2") => &crate::ktx2::SIGNATURE,
+        _ => {
+            return Err(
+                "set the embedded image mimeType to image/png, image/jpeg or image/ktx2".into(),
+            )
+        }
     };
     if !bin[range.clone()].starts_with(signature) {
         return Err("embedded image bytes do not match mimeType".into());

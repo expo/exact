@@ -624,9 +624,11 @@ use exact_game_asset::{animation::AnimatedModel, Shelf};
 use exact_game_glb::{catalogue, convert, digest, Budget, Fault, LargePictures};
 use exact_game_post::Post;
 use exact_game_render_core::Renderer;
+use exact_gpu_device::Frame;
 
-/// A renderer whose looks can name the upload by `Model::named(name)`.
-fn preview(upload: &[u8], name: &str) -> Result<Renderer, Fault> {
+/// A renderer whose looks can name the upload by `Model::named(name)`. `submit`
+/// sends a frame's commands to the GPU, as the host does with the frames it draws.
+fn preview(upload: &[u8], name: &str, mut submit: impl FnMut(Frame)) -> Result<Renderer, Fault> {
     let budget = Budget {
         triangles: 100_000,
         picture_bytes: 24 << 20,
@@ -660,11 +662,19 @@ fn preview(upload: &[u8], name: &str) -> Result<Renderer, Fault> {
             arrival.record(id, record.clone()).unwrap();
         }
     }
-    while !arrival.step(&mut renderer).unwrap() {}
+    // Each step writes at most the bytes given to `group`. Submit what it wrote
+    // before the next step, and after the last one too.
+    loop {
+        let arrived = arrival.step(&mut renderer).unwrap();
+        submit(renderer.upload());
+        if arrived {
+            break;
+        }
+    }
     Ok(renderer)
 }
 
-let refused = preview(b"not a model", "uploads/fox.glb").err().unwrap();
+let refused = preview(b"not a model", "uploads/fox.glb", |_| ()).err().unwrap();
 assert_eq!(refused.id, "A-model");
 ```
 
@@ -684,11 +694,31 @@ nodes[0].mesh[0]: brings `triangles` to 1, and the budget allows 0
 | `decode_bytes` | 256 MiB | Memory held for a moment to decode one picture |
 | `nodes` | 4,096 | Nodes in the file |
 | `triangles` | 500,000 | Triangles drawn, counting each instance |
-| `picture_side` | 1,024 px | The longest side of a picture in the file |
+| `picture_side` | 1,024 px | The side a picture may be kept at |
 
-A picture larger than `picture_side` is refused by name. With `LargePictures::Shrink` it is made smaller instead, and then the largest pictures are halved until all of them fit `picture_bytes`. The renderer keeps model pictures at 256, 512 or 1,024 pixels, so a 2,048 or 4,096 pixel picture always needs `Shrink`. `Converted::pictures` gives each original size, so you can tell the creator.
+The renderer keeps each model picture as a square of 256, 512 or 1,024 pixels, the smallest that holds the picture. When that square is larger than `picture_side`, the picture is refused by name. With `LargePictures::Shrink` it is made smaller instead, and then the largest pictures are halved until all of them fit `picture_bytes`. A 2,048 or 4,096 pixel picture always needs `Shrink`. A `picture_side` between two of the sizes counts as the smaller one: with 600, a 550 pixel picture is kept at 512. `Converted::pictures` gives each original size, so you can tell the creator.
 
-The file must hold everything it uses: `convert` refuses a buffer or picture in another file. The other rules are the bake's. For example, each animation needs a name.
+The file must hold everything it uses: `convert` refuses a buffer in another file, and a material whose picture is in one. The other rules are the bake's. For example, each animation needs a name.
+
+### Read KTX2 pictures
+
+Some exporters write a GLB's pictures as KTX2, with the glTF extension [`KHR_texture_basisu`](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_texture_basisu/README.md). `convert` refuses such a file:
+
+```text
+images[0]: the picture is KTX2, which `convert` does not read
+```
+
+Call `convert_with_ktx2` instead, with the same arguments. It reads both forms the extension allows, ETC1S and UASTC, and everything `convert` reads. The reader adds about 28 KB of WebAssembly to a game, 10 KB after Brotli. A game that calls only `convert` does not link it. The bake always reads KTX2, so a game's own models can have these pictures too.
+
+A KTX2 is small in the file only. It is decoded and kept as RGBA with its mips, like a PNG, and counts the same against `picture_bytes`. If a texture names a PNG or JPEG beside its KTX2, that picture is used, because it has lost less.
+
+The [example on `convert_with_ktx2`](../glb/src/convert.rs) converts a GLB with an ETC1S picture. Run it from the repository root:
+
+```sh
+cargo test --locked --manifest-path game/Cargo.toml -p exact-game-glb --doc
+```
+
+### Convert on a server
 
 To convert on a server, store the records under their `digest` and send them with the catalogue. The app then needs `exact-game-asset` and `exact-game-3d` only. To show uploads beside the game's own models, pass the game's catalogue as the first argument of `catalogue`. `Converted::clips` holds the length, markers and root motion of each animation. Add them to the simulation's clip library, and play one with the `Animate` look.
 

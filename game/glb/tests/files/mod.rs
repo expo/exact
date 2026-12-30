@@ -10,6 +10,88 @@ pub mod skin;
 
 pub const RED: &[u8] = include_bytes!("../../../asset-bake/tests/files/red.jpg");
 
+/// `painting(64)` in ETC1S under BasisLZ, and in UASTC under Zstandard, each
+/// with alpha and all its mips. The Basis Universal encoder, version 3.0, wrote them.
+pub const ETC1S: &[u8] = include_bytes!("etc1s.ktx2");
+pub const UASTC: &[u8] = include_bytes!("uastc-zstd.ktx2");
+
+/// A disc on two ramps, opaque inside the disc and on a third ramp outside it.
+pub fn painting(side: u32) -> Vec<u8> {
+    let texel = |i: u32| {
+        let (x, y) = (i % side, i / side);
+        let from_middle = [x, y].map(|n| (2 * n).abs_diff(side).pow(2));
+        let disc = from_middle[0] + from_middle[1] < side * side / 2;
+        let ramp = |n: u32, last: u32| (n * 255 / last) as u8;
+        let alpha = ramp(x + y, 2 * (side - 1));
+        [
+            ramp(x, side - 1),
+            ramp(y, side - 1),
+            if disc { 220 } else { 40 },
+            if disc { 255 } else { alpha },
+        ]
+    };
+    (0..side * side).flat_map(texel).collect()
+}
+
+/// A KTX2 of one level in UASTC with alpha, not supercompressed.
+pub fn uastc(width: u32, height: u32, blocks: &[[u8; 16]]) -> Vec<u8> {
+    let (descriptor, data, length) = (104u32, 160u64, 16 * blocks.len() as u64);
+    let mut out = exact_game_glb::ktx2::SIGNATURE.to_vec();
+    let words = |out: &mut Vec<u8>, words: &[u32]| {
+        out.extend(words.iter().flat_map(|w| w.to_le_bytes()));
+    };
+    words(&mut out, &[0, 1, width, height, 0, 0, 1, 1, 0]);
+    words(&mut out, &[descriptor, 44, 0, 0, 0, 0, 0, 0]);
+    out.extend([data, length, length].iter().flat_map(|n| n.to_le_bytes()));
+    // One sample of 128 bits, whose channel is RGBA, in linear UASTC of 4 x 4 texels.
+    words(
+        &mut out,
+        &[44, 0, 40 << 16 | 2, 166 | 1 << 8 | 1 << 16, 3 | 3 << 8],
+    );
+    words(&mut out, &[16, 0, 127 << 16 | 3 << 24, 0, 0, u32::MAX]);
+    out.resize(data as usize, 0);
+    out.extend(blocks.as_flattened());
+    out
+}
+
+/// [`uastc`] with every byte zero, under Zstandard: a frame of 128 KiB runs.
+pub fn uastc_runs(width: u32, height: u32) -> Vec<u8> {
+    let length = width.div_ceil(4) * height.div_ceil(4) * 16;
+    let mut frame = 0xfd2f_b528u32.to_le_bytes().to_vec();
+    frame.push(0xa0);
+    frame.extend(length.to_le_bytes());
+    let mut left = length;
+    while left > 0 {
+        let run = left.min(128 << 10);
+        left -= run;
+        let header = run << 3 | 1 << 1 | u32::from(left == 0);
+        frame.extend(&header.to_le_bytes()[..3]);
+        frame.push(0);
+    }
+    let mut out = uastc(width, height, &[]);
+    out[44] = 2;
+    out[88..96].copy_from_slice(&(frame.len() as u64).to_le_bytes());
+    out[96..104].copy_from_slice(&u64::from(length).to_le_bytes());
+    out.extend(frame);
+    out
+}
+
+/// [`pictured`] for KTX2s, which its textures name as `KHR_texture_basisu` does.
+pub fn basisu(pictures: &[&[u8]]) -> Vec<u8> {
+    let pictures: Vec<_> = (pictures.iter())
+        .map(|bytes| ("image/ktx2", bytes.to_vec()))
+        .collect();
+    let (mut json, bin) = models::split(&pictured(&pictures));
+    for i in 0..pictures.len() {
+        json = json.replace(
+            &format!(r#"{{"source":{i}}}"#),
+            &format!(r#"{{"extensions":{{"KHR_texture_basisu":{{"source":{i}}}}}}}"#),
+        );
+    }
+    let required = r#"{"extensionsRequired":["KHR_texture_basisu"],"#;
+    models::glb(&json.replacen('{', required, 1), bin)
+}
+
 /// A triangle whose material names each picture as its base colour, and the
 /// first also as its normal map.
 pub fn pictured(pictures: &[(&str, Vec<u8>)]) -> Vec<u8> {

@@ -6,7 +6,7 @@
 
 use crate::budget::over;
 use crate::gltf::{self, model_fault, EmbeddedImage, PictureSource};
-use crate::gltf_json::{Json, Within};
+use crate::gltf_json::Json;
 use crate::{picture, Budget, Fault, LargePictures, Seeds};
 use exact_game_asset::model::{MATERIAL, NODE, PART, VERTEX};
 use exact_game_asset::model_picture::{Encoding, CLASSES};
@@ -273,28 +273,27 @@ fn chain(side: u32) -> u64 {
 
 /// Reads the header of each picture a material names, and chooses the sides
 /// they are kept at.
-pub(crate) fn pictures(
+pub(crate) fn pictures<const KTX2: bool>(
     json: &Json,
     bin: &[u8],
     name: &str,
     budget: &Budget,
 ) -> Result<Vec<Planned>, Fault> {
-    let images = json.get("images").optional_list();
-    for (i, image) in images
-        .within("images")
-        .map_err(model_fault)?
-        .iter()
-        .enumerate()
-    {
-        if !image.get("uri").absent() {
-            return Err(Fault::new(
-                "A-model-picture",
-                format!("images[{i}].uri: the picture is outside the file"),
-                "export one self-contained GLB with its images embedded",
-            ));
-        }
-    }
-    let (_, sources) = gltf::materials(json, bin, name).map_err(model_fault)?;
+    let (path, whole) = (name, true);
+    let file = gltf::File {
+        json,
+        bin,
+        path,
+        whole,
+    };
+    let (_, sources) = gltf::materials(file).map_err(|why| match why.is(gltf::OUTSIDE) {
+        true => Fault::new(
+            "A-model-picture",
+            why.to_string(),
+            "export one self-contained GLB with its images embedded",
+        ),
+        false => model_fault(why),
+    })?;
     let smallest = sources.len() as u64 * chain(CLASSES[0]);
     if smallest > budget.picture_bytes {
         let allows = budget.picture_bytes;
@@ -310,29 +309,35 @@ pub(crate) fn pictures(
         let image = source.embedded.expect("an image without a URI is embedded");
         let place = format!("images[{}]", image.index);
         let bytes = &bin[image.offset..image.offset + image.length];
-        let header = picture::header(bytes, u32::MAX, Seeds::default()).map_err(|mut fault| {
+        let located = |mut fault: Fault| {
             fault.message = format!("{place}: {}", fault.message);
             fault
-        })?;
-        let longest = header.size[0].max(header.size[1]);
-        let allowed = budget.picture_side.min(picture::LARGEST);
-        let side = match (picture::class(header.size), most) {
-            (Some(side), _) if longest <= allowed => side,
+        };
+        let header = picture::header::<KTX2>(bytes, u32::MAX, Seeds::default()).map_err(located)?;
+        let class = picture::class(header.size);
+        let side = match (class, most) {
+            (Some(side), Some(most)) if side <= most => side,
             (_, Some(most)) if shrink => most,
-            _ if shrink => {
-                let least = CLASSES[0].into();
-                return Err(over(&place, "picture_side", least, allowed.into()));
-            }
             _ => {
-                let mut fault = over(&place, "picture_side", longest.into(), allowed.into());
-                fault.fix = format!(
-                    "export a picture of at most {allowed} pixels a side, or set `large_pictures` to `Shrink`"
-                );
+                let longest = header.size[0].max(header.size[1]);
+                let needs = if shrink {
+                    CLASSES[0]
+                } else {
+                    class.unwrap_or(longest)
+                };
+                let allows = budget.picture_side.min(picture::LARGEST);
+                let mut fault = over(&place, "picture_side", needs.into(), allows.into());
+                if let Some(most) = most {
+                    fault.fix = format!(
+                        "export a picture of at most {most} pixels a side, or set `large_pictures` to `Shrink`"
+                    );
+                }
                 return Err(fault);
             }
         };
         // The levels are made in one buffer and copied into the record.
-        let decoding = header.decoding + 2 * chain(side);
+        let decoding = picture::decoding::<KTX2>(bytes, &header, side).map_err(located)?;
+        let decoding = decoding + 2 * chain(side);
         if decoding > budget.decode_bytes {
             let allows = budget.decode_bytes;
             return Err(over(&place, "decode_bytes", decoding, allows));

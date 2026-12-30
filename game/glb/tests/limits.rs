@@ -4,7 +4,7 @@
 
 mod files;
 
-use exact_game_glb::{convert, Budget, Fault, LargePictures};
+use exact_game_glb::{convert, convert_with_ktx2, Budget, Fault, LargePictures};
 use files::encode::{png, png_of_stream, zlib, Deflate, Png};
 use files::{models, skin};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -362,9 +362,14 @@ fn a_decoder_is_refused_or_holds_what_was_counted() {
             }
         }
     }
-    let mut decoded = 0;
-    for picture in pictures {
-        let bytes = files::pictured(std::slice::from_ref(&picture));
+    let mut files: Vec<_> = (pictures.iter())
+        .map(|picture| files::pictured(std::slice::from_ref(picture)))
+        .collect();
+    let wide = files::uastc(1024, 1024, &vec![[0; 16]; 256 * 256]);
+    let runs = files::uastc_runs(1024, 1024);
+    files.extend([files::ETC1S, files::UASTC, &wide, &runs].map(|ktx2| files::basisu(&[ktx2])));
+    // Whether a file was decoded.
+    let within = |bytes: &[u8]| {
         // Kept small, so that a frame's decoding holds more than its mips.
         let shrink = Budget {
             picture_side: 256,
@@ -374,33 +379,83 @@ fn a_decoder_is_refused_or_holds_what_was_counted() {
             decode_bytes: 0,
             ..shrink
         };
-        let Err(fault) = convert(&bytes, "m.glb", 60, &none) else {
+        let Err(fault) = convert_with_ktx2(bytes, "m.glb", 60, &none) else {
             panic!("decoded with no memory");
         };
         let Some(counted) = fault.message.split("`decode_bytes` to ").nth(1) else {
             // The header itself is refused.
             assert_eq!(fault.id, "A-model-picture");
-            continue;
+            return false;
         };
         let counted: usize = counted.split(',').next().unwrap().parse().unwrap();
         let enough = Budget {
             decode_bytes: counted as u64,
             ..shrink
         };
-        let (result, held) = peak(|| convert(&bytes, "m.glb", 60, &enough));
+        let (result, held) = peak(|| convert_with_ktx2(bytes, "m.glb", 60, &enough));
         // Two records, for colour and data, are beside what decoding holds.
         let records = result
             .iter()
             .flat_map(|m| &m.pictures)
             .map(|p| p.record.len());
         let records: usize = records.sum();
-        decoded += usize::from(result.is_ok());
         assert!(
             held <= counted + records + (64 << 10),
             "{held} for {counted} and {records}"
         );
-    }
-    assert!(decoded >= 4, "{decoded}");
+        result.is_ok()
+    };
+    let decoded: usize = std::thread::scope(|threads| {
+        let parts = files.chunks(files.len().div_ceil(8));
+        let parts: Vec<_> = parts
+            .map(|part| threads.spawn(|| part.iter().filter(|f| within(f)).count()))
+            .collect();
+        parts.into_iter().map(|part| part.join().unwrap()).sum()
+    });
+    assert!(decoded >= 8, "{decoded}");
+}
+
+/// A KTX2 states its sizes and lengths itself. Whatever it says, and wherever it
+/// is cut, converting holds no more than the budget and the picture's records.
+#[test]
+fn seeded_damaged_ktx2s_hold_no_more_than_the_budget() {
+    let budget = Budget {
+        picture_side: 256,
+        large_pictures: LargePictures::Shrink,
+        decode_bytes: 1 << 20,
+        ..Budget::default()
+    };
+    let converted = move |ktx2: &[u8]| {
+        let bytes = files::basisu(&[ktx2]);
+        let (result, held) = peak(|| convert_with_ktx2(&bytes, "m.glb", 60, &budget));
+        let records = result.iter().flat_map(|m| &m.pictures);
+        let records: usize = records.map(|p| p.record.len()).sum();
+        let most = budget.decode_bytes as usize + records + (64 << 10);
+        assert!(held <= most, "{held} for {most}");
+        result
+    };
+    std::thread::scope(|threads| {
+        for whole in [files::ETC1S, files::UASTC] {
+            threads.spawn(move || {
+                for end in (12..whole.len()).step_by(100) {
+                    let fault = converted(&whole[..end]).expect_err("a refusal");
+                    assert_eq!(fault.id, "A-model-picture", "cut at {end}: {fault:?}");
+                }
+            });
+            // Every byte of the headers, then a sample of the data.
+            let places: Vec<_> = (12..320).chain((320..whole.len()).step_by(97)).collect();
+            for places in places.chunks(64) {
+                let places = places.to_vec();
+                threads.spawn(move || {
+                    for at in places {
+                        let mut bytes = whole.to_vec();
+                        bytes[at] ^= [0x01, 0x80, 0xff][at % 3];
+                        let _ = converted(&bytes);
+                    }
+                });
+            }
+        }
+    });
 }
 
 /// A square of `side` by `side` quads, drawn `nodes` times.

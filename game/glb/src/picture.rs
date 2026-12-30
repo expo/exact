@@ -1,5 +1,6 @@
 //! Decodes a model's pictures. Colour is resampled and filtered in linear light.
 
+use crate::ktx2::{self, Texture};
 use crate::{png, Fault, Seeds};
 use exact_game_asset::model_picture::{Encoding, CLASSES};
 use exact_game_core::math;
@@ -21,16 +22,21 @@ pub(crate) struct Header {
     pub decoding: u64,
 }
 
-/// Decodes a PNG or JPEG and resamples its complete RGBA8 mip chain (exact IEEE `f32`,
+/// Decodes a PNG, JPEG or KTX2 and resamples its complete RGBA8 mip chain (exact IEEE `f32`,
 /// no FMA, `exact_game_core::math::powf`) so multiple encodings share one decode.
 pub fn build_rgba_chain(bytes: &[u8], srgb: bool, seeds: Seeds) -> Result<(u32, Vec<u8>), Fault> {
     let (size, level, linear) = first_level(bytes, srgb, seeds)?;
     Ok((size, chain(level, size, &linear)))
 }
 
-/// [`build_rgba_chain`] for a picture of any side, kept at `size`, a class.
-pub(crate) fn chain_at(bytes: &[u8], srgb: bool, size: u32) -> Result<Vec<u8>, Fault> {
-    let image = decode(bytes, u32::MAX, Seeds::default())?;
+/// [`build_rgba_chain`] for a picture of any side, kept at `size`, a class. The
+/// KTX2 reader is linked only where `KTX2` is true.
+pub(crate) fn chain_at<const KTX2: bool>(
+    bytes: &[u8],
+    srgb: bool,
+    size: u32,
+) -> Result<Vec<u8>, Fault> {
+    let image = decode::<KTX2>(bytes, u32::MAX, size, Seeds::default())?;
     let linear = linear(srgb);
     Ok(chain(level(image, size, &linear), size, &linear))
 }
@@ -110,8 +116,33 @@ fn jpeg(bytes: &[u8], limit: u32) -> Result<(Jpeg<'_>, Header), Fault> {
     Ok((decoder, Header { size, decoding }))
 }
 
-/// Reads a PNG's or JPEG's header, refusing a JPEG with a side past `limit`.
-pub(crate) fn header(bytes: &[u8], limit: u32, seeds: Seeds) -> Result<Header, Fault> {
+/// The refusal of a KTX2 by a reader without `KTX2`.
+fn unread() -> Fault {
+    Fault::new(
+        "A-model-picture",
+        "the picture is KTX2, which `convert` does not read".into(),
+        "call `convert_with_ktx2`, or embed the picture as PNG or JPEG",
+    )
+}
+
+fn texture(bytes: &[u8]) -> Result<Texture<'_>, Fault> {
+    Texture::read(bytes).map_err(ktx2::fault)
+}
+
+/// Reads a picture's header, refusing a JPEG with a side past `limit`.
+pub(crate) fn header<const KTX2: bool>(
+    bytes: &[u8],
+    limit: u32,
+    seeds: Seeds,
+) -> Result<Header, Fault> {
+    if bytes.starts_with(&ktx2::SIGNATURE) {
+        if !KTX2 {
+            return Err(unread());
+        }
+        let texture = texture(bytes)?;
+        let (size, decoding) = (texture.size, texture.decoding(0));
+        return Ok(Header { size, decoding });
+    }
     if bytes.starts_with(&JPEG_SIGNATURE) {
         return jpeg(bytes, limit).map(|(_, header)| header);
     }
@@ -119,7 +150,34 @@ pub(crate) fn header(bytes: &[u8], limit: u32, seeds: Seeds) -> Result<Header, F
     Ok(Header { size, decoding })
 }
 
-fn decode(bytes: &[u8], limit: u32, seeds: Seeds) -> Result<png::Image, Fault> {
+/// What decoding a picture to be kept at `side` holds. A KTX2 has its own mips,
+/// so a level near that side is decoded.
+pub(crate) fn decoding<const KTX2: bool>(
+    bytes: &[u8],
+    header: &Header,
+    side: u32,
+) -> Result<u64, Fault> {
+    if KTX2 && bytes.starts_with(&ktx2::SIGNATURE) {
+        let texture = texture(bytes)?;
+        return Ok(texture.decoding(texture.level_for(side)));
+    }
+    Ok(header.decoding)
+}
+
+fn decode<const KTX2: bool>(
+    bytes: &[u8],
+    limit: u32,
+    side: u32,
+    seeds: Seeds,
+) -> Result<png::Image, Fault> {
+    if bytes.starts_with(&ktx2::SIGNATURE) {
+        if !KTX2 {
+            return Err(unread());
+        }
+        let texture = texture(bytes)?;
+        let image = texture.decode(texture.level_for(side));
+        return image.map_err(ktx2::fault);
+    }
     if !bytes.starts_with(&JPEG_SIGNATURE) {
         return png::decode(bytes, seeds).map_err(picture_fault);
     }
@@ -143,8 +201,8 @@ pub fn first_level(
     srgb: bool,
     seeds: Seeds,
 ) -> Result<(u32, Vec<u8>, [f32; 256]), Fault> {
-    let size = size_class(header(bytes, LARGEST, seeds)?.size)?;
-    let image = decode(bytes, LARGEST, seeds)?;
+    let size = size_class(header::<true>(bytes, LARGEST, seeds)?.size)?;
+    let image = decode::<true>(bytes, LARGEST, size, seeds)?;
     let linear = linear(srgb);
     Ok((size, level(image, size, &linear), linear))
 }

@@ -6,9 +6,11 @@ use exact_game_asset::catalogue::{self, Cells, Entry, Place};
 use exact_game_asset::model_picture::{Encoding, Mips};
 use exact_game_asset::{Catalogue, Kind, Model, Rect, Refused, Sampling};
 use exact_game_asset_bake::{bake, gltf, Inputs, Memo, Named, Seeds};
-use exact_game_core::data::encode;
-use exact_game_glb::{catalogue, convert, digest, Budget, Converted, LargePictures};
-use files::encode::{png_of_stream, zlib, Deflate};
+use exact_game_core::data;
+use exact_game_glb::{
+    catalogue, convert, convert_with_ktx2, digest, Budget, Converted, LargePictures,
+};
+use files::encode::{self, png_of_stream, zlib, Deflate};
 use files::models;
 
 fn converted(name: &str, bytes: &[u8]) -> Converted {
@@ -67,7 +69,11 @@ fn compare(files: &[(&str, Vec<u8>)]) {
     assert!(records(&models) == expected, "records of {names:?}");
     assert_eq!(catalogue(None, &models).unwrap(), b.catalogue, "{names:?}");
     if let [model] = &models[..] {
-        assert_eq!(encode(&model.clips), encode(&b.clips), "{names:?}");
+        assert_eq!(
+            data::encode(&model.clips),
+            data::encode(&b.clips),
+            "{names:?}"
+        );
     }
 }
 
@@ -183,7 +189,7 @@ fn each_field_of_the_budget_is_named_where_it_is_passed() {
                 picture_side: 256,
                 ..budget
             },
-            "images[0]: brings `picture_side` to 300, and the budget allows 256",
+            "images[0]: brings `picture_side` to 512, and the budget allows 256",
         ),
         (
             &painted,
@@ -215,13 +221,24 @@ fn each_field_of_the_budget_is_named_where_it_is_passed() {
 #[test]
 fn a_file_that_is_not_whole_is_refused() {
     let budget = Budget::default();
-    let outside = "A-model-picture: images[0].uri: the picture is outside the file";
+    let outside = "A-model-picture: materials[0].pbrMetallicRoughness.baseColorTexture\
+        .images[0].uri: the picture is outside the file";
     for uri in [
         "paint.png",
         "https://example.com/a.png",
         "data:image/png;base64,AA==",
     ] {
-        assert_eq!(refusal(&models::textured(uri, true), &budget), outside);
+        let textured = models::textured(uri, true);
+        assert_eq!(refusal(&textured, &budget), outside);
+        // No material names the image.
+        let (json, bin) = models::split(&textured);
+        let unused = json.replace(r#""baseColorTexture":{"index":0}"#, "");
+        assert_eq!(
+            converted("m.glb", &models::glb(&unused, bin))
+                .pictures
+                .len(),
+            0
+        );
     }
     let buffer = models::changed_json("\"byteLength\":90", "\"byteLength\":90,\"uri\":\"b.bin\"");
     assert_eq!(
@@ -344,10 +361,22 @@ fn large_pictures_are_refused_or_made_smaller_as_the_caller_asks() {
     };
     assert!(refusal(&bytes, &tiny)
         .ends_with("images[0]: brings `picture_side` to 256, and the budget allows 128"));
+    // Between two sides, the smaller counts, and a picture is made no larger.
     let side = Budget {
         picture_side: 600,
         ..shrink
     };
+    let two = files::pictured(&[files::painted(550, 1), files::painted(601, 1)]);
+    let between = convert(&two, "m.glb", 60, &side).unwrap();
+    for picture in &between.pictures {
+        assert_eq!(Mips::read(&picture.record).unwrap().size, 512);
+    }
+    let kept = Budget {
+        picture_side: 600,
+        ..refuse
+    };
+    assert!(refusal(&two, &kept)
+        .ends_with("images[0]: brings `picture_side` to 1024, and the budget allows 600"));
 
     // A quarter of the light, in linear light for colour and as stored for data.
     let model = convert(&bytes, "m.glb", 60, &side).unwrap();
@@ -364,6 +393,66 @@ fn large_pictures_are_refused_or_made_smaller_as_the_caller_asks() {
             );
         }
     }
+}
+
+#[test]
+fn ktx2_pictures_convert_where_the_caller_links_their_reader() {
+    let budget = Budget::default();
+    let bytes = files::basisu(&[files::ETC1S, files::UASTC]);
+    let fault = convert(&bytes, "m.glb", 60, &budget).unwrap_err();
+    assert_eq!(
+        (fault.id, &fault.message[..]),
+        (
+            "A-model-picture",
+            "images[0]: the picture is KTX2, which `convert` does not read"
+        )
+    );
+    assert!(fault.fix.contains("`convert_with_ktx2`"), "{fault:?}");
+
+    let model = convert_with_ktx2(&bytes, "m.glb", 60, &budget).unwrap();
+    let sizes = model.pictures.iter().map(|p| p.size);
+    assert_eq!(sizes.collect::<Vec<_>>(), [[64, 64]; 3]);
+    let b = baked(&[("m.glb", bytes)]);
+    let expected: Vec<_> = b.records.iter().map(|(d, r)| (*d, r.to_vec())).collect();
+    assert!(records(std::slice::from_ref(&model)) == expected);
+    assert_eq!(
+        catalogue(None, std::slice::from_ref(&model)).unwrap(),
+        b.catalogue
+    );
+
+    // Each is kept as the PNG it was made of is, but for what its format lost.
+    let painting = encode::rgba_png(64, 64, &files::painting(64));
+    let painted = converted("m.glb", &files::pictured(&[("image/png", painting)]));
+    let kept = |m: &Converted, i: usize| {
+        let mips = Mips::read(&m.pictures[i].record).unwrap();
+        mips.level(0).unwrap().1.to_vec()
+    };
+    let sums = [0, 2].map(|i| {
+        let (ours, theirs) = (kept(&model, i), kept(&painted, 0));
+        let far = ours
+            .iter()
+            .zip(&theirs)
+            .map(|(a, b)| a.abs_diff(*b) as usize);
+        far.sum::<usize>() as f64 / ours.len() as f64
+    });
+    assert!(sums[0] < 6.0 && sums[1] < 1.2, "{sums:?}");
+
+    // The PNG a texture names beside its KTX2 is read instead of it.
+    let png = files::painted(8, 8);
+    let both = files::pictured(&[png.clone(), ("image/ktx2", files::ETC1S.to_vec())]);
+    let (json, bin) = models::split(&both);
+    let both = json.replace(
+        r#"{"source":0}"#,
+        r#"{"source":0,"extensions":{"KHR_texture_basisu":{"source":1}}}"#,
+    );
+    let both = both.replace(r#",{"source":1}"#, "");
+    let both = both.replace(
+        r#",{"pbrMetallicRoughness":{"baseColorTexture":{"index":1}}}"#,
+        "",
+    );
+    let both = converted("m.glb", &models::glb(&both, bin));
+    let alone = converted("m.glb", &files::pictured(&[png]));
+    assert!(records(&[both]) == records(&[alone]));
 }
 
 #[test]
@@ -400,9 +489,19 @@ fn converted_models_join_the_games_own_catalogue() {
     }
     let packed = catalogue::write(c.layer, c.pools, &rows, &[]);
     assert_eq!(
-        catalogue(Some(&packed), &[same]),
+        catalogue(Some(&packed), std::slice::from_ref(&same)),
         Err(Refused::UnsupportedEncoding)
     );
+    // A damaged catalogue that names the last layer, or the one before it.
+    let mut rows: Vec<_> = (0..c.len()).filter_map(|i| c.entry(i)).collect();
+    for (layer, model) in [(u32::MAX, &same), (u32::MAX - 1, &other)] {
+        for row in rows.iter_mut().filter(|e| e.kind == Kind::ModelPicture) {
+            row.layer = layer;
+        }
+        let damaged = catalogue::write(c.layer, c.pools, &rows, &[]);
+        let joined = catalogue(Some(&damaged), std::slice::from_ref(model));
+        assert_eq!(joined, Err(Refused::Overflow));
+    }
 }
 
 #[test]
