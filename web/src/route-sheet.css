@@ -5,6 +5,8 @@
   height:auto!important;
   min-height:0!important;
   z-index:2;
+}
+:where([data-route-modal][navigationpresentation=modal]) {
   border-radius:12px 12px 0 0;
   overflow:clip;
   background:Canvas;
@@ -44,6 +46,8 @@
     width:min(var(--sheet-width,35rem), 100% - 2 * var(--sheet-side))!important;
     height:var(--sheet-height)!important;
     max-height:var(--sheet-height)!important;
+  }
+  :where([data-route-modal][navigationpresentation=modal]) {
     border-radius:32px;
   }
   /*placement{*/[data-route-modal][navigationpresentation=modal][data-sheet-placement=leading] {
