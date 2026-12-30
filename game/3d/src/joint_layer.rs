@@ -15,7 +15,7 @@ pub trait Layer: Default + 'static {
     const ENABLED: bool = false;
     /// Whether models have morph weights, in the matrix rows after their joints.
     const MORPHS: bool = false;
-    /// The targets of a checked model.
+    /// The targets of a checked model. Only a layer with `MORPHS` is given any.
     type Opened;
     fn register(&self, _: &mut Registrar<'_>) {}
     /// Takes the changed looks.
@@ -51,7 +51,9 @@ pub trait Layer: Default + 'static {
     /// Checks a model that arrived and takes its targets out, leaving the
     /// animated record in `bytes`. Returns the default weights and the targets,
     /// which [`Self::hold`] takes once nothing can refuse the model.
-    fn open(&self, _model: usize, _: &mut Vec<u8>) -> Result<(Vec<Matrix>, Self::Opened), Refused>;
+    fn open(&self, _model: usize, _: &mut Vec<u8>) -> Result<(Vec<Matrix>, Self::Opened), Refused> {
+        Err(Refused::Version)
+    }
     /// Holds a model's targets and writes what the device reads of them into
     /// `storage`: `row` is that of an instance's first weight.
     fn hold(&mut self, _model: usize, _: Self::Opened, _row: u32, _storage: &mut [u8]) {}
@@ -80,9 +82,6 @@ pub trait Layer: Default + 'static {
 }
 impl Layer for () {
     type Opened = ();
-    fn open(&self, _: usize, _: &mut Vec<u8>) -> Result<(Vec<Matrix>, ()), Refused> {
-        Ok((Vec::new(), ()))
-    }
 }
 
 #[derive(Clone)]
@@ -235,9 +234,6 @@ impl Turned {
 impl Layer for Turned {
     const ENABLED: bool = true;
     type Opened = ();
-    fn open(&self, _: usize, _: &mut Vec<u8>) -> Result<(Vec<Matrix>, ()), Refused> {
-        Ok((Vec::new(), ()))
-    }
     fn register(&self, r: &mut Registrar<'_>) {
         r.look::<JointTurns>();
     }

@@ -471,7 +471,11 @@ impl<L: Layer> crate::producer::models::Motion for Palettes<L> {
             .models
             .binary_search_by_key(&handle, |m| m.handle)
             .map_err(|_| Refused::Absent)?;
-        let (morphs, targets) = self.turns.open(i, &mut bytes)?;
+        let opened = if L::MORPHS {
+            Some(self.turns.open(i, &mut bytes)?)
+        } else {
+            None
+        };
         if bytes[5] == 1 {
             self.models[i].arrived = true;
             for n in 0..self.instances.len() {
@@ -484,7 +488,7 @@ impl<L: Layer> crate::producer::models::Motion for Palettes<L> {
         let owner = OwnedAnimatedModel::read(bytes)?;
         let model = owner.view();
         let rows = model.node_count() + model.joint_count();
-        let own = morphs.len() as u32;
+        let own = opened.as_ref().map_or(0, |(rows, _)| rows.len() as u32);
         if rows + own > self.stride {
             return Err(Refused::AnimationRows);
         }
@@ -494,9 +498,10 @@ impl<L: Layer> crate::producer::models::Motion for Palettes<L> {
         sample_nodes(model, &[], 0, &mut self.scratch)?;
         let (worlds, palette) = rest.split_at_mut(model.node_count() as usize);
         compose(model, &self.scratch, worlds, palette)?;
-        if L::MORPHS {
-            rest.extend(morphs);
-        }
+        let targets = opened.map(|(rows, targets)| {
+            rest.extend(rows);
+            targets
+        });
         for p in 0..model.geometry.counts()[2] {
             let binding = model.binding(p).ok_or(Refused::Index)?;
             if binding.weights == u32::MAX {
@@ -523,7 +528,7 @@ impl<L: Layer> crate::producer::models::Motion for Palettes<L> {
             .collect();
         let weights = self.models[i].nodes.len() as u32 + model.joint_count();
         self.draw_stride = self.draw_stride.max(weights + own);
-        if L::MORPHS {
+        if let Some(targets) = targets {
             self.turns.hold(i, targets, weights, &mut self.weights[4..]);
         }
         self.weights[..4].copy_from_slice(&self.draw_stride.to_le_bytes());
