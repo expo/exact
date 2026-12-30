@@ -385,6 +385,27 @@ pub unsafe extern "C" fn exact_apple_check_update(
     len
 }
 
+/// # Safety
+/// Both the staged plan and the installed NUL-separated names must be readable.
+#[cfg(any(test, exact_mac_save))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_save_matches(
+    bytes: *const u8,
+    len: usize,
+    binding: *const u8,
+    count: usize,
+) -> bool {
+    let bytes = core::slice::from_raw_parts(bytes, len);
+    crate::let_or_return!(Ok(input) = decode::<INSPECTION_TABLES>(bytes, false) => false);
+    let names = core::slice::from_raw_parts(binding, count);
+    crate::let_or_return!(Ok(names) = core::str::from_utf8(names) => false);
+    let mut names = names.split('\0');
+    crate::let_or_return!(Some(button) = names.next() => false);
+    crate::let_or_return!(Some(indicator) = names.next() => false);
+    exact_core_plan::workspace_save(input.plan(), button, indicator)
+        .is_some_and(|write| write.into_iter().eq(names))
+}
+
 /// Check the reader installed with this binary before accepting a staged plan.
 /// The workspace test ID and column IDs cannot contain NUL.
 ///

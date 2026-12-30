@@ -337,7 +337,7 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_forget(
     .resolve::<LogErrorAndDefault>()
 }
 
-/// Drops the pixels of a picture that the host has no room for.
+/// Drops the pixels of a picture that the host has no room for. Whether no thread reads them.
 ///
 /// # Safety
 /// The view is open.
@@ -347,10 +347,9 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_drop(
     _: JClass,
     view: jlong,
     source: JString,
-) {
+) -> bool {
     env.with_env(|env| -> jni::errors::Result<_> {
-        unsafe { held(view) }.drop(&source.try_to_string(env)?);
-        Ok(())
+        Ok(unsafe { held(view) }.drop(&source.try_to_string(env)?))
     })
     .resolve::<LogErrorAndDefault>()
 }
@@ -370,7 +369,7 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_rest(
 }
 
 /// The source of a picture that the renderer has no more use for now, or null. The host can let go of its
-/// bitmap too, if it can give it again.
+/// bitmap too, if it can give it again. After null, pictures made since are for the next time.
 ///
 /// # Safety
 /// The view is open.

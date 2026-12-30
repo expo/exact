@@ -4,6 +4,9 @@ use core::ffi::c_void;
 
 pub const VERSION: u32 = 1;
 
+/// Cause of a request that belongs to the library rather than to a single call (LLP 1279.000 D3).
+pub const SESSION: u64 = 0;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Bytes {

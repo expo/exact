@@ -96,7 +96,8 @@ pub fn catalogue(base: Option<&[u8]>, models: &[Converted]) -> Result<Vec<u8>, R
             if entry.kind == Kind::ModelPicture {
                 let (held, next) = &mut layers[layer_pool(&entry)];
                 held.insert(entry.digest, entry.layer);
-                *next = (*next).max(entry.layer + 1);
+                let after = entry.layer.checked_add(1).ok_or(Refused::Overflow)?;
+                *next = (*next).max(after);
             }
             entries.push(entry);
         }
@@ -119,10 +120,15 @@ pub fn catalogue(base: Option<&[u8]>, models: &[Converted]) -> Result<Vec<u8>, R
             return Err(Refused::UnsupportedEncoding);
         }
         let (held, next) = &mut layers[pool];
-        entry.layer = *held.entry(entry.digest).or_insert_with(|| {
-            *next += 1;
-            *next - 1
-        });
+        entry.layer = match held.get(&entry.digest) {
+            Some(layer) => *layer,
+            None => {
+                let layer = *next;
+                *next = layer.checked_add(1).ok_or(Refused::Overflow)?;
+                held.insert(entry.digest, layer);
+                layer
+            }
+        };
         entries.push(entry);
     }
     entries.sort_unstable_by_key(|e| e.handle);
