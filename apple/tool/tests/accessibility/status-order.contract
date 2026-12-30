@@ -11,5 +11,6 @@ component App:
       button press=change:
         text "Change"
       if stage > 0:
-        text (stage == 1 ? "Upper first" : "Upper second") role="status"
+        row role="status":
+          text (stage == 1 ? "Upper first" : "Upper second")
       text (stage == 2 ? "Lower second" : "Lower first") role="status"

@@ -516,8 +516,10 @@ import UIKit
       #endif
     }
     #if STATUS_ANNOUNCEMENTS
-      private func groupsLiveText(_ id: UInt32, _ role: SceneRole) -> Bool {
-        role == .alert || (role == .status && nativeDialogOwnsAccessibility(id))
+      private func groupsLiveText(_ id: UInt32, _ role: SceneRole, in scene: Snapshot) -> Bool {
+        role == .alert
+          || (role == .status
+            && (!scene.children(id).isEmpty || nativeDialogOwnsAccessibility(id)))
       }
       // A live panel can group a title and a description. Announce them together
       // without reading controls, hidden content or a nested live region twice.
@@ -567,7 +569,8 @@ import UIKit
         }
         return (
           node.generation,
-          groupsLiveText(id, role) ? groupedText(id, in: scene, covered: covered) : scene.text(id)
+          groupsLiveText(id, role, in: scene)
+            ? groupedText(id, in: scene, covered: covered) : scene.text(id)
         )
       }
       /// Debounces rapid streaming live-region announcements so 60 tokens/s updates
@@ -699,10 +702,11 @@ import UIKit
             var parent = scene.parent(id)
             while let ancestor = UInt32(exactly: parent), parents.insert(ancestor).inserted {
               let role = scene.role(ancestor)
-              if groupsLiveText(ancestor, role) && seen.insert(ancestor).inserted {
-                groups.append(ancestor)
+              if role == .alert || role == .status {
+                if seen.insert(ancestor).inserted { groups.append(ancestor) }
+                break
               }
-              if role.hidesChildren || role == .alert || role == .status { break }
+              if role.hidesChildren { break }
               parent = scene.parent(ancestor)
             }
           }
@@ -721,7 +725,7 @@ import UIKit
             liveText(id, in: scene, covered: previousCover).map { (id, $0) }
           })
         let priorGroups = previous.filter {
-          scene.node($0) != nil && groupsLiveText($0, scene.role($0))
+          scene.node($0) != nil && groupsLiveText($0, scene.role($0), in: scene)
         }
         return { inertNodes in
           let after = scene.subtree(roots)
