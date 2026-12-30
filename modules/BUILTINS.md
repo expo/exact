@@ -1712,8 +1712,10 @@ component FastActivity:
 - An update of the app that changes the `state` type cannot draw an older
   activity. It shows the app's name until the next `updateActivity`.
 
-Build the iPhone app from source with `exact build ios --sdk simulator`, or
-with `--sdk device --unsigned` and sign it yourself. `exact dev` shows no
+Build the iPhone app from source with `exact build ios --sdk simulator`.
+For a device, [sign the development build](AUTHORING.md#sign-a-development-build-for-your-iphone)
+with profiles for the app and its `.widgets` extension, or use
+`--sdk device --unsigned` for external signing. `exact dev` shows no
 activity. An iOS app that declares an origin collection cannot start one yet.
 
 ### Put a button in an activity on iOS
