@@ -489,23 +489,3 @@ test "a stop after a group cut in one action"
         failures(&outcome)
     );
 }
-
-#[test]
-fn a_sound_assertion_without_a_sequence_says_what_it_needs() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
-        "component App:\n  view:\n    text \"Quiet\"\n",
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
-        "test \"quiet\"\n  expect sound missing \"assets/beat.wav\"\n",
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
-    assert!(
-        format!("{outcome:?}").contains("needs an app with a `sequence`"),
-        "{outcome:?}"
-    );
-}

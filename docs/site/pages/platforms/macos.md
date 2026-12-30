@@ -53,7 +53,7 @@ Only providers that use this URL change where they store files. The flag leaves 
 
 To start each preview with its own files, give it a Swift setup function. A provider that uses `context.developmentDataDirectory` can read and write those files as usual. For example, if `Words` reads a comma-separated file called `words`, declare two previews.
 
-```contract
+```text
 preview "Three words"(setup="words/threeWords"):
   Words()
 
