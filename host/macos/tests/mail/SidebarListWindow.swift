@@ -1,5 +1,8 @@
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
+    let defaults = UserDefaults.standard
+    let keyName = "NSTableViewDefaultSizeMode"
+    defaults.set(2, forKey: keyName)
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     guard let window, let host = sessionView, macCoreOffMain == expectsWorker else {
       fatalError("missing window or wrong engine")
@@ -173,6 +176,21 @@ extension ExactMacAppDelegate {
       first.minY >= clip.bounds.minY + clip.contentInsets.top, "the first row is under the toolbar")
     down(.option)
     until("last row again") { selects(23) }
+
+    for (mode, height, icon, font): (Int, CGFloat, CGFloat, CGFloat) in [
+      (1, 25, 14, 11), (3, 40, 20, 15), (2, 32, 16, 13),
+    ] {
+      defaults.set(mode, forKey: keyName)
+      until("sidebar size \(mode)") {
+        let box = row(23).convert(row(23).bounds, to: clip)
+        return selects(23) && box.height == height
+          && box.minY >= clip.bounds.minY + clip.contentInsets.top
+          && box.maxY <= clip.bounds.maxY - clip.contentInsets.bottom
+      }
+      check(view("icon-23")?.bounds.height == icon, "symbol at size \(mode)")
+      let title = view("title-23") as? SceneTextView
+      check(title?.label?.font.pointSize == font, "title at size \(mode)")
+    }
 
     // The action opens a sheet and leaves the destination in place.
     let offset = clip.bounds.minY

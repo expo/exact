@@ -126,11 +126,14 @@ fn default_toolbar() {
 #[test]
 #[ignore = "compares a split route with a system sidebar in two Mac windows"]
 fn sidebar_window() {
-    exercise(
+    let home = exercise(
         "tests/panes/sidebar",
         "Study",
         include_str!("Sidebar.swift"),
     );
+    for size in ["1", "2", "3"] {
+        run_window(&home, "Study", ["-NSTableViewDefaultSizeMode", size]);
+    }
 }
 
 #[test]

@@ -640,7 +640,11 @@ component Deck:
         (
             exact_core_plan::presentation::has_grouped_rows(&plan),
             images.count(),
-            height == Some(exact_plan::Value::Number(32.0)),
+            height.is_none()
+                && plan
+                    .resources
+                    .iter()
+                    .any(|r| plan.str(r.name) == "@sidebarSize"),
         )
     };
     assert_eq!(look("ios"), (true, 3, false));

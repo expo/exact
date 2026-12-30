@@ -1,7 +1,36 @@
 import AppKit
 
+// AppKit caches the default row size. Observe its preference so an open window
+// receives the new value even before another table is created.
+extension UserDefaults {
+  @objc fileprivate dynamic var NSTableViewDefaultSizeMode: Int {
+    integer(forKey: "NSTableViewDefaultSizeMode")
+  }
+}
+
+@MainActor private func sampleSidebarSize(_ view: NSView, _ reading: inout SchemeReading) {
+  guard let host = view as? SessionView else { return }
+  reading.display |= host.sidebarLists.sizeBits(host)
+}
+
 /// Each expanded split selects the link to the first page of its detail stack.
 @MainActor final class MacSidebarLists {
+  private var sizeObservation: NSKeyValueObservation?
+
+  fileprivate func sizeBits(_ host: SessionView) -> UInt32 {
+    let defaults = UserDefaults.standard
+    if sizeObservation == nil {
+      sizeObservation = defaults.observe(\.NSTableViewDefaultSizeMode) { [weak host] _, _ in
+        DispatchQueue.main.async { host?.needsLayout = true }
+      }
+    }
+    switch NSTableView.RowSizeStyle(rawValue: defaults.NSTableViewDefaultSizeMode) {
+    case .small: return 1 << 27
+    case .large: return 1 << 29
+    default: return 0
+    }
+  }
+
   private var lists: Set<UInt32> = []
   private var columns: [UInt32: MacSidebarColumn] = [:]
 
@@ -202,9 +231,16 @@ import AppKit
       return
     }
     if !row.isAccessibilitySelected() { row.setAccessibilitySelected(true) }
+    let resized = plate.row === row && plate.frame.height != row.frame.height
     plate.follow(row, scroll?.flippedDoc)
     if plate.superview !== card { card.addSubview(plate, positioned: .below, relativeTo: nil) }
     if plate.frame != row.frame { plate.frame = row.frame }
+    if resized, let scroll {
+      DispatchQueue.main.async { [weak self, weak scroll, weak row] in
+        guard let scroll, let row, self?.plate.row === row else { return }
+        scroll.revealSidebarRow(row)
+      }
+    }
   }
 
   /// Presses the row above or below, or the first or last one. Returns the view to bring in sight.
