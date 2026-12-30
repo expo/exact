@@ -145,14 +145,14 @@ mod root_margin;
 pub use lifecycle::{CoreLifecycle, Lifecycle, LifecycleDialogs, LifecyclePublisher};
 #[cfg(any(all(exact_native, exact_popover_anchor), not(exact_core_no_std)))]
 mod anchors;
-#[cfg(exact_native)]
-mod native;
 #[cfg(any(
     all(exact_native, exact_field_decorations),
     feature = "field-decorations"
 ))]
 #[path = "native/decorations.rs"]
 mod decorations;
+#[cfg(exact_native)]
+mod native;
 #[cfg(any(exact_orientationlock, feature = "development"))]
 pub mod orientation;
 #[cfg(not(exact_core_no_std))]

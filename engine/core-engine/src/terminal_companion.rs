@@ -277,12 +277,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         ) {
             let spans = painted
                 .into_iter()
-                .map(|(range, [flags, light, dark, back, night])| FieldDecoration {
-                    range: [range.start, range.end],
-                    flags,
-                    colour: [light, dark],
-                    background: [back, night],
-                });
+                .map(
+                    |(range, [flags, light, dark, back, night])| FieldDecoration {
+                        range: [range.start, range.end],
+                        flags,
+                        colour: [light, dark],
+                        background: [back, night],
+                    },
+                );
             prefs.get_or_insert_default().decorations = Some(spans.collect());
         }
         prefs
