@@ -324,6 +324,8 @@ std::fs::write("fox.model", model.bundle()?)?;
 
 The file holds the shapes, pictures and joint motion. `Converted::clips`, which
 has each animation's length and events, is for the game's rules and is not in it.
+The pictures are RGBA8, so reserve their layers with `reserve`: `bundle` refuses
+a model that `convert_encoded` compressed.
 
 **In an app written in Contract,** name the game's canvas as a literal, then the
 place and the URL of the converted file:

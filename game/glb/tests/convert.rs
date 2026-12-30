@@ -641,6 +641,8 @@ fn compressed_layers_shrink_to_the_budget_and_join_only_matching_pools() {
         }
         model
     };
+    let refused = encode("a.glb", Encoding::Bc7).bundle();
+    assert_eq!(refused, Err(Refused::UnsupportedEncoding));
     let base = catalogue(None, &[encode("a.glb", Encoding::Astc8x8)]).unwrap();
     let join = |encoding| catalogue(Some(&base), &[encode("b.glb", encoding)]);
     join(Encoding::Astc8x8).unwrap();
