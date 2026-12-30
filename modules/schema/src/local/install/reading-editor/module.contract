@@ -15,6 +15,9 @@ type ReadingDocument = {
 module:
   view reading-editor:
     prop document: ReadingDocument
+    prop lang: option<string> = null
+    prop fontFamily: option<string> = null
+    prop fontSize: option<string> = null
     prop returnKey: ReadingReturnKey = "newline"
     command correctReading(revision: number, start: number, end: number, reading: string) once
     event changed(document: ReadingDocument)

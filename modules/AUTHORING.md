@@ -1921,9 +1921,11 @@ Undo restores the text and both readings together. The editor sends
 one document when conversion ends.
 
 For a form, set `returnKey="next"` and leave out the height. The editor
-grows and shrinks with the text, including the space above each line for
-readings. The form scrolls as a whole. Replace the `view` above with
-these declarations and the new `view`.
+reserves space above each line only while the document has readings.
+The form scrolls as a whole. Set `lang`, `font-family` and `font-size` as
+on `reading-text`. Here the editor uses Hiragino Sans at 23 points and
+follows the body size curve on iOS. Replace the `view` above with these
+declarations and the new `view`.
 
 ```contract
   state meaning = ""
@@ -1933,7 +1935,7 @@ these declarations and the new `view`.
   view:
     scroll height="100%":
       column gap=12 padding=16:
-        reading-editor(id="sentence", document=doc, changed=edit, width="100%", returnKey="next", submitted=advance)
+        reading-editor(id="sentence", document=doc, changed=edit, width="100%", returnKey="next", submitted=advance, lang="ja", font-family="Hiragino Sans", font-size="-exact-scaled(23px, -exact-body)")
         input id="meaning" bind=meaning placeholder="Meaning" aria-label="Meaning"
 ```
 

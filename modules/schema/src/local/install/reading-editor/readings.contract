@@ -17,7 +17,7 @@ component Editor:
   view:
     scroll height="100%":
       column gap=12 padding=16:
-        reading-editor(id="sentence", document=doc, changed=edit, width="100%", returnKey="next", submitted=advance)
+        reading-editor(id="sentence", document=doc, changed=edit, width="100%", returnKey="next", submitted=advance, lang="ja", font-family="Hiragino Sans", font-size="-exact-scaled(23px, -exact-body)")
         input id="meaning" bind=meaning placeholder="Meaning" aria-label="Meaning"
         if doc.text == "🌱今生の声を生かす":
           button "Change the second reading to せい" press=correct
