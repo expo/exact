@@ -461,10 +461,10 @@ pub(super) fn select_opt_in_hosts(
         Ok(!canvas && (resident || used))
     };
     sources.swift(own.config.list_selection, "list-selection/ListSelection");
-    let copy = selection::list_copy(plan);
-    sources.swift(copy, "list-selection/ListCopy");
+    let edit = selection::list_edit(plan);
+    sources.swift(edit, "list-selection/ListEdit");
     sources.swift(
-        copy || exact_core_plan::lists::uses_paste(plan),
+        edit || exact_core_plan::lists::uses_paste(plan),
         "list-selection/ListClipboard",
     );
     sources.swift(
