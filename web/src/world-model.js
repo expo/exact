@@ -6,17 +6,18 @@ function modelStart(entry){
 }
 function moveModel(model,[name,place,url]){
   return askGame(name,async(handle,state)=>{
-    // A slower file must not take the place from a later request.
-    const turn={},turns=state.models??=new Map();
+    // A later request ends the download of an earlier one, whose file could arrive last.
+    const turn=new AbortController(),turns=state.models??=new Map();
+    turns.get(place)?.abort('another load or an unload took this place before the model was on the device');
     turns.set(place,turn);
     if(model==='@unloadModel'){
       await handle.unloadModel(place);
       return false;
     }
-    const file=await fetch(url);
+    const file=await fetch(url,{signal:turn.signal});
     if(!file.ok)throw `the model's file answered ${file.status}`;
     const upload=await file.arrayBuffer();
-    if(turns.get(place)!==turn)throw 'another load or an unload took this place before the model was on the device';
+    turn.signal.throwIfAborted();
     await handle.loadModel(place,upload);
     return true;
   });

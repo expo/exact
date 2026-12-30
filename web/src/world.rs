@@ -522,6 +522,7 @@ pub(crate) fn runtime(plan: &Plan, development: bool) -> String {
             "ask",
             selected.permission_send || selected.model_send,
         );
+        let mount = select_template(&mount, "models", selected.model_send);
         let sending = selected.game_message;
         js.push_str(&select_template(&mount, "send", sending));
         js.push_if(sending, include_str!("world-send.js"));

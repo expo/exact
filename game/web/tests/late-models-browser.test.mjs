@@ -17,33 +17,52 @@ setDefaultTimeout(60_000);
 const root = resolve(import.meta.dir, '../../..');
 // The headless shell presents a WebGPU canvas only when Skia draws with Vulkan too.
 const SOFTWARE = ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--disable-vulkan-surface'];
-// The page can lose the worker's device, and hears of each one it asks for.
+// The page can lose the worker's device, for good with 'forever', and hears of each one it asks for and loses.
 const LOSING = `const ask = GPUAdapter.prototype.requestDevice, devices = new BroadcastChannel('devices');
+let forever = false;
 GPUAdapter.prototype.requestDevice = async function(...args) {
+  if (forever) throw Error('no device');
   const device = await ask.apply(this, args);
-  new BroadcastChannel('lose').onmessage = () => device.destroy();
-  devices.postMessage(1);
+  new BroadcastChannel('lose').onmessage = ({ data }) => { forever = data === 'forever'; device.destroy(); };
+  device.lost.then(() => devices.postMessage('lost'));
+  devices.postMessage('devices');
   return device;
 };
 `;
+/** Counts the page's devices and the ones it lost, from before its worker starts. */
+async function countDevices(page) {
+  await page.route('**/worker.mjs', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: LOSING + await response.text() });
+  });
+  await page.addInitScript(() => {
+    window.devices = window.lost = 0;
+    new BroadcastChannel('devices').onmessage = ({ data }) => { window[data]++; };
+  });
+}
 const APP = `component App:
   mutation shown as shape bool
   state file = ""
+  state mounted = true
   action load(url: string):
     send shown = loadModel("world", "stage", url)
   action elsewhere:
     send shown = loadModel("world", "attic", "/models/red.model")
   action clear:
     send shown = unloadModel("world", "stage")
+  action leave:
+    mounted = false
   action name(value: string):
     file = value
   view:
     column:
-      canvas surface=world(allowFallback=true) width=240 height=240
-${['red', 'blue', 'green', 'large', 'missing'].map(name => `      button "${name}" press=load("/models/${name}.model") testId="${name}"\n`).join('')}      input value=file input=name testId="file" aria-label="File"
+      if mounted:
+        canvas surface=world(allowFallback=true) width=240 height=240
+${['red', 'blue', 'green', 'large', 'missing', 'slow'].map(name => `      button "${name}" press=load("/models/${name}.model") testId="${name}"\n`).join('')}      input value=file input=name testId="file" aria-label="File"
       button "Picked" press=load(file) testId="picked"
       button "Elsewhere" press=elsewhere testId="elsewhere"
       button "Clear" press=clear testId="clear"
+      button "Leave" press=leave testId="leave"
       text (failed(shown) ? "refused" : pending(shown) ? "loading" : (shown ?? false) ? "shown" : "empty") testId="answer"
       text match failure(shown) { case some(why) => why.message, case none => "" } testId="why"
 `;
@@ -147,10 +166,17 @@ afterAll(async () => {
 
 /** Opens a published app whose server also has the converted uploads. */
 async function opened({ site }, check) {
-  const publication = staticPublication(site);
+  const publication = staticPublication(site), slow = [];
   const server = createServer((request, response) => {
     const name = /^\/models\/(\w+\.model)$/.exec(request.url)?.[1];
     if (name === 'missing.model') return void response.writeHead(404).end();
+    if (name === 'slow.model') {
+      // The file starts to arrive and never ends.
+      const row = { ended: false };
+      slow.push(row);
+      response.on('close', () => { row.ended = true; });
+      return void response.write('exact');
+    }
     if (name) return void response.end(readFileSync(join(dir, 'models', name)));
     return serveStatic(site, request, response, null, null, publication);
   });
@@ -158,19 +184,13 @@ async function opened({ site }, check) {
   const context = await browser.newContext(), page = await context.newPage(), errors = [];
   page.setDefaultTimeout(20_000);
   page.on('pageerror', error => errors.push(error.message));
-  await page.route('**/worker.mjs', async route => {
-    const response = await route.fetch();
-    await route.fulfill({ response, body: LOSING + await response.text() });
-  });
-  await page.addInitScript(() => {
-    window.devices = 0;
-    new BroadcastChannel('devices').onmessage = () => { window.devices++; };
-  });
+  await countDevices(page);
   try {
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.waitForFunction(() => window.devices === 1 && !document.querySelector('canvas').closest('[inert]'));
     await check({
       page,
+      slow,
       press: id => page.getByTestId(id).click(),
       async answers(answer, why = '') {
         await page.waitForFunction(answer => document.querySelector('[data-testid=answer]').textContent === answer, answer);
@@ -217,6 +237,35 @@ test('an app fills, replaces and empties a place, and hears each refusal in word
   });
 });
 
+test('a load that a later request or a leaving canvas overtakes ends its download', async () => {
+  await opened(app, async ({ page, slow, press, answers, draws }) => {
+    const waits = async (count, ended) => {
+      for (const end = Date.now() + 10_000; Date.now() < end; await Bun.sleep(20)) {
+        if (slow.length === count && slow.at(-1).ended === ended) return;
+      }
+      throw Error(`download ${count} should ${ended ? 'end' : 'run'}: ${JSON.stringify(slow)}`);
+    };
+    await press('slow');
+    await waits(1, false);
+    await answers('loading');
+    await press('red');
+    await answers('shown');
+    await waits(1, true);
+    await draws('red');
+    await press('slow');
+    await waits(2, false);
+    await press('clear');
+    await answers('empty');
+    await waits(2, true);
+    await draws('empty');
+    await press('slow');
+    await waits(3, false);
+    await press('leave');
+    await answers('refused', 'the canvas left the page');
+    await waits(3, true);
+  });
+});
+
 test('a lost device has its model again without the app', async () => {
   await opened(app, async ({ page, press, answers, draws }) => {
     await press('blue');
@@ -245,19 +294,77 @@ test('a picked file loads by its blob: URL under a content policy', async () => 
   });
 });
 
-test("a page's own script loads into a held world", async () => {
-  const messages = JSON.parse(readFileSync(join(root, 'game/web/messages.json')));
+/** Opens the game's own page with its clock held. */
+async function held(check) {
   const server = serve(0, join(dir, 'app/preview')), page = await browser.newPage();
+  page.setDefaultTimeout(20_000);
+  await countDevices(page);
   try {
     await page.goto(`http://127.0.0.1:${server.port}/index.html?held&allow-fallback`);
-    const model = readFileSync(join(dir, 'models/green.model'));
-    const ran = await ownedCases({ page, model }, messages, 'models');
-    const owned = Object.fromEntries(Object.entries(messages).filter(([, message]) => message['@capability'] === 'models'));
-    assertMessagesRun(owned, { models: Object.keys(ran) });
+    await page.evaluate(async () => { await window.game; });
+    await check(page, readFileSync(join(dir, 'models/green.model')));
   } finally {
     await page.close();
     server.stop(true);
   }
+}
+const lose = async (page, how = 'once') => {
+  const before = await page.evaluate(how => {
+    new BroadcastChannel('lose').postMessage(how);
+    return window.lost;
+  }, how);
+  await page.waitForFunction(before => window.lost > before, before);
+};
+/** The end of a call on the game: its error, '' without one, or 'no answer'. */
+const ends = (page, name, ...args) => page.evaluate(async ([name, args]) => {
+  const game = await window.game, call = game[name](...args.map(arg => Array.isArray(arg) ? Uint8Array.from(arg) : arg));
+  return Promise.race([call.then(() => '', String), new Promise(done => setTimeout(done, 15_000, 'no answer'))]);
+}, [name, args]);
+
+test("a page's own script loads into a held world", async () => {
+  const messages = JSON.parse(readFileSync(join(root, 'game/web/messages.json')));
+  await held(async (page, model) => {
+    const ran = await ownedCases({ page, model }, messages, 'models');
+    const owned = Object.fromEntries(Object.entries(messages).filter(([, message]) => message['@capability'] === 'models'));
+    assertMessagesRun(owned, { models: Object.keys(ran) });
+  });
+});
+
+test('an unload is answered after the frame without the model', async () => {
+  await held(async (page, model) => {
+    expect(await ends(page, 'loadModel', 'stage', [...model])).toBe('');
+    // A suspended world draws no frame, so the unload has no answer when `state`, asked later, has one.
+    const early = await page.evaluate(async () => {
+      const game = await window.game;
+      await game.suspend(true);
+      let answered = false;
+      const gone = game.unloadModel('stage').then(() => { answered = true; });
+      await game.state();
+      const early = answered;
+      await game.suspend(false);
+      await gone;
+      return early;
+    });
+    expect(early).toBe(false);
+  });
+});
+
+test('a held world whose device is lost answers a load and an unload', async () => {
+  await held(async (page, model) => {
+    await lose(page);
+    expect(await ends(page, 'loadModel', 'stage', [...model])).toBe('');
+    await lose(page);
+    expect(await ends(page, 'unloadModel', 'stage')).toBe('');
+    expect(await page.evaluate(() => window.devices)).toBe(3);
+  });
+});
+
+test('a world that failed refuses a load in words', async () => {
+  await held(async (page, model) => {
+    await lose(page, 'forever');
+    expect(await ends(page, 'loadModel', 'stage', [...model])).toContain('the device was lost five times');
+    expect(await ends(page, 'loadModel', 'stage', [...model])).toContain('session stopped or failed');
+  });
 });
 
 test('a game without a place refuses the call when the app is built', () => {

@@ -23,7 +23,7 @@ const wait = work => {
 };
 let uploads;
 // The requests of loads that run, in order, and the replies that wait for the next frame.
-const loads = MODELS && [], loaded = MODELS && [];
+const loads = MODELS && [], loaded = MODELS && [], moving = MODELS && (() => loads.length || loaded.length);
 let bridge, bridgeBusy = false, inputCount = 0, inputBytes = 0, inputThrough = { id: 0, at: 0n };
 const publish = () => {
   if (!BRIDGE || !bridge || stopped) return;
@@ -186,34 +186,36 @@ async function draw(phase, inspect = true) {
   return { digest, report, hash: s.hash, state: s };
 }
 const schedule = () => {
-  if ((away || !held || repaint || (MODELS && loads.length)) && !suspended && !failed && !stopped && !recovering && callback === undefined) callback = requestAnimationFrame(now => {
+  if ((away || !held || repaint || (MODELS && moving())) && !suspended && !failed && !stopped && !recovering && callback === undefined) callback = requestAnimationFrame(now => {
     callback = undefined; now = pace(now); enqueue(() => live(now));
   });
 };
 async function live(now) {
-  if (MODELS && held && loads.length) repaint = true;
+  if (MODELS && held && moving()) repaint = true;
   if ((!away && held && !repaint) || suspended || failed || (stopped || recovering)) return;
   if (away) usable();
   if (held && (!away || repaint)) await draw(1, false);
-  if (held) return away || (MODELS && loads.length) ? schedule() : undefined;
+  if (held) return away || (MODELS && moving()) ? schedule() : undefined;
   invoke('live', now); const turned = turn();
   if (MARKS) meter?.observe(turned.rest ? null : { now, tick: wasm.next_tick(pointer) });
   if (turned.ticks) ran(turned.ticks);
-  if (turned.draw || repaint || (MODELS && loads.length)) await draw(repaint ? 1 : turned.phase, false);
+  if (turned.draw || repaint || (MODELS && moving())) await draw(repaint ? 1 : turned.phase, false);
   else if (BRIDGE) publish();
-  if (away || !turned.rest || (MODELS && loads.length)) schedule();
+  if (away || !turned.rest || (MODELS && moving())) schedule();
 }
 const wake = () => { lastNow = undefined; locked = false; invoke('clock', 2); schedule(); };
-const loadModel = MODELS && (async data => {
-  try {
-    data = record('loadModel', data);
-    const place = new TextEncoder().encode(data.place), bytes = new Uint8Array(place.length + data.bytes.byteLength);
+// Starts a load or an unload, which the next frame answers. False for any other message.
+const moveModel = MODELS && (data => {
+  if (data.type !== 'loadModel' && data.type !== 'unloadModel') return false;
+  const place = new TextEncoder().encode(data.place);
+  if (data.type === 'loadModel') {
+    const bytes = new Uint8Array(place.length + data.bytes.byteLength);
     bytes.set(place); bytes.set(new Uint8Array(data.bytes), place.length);
-    put(bytes); invoke('models_load', uploads, place.length); loads.push(data.id); schedule();
-  } catch (error) {
-    if (!error.bytes || wasm.panicked(pointer)) throw error;
-    postMessage(record('reply', { id: data.id, result: undefined, error: String(await describe(error)) }));
-  }
+    put(bytes); invoke('models_load', uploads, place.length); loads.push(data.id);
+  } else { put(place); invoke('models_unload', uploads); loaded.push({ id: data.id, result: undefined, error: '' }); }
+  if (recovering) enqueue(recover);
+  schedule();
+  return true;
 });
 const stepModel = MODELS && (async () => {
   let error = '';
@@ -243,7 +245,7 @@ async function arrive(attach, show) {
   }
 }
 async function recover() {
-  if (!recovering || suspended || (held && !repaint) || failed || stopped) return;
+  if (!recovering || suspended || (held && !repaint && !(MODELS && moving())) || failed || stopped) return;
   try {
     if (ASSETS) await (await wait(import('./assets.mjs'))).arrive(null, null);
     else { retry(); device.poll(); await wait(device.recover()); invoke('rebuild', device.generation()); }
@@ -359,7 +361,6 @@ async function dispatch(data) {
     case 'barrier': return;
     // Test message seam.
     default:
-      if (MODELS && data.type === 'unloadModel') { put(new TextEncoder().encode(data.place)); invoke('models_unload', uploads); repaint = true; schedule(); return; }
       if (FRAME_RATE && data.type === 'watchFrames') {
         meter = data.value ? frameMeter(value => postMessage(record('frameStats', { value }))) : null;
         return;
@@ -373,9 +374,8 @@ onmessage = ({ data }) => {
     catch (error) { postMessage(record('reply', { id: data.id, result: undefined, error: String(error) })); }
     return;
   }
-  if (MODELS && data.type === 'loadModel') { enqueue(() => loadModel(data)); return; }
   enqueue(async () => {
-  try { data = record(data.type, data); postMessage(record('reply', { id: data.id, result: await dispatch(data), error: '' })); }
+  try { data = record(data.type, data); if (MODELS && moveModel(data)) return; postMessage(record('reply', { id: data.id, result: await dispatch(data), error: '' })); }
   catch (error) {
     if (!stopped && pointer && wasm?.panicked(pointer)) error = poisoned();
     error = await describe(error);

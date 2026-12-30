@@ -347,9 +347,11 @@ component App:
 once the place is empty. If the file does not arrive, the model is too large for
 its place, or a later request took the place, the mutation fails and
 `failure(shown)` says why, for example `the model needs 70000 vertices, and its
-place has 60000`. A model that is refused leaves the old one in place. The page
-fetches the URL, so it can also be the `blob:` URL of a file that the page made.
-A file on another origin needs that server's
+place has 60000`. A model that is refused leaves the old one in place. A hidden
+page draws no frame, so a request there waits until the page is visible.
+
+The page fetches the URL, so it can also be the `blob:` URL of a file that the
+page made. A file on another origin needs that server's
 [CORS headers](https://fetch.spec.whatwg.org/#http-cors-protocol).
 
 An app's own source or module named `loadModel` or `unloadModel` keeps its
