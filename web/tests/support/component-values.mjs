@@ -658,10 +658,13 @@ icons
   expect(choice.result.exitCode, choice.result.stdout.toString()).toBe(0);
   await visit(readFileSync(join(choice.out, 'index.html'), 'utf8'), async (page, url) => {
     await page.goto(url.href);
-    const shown = () => page.getByRole('img', {name: 'Badge'}).locator('image').getAttribute('href');
-    expect(await shown()).toMatch(/stamp/);
-    await page.getByRole('button', {name: 'Choose'}).click();
-    expect(await shown()).toMatch(/seal/);
+    const image = page.getByRole('img', {name: 'Badge'}).locator('image');
+    const choose = page.getByRole('button', {name: 'Choose'});
+    expect(await image.getAttribute('href')).toMatch(/stamp/);
+    await choose.click();
+    expect(await image.getAttribute('href')).toMatch(/seal/);
+    await choose.click();
+    expect(await image.getAttribute('href')).toMatch(/stamp/);
   }, path => file(choice.out, path));
 }
 

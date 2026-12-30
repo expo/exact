@@ -73,6 +73,8 @@ pub mod bar;
 pub(crate) mod pointer;
 #[cfg(feature = "shortcut-menu")]
 pub mod shortcut;
+#[cfg(feature = "custom-sidebar")]
+mod sidebar;
 mod stage;
 #[cfg(feature = "status-item")]
 pub mod status;
@@ -431,6 +433,9 @@ pub struct Host<
     /// Whether the app last asked to show its window or to hide it.
     #[cfg(feature = "kept-window")]
     asked_window: Option<bool>,
+    /// The page that replaces one which a reminder names and the app no longer has.
+    #[cfg(feature = "reminder-clicks")]
+    start: Box<str>,
     /// Whether the app last asked to fill the display or to leave it.
     #[cfg(feature = "full-screen")]
     asked_screen: Option<bool>,
@@ -471,6 +476,8 @@ pub struct Host<
     dialogs: Option<Box<dialogs::Dialogs>>,
     /// The finger on the display.
     contact: Option<pointer::Contact>,
+    #[cfg(feature = "custom-sidebar")]
+    sidebar: Option<Box<sidebar::State>>,
 }
 
 #[cfg(feature = "loopback")]
@@ -669,7 +676,7 @@ impl<
         self.engine.url()
     }
 
-    /// The size the session is laid out at, in pixels.
+    /// The size of the window in layout pixels, including any sidebar.
     pub fn size(&self) -> (u32, u32) {
         self.size
     }
@@ -683,17 +690,23 @@ impl<
         if self.size != size {
             self.cancel_height()?;
         }
-        self.set_viewport(size, text_scale);
+        self.set_viewport(size, text_scale)?;
         self.settle()
     }
 
-    pub(crate) fn set_viewport(&mut self, size: (u32, u32), text_scale: f32) {
+    pub(crate) fn set_viewport(&mut self, size: (u32, u32), text_scale: f32) -> Result<(), String> {
         self.size = size;
+        self.stale = true;
+        let font = font::SIZE * text_scale;
+        #[cfg(feature = "custom-sidebar")]
+        if self.sidebar.is_some() {
+            return self.layout_sidebar(font);
+        }
         self.engine.resize(Viewport {
-            font: font::SIZE * text_scale,
+            font,
             ..viewport(size)
         });
-        self.stale = true;
+        Ok(())
     }
 
     /// Run every turn that is ready, answer the calls and the HTTP work they release, do
@@ -788,7 +801,7 @@ impl<
                 // A completion in the next turn cannot reuse the initiating press.
                 self.ask(call, press && turn == 0);
             }
-            #[cfg(feature = "notifications")]
+            #[cfg(feature = "reminders")]
             self.calls.flush_reminders();
             #[cfg(feature = "app-code")]
             self.calls.poll();
@@ -830,6 +843,8 @@ impl<
                     Mail::Reread => {
                         self.engine.refresh_app_sources();
                     }
+                    #[cfg(feature = "reminder-clicks")]
+                    Mail::Reminder(path) => self.open_reminder(path),
                     Mail::Typed(text) => {
                         self.typing = self.typing.take().zip(text).map(|(mut asked, text)| {
                             asked.reply = Some(text);
@@ -1001,6 +1016,13 @@ impl<
                 self.companion.revision = revision.header.revision;
             }
             self.unshown = Some(revision.header.revision);
+            #[cfg(feature = "custom-sidebar")]
+            if self.sync_custom_sidebar()? {
+                self.engine
+                    .acknowledge(self.acknowledgement(revision.header.revision));
+                self.unshown = None;
+                self.posted = true;
+            }
             self.follow_lists(&before);
             // A pinned end belongs to this frame. The last report can still describe the old end.
             #[cfg(feature = "follow-end")]

@@ -94,6 +94,8 @@ impl<
         Ok(Self {
             #[cfg(all(target_os = "linux", feature = "desktop"))]
             media: media_for(engine.plan()),
+            #[cfg(feature = "reminder-clicks")]
+            start: url.into(),
             ..Self::mounted(engine, backends, size)
         })
     }
@@ -200,6 +202,8 @@ impl<
             unselected: false,
             #[cfg(feature = "kept-window")]
             asked_window: None,
+            #[cfg(feature = "reminder-clicks")]
+            start: "/".into(),
             #[cfg(feature = "full-screen")]
             asked_screen: None,
             stale: true,
@@ -227,6 +231,8 @@ impl<
             #[cfg(feature = "dialogs")]
             dialogs: Default::default(),
             contact: None,
+            #[cfg(feature = "custom-sidebar")]
+            sidebar: None,
         }
     }
 }

@@ -143,7 +143,8 @@ pub(super) fn build(
     } else {
         None
     };
-    let request = json!({
+    let direct = direct_hex.is_some();
+    let mut request = json!({
         "stateless_native": stateless_native,
         "actor": actor,
         "actor_native": actor_native,
@@ -163,6 +164,11 @@ pub(super) fn build(
         "reserved": reserved,
         "direct_hex": direct_hex,
     });
+    // The program refuses a field that it does not know, so it gets only those that this app needs.
+    request
+        .as_object_mut()
+        .unwrap()
+        .retain(|_, value| !value.is_null());
     let io_error = |message| error("contract-ts-driver", message, module.to_str());
     let request = serde_json::to_vec(&request).map_err(|e| io_error(e.to_string()))?;
     let mut child = Command::new(driver)
@@ -176,12 +182,25 @@ pub(super) fn build(
         .wait_with_output()
         .map_err(|e| io_error(e.to_string()))?;
     if !response.status.success() {
-        return Err(io_error(String::from_utf8_lossy(&response.stderr).into()));
+        let message = String::from_utf8_lossy(&response.stderr);
+        return Err(io_error(if message.contains("unknown field") {
+            crate::ts_driver::outdated()
+        } else {
+            message.into()
+        }));
     }
     written.map_err(|e| io_error(e.to_string()))?;
     let response: Result<Vec<Option<String>>, Value> = serde_json::from_slice(&response.stdout)
         .map_err(|e| io_error(format!("invalid TypeScript driver result: {e}")))?;
     let parts = response.map_err(|refusal| {
+        // A program from before `exact:app` ignores the declarations that it was sent.
+        if direct
+            && refusal["message"]
+                .as_str()
+                .is_some_and(|why| why.contains("Cannot find module 'exact:app'"))
+        {
+            return io_error(crate::ts_driver::outdated());
+        }
         let mut diagnostic = error(
             refusal["code"].as_str().unwrap_or("contract-ts-driver"),
             refusal["message"]

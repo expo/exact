@@ -65,15 +65,32 @@ pub(super) fn watch_size(
     report
 }
 
-/// Tell the worker where the window has scrolled its page, now and after each step.
-pub(super) fn follow_page(port: &ScrolledWindow, tx: &Sender<Action>) {
+/// The part of a view that it scrolls before the worker looks for the pictures near it.
+pub(super) const QUARTER: f64 = 0.25;
+
+/// Where `axes` are, once either is at least `step` views from where it was `told`.
+fn stepped(axes: &[Adjustment; 2], told: &Cell<[f64; 2]>, step: f64) -> Option<[f32; 2]> {
+    let at = [axes[0].value(), axes[1].value()];
+    let far = |i: usize| (at[i] - told.get()[i]).abs() >= step * axes[i].page_size();
+    (at != told.get() && (far(0) || far(1))).then(|| {
+        told.set(at);
+        at.map(|n| n as f32)
+    })
+}
+
+/// Tell the worker where the window has scrolled its page, now and after each `step`, a part of the
+/// window.
+pub(super) fn follow_page(port: &ScrolledWindow, step: f64, tx: &Sender<Action>) {
     let axes = [port.hadjustment(), port.vadjustment()];
     // The adjustments own these callbacks, so the callbacks hold them weakly.
     let weak = [&axes[0], &axes[1]].map(|a| a.downgrade());
     let tx = tx.clone();
+    let told = Cell::new([f64::INFINITY; 2]);
     let report = Rc::new(move || {
         if let [Some(x), Some(y)] = [&weak[0], &weak[1]].map(|a| a.upgrade()) {
-            let _ = tx.send(Action::Page([x.value() as f32, y.value() as f32]));
+            if let Some(at) = stepped(&[x, y], &told, step) {
+                let _ = tx.send(Action::Page(at));
+            }
         }
     });
     report();
@@ -159,6 +176,7 @@ struct Rows {
     bounds: Cell<Option<MountedRows>>,
     local: Cell<bool>,
     joins_press: Cell<bool>,
+    pictured: Cell<bool>,
     history: RefCell<Option<History>>,
     /// The axis that the engine hears of, which is the one that a list window scrolls along.
     across: Cell<bool>,
@@ -247,6 +265,9 @@ pub(super) struct Scroll {
     document: Overlay,
     snap: Rc<RefCell<[Stops; 2]>>,
     quiet: Rc<Cell<Option<(f64, f64)>>>,
+    /// Tells the worker where this is, at first and after each quarter of its view, if the window
+    /// has pictures.
+    tell: Rc<dyn Fn()>,
 }
 
 fn report(axis: &Adjustment, target: Target, tx: &Sender<Action>) {
@@ -309,7 +330,24 @@ impl Scroll {
             axis.connect_page_size_notify(place);
         }
         let quiet = Rc::new(Cell::new(None));
-        let moved = Rc::new(Cell::new(false));
+        let tell: Rc<dyn Fn()> = Rc::new({
+            let (port, rows, tx) = (window.downgrade(), rows.clone(), tx.clone());
+            let told = Cell::new([f64::INFINITY; 2]);
+            move || {
+                let Some(port) = port.upgrade().filter(|_| rows.pictured.get()) else {
+                    return;
+                };
+                let axes = [port.hadjustment(), port.vadjustment()];
+                if let Some(at) = stepped(&axes, &told, QUARTER) {
+                    let view = port.child();
+                    // The engine counts from the other end if the row starts at the right, and does
+                    // not know which rows a list shows that GTK scrolls alone.
+                    let known = !rows.local.get()
+                        && view.is_none_or(|v| v.direction() != gtk4::TextDirection::Rtl);
+                    let _ = tx.send(Action::Scrolled(target, known.then_some(at)));
+                }
+            }
+        });
         let snap = Rc::new(RefCell::new([Stops::default(), Stops::default()]));
         for (i, axis) in [window.hadjustment(), window.vadjustment()]
             .into_iter()
@@ -318,7 +356,7 @@ impl Scroll {
             let snap = snap.clone();
             let timer = Rc::new(RefCell::new(None::<glib::SourceId>));
             let tx = tx.clone();
-            let (quiet, moved) = (quiet.clone(), moved.clone());
+            let (quiet, tell) = (quiet.clone(), tell.clone());
             let port = window.downgrade();
             let wheels = wheels.clone();
             let live = rows.clone();
@@ -375,6 +413,7 @@ impl Scroll {
                     );
                     timer.replace(Some(settle));
                 }
+                tell();
                 // The engine holds one offset, along the axis that it names.
                 if live.local.get() {
                     return;
@@ -384,9 +423,6 @@ impl Scroll {
                         .get()
                         .is_some_and(|(lo, hi)| lo <= offset && offset < hi)
                 {
-                    if !moved.replace(true) {
-                        let _ = tx.send(Action::Scrolled(target));
-                    }
                     return;
                 }
                 // A reversal may enter the old interval before the new window
@@ -402,6 +438,7 @@ impl Scroll {
             rows,
             quiet,
             snap,
+            tell,
         }
     }
 
@@ -468,6 +505,11 @@ impl Scroll {
             .set(port.quiet.filter(|&(lo, hi)| lo <= at && at < hi));
         self.snap.replace(port.snap.clone());
         self.document.set_size_request(port.extent.0, port.extent.1);
+        self.rows.pictured.set(port.pictured);
+        // Where GTK scrolls a list alone, the list tells once it moves.
+        if port.program.is_none() {
+            (self.tell)();
+        }
     }
 }
 

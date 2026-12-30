@@ -16,6 +16,9 @@ pub struct ColumnState {
 
 #[derive(Clone, Copy)]
 pub struct ColumnLink {
+    /// Only the Windows pointer presenter mounts a cursor outside AppKit.
+    #[cfg(feature = "windows-cursor")]
+    pub windows_cursor: bool,
     /// The store and each kind's value rule.
     pub store: &'static Link,
     /// The kind a property of this ordinal is carried as, where it is.
@@ -82,6 +85,8 @@ pub type Publish = fn(
     Option<&exact_plan::Value>,
 ) -> Result<bool, exact_core::CoreFault>;
 pub const COLUMNS: ColumnLink = ColumnLink {
+    #[cfg(feature = "windows-cursor")]
+    windows_cursor: false,
     store: &Link {
         line: unset_line,
         ..link(exact_num::push_js)
@@ -484,6 +489,13 @@ pub(crate) fn column(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> O
 /// A binding's lowering: its row in the admission table, else its column.
 #[inline(always)]
 pub(crate) fn rule_of(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> Option<Lower> {
+    #[cfg(feature = "windows-cursor")]
+    if b.kind == BindingKind::Style
+        && b.id == exact_schema::StyleId::Cursor as u16
+        && columns.is_some_and(|c| c.windows_cursor)
+    {
+        return Some(Lower::Paint(b.id));
+    }
     if !cfg!(exact_host_appkit) && crate::implicit_control_size(b) {
         return Some(Lower::Metadata);
     }

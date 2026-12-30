@@ -894,8 +894,8 @@ fn a_resize_keeps_the_mount_memo_where_no_style_reads_the_viewport() {
                 Default::default(),
             )?;
             let kept = |t: &crate::Turn<'_>| {
-                let styles = &t.session.layout.styles;
-                styles.iter().filter(|entry| entry.memo.is_some()).count()
+                let styles = t.session.layout.kept_styles();
+                styles.filter(|entry| entry.memo.is_some()).count()
             };
             assert_eq!(kept(t), 1);
             t.set_font_viewport([400., 500.])?;

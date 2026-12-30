@@ -95,7 +95,11 @@ impl<T: LayoutTree> Asking<'_, T> {
         measured: &[MeasuredBy],
         hands_over: bool,
     ) -> (Vec<u64>, Measured) {
-        let at = |run: u64| run.checked_sub(runs.start + 1).map(|at| at as usize);
+        // An edit laid out after this pass in the same turn has recorded its runs before these are.
+        let at = |run: u64| {
+            let at = run.checked_sub(runs.start + 1)?;
+            (run <= runs.end).then_some(at as usize)
+        };
         let mut shared = alloc::vec![0; (runs.end - runs.start) as usize];
         if let Some((at, joins)) = own.and_then(|(run, joins)| Some((at(run)?, joins))) {
             shared[at] = joins;

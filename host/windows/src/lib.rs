@@ -96,6 +96,8 @@ pub use playlist::PlaylistNames;
 mod backdrop;
 #[cfg(feature = "canvas-capture")]
 mod canvas_capture;
+#[cfg(feature = "reminders")]
+pub mod reminders;
 #[cfg(feature = "modules")]
 pub mod shape;
 #[cfg(feature = "surfaces")]
@@ -107,6 +109,11 @@ pub use turns::{dispatch, dispatch_composed, dispatch_layers, dispatch_reusing};
 use turns::{dispatch_frame, position};
 #[cfg(all(feature = "titlebar", any(windows, test)))]
 mod caption;
+#[cfg(any(
+    all(windows, feature = "custom-sidebar"),
+    all(test, feature = "titlebar")
+))]
+mod divider;
 #[cfg(all(windows, feature = "titlebar"))]
 pub mod titlebar;
 #[cfg(windows)]
@@ -295,7 +302,19 @@ const fn forms<C: Sources>() -> bool {
     }
 }
 
+#[cfg(feature = "pointers")]
+const fn cursor_columns(base: Links) -> exact_core_plan::ColumnLink {
+    exact_core_plan::ColumnLink {
+        windows_cursor: true,
+        ..*base.columns.unwrap()
+    }
+}
+
 const LINKS: Links = Links {
+    #[cfg(feature = "pointers")]
+    columns: Some(&cursor_columns(exact_core_link::dynamic(
+        StyleColumn::Neutral,
+    ))),
     data: None,
     fetches: None,
     ..exact_core_link::dynamic(StyleColumn::Neutral)
@@ -525,12 +544,16 @@ impl Program {
                     native: Some(
                         &const { DESKTOP.native.unwrap().with_windows_display(forms::<C>()) },
                     ),
+                    #[cfg(feature = "pointers")]
+                    columns: Some(&const { cursor_columns(DESKTOP) }),
                     ..DESKTOP
                 }
             };
             #[cfg(not(any(feature = "artwork", feature = "surfaces")))]
             let window = Links {
                 native: links.native,
+                #[cfg(feature = "pointers")]
+                columns: links.columns,
                 ..match pictures {
                     true => exact_core_link::dynamic_images(StyleColumn::Neutral),
                     false => exact_core_link::dynamic(StyleColumn::Neutral),
@@ -857,6 +880,8 @@ pub enum Input {
     FieldFocus(bool),
     #[cfg(feature = "fields")]
     FieldTab(bool),
+    #[cfg(feature = "custom-sidebar")]
+    SidebarWidth(u32),
     Expose,
     Tick,
     Close,
