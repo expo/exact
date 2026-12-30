@@ -206,7 +206,7 @@ component Deck:
     );
 }
 
-#[cfg(all(exact_native, not(exact_host_appkit)))]
+#[cfg(exact_native)]
 #[test]
 fn a_split_detail_updates_its_bar_when_the_header_mounts_or_leaves() {
     for (detail, child) in [("default=all", "Decks"), ("empty=Decks", "Library")] {

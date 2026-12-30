@@ -18,6 +18,8 @@ const seed = process.argv.includes('--seed')
       ? 'pixel'
       : process.argv.includes('--seed-module')
         ? 'module'
+        : process.argv.includes('--seed-mesh')
+          ? 'mesh'
       : '';
 const more = {};
 if (seed) {
@@ -43,12 +45,13 @@ const markers = [
   ['text shader', Buffer.from('var text_atlas:')],
   ['pixel-art shader', Buffer.from('PixelView2d')],
   ['mesh shader', Buffer.from('fn mesh_multiply')],
+  ['mesh mask shader', Buffer.from('fn mask_alpha')],
   ['pixel clear shader', Buffer.from('struct Clear { colour: vec4f }')],
 ];
 const failures = markers.filter(([, marker]) => bytes.includes(marker)).map(([name]) => name);
 const forbidden = [
   'exact_game_2d::text::', 'exact_game_2d::pixel::', 'exact_game_2d::shapes::',
-  'exact_game_2d::numbers::', 'exact_game_2d::font::', 'exact_game_2d::meshes::', 'exact_game_render_core::pixel::',
+  'exact_game_2d::numbers::', 'exact_game_2d::font::', 'exact_game_2d::meshes::', 'exact_game_2d::masks::', 'exact_game_render_core::pixel::',
 ];
 for (const path of forbidden) {
   if (names.some(n => n.includes(path))) failures.push(`module ${path}`);
@@ -60,6 +63,11 @@ if (seed) {
   if (seed === 'text') assert(failures.includes('text shader') && failures.includes('printable glyph bitmap'), 'base producer seed links the text implementation');
   if (seed === 'pixel') assert(failures.includes('pixel-art shader') && failures.includes('module exact_game_render_core::pixel::'), 'base producer seed links the pixel-art implementation');
   if (seed === 'module') assert(failures.includes('module exact_game_2d::text::'), 'an unlisted helper under an optional module escaped');
+  if (seed === 'mesh') {
+    assert(failures.includes('mesh shader') && failures.includes('module exact_game_2d::meshes::'), 'base producer seed links the mesh implementation');
+    // `.meshes()` alone pays nothing for `.mesh_masks()`.
+    assert(!failures.includes('mesh mask shader') && !names.some(n => n.includes('masks::Clipping')), 'a page with meshes and no masks links the masks');
+  }
   console.log(`PASS seeded linked-kinds refused: ${failures.join(', ')}`);
 } else {
   check();

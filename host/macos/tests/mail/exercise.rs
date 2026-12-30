@@ -82,7 +82,7 @@ pub(in super::super) fn exercise_list_fixture(
     }
     let mut manifest = serde_json::json!({
         "lang": language,
-        "data": if matches!(case, "Atoms" | "Collection") { vec!["markdown-links"] } else { vec![] },
+        "data": if matches!(case, "Atoms" | "Collection" | "SelectionGroup") { vec!["markdown-links"] } else { vec![] },
         "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
         "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement" | "Audio"), "compactToolbar":compact_toolbar}}}
     });
