@@ -1093,6 +1093,7 @@ use canvas as exact_engine_selected;
 pub fn bundled_plan(bytes: &[u8]) -> Option<&'static [u8]> {
     #[cfg(any(
         all(test, not(exact_core_product)),
+        exact_bundled_plan,
         all(exact_host_appkit, exact_core_product, not(exact_core_no_std))
     ))]
     {

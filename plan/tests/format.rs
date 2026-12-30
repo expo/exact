@@ -382,6 +382,26 @@ fn loading_is_a_validation_pass() {
 }
 
 #[test]
+fn raw_instruction_consumes_only_complete_operands() {
+    let code = [Opcode::Unit as u8, Opcode::Command as u8, 1, 2, 3, 4, 5, 6];
+    for end in 1..=code.len() {
+        let mut r = Reader::new(&code[..end]);
+        assert_eq!(Opcode::read_raw(&mut r), Some((Opcode::Unit, [0; 3])));
+        let command = (Opcode::Command, [0x04030201, 0x0605, 0]);
+        assert_eq!(
+            Opcode::read_raw(&mut r),
+            (end == code.len()).then_some(command)
+        );
+        assert_eq!(r.position(), [1, 2, 2, 2, 2, 6, 6, 8][end - 1]);
+    }
+
+    let mut r = Reader::new(&[250, Opcode::Unit as u8]);
+    assert_eq!(Opcode::read_raw(&mut r), None);
+    assert_eq!(r.position(), 1);
+    assert_eq!(Opcode::read_raw(&mut r), Some((Opcode::Unit, [0; 3])));
+}
+
+#[test]
 fn command_checks_its_name_before_reading_the_argument_count() {
     let mut plan = Plan::default();
     plan.replace_code(vec![Opcode::Unit as u8, Opcode::Command as u8, 0, 0, 0, 0]);

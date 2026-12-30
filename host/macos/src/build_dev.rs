@@ -113,6 +113,7 @@ pub fn build_dev_selection(
 /// Keep both in the launcher's private directory outside the signed Mac bundle.
 pub struct Preview {
     pub launch: contract::previews::PreviewLaunch,
+    pub setup_location: Option<String>,
     pub sites: Vec<u8>,
 }
 
@@ -126,6 +127,7 @@ impl Preview {
             .development_table(&compiled.plan.encode(), compiled.map.compiled_app_root())?;
         Ok(Some(Self {
             launch: launch.clone(),
+            setup_location: compiled.map.preview_setup_location(),
             sites,
         }))
     }

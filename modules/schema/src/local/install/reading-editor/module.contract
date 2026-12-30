@@ -22,6 +22,9 @@ type ReadingSelection = {
 module:
   view reading-editor:
     prop document: ReadingDocument
+    prop lang: option<string> = null
+    prop fontFamily: option<string> = null
+    prop fontSize: option<string> = null
     prop returnKey: ReadingReturnKey = "newline"
     prop editReadingTitle: string = ""
     event editReading(selection: ReadingSelection)

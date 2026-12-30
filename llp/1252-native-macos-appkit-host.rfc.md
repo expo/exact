@@ -2705,9 +2705,12 @@ exclusions, markup atoms and nonfinite answers bypass reuse. The lookup
 compares the exact text, complete resolved paragraph, including font and
 wrapping, and width offer. Allocate the cache on the first reusable answer.
 Store up to 22 UTF-8 bytes inline and share equal paragraphs across entries.
-A hash selects one of 128 buckets and filters its eight candidates by tag.
-A hit promotes the entry. When a bucket fills, reuse the least recently
-used slot and release its reference to the paragraph.
+Two parts of the hash each select one of 128 buckets in separate banks.
+Each bucket holds four candidates. Filter by tag and promote a hit within
+its bucket. Insert into the shorter bucket so crowded buckets can share
+the load. When both are full, alternate banks across evictions and reuse
+the least recently used slot in the chosen bucket, releasing its reference
+to the paragraph.
 The callback measures in points with system fonts and fixed bundle fonts.
 A new window or reopened plan starts empty. Even when dynamic links
 support every feature, a plan without a list uses the original measurer.

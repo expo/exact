@@ -272,7 +272,45 @@ private final class Form: NSView {
     try widget.setProps(empty)
     let font = NSFont.preferredFont(forTextStyle: .body)
     precondition(field.font == font && field.textColor == .labelColor)
-    precondition(field.defaultParagraphStyle?.lineSpacing == ceil(font.pointSize / 2))
+    precondition(field.defaultParagraphStyle?.lineSpacing == 0)
+
+    func tokyo(_ readings: [Reading], revision: Double) throws {
+      var styled = try props(ReadingDocument(text: "東京", readings: readings, revision: revision))
+      styled["returnKey"] = "next"
+      styled["lang"] = "ja"
+      styled["fontFamily"] = "Hiragino Sans"
+      styled["fontSize"] = "-exact-scaled(23px, -exact-body)"
+      try widget.setProps(styled)
+    }
+    try tokyo([], revision: 101)
+    let plain = height(320)
+    let language = NSAttributedString.Key(kCTLanguageAttributeName as String)
+    let storage = field.textStorage!
+    let face = storage.attribute(.font, at: 0, effectiveRange: nil) as! NSFont
+    precondition(face.pointSize == 23 && face.familyName == "Hiragino Sans")
+    precondition(storage.attribute(language, at: 0, effectiveRange: nil) as? String == "ja")
+    precondition(field.textContainerInset.height == 8)
+    field.setSelectedRange(NSRange(0..<2))
+    try tokyo([Reading(start: 0, end: 2, reading: "とうきょう")], revision: 102)
+    let ruby = height(320)
+    precondition(ruby > plain && field.selectedRange() == NSRange(0..<2))
+    field.insertText("東京", replacementRange: NSRange(0..<2))
+    precondition(height(320) == plain && edits.last!.readings.isEmpty)
+    history.undo()
+    precondition(height(320) == ruby && field.selectedRange() == NSRange(0..<2))
+    var restyled = try props(edits.last!)
+    restyled["returnKey"] = "next"
+    restyled["fontSize"] = "18px"
+    try widget.setProps(restyled)
+    precondition(field.selectedRange() == NSRange(0..<2) && history.canRedo)
+    precondition(storage.attribute(language, at: 0, effectiveRange: nil) == nil)
+    precondition(height(320) < ruby)
+    try tokyo(edits.last!.readings, revision: edits.last!.revision)
+    precondition(height(320) == ruby && history.canRedo)
+    history.redo()
+    field.insertText("駅", replacementRange: NSRange(2..<2))
+    precondition(storage.attribute(.font, at: 2, effectiveRange: nil) as? NSFont == face)
+    precondition(storage.attribute(language, at: 2, effectiveRange: nil) as? String == "ja")
 
     let pair = ReadingDocument(
       text: "🌱生と生",
