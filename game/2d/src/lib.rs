@@ -55,6 +55,7 @@ mod hud;
 mod kinds;
 mod late;
 mod layers;
+mod masks;
 mod meshes;
 mod numbers;
 mod particles;

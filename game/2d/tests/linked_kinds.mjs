@@ -43,12 +43,13 @@ const markers = [
   ['text shader', Buffer.from('var text_atlas:')],
   ['pixel-art shader', Buffer.from('PixelView2d')],
   ['mesh shader', Buffer.from('fn mesh_multiply')],
+  ['mesh mask shader', Buffer.from('fn mask_alpha')],
   ['pixel clear shader', Buffer.from('struct Clear { colour: vec4f }')],
 ];
 const failures = markers.filter(([, marker]) => bytes.includes(marker)).map(([name]) => name);
 const forbidden = [
   'exact_game_2d::text::', 'exact_game_2d::pixel::', 'exact_game_2d::shapes::',
-  'exact_game_2d::numbers::', 'exact_game_2d::font::', 'exact_game_2d::meshes::', 'exact_game_render_core::pixel::',
+  'exact_game_2d::numbers::', 'exact_game_2d::font::', 'exact_game_2d::meshes::', 'exact_game_2d::masks::', 'exact_game_render_core::pixel::',
 ];
 for (const path of forbidden) {
   if (names.some(n => n.includes(path))) failures.push(`module ${path}`);

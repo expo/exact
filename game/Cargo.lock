@@ -1077,6 +1077,7 @@ dependencies = [
  "exact-game-tiles",
  "exact-game-web",
  "exact-game-web-sound",
+ "exact-gpu-device",
 ]
 
 [[package]]

@@ -5,8 +5,10 @@
 //! reads the part's payload run. The run is a sprite's payload, a unit that says
 //! where the texture coordinates and the indices start, then the points, the
 //! coordinates and the indices, each from a unit of its own. A deformation
-//! writes the units of the points and the sprite's payload.
+//! writes the units of the points and the sprite's payload. A mask's run ends in its
+//! grid (`masks`).
 
+use super::masks::{Clipping, Masks};
 use super::*;
 #[cfg(not(exact_baked_shaders))]
 use exact_game_core::data::{text, Replaced};
@@ -25,9 +27,13 @@ const MOST_PARTS: u32 = 1_024;
 /// The record part of a mesh's first part, past those of the other 2D looks.
 const PART: u32 = 32_768;
 /// The words and the bytes of a payload unit.
-const UNIT: usize = PAYLOAD / 4;
+pub(super) const UNIT: usize = PAYLOAD / 4;
 /// The units before a part's points.
 const HEAD: u32 = 2;
+/// Set in the second word of a clipped part's record, where a shape has its rim.
+const CLIPPED: u32 = FLAG_RIM;
+/// The kind and the layer byte of a part's record, which name its picture.
+const PICTURE: u32 = 0xFF0F;
 
 /// How a [`MeshPart`] joins what the target holds. Each takes straight-alpha colour.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -59,8 +65,13 @@ pub struct MeshPart {
     /// Multiplies the picture. A part of alpha zero draws nothing.
     pub tint: [u8; 4],
     pub blend: MeshBlend,
+    /// The parts of the same mesh, by index, that clip this one: it shows as far as the
+    /// greatest alpha of their pictures. See [`Sprites::mesh_masks`].
+    pub masks: Vec<u16>,
+    /// Shows this part where its masks are not. A part without masks shows whole.
+    pub inverted: bool,
 }
-setters!(MeshPart, region: Region, tint: [u8; 4], blend: MeshBlend);
+setters!(MeshPart, region: Region, tint: [u8; 4], blend: MeshBlend, inverted: bool);
 
 impl MeshPart {
     /// An untinted part that covers what is behind it by its picture's alpha.
@@ -77,7 +88,26 @@ impl MeshPart {
             indices: indices.into(),
             tint: [255; 4],
             blend: MeshBlend::Alpha,
+            masks: Vec::new(),
+            inverted: false,
         }
+    }
+
+    /// Clips this part by the union of these parts of the same mesh, up to eight.
+    pub fn masks(mut self, masks: impl Into<Vec<u16>>) -> MeshPart {
+        self.masks = masks.into();
+        self
+    }
+
+    /// The corners of the rectangle around its points.
+    pub(super) fn bounds(&self) -> [Vec2; 2] {
+        let first = self.points.first().copied().unwrap_or(Vec2::ZERO);
+        self.points.iter().fold([first; 2], |[low, high], at| {
+            [
+                Vec2::new(low.x.min(at.x), low.y.min(at.y)),
+                Vec2::new(high.x.max(at.x), high.y.max(at.y)),
+            ]
+        })
     }
 
     fn units(&self) -> u32 {
@@ -99,13 +129,7 @@ impl MeshPart {
             ([0.0, 0.0, 0.0, shown], [0; 4], picture)
         });
         // The rectangle around the points, as a sprite's: the look report reads it.
-        let first = self.points.first().copied().unwrap_or(Vec2::ZERO);
-        let (low, high) = self.points.iter().fold((first, first), |(low, high), at| {
-            (
-                Vec2::new(low.x.min(at.x), low.y.min(at.y)),
-                Vec2::new(high.x.max(at.x), high.y.max(at.y)),
-            )
-        });
+        let [low, high] = self.bounds();
         let head = encode_payload(
             [high.x - low.x, high.y - low.y, 0.0, 0.0],
             uv,
@@ -142,7 +166,7 @@ impl MeshPart {
     }
 }
 
-fn units(words: usize) -> u32 {
+pub(super) fn units(words: usize) -> u32 {
     words.div_ceil(UNIT) as u32
 }
 
@@ -155,6 +179,8 @@ impl PartialEq for MeshPart {
         self.region == other.region
             && self.tint == other.tint
             && self.blend == other.blend
+            && self.masks == other.masks
+            && self.inverted == other.inverted
             && same(&self.points, &other.points)
             && same(&self.uvs, &other.uvs)
             && same(&self.indices, &other.indices)
@@ -243,18 +269,69 @@ impl Sprites {
 
     /// Adds [`Mesh2d`] looks with a budget of points and triangles.
     pub fn meshes_with(mut self, options: MeshOptions) -> Self {
-        self.meshes = Some((options, |extras, options| {
-            *extras = Some(Box::new(Meshes {
-                other: extras
-                    .take()
-                    .unwrap_or_else(|| Box::new(KindList::default())),
-                options,
-                pipelines: None,
-                scopes: Vec::new(),
-            }));
-        }));
+        let wrap = self.meshes.map_or(plain as Wrap, |(_, wrap)| wrap);
+        self.meshes = Some((options, wrap));
         self
     }
+
+    /// Adds [`Mesh2d`] looks, as [`Self::meshes`] does, whose parts may name others as
+    /// their masks ([`MeshPart::masks`]), before or after [`Self::meshes_with`].
+    ///
+    /// A clipped part shows as far as the greatest alpha of its masks' pictures, or as
+    /// far as that alpha is short of one when it is [`inverted`](MeshPart::inverted).
+    /// Neither a mask's tint nor its blend counts, so a mask of tint alpha zero clips
+    /// without being drawn. A mask has no masks of its own.
+    ///
+    /// Masks take no pass and no texture. Each pixel of a clipped part samples every
+    /// picture that its masks have there, so clip a part of its own size, not a sheet
+    /// over the whole view. A picture's soft edge clips softly. The edge of a mask's
+    /// triangles is tested once a pixel, multisampled or not: leave a transparent
+    /// border in the picture for a smooth one.
+    ///
+    /// ```
+    /// use exact_game_2d::*;
+    /// use exact_game_core::math::Vec2;
+    ///
+    /// let quad = |cell, half: f32, x: f32| {
+    ///     let v = Vec2::new;
+    ///     let (left, right) = (x - half, x + half);
+    ///     let points = [v(left, half), v(right, half), v(right, -half), v(left, -half)];
+    ///     let uvs = [v(0.0, 0.0), v(1.0, 0.0), v(1.0, 1.0), v(0.0, 1.0)];
+    ///     MeshPart::new(Region::Cell(cell), points, uvs, [0, 1, 2, 0, 2, 3])
+    /// };
+    /// let white = quad(0, 0.5, 0.0);
+    /// let iris = quad(1, 0.4, 0.3).masks([0]);
+    /// let lashes = quad(2, 0.7, 0.0).masks([0]).inverted(true);
+    /// let eye = Mesh2d::new([white, iris, lashes]);
+    /// let sprites = Sprites::new(Atlas::flat(1, 3, &[[255; 4]; 3])).mesh_masks();
+    /// # assert_eq!(eye.parts[1].masks, [0]);
+    /// ```
+    pub fn mesh_masks(mut self) -> Self {
+        let options = self.meshes.map(|(options, _)| options);
+        self.meshes = Some((options.unwrap_or_default(), masked));
+        self
+    }
+}
+
+fn plain(extras: &mut Option<Box<dyn Extras>>, options: MeshOptions) {
+    install(extras, options, None);
+}
+fn masked(extras: &mut Option<Box<dyn Extras>>, options: MeshOptions) {
+    install(extras, options, Some(Box::new(Clipping::default())));
+}
+fn install(
+    extras: &mut Option<Box<dyn Extras>>,
+    options: MeshOptions,
+    masks: Option<Box<dyn Masks>>,
+) {
+    let other = extras.take();
+    *extras = Some(Box::new(Meshes {
+        other: other.unwrap_or_else(|| Box::new(KindList::default())),
+        options,
+        pipelines: None,
+        masks,
+        scopes: Vec::new(),
+    }));
 }
 
 pub(crate) type Wrap = fn(&mut Option<Box<dyn Extras>>, MeshOptions);
@@ -278,6 +355,7 @@ struct Meshes {
     options: MeshOptions,
     /// By [`MeshBlend`], from `Alpha`.
     pipelines: Option<[PipelineId; 3]>,
+    masks: Option<Box<dyn Masks>>,
     scopes: Vec<Scope>,
 }
 
@@ -299,12 +377,30 @@ struct Row {
 struct Part {
     run: PayloadId,
     head: [u8; PAYLOAD],
+    /// Its run's second unit: where its arrays start, then its grid as a mask, or its
+    /// masks.
+    links: [u32; UNIT],
     /// Its picture has not arrived.
     pending: bool,
 }
 
+/// A pipeline of the meshes' parts.
+pub(super) fn pipeline(vertex: &'static str, fragment: &'static str, blend: CoreBlend) -> Pipeline {
+    Pipeline::new(Role::Color, vertex, &[])
+        .procedural()
+        .fragment(fragment)
+        .blend(blend)
+        .depth_write(false)
+        .lazy()
+}
+
 /// Writes `words` into a run from unit `at`, a whole unit at a time.
-fn write(out: &mut Records<'_>, run: PayloadId, at: u32, words: impl Iterator<Item = u32>) {
+pub(super) fn write(
+    out: &mut Records<'_>,
+    run: PayloadId,
+    at: u32,
+    words: impl Iterator<Item = u32>,
+) {
     let mut words = words.peekable();
     for at in at.. {
         if words.peek().is_none() {
@@ -335,7 +431,14 @@ impl Row {
     }
 
     /// Makes the payloads and the records those of the look.
-    fn write(&mut self, sprites: &mut SyncState<'_>, out: &mut Records<'_>, y: f32, parallax: u32) {
+    fn write(
+        &mut self,
+        sprites: &mut SyncState<'_>,
+        masks: Option<&dyn Masks>,
+        out: &mut Records<'_>,
+        y: f32,
+        parallax: u32,
+    ) {
         self.truncate(out, self.look.parts.len());
         let (owner, look) = (&self.owner, &self.look);
         let held = self.was.take();
@@ -343,25 +446,21 @@ impl Row {
         let parts = self.drawn.get_or_insert_default();
         let by_pose = matches!(look.order, Order::Y);
         let sort = sprites.sort_key(Blend::Alpha, look.layer, look.order, y);
+        let used = masks.map_or(Vec::new(), |masks| masks.used(look));
         for (at, part) in look.parts.iter().enumerate() {
+            let mask = masks.filter(|_| used[at]);
+            let grid = part.units();
+            let length = grid + mask.map_or(0, |masks| masks.grid_units(part));
             // The arrays its run holds, where the run is kept.
             let was = held
                 .parts
                 .get(at)
-                .filter(|_| parts.get(at).is_some_and(|p| p.run.len() == part.units()))
+                .filter(|_| parts.get(at).is_some_and(|p| p.run.len() == length))
                 .filter(|was| was.points.len() == part.points.len());
             let kept = parts.get(at).filter(|_| was.is_some());
-            let run = kept.map_or_else(|| out.payloads(part.units()), |kept| kept.run);
+            let run = kept.map_or_else(|| out.payloads(length), |kept| kept.run);
             let uvs = part.uvs_at();
             let indices = uvs + units(part.uvs.len() * 2);
-            if was.is_none() {
-                write(
-                    out,
-                    run,
-                    1,
-                    [uvs, indices].map(|at| at * UNIT as u32).into_iter(),
-                );
-            }
             if was.is_none_or(|was| !same(&was.points, &part.points)) {
                 write(out, run, HEAD, pairs(&part.points));
             }
@@ -372,6 +471,14 @@ impl Row {
                 let of = part.indices.chunks(2);
                 let word = |of: &[u16]| of.iter().rev().fold(0, |w, &i| w << 16 | u32::from(i));
                 write(out, run, indices, of.map(word));
+            }
+            if let Some(masks) = mask {
+                let kept = |was: &MeshPart| {
+                    same(&was.points, &part.points) && same(&was.indices, &part.indices)
+                };
+                if !was.is_some_and(kept) {
+                    masks.write_grid(out, run, grid, part);
+                }
             }
 
             let (head, picture, pending) = part.head(sprites, parallax);
@@ -386,6 +493,7 @@ impl Row {
                 u32::from_le_bytes(tint),
                 pack_word1(KIND_SPRITE, Blend::Opaque, look.order, 0, look.layer)
                     | (part.blend as u32) << 4
+                    | if part.masks.is_empty() { 0 } else { CLIPPED }
                     | picture,
             ];
             let triangles = match tint[3] {
@@ -403,7 +511,13 @@ impl Row {
                 let draw = Draw::new(sort).payload(run).words(words).count(triangles);
                 out.set(owner, id, draw.ordered_by_pose(by_pose));
             }
-            let part = Part { run, head, pending };
+            let links = kept.map_or([0; UNIT], |kept| kept.links);
+            let part = Part {
+                run,
+                head,
+                links,
+                pending,
+            };
             match parts.get_mut(at) {
                 Some(held) => {
                     let old = std::mem::replace(held, part).run;
@@ -412,6 +526,28 @@ impl Row {
                     }
                 }
                 None => parts.push(part),
+            }
+        }
+        // A clipped part names its masks' runs, which every part has by now.
+        for (at, part) in look.parts.iter().enumerate() {
+            let uvs = part.uvs_at();
+            let mut links = [0; UNIT];
+            links[0] = uvs * UNIT as u32;
+            links[1] = (uvs + units(part.uvs.len() * 2)) * UNIT as u32;
+            if let Some(masks) = masks {
+                if used[at] {
+                    let record = out
+                        .record(owner, PART + at as u32)
+                        .expect("a part's record");
+                    links[2] = part.units() * UNIT as u32;
+                    links[3] = record.words[1] & PICTURE;
+                } else if !part.masks.is_empty() {
+                    masks.link(part, &|mask| parts[mask].run.index(), &mut links[2..]);
+                }
+            }
+            if parts[at].links != links {
+                write(out, parts[at].run, 1, links.into_iter());
+                parts[at].links = links;
             }
         }
     }
@@ -425,7 +561,10 @@ impl Extras for Meshes {
         let particles = self.other.particles();
         let pipelines = self.pipelines.expect("registered meshes");
         pass.draw_counted_by(batch, |record| match blend_of(record) {
-            Some(blend) => (pipelines[blend as usize - 1], 3),
+            Some(blend) => match &self.masks {
+                Some(masks) if record.words[1] & CLIPPED != 0 => (masks.pipeline(blend), 3),
+                _ => (pipelines[blend as usize - 1], 3),
+            },
             None => {
                 let particles = particles.expect("a particle's pipeline");
                 (particles[usize::from(blend == Blend::Add)], 6)
@@ -449,17 +588,11 @@ impl Extras for Meshes {
                 (CoreBlend::Add, "sprite_fragment"),
                 (CoreBlend::Multiply, "mesh_multiply"),
             ]
-            .map(|(blend, fragment)| {
-                r.pipeline(
-                    Pipeline::new(Role::Color, "mesh_vertex", &[])
-                        .procedural()
-                        .fragment(fragment)
-                        .blend(blend)
-                        .depth_write(false)
-                        .lazy(),
-                )
-            }),
+            .map(|(blend, fragment)| r.pipeline(pipeline("mesh_vertex", fragment, blend))),
         );
+        if let Some(masks) = &mut self.masks {
+            masks.register(r);
+        }
     }
     #[cfg(not(exact_baked_shaders))]
     fn patch_shader(&self, wgsl: String, faults: u32) -> String {
@@ -469,12 +602,16 @@ impl Extras for Meshes {
         } else {
             "exact_clip(exact_world(pose, vec3f(local, 0.0)))"
         };
+        let masks = self.masks.as_ref().map(|masks| masks.shader(VERTEX));
         text(&[
             &source.replaced(
                 "@fragment\nfn sprite_fragment(in: VertexOut) -> @location(0) vec4f {",
                 "fn sprite_colour(in: VertexOut) -> vec4f {",
             ),
-            &SHADER.replaced("MESH_CLIP", clip),
+            READS,
+            &VERTEX.replaced("MESH_CLIP", clip),
+            FRAGMENTS,
+            &masks.unwrap_or_default().replaced("MESH_CLIP", clip),
         ])
     }
 
@@ -507,6 +644,12 @@ impl Extras for Meshes {
             let before = at.ok().map(|at| &rows[at].look.parts);
             for (n, part) in look.parts.iter().enumerate() {
                 part.check(sprites, n, before.and_then(|parts| parts.get(n)));
+                if !part.masks.is_empty() {
+                    match &self.masks {
+                        Some(masks) => masks.check(look, n),
+                        None => refusal::mesh_masks(n),
+                    }
+                }
             }
             let look = look.clone();
             match at {
@@ -540,7 +683,7 @@ impl Extras for Meshes {
                 if row.was.is_some() || row.drawn.is_none() {
                     let y = c.translation(&row.owner).y;
                     let parallax = self.other.parallax(row.look.layer, sprites.faults());
-                    row.write(sprites, out, y, parallax.to_bits());
+                    row.write(sprites, self.masks.as_deref(), out, y, parallax.to_bits());
                 }
             }
         }
@@ -594,10 +737,8 @@ impl Extras for Meshes {
     }
 }
 
-/// The sprite's fragment stage samples a part, so a part shows every picture a
-/// sprite shows. The multiplying pipeline alone takes colour times alpha.
 #[cfg(not(exact_baked_shaders))]
-const SHADER: &str = r#"
+const READS: &str = r#"
 fn mesh_word(base: u32, offset: u32) -> u32 {
     let p = payloads_2d[base + offset / 12u];
     let i = offset % 12u;
@@ -609,7 +750,9 @@ fn mesh_word(base: u32, offset: u32) -> u32 {
 fn mesh_pair(base: u32, offset: u32) -> vec2f {
     return vec2f(bitcast<f32>(mesh_word(base, offset)), bitcast<f32>(mesh_word(base, offset + 1u)));
 }
-
+"#;
+#[cfg(not(exact_baked_shaders))]
+const VERTEX: &str = r#"
 @vertex
 fn mesh_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> VertexOut {
     let record = exact_record(instance);
@@ -628,7 +771,11 @@ fn mesh_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) inst
     out.meta_word = record.word1;
     return out;
 }
-
+"#;
+/// The sprite's fragment stage samples a part, so a part shows every picture a
+/// sprite shows. The multiplying pipeline alone takes colour times alpha.
+#[cfg(not(exact_baked_shaders))]
+const FRAGMENTS: &str = r#"
 @fragment
 fn sprite_fragment(in: VertexOut) -> @location(0) vec4f {
     return sprite_colour(in);

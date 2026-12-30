@@ -196,7 +196,8 @@ pub(crate) fn local_bounds<S: Sample + ?Sized>(
 ) -> Option<([f32; 4], i32, [u8; 4], f32)> {
     let p: &[u8; PAYLOAD] = posed.payload.try_into().ok()?;
     let word1 = posed.record.words[1];
-    if word1 & FLAG_RIM != 0 {
+    // The part of a mesh has the same bit where it is clipped, and is counted.
+    if word1 & FLAG_RIM != 0 && posed.record.count.is_none() {
         return None;
     }
     let (kind, layer) = (word1 & 0xF, (word1 >> 16) as u16 as i16 as i32);
