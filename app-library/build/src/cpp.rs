@@ -4,7 +4,10 @@
 
 use crate::{
     apple_target, apple_triple,
-    c::{collect_c_deps, find_wasm_clang},
+    c::{
+        collect_c_deps, find_msvc_tool, find_wasm_clang, msvc_include_roots, msvc_path,
+        parse_show_includes,
+    },
     code_config,
     codegen::ContractPlans,
     codegen_cpp, direct, direct_cpp, env_value, run, write_changed, write_depfile, Built,
@@ -12,6 +15,7 @@ use crate::{
 };
 use std::{
     collections::BTreeSet,
+    ffi::OsString,
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -36,6 +40,35 @@ fn wasm_cxx(scratch: &Path) -> Result<PathBuf, String> {
         ));
     }
     Ok(cxx)
+}
+
+fn find_unix_cxx(target: &str, env: &[(&str, &str)]) -> String {
+    let lower = target.replace('-', "_");
+    if let Some(val) = env_value(env, &format!("CXX_{lower}")) {
+        return val.to_owned();
+    }
+    if let Some(cc) = env_value(env, &format!("CC_{lower}")) {
+        if let Some(prefix) = cc.strip_suffix("clang") {
+            return format!("{prefix}clang++");
+        }
+        if let Some(prefix) = cc.strip_suffix("gcc") {
+            return format!("{prefix}g++");
+        }
+        return cc.to_owned();
+    }
+    if target.contains("-linux-") && !target.contains("android") {
+        for candidate in ["clang++", "c++", "g++"] {
+            if Command::new(candidate)
+                .arg("--version")
+                .output()
+                .is_ok_and(|o| o.status.success())
+            {
+                return candidate.to_owned();
+            }
+        }
+        return "c++".to_owned();
+    }
+    "clang++".to_owned()
 }
 
 fn cxx_compiler(
@@ -72,18 +105,7 @@ fn cxx_compiler(
         return Ok((cxx, Some(ar)));
     }
     let lower = target.replace('-', "_");
-    let prog = if let Some(val) = env_value(env, &format!("CXX_{lower}")) {
-        val.to_owned()
-    } else if let Some(cc) = env_value(env, &format!("CC_{lower}")) {
-        if let Some(prefix) = cc.strip_suffix("clang") {
-            format!("{prefix}clang++")
-        } else {
-            cc.to_owned()
-        }
-    } else {
-        "clang++".to_owned()
-    };
-    let mut cxx = Command::new(prog);
+    let mut cxx = Command::new(find_unix_cxx(target, env));
     cxx.args([
         "-std=c++20",
         "-fPIC",
@@ -111,6 +133,7 @@ fn resolve_cpp_libraries(
     let is_wasm = target.starts_with("wasm32");
     let is_apple = target.contains("-apple-");
     let is_android = target.contains("android");
+    let is_msvc = target.contains("windows-msvc");
     let mut archives = Vec::new();
     let mut link_flags = Vec::new();
     for dep in &cfg.libraries {
@@ -119,7 +142,7 @@ fn resolve_cpp_libraries(
             code_config::LibraryDep::Framework(fw) => {
                 if !is_apple {
                     return Err(format!(
-                        "app.json: framework `{fw}.framework` in `code.cpp.libraries` is only supported on macOS and iOS."
+                        "app.json: framework `{fw}.framework` in `code.cpp.libraries` is only supported on Apple targets."
                     ));
                 }
                 link_flags.push("-framework".into());
@@ -131,7 +154,15 @@ fn resolve_cpp_libraries(
                         "app.json: system library `{sys}` in `code.cpp.libraries` is not supported on the web."
                     ));
                 }
-                link_flags.push(format!("-l{sys}"));
+                if is_msvc {
+                    link_flags.push(if sys.ends_with(".lib") {
+                        sys.clone()
+                    } else {
+                        format!("{sys}.lib")
+                    });
+                } else {
+                    link_flags.push(format!("-l{sys}"));
+                }
             }
             code_config::LibraryDep::Named { name, .. } => {
                 return Err(format!(
@@ -149,7 +180,7 @@ fn resolve_cpp_libraries(
             link_flags.push("-lc++_static".into());
             link_flags.push("-lc++abi".into());
         }
-    } else if !is_wasm && !link_flags.iter().any(|f| f == "-lstdc++" || f == "-lc++") {
+    } else if !is_wasm && !is_msvc && !link_flags.iter().any(|f| f == "-lstdc++" || f == "-lc++") {
         link_flags.push("-lstdc++".into());
     }
     Ok((archives, link_flags))
@@ -187,6 +218,34 @@ impl Package<'_> {
                 units.push(extra.clone());
             }
         }
+        if self.target.contains("windows-msvc") {
+            let cl_tool = find_msvc_tool(self.target, "cl.exe")?;
+            let types_msvc = msvc_path(&types_dir);
+            let abi_msvc = msvc_path(&abi_inc);
+            let c_msvc = msvc_path(&c_inc);
+            let cpp_msvc = msvc_path(&cpp_inc);
+            for unit in &units {
+                let mut cl = cl_tool.to_command();
+                cl.args(["/nologo", "/std:c++20", "/EHsc", "/Zs"])
+                    .arg("/I")
+                    .arg(&types_msvc)
+                    .arg("/I")
+                    .arg(&abi_msvc)
+                    .arg("/I")
+                    .arg(&c_msvc)
+                    .arg("/I")
+                    .arg(&cpp_msvc);
+                for inc in &cfg.includes {
+                    cl.arg("/I").arg(msvc_path(inc));
+                }
+                for flag in &cfg.flags {
+                    cl.arg(flag);
+                }
+                cl.arg(msvc_path(unit));
+                run(cl, "check app.cpp")?;
+            }
+            return Ok(());
+        }
         for unit in &units {
             let (mut cxx, _) = cxx_compiler(self.target, self.env, &out_dir)?;
             cxx.arg("-fsyntax-only")
@@ -222,12 +281,7 @@ impl Package<'_> {
         let types_dir = self.prepare_cpp_types(&out_dir)?;
         let cfg = code_config::load(self.app, "cpp", self.target)?;
         let (archives, link_flags) = resolve_cpp_libraries(&cfg, self.target)?;
-        let library = out_dir.join(match self.crate_type {
-            CrateType::StaticLib => "libexact_app.a",
-            CrateType::Cdylib if self.target.starts_with("wasm32") => "exact_app.wasm",
-            CrateType::Cdylib if self.target.contains("-apple-") => "libexact_app.dylib",
-            CrateType::Cdylib => "libexact_app.so",
-        });
+        let library = out_dir.join(self.crate_type.artifact(self.target));
 
         let abi_inc = self.root.join("app-library/abi/include");
         let c_inc = self.root.join("app-library/c");
@@ -250,6 +304,122 @@ impl Package<'_> {
             if !units.contains(extra) {
                 units.push(extra.clone());
             }
+        }
+
+        if self.target.contains("windows-msvc") {
+            let cl_tool = find_msvc_tool(self.target, "cl.exe")?;
+            let include_roots = msvc_include_roots(&cl_tool);
+            let types_msvc = msvc_path(&types_dir);
+            let abi_msvc = msvc_path(&abi_inc);
+            let c_msvc = msvc_path(&c_inc);
+            let cpp_msvc = msvc_path(&cpp_inc);
+            let app_msvc = msvc_path(&app_abs);
+            let work_msvc = msvc_path(&work_abs);
+            let lib_msvc = msvc_path(&library);
+            let mut objects = Vec::with_capacity(units.len());
+            let mut watched: BTreeSet<PathBuf> = BTreeSet::new();
+            for (idx, unit) in units.iter().enumerate() {
+                let obj = msvc_path(&obj_dir.join(format!("u{idx}.obj")));
+                let unit_msvc = msvc_path(unit);
+                let mut fo = OsString::from("/Fo");
+                fo.push(&obj);
+                let mut cl = cl_tool.to_command();
+                cl.args(["/nologo", "/std:c++20", "/EHsc", "/c", "/MT", "/Gy"])
+                    .arg(if release { "/O2" } else { "/Od" })
+                    .arg("/I")
+                    .arg(&types_msvc)
+                    .arg("/I")
+                    .arg(&abi_msvc)
+                    .arg("/I")
+                    .arg(&c_msvc)
+                    .arg("/I")
+                    .arg(&cpp_msvc);
+                for inc in &cfg.includes {
+                    cl.arg("/I").arg(msvc_path(inc));
+                }
+                for flag in &cfg.flags {
+                    cl.arg(flag);
+                }
+                cl.arg("/showIncludes").arg(&fo).arg(&unit_msvc);
+                let out = cl.output().map_err(|e| format!("compile app.cpp: {e}"))?;
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                if !out.status.success() {
+                    let stderr = String::from_utf8_lossy(&out.stderr);
+                    let raw = if !stderr.trim().is_empty() {
+                        stderr.into_owned()
+                    } else {
+                        stdout.into_owned()
+                    };
+                    let detail: String = raw
+                        .lines()
+                        .filter(|l| !l.trim_start().starts_with("Note: including file:"))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    return Err(format!("compile app.cpp:\n{detail}"));
+                }
+                for path in parse_show_includes(&stdout, &include_roots, &app_msvc) {
+                    if !path.starts_with(&work_msvc) {
+                        watched.insert(path);
+                    }
+                }
+                watched.insert(unit_msvc);
+                objects.push(obj);
+            }
+            for w in &cfg.watch {
+                watched.insert(msvc_path(w));
+            }
+            if let Some(plans) = self.plans {
+                for cf in &plans.contract_files {
+                    watched.insert(msvc_path(cf));
+                }
+            }
+            let _ = fs::remove_file(&library);
+            if self.crate_type == CrateType::Cdylib {
+                let link_tool = find_msvc_tool(self.target, "link.exe")?;
+                let implib_msvc = msvc_path(&out_dir.join("app_cpp.imp.lib"));
+                let pdb_msvc = msvc_path(&out_dir.join("app_cpp.pdb"));
+                let mut out_arg = OsString::from("/OUT:");
+                out_arg.push(&lib_msvc);
+                let mut implib_arg = OsString::from("/IMPLIB:");
+                implib_arg.push(&implib_msvc);
+                let mut pdb_arg = OsString::from("/PDB:");
+                pdb_arg.push(&pdb_msvc);
+                let mut link = link_tool.to_command();
+                link.args(["/nologo", "/DLL", "/EXPORT:exact_library_cpp"])
+                    .args(release.then_some("/OPT:REF"))
+                    .args(release.then_some("/OPT:ICF"))
+                    .arg(&out_arg)
+                    .arg(&implib_arg)
+                    .arg(&pdb_arg);
+                for obj in &objects {
+                    link.arg(obj);
+                }
+                for arc in &archives {
+                    link.arg(msvc_path(arc));
+                }
+                link.args(&link_flags).arg("kernel32.lib");
+                run(link, "link app.cpp")?;
+            } else {
+                let lib_tool = find_msvc_tool(self.target, "lib.exe")?;
+                let mut lib_out = OsString::from("/OUT:");
+                lib_out.push(&lib_msvc);
+                let mut ar = lib_tool.to_command();
+                ar.arg("/nologo").arg(&lib_out);
+                for obj in &objects {
+                    ar.arg(obj);
+                }
+                for arc in &archives {
+                    ar.arg(msvc_path(arc));
+                }
+                run(ar, "archive app.cpp")?;
+            }
+            let files: Vec<PathBuf> = watched.into_iter().collect();
+            write_depfile(&library, files.iter().map(PathBuf::as_path))?;
+            return Ok(Built {
+                library,
+                files,
+                link_flags,
+            });
         }
 
         let mut objects = Vec::with_capacity(units.len());

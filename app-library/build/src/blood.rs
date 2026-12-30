@@ -31,6 +31,9 @@ pub fn find_blood(env: &[(&str, &str)]) -> Result<PathBuf, String> {
         if let Ok(home) = std::env::var("HOME") {
             candidates.push(PathBuf::from(home).join(".blood/bin/blood"));
         }
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            candidates.push(PathBuf::from(profile).join(".blood/bin/blood.exe"));
+        }
     }
 
     let mut found_wrong: Option<(String, PathBuf)> = None;
@@ -103,9 +106,16 @@ fn find_wasm_ld(env: &[(&str, &str)]) -> Result<PathBuf, String> {
 
 fn blood_target(target: &str) -> Result<Option<&'static str>, String> {
     match target {
-        "aarch64-apple-darwin" | "x86_64-apple-darwin" => Ok(None),
+        "aarch64-apple-darwin"
+        | "x86_64-apple-darwin"
+        | "x86_64-unknown-linux-gnu"
+        | "aarch64-unknown-linux-gnu"
+        | "x86_64-pc-windows-msvc"
+        | "aarch64-pc-windows-msvc" => Ok(None),
         "aarch64-apple-ios" => Ok(Some("ios-arm64")),
         "aarch64-apple-ios-sim" | "x86_64-apple-ios" => Ok(Some("ios-sim-arm64")),
+        "aarch64-apple-watchos" => Ok(Some("watchos-arm64")),
+        "aarch64-apple-watchos-sim" | "x86_64-apple-watchos" => Ok(Some("watchos-sim-arm64")),
         t if t.starts_with("wasm32") => Ok(Some("wasm32-unknown-unknown")),
         t if t.contains("android") => Err(
             "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android."
@@ -239,6 +249,7 @@ impl Package<'_> {
         }
 
         let is_apple = self.target.contains("-apple-");
+        let is_msvc = self.target.contains("windows-msvc");
         let mut link_flags = Vec::new();
         let mut libs = Vec::new();
         let mut frameworks = Vec::new();
@@ -247,7 +258,7 @@ impl Package<'_> {
                 code_config::LibraryDep::Framework(fw) => {
                     if !is_apple {
                         return Err(format!(
-                            "app.json: framework `{fw}.framework` in `code.blood.libraries` is only supported on macOS and iOS."
+                            "app.json: framework `{fw}.framework` in `code.blood.libraries` is only supported on Apple targets."
                         ));
                     }
                     frameworks.push(fw.clone());
@@ -261,7 +272,15 @@ impl Package<'_> {
                         ));
                     }
                     libs.push(sys.clone());
-                    link_flags.push(format!("-l{sys}"));
+                    if is_msvc {
+                        link_flags.push(if sys.ends_with(".lib") {
+                            sys.clone()
+                        } else {
+                            format!("{sys}.lib")
+                        });
+                    } else {
+                        link_flags.push(format!("-l{sys}"));
+                    }
                 }
                 code_config::LibraryDep::Archive(p) => {
                     return Err(format!(
@@ -282,7 +301,7 @@ impl Package<'_> {
             "-Wno-unused-function".into(),
             "-Wno-unused-parameter".into(),
         ];
-        if self.crate_type == CrateType::StaticLib && !is_wasm {
+        if self.crate_type == CrateType::StaticLib && !is_wasm && !is_msvc {
             c_flags.push("-fvisibility=hidden".into());
         }
         for fl in &cfg.flags {
@@ -377,6 +396,12 @@ impl Package<'_> {
                 } else if t == "ios-arm64" {
                     let sdk = xcrun_sdk_path("iphoneos")?;
                     cmd.env("BLOOD_IOS_SDK", &sdk);
+                } else if t == "watchos-sim-arm64" {
+                    let sdk = xcrun_sdk_path("watchsimulator")?;
+                    cmd.env("BLOOD_WATCHOS_SIMULATOR_SDK", &sdk);
+                } else if t == "watchos-arm64" {
+                    let sdk = xcrun_sdk_path("watchos")?;
+                    cmd.env("BLOOD_WATCHOS_SDK", &sdk);
                 }
             }
         }

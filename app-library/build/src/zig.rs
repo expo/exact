@@ -86,10 +86,25 @@ fn zig_target(target: &str, env: &[(&str, &str)]) -> Result<String, String> {
             let min = env_value(env, "IPHONEOS_DEPLOYMENT_TARGET").unwrap_or("16.0");
             Ok(format!("{arch}-ios.{min}-simulator"))
         }
+        "aarch64-apple-watchos" => {
+            let min = env_value(env, "WATCHOS_DEPLOYMENT_TARGET").unwrap_or("26.0");
+            Ok(format!("aarch64-watchos.{min}"))
+        }
+        "aarch64-apple-watchos-sim" | "x86_64-apple-watchos" => {
+            let arch = if target.starts_with("aarch64") {
+                "aarch64"
+            } else {
+                "x86_64"
+            };
+            let min = env_value(env, "WATCHOS_DEPLOYMENT_TARGET").unwrap_or("26.0");
+            Ok(format!("{arch}-watchos.{min}-simulator"))
+        }
         "aarch64-linux-android" => Ok("aarch64-linux-android".into()),
         "armv7-linux-androideabi" => Ok("arm-linux-androideabi".into()),
         "x86_64-unknown-linux-gnu" => Ok("x86_64-linux-gnu".into()),
         "aarch64-unknown-linux-gnu" => Ok("aarch64-linux-gnu".into()),
+        "x86_64-pc-windows-msvc" => Ok("x86_64-windows-msvc".into()),
+        "aarch64-pc-windows-msvc" => Ok("aarch64-windows-msvc".into()),
         t if t.starts_with("wasm32") => Ok("wasm32-freestanding".into()),
         other => Err(format!(
             "Zig app code does not support target `{other}` yet."
@@ -115,7 +130,8 @@ fn render_zig_pair(app: &Path, plans: &ContractPlans) -> Result<(String, String)
 struct ResolvedZigDeps {
     named_modules: Vec<(String, PathBuf)>,
     archives: Vec<PathBuf>,
-    link_flags: Vec<String>,
+    zig_link_flags: Vec<String>,
+    host_link_flags: Vec<String>,
 }
 
 fn resolve_zig_libraries(
@@ -124,9 +140,11 @@ fn resolve_zig_libraries(
 ) -> Result<ResolvedZigDeps, String> {
     let is_wasm = target.starts_with("wasm32");
     let is_apple = target.contains("-apple-");
+    let is_msvc = target.contains("windows-msvc");
     let mut named_modules = Vec::new();
     let mut archives = Vec::new();
-    let mut link_flags = Vec::new();
+    let mut zig_link_flags = Vec::new();
+    let mut host_link_flags = Vec::new();
     for dep in &cfg.libraries {
         match dep {
             code_config::LibraryDep::Named { name, path } => {
@@ -136,11 +154,13 @@ fn resolve_zig_libraries(
             code_config::LibraryDep::Framework(fw) => {
                 if !is_apple {
                     return Err(format!(
-                        "app.json: framework `{fw}.framework` in `code.zig.libraries` is only supported on macOS and iOS."
+                        "app.json: framework `{fw}.framework` in `code.zig.libraries` is only supported on Apple targets."
                     ));
                 }
-                link_flags.push("-framework".into());
-                link_flags.push(fw.clone());
+                zig_link_flags.push("-framework".into());
+                zig_link_flags.push(fw.clone());
+                host_link_flags.push("-framework".into());
+                host_link_flags.push(fw.clone());
             }
             code_config::LibraryDep::System(sys) => {
                 if is_wasm {
@@ -148,14 +168,24 @@ fn resolve_zig_libraries(
                         "app.json: system library `{sys}` in `code.zig.libraries` is not supported on the web."
                     ));
                 }
-                link_flags.push(format!("-l{sys}"));
+                zig_link_flags.push(format!("-l{sys}"));
+                if is_msvc {
+                    host_link_flags.push(if sys.ends_with(".lib") {
+                        sys.clone()
+                    } else {
+                        format!("{sys}.lib")
+                    });
+                } else {
+                    host_link_flags.push(format!("-l{sys}"));
+                }
             }
         }
     }
     Ok(ResolvedZigDeps {
         named_modules,
         archives,
-        link_flags,
+        zig_link_flags,
+        host_link_flags,
     })
 }
 
@@ -224,7 +254,7 @@ impl Package<'_> {
         push_mod_flags(&mut cmd, true);
         if link_libc {
             cmd.arg("-lc");
-            cmd.args(&deps.link_flags);
+            cmd.args(&deps.zig_link_flags);
         }
         for src in &cfg.sources {
             if src.extension().and_then(|s| s.to_str()) != Some("zig") {
@@ -312,7 +342,11 @@ impl Package<'_> {
         let needs_repack = self.crate_type == CrateType::StaticLib
             && (!deps.archives.is_empty() || self.target.contains("-apple-"));
         let raw_out = if needs_repack {
-            out_dir.join("libexact_app_zig_only.a")
+            out_dir.join(if self.target.contains("windows-msvc") {
+                "exact_app_zig_only.lib"
+            } else {
+                "libexact_app_zig_only.a"
+            })
         } else {
             library.clone()
         };
@@ -356,71 +390,87 @@ impl Package<'_> {
 
         if needs_repack {
             let _ = fs::remove_file(&library);
-            // Zig 0.15.2 emits `.a` archives whose members have mode `0000` and are not always
-            // 8-byte aligned for 64-bit Mach-O, so extract objects, restore `0644` permissions,
-            // and repack with Apple `libtool -static` (or `ar rcs` elsewhere).
-            let extract = out_dir.join("merge_objs");
-            let _ = fs::remove_dir_all(&extract);
-            fs::create_dir_all(&extract).map_err(|e| format!("{}: {e}", extract.display()))?;
-            let mut to_extract = vec![raw_out.clone()];
-            if !self.target.contains("-apple-") {
-                to_extract.extend(deps.archives.iter().cloned());
-            }
-            let lower = self.target.replace('-', "_");
-            let ar_bin = env_value(self.env, &format!("AR_{lower}")).unwrap_or("ar");
-            let mut members = Vec::new();
-            for (i, arc) in to_extract.iter().enumerate() {
-                if arc.extension().and_then(|s| s.to_str()) == Some("o") {
-                    members.push(arc.clone());
-                } else {
-                    let sub = extract.join(format!("a{i}"));
-                    fs::create_dir_all(&sub).map_err(|e| format!("{}: {e}", sub.display()))?;
-                    let mut ex = Command::new(ar_bin);
-                    ex.current_dir(&sub).arg("x").arg(arc);
-                    run(ex, "extract Zig archive")?;
-                    if let Ok(entries) = fs::read_dir(&sub) {
-                        let mut ms: Vec<PathBuf> = entries
-                            .flatten()
-                            .map(|e| e.path())
-                            .filter(|p| {
-                                p.is_file()
-                                    && p.file_name().and_then(|s| s.to_str()) != Some("__.SYMDEF")
-                                    && p.file_name().and_then(|s| s.to_str())
-                                        != Some("__.SYMDEF SORTED")
-                            })
-                            .collect();
-                        ms.sort();
-                        for m in &ms {
-                            #[cfg(unix)]
-                            {
-                                use std::os::unix::fs::PermissionsExt;
-                                let _ = fs::set_permissions(m, fs::Permissions::from_mode(0o644));
+            if self.target.contains("windows-msvc") {
+                let lib_tool = crate::c::find_msvc_tool(self.target, "lib.exe")?;
+                let mut lib_out = std::ffi::OsString::from("/OUT:");
+                lib_out.push(crate::c::msvc_path(&library));
+                let mut ar = lib_tool.to_command();
+                ar.arg("/nologo")
+                    .arg(&lib_out)
+                    .arg(crate::c::msvc_path(&raw_out));
+                for arc in &deps.archives {
+                    ar.arg(crate::c::msvc_path(arc));
+                }
+                run(ar, "archive app.zig")?;
+            } else {
+                // Zig 0.15.2 emits `.a` archives whose members have mode `0000` and are not always
+                // 8-byte aligned for 64-bit Mach-O, so extract objects, restore `0644` permissions,
+                // and repack with Apple `libtool -static` (or `ar rcs` elsewhere).
+                let extract = out_dir.join("merge_objs");
+                let _ = fs::remove_dir_all(&extract);
+                fs::create_dir_all(&extract).map_err(|e| format!("{}: {e}", extract.display()))?;
+                let mut to_extract = vec![raw_out.clone()];
+                if !self.target.contains("-apple-") {
+                    to_extract.extend(deps.archives.iter().cloned());
+                }
+                let lower = self.target.replace('-', "_");
+                let ar_bin = env_value(self.env, &format!("AR_{lower}")).unwrap_or("ar");
+                let mut members = Vec::new();
+                for (i, arc) in to_extract.iter().enumerate() {
+                    if arc.extension().and_then(|s| s.to_str()) == Some("o") {
+                        members.push(arc.clone());
+                    } else {
+                        let sub = extract.join(format!("a{i}"));
+                        fs::create_dir_all(&sub).map_err(|e| format!("{}: {e}", sub.display()))?;
+                        let mut ex = Command::new(ar_bin);
+                        ex.current_dir(&sub).arg("x").arg(arc);
+                        run(ex, "extract Zig archive")?;
+                        if let Ok(entries) = fs::read_dir(&sub) {
+                            let mut ms: Vec<PathBuf> = entries
+                                .flatten()
+                                .map(|e| e.path())
+                                .filter(|p| {
+                                    p.is_file()
+                                        && p.file_name().and_then(|s| s.to_str())
+                                            != Some("__.SYMDEF")
+                                        && p.file_name().and_then(|s| s.to_str())
+                                            != Some("__.SYMDEF SORTED")
+                                })
+                                .collect();
+                            ms.sort();
+                            for m in &ms {
+                                #[cfg(unix)]
+                                {
+                                    use std::os::unix::fs::PermissionsExt;
+                                    let _ =
+                                        fs::set_permissions(m, fs::Permissions::from_mode(0o644));
+                                }
                             }
+                            members.extend(ms);
                         }
-                        members.extend(ms);
                     }
                 }
-            }
-            if members.is_empty() {
-                return Err(format!(
-                    "Zig archive {} contained no object files.",
-                    raw_out.display()
-                ));
-            }
-            if self.target.contains("-apple-") {
-                let mut libtool = Command::new("xcrun");
-                libtool
-                    .args(["libtool", "-static", "-o"])
-                    .arg(&library)
-                    .args(&members);
-                for arc in &deps.archives {
-                    libtool.arg(arc);
+                if members.is_empty() {
+                    return Err(format!(
+                        "Zig archive {} contained no object files.",
+                        raw_out.display()
+                    ));
                 }
-                run(libtool, "archive app.zig")?;
-            } else {
-                let mut ar = Command::new(ar_bin);
-                ar.arg("rcs").arg(&library).args(&members);
-                run(ar, "archive app.zig")?;
+                if self.target.contains("-apple-") {
+                    let mut libtool = Command::new("xcrun");
+                    libtool
+                        .args(["libtool", "-static", "-o"])
+                        .arg(&library)
+                        .args(&members);
+                    for arc in &deps.archives {
+                        libtool.arg(arc);
+                    }
+                    run(libtool, "archive app.zig")?;
+                } else {
+                    let mut ar = Command::new(ar_bin);
+                    ar.arg("rcs").arg(&library).args(&members);
+                    run(ar, "archive app.zig")?;
+                }
             }
         }
 
@@ -452,7 +502,7 @@ impl Package<'_> {
         Ok(Built {
             library,
             files,
-            link_flags: deps.link_flags,
+            link_flags: deps.host_link_flags,
         })
     }
 }

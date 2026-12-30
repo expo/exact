@@ -204,6 +204,7 @@ EXACT_EXPORT_DIRECT(buildItems, passItems, sumItems);
 "#;
 
 pub(crate) const APP_CPP: &str = r#"#include "exact_types.hpp"
+#include <algorithm>
 #include <stdexcept>
 #include <thread>
 

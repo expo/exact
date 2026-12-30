@@ -9,6 +9,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
 
 /* --- Direct-function error codes (matching app-library/sdk/src/slab.rs) --- */
 #define EXACT_ERR_PANIC (-1)
@@ -503,7 +506,7 @@ static inline int64_t exact_ref_inc_(volatile int64_t *p) {
 #if defined(__wasm__)
     return ++(*p);
 #elif defined(_MSC_VER) && !defined(__clang__)
-    return InterlockedIncrement64(p);
+    return _InterlockedIncrement64(p);
 #else
     return __atomic_add_fetch(p, 1, __ATOMIC_RELAXED);
 #endif
@@ -513,7 +516,7 @@ static inline int64_t exact_ref_dec_(volatile int64_t *p) {
 #if defined(__wasm__)
     return --(*p);
 #elif defined(_MSC_VER) && !defined(__clang__)
-    return InterlockedDecrement64(p);
+    return _InterlockedDecrement64(p);
 #else
     return __atomic_sub_fetch(p, 1, __ATOMIC_ACQ_REL);
 #endif

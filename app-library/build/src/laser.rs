@@ -2,12 +2,16 @@
 //! across macOS, iOS, Android, hostless tests, and freestanding `wasm32` (LLP 1279 D2, D5, D6).
 
 use crate::{
-    apple_target, apple_triple, code_config, codegen::ContractPlans, codegen_laser, direct,
-    direct_laser, env_value, run, write_changed, write_depfile, xcrun_sdk_path, Built, CrateType,
-    Language, Package,
+    apple_target, apple_triple,
+    c::{find_msvc_tool, msvc_path},
+    code_config,
+    codegen::ContractPlans,
+    codegen_laser, direct, direct_laser, env_value, run, write_changed, write_depfile,
+    xcrun_sdk_path, Built, CrateType, Language, Package,
 };
 use std::{
     collections::BTreeSet,
+    ffi::OsString,
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -26,10 +30,16 @@ pub fn find_laser(env: &[(&str, &str)]) -> Result<PathBuf, String> {
     let mut candidates = Vec::new();
     if let Some(p) = env_override.filter(|s| !s.is_empty()) {
         candidates.push(PathBuf::from(p));
-    } else if let Ok(home) = std::env::var("HOME") {
-        let h = PathBuf::from(home);
-        candidates.push(h.join(".laser-s"));
-        candidates.push(h.join(".local/share/laser-s"));
+    } else {
+        if let Ok(home) = std::env::var("HOME") {
+            let h = PathBuf::from(home);
+            candidates.push(h.join(".laser-s"));
+            candidates.push(h.join(".local/share/laser-s"));
+        }
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            let h = PathBuf::from(profile);
+            candidates.push(h.join(".laser-s"));
+        }
     }
 
     let mut found_wrong: Option<(String, PathBuf)> = None;
@@ -115,6 +125,68 @@ fn render_laser_all(
     codegen_laser::generate_laser_files(plans, &decl, &direct_surface, hooks)
 }
 
+fn find_python() -> Result<PathBuf, String> {
+    for cand in ["python3", "python"] {
+        if let Ok(out) = Command::new(cand).arg("--version").output() {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                let err = String::from_utf8_lossy(&out.stderr);
+                if text.trim().starts_with("Python 3.") || err.trim().starts_with("Python 3.") {
+                    return Ok(PathBuf::from(cand));
+                }
+            }
+        }
+    }
+    Err(format!(
+        "Compiling app.lsr requires Laser S at commit {REQUIRED_LASER_SHORT} and Python 3; install Python 3 and set EXACT_LASER_S."
+    ))
+}
+
+fn find_windows_clang_cl(target: &str, env: &[(&str, &str)]) -> Result<PathBuf, String> {
+    let lower = target.replace('-', "_");
+    let mut cands = Vec::new();
+    for key in [
+        format!("CC_{lower}"),
+        format!("CC_{}", lower.to_uppercase()),
+        "CLANG_CL".to_owned(),
+    ] {
+        if let Some(v) = env_value(env, &key).filter(|s| !s.is_empty()) {
+            cands.push(PathBuf::from(v));
+        }
+        if let Ok(v) = std::env::var(&key) {
+            if !v.is_empty() {
+                cands.push(PathBuf::from(v));
+            }
+        }
+    }
+    cands.push(PathBuf::from("clang-cl.exe"));
+    cands.push(PathBuf::from("clang-cl"));
+    for cand in cands {
+        let name = cand
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !name.contains("clang-cl") {
+            continue;
+        }
+        if cand.components().count() > 1 && !cand.is_file() {
+            continue;
+        }
+        if Command::new(&cand)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
+            return Ok(cand);
+        }
+    }
+    Err(
+        "Compiling app.lsr on Windows requires clang-cl (LLVM) because Laser S emits GNU C extensions; install LLVM or set CC_x86_64_pc_windows_msvc to clang-cl.exe."
+            .into(),
+    )
+}
+
 fn find_c_compiler(target: &str, env: &[(&str, &str)]) -> Result<PathBuf, String> {
     let lower = target.replace('-', "_");
     for key in [
@@ -161,6 +233,17 @@ fn find_c_compiler(target: &str, env: &[(&str, &str)]) -> Result<PathBuf, String
             "Compiling app.lsr for the web requires clang with the wasm32 target (for example `brew install llvm`)."
                 .into(),
         );
+    }
+    if target.contains("-linux-") && !target.contains("android") {
+        for cand in ["clang", "cc", "gcc"] {
+            if Command::new(cand)
+                .arg("--version")
+                .output()
+                .is_ok_and(|o| o.status.success())
+            {
+                return Ok(PathBuf::from(cand));
+            }
+        }
     }
     Ok(PathBuf::from("clang"))
 }
@@ -231,7 +314,8 @@ impl Package<'_> {
         cache_dir: &Path,
     ) -> Result<(), String> {
         fs::create_dir_all(cache_dir).map_err(|e| format!("{}: {e}", cache_dir.display()))?;
-        let mut cmd = Command::new("python3");
+        let python = find_python()?;
+        let mut cmd = Command::new(python);
         cmd.arg("-B")
             .arg(laser_py)
             .args(["build"])
@@ -245,6 +329,9 @@ impl Package<'_> {
 
     pub(crate) fn check_laser(&self, _source: &Path) -> Result<(), String> {
         let laser_py = find_laser(self.env)?;
+        if self.target.contains("windows-msvc") {
+            let _ = find_windows_clang_cl(self.target, self.env)?;
+        }
         let out_dir = self.work.join("laser").join(self.target).join("check");
         let stage_dir = out_dir.join("src");
         let cfg = code_config::load(self.app, "laser", self.target)?;
@@ -279,6 +366,7 @@ impl Package<'_> {
         )?;
 
         // Collect archives and link flags from `code.laser.libraries`.
+        let is_msvc = self.target.contains("windows-msvc");
         let mut archives = Vec::new();
         let mut link_flags = Vec::new();
         for dep in &cfg.libraries {
@@ -287,7 +375,7 @@ impl Package<'_> {
                 code_config::LibraryDep::Framework(fw) => {
                     if !is_apple {
                         return Err(format!(
-                            "app.json: framework `{fw}.framework` in `code.laser.libraries` is only supported on macOS and iOS."
+                            "app.json: framework `{fw}.framework` in `code.laser.libraries` is only supported on Apple targets."
                         ));
                     }
                     link_flags.push("-framework".into());
@@ -299,7 +387,15 @@ impl Package<'_> {
                             "app.json: system library `{sys}` in `code.laser.libraries` is not supported on the web."
                         ));
                     }
-                    link_flags.push(format!("-l{sys}"));
+                    if is_msvc {
+                        link_flags.push(if sys.ends_with(".lib") {
+                            sys.clone()
+                        } else {
+                            format!("{sys}.lib")
+                        });
+                    } else {
+                        link_flags.push(format!("-l{sys}"));
+                    }
                 }
                 code_config::LibraryDep::Named { name, .. } => {
                     return Err(format!(
@@ -309,7 +405,6 @@ impl Package<'_> {
             }
         }
 
-        let cc = find_c_compiler(self.target, self.env)?;
         let abi_inc = self.root.join("app-library/abi/include");
         let c_sdk_inc = self.root.join("app-library/c");
         let laser_sdk_inc = self.root.join("app-library/laser");
@@ -318,6 +413,124 @@ impl Package<'_> {
             .parent()
             .ok_or("invalid laser.py path")?
             .to_path_buf();
+
+        // Compile bridge + any sibling C sources declared in `code.laser.sources`.
+        let mut c_sources = vec![bridge_c];
+        for s in &cfg.sources {
+            if s.extension().and_then(|e| e.to_str()) == Some("c") {
+                c_sources.push(s.clone());
+            }
+        }
+        let library = out_dir.join(self.crate_type.artifact(self.target));
+
+        if is_msvc {
+            let clang_cl = find_windows_clang_cl(self.target, self.env)?;
+            let cl_tool = find_msvc_tool(self.target, "cl.exe")?;
+            let mut objects = Vec::with_capacity(c_sources.len());
+            for (idx, c_file) in c_sources.iter().enumerate() {
+                let obj = msvc_path(&obj_dir.join(format!("lsr_{idx}.obj")));
+                let mut fo = OsString::from("/Fo");
+                fo.push(&obj);
+                let mut cmd = Command::new(&clang_cl);
+                for (k, v) in cl_tool.get_envs() {
+                    cmd.env(k, v);
+                }
+                cmd.args([
+                    "/nologo",
+                    "/MT",
+                    "/Gy",
+                    if release { "/O2" } else { "/O1" },
+                    "/clang:-std=gnu11",
+                    "/clang:-fno-strict-aliasing",
+                    "/clang:-ffp-contract=off",
+                    "/clang:-Wno-ignored-attributes",
+                    "/clang:-Wno-unused-function",
+                    "/clang:-Wno-unused-parameter",
+                    "/clang:-Wno-parentheses",
+                ])
+                .arg("/I")
+                .arg(msvc_path(&stage_dir))
+                .arg("/I")
+                .arg(msvc_path(&abi_inc))
+                .arg("/I")
+                .arg(msvc_path(&c_sdk_inc))
+                .arg("/I")
+                .arg(msvc_path(&laser_sdk_inc))
+                .arg("/I")
+                .arg(msvc_path(&laser_repo_r));
+                for inc in &cfg.includes {
+                    cmd.arg("/I").arg(msvc_path(inc));
+                }
+                for fl in &cfg.flags {
+                    cmd.arg(fl);
+                }
+                cmd.arg("/c").arg(&fo).arg(msvc_path(c_file));
+                run(cmd, "compile app.lsr C bridge")?;
+                objects.push(obj);
+            }
+            let _ = fs::remove_file(&library);
+            let lib_msvc = msvc_path(&library);
+            if self.crate_type == CrateType::Cdylib {
+                let link_tool = find_msvc_tool(self.target, "link.exe")?;
+                let implib_msvc = msvc_path(&out_dir.join("app_lsr.imp.lib"));
+                let pdb_msvc = msvc_path(&out_dir.join("app_lsr.pdb"));
+                let mut out_arg = OsString::from("/OUT:");
+                out_arg.push(&lib_msvc);
+                let mut implib_arg = OsString::from("/IMPLIB:");
+                implib_arg.push(&implib_msvc);
+                let mut pdb_arg = OsString::from("/PDB:");
+                pdb_arg.push(&pdb_msvc);
+                let mut link = link_tool.to_command();
+                link.args(["/nologo", "/DLL", "/EXPORT:exact_library_laser"])
+                    .args(release.then_some("/OPT:REF"))
+                    .args(release.then_some("/OPT:ICF"))
+                    .arg(&out_arg)
+                    .arg(&implib_arg)
+                    .arg(&pdb_arg);
+                for obj in &objects {
+                    link.arg(obj);
+                }
+                for arc in &archives {
+                    link.arg(msvc_path(arc));
+                }
+                link.args(&link_flags).arg("kernel32.lib");
+                run(link, "link app.lsr shared library")?;
+            } else {
+                let lib_tool = find_msvc_tool(self.target, "lib.exe")?;
+                let mut lib_out = OsString::from("/OUT:");
+                lib_out.push(&lib_msvc);
+                let mut ar = lib_tool.to_command();
+                ar.arg("/nologo").arg(&lib_out);
+                for obj in &objects {
+                    ar.arg(obj);
+                }
+                for arc in &archives {
+                    ar.arg(msvc_path(arc));
+                }
+                run(ar, "archive app.lsr")?;
+            }
+            let mut watched = BTreeSet::new();
+            for p in lsr_watched {
+                watched.insert(msvc_path(&p));
+            }
+            for w in &cfg.watch {
+                watched.insert(msvc_path(w));
+            }
+            if let Some(plans) = self.plans {
+                for cf in &plans.contract_files {
+                    watched.insert(msvc_path(cf));
+                }
+            }
+            let files: Vec<PathBuf> = watched.into_iter().collect();
+            write_depfile(&library, files.iter().map(PathBuf::as_path))?;
+            return Ok(Built {
+                library,
+                files,
+                link_flags,
+            });
+        }
+
+        let cc = find_c_compiler(self.target, self.env)?;
 
         let mut base_flags: Vec<String> = vec![
             "-std=gnu11".into(),
@@ -386,13 +599,6 @@ impl Package<'_> {
             base_flags.push(fl.clone());
         }
 
-        // Compile bridge + any sibling C sources declared in `code.laser.sources`.
-        let mut c_sources = vec![bridge_c];
-        for s in &cfg.sources {
-            if s.extension().and_then(|e| e.to_str()) == Some("c") {
-                c_sources.push(s.clone());
-            }
-        }
         let mut objects = Vec::with_capacity(c_sources.len());
         for (idx, c_file) in c_sources.iter().enumerate() {
             let obj = obj_dir.join(format!("lsr_{idx}.o"));
@@ -406,7 +612,6 @@ impl Package<'_> {
             objects.push(obj);
         }
 
-        let library = out_dir.join(self.crate_type.artifact(self.target));
         let _ = fs::remove_file(&library);
         match self.crate_type {
             CrateType::Cdylib if is_wasm => {

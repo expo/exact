@@ -54,22 +54,41 @@ pub fn render_cpp(ir: &AppIr, export: &ExportDecl) -> String {
     // 3. Struct definitions (topo-ordered so by-value nested fields are complete).
     let mut emitted_records = BTreeSet::new();
     let mut emitted_tagged = BTreeSet::new();
+    let mut codec_order: Vec<(bool, String)> = Vec::new();
     for r in &ir.records {
-        emit_record_def(&mut out, r, ir, &mut emitted_records, &mut emitted_tagged);
+        emit_record_def(
+            &mut out,
+            r,
+            ir,
+            &mut emitted_records,
+            &mut emitted_tagged,
+            &mut codec_order,
+        );
     }
     for t in &ir.tagged_enums {
-        emit_tagged_def(&mut out, t, ir, &mut emitted_records, &mut emitted_tagged);
+        emit_tagged_def(
+            &mut out,
+            t,
+            ir,
+            &mut emitted_records,
+            &mut emitted_tagged,
+            &mut codec_order,
+        );
     }
 
-    // 4. Plan + JSON + IBSL RowTraits codecs.
-    for r in &ir.records {
-        emit_record_codecs(&mut out, r);
-        if let Some(tbl) = &r.table {
-            emit_row_traits(&mut out, r, tbl);
+    // 4. Plan + JSON + IBSL RowTraits codecs (in topo order so nested Codec<T> specializations
+    //    are complete before any enclosing record or tagged enum instantiates them).
+    for (is_record, name) in &codec_order {
+        if *is_record {
+            if let Some(r) = ir.records.iter().find(|r| r.name == *name) {
+                emit_record_codecs(&mut out, r);
+                if let Some(tbl) = &r.table {
+                    emit_row_traits(&mut out, r, tbl);
+                }
+            }
+        } else if let Some(t) = ir.tagged_enums.iter().find(|t| t.name == *name) {
+            emit_tagged_codecs(&mut out, t);
         }
-    }
-    for t in &ir.tagged_enums {
-        emit_tagged_codecs(&mut out, t);
     }
 
     // 5. Export macros (`EXACT_EXPORT` and `EXACT_EXPORT_DIRECT`).
@@ -325,19 +344,20 @@ fn emit_deps(
     ir: &AppIr,
     emitted_r: &mut BTreeSet<String>,
     emitted_t: &mut BTreeSet<String>,
+    order: &mut Vec<(bool, String)>,
 ) {
     match ty {
         TypeRef::Option(inner) | TypeRef::List(inner) => {
-            emit_deps(out, inner, ir, emitted_r, emitted_t)
+            emit_deps(out, inner, ir, emitted_r, emitted_t, order)
         }
         TypeRef::Record(name) => {
             if let Some(r) = ir.records.iter().find(|r| r.name == *name) {
-                emit_record_def(out, r, ir, emitted_r, emitted_t);
+                emit_record_def(out, r, ir, emitted_r, emitted_t, order);
             }
         }
         TypeRef::TaggedEnum(name) => {
             if let Some(t) = ir.tagged_enums.iter().find(|t| t.name == *name) {
-                emit_tagged_def(out, t, ir, emitted_r, emitted_t);
+                emit_tagged_def(out, t, ir, emitted_r, emitted_t, order);
             }
         }
         _ => {}
@@ -350,12 +370,13 @@ fn emit_record_def(
     ir: &AppIr,
     emitted_r: &mut BTreeSet<String>,
     emitted_t: &mut BTreeSet<String>,
+    order: &mut Vec<(bool, String)>,
 ) {
     if !emitted_r.insert(r.name.clone()) {
         return;
     }
     for f in &r.fields {
-        emit_deps(out, &f.ty, ir, emitted_r, emitted_t);
+        emit_deps(out, &f.ty, ir, emitted_r, emitted_t, order);
     }
     let ty = cpp_ident(&r.name);
     let _ = writeln!(out, "struct {ty} {{");
@@ -369,6 +390,7 @@ fn emit_record_def(
         }
     }
     out.push_str("};\n\n");
+    order.push((true, r.name.clone()));
 }
 
 fn emit_tagged_def(
@@ -377,13 +399,14 @@ fn emit_tagged_def(
     ir: &AppIr,
     emitted_r: &mut BTreeSet<String>,
     emitted_t: &mut BTreeSet<String>,
+    order: &mut Vec<(bool, String)>,
 ) {
     if !emitted_t.insert(t.name.clone()) {
         return;
     }
     for v in &t.variants {
         for f in &v.fields {
-            emit_deps(out, &f.ty, ir, emitted_r, emitted_t);
+            emit_deps(out, &f.ty, ir, emitted_r, emitted_t, order);
         }
     }
     let ty = cpp_ident(&t.name);
@@ -409,6 +432,7 @@ fn emit_tagged_def(
         let _ = writeln!(out, "    {ty}({vname} v) : value(std::move(v)) {{}}");
     }
     out.push_str("};\n\n");
+    order.push((false, t.name.clone()));
 }
 
 fn emit_record_codecs(out: &mut String, r: &RecordIr) {

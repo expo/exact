@@ -387,7 +387,7 @@ impl Watch<'_> {
         } else {
             false
         };
-        let app_code_objects = if product.app_code || watch_widgets_need_code {
+        let app_code_built = if product.app_code || watch_widgets_need_code {
             let app_dir = self
                 .app_dir
                 .ok_or("compiled app code on watchOS needs the app directory")?;
@@ -399,7 +399,10 @@ impl Watch<'_> {
                 minimum: MINIMUM_OS,
                 plan: Some(plan),
             };
-            Some(code.objects(self.release).map_err(Failure::check)?)
+            Some(
+                code.objects_with_flags(self.release)
+                    .map_err(Failure::check)?,
+            )
         } else {
             None
         };
@@ -469,8 +472,9 @@ impl Watch<'_> {
         }
         args.push(archive.display().to_string());
         if product.app_code {
-            if let Some(objects) = &app_code_objects {
+            if let Some((objects, flags)) = &app_code_built {
                 args.extend(objects.iter().map(|path| path.display().to_string()));
+                args.extend(flags.iter().cloned());
             }
         }
         args.extend([
@@ -533,7 +537,9 @@ impl Watch<'_> {
                 MINIMUM_OS,
                 work,
                 swift_cache_root,
-                app_code_objects.as_deref(),
+                app_code_built
+                    .as_ref()
+                    .map(|(objects, flags)| (objects.as_slice(), flags.as_slice())),
             )?;
         }
         publication::finish_extension(bundle, &executable, self.simulator)
@@ -543,3 +549,7 @@ impl Watch<'_> {
 #[cfg(test)]
 #[path = "watch_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "watch_langs_tests.rs"]
+mod langs_tests;
