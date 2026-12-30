@@ -204,7 +204,7 @@ fn a_macos_account_app_that_can_open_another_window_shares_its_origin() {
 fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
     use super::{compile_presented_app, emit_links, MacosAppConfig};
     let asks = "draftText = (match scrollMetrics(\"list\") { case some(m) => `${m.scrollTop}`, case none => \"\" })";
-    for (line, reads) in [(asks, true), ("draftText = \"\"", false)] {
+    for line in [asks, "scrollBy(0, 120)", "draftText = \"\""] {
         let app = tempfile::tempdir().unwrap();
         let path = editor_with(app.path(), line);
         let compiled = contract::compile_path_collection_mapped(&path).unwrap();
@@ -217,6 +217,11 @@ fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
                 selected.account = None;
             }
             let (header, swift) = emit_links(&selected);
+            for entry in ["take_host_commands", "acknowledge_host_commands"] {
+                let symbol = format!("exact_{owner}_view_{entry}(");
+                assert_eq!(header.contains(&symbol), line == "scrollBy(0, 120)");
+                assert_eq!(swift.contains(&symbol), line == "scrollBy(0, 120)");
+            }
             assert_eq!(swift.contains("func macControlMetrics("), owner == "origin");
             for entry in ["next_scroll_sample", "update_scroll_geometry"] {
                 let own = format!("exact_{owner}_view_{entry}");
@@ -226,7 +231,7 @@ fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
                     header.contains(&format!("int32_t {own}(")),
                     swift.contains("final class MacScrollGeometry"),
                 ];
-                assert_eq!(found, [selected.scroll; 3], "{owner} {entry} reads={reads}");
+                assert_eq!(found, [selected.scroll; 3], "{owner} {entry} {line}");
             }
         }
     }

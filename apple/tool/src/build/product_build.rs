@@ -251,7 +251,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         owner.scroll_drag_end |= reloadable && !canvas && origin.is_none();
         owner.snap_changes |= reloadable && !canvas && origin.is_none();
         owner.scroll_drag_start |= owner.scroll_drag_end;
-        owner.element_scroll = (owner.element_scroll || reloadable) && !canvas && origin.is_none();
+        owner.element_scroll = !canvas && (owner.element_scroll || reloadable && origin.is_none());
         let display_corner = enabled(exact_core_plan::uses_display_corner);
         sources.swift(display_corner, "display-corner/DisplayCorner");
         hooks.viewport = is_resident
@@ -934,7 +934,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         sharing::emit(
             selected_inputs,
             sharing::Commands {
-                origin: origin_prefix.filter(|_| account),
+                origin: origin_prefix,
                 companion,
                 reveal: owner.element_scroll,
                 scheme: (scheme || reloadable) && !canvas && origin.is_none(),
