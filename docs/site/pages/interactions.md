@@ -1543,7 +1543,7 @@ component App:
       button "Wider" press=wider
       list id="shelf" virtualized=true display="flex" height=(w * 1.3) gap=14 estimated-item-width=w overflow-x="scroll" overflow-y="hidden":
         for i in range(2000) key=i:
-          view width=w height="100%":
+          view width=w flex-shrink=0:
             text `Card ${i}`
 ```
 
