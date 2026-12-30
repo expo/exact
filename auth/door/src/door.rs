@@ -97,12 +97,38 @@ pub struct DoorCapability {
     pub(crate) login: u64,
     pub(crate) credentialed: bool,
     pub(crate) inner: Capability,
+    #[cfg(feature = "account-actor")]
+    pub(crate) epoch: Option<u64>,
+    #[cfg(feature = "account-actor")]
+    pub(crate) actor: Option<String>,
     /// A request carrying the login's OAuth credential, sent for the first time: what it is
     /// sent again as after a refresh, once.
     pub(crate) resend: Option<Resend>,
 }
 
 impl DoorCapability {
+    #[cfg(feature = "account-actor")]
+    pub fn bind_actor(&mut self, source: &str) {
+        self.actor = Some(source.to_owned());
+    }
+
+    /// A reset may overtake an actor call before dispatch or while its reply waits for the lease.
+    #[cfg(feature = "account-actor")]
+    pub fn retired_actor(&self, epoch: u64) -> Option<Reply> {
+        let source = self.actor.as_ref()?;
+        (self.epoch != Some(epoch)).then(|| {
+            Reply::Called(Err(CallFailure::new(
+                CallFailureKind::Unavailable,
+                format!("{source}: [js:retired]"),
+            )))
+        })
+    }
+
+    #[cfg(feature = "account-actor")]
+    pub fn is_actor(&self) -> bool {
+        self.actor.is_some()
+    }
+
     /// The identity of the door that handed it out ([`AccountDoor::id`]).
     pub fn door_id(&self) -> u128 {
         self.door
@@ -837,6 +863,17 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         let (mut reply, mut verdict) = (Some(reply), Verdict::StaleGeneration);
         let held = committed.holding(opened, false, &mut || {
             if let Some(reply) = reply.take() {
+                #[cfg(feature = "account-actor")]
+                let reply =
+                    if let Some(retired) = capability.retired_actor(engine.navigation_epoch()) {
+                        if engine.retry_actor_read(&capability.inner) {
+                            verdict = Verdict::Accepted;
+                            return;
+                        }
+                        retired
+                    } else {
+                        reply
+                    };
                 verdict = engine.deliver(&capability.inner, reply);
                 let kept = (verdict == Verdict::Accepted).then(|| engine.take_kept());
                 if let (Some(bytes), Some(key)) = (kept.flatten(), &key) {
@@ -896,6 +933,10 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
             credentialed,
             inner,
             resend: None,
+            #[cfg(feature = "account-actor")]
+            epoch: None,
+            #[cfg(feature = "account-actor")]
+            actor: None,
         }
     }
 
@@ -960,6 +1001,14 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
                 }
                 _ => {
                     let capability = self.capabilities()(call.capability, false);
+                    #[cfg(feature = "account-actor")]
+                    let capability = DoorCapability {
+                        epoch: self
+                            .stage
+                            .asked(&capability.inner)
+                            .and_then(|engine| engine.actor_epoch(&capability.inner)),
+                        ..capability
+                    };
                     self.calls.push(Call {
                         capability,
                         target: call.target,

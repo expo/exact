@@ -92,8 +92,6 @@ pub(crate) fn collection_product(
         ));
     }
     let collection = &compiled.plan;
-    reject_if!(exact_core_link::plan_uses_page_scroll(collection.plan()) =>
-        "The macOS collection host cannot deliver scrollBy(x, y). Build without a collection or let the user scroll.");
     let Some(account) = account_origin::select(dir, collection)? else {
         return exact_origin_start::check_installation_directory(collection, &compiled.directory)
             .map(|_| None)
@@ -137,7 +135,7 @@ pub(crate) fn collection_product(
     reject_if!(selected.hrefs =>
         "In the macOS account collection `{name}`, use an internal link with target=\"_blank\" and no press handler, or a button with openWindow.");
     reject_if!(selected.native_events
-        || selected.host_commands
+        || selected.non_scroll_commands(plan)
         || selected.custom_fonts
         || selected.archive_plan.ibex_carrier
         // `selected.nav_chrome` is also true for header buttons alone, which this app can show.
@@ -147,7 +145,7 @@ pub(crate) fn collection_product(
         || selected.audio
         || selected.menus
         || selected.viewport =>
-        "The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls and events, custom fonts, host commands, app sources, navigation bars, embedded pages, audio, video, menus and viewport reads.");
+        "The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls and events, custom fonts, host commands other than scrolling, app sources, navigation bars, embedded pages, audio, video, menus and viewport reads.");
     exact_core_link::admit_ios_account(plan)?;
     Ok(Some(account))
 }
@@ -483,6 +481,18 @@ pub(super) fn plan_refusals(
                 "AppKit cannot adjust this `role=\"spinbutton\"`.".into(),
                 SPINBUTTON_REPAIR,
             ),
+            Ok(Some(Role::Image))
+                if !matches!(
+                    NodeType::from_wire(node.node_type),
+                    Some(NodeType::View | NodeType::Pressable | NodeType::Image | NodeType::Svg)
+                ) =>
+            {
+                refuse(
+                    "host.macos.unpresented-role.image".into(),
+                    "AppKit cannot present role=\"image\" on this element.".into(),
+                    "Put the image role and its aria-label on a box around the content.",
+                )
+            }
             Ok(Some(r)) if !r.presented(Host::Appkit) && role != Some(r) => refuse(
                 format!("host.macos.unpresented-role.{}", r.name()),
                 format!("AppKit cannot present role={:?}", r.name()),

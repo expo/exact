@@ -239,12 +239,12 @@ shared data outside all of them.
 - **Viewing.** A view holds the handle, the address and the length. The address is good until the turn or the direct call ends.
 - **Keeping.** Code that needs the data for longer asks to keep it in the work of a turn. The next turn says whether Exact did. From then until the release, the
   address that the view had is good in native code on any thread of the library. Exact keeps a handle once, however often a turn asks, and one release ends it, so a language's package counts its own holders. Closing the library releases everything it kept.
-- **Limits.** Kept bytes count toward one limit for each session.
+- **Limits.** In WebAssembly, kept bytes count toward one limit for each session. Native code keeps what memory allows. Until step 3, a native library can keep 256 MB.
 - **The format** is version 1 of Ibex's table, as in `js/value/src/slab.rs`. A row has at most 64 fields: numbers, booleans and strings, any of which can be empty.
   A list or a record inside a row needs a second table, and bytes need a handle of their own.
 - **Ordinary JavaScript objects and strings are not shared.** Ibex moves them, so they are converted. Put large data
   in a table or in bytes.
-- **Screen lists.** A call carries its arguments in one form: the plan's bytes. The library session (and its web carrier) turns a flat-record list parameter from those bytes straight into a table in one pass before handing the call to compiled code, leaving `app.ts` calls untouched. A list over 16 MiB or containing a non-finite number fails that call through the same error reply as any other library failure.
+- **Screen lists.** A call carries its arguments in one form: the plan's bytes. The library session (and its web carrier) turns a flat-record list parameter from those bytes straight into a table in one pass before handing the call to compiled code, leaving `app.ts` calls untouched. A list that contains a non-finite number fails that call through the same error reply as any other library failure, and until step 3 so does a list over 16 MiB.
 
 **A trial shows that native code in each language can read a table in place.** Ibex held 4,096 rows. TypeScript passed the table in a direct
 call to the same function in seven languages, each built by its own compiler. The function added price times quantity over the active rows. The test
@@ -323,21 +323,40 @@ A calculation can also be written in `.ibx.ts`, which stays with LLP 1208.001 an
 
 This list covers both documents. Each step lands by itself, and its new pieces follow LLP 1177.010.
 
+**The platform is the limit of native code.** In every step, compiled code on a native host can do what the system lets an app do. What `app.ts` can do is the least it gets (LLP 1279.000 D1).
+
+- **Exact adds no limit of its own,** such as a number of requests, a size or a time, unless something would be wrong without it. The document names that reason beside the limit. An example is that a write is never sent twice.
+- **Exact's service is as fast as the platform's own.** Each step measures it against a program that calls the platform directly. The aim is within 10 %.
+- **An author can always go around Exact.** Native code can call the system or use a library of its language, and Exact gives it the handles that this needs.
+- **On the web the browser is the limit,** and the grants hold for plain WebAssembly (D3).
+
 1. **Prove the risky parts first,** in Rust and C, linked into one app: a source that sends a write and waits for the reply, and a function that reads a table and returns
    records, on macOS, an iPhone, an Android phone and the web.
    - Measure the three calls of D1, and p50 and p95 from a save to the frame on each host, with the oldest phones that Exact supports.
    - Close a library while its thread reads kept data and calls `wake`. Run two sessions at once. End a library between a write and its reply.
    - Then do the same in Swift, and in Kotlin with JNI and the browser kind of WebAssembly, beside the engine's own handling of faults.
    - *Continue if* the direct call and the edit meet their properties and nothing loses or repeats a write. If one language does not fit, change the interface now.
-2. **Rust for sources and actions.** The table and suite of LLP 1279.000 D1 for these rows, first for `app.ts` and then for Rust, on every host. HTTP leaves
-   `js/ibex/`. *Continue if* the slow-server test passes and the app links no JavaScript engine.
-3. **Tables:** the test of D4, inside Exact.
-4. **Move `apps/caltrain`,** with its watch app (LLP 1126.002), its widget, and its answers fixed at build time. Its drawing stays as it is. Delete each old path after its replacement passes the tests that the old one had.
-5. **The rest of the table:** secrets, files, timers, sockets, replies in parts, packages and streams. Build the chat acceptance
-   app in Rust and measure it on a phone.
+2. **Rust for sources and actions.** The table and suite of LLP 1279.000 D1 for these rows, first for `app.ts` and then for Rust, on every host that runs `app.ts`. HTTP leaves
+   `js/ibex/`.
+   - Any number of requests run at once, from one call or many. They share the platform's connections, and HTTP/2 where the platform has it.
+   - The author sets the time limit of a request, or none. A reply can be as large as memory allows, and step 5 brings it in parts.
+   - Work can run side by side in one call, and work that belongs to the session can outlive the call that started it.
+   - *Continue if* the slow-server test passes, 200 requests are in flight at once, and the app links no JavaScript engine.
+3. **Tables:** the test of D4, inside Exact. Native code builds and changes tables in its own memory, on any thread, and seals one to share it. It takes, keeps and returns tables as large as memory allows, because a table crosses as a handle and not inside a batch.
+4. **Move `apps/caltrain`,** with its watch app (LLP 1126.002), its widget, and its answers fixed at build time. The watch app and the widget get every service that their system allows there, requests included. Its drawing stays as it is. Delete each old path after its replacement passes the tests that the old one had.
+5. **The rest of the table,** each row as far as the platform goes:
+   - **Secrets:** the system's own store, with its choices of when a secret can be read, whether the person must unlock it, and which of the author's apps share it. Keys that never leave secure hardware, to sign and decrypt, where the device has it.
+   - **Files:** every file and folder that the system lets the app open, also one that a person picked. Reads and writes at any position, in parts, of any size, and mapped into memory. Changes to a file or folder arrive as events.
+   - **Timers:** any number, as exact as the system's. Work in the background, at the times that the system grants an app.
+   - **Sockets:** WebSockets with the author's own headers, subprotocols, binary messages and pings. TCP and UDP, also as a server, through the language's own library. Exact tells the code when the app goes to the background and returns, so that it can close and open them.
+   - **Replies in parts:** a reply or a request body of any size, in parts, both ways at once where the system's client allows it, and straight to or from a file if the author asks. A transfer that goes on while the app is suspended, where the system offers it.
+   - **Packages:** every call of a device package, several at once, with its events. For what no package has, native code gets what the system's own calls need: the application and the current activity on Android, the window or view controller elsewhere, and a way to run code on the main thread. Such a handle is good only while that code runs.
+   - **Streams:** values for a screen as often as the code has them. Exact shows the newest at each frame and holds the source back only if the author asks for every value. A table or bytes go as a handle, without a copy.
+
+   Build the chat acceptance app in Rust and measure it on a phone, beside the same work done through the platform directly.
 6. **The other languages,** each on its own. First those that need only the C header: C, C++, Zig, Blood and Laser S. Then Swift, Kotlin
-   and Alien. Go and C# follow when someone asks for them.
-7. **Modules** move to the interface once it has everything that they use (LLP 1279.000 D8).
+   and Alien. Go and C# follow when someone asks for them. Each gets every row that Rust has, with typed sources, tables and direct functions, and its own way to run work side by side. Swift and Kotlin use the system's frameworks as any Swift or Kotlin app does.
+7. **Modules** move to the interface once it has everything that they use (LLP 1279.000 D8). A module in native code can do what the app's own native code can.
 
 On acceptance, change these in the step that makes each untrue: LLP 1126.002 (the watch's provider), LLP 1172.005 E20, LLP 1172.008.003 D3 (imports on the web), LLP 1172.010 E2 (an edit to app code), LLP 1172.014 E7 (compiled app code in an update), LLP 1172.026 §3.2 and §8 (direct calls
 and shared tables), LLP 1177.023 §5.1 and §5.2 (state and imports on the web), LLP 1185.002 D4, LLP 1260.000 and LLP 1271.008 D8 (the older interfaces), LLP 1208 D1, LLP 1229 D2, the entry on Rust data crates in `rules/DEFERRED.md`, and the authoring ladder in `AGENTS.md`. LLP 1229 D1 stays, and its

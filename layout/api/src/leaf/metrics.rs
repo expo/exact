@@ -57,7 +57,7 @@ pub struct LeafMetrics {
     pub ratio: Option<f64>,
     pub baseline: Option<U>,
     /// The widest line of text, which can exceed the inline size it was given. An answer
-    /// read from a memo has zero: its lines fit, or its style shows none past the box.
+    /// read from a memo can have zero: its lines fit, or its style shows none past the box.
     pub widest_line: U,
 }
 

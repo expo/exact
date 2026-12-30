@@ -905,9 +905,9 @@ struct MacPointerInput {
         true => ["@MainActor func drainAppHostCommands(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ shown: ExactSceneAcknowledgement? = nil) {\n"];
         selected.worker_engine && selected.host_commands => ["  if var ack = shown { _ = host.windowUpdates.drain(host, session, &ack) }\n"];
     }
-    if selected.host_commands && !selected.worker_engine && !selected.origin && !selected.no_std {
-        let prefix = selected.session_prefix();
-        if selected.captured.is_some() {
+    if selected.host_commands && !selected.worker_engine && !selected.no_std {
+        let prefix = selected.view_prefix();
+        if selected.origin || selected.captured.is_some() {
             header.push_str(&format!(
                 "uint32_t {prefix}take_host_commands(void *, void *, void (*)(void *, uint32_t, uint32_t));\n\
                  uint32_t {prefix}acknowledge_host_commands(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, uint32_t));\n"
