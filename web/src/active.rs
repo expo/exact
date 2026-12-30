@@ -141,29 +141,41 @@ pub(crate) fn needs_turns(plan: &Plan) -> bool {
     })
 }
 
+/// Whether an action calls another. Only a turn keeps the writes of both together.
+fn calls(plan: &Plan) -> bool {
+    crate::regions::emitted_handlers(plan).any(|id| {
+        let code = plan.code(plan.action(plan.handler(id).action).body);
+        exact_plan::bytecode::instructions(code)
+            .flatten()
+            .any(|op| plan.direct_call(&op).is_some())
+    })
+}
+
 /// Whether an action writes a slot after another write. The resource script takes both only
 /// in a turn.
 pub(crate) fn writes_again(plan: &Plan) -> bool {
-    crate::regions::emitted_handlers(plan).any(|id| {
-        let code = plan.code(plan.action(plan.handler(id).action).body);
-        let writes = exact_plan::bytecode::instructions(code)
-            .flatten()
-            .filter(|op| op.op == Opcode::StoreSlot);
-        (writes.skip(1)).any(|op| plan.router.is_none_or(|r| op.args[0] != u64::from(r.0)))
-    })
+    calls(plan)
+        || crate::regions::emitted_handlers(plan).any(|id| {
+            let code = plan.code(plan.action(plan.handler(id).action).body);
+            let writes = exact_plan::bytecode::instructions(code)
+                .flatten()
+                .filter(|op| op.op == Opcode::StoreSlot);
+            (writes.skip(1)).any(|op| plan.router.is_none_or(|r| op.args[0] != u64::from(r.0)))
+        })
 }
 
 /// Whether an action refreshes after a write or another refresh. The resource script takes one
 /// of them, so the page needs turns.
 pub(crate) fn refreshes_after(plan: &Plan) -> bool {
-    crate::regions::emitted_handlers(plan).any(|id| {
-        let code = plan.code(plan.action(plan.handler(id).action).body);
-        exact_plan::bytecode::instructions(code)
-            .flatten()
-            .filter(|op| matches!(op.op, Opcode::StoreSlot | Opcode::Refresh))
-            .skip(1)
-            .any(|op| op.op == Opcode::Refresh)
-    })
+    calls(plan)
+        || crate::regions::emitted_handlers(plan).any(|id| {
+            let code = plan.code(plan.action(plan.handler(id).action).body);
+            exact_plan::bytecode::instructions(code)
+                .flatten()
+                .filter(|op| matches!(op.op, Opcode::StoreSlot | Opcode::Refresh))
+                .skip(1)
+                .any(|op| op.op == Opcode::Refresh)
+        })
 }
 
 fn record_binding(plan: &Plan, node: u32, prop: PropId, census: &mut crate::census::Census) {
@@ -921,6 +933,7 @@ fn visit_bodies(
                 if i.op == Opcode::LoadDerive {
                     inputs.push(plan.derives[i.args[0] as usize].body);
                 }
+                inputs.extend(plan.direct_call(i).map(|id| plan.action(id).body));
                 if uses_resource(i.op) {
                     inputs.extend(resource_inputs(plan, &plan.resources[i.args[0] as usize]));
                 }
