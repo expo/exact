@@ -2,8 +2,79 @@
 use crate::{CarrierError, LOCAL_NETWORK_GRANT};
 use exact_grants::policy::APP_PRINCIPAL;
 use exact_grants::{is_cloud_metadata, is_local_network, Grant, HttpMethod, Origin};
-use exact_service_authority::CapSecSession;
+use exact_service_authority::{sanitize_summary, CapSecSession, DenialReason, DenialRecord};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+/// Validate every resolved IP for `origin` against cloud-metadata and private-network grants and
+/// choose the preferred address (also usable from a pooled transport's connect-time resolver).
+pub fn check_resolved_ips(
+    session: &CapSecSession,
+    principal: &str,
+    origin: &Origin,
+    method: HttpMethod,
+    ips: &[IpAddr],
+) -> Result<IpAddr, CarrierError> {
+    if ips.is_empty() {
+        return Err(CarrierError::Transport(
+            "DNS resolution returned no addresses".into(),
+        ));
+    }
+    for &ip in ips {
+        if let Err(suggested_minimal_grant) =
+            check_resolved_ip(session, principal, origin, method, ip)
+        {
+            let denial = DenialRecord {
+                turn_id: session.turn_id(),
+                principal: principal.to_string(),
+                cap: "net.fetch".into(),
+                operation_summary: sanitize_summary(&format!(
+                    "resolved-ip blocked {} -> {ip}",
+                    origin.host
+                )),
+                reason: DenialReason::OutsideGrant,
+                untrusted: true,
+                suggested_minimal_grant,
+            };
+            session.emit_denial(&denial);
+            return Err(CarrierError::Denied(denial));
+        }
+    }
+    choose_address(origin, ips)
+}
+
+/// Zero-relay private/metadata address check for trusted native pooled clients: enforces the same
+/// rules as [`check_resolved_ips`] whenever the URL host is an IP literal or `localhost`, and
+/// refuses non-local plain HTTP hostnames without blocking connection reuse.
+pub(crate) fn check_host_without_dns(
+    session: &CapSecSession,
+    principal: &str,
+    origin: &Origin,
+    method: HttpMethod,
+) -> Result<(), CarrierError> {
+    let bare = origin.host.trim_matches(['[', ']']);
+    let literal = bare.parse::<IpAddr>().ok().or_else(|| {
+        let name = bare.trim_end_matches('.');
+        if name.eq_ignore_ascii_case("localhost")
+            || (name.len() > ".localhost".len()
+                && name[name.len() - ".localhost".len()..].eq_ignore_ascii_case(".localhost"))
+        {
+            Some(IpAddr::V4(Ipv4Addr::LOCALHOST))
+        } else {
+            None
+        }
+    });
+    if let Some(ip) = literal {
+        check_resolved_ips(session, principal, origin, method, &[ip])?;
+        return Ok(());
+    }
+    if origin.scheme == "http" && !is_local_network(&origin.host, true) {
+        return Err(CarrierError::Transport(format!(
+            "Use HTTPS for {}. Plain HTTP needs a local name and a local address",
+            origin.host
+        )));
+    }
+    Ok(())
+}
 
 /// A package or session may refuse an address the app already allows.
 pub(crate) fn check_resolved_ip(
