@@ -187,6 +187,58 @@ import UIKit
       history.undo()
       precondition(field.text == inserted.text && annotated(3) && annotated(7))
     }
+
+    // A correction and the preceding insertion each occupy one undo step.
+    let revision = edits.last!.revision
+    let caret = field.selectedRange
+    func correct(_ revision: Double, _ reading: String, start: Double = 7) throws {
+      try widget.command(
+        "correctReading",
+        args: ["revision": revision, "start": start, "end": 8, "reading": reading])
+    }
+    func check(_ offset: Double, _ expected: ReadingDocument, ruby: String) {
+      precondition(edits.last!.revision == revision + offset)
+      precondition(edits.last!.text == expected.text && edits.last!.readings == expected.readings)
+      let position = Int(expected.readings[1].start)
+      let annotation = field.textStorage.attribute(key, at: position, effectiveRange: nil)
+      precondition(
+        CTRubyAnnotationGetTextForPosition(annotation as! CTRubyAnnotation, .before) as String?
+          == ruby)
+    }
+    let corrected = ReadingDocument(
+      text: inserted.text, readings: [first, Reading(start: 7, end: 8, reading: "せい")],
+      revision: revision + 1)
+    let before = edits.count
+    try correct(revision - 1, "古い")
+    try correct(revision, "い")
+    try correct(revision, "")
+    try correct(revision, "せい", start: 6)
+    try correct(revision, "せい")
+    precondition(edits.count == before + 1 && field.selectedRange == caret)
+    check(1, corrected, ruby: "せい")
+    try widget.setProps(props(corrected))
+    history.undo()
+    check(2, inserted, ruby: "い")
+    try correct(revision, "古い")
+    history.undo()
+    check(3, initial, ruby: "い")
+    history.redo()
+    check(4, inserted, ruby: "い")
+    history.redo()
+    check(5, corrected, ruby: "せい")
+    precondition(edits.count == before + 5 && !history.canRedo)
+
+    field.selectedRange = NSRange(3..<4)
+    field.setMarkedText("声", selectedRange: NSRange(1..<1))
+    try correct(revision + 5, "古い")
+    precondition(field.markedTextRange != nil && edits.count == before + 5)
+    field.unmarkText()
+    try correct(revision + 5, "古い")
+    precondition(edits.count == before + 6 && edits.last!.readings.last == corrected.readings.last)
+    try widget.setProps(
+      props(
+        ReadingDocument(text: inserted.text, readings: inserted.readings, revision: revision + 7)))
+    precondition(!history.canUndo && !history.canRedo)
     print("passed")
   }
 }

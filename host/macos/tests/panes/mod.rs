@@ -1,6 +1,6 @@
 use super::*;
 
-fn exercise(app: &str, name: &str, checks: &str) -> tempfile::TempDir {
+fn exercise(app: impl AsRef<Path>, name: &str, checks: &str) -> tempfile::TempDir {
     exercise_window(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join(app),
         &workspace_root().join(format!("target/macos-{}", name.to_lowercase())),
@@ -35,4 +35,30 @@ fn a_covered_view_takes_no_frames() {
         "Frames",
         include_str!("FramesWindow.swift"),
     );
+}
+
+#[test]
+#[ignore = "moves a split route's detail toolbar in an AppKit window"]
+fn book_toolbar() {
+    exercise(
+        "tests/panes/book",
+        "LibraryBook",
+        include_str!("Book.swift"),
+    );
+}
+
+#[test]
+#[ignore = "centers the default detail's wordmark in a Mac split"]
+fn default_toolbar() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::create_dir(dir.join("assets")).unwrap();
+    fs::write(
+        dir.join("assets/mark.png"),
+        include_bytes!("../../../../game/fixtures/easel/assets/art/tiles.png"),
+    )
+    .unwrap();
+    fs::write(dir.join("app.json"), r#"{"app":{"name":"Decks","id":"org.exact.decks"},"host":{"macos":{"workerEngine":false}}}"#).unwrap();
+    fs::write(dir.join("app.contract"), include_str!("decks.contract")).unwrap();
+    exercise(dir, "Decks", include_str!("Decks.swift"));
 }

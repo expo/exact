@@ -23,8 +23,10 @@ final class AppViewport {
     opening = false
     source = WindowSource()
     source?.followSystem(view)
-    last = Sample(
-      size: view.bounds.size, zoom: view.pageZoom.factor, insets: .zero, window: WindowSample())
+    if !needsMarginSample(view) {
+      last = Sample(
+        size: view.bounds.size, zoom: view.pageZoom.factor, insets: .zero, window: WindowSample())
+    }
     fit(view, cover: openingViewportCover(session))
     observation = view.observe(\.safeAreaInsets) { view, _ in
       // Sample only the settled value in layout. Changing window style can
@@ -112,6 +114,8 @@ final class AppViewport {
     return result
   }
 }
+
+@inline(__always) private func needsMarginSample<T>(_: T) -> Bool { false }
 
 // An app whose tabs can be a sidebar links the concrete overloads.
 @inline(__always) private func keepsMacTitleBar<T>(_: T, _: Bool) -> Bool { false }

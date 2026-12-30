@@ -40,7 +40,8 @@ impl StyleTarget {
         if result == Err(CoreFault::MalformedStyle) || crate::field::unreadable(*field, result) {
             refused.set(Some(*binding));
         }
-        result
+        let source = || Some((*binding, *view));
+        refused.leave_unset(plan, paint, turn, (*site, *field), source, result)
     }
 }
 

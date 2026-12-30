@@ -853,6 +853,11 @@ impl Turn<'_> {
     pub fn dialog_block(&mut self, id: SlotId, modal: bool) -> Result<(), CoreFault> {
         self.change_kind(id, LayoutKind::Container, LayoutKind::Dialog, modal)
     }
+    /// A box is out of the flow of its parent while it has a `popover`, whatever its value.
+    pub fn popover_present(&mut self, id: SlotId, present: bool) -> Result<(), CoreFault> {
+        self.change_kind(id, LayoutKind::Container, LayoutKind::Popover, present)?;
+        self.change_kind(id, LayoutKind::Scroll, LayoutKind::ScrollPopover, present)
+    }
     pub fn set_intrinsic_size(
         &mut self,
         id: SlotId,

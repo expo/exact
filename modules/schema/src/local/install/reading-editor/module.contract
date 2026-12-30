@@ -13,4 +13,5 @@ type ReadingDocument = {
 module:
   view reading-editor:
     prop document: ReadingDocument
+    command correctReading(revision: number, start: number, end: number, reading: string) once
     event changed(document: ReadingDocument)

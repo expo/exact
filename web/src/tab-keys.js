@@ -12,6 +12,8 @@ let n=e.target,p=/*roving{*/group(n)/*}else{*//*dialogs{*/[n.closest?.("[role=ta
 /*menus{*/const menu=opens(n);
 const enters=/*ends{*/i<4&&/*}else{*//*}ends*/!(i%2)&&!(p&&takes(p,i))&&automatic(menu)&&
     /*wrapped{*/!p?.matches('[role=grid],[role=toolbar][aria-orientation=vertical]')&&/*}else{*//*}wrapped*/
+    /*group-keys{*/!(p?.matches('[role=grid],[role=toolbar][aria-orientation=vertical]')&&
+        p.contains(n.closest('[data-exact-group-keys]'))&&!p.contains(n.closest('dialog,[popover]')))&&/*}else{*//*}group-keys*/
     !n.closest('[data-exact-key],[data-exact-keyup],[aria-disabled=true]');
 if(enters)p=menu;
 /*wrapped{*/else if(e.currentTarget===n)return;/*}else{*//*}wrapped*//*}else{*//*}menus*/

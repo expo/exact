@@ -848,7 +848,7 @@ extension MacTextBox {
             "!macWhitespaceIsNowrap(raw) && raw != SceneKernelWhiteSpace.pre.rawValue", "true";
     }
     swift.push_str(
-        "func snapshotDocumentTitle(_ host: SessionView, _ snapshot: Snapshot) -> String {\n",
+        "@MainActor func snapshotDocumentTitle(_ host: SessionView, _ snapshot: Snapshot) -> String {\n",
     );
     swift_sources!(swift; selected.nav_chrome && selected.multi_window => [r#"  if !host.isPrimaryWindow,
     let app = NSApp.delegate as? ExactMacAppDelegate,
@@ -866,6 +866,9 @@ extension MacTextBox {
     swift_sources!(swift; selected.scene_admission => [r#"  let title = stringBytes { exact_snapshot_title(snapshot.raw, $0) }
   if !title.isEmpty { return title }
 "#]);
+    swift_sources!(swift; selected.archive_plan.pane_choice => [
+        "  if let title = host.paneChoice.pageTitle(host, snapshot) { return title }\n"
+    ]);
     swift_sources!(swift; selected.wordmark => ["  return (host.toolbarHostStorage as? MacToolbarHost)?.wordmarkTitle ?? \"\"\n}\n"]
         else "  return \"\"\n}\n");
     hooks! { swift, selected.test_identifiers;
