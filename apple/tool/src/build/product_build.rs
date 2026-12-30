@@ -156,6 +156,8 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             canvas::Host::Standalone {
                 declares_activities,
                 ibex_carrier,
+                app_code,
+                app_direct: own.config.app_direct,
                 app_http,
                 app_upload,
                 app_download,
@@ -1275,7 +1277,13 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             );
         }
         if let Some(target) = app_target {
-            share_target::link(&target.json, &identifier, &mut registry, &mut sources);
+            share_target::link(
+                &target.json,
+                &identifier,
+                share_code.as_ref(),
+                &mut registry,
+                &mut sources,
+            );
         }
         registry += world::motion_stub(&app_worlds);
         motion::link(

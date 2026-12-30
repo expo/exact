@@ -934,6 +934,9 @@ impl Links {
                 return Some(Lower::Metadata);
             }
             let selected = SELECT & self.property_mask;
+            if host == AdmissionHost::Portable && self.windows_display() && key == "style.cursor" {
+                return Some(Lower::Paint(crate::vocab::StyleId::Cursor as u16));
+            }
             let windows_fields = host == AdmissionHost::Portable && self.windows_forms();
             if host == AdmissionHost::Portable
                 && self.windows_display()

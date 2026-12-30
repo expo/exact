@@ -1,11 +1,10 @@
 use exact_core_engine::{CoreEngine, DevStyleSnapshot, HostInputs};
 use exact_core_plan::StyleColumn;
-use exact_data_seam::{DataError, DataSource, Value};
 use exact_engine_api::{
-    Calls, Engine, Event, Measurement, Metrics, StyledPlatform, Verdict, Viewport,
+    CallFailure, CallFailureKind, Calls, Engine, Event, Measurement, Metrics, Reply,
+    StyledPlatform, Verdict, Viewport,
 };
-use exact_engine_carrier::Adapter;
-use exact_plan::Plan;
+use exact_plan::{Plan, Value};
 use exact_scene::Acknowledgement;
 use exact_schema::PropId;
 use std::path::PathBuf;
@@ -67,22 +66,25 @@ pub fn starter_plan() -> Plan {
     contract::compile(&source).unwrap_or_else(|error| panic!("{error}"))
 }
 
-pub struct Answers;
-impl DataSource for Answers {
-    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
-        Ok(match source {
-            "arrangementSupport" => Value::record(vec![Value::Bool(false)]),
-            "items" => Value::list(vec![Value::record(vec![
-                Value::Number(1.0),
-                Value::str("Sample item"),
-                Value::str("Sample summary"),
-                Value::list(vec![Value::str("Sample body")]),
-            ])]),
-            "imageRows" | "feed" | "keyboardRows" => Value::list(vec![]),
-            "document" => Value::record(vec![Value::list(vec![])]),
-            other => return Err(DataError::UnknownSource(other.into())),
-        })
-    }
+fn answer(source: &str) -> Reply {
+    let value = match source {
+        "arrangementSupport" => Value::record(vec![Value::Bool(false)]),
+        "items" => Value::list(vec![Value::record(vec![
+            Value::Number(1.0),
+            Value::str("Sample item"),
+            Value::str("Sample summary"),
+            Value::list(vec![Value::str("Sample body")]),
+        ])]),
+        "imageRows" | "feed" | "keyboardRows" => Value::list(vec![]),
+        "document" => Value::record(vec![Value::list(vec![])]),
+        other => {
+            return Reply::Called(Err(CallFailure::new(
+                CallFailureKind::UnknownSource,
+                other.to_owned(),
+            )));
+        }
+    };
+    Reply::Called(Ok(value.to_bytes()))
 }
 
 struct Mono;
@@ -112,14 +114,13 @@ impl StyledPlatform for Mono {
 }
 
 pub fn drain_calls(engine: &mut CoreEngine) {
-    let mut adapter = Adapter(Answers);
     loop {
         let calls = engine.take_calls();
         if calls.is_empty() {
             break;
         }
         for call in calls {
-            let reply = adapter.answer(&call.source, &call.args);
+            let reply = answer(&call.source);
             let verdict = engine.deliver(&call.capability, reply);
             assert!(
                 matches!(verdict, Verdict::Accepted | Verdict::Cancelled),
@@ -143,7 +144,6 @@ pub fn present(engine: &mut CoreEngine) {
 pub fn boot(plan: Plan, url: &str) -> CoreEngine {
     // Encoding and decoding holds the check to the plan the executor receives.
     let plan = Plan::decode(&plan.encode()).unwrap();
-    let plan = contract::bake(plan, Answers).unwrap();
     let mut engine = CoreEngine::new(
         plan,
         1,

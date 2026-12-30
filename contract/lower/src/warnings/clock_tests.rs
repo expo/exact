@@ -11,14 +11,13 @@ fn clock_warnings_need_room_at_their_own_priority() {
         ("lower-count-plural", MAX_WARNINGS, false),
         ("lower-symbol-alias", MAX_WARNINGS, true),
     ] {
-        let mut warnings = vec![
-            LowerError {
+        let mut warnings: Vec<_> = (0..count)
+            .map(|i| LowerError {
                 id: prior,
-                message: String::new(),
-                span: Span::default()
-            };
-            count
-        ];
+                message: i.to_string(),
+                span: Span::default(),
+            })
+            .collect();
         performance_now(&file.components[0], &file, &mut warnings);
         assert_eq!(
             warnings

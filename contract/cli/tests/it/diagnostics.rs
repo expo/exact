@@ -1358,3 +1358,33 @@ fn a_routes_block_that_does_not_parse_is_one_error_with_the_form() {
         diagnostics(&app.run(&[path.to_str().unwrap(), "--json"]), 0);
     }
 }
+
+#[test]
+fn an_imported_fn_or_shape_as_a_placeholder_is_refused_at_its_name() {
+    let app = App::new();
+    app.write(
+        "radio.contract",
+        "type Radio = {\n  title: string,\n}\nfn silent() -> Radio = Radio(title=\"Off\")\n",
+    );
+    let source = |placeholder: &str| {
+        format!("use Radio, silent from \"./radio.contract\"\ncomponent App:\n  resource radio = radioOf() as shape Radio else {placeholder}\n  view:\n    text radio.title\n")
+    };
+    app.write("app.contract", &source("silent()"));
+    let errors = diagnostics(&app.run(&["app.contract", "--json"]), 1);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0]["id"], "type-placeholder-fn");
+    let message = errors[0]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("`radio`'s placeholder calls a `fn`"),
+        "{message}"
+    );
+    assert_eq!(
+        (&errors[0]["line"], &errors[0]["col"]),
+        (&3.into(), &50.into())
+    );
+    app.write("app.contract", &source("Radio(title=\"Off\")"));
+    let errors = diagnostics(&app.run(&["app.contract", "--json"]), 1);
+    assert_eq!(errors[0]["id"], "type-placeholder-shape");
+    app.write("app.contract", &source("empty(title=\"Off\")"));
+    diagnostics(&app.run(&["app.contract", "--json"]), 0);
+}

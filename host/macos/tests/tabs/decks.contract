@@ -31,6 +31,8 @@ component App:
                 text e.name
       column id="options" popover="auto" role="menu":
         button "Refresh profile" press=rename popovertarget="options" popovertargetaction="hide"
+      aside toolbarPlacement="sidebar":
+        button "Inline" testId="inline" press=rename
       column toolbarPlacement="sidebar":
         if accounts < 2:
           header testId="profile":

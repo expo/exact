@@ -1386,6 +1386,8 @@ fn route_motion_only_links_for_a_stack_with_blocks_or_reload() {
                 let host = crate::build::canvas::Host::Standalone {
                     declares_activities: false,
                     ibex_carrier: false,
+                    app_code: false,
+                    app_direct: false,
                     app_http: false,
                     app_upload: false,
                     app_download: false,

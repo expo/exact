@@ -10,6 +10,8 @@ mod events;
 mod fields;
 #[path = "admit/iframes.rs"]
 mod iframes;
+#[path = "admit/menus.rs"]
+mod menus;
 #[path = "admit/motion.rs"]
 mod motion;
 
@@ -348,6 +350,19 @@ fn a_sidebar_for_another_host_is_admitted() {
     };
     assert_eq!(refused(&row("tablist", "sidebar-adaptable")), "");
     assert!(refused(&row("toolbar", "bottom")).contains("ToolbarPlacement"));
+
+    // The compiler shares the literal between the two bindings.
+    let aside = r#"aside toolbarPlacement="sidebar""#;
+    let one = view(aside);
+    let mixed = view(&format!(
+        "{aside}\n      column toolbarPlacement=\"sidebar\""
+    ));
+    let root = tempfile::tempdir().unwrap();
+    let linux = |p: &Plan| exact_linux_api::describe(root.path(), p, false).map(drop);
+    assert_eq!(refused(&one), "");
+    linux(&one).unwrap();
+    assert!(refused(&mixed).contains("ToolbarPlacement"));
+    assert!(linux(&mixed).unwrap_err().contains("toolbarPlacement"));
 }
 
 #[test]
@@ -1211,208 +1226,6 @@ fn seeded_only_a_get_or_a_post_loads_a_page() {
     );
 }
 
-/// A placed button opens its menu from the notification area.
-#[test]
-fn seeded_a_status_item_is_accepted_with_its_menu_alone() {
-    const PAGE: &str = r#"component App:
-  action hide:
-    hideWindow()
-  view:
-    column -exact-menu-remove="status-quit":
-      button -exact-menu="status" aria-label="Tools" title="Tools" popovertarget="tools" press=hide:
-        image "symbol:star"
-      column id="tools" popover="auto" role="menu":
-        button press=hide popovertarget="tools" popovertargetaction="hide":
-          text "Hide"
-        hr
-"#;
-    let app = App::default();
-    let accepted = plan(PAGE);
-    assert_eq!(admit(&accepted, &app).unwrap(), Runner::Standard);
-    // A second start has to find the hidden window.
-    assert!(keeps(&app, &accepted));
-    for (from, to, reason) in [
-        ("\"status\" aria", "\"file\" aria", "only for a button with"),
-        ("-exact-menu=\"status\" ", "", "only for a button with"),
-        (
-            "popovertarget=\"tools\" press",
-            "press",
-            "opens a popover only as a menu",
-        ),
-        (
-            "role=\"menu\"",
-            "role=\"dialog\"",
-            "opens a popover only as a menu",
-        ),
-        (
-            "popovertarget=\"tools\" popovertargetaction=\"hide\"",
-            "popovertarget=\"tools\"",
-            "opens a popover only as a menu",
-        ),
-    ] {
-        assert!(PAGE.contains(from), "{from}");
-        let message = refused(&plan(&PAGE.replace(from, to)));
-        assert!(message.contains(reason), "{to}: {message}");
-    }
-}
-
-/// A button in the page opens a menu of buttons and lines at the button or at a named box.
-#[test]
-fn seeded_a_button_in_the_page_opens_a_menu_of_the_system() {
-    const PAGE: &str = r#"component App:
-  state result = "ready"
-  state low = true
-  action save:
-    result = "saved"
-  view:
-    column gap=12:
-      row anchor-name="--field" gap=8:
-        text "Report.pdf"
-        button "Actions" popovertarget="actions"
-      column id="actions" popover="auto" role="menu" position-anchor="--field" position-area="block-end span-inline-end":
-        button "Save" press=save popovertarget="actions" popovertargetaction="hide"
-        hr
-        button "Pin" role="menuitemcheckbox" press=save aria-checked=low disabled=low
-      text result
-"#;
-    assert_eq!(
-        admit(&plan(PAGE), &App::default()).unwrap(),
-        Runner::Standard
-    );
-    let row = "button \"Save\" press=save";
-    for (from, to, reason) in [
-        (
-            "role=\"menu\"",
-            "role=\"dialog\"",
-            "opens a popover only as a menu",
-        ),
-        (
-            "popover=\"auto\"",
-            "popover=\"manual\"",
-            "opens a popover only as a menu",
-        ),
-        (
-            "hr",
-            "input aria-label=\"Name\"",
-            "only buttons and `hr` lines",
-        ),
-        ("hr", "text \"Recent\"", "only buttons and `hr` lines"),
-        (
-            "hr",
-            "link \"Help\" href=\"https://example.test\"",
-            "only buttons and `hr` lines",
-        ),
-        (
-            row,
-            "button \"Save\" press=save:\n          image \"symbol:star\"\n        button \"More\"",
-            "only buttons and `hr` lines",
-        ),
-        (
-            "popovertargetaction=\"hide\"",
-            "popovertargetaction=\"show\"",
-            "opens a popover only as a menu",
-        ),
-        (
-            "\"block-end span-inline-end\"",
-            "(low ? \"top\" : \"bottom\")",
-            "a literal `position-area`",
-        ),
-        (
-            "button \"Actions\"",
-            "button \"Actions\" -exact-menu=\"status\"",
-            "Remove `position-anchor`",
-        ),
-        (
-            "text result",
-            "button \"Icon\" -exact-menu=\"status\" popovertarget=\"actions\"",
-            "of its own",
-        ),
-    ] {
-        assert!(PAGE.contains(from), "{from}");
-        let message = refused(&plan(&PAGE.replacen(from, to, 1)));
-        assert!(message.contains(reason), "{to}: {message}");
-    }
-}
-
-/// A menu inside another menu would add its rows to the outer one.
-#[test]
-fn seeded_a_menu_inside_a_menu_is_refused() {
-    let page = |icon: &str, inner: &str| {
-        plan(&format!(
-            r#"component App:
-  view:
-    column:
-      button "Actions" popovertarget="outer"{icon}
-      button "More" popovertarget="inner"
-      column id="outer" popover="auto" role="menu":
-        button "Save"
-{inner}"#
-        ))
-    };
-    let menu = "column id=\"inner\" popover=\"auto\" role=\"menu\":\n";
-    let beside = format!("      {menu}        button \"Rename\"\n");
-    let inside = format!("        {menu}          button \"Rename\"\n");
-    for icon in ["", " -exact-menu=\"status\""] {
-        let result = admit(&page(icon, &beside), &App::default());
-        assert_eq!(result.unwrap(), Runner::Standard);
-        let message = refused(&page(icon, &inside));
-        assert!(
-            message.contains("a menu inside a menu"),
-            "{icon}: {message}"
-        );
-    }
-}
-
-/// A literal name can be the one that a menu computes.
-#[test]
-fn seeded_a_button_can_name_a_menu_with_a_computed_id() {
-    let page = |id: &str| {
-        plan(&format!(
-            r#"component App:
-  state name = "actions"
-  view:
-    column:
-      button "Actions" popovertarget="actions"
-      column id={id} popover="auto" role="menu":
-        button "Save"
-"#
-        ))
-    };
-    let result = admit(&page("name"), &App::default());
-    assert_eq!(result.unwrap(), Runner::Standard);
-    assert!(refused(&page("\"other\"")).contains("a popover only as a menu"));
-}
-
-/// The plain program has no menu bar, and no program receives the Windows key.
-#[test]
-fn seeded_a_menu_bar_needs_the_standard_program_and_keys_that_windows_sends() {
-    let app = App::default();
-    let page = |attributes: &str| {
-        let source = format!(
-            "component App:\n  state n = 0\n  action go:\n    n = 1\n  view:\n    column -exact-menu-keys=\"close-window=none\":\n      button \"Go\" {attributes} press=go\n"
-        );
-        plan(&source)
-    };
-    for (attributes, runner) in [
-        ("", Runner::Plain),
-        ("-exact-menu=\"file separator\"", Runner::Standard),
-        ("-exact-menu=\"menu(Tools)\"", Runner::Standard),
-        ("aria-keyshortcuts=\"Meta+S Control+S\"", Runner::Standard),
-        ("aria-keyshortcuts=\"Alt+ArrowLeft\"", Runner::Standard),
-    ] {
-        assert_eq!(admit(&page(attributes), &app).unwrap(), runner);
-    }
-    for keys in [
-        "\"Meta+S\"",
-        "\"Alt+S\"",
-        "\"F10\"",
-        "(n == 0 ? \"Control+S\" : \"Meta+S\")",
-    ] {
-        let message = refused(&page(&format!("aria-keyshortcuts={keys}")));
-        assert!(message.contains("Write `Mod`"), "{message}");
-    }
-}
-
 #[test]
 fn only_an_app_with_a_stream_needs_the_streams_program() {
     let feed = |header: &str| {
@@ -1485,5 +1298,59 @@ fn windows_accepts_room_between_lines() {
     for height in ["calc(1lh + 4px)", "-exact-gap(4px)"] {
         let p = view(&format!("text \"one\" line-height=\"{height}\""));
         assert_eq!(refused(&p), "");
+    }
+}
+
+#[test]
+fn cursor_selects_the_standard_window() {
+    let page = view(r#"box cursor="crosshair" width=100 height=100"#);
+    let bytes = encode(&App::default(), &page, &Art::default()).unwrap();
+    assert!(decode(&bytes, Runner::Standard).is_ok());
+    assert!(decode(&bytes, Runner::Plain).is_err());
+    assert_eq!(admit(&page, &App::default()).unwrap(), Runner::Standard);
+    let page = plan(
+        r#"component App:
+  state shape = "move"
+  view:
+    box cursor=shape
+"#,
+    );
+    assert_eq!(admit(&page, &App::default()).unwrap(), Runner::Standard);
+    assert!(refused(&view(r#"input value="" aria-label="Name" cursor="move""#)).contains("cursor"));
+}
+
+#[test]
+fn cursor_needs_a_window_target() {
+    let targets = [
+        r#"iframe "terms.html" sandbox="" cursor="move""#,
+        "text:\n        text \"run\" cursor=\"move\"",
+    ];
+    let reason = "pointer target for `cursor`";
+    let mut app = App::default();
+    app.uniform = true;
+    let uniform = admit(&view(r#"box cursor="move""#), &app)
+        .err()
+        .unwrap_or_default()
+        .iter()
+        .any(|r| r.message.contains(reason));
+    assert_eq!(
+        (
+            targets.map(|body| refused(&view(body)).contains(reason)),
+            uniform
+        ),
+        ([true; 2], true)
+    );
+}
+
+#[test]
+fn seeded_cursor_rejects_an_unknown_literal_or_choice_in_a_package() {
+    for value in [r#""move""#, r#"(edge ? "move" : "text")"#] {
+        let mut p = plan(&format!(
+            "component App:\n  state edge = false\n  view:\n    box cursor={value}\n"
+        ));
+        assert_eq!(refused(&p), "");
+        let index = p.strings.iter().position(|s| s == "move").unwrap();
+        p.strings.set(index, "bad");
+        assert!(refused(&p).contains("cursor"), "{value}");
     }
 }
