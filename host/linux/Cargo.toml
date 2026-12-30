@@ -145,6 +145,8 @@ serde_json = "1"
 # Only Linux desktop builds link GTK (LLP 1231.000).
 [features]
 app-surfaces = []
+# Say when a canvas has nothing left to draw, for a test driver that reads the window.
+surface-rest = []
 surface-snapshots = ["app-surfaces","exact-core-engine/desktop-capture"]
 # The uniform renderer draws the page (LLP 1172.023.007 D18). The build sets `--cfg exact_tier2_text` and
 # the switches of the scene that it reads.
@@ -198,6 +200,9 @@ orientation = ["desktop", "dep:x11rb"]
 desktop-audio = ["exact-core-engine/desktop-audio"]
 desktop-video = ["desktop-audio"]
 slider = ["exact-core-engine/painted-range"]
+# One Tab stop, arrow keys and focus recovery in toolbars and grids, for a window that paints itself
+# (LLP 1271.002 D9).
+focus-groups = ["pointing"]
 # Checkboxes and switches for a window that paints itself (LLP 1271.002).
 toggles = ["exact-core-engine/painted-range"]
 # The system's colours in place of the app's (LLP 1271.005 D4).

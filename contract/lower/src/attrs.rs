@@ -658,8 +658,8 @@ impl Lowerer<'_> {
             );
         }
         // @ref LLP 1048.003 D1 — a document's metadata, and nothing else.
-        let head_field =
-            tags::HEAD_FIELDS.contains(&a.name.as_str()) && !(a.name == "title" && tag != "head");
+        let head_field = crate::style_names::contains!(tags::HEAD_FIELDS, a.name.as_str())
+            && !(a.name == "title" && tag != "head");
         if head_field != (tag == "head") {
             return err(
                 "lower-attr-tag",

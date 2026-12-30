@@ -295,12 +295,12 @@ Each software key calls `keydown` once, with the character, `Enter` or `Backspac
 
 A page listening for `keydown` hears only finished characters. The canvas has no selection or paste menu. Use an `input` or a `textarea` for messages, names and any other text that people write in their own language.
 
-- On macOS, Android and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app), a [canvas under `surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md#hear-fingers-the-mouse-and-keys) with `inputmode="text"` takes text without a page key handler. Tap it on iOS or Android to open the software keyboard, or click it on macOS to type with an input method. Its Rust drawer hears `Input::Edit` for composition, committed text and deletion from the input method. On iOS and Android, the software keyboard makes the page shorter, as it does for a field.
+- Except on Windows, a [canvas under `surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md#write-japanese-chinese-and-accents) with `inputmode="text"` takes text from an input method without a page key handler, so people can write Japanese and Chinese in it. Its Rust drawer hears `Input::Edit` for composition, committed text and deletion. On iOS and Android, a tap opens the software keyboard, which makes the page shorter as it does for a field. On macOS, click the canvas first.
 - `exact check` for the web, iOS, Linux and Windows refuses a `canvas` that nothing draws, such as the one above. Give it a `surface` from a [drawing module or a game](contract-grammar.md#media-and-embedded-content) (a `surfaces` entry in `app.json` on Windows), or on iOS and Linux from the app's Rust data crate.
 - On Windows, pressing a canvas declared in `surfaces` gives its Rust drawer the physical keys. The canvas can have `inputmode="text"`, `"none"` or a choice between them, as in the example above, and the drawer gets the same keys with each. `exact check windows` refuses an `inputmode` that reads its text from a state variable. Use an `input` for typing.
-- Linux accepts only a literal `tabindex=0`, on a box such as a `view` or `column`, and refuses `tabindex` on a canvas. Use an `input` for typing there too. A canvas under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) takes the focus without `tabindex`: at a press, or when it appears and nothing else in the window has the focus. The Rust that draws it hears the keys, and a `keydown` action on the canvas does not run.
+- Linux accepts only a literal `tabindex=0`, on a box such as a `view` or `column`, and refuses `tabindex` on a canvas. A canvas under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) takes the focus without `tabindex`: at a press, or when it appears and nothing else in the window has the focus. The Rust that draws it hears the keys, and a `keydown` action on the canvas does not run.
 - On iOS, a tap or `focus("id")` gives the canvas the focus when the app's Rust data crate (`data/Cargo.toml`) draws it. A tap on a canvas under `surfaces` in `app.json` gives it the hardware keyboard, and the Rust that draws it [hears the keys](../../@main/contract/reference/docs/recipes/gpu-module.md#hear-fingers-the-mouse-and-keys). With `inputmode="text"`, the tap also opens the software keyboard. Changing `inputmode` to `"none"` hides that keyboard and keeps the hardware keys. `focus("id")` does not reach that canvas, so ask the person to tap it. The canvas of a game passes `exact check ios`, but neither a tap nor `focus("id")` gives it the focus.
-- On the web, a phone opens its keyboard only for a field. `exact check web` warns about a canvas that asks for it. A hardware keyboard works.
+- On the web, a phone opens its keyboard only for a field. A canvas under `surfaces` with `inputmode="text"` has a hidden one, and a tap opens the keyboard. `exact check web` warns about any other canvas that asks for it, which takes a hardware keyboard alone.
 - On iOS and Android, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. On iOS, it must not have a `press` or `role="separator"`. It never opens the software keyboard, so it takes no `inputmode`.
 - On Windows and Linux, a `view` with `tabindex=0` hears `keydown` while it has the focus. `exact check linux` refuses that `keydown` in an app with a `canvas` drawer or `worlds`.
 - On iOS and Android, a `canvas` or `view` with `tabindex=0` takes the focus with a `keyup` action alone too.
@@ -1537,7 +1537,7 @@ component App:
 
 In a native app, a row of a virtualized list whose outermost element has no horizontal padding gets the inset of a system list row, 16 points on each side. The web adds none. To get the same rows everywhere, write the padding on the row's outermost element, where `padding=0` makes a row as wide as the list, or write `listStyle="none"` on the list.
 
-On the web, in Linux apps, in standalone iOS, macOS and Android apps and in `exact test`, a list can scroll sideways and build only the cards near the visible area. Set `display="flex"` and give the list a height in points. Use the same number for the card width and `estimated-item-width` so the list can place cards it hasn't measured yet.
+On the web, in Linux and Windows apps, in standalone iOS, macOS and Android apps and in `exact test`, a list can scroll sideways and build only the cards near the visible area. Set `display="flex"` and give the list a height in points. Use the same number for the card width and `estimated-item-width` so the list can place cards it hasn't measured yet.
 
 ```contract
 component App:
@@ -1555,7 +1555,7 @@ component App:
 
 Press **Wider** partway along the strip. The first visible card stays in place as the cards grow from 100 to 150 points wide and the list grows from 130 to 195 points high. The 14-point gap goes between cards. Like `height` and `estimated-item-width`, `gap` can be a computed number.
 
-`scrollIntoView("shelf", 40, inline="start")` brings the card with key 40 to the left edge. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
+`scrollIntoView("shelf", 40, inline="start")` brings the card with key 40 to the left edge, except on Windows, which refuses the keyed form. There, `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
 
 On the web, `scroll-snap-type` works too, and `width="100%"` on the items makes a pager. For a list that snaps, give every item the same width: a number, `100%`, or a computed number that `estimated-item-width` repeats. Put `scroll-snap-align` on the item itself, and use `gap` instead of a margin. An item with horizontal padding or a border also needs `box-sizing="border-box"`, which counts them in its width.
 
@@ -1574,9 +1574,9 @@ On iOS, build a [standalone app](platforms/ios.md#build-a-standalone-simulator-a
 
 To snap to cards outside the window on iOS, Android and Linux, use `scroll-snap-type="x mandatory"` on the strip and `scroll-snap-align="start"` on each card. With `both mandatory`, only mounted cards supply snap targets.
 
-On macOS, build a standalone app without an origin. Linux refuses a virtualized strip with `reorderdrop`, and Windows refuses every virtualized strip.
+On macOS, build a standalone app without an origin. Linux and Windows refuse a virtualized strip with `reorderdrop`.
 
-[Reorderable strips](#drag-and-drop) on iOS and macOS can run in either direction. For other strips, iOS, macOS, Android and Linux report `list.window-axis` if anything in the app can run from right to left or wrap backwards. On the web and in `exact test`, the list then builds every item. Any of these is enough, even outside the list:
+[Reorderable strips](#drag-and-drop) on iOS and macOS can run in either direction. For other strips, iOS, macOS, Android, Linux and Windows report `list.window-axis` if anything in the app can run from right to left or wrap backwards. On the web and in `exact test`, the list then builds every item. Any of these is enough, even outside the list:
 
 - A [strings table](contract.md#translated-text) for a language that reads right to left, such as Arabic.
 - A `direction` on any element that can be something other than `"ltr"`.
@@ -1584,7 +1584,7 @@ On macOS, build a standalone app without an origin. Linux refuses a virtualized 
 
 On the list itself, use `direction="rtl"` only with `reorderdrop` on iOS or macOS. Every virtualized strip requires `flex-wrap="nowrap"`, the default.
 
-To build such an app with an ordinary strip for iOS, macOS, Android or Linux, omit `virtualized=true` from the sideways list. Also remove what only a virtualized list accepts, such as `estimated-item-width`, `keep-mounted`, `reachend`, `scroll-start` and `scrollIntoView` calls with a key. The list then builds every item, so keep it short.
+To build such an app with an ordinary strip for iOS, macOS, Android, Linux or Windows, omit `virtualized=true` from the sideways list. Also remove what only a virtualized list accepts, such as `estimated-item-width`, `keep-mounted`, `reachend`, `scroll-start` and `scrollIntoView` calls with a key. The list then builds every item, so keep it short.
 
 On iOS and macOS, bind a virtualized list to the keys you want to use in a batch action. Keep the keys in an optional list to switch between opening a row and selecting it. With `none`, tapping a card opens it. Assign `some([])` to start selecting and `none` to finish.
 

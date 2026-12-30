@@ -758,6 +758,30 @@ component Section(title: string):
       children
 ```
 
+A layout can also scroll what it shows. Each use has its own rows and its own scroll position:
+
+```contract
+component App:
+  state messages = ["Hello", "Lunch?", "See you at two", "Running late"]
+  view:
+    column(gap=16):
+      Panel(title="Inbox"):
+        for message in messages key=message:
+          text(message, height=44)
+      Panel(title="Sent"):
+        text("On my way", height=44)
+
+component Panel(title: string):
+  slot
+  view:
+    column(gap=8):
+      text(title, font-weight=700)
+      list(height=120):
+        children
+```
+
+A web page holds the body of `Panel` once for both uses. A use gets a copy of its own when its content has a row with `delete=`, a `section`, a `list virtualized=true`, or a component that has state and is copied itself. A component directly in a `list` is copied unless the list has `listStyle="none"`. In iOS, macOS, Android, Linux and Windows builds, every use of a component that scrolls its `children` is a copy.
+
 ### Let a disclosure decide when to show its body
 
 An exported component in a private package with a design must place its unnamed `children` once, outside branches and other component calls. For content that opens and closes, declare a named view. The caller supplies the content once. The disclosure owns the condition.

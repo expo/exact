@@ -206,9 +206,9 @@ impl<'a> NodeContext<'a> {
         node: exact_plan::NodesRow,
         part: grouped::Part,
     ) -> Checked<(
-        Option<Scope>,
+        Option<Box<Scope>>,
         Option<String>,
-        impl FnOnce(&mut Census, &Scope, Content) -> Checked<Option<String>> + 'a,
+        Box<impl FnOnce(&mut Census, &Scope, Content) -> Checked<Option<String>> + 'a>,
     )> {
         let Self {
             view,
@@ -1236,7 +1236,7 @@ impl<'a> NodeContext<'a> {
                 None => row,
             }))
         };
-        Ok((node_scope, content, finish))
+        Ok((node_scope.map(Box::new), content, Box::new(finish)))
     }
 }
 

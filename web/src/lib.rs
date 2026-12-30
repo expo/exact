@@ -670,6 +670,10 @@ fn prepare_inner(
     if plan.has_pictures() || modules::pastes_pictures(&plan) || modules::shows_picked(&plan) {
         collected.head_sources.pictures();
     }
+    if commands::selected(&plan).model_send {
+        // A file that the page made has a `blob:` URL.
+        collected.head_sources.connect(&["blob:".into()]);
+    }
     world::link_host_records(&mut plan, standalone && snapshot.is_none());
     if manifest["web_routes"]["report_visible_visits"] == true {
         world::link_navigation_record(&mut plan).map_err(diagnostic::input_error(
