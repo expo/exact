@@ -355,6 +355,18 @@ fn typescript_declared_grant_and_publication_are_checked_through_the_cli() {
 }
 
 #[test]
+fn a_typescript_package_in_contract_is_sent_to_app_ts() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        "use convex from \"@exact/convex\"\ncomponent App\n  view\n    text \"hello\"\n",
+    );
+    let errors = diagnostics(&app.run(&["app.contract", "--json", "-o", "out.plan"]), 1);
+    let message = errors[0]["message"].as_str().unwrap();
+    assert!(message.contains("Import it in app.ts"), "{message}");
+}
+
+#[test]
 fn a_missing_standard_module_has_a_named_refusal_and_a_fix() {
     let app = App::new();
     app.write(
@@ -901,6 +913,18 @@ component Scan:
     contract::preflight(&app.0, Some("web")).unwrap();
     contract::check_plan_target(&plan, "web", None, &file).unwrap();
     let shared = source.replace(r#" object-fit="cover" zoom=near"#, "");
+    let reporting = shared
+        .replace("takePhoto from", "CameraReport, takePhoto from")
+        .replace("  action snap:", "  action report(info: CameraReport):\n    why = info.settings.facingMode ?? \"unknown\"\n  action snap:")
+        .replace("camera-view facingMode", "camera-view settingschange=report facingMode");
+    diagnostics(&build(&reporting), 0);
+    let report = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
+    contract::check_plan_target(&report, "android", None, &file).unwrap();
+    let errors = contract::check_plan_target(&report, "ios", None, &file).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.message.contains("settingschange")),
+        "{errors:?}"
+    );
     diagnostics(&build(&shared), 0);
     let plain = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
     for target in ["macos", "linux", "windows", "tvos"] {

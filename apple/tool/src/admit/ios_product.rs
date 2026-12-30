@@ -31,6 +31,26 @@ pub fn check_ios_product(
     check_links: bool,
     release: bool,
 ) -> Result<PurposeAdvice, Vec<IosAdmissionRefusal>> {
+    check_ios_bundles(
+        plan,
+        app_dir,
+        is_origin,
+        account,
+        check_links,
+        release,
+        None,
+    )
+}
+
+pub fn check_ios_bundles(
+    plan: &Plan,
+    app_dir: &Path,
+    is_origin: bool,
+    account: bool,
+    check_links: bool,
+    release: bool,
+    mut bundles: Option<&mut build::extensions::Bundles>,
+) -> Result<PurposeAdvice, Vec<IosAdmissionRefusal>> {
     let app_error = |key, message, guidance| IosAdmissionRefusal {
         key,
         message,
@@ -169,7 +189,6 @@ pub fn check_ios_product(
     }
     if canvas || is_origin {
         check(selection::unlinked_file_drops(plan));
-        check(classify::unlinked_list_placement(plan));
     }
     if canvas {
         if let Err(message) = uikit_motion(plan, canvas) {
@@ -218,11 +237,6 @@ pub fn check_ios_product(
         (true, false) => Some(Unlinked::Collection),
         _ => canvas.then_some(Unlinked::Drawers),
     };
-    refusals.extend(
-        session
-            .into_iter()
-            .flat_map(|session| unlinked_providers(plan, &manifest, session)),
-    );
     if let Some((node, message)) = build::button_metrics::target_error(plan, &manifest) {
         let binding = plan
             .node(node)
@@ -376,6 +390,7 @@ pub fn check_ios_product(
     }
     .filter(is_new);
     let info_keys = exact_apple_stamp::plist::ios_info_keys(&manifest.json);
+    let mut transport = None;
     let invalid = [
         ("host.ios.backgroundModes", mode_error),
         ("host.ios.infoPlist", info_keys.err()),
@@ -389,11 +404,13 @@ pub fn check_ios_product(
         if let Err(message) = classify::check_protocols(app_dir, &manifest, plan) {
             refusals.push(app_error(Some("protocol_handlers".into()), message, None));
         }
-    } else if build::widgets::own::product(&manifest).is_some()
+    } else if bundles.is_some()
+        || build::widgets::own::product(&manifest).is_some()
         || !requests.hatches.is_empty()
         || !requests.uses.is_empty()
         || manifest.json.get("protocol_handlers").is_some()
         || manifest.json["share_target"]["claim"] == "acknowledged"
+        || (is_origin && !account && links_incoming_calls(plan))
         || (!is_origin
             && (link::plan_uses_native_views(plan)
                 || local::has_calls(plan)
@@ -405,6 +422,7 @@ pub fn check_ios_product(
             exact_module_schema::Target::Ios,
             requests,
             None,
+            bundles.as_deref_mut().map(|b| &mut b.modules),
         ) {
             Ok(mut packages) => {
                 if let Err(message) = build::widgets::check_shortcuts(
@@ -428,6 +446,7 @@ pub fn check_ios_product(
                     .unused
                     .retain(|key| !packages.purposes.contains_key(key));
                 advice.short = packages.short_purposes();
+                transport = packages.call_transport.take();
                 if packages.has_hatches() && !standalone {
                     refusals.push(app_error(
                         Some("host.ios.hatches.standalone".into()),
@@ -437,6 +456,9 @@ pub fn check_ios_product(
                                 .into(),
                         ),
                     ));
+                }
+                if let Some(bundles) = bundles {
+                    bundles.packages = packages;
                 }
             }
             Err(errors) => {
@@ -450,6 +472,14 @@ pub fn check_ios_product(
         if is_new(&message) {
             refusals.push(app_error(None, message, None));
         }
+    }
+    if let Some(session) = session {
+        refusals.extend(unlinked_providers(
+            transport.as_deref(),
+            plan,
+            &manifest,
+            session,
+        ));
     }
     if standalone && !check_links {
         if let Err(message) = link::check_decorations(plan, exact_core_plan::AdmissionHost::UIKit) {

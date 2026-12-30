@@ -363,6 +363,7 @@ for row in \
     has_share_pictures:SharedPngs.kt \
     has_show_file:ShownFiles.kt \
     has_canvas_capture:capture/CaptureGrants.kt \
+    has_reminder_clicks:reminder-clicks \
     has_local_calls:calls.kt \
     has_launch:launch.kt \
     has_clipboard_html:WriteHtml.kt \
@@ -583,6 +584,8 @@ for option in \
     "$has_video_picture:--cfg exact_video_picture" \
     "$has_canvas_capture:--cfg exact_canvas_capture" \
     "$has_show_file:--cfg exact_show_file" \
+    "$has_file_folders:--cfg exact_file_folders" \
+    "$has_file_drops:--cfg exact_file_error --cfg exact_android_file_drops" \
     "$has_file_input:--cfg exact_file_input --cfg exact_file_cancel --cfg exact_file_error" \
     "$has_show_picker:--cfg exact_show_picker" \
     "$has_motion_transaction:--cfg exact_motion_transaction" \
@@ -605,6 +608,7 @@ for option in \
     "$has_invokers:--cfg exact_invokers" \
     "$has_focus_groups:--cfg exact_focus_groups" \
     "$has_key_routes:--cfg exact_key_routes" \
+    "$has_reminder_clicks:--cfg exact_reminder_clicks" \
     "$has_key_shortcuts:--cfg exact_android_shortcuts" \
     "$has_access_actions:--cfg exact_access_actions" \
     "$has_access_sets:--cfg exact_access_sets" \
@@ -823,6 +827,7 @@ for option in \
     "$has_colour_roles:colours:Java_exact_android_DynamicPaletteNative_*;" \
     "$has_hrefs:hrefs:Java_exact_android_HrefNative_*;" \
     "$has_native_views:native-views:Java_exact_android_ExactNativeViewHost_nativeCapability; Java_exact_android_NativeMeasurement_report; Java_exact_android_SlotNative_*;" \
+    "$has_reminder_clicks:reminder-clicks:Java_exact_android_ReminderClicks_*;" \
     "$has_local_calls:calls:Java_exact_android_LocalCalls_*;" \
     "$has_ibex_http:http:Java_exact_android_AppHttpNative_*;" \
     "$has_library_http:library-http:Java_exact_android_LibraryHttpNative_*;" \

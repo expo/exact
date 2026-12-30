@@ -675,7 +675,6 @@ fn inspect(
         sharing::command_refusal(plan, !canvas.drawers.is_empty(), false)
             .or_else(|| classify::unlinked_template(plan)),
         classify::unlinked_list_strip(plan),
-        classify::unlinked_list_placement(plan).filter(|_| !canvas.drawers.is_empty()),
         classify::unlinked_list_pins(plan),
         classify::unlinked_list_selection(plan),
         classify::unlinked_geometry(plan),

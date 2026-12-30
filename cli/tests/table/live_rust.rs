@@ -119,7 +119,7 @@ fn live_rust_queries_refuse_a_data_actor_with_or_without_a_source_map() {
 }
 
 #[test]
-fn live_rust_queries_allow_sends_only_to_other_providers() {
+fn live_rust_answers_mutations_beside_other_providers() {
     let source = r#"api desk:
   url "https://example.com"
   source save(page: number) -> number:
@@ -151,17 +151,30 @@ component App:
         "exact check android",
         "exact check windows",
     ] {
-        let bad = source.replace("desk.save(page)", "articles(page)");
-        let (out, _) = run(command, &live_files(bad.as_bytes(), LIVE_APP));
-        assert!(
-            out.findings
-                .iter()
-                .any(|d| d.message.contains("can only answer resource queries")),
-            "{command}: {:?}",
-            out.findings
-        );
         let (out, _) = run(command, &live_files(source.as_bytes(), LIVE_APP));
         assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+    }
+    // An app can send to its data crate without any resource.
+    let sends = r#"component App:
+  resource count = articles(1) as shape number
+  mutation saved as shape bool refreshes count
+  action save:
+    send saved = keep(2)
+  view:
+    button count.toString() press=save
+"#;
+    let only = sends
+        .replace("  resource count = articles(1) as shape number\n", "")
+        .replace(" refreshes count", "")
+        .replace("count.toString()", "\"Save\"");
+    for host in ["ios", "macos", "android", "windows", "linux"] {
+        for source in [sends, &only] {
+            let (out, _) = run(
+                &format!("exact check {host}"),
+                &live_files(source.as_bytes(), LIVE_APP),
+            );
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        }
     }
     for command in ["exact check ios", "exact check macos"] {
         let (out, _) = run(command, &live_files(builtin, LIVE_APP));

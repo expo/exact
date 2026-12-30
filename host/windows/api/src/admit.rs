@@ -22,7 +22,15 @@ pub enum Runner {
     Standard,
     #[cfg(feature = "picture-cache")]
     PictureCache,
+    #[cfg(feature = "app-code")]
+    AppCode,
+    #[cfg(feature = "app-code")]
+    AppCodeHttp,
     Script,
+    #[cfg(all(feature = "script", feature = "app-code"))]
+    ScriptAppCode,
+    #[cfg(all(feature = "script", feature = "app-code"))]
+    ScriptAppCodeHttp,
     /// Everything in `Script`, and WebView2 for an `iframe` (LLP 1271.009).
     Web,
     /// Everything in `Web`, and the reader of `event_streams` (LLP 1016.000 D11).
@@ -48,7 +56,15 @@ impl Runner {
             Self::Standard => "standard",
             #[cfg(feature = "picture-cache")]
             Self::PictureCache => "picture-cache",
+            #[cfg(feature = "app-code")]
+            Self::AppCode => "app-code",
+            #[cfg(feature = "app-code")]
+            Self::AppCodeHttp => "app-code-http",
             Self::Script => "script",
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCode => "script-app-code",
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCodeHttp => "script-app-code-http",
             Self::Web => "web",
             Self::Streams => "streams",
             Self::Sockets => "sockets",
@@ -198,6 +214,8 @@ const CONTROLS: &[&str] = &[
 /// The single-line fields. Each edits plain text and differs in its keyboard.
 const FIELDS: &[&str] = &[
     "text", "search", "email", "tel", "url", "number", "password",
+    // A button over the system's dialog, which the plan counts as a field.
+    "color",
 ];
 
 const EVENTS: &[EventKind] = {
@@ -307,6 +325,8 @@ const STANDARD: &[&str] = &[
     "what a transformed box holds",
     "inputmode on a surface",
     "scrollMetrics",
+    "transitions",
+    "keyframes",
     "headers on a page GET",
     "the turn of the display",
     "a folder in a file input",
@@ -330,6 +350,10 @@ struct Report<'a> {
     head: bool,
     /// Some box has a transform.
     scales: bool,
+    /// Something plays a transition or an animation, or waits for the end of one.
+    moves: bool,
+    /// The elements that their keyframes move.
+    moved: BTreeSet<NodesId>,
     uniform: bool,
     /// The menus that buttons in the notification area open.
     menus: BTreeSet<&'a str>,
@@ -373,7 +397,7 @@ impl Report<'_> {
 
     /// Why the pointer events of an element would not reach it.
     fn unheard(&self, kind: NodeType, node: &NodesRow) -> Option<&'static str> {
-        if kind == NodeType::TextInput {
+        if kind == NodeType::TextInput && !exact_core_plan::color_input(self.plan, node) {
             return Some(FIELD_POINTER);
         }
         let around = exact_core_plan::ancestor_nodes(self.plan, node.parent, node.arm);
@@ -436,7 +460,7 @@ impl Report<'_> {
             b.is_style(StyleId::PositionType) && !values.is_some_and(|all| all.iter().all(flows))
         };
         let element = match kind {
-            NodeType::TextInput => "a text field",
+            NodeType::TextInput if !exact_core_plan::color_input(self.plan, node) => "a text field",
             NodeType::WebView => "an `iframe`",
             NodeType::Canvas => "a `canvas`",
             NodeType::ScrollView => "a `scroll`",
@@ -457,7 +481,10 @@ impl Report<'_> {
         mounts
             .ancestors_until(Some(id), None, None, stop)
             .into_iter()
-            .any(|id| exact_core_plan::presentation::transforms_box(self.plan, &self.plan.node(id)))
+            .any(|id| {
+                self.moved.contains(&id)
+                    || exact_core_plan::presentation::transforms_box(self.plan, &self.plan.node(id))
+            })
             .then_some(element)
     }
 
@@ -531,6 +558,14 @@ impl Report<'_> {
                         if name == "password" && hears(&[EventKind::Compositionstart]) {
                             self.refuse("Windows disables composition in a password field. Remove `compositionstart` and handle `input` instead.".into(), Some(site));
                         }
+                        if name == "color" && !exact_core_plan::color_input(self.plan, node) {
+                            self.refuse(COLOUR_TYPE.into(), Some(site));
+                        }
+                        if name == "color"
+                            && hears(&[EventKind::Compositionstart, EventKind::Submit])
+                        {
+                            self.refuse(COLOUR_EVENTS.into(), Some(site));
+                        }
                         if accepted.contains(&name) {
                             continue;
                         }
@@ -563,8 +598,13 @@ impl Report<'_> {
                 } else {
                     "that does not contain it"
                 };
-                self.refuse(format!("Windows does not scale, turn or move {element}. Move `translate`, `rotate`, `scale` or `transform` to a box {where_to}."), Some(site));
+                self.refuse(format!("Windows does not scale, turn or move {element}. Move `translate`, `rotate`, `scale`, `transform` or the `animation` that changes them to a box {where_to}."), Some(site));
             }
+        }
+        if literal(self.plan, node, PropId::SemanticTag) == Some("dialog")
+            && styles::fades_card(self.plan, node)
+        {
+            self.refuse("Windows draws the card of a `dialog` without a `background-color`, and does not animate it. Give the `dialog` a literal `background-color` that is not transparent, or move `transition` and `animation` to a box inside it.".into(), Some(site));
         }
         let tip = self.tips.contains(&id);
         for index in node.bindings.iter() {
@@ -622,6 +662,10 @@ impl Report<'_> {
                 || binding.is_prop(PropId::Webkitdirectory))
                 && exact_core_plan::file_input(self.plan, node)
             {
+                continue;
+            }
+            if binding.is_prop(PropId::Autofocus) && exact_core_plan::color_input(self.plan, node) {
+                self.refuse(COLOUR_FOCUS.into(), Some(site));
                 continue;
             }
             if binding.is_prop(PropId::Name)
@@ -770,6 +814,15 @@ impl Report<'_> {
 const FIT: &str =
     "Put `text-fit` on a `text` that has a literal `white-space=\"nowrap\"` and no elements inside it. To shrink the title of a `button`, put that `text` in a `button appearance=\"none\"`. Windows keeps the font size of any other text. To cut a long line off, use `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`.";
 
+const COLOUR_TYPE: &str =
+    "Windows cannot turn a text field into a `color` input. Write each `input` with a literal `type` and choose between them with `if`.";
+
+const COLOUR_EVENTS: &str =
+    "A `color` input opens a dialog on Windows and does not send `submit` or `compositionstart`. Handle `change` instead.";
+
+const COLOUR_FOCUS: &str =
+    "Windows does not support `autofocus` on a `color` input. Omit it, or put it on a text field.";
+
 const HEAD: &str =
     "Windows shows the title of one `head`, directly under the root view and outside any `if`.";
 
@@ -829,16 +882,21 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let tips = nodes
         .filter(|(_, node)| hint(plan, node, &hints))
         .map(|(index, _)| NodesId(index as u32));
+    let nodes = plan.nodes.iter().enumerate();
+    let moved: BTreeSet<_> = nodes
+        .filter(|(_, node)| styles::moves(plan, node))
+        .map(|(index, _)| NodesId(index as u32))
+        .collect();
     let mut report = Report {
         plan,
         tips: tips.collect(),
         refusals: Vec::new(),
         controls: false,
         head: false,
-        scales: plan
-            .bindings
-            .iter()
-            .any(|b| exact_core_plan::presentation::transform_binding(&b)),
+        scales: !moved.is_empty()
+            || (plan.bindings.iter()).any(|b| exact_core_plan::presentation::transform_binding(&b)),
+        moves: false,
+        moved,
         uniform: app.uniform,
         menus: plan
             .nodes
@@ -928,10 +986,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         let all = |values: Vec<Value>| values.iter().all(inside);
         href && !exact_core_plan::literal_values(plan, &b).is_some_and(all)
     });
-    let fields = plan
-        .nodes
-        .iter()
-        .any(|n| n.node_type == NodeType::TextInput as u8);
+    let fields = plan.nodes.iter().any(|n| {
+        n.node_type == NodeType::TextInput as u8 && !exact_core_plan::color_input(plan, &n)
+    });
     exact_core_plan::any_command(plan, |name, arity| {
         if matches!(name, "setSelectionRange" | "setRangeText") && !fields {
             report.refuse(format!("Windows needs an `input` or `textarea` for `{name}`. Add the field or remove the command."), None);
@@ -985,10 +1042,13 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             );
         }
         if let Some(action) = name.strip_prefix(exact_plan::MOTION_THEN) {
-            report.refuse(
-                format!("Remove `motion(…, then={action})` from the Windows entry. Windows plays no transition, so each change already shows at once: do what `{action}` does in this action."),
-                None,
-            );
+            report.moves = true;
+            if app.uniform {
+                report.refuse(
+                    format!("Remove `motion(…, then={action})` from the Windows entry. The uniform renderer plays no transition there, so each change already shows at once: do what `{action}` does in this action."),
+                    None,
+                );
+            }
         } else if name.starts_with(exact_plan::SELECTION_THEN) {
             report.refuse("Remove `then=` from `setSelectionRange` on Windows. The field cannot report the result.".into(), None);
         } else if let Some(action) = exact_plan::command_result(name) {
@@ -1007,7 +1067,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 true => format!("Windows does not run `{name}` with these arguments yet."),
                 false if name == "captureScreenshot" => "Windows does not run the command `captureScreenshot` without a Rust surface. Give it the id of a `canvas` whose drawer is listed in `surfaces` in app.json.".into(),
                 false if name == "showPicker" => "Windows does not admit `command.showPicker`. Remove the call from the Windows entry.".into(),
-                false if name == "motion" => "Remove `motion(transition=\"none\")` from the Windows entry. Windows plays no transition, so each change already shows at once.".into(),
+                false if name == "motion" => exact_core_link::MOTION_REPAIR.into(),
                 false => {
                     let repair = exact_core_plan::lists::repair_for(&format!("command.{name}"));
                     let repair = repair.map(|text| format!(" {text}.")).unwrap_or_default();
@@ -1079,7 +1139,17 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         .is_some_and(|id| id.starts_with("queries:"));
     #[cfg(not(feature = "modules"))]
     let queries = false;
-    for name in exact_core_plan::app_source_names(plan).filter(|_| !app.script && !queries) {
+    #[cfg(feature = "app-code")]
+    let has_app_code = |name: &str| {
+        app.app_code
+            .as_ref()
+            .is_some_and(|code| code.sources.iter().any(|s| s == name))
+    };
+    #[cfg(not(feature = "app-code"))]
+    let has_app_code = |_: &str| false;
+    for name in exact_core_plan::app_source_names(plan)
+        .filter(|name| !app.script && !queries && !has_app_code(name))
+    {
         report.refuse(
             format!(
                 "Export `{name}` from app.ts. To answer it in Rust, build a Windows program with rust.module.package."
@@ -1204,6 +1274,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         || frames
         || fonts
         || report.scales
+        || report.moves
         || exact_core_plan::key_groups(plan)
         || exact_core_plan::backdrops::has_blur(plan);
     #[cfg(feature = "modules")]
@@ -1227,6 +1298,16 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         Ok(()) if exact_linux_api::sockets(&app.streams) => Ok(Runner::Sockets),
         Ok(()) if !app.streams.is_empty() => Ok(Runner::Streams),
         Ok(()) if frames => Ok(Runner::Web),
+        #[cfg(all(feature = "script", feature = "app-code"))]
+        Ok(()) if calls && app.script && app.app_code.as_ref().is_some_and(|c| c.http) => {
+            Ok(Runner::ScriptAppCodeHttp)
+        }
+        #[cfg(all(feature = "script", feature = "app-code"))]
+        Ok(()) if calls && app.script && app.app_code.is_some() => Ok(Runner::ScriptAppCode),
+        #[cfg(feature = "app-code")]
+        Ok(()) if calls && app.app_code.as_ref().is_some_and(|c| c.http) => Ok(Runner::AppCodeHttp),
+        #[cfg(feature = "app-code")]
+        Ok(()) if calls && app.app_code.is_some() => Ok(Runner::AppCode),
         Ok(()) if calls && app.script => Ok(Runner::Script),
         #[cfg(feature = "picture-cache")]
         Ok(()) if app.picture_cache.is_some() => Ok(Runner::PictureCache),

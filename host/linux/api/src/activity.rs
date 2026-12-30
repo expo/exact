@@ -1,6 +1,7 @@
 //! Local activity programs and their Linux package section (LLP 1231.000 D30).
-use super::live;
 #[cfg(feature = "activity-queries")]
+use super::live;
+#[cfg(feature = "activity-compiler")]
 use super::Refusals;
 use super::{delivery, App, Payload, Provider};
 use exact_core_plan::{host_facts, vocab::NodeType};
@@ -65,6 +66,8 @@ pub struct Local {
     pub installed: Option<delivery::Identity>,
     #[cfg(feature = "page-activities")]
     pub page: Option<(Vec<usize>, super::page::Page)>,
+    #[cfg(feature = "app-code")]
+    pub app_code: Option<super::app_code::AppCode>,
 }
 
 #[derive(Clone, Debug)]
@@ -134,6 +137,21 @@ pub fn product(
         package.map(|name| live::Receipt::new(name, installed)),
     );
     super::describe_inner(root, owner, dev, Some(payload))
+}
+
+#[cfg(all(feature = "activity-compiler", feature = "app-code"))]
+pub fn product_with_app_code(
+    root: &std::path::Path,
+    owner: &Plan,
+    dev: bool,
+    code: super::app_code::AppCode,
+    release: Option<delivery::Release<'_>>,
+) -> Result<App, Refusals> {
+    let _ = release;
+    let (mut placements, push) = placements(root, owner, false)?;
+    admit_sources(&mut placements, owner, false, true, None, push.as_deref())?;
+    let payload = Payload::Activities(placements);
+    super::describe_with_app_code(root, owner, dev, Some(payload), Some(code))
 }
 
 /// The GTK drawing trial supplies its own drawers and optional bundled page.
@@ -358,6 +376,43 @@ impl Drawing {
         super::describe_inner(root, owner, false, Some(bundle(entries, Some(receipt))))
     }
 
+    #[cfg(all(feature = "activity-compiler", feature = "app-code"))]
+    pub fn product_with_app_code(
+        &self,
+        root: &std::path::Path,
+        owner: &Plan,
+        source_name: &str,
+        code: super::app_code::AppCode,
+        names: Option<&[&str]>,
+        release: Option<delivery::Release<'_>>,
+    ) -> Result<App, Refusals> {
+        let installed = delivery::read(root, owner, release)?;
+        let (mut entries, push) = placements(root, owner, false)?;
+        self.admit(
+            owner,
+            &mut entries,
+            push.as_deref(),
+            installed.as_ref(),
+            names.is_some(),
+            false,
+        )?;
+        let mut receipt = live::Receipt::new(source_name, installed);
+        receipt.drawing = Some(Box::new(self.clone()));
+        #[cfg(feature = "page-activities")]
+        if let Some(names) = names {
+            receipt.page = Some(Box::new(super::page::Files::read(
+                owner, root, names, false,
+            )?));
+        }
+        super::describe_with_app_code(
+            root,
+            owner,
+            false,
+            Some(bundle(entries, Some(receipt))),
+            Some(code),
+        )
+    }
+
     /// The build links the package checksum into its presenter. Unpack recomputes it.
     pub fn decode(
         &self,
@@ -366,6 +421,22 @@ impl Drawing {
         file: &std::path::Path,
     ) -> Result<Local, String> {
         self.load(bytes, checksum, file, false)
+    }
+
+    #[cfg(feature = "app-code")]
+    pub fn decode_app_code(&self, bytes: &[u8], checksum: &[u8; 32]) -> Result<Local, String> {
+        if !bytes.starts_with(checksum) {
+            return Err("this Linux drawing presenter belongs to another release".into());
+        }
+        decode_package(bytes, Package::DrawingAppCode(self, false)).map_err(remedy)
+    }
+
+    #[cfg(all(feature = "page-activities", feature = "app-code"))]
+    pub fn decode_page_app_code(&self, bytes: &[u8], checksum: &[u8; 32]) -> Result<Local, String> {
+        if !bytes.starts_with(checksum) {
+            return Err("this Linux drawing presenter belongs to another release".into());
+        }
+        decode_package(bytes, Package::DrawingAppCode(self, true)).map_err(remedy)
     }
 
     #[cfg(feature = "page-activities")]
@@ -520,6 +591,11 @@ pub fn decode(bytes: &[u8]) -> Result<Local, String> {
     decode_package(bytes, Package::Ordinary(None)).map_err(remedy)
 }
 
+#[cfg(feature = "app-code")]
+pub fn decode_app_code(bytes: &[u8]) -> Result<Local, String> {
+    decode_package(bytes, Package::OrdinaryAppCode).map_err(remedy)
+}
+
 #[cfg(feature = "activity-queries")]
 pub fn decode_queries(bytes: &[u8], file: &std::path::Path) -> Result<Local, String> {
     decode_package(bytes, Package::Ordinary(Some(file))).map_err(remedy)
@@ -532,8 +608,12 @@ fn remedy(reason: String) -> String {
 #[derive(Clone, Copy)]
 enum Package<'a> {
     Ordinary(Option<&'a std::path::Path>),
+    #[cfg(feature = "app-code")]
+    OrdinaryAppCode,
     #[cfg(feature = "drawing-activities")]
     Drawing(&'a std::path::Path, &'a Drawing, bool),
+    #[cfg(all(feature = "drawing-activities", feature = "app-code"))]
+    DrawingAppCode(&'a Drawing, bool),
     #[cfg(all(feature = "signed-updates", feature = "drawing-activities"))]
     Update,
 }
@@ -553,10 +633,14 @@ fn unpack(bytes: &[u8], package: Package<'_>) -> Result<(App, Plan), String> {
     let (presenter, file) = match package {
         #[cfg(feature = "drawing-activities")]
         Package::Drawing(path, ..) => (Provider::DrawingActivities, Some(path)),
+        #[cfg(all(feature = "drawing-activities", feature = "app-code"))]
+        Package::DrawingAppCode(..) => (Provider::DrawingActivities, None),
         #[cfg(all(feature = "signed-updates", feature = "drawing-activities"))]
         Package::Update => (Provider::DrawingActivities, None),
         #[cfg(feature = "activity-queries")]
         Package::Ordinary(Some(path)) => (Provider::ActivityQueries, Some(path)),
+        #[cfg(feature = "app-code")]
+        Package::OrdinaryAppCode => (Provider::Activities, None),
         Package::Ordinary(path) => (Provider::Activities, path),
     };
     if header.protocol != presenter.protocol() || header.schema.is_some() {
@@ -566,6 +650,11 @@ fn unpack(bytes: &[u8], package: Package<'_>) -> Result<(App, Plan), String> {
     let (receipt, body) = match file {
         Some(path) => {
             let (r, body) = live::Receipt::read(body, path, presenter)?;
+            (Some(r), body)
+        }
+        #[cfg(all(feature = "drawing-activities", feature = "app-code"))]
+        None if matches!(package, Package::DrawingAppCode(..)) => {
+            let (r, body) = live::Receipt::parse(body, presenter)?;
             (Some(r), body)
         }
         #[cfg(all(feature = "signed-updates", feature = "drawing-activities"))]
@@ -671,6 +760,42 @@ fn unpack(bytes: &[u8], package: Package<'_>) -> Result<(App, Plan), String> {
                 r.live_drawing(),
             )?;
         }
+        #[cfg(all(feature = "drawing-activities", feature = "app-code"))]
+        Package::DrawingAppCode(actual, bundled) => {
+            if header.app.app_code.is_none() {
+                return Err("missing compiled app code for Linux drawing".into());
+            }
+            #[cfg(feature = "page-activities")]
+            if bundled != receipt.as_ref().is_some_and(|r| r.page.is_some()) {
+                return Err("expected the matching Linux page presenter".into());
+            }
+            if header.app.dev || receipt.as_ref().and_then(|r| r.drawing.as_deref()) != Some(actual)
+            {
+                return Err("drawing providers do not match the installed application".into());
+            }
+            actual.admit(
+                &plan,
+                &mut placements,
+                None,
+                installed.as_ref(),
+                bundled,
+                false,
+            )?;
+        }
+        #[cfg(feature = "app-code")]
+        Package::OrdinaryAppCode => {
+            if header.app.app_code.is_none() {
+                return Err("missing compiled app code for Linux activity".into());
+            }
+            admit_sources(
+                &mut placements,
+                &plan,
+                false,
+                true,
+                installed.as_ref(),
+                None,
+            )?;
+        }
         Package::Ordinary(_) => admit(
             &mut placements,
             &plan,
@@ -707,6 +832,8 @@ pub(super) fn local(mut app: App, plan: Plan) -> Result<Local, String> {
         images: app.images,
         #[cfg(feature = "page-activities")]
         page,
+        #[cfg(feature = "app-code")]
+        app_code: app.app_code,
         installed,
         name: app.name,
         hint_delays: app.hint_delays,
@@ -839,12 +966,40 @@ fn admit(
     _installed: Option<&delivery::Identity>,
     push: Option<&str>,
 ) -> Result<(), String> {
+    admit_sources(entries, p, queries, false, _installed, push)
+}
+
+fn admit_sources(
+    entries: &mut [Placement],
+    p: &Plan,
+    queries: bool,
+    app_code: bool,
+    _installed: Option<&delivery::Identity>,
+    push: Option<&str>,
+) -> Result<(), String> {
     super::presenter::refuse_close(p)?;
     #[cfg(feature = "activity-queries")]
-    let services =
-        queries.then(|| live::services(p, live::Drawers::Linked(&[]), false, true, _installed));
+    let services = if queries {
+        Some(live::services(
+            p,
+            live::Drawers::Linked(&[]),
+            false,
+            true,
+            _installed,
+        ))
+    } else if app_code {
+        Some(Ok(()))
+    } else {
+        None
+    };
     #[cfg(not(feature = "activity-queries"))]
-    let services = queries.then(|| Err("missing Linux query presenter".into()));
+    let services = if queries {
+        Some(Err("missing Linux query presenter".into()))
+    } else if app_code {
+        Some(Ok(()))
+    } else {
+        None
+    };
     validate(entries, p, push, services)?;
     if !p.modules.is_empty()
         || !p.fetches.is_empty()
@@ -865,7 +1020,7 @@ fn validate(
     let mut result = Ok(());
     p.each_code(&mut |code| {
         if result.is_ok() {
-            result = check_sends(entries, p, p.code(code));
+            result = check_sends(entries, p, p.code(code), queries.is_some());
         }
     });
     result?;
@@ -907,7 +1062,13 @@ fn validate(
     Ok(())
 }
 
-fn check_sends(entries: &mut [Placement], p: &Plan, code: &[u8]) -> Result<(), String> {
+/// With `queries`, the data crate answers each send that is no activity.
+fn check_sends(
+    entries: &mut [Placement],
+    p: &Plan,
+    code: &[u8],
+    queries: bool,
+) -> Result<(), String> {
     use Opcode::{Filter, Jump, JumpIfFalse, JumpIfNone, Map, Send};
     if !exact_plan::bytecode::instructions(code).any(|op| op.ok().is_none_or(|op| op.op == Send)) {
         return Ok(());
@@ -926,7 +1087,9 @@ fn check_sends(entries: &mut [Placement], p: &Plan, code: &[u8]) -> Result<(), S
             start = i;
         }
         if op.op == Send {
-            check_send(entries, p, *op, &ops[start..i])?;
+            if !queries || is_send(p.str(StrId(op.args[1] as u32))) {
+                check_send(entries, p, *op, &ops[start..i])?;
+            }
             start = i + 1;
         }
     }

@@ -559,6 +559,36 @@ enum Main {
     }
   }
 
+  static func checkLinkContact(_ window: UIWindow, _ session: SessionView) {
+    final class Finger: UITouch {
+      override var majorRadius: CGFloat { 6.25 }
+      override func location(in view: UIView?) -> CGPoint { .zero }
+    }
+    final class Locked: UIEvent {
+      override var modifierFlags: UIKeyModifierFlags { [.alphaShift] }
+    }
+    final class Link: UIView, UIContextMenuInteractionDelegate {
+      func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
+      ) -> UIContextMenuConfiguration? { nil }
+    }
+    let hold = window.gestureRecognizers!.first {
+      $0.delegate is ContextClick && $0 is UILongPressGestureRecognizer
+    }!
+    let link = Link()
+    let menu = UIContextMenuInteraction(delegate: link)
+    link.addInteraction(menu)
+    session.addSubview(link)
+    let owner = hold.delegate as! ContextClick
+    _ = owner.gestureRecognizer(hold, shouldReceive: Locked())
+    _ = owner.gestureRecognizer(hold, shouldReceive: Finger())
+    func contact() -> String? { linkContext(session, menu, .zero)?.1 }
+    check(contact()?.hasSuffix(",80|12.5,0,0") == true, "link lost the contact or Caps Lock")
+    let modal = UIWindow(frame: window.bounds)
+    modal.addSubview(link)
+    check(contact()?.hasSuffix(",16|1.0,0,0") == true, "modal link reused another window's touch")
+  }
+
   static func main() async {
     if CommandLine.arguments.last?.hasPrefix("hosted") == true {
       exit(
@@ -579,6 +609,7 @@ enum Main {
 
     let snap = Snapshot()
     session.snapshot = snap
+    if !hosted { checkLinkContact(window, session) }
 
     if #available(iOS 17.0, *) {
       snap.nodes[70] = ExactSceneNode(node: 70, generation: 1)

@@ -7,11 +7,11 @@
 //! the migration is refused with the source kept. Every other value is kept
 //! verbatim.
 
-use crate::lexer::{Lexer, Token, TokenKind};
+use crate::lexer::{Lexer, SourceToken as Token, TokenKind};
 use crate::{Attr, Expr, File, Node, Span, SyntaxError};
 
 pub(super) fn rewrite(src: &str, file: &File) -> Result<String, Vec<SyntaxError>> {
-    let tokens = Lexer::tokenize(src, 1).map_err(|e| vec![e.into()])?;
+    let tokens = Lexer::source_tokens(src, 1).map_err(|e| vec![e.into()])?;
     let mut starts = vec![0];
     starts.extend(src.match_indices('\n').map(|(i, _)| i + 1));
     let mut edit = Paints {
@@ -87,7 +87,7 @@ struct Owner<'f> {
 
 struct Paints<'a> {
     src: &'a str,
-    tokens: Vec<Token>,
+    tokens: Vec<Token<'a>>,
     starts: Vec<usize>,
     edits: Vec<(usize, usize, String)>,
     file: &'a File,
