@@ -57,6 +57,7 @@ pub(crate) struct Encoder<'a> {
     pub framebuffers: &'a mut Framebuffers,
     #[cfg(target_os = "android")]
     pub window: Option<&'a ffi::Window>,
+    pub presentation: Presentation,
     pub frame: &'a Frame,
 }
 
@@ -233,7 +234,8 @@ impl Encoder<'_> {
             } => {
                 let source = self.texture(texture.index).clone();
                 self.framebuffer(&[&source], None)?;
-                self.window
+                self.presentation = self
+                    .window
                     .expect("validated surface")
                     .present(source.desc.size)?;
             }

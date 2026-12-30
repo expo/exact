@@ -369,8 +369,10 @@ device.detach_android_surface(surface)?;
 ```
 
 Attach the replacement window to the same device to reuse its textures.
-Presentation scales the picture to fill the window. The Android
-[`window` test](gles/tests/window.rs) reads both windows through
+Presentation scales the picture to fill the window. If either dimension is
+zero, the device reports `Presentation::PresentSkipped` and queues no buffer.
+Detaching the active window releases it even if binding the pbuffer fails.
+The Android [window test](gles/src/ffi/window_tests.rs) reads both windows through
 `AImageReader`. The app builder still requires Vulkan.
 
 [LLP 1225.000 D5](../llp/1225.000-unified-shader-bundle-contract-and-gpu-verification-repair.rfc.md)

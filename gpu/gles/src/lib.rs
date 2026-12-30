@@ -60,12 +60,12 @@ pub struct GlesDevice {
     objects: Objects,
     framebuffers: Framebuffers,
     flight: VecDeque<Flight>,
+    #[cfg(target_os = "android")]
+    window: Option<ffi::Window>,
     cx: Rc<ffi::Context>,
     table: ResourceTable,
     shaders: BTreeMap<ShaderKey, Rc<BakedPlatformShader>>,
     replies: Vec<Reply>,
-    #[cfg(target_os = "android")]
-    window: Option<ffi::Window>,
     lost: bool,
 }
 
@@ -216,8 +216,10 @@ impl GlesDevice {
             objects: &self.objects,
             framebuffers: &mut self.framebuffers,
             frame,
+            presentation: Presentation::NotReported,
         };
         let encoded = encoder.run();
+        let presentation = encoder.presentation;
         for c in &frame.commands {
             match c {
                 Command::Destroy(kind, h) => {
@@ -239,7 +241,7 @@ impl GlesDevice {
         }
         self.reply(id, ReplyBody::Committed);
         if frame.picture().is_some() {
-            self.reply(id, ReplyBody::Presentation(Presentation::NotReported));
+            self.reply(id, ReplyBody::Presentation(presentation));
         }
         match encoded {
             Ok(None) => {}
