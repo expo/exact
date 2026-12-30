@@ -11,7 +11,7 @@ pub(super) fn check_report(
     report: &mut contract::CheckReport,
 ) -> (Outcome, Option<Diagnostic>) {
     let mut tools = None;
-    let mut groups = Value::Null;
+    let mut requirements = Value::Null;
     // Every host refuses these. The compiler only warns when it has no host.
     for d in &mut report.diagnostics {
         if contract_lower::undescribed(&d.error.id).is_some() {
@@ -328,7 +328,8 @@ pub(super) fn check_report(
                 }
             }
         }
-        match check_standalone(request, host, &plan, map, &mut groups) {
+        let mut bundles = None;
+        match check_standalone(request, host, &plan, map, &mut bundles) {
             Ok(missing) => tools = missing,
             Err(why) => findings.push(Diagnostic::new(ids::CHECK_FINDING, why)),
         }
@@ -535,13 +536,14 @@ pub(super) fn check_report(
                     );
                 }
             }
-            match ios::check_ios_product(
+            match ios::check_ios_bundles(
                 &plan,
                 app_dir,
                 is_origin,
                 account,
                 engine_admitted,
                 release,
+                bundles.as_mut(),
             ) {
                 Err(errors) => {
                     for error in errors {
@@ -562,6 +564,13 @@ pub(super) fn check_report(
                     }
                 }
                 Ok(advice) if from_source => {
+                    if let Some(bundles) = bundles.filter(|_| !findings.iter().any(is_error)) {
+                        match bundles.checked(map, &plan, watch.as_ref(), account, !release) {
+                            Ok(rows) => requirements = rows,
+                            Err(error) => findings
+                                .push(Diagnostic::new(ids::CHECK_FINDING, error.to_string())),
+                        }
+                    }
                     findings.extend(advice.short.into_iter().map(|(field, message)| {
                         Diagnostic::new(ids::CHECK_WARNING, message).actual(field)
                     }));
@@ -1015,10 +1024,10 @@ pub(super) fn check_report(
         result["regions"] = profile.report();
     }
     let mut out = Outcome::new(result, text);
-    if overall_ok && groups.is_object() {
-        out.result["app_groups"] = groups;
+    if overall_ok && requirements.is_object() {
+        out.result["bundle_requirements"] = requirements;
         if request.verb == "check" {
-            super::show_app_groups(&mut out);
+            super::show_bundle_requirements(&mut out);
         }
     }
     out.findings = findings;

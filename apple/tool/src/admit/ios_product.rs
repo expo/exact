@@ -18,6 +18,26 @@ pub fn check_ios_product(
     check_links: bool,
     release: bool,
 ) -> Result<PurposeAdvice, Vec<IosAdmissionRefusal>> {
+    check_ios_bundles(
+        plan,
+        app_dir,
+        is_origin,
+        account,
+        check_links,
+        release,
+        None,
+    )
+}
+
+pub fn check_ios_bundles(
+    plan: &Plan,
+    app_dir: &Path,
+    is_origin: bool,
+    account: bool,
+    check_links: bool,
+    release: bool,
+    mut bundles: Option<&mut build::extensions::Bundles>,
+) -> Result<PurposeAdvice, Vec<IosAdmissionRefusal>> {
     let app_error = |key, message, guidance| IosAdmissionRefusal {
         key,
         message,
@@ -360,7 +380,8 @@ pub fn check_ios_product(
         if let Err(message) = classify::check_protocols(app_dir, &manifest, plan) {
             refusals.push(app_error(Some("protocol_handlers".into()), message, None));
         }
-    } else if build::widgets::own::product(&manifest).is_some()
+    } else if bundles.is_some()
+        || build::widgets::own::product(&manifest).is_some()
         || !requests.hatches.is_empty()
         || !requests.uses.is_empty()
         || manifest.json.get("protocol_handlers").is_some()
@@ -376,6 +397,7 @@ pub fn check_ios_product(
             exact_module_schema::Target::Ios,
             requests,
             None,
+            bundles.as_deref_mut().map(|b| &mut b.modules),
         ) {
             Ok(mut packages) => {
                 if let Err(message) = build::widgets::check_shortcuts(
@@ -408,6 +430,9 @@ pub fn check_ios_product(
                                 .into(),
                         ),
                     ));
+                }
+                if let Some(bundles) = bundles {
+                    bundles.packages = packages;
                 }
             }
             Err(errors) => {

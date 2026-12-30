@@ -25,7 +25,7 @@ pub use store::publish;
 
 use super::check_admit::{self as admit, check_source_fix, source_finding};
 use exact_apple_stamp::classify::{
-    self, classify_with_manifest, ClassifyRequest, DevelopmentHost, NativeReason,
+    self, classify_and_compile, ClassifyRequest, DevelopmentHost, NativeReason,
 };
 use exact_apple_stamp::host_manifest::{HostPackManifest, HostPartPin, HOST_MANIFEST_REL_PATH};
 use exact_apple_stamp::plist::{ios_info_keys, BundleOverrides};
@@ -310,7 +310,7 @@ fn build_ios(
         Err(e) => return refuse(e, pack_help, &help),
     };
 
-    let (classification, manifest) = match classify_with_manifest(&ClassifyRequest {
+    let compiled = match classify_and_compile(&ClassifyRequest {
         app_dir: &request.cwd,
         overrides: BundleOverrides {
             bundle_id: request.string("bundle-id"),
@@ -334,6 +334,8 @@ fn build_ios(
         Err(e) => return refuse(e.message, "Inspect app.contract and app.json", &plan),
     };
 
+    let manifest = &compiled.manifest;
+    let classification = &compiled.classification;
     if let Err(finding) = exact_apple_tool::build::check_worlds(&request.cwd, &manifest.json) {
         return Outcome::refused(vec![finding]);
     }
@@ -387,16 +389,15 @@ fn build_ios(
             summary,
         );
         if request.flag("plan") {
-            let groups = exact_apple_tool::build::extensions::app_groups(
-                &manifest,
-                request
-                    .string("bundle-id")
-                    .or_else(|| exact_apple_stamp::plist::bundle_id_override(&manifest))
-                    .unwrap_or(&manifest.id),
-                Vec::new(),
-            );
-            if !groups.is_empty() {
-                outcome.result["app_groups"] = json!(groups);
+            match exact_apple_tool::build::extensions::Bundles::classified(&compiled) {
+                Ok(rows) => outcome.result["bundle_requirements"] = rows,
+                Err(error) => {
+                    return refuse(
+                        error.to_string(),
+                        "Check the iOS bundle requirements",
+                        &plan,
+                    )
+                }
             }
         }
         if cfg!(windows) && !release {
@@ -582,7 +583,7 @@ pub fn build(request: &Request) -> Outcome {
     let mut outcome = build_admitted(&mut input);
     let request = input.as_ref();
     if request.host == Some("ios") && request.flag("plan") {
-        super::check::show_app_groups(&mut outcome);
+        super::check::show_bundle_requirements(&mut outcome);
     }
     // A refused build leaves the earlier app, which is then easily tested by mistake.
     let refused = Verdict::of(&outcome.findings, false) != Verdict::Pass && !request.flag("plan");
@@ -787,9 +788,9 @@ fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
             };
             if request.flag("plan")
                 && result.result.is_object()
-                && checked.result["app_groups"].is_object()
+                && checked.result["bundle_requirements"].is_object()
             {
-                result.result["app_groups"] = checked.result["app_groups"].take();
+                result.result["bundle_requirements"] = checked.result["bundle_requirements"].take();
             }
             result.findings.extend(checked.findings);
             if let (true, Some(m)) = (result.result.is_object(), packages) {

@@ -158,6 +158,7 @@ pub(super) fn signed_product(
         reads,
         compiled,
         SdkTarget::Device,
+        true,
     );
     let signer = prepare(&app, extensions)?;
     let stage = Staged::new(out, SdkTarget::Device, true).map_err(|e| Failure::check(e.message))?;

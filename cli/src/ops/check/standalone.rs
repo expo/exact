@@ -18,7 +18,7 @@ pub(super) fn check_standalone(
     host: &str,
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
-    groups: &mut Value,
+    bundles: &mut Option<exact_apple_tool::build::extensions::Bundles>,
 ) -> Result<Option<Diagnostic>, String> {
     let arg = |name| request.args.get(name).and_then(|_| request.string(name));
     // A check that names no host pack also serves the store build of such an app.
@@ -36,7 +36,8 @@ pub(super) fn check_standalone(
     let direct = direct_profile(request);
     let signed = arg("sign-identity").is_some();
     let source_ios = standalone && direct;
-    let device_build = flag("unsigned") || signed;
+    let device_build =
+        flag("unsigned") || signed || request.verb == "check" && arg("sdk") == Some("device");
     let prebuilt = |name: &str| {
         format!("{name} needs a standalone iOS development build with the direct profile. Omit host packs and build from source. {STANDALONE_BUILD}")
     };
@@ -80,15 +81,19 @@ pub(super) fn check_standalone(
             )
             .map_err(|error| error.to_string())?;
         }
-        if request.verb == "check" || flag("plan") {
-            if let Some((manifest, _)) = map.admitted_manifest() {
+        if let Some((manifest, _)) = map.admitted_manifest() {
+            let scoped = manifest.json["host"]["ios"]["appGroups"]
+                .as_array()
+                .is_some_and(|entries| entries.iter().any(Value::is_object));
+            if request.verb == "check" || flag("plan") || scoped {
+                let sdk = exact_apple_stamp::SdkTarget::parse(arg("sdk").unwrap_or("simulator"))
+                    .map_err(|error| error.message)?;
                 let id =
                     exact_apple_stamp::plist::bundle_id_override(manifest).unwrap_or(&manifest.id);
-                let bundles =
-                    exact_apple_tool::build::extensions::app_groups(manifest, id, compiled);
-                if !bundles.is_empty() {
-                    *groups = json!(bundles);
-                }
+                let alarm = exact_module_schema::local::alarm_countdown(root, plan)?;
+                *bundles = Some(exact_apple_tool::build::extensions::Bundles::new(
+                    manifest, id, sdk, compiled, alarm,
+                ));
             }
         }
     }

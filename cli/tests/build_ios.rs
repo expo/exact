@@ -880,3 +880,66 @@ fn ios_app_groups_start_on_the_first_line_with_a_warning() {
         "{text:?}"
     );
 }
+
+#[test]
+fn ios_app_groups_include_only_a_selected_alarm_countdown() {
+    use serde_json::json;
+    let app = TempDir::new().unwrap();
+    let root = app.path();
+    make_host_pack(&root.join("pack"), SdkTarget::Device);
+    make_app(root);
+    let doc = json!({
+        "app":{"id":"org.example.practice","name":"Practice"},
+        "packages":["local/alarms"], "grants":["device.alarms"],
+        "host":{"ios":{"appGroups":["group.org.example.practice"]}},
+        "apple":{"permissions":{"NSAlarmKitUsageDescription":"Ring when practice ends."}}
+    });
+    for (path, source) in exact_module_schema::local::install::files("alarms").unwrap() {
+        let dest = root.join("modules/alarms").join(path);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(dest, source).unwrap();
+    }
+    fs::write(root.join("app.json"), doc.to_string()).unwrap();
+    let check = "check ios --sdk device";
+    let widget = "org.example.practice.widgets";
+    assert!(mobile(root, check, false)["result"]["app_groups"]
+        .get(widget)
+        .is_none());
+    fs::write(
+        root.join("app.contract"),
+        r#"use scheduleAlarm from "local/alarms"
+component Practice:
+  action start:
+    scheduleAlarm(tag="practice", title="Practice", duration=60000, snooze=60000)
+  view:
+    button "Start" press=start
+"#,
+    )
+    .unwrap();
+    for args in [
+        check,
+        "build ios --sdk device --unsigned --plan --host-pack pack --allow-unpinned-host-pack",
+    ] {
+        let report = mobile(root, args, false);
+        assert_eq!(
+            report["result"]["app_groups"][widget],
+            json!([]),
+            "{report}"
+        );
+        let rows = &report["result"]["bundle_requirements"];
+        let phone = &rows["org.example.practice"];
+        assert_eq!(
+            phone["info_plist"]["NSAlarmKitUsageDescription"],
+            "Ring when practice ends."
+        );
+        assert_eq!(phone["info_plist"]["ExactAlarmCountdown"], true);
+        assert!(phone["grants"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("device.alarms")));
+        assert_eq!(rows[widget]["grants"], json!([]));
+        assert!(rows[widget]["entitlements"]
+            .get("keychain-access-groups")
+            .is_none());
+    }
+}

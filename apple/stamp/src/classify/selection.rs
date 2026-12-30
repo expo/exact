@@ -2,9 +2,7 @@
 
 use super::*;
 
-pub(crate) fn classify_and_compile(
-    req: &ClassifyRequest<'_>,
-) -> Result<ClassifiedCompiled, StampError> {
+pub fn classify_and_compile(req: &ClassifyRequest<'_>) -> Result<ClassifiedCompiled, StampError> {
     compile_selection(req, None)
 }
 

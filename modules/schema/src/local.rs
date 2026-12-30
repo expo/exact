@@ -55,7 +55,8 @@ pub mod rust;
 #[cfg(test)]
 use release::release_for;
 pub use release::{
-    check_ios_calls, inspect, linux_providers, protocol_routes, release, release_record, Release,
+    check_ios_calls, inspect, linux_providers, protocol_routes, release, release_record,
+    release_with_bundles, IosBundles, Release,
 };
 
 /// URI scheme syntax (RFC 3986 §3.1). Each host checks which schemes it can handle.

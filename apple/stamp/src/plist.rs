@@ -808,6 +808,10 @@ fn keychain_groups(
 }
 
 impl Entitlements {
+    pub fn bundle_id(&self) -> &str {
+        self.application_identifier.trim_start_matches(APP_PREFIX)
+    }
+
     pub fn new(
         manifest: &contract::Manifest,
         identifier: &str,
@@ -856,9 +860,13 @@ impl Entitlements {
     /// The share extension uses the app group for text delivery.
     pub fn share_extension(&self, manifest: &contract::Manifest) -> Self {
         let widgets = self.widgets_group(manifest);
-        let groups = self.application_groups.iter();
-        let groups = groups.filter(|group| Some(*group) != widgets.as_ref());
-        self.extension(manifest, "share", groups.cloned().collect())
+        let id = self.bundle_id();
+        let share = share_group(id);
+        let bundle = format!("{id}.share");
+        let declared = declared_app_groups(manifest, Some(&bundle), true)
+            .filter(|group| *group != share && Some(*group) != widgets.as_deref());
+        let groups = std::iter::once(share.clone()).chain(declared.map(str::to_owned));
+        self.extension(manifest, "share", groups.collect())
     }
 
     fn widgets_group(&self, manifest: &contract::Manifest) -> Option<String> {
@@ -869,9 +877,25 @@ impl Entitlements {
     pub fn widget_extension(&self, manifest: &contract::Manifest) -> Self {
         let own = self.widgets_group(manifest);
         let shared = |group: &&str| own.as_deref() == Some(*group);
-        let declared = declared_app_groups(manifest).filter(|group| !shared(group));
+        let id = self.bundle_id();
+        let bundle = format!("{id}.widgets");
+        let declared =
+            declared_app_groups(manifest, Some(&bundle), true).filter(|group| !shared(group));
         let groups = own.iter().cloned().chain(declared.map(str::to_owned));
         self.extension(manifest, "widgets", groups.collect())
+    }
+
+    pub fn compiled_extension(
+        manifest: &contract::Manifest,
+        id: &str,
+        sdk: SdkTarget,
+        development: bool,
+    ) -> Self {
+        let mut extension = Self::new(&Default::default(), id, sdk, development, false, false);
+        extension.application_groups = declared_app_groups(manifest, Some(id), false)
+            .map(str::to_owned)
+            .collect();
+        extension
     }
 
     pub fn alarm_extension(&self, manifest: &contract::Manifest) -> Self {

@@ -1330,6 +1330,9 @@ fn compiled_extensions_require_a_standalone_build_and_the_selected_product() {
             "{args}: {result}"
         );
     }
+    let original = fs::read(dir.join("app.contract")).unwrap();
+    module_group_moves_between_extensions(dir, manifest.clone());
+    fs::write(dir.join("app.contract"), original).unwrap();
     fs::write(
         dir.join("watch.contract"),
         "component Wrist\n  view\n    text \"Notes\"\n",
@@ -1366,5 +1369,116 @@ fn compiled_extensions_require_a_standalone_build_and_the_selected_product() {
             .unwrap()
             .contains("Another extension uses PlugIns/"),
         "{result}"
+    );
+}
+
+fn module_group_moves_between_extensions(dir: &Path, mut manifest: serde_json::Value) {
+    use serde_json::json;
+    let group = "group.example.editor";
+    let grant = "group:group.example.editor/";
+    let app = "org.example.editor";
+    let widget = "org.example.editor.widgets";
+    let keyboard = "org.example.editor.keyboard";
+    manifest["grants"] = json!([grant]);
+    manifest["packages"] = json!(["local/group-storage"]);
+    for (path, source) in exact_module_schema::local::install::group_files(&manifest).unwrap() {
+        let dest = dir.join("modules/group-storage").join(path);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(dest, source).unwrap();
+    }
+    fs::write(
+        dir.join("app.contract"),
+        r#"use writeText from "local/group-storage"
+component App:
+  mutation saved as shape bool
+  action save:
+    send saved = writeText(name="goal", value="405")
+  view:
+    button "Save" press=save
+"#,
+    )
+    .unwrap();
+    manifest["host"]["ios"]["associatedDomains"] = json!(["applinks:example.org"]);
+    manifest["host"]["ios"]["infoPlist"] = json!({"EditorMode":"local"});
+    let select = |extension| {
+        let mut doc = manifest.clone();
+        doc["host"]["ios"]["appGroups"] = json!([{
+            "id":group, "module":"local/group-storage", "extensions":[extension]
+        }]);
+        fs::write(dir.join("app.json"), doc.to_string()).unwrap();
+    };
+    let mut previous = None;
+    for extension in [widget, keyboard] {
+        select(extension);
+        for args in [
+            "check ios --sdk device",
+            "build ios --sdk device --unsigned --plan",
+        ] {
+            let (report, text) = mobile_with_text(dir, args, false);
+            assert_eq!(report["exit_code"], 0, "{args}: {report}");
+            let rows = &report["result"]["bundle_requirements"];
+            assert_eq!(rows.as_object().unwrap().len(), 3);
+            assert_eq!(rows[app]["info_plist"]["EditorMode"], "local");
+            assert_eq!(
+                rows[app]["entitlements"]["com.apple.developer.associated-domains"],
+                json!(["applinks:example.org"])
+            );
+            assert_eq!(
+                rows[keyboard]["info_plist"]["NSExtension"]["NSExtensionPointIdentifier"],
+                "com.apple.keyboard-service"
+            );
+            assert_eq!(
+                rows[widget]["info_plist"]["NSExtension"]["NSExtensionPointIdentifier"],
+                "com.apple.widgetkit-extension"
+            );
+            for id in [app, widget, keyboard] {
+                let shared = id == app || id == extension;
+                let row = &rows[id];
+                assert_eq!(
+                    row["grants"].as_array().unwrap().contains(&json!(grant)),
+                    shared
+                );
+                assert_eq!(
+                    row["entitlements"]["com.apple.security.application-groups"],
+                    if shared { json!([group]) } else { json!(null) }
+                );
+                assert_eq!(
+                    report["result"]["app_groups"][id],
+                    if shared { json!([group]) } else { json!([]) }
+                );
+                if id != app {
+                    assert!(row["info_plist"].get("EditorMode").is_none());
+                    assert!(row["entitlements"]
+                        .get("com.apple.developer.associated-domains")
+                        .is_none());
+                }
+            }
+            assert!(
+                text.contains(grant)
+                    && text.contains("EditorMode")
+                    && text.contains("com.apple.developer.associated-domains"),
+                "{text}"
+            );
+            if let Some((prior, before)) = previous.replace((extension, rows.clone())) {
+                let changed: Vec<_> = [app, widget, keyboard]
+                    .into_iter()
+                    .filter(|id| rows[*id] != before[*id])
+                    .collect();
+                if prior == extension {
+                    assert!(changed.is_empty(), "{changed:?}");
+                } else {
+                    assert_eq!(changed, [widget, keyboard]);
+                }
+            }
+        }
+    }
+    select("org.example.editor.missing");
+    let refused = mobile(dir, "check ios --sdk device", false);
+    assert_ne!(refused["exit_code"], 0);
+    assert!(
+        refused["findings"]
+            .to_string()
+            .contains("org.example.editor.missing"),
+        "{refused}"
     );
 }

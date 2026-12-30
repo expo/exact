@@ -2,7 +2,7 @@
 use super::*;
 use crate::closure::{
     check_ota_containment, solve_closure, AppModulePlan, ArtifactKind, ArtifactPlan,
-    ArtifactSurfaceSet, EmbedMode,
+    ArtifactRequirements, ArtifactSurfaceSet, EmbedMode,
 };
 use sha2::{Digest, Sha256};
 
@@ -308,10 +308,80 @@ pub(super) fn release_for(
         artifact,
         packages,
         vec![],
+        None,
     )
 }
 
 type LinkedCalls = Vec<(ModuleSchema, BTreeMap<String, String>)>;
+
+/// Only the app's surface and grants belong in its update receipt.
+pub struct IosBundles {
+    pub app_id: String,
+    pub extensions: BTreeSet<String>,
+    pub requirements: Vec<ArtifactRequirements>,
+}
+
+impl IosBundles {
+    fn select(
+        &self,
+        manifest: &Value,
+        schemas: &mut [ModuleSchema],
+        artifacts: &mut Vec<ArtifactPlan>,
+    ) -> Result<(), String> {
+        for id in &self.extensions {
+            artifacts.push(ArtifactPlan {
+                kind: ArtifactKind::Extension,
+                id: id.clone(),
+                reached_symbols: vec![],
+                link_ahead_slices: vec![],
+                opted_in_activation_roots: vec![],
+            });
+        }
+        let mut seen = BTreeSet::new();
+        for entry in manifest["host"]["ios"]["appGroups"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let group = entry
+                .as_str()
+                .or_else(|| entry["id"].as_str())
+                .ok_or("Set the group id in host.ios.appGroups.")?;
+            if !seen.insert(group) {
+                return Err(format!("List {group} only once in host.ios.appGroups."));
+            }
+            let Some(module) = entry["module"].as_str() else {
+                continue;
+            };
+            let name = format!("group:{group}/");
+            let grant = GrantSpec::Capability { name: name.clone() };
+            let schema = schemas.iter_mut().find(|s| s.package_id == module && s.slices[0].grants.contains(&grant))
+                .ok_or_else(|| format!("host.ios.appGroups requires a selected {module} with `requires {name}`. Select that module or remove {group}."))?;
+            // Sharing the container links neither the module's calls nor its other grants.
+            let slice = format!("group-{}", schema.slices.len());
+            schema.slices.push(SliceDecl {
+                name: slice.clone(),
+                grants: vec![grant],
+                contributions: vec![BundleContribution::AppGroup {
+                    group_id: group.into(),
+                }],
+                link_unit: String::new(),
+                shared_rust_core: None,
+                host_services: vec![],
+                required_config_keys: vec![],
+                doc: String::new(),
+            });
+            let link = (module.to_owned(), slice);
+            artifacts[0].link_ahead_slices.push(link.clone());
+            for id in entry["extensions"].as_array().into_iter().flatten() {
+                let extension = artifacts[1..].iter_mut().find(|a| id == &a.id)
+                    .ok_or_else(|| format!("host.ios.appGroups names {id} for {group}. Use the bundle ID of an extension in this build."))?;
+                extension.link_ahead_slices.push(link.clone());
+            }
+        }
+        Ok(())
+    }
+}
 
 fn selected_release(
     app: &Path,
@@ -320,6 +390,7 @@ fn selected_release(
     artifact: &str,
     packages: &[&str],
     providers: LinkedCalls,
+    bundles: Option<&mut IosBundles>,
 ) -> Result<Release, String> {
     let app = dunce::canonicalize(app).map_err(|e| e.to_string())?;
     let mut schemas = Vec::new();
@@ -486,8 +557,9 @@ fn selected_release(
     } else {
         BTreeMap::new()
     };
-    let plan = AppModulePlan {
-        app_id: artifact.into(),
+    let id = bundles.as_ref().map_or(artifact, |b| b.app_id.as_str());
+    let mut plan = AppModulePlan {
+        app_id: id.into(),
         target,
         profile: DistributionProfile::Direct,
         embed_mode: EmbedMode::Standalone,
@@ -496,32 +568,47 @@ fn selected_release(
         acknowledged_privileged: Default::default(),
         artifacts: vec![ArtifactPlan {
             kind: ArtifactKind::MainExecutable,
-            id: artifact.into(),
+            id: id.into(),
             reached_symbols: vec![],
             link_ahead_slices: slices,
             opted_in_activation_roots: vec![],
         }],
     };
-    let mut result =
+    if let Some(bundles) = &bundles {
+        bundles.select(&manifest, &mut schemas, &mut plan.artifacts)?;
+    }
+    let result =
         solve_closure(&schemas.iter().collect::<Vec<_>>(), &plan).map_err(|e| e[0].to_string())?;
+    let main = |kind| kind == ArtifactKind::MainExecutable;
+    let grants = result
+        .artifact_requirements
+        .iter()
+        .find(|row| main(row.artifact_kind))
+        .ok_or("missing app requirements")?
+        .grants
+        .clone();
     if target.is_apple() {
-        apple::check_apple_grants(&manifest, &result.grants, target)?;
+        apple::check_apple_grants(&manifest, &grants, target)?;
+    }
+    if let Some(bundles) = bundles {
+        bundles.requirements = result.artifact_requirements;
     }
     let surface = result
         .artifact_surfaces
-        .pop()
+        .into_iter()
+        .find(|row| main(row.artifact_kind))
         .ok_or("missing app surface")?;
     let mut programs = BTreeSet::new();
     let runs =
         |grant: &GrantSpec| matches!(grant, GrantSpec::Capability { name } if name == PROCESS_RUN);
-    if result.grants.iter().any(runs) {
+    if grants.iter().any(runs) {
         programs.extend(self::programs(&manifest).map(str::to_owned));
     }
     Ok(Release {
         target,
         surface,
         programs,
-        grants: result.grants,
+        grants,
         implementations,
         swift_pins,
         protocol_routes,
@@ -563,7 +650,20 @@ pub fn release_record(
     target: Target,
     providers: LinkedCalls,
 ) -> Result<Option<Release>, String> {
-    if providers.is_empty() && recorded_providers(plan, target).next().is_none() {
+    release_with_bundles(app, plan, target, providers, None)
+}
+
+pub fn release_with_bundles(
+    app: &Path,
+    plan: &exact_plan::Plan,
+    target: Target,
+    providers: LinkedCalls,
+    bundles: Option<&mut IosBundles>,
+) -> Result<Option<Release>, String> {
+    if bundles.is_none()
+        && providers.is_empty()
+        && recorded_providers(plan, target).next().is_none()
+    {
         if !target.is_apple() {
             return Ok(None);
         }
@@ -579,12 +679,12 @@ pub fn release_record(
             return Ok(None);
         }
     }
-    inspect_selected(app, plan, target, providers).map(Some)
+    inspect_selected(app, plan, target, providers, bundles).map(Some)
 }
 
 /// The empty candidate remains inspectable when an update removes its last use.
 pub fn inspect(app: &Path, plan: &exact_plan::Plan, target: Target) -> Result<Release, String> {
-    inspect_selected(app, plan, target, vec![])
+    inspect_selected(app, plan, target, vec![], None)
 }
 
 /// Check an app's call provider before the Apple builder links the platform
@@ -600,7 +700,7 @@ pub fn check_ios_calls(app: &Path, plan: &exact_plan::Plan) -> Result<(), String
         .then(|| (calls::schema(), BTreeMap::new()))
         .into_iter()
         .collect();
-    selected_release(app, plan, Target::Ios, "calls", &packages, providers).map(drop)
+    selected_release(app, plan, Target::Ios, "calls", &packages, providers, None).map(drop)
 }
 
 fn inspect_selected(
@@ -608,6 +708,7 @@ fn inspect_selected(
     plan: &exact_plan::Plan,
     target: Target,
     providers: LinkedCalls,
+    bundles: Option<&mut IosBundles>,
 ) -> Result<Release, String> {
     let packages = recorded_providers(plan, target)
         .collect::<BTreeSet<_>>()
@@ -617,11 +718,20 @@ fn inspect_selected(
     let id = manifest["app"]["id"]
         .as_str()
         .or_else(|| manifest["id"].as_str())
+        .or_else(|| bundles.as_ref().map(|b| b.app_id.as_str()))
         .ok_or("set app.id in app.json; a release record needs it")?;
     if target == Target::Ios {
         ios_background_audio(&manifest, packages.iter().copied(), plays_media(plan))?;
     }
-    selected_release(app, plan, target, id, &packages, providers)
+    selected_release(
+        app,
+        plan,
+        target,
+        &id.to_owned(),
+        &packages,
+        providers,
+        bundles,
+    )
 }
 
 /// Keep each provider's schema, grants and reachable symbols bound to the same executable.
@@ -675,6 +785,6 @@ pub fn linux_providers(
             (schema.clone(), BTreeMap::from([implementation]))
         })
         .collect();
-    let release = inspect_selected(app, plan, Target::Linux, providers)?;
+    let release = inspect_selected(app, plan, Target::Linux, providers, None)?;
     Ok((release, standard))
 }

@@ -28,6 +28,7 @@ pub(super) fn resolve_packages(
     app: &Path,
     target: Target,
     mut result: Packages,
+    bundles: Option<&mut local::IosBundles>,
 ) -> Result<Packages, ViewRefusal> {
     let mut seen = BTreeMap::new();
     check_unbound_calls(plan)?;
@@ -386,7 +387,7 @@ pub(super) fn resolve_packages(
         let manifest = contract::Manifest::read(app)?;
         exact_apple_stamp::classify::check_call_audio(plan, &manifest.json)?;
     }
-    if let Some(record) = local::release_record(app, plan, target, calls)? {
+    if let Some(record) = local::release_with_bundles(app, plan, target, calls, bundles)? {
         if record.remote_notification {
             result
                 .background_modes

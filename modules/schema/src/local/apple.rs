@@ -614,7 +614,14 @@ pub fn apple_access(
             let host = target.as_str();
             if !manifest["host"][host]["appGroups"]
                 .as_array()
-                .is_some_and(|ids| ids.iter().any(|id| id == group))
+                .is_some_and(|ids| {
+                    ids.iter().any(|entry| {
+                        entry == group
+                            || target == Target::Ios
+                                && entry["id"] == group
+                                && entry["module"] == id
+                    })
+                })
             {
                 return Err(format!(
                     "{id} needs {name}. Add \"{group}\" to host.{host}.appGroups in app.json, for example \"appGroups\": [\"{group}\"]."

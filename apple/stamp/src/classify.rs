@@ -32,7 +32,7 @@ mod nodes;
 mod selection;
 pub use links::*;
 pub use nodes::*;
-use selection::classify_and_compile;
+pub use selection::classify_and_compile;
 pub use selection::classify_selection;
 pub(crate) use selection::compile_selection;
 
@@ -165,7 +165,7 @@ pub struct ClassifyRequest<'a> {
     pub keeps_secrets: bool,
 }
 
-pub(crate) struct ClassifiedCompiled {
+pub struct ClassifiedCompiled {
     pub classification: PlanClassification,
     pub manifest: contract::Manifest,
     pub plan: Plan,

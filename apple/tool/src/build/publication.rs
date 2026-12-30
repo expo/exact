@@ -454,6 +454,7 @@ pub(super) fn declared_extensions(
     share_reads_secrets: bool,
     compiled: Vec<super::extensions::Compiled>,
     sdk: exact_apple_stamp::SdkTarget,
+    development: bool,
 ) -> crate::sign::Extensions {
     use crate::sign::Extension;
     let mut extensions = BTreeMap::new();
@@ -482,9 +483,8 @@ pub(super) fn declared_extensions(
         generated(widgets::EXTENSION, app.widget_extension(manifest));
     }
     for product in compiled {
-        // A compiled product does not inherit the containing app's grants.
         let entitlements =
-            Entitlements::new(&Default::default(), &product.id, sdk, true, false, false);
+            Entitlements::compiled_extension(manifest, &product.id, sdk, development);
         extensions.insert(
             product.path,
             Extension {

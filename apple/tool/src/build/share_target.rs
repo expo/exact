@@ -392,26 +392,61 @@ pub(super) fn handled(
     code: &ShareCode,
     account: bool,
 ) {
+    handler_keys(
+        info,
+        manifest,
+        identifier,
+        &code.origins,
+        &code.secrets,
+        account,
+    );
+}
+
+impl Handler {
+    pub(super) fn requirements(
+        &self,
+        info: &mut Value,
+        manifest: &contract::Manifest,
+        id: &str,
+        account: bool,
+    ) -> std::collections::BTreeSet<String> {
+        handler_keys(info, manifest, id, &self.origins, &self.secrets, account);
+        self.origins
+            .iter()
+            .map(|origin| format!("net.fetch {origin}"))
+            .chain(
+                self.secrets
+                    .iter()
+                    .map(|name| format!("secret.keep {name}")),
+            )
+            .collect()
+    }
+}
+
+fn handler_keys(
+    info: &mut Value,
+    manifest: &contract::Manifest,
+    identifier: &str,
+    origins: &[String],
+    secrets: &[String],
+    account: bool,
+) {
     info["ExactShareHandler"] = manifest.json["share_target"]["handle"].clone();
     info["ExactShareField"] = manifest.json["share_target"]["params"]["text"].clone();
-    if !code.origins.is_empty() {
-        info["ExactShareOrigins"] = json!(code.origins);
+    if !origins.is_empty() {
+        info["ExactShareOrigins"] = json!(origins);
     }
-    if !code.secrets.is_empty() {
-        info["ExactShareSecrets"] = json!(code.secrets);
+    if !secrets.is_empty() {
+        info["ExactShareSecrets"] = json!(secrets);
         info["ExactShareSecretService"] = json!(format!("{identifier}/exact.secrets"));
         if let Some(name) = manifest.json["auth"]["secret"]
             .as_str()
-            .filter(|name| account && code.secrets.iter().any(|kept| kept == name))
+            .filter(|name| account && secrets.iter().any(|kept| kept == name))
         {
             info["ExactShareSession"] = json!([name, session_slot(name)]);
         }
     }
-    if code
-        .origins
-        .iter()
-        .any(|origin| origin.starts_with("http:"))
-    {
+    if origins.iter().any(|origin| origin.starts_with("http:")) {
         info["NSAppTransportSecurity"] = json!({"NSAllowsLocalNetworking": true});
     }
 }
