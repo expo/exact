@@ -783,6 +783,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         js.push_str(&href_helper(plan)?);
     }
     js.push_str(&crate::route_window::runtime(plan, census, false));
+    plan.facts.append_actions(&mut js);
     js.push_str(&census.view_functions.take());
     js.push_str("const view=()=>");
     js.push_str(&view);
