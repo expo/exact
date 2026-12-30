@@ -6,7 +6,7 @@ use crate::{
 use exact_gpu_device::*;
 use exact_gpu_metal::{LayerMemory, MetalDevice};
 use exact_uniform::{Layer, LayerKey, Memory, Plan, Renderer, Shape, Shows, Tile, Tiles};
-use objc2::rc::Retained;
+use objc2::{class, msg_send, rc::Retained, runtime::NSObject};
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGColorSpace;
 use objc2_quartz_core::{
@@ -71,6 +71,7 @@ impl Gpu {
                 idle: vec![],
                 next: TILES,
                 leaving: vec![],
+                keeps: keeps(),
             },
             lent: HashMap::new(),
             returning: vec![],
@@ -228,6 +229,18 @@ struct Textures {
     /// Those whose memory the system may take once the window system no longer reads them, and when
     /// no layer showed them any more.
     leaving: Vec<(u32, Instant)>,
+    /// How many pixels of them are kept.
+    keeps: i64,
+}
+
+/// A thirty-second of the machine's memory. The system takes it before it takes any that is in use.
+fn keeps() -> i64 {
+    // SAFETY: Both are public in Foundation, which every app links, and have these types.
+    let memory: u64 = unsafe {
+        let info: Retained<NSObject> = msg_send![class!(NSProcessInfo), processInfo];
+        msg_send![&info, physicalMemory]
+    };
+    (memory / 32 / 4) as i64
 }
 
 struct Held {
@@ -276,6 +289,10 @@ struct Planning<'a> {
 }
 
 impl Memory for Planning<'_> {
+    fn keeps(&self) -> i64 {
+        self.textures.keeps
+    }
+
     fn target(&mut self, size: [u32; 2]) -> Handle<TextureView> {
         let textures = &mut *self.textures;
         let ready = |at: &u32| {

@@ -88,10 +88,7 @@ fn place_items(
     for (&ch, cell) in kids.iter().zip(cells) {
         let cs = tree.style(ch);
         // Another item can give the grid its baseline instead of this one.
-        if cs.grid_container.projected_subgrid
-            || cs.order != 0
-            || !matches!(cs.position, Position::Static | Position::Relative)
-        {
+        if cs.grid_container.projected_subgrid || cs.order != 0 || !in_flow(cs) {
             return None;
         }
         let Cell::At(row, start, end) = placer.next(&cs.grid_item)? else {

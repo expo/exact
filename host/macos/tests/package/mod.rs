@@ -247,9 +247,21 @@ impl Control {
     }
 
     pub(super) fn launch(executable: &Path, args: &[&str], socket: &str) -> Self {
+        Self::spawn(executable, &["--exact-background", socket], args)
+    }
+
+    pub(super) fn visible(executable: &Path) -> Self {
+        Self::spawn(
+            executable,
+            &["--exact-control-socket"],
+            &["--exact-appearance", "light"],
+        )
+    }
+
+    fn spawn(executable: &Path, flags: &[&str], args: &[&str]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let child = Command::new(executable)
-            .args(["--exact-background", socket])
+            .args(flags)
             .arg(dir.path().join("control"))
             .args(args)
             .spawn()

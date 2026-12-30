@@ -219,12 +219,11 @@ pub(crate) fn binding_inputs(
     // Keep instruction adjacency while traversing conditional derives. Pulling
     // one here could evaluate an untaken branch and change its refusal boundary.
     let mut lexical = false;
-    let mut pending = vec![(code, 0, &root)];
+    let mut pending = Vec::new();
     let mut seen = BTreeSet::new();
-    while let Some((code, offset, body)) = pending.pop() {
-        if !seen.insert((code.offset, code.len, offset)) {
-            continue;
-        }
+    let expand = root.conditional || scope.component_def.is_some();
+    let mut first = Some((code, 0, &root));
+    while let Some((code, offset, body)) = first.take().or_else(|| pending.pop()) {
         let index = |depth| {
             scope
                 .index(plan, depth + u64::from(offset))
@@ -260,16 +259,17 @@ pub(crate) fn binding_inputs(
                 }
                 Opcode::LoadDerive => {
                     let body = plan.derives[id as usize].body;
-                    if !effects(plan, body).nonliteral {
+                    // Branches and component bodies collect the reads directly.
+                    // Literal bodies already have an empty list of reads.
+                    if !expand && !effects(plan, body).nonliteral {
                         continue;
                     }
-                    if root.conditional
-                        || page_derive(plan, id as usize).is_some()
-                        || lazy_input(plan, id)
-                        || scope.component_def.is_some()
-                    {
-                        // A branch reads a dependency in its declaring scope. An arm
-                        // with no bound value contributes depth but no array entry.
+                    if expand || page_derive(plan, id as usize).is_some() || lazy_input(plan, id) {
+                        // Each derive has one declaring arm, so every path to it
+                        // from this caller uses the same offset.
+                        if !seen.insert(id) {
+                            continue;
+                        }
                         let owner = plan.derives[id as usize].owner;
                         let offset = if rows && owner.is_some() {
                             scope.owner_offset(plan, owner)?

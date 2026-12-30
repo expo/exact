@@ -576,8 +576,8 @@ impl Renderer {
         self.counters.bytes_uploaded += self.poses.finish(false, false);
     }
 
-    /// After a lost device: forgets every handle and rebuilds in `generation`. The
-    /// next frame makes everything again and writes every buffer whole. A later
+    /// Forgets every handle and rebuilds in `generation` after device loss.
+    /// Drain pending uploads before the next draw. A later
     /// [`Self::rebuild_for`] counts from the newest generation held, not this one.
     pub fn rebuild(&mut self, generation: u32) {
         if self.fault(RenderFault::RebuildKeepsHandles) {
@@ -595,8 +595,16 @@ impl Renderer {
         );
         self.target_format_fixed |= self.gpu.made_any();
         let msaa = self.gpu.next_samples();
+        for slot in &mut self.slots {
+            for image in &mut slot.registered.textures {
+                image.texture = None;
+            }
+            for geometry in &mut slot.registered.geometry {
+                geometry.replay();
+            }
+        }
         self.gpu = self.gpu.after(generation, transient);
-        self.gpu.queue_images(&self.slots);
+        self.gpu.queue_images(&mut self.slots);
         self.gpu.keep_samples(msaa);
         self.gpu.has_lit_post = has_lit_post;
         #[cfg(not(target_arch = "wasm32"))]

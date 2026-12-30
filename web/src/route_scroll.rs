@@ -244,7 +244,7 @@ if(saved||!restore&&!still)place(window,page?._offsets?.scrollLeft??left,page?._
   const node=document.getElementById(part);
   if(r.contains(node)&&routeVisible(node))node.scrollIntoView({behavior:'instant'});
 }/*}no-parts*//*}embed*//*}stack-hash*//*document-scroll{*/routePagesLeft=null;
-/*}else{*//*}document-scroll*/if(saved&&/*scroll-peers{*/!movedPanes&&/*}else{*//*}scroll-peers*/(scrollX!==/*control.window-reached*/))/*split-top{*/waiting=outside=true/*}else{*/waiting=true/*}split-top*/;/*split-top{*/scrollOutside=outside;routeScrollPreserved=waiting?skip:undefined;/*}else{*//*}split-top*/routeScrollWaiting=waiting?/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/:null;if(waiting){routeScrollObserver.observe(r,{subtree:true,childList:true,attributes:true,characterData:true});routeScrollObserver.observe(document.head,{childList:true});}});}
+/*}else{*//*}document-scroll*/if(saved&&/*scroll-peers{*/!movedPanes&&/*}else{*//*}scroll-peers*/(Math.abs(scrollX-left)>=1||Math.abs(scrollY-top)>=1))/*split-top{*/waiting=outside=true/*}else{*/waiting=true/*}split-top*/;/*split-top{*/scrollOutside=outside;routeScrollPreserved=waiting?skip:undefined;/*}else{*//*}split-top*/routeScrollWaiting=waiting?/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/:null;if(waiting){routeScrollObserver.observe(r,{subtree:true,childList:true,attributes:true,characterData:true});routeScrollObserver.observe(document.head,{childList:true});}});}
 function /*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/(/*scroll-peers{*/event/*}else{*//*}scroll-peers*/){/*scroll-peers{*/
  if(event&&scrollWait()){
    const pane=event.target.closest?.(/*split-top{*/scrollers/*}else{*//*retained-scroll{*/scrollers/*}else{*/routeScrollQuery/*}retained-scroll*//*}split-top*//*own-boxes*/);
@@ -525,7 +525,7 @@ pub(crate) fn scroll_session(
                 let name = choose(literal, "routeScrollQuery", "scrollers");
                 let selector = scroll_selector(plan, kinds, literal);
                 let runtime = format!("const {name}='{selector}';{SCROLL_RUNTIME}");
-                crate::list_window::route_restore(&runtime, keep_rows, document_window, split, task)?
+                crate::list_window::route_restore(&runtime, keep_rows, document_window, split)?
             },
             if keep_rows {
                 format!(
