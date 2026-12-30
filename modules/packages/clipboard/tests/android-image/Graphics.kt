@@ -18,6 +18,8 @@ class ColorSpace private constructor() {
 }
 
 class Bitmap(private val pixels: BufferedImage) {
+    val width get() = pixels.width
+    val height get() = pixels.height
     enum class CompressFormat { PNG }
 
     private var recycled = false

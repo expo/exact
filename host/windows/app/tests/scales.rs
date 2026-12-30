@@ -1,4 +1,4 @@
-//! Boxes that `scale` draws away from their layout, without motion (LLP 1271.005 D5).
+//! Boxes that transforms draw away from their layout, without motion (LLP 1271.005 D5).
 #![cfg(feature = "standard")]
 mod support;
 use exact_windows::{Button, Held, Input::*};
@@ -35,7 +35,7 @@ fn press(display: &mut Display, x: i32, y: i32) {
 }
 
 /// A box from (100, 50) to (140, 70), and a page that logs what it hears.
-fn page(scale: &str) -> String {
+fn page(style: &str) -> String {
     format!(
         r##"component App:
   state log = ""
@@ -52,7 +52,7 @@ fn page(scale: &str) -> String {
     n = value
   view:
     column width=400 height=400:
-      button testId="box" aria-label="Box" press=go pointerdown=down hover=over position="absolute" left=100 top=50 width=40 height=20 background-color="#ff0000" scale={scale}
+      button testId="box" aria-label="Box" press=go pointerdown=down hover=over position="absolute" left=100 top=50 width=40 height=20 background-color="#ff0000" {style}
       text log testId="log" position="absolute" top=200 left=0
       button press=clear testId="clear" position="absolute" top=300 left=0 width=40 height=20:
         text "x"
@@ -71,7 +71,7 @@ fn heard(display: &mut Display) -> String {
 
 #[test]
 fn a_box_grows_on_one_axis_and_takes_the_pointer_where_it_shows() {
-    let mut display = open(&page("\"2 1\""));
+    let mut display = open(&page("scale=\"2 1\""));
     assert_eq!(red(&display), Some([80, 50, 160, 70]));
     // The half that the scale added. The offset is in the box's own units.
     press(&mut display, 84, 60);
@@ -88,7 +88,7 @@ fn a_box_grows_on_one_axis_and_takes_the_pointer_where_it_shows() {
 
 #[test]
 fn a_scale_that_follows_state_moves_the_pixels_and_the_targets() {
-    let mut display = open(&page("`${n} 1`"));
+    let mut display = open(&page("scale=`${n} 1`"));
     let watch = display.targets().watch();
     for (n, shown) in [
         (1, Some([100, 50, 140, 70])),
@@ -232,4 +232,242 @@ fn a_picture_fills_its_scaled_box() {
     };
     assert_eq!(page("1"), (100, 139));
     assert_eq!(page("\"2 1\""), (80, 159));
+}
+
+#[test]
+fn the_awning_hangs_from_its_top_edge() {
+    let mut display = open(
+        r##"component App:
+  state log = ""
+  action go:
+    log = "hit"
+  view:
+    column width=400 height=400:
+      box position="absolute" left=100 top=50 width=200 height=80 transform="skewX(-3deg) scaleY(1.06)" transform-origin="50% 0" overflow="hidden":
+        button aria-label="Awning" width=240 height=80 flex-shrink=0 background-color="#ff0000" press=go
+      text log testId="log" position="absolute" top=250
+"##,
+    );
+    // The lower corners move 4.44 pixels left. The clip cuts off the extra 40 pixels.
+    for (y, left, right) in [(52, 100, 300), (132, 96, 296)] {
+        for x in [left + 1, right - 2] {
+            assert_eq!(pixel(&display, x, y), RED, "{x},{y}");
+        }
+        for x in [left - 2, right + 1] {
+            assert_ne!(pixel(&display, x, y), RED, "{x},{y}");
+        }
+    }
+    assert_ne!(pixel(&display, 150, 136), RED);
+    press(&mut display, 298, 132);
+    assert_eq!(display.host.text("log").unwrap_or_default(), "");
+    press(&mut display, 97, 132);
+    assert_eq!(display.host.text("log").unwrap(), "hit");
+}
+
+#[test]
+fn a_turn_moves_the_reader_bounds_and_hover_target() {
+    let source = page(r#"rotate=90 translate="30px 0""#);
+    let mut display = open(&source);
+    assert_eq!(red(&display), Some([140, 40, 160, 80]));
+    let watch = display.targets().watch();
+    send(&mut display, Expose);
+    let tree = watch.tree();
+    let r = tree.items.iter().find(|e| e.name == "Box").unwrap().bounds;
+    assert_eq!([r.x, r.y, r.w, r.h], [140, 40, 20, 40]);
+    send(&mut display, MouseMove(150, 45, NONE, Button::Up));
+    send(&mut display, MouseMove(120, 60, NONE, Button::Up));
+    assert_eq!(heard(&mut display), "in out");
+}
+
+#[test]
+fn the_same_matrix_moves_a_label_picture_and_drawing() {
+    const SOURCE: &str = r##"component App:
+  state shown = true
+  view:
+    column width=400 height=400 background-color="white":
+      column width=100 height=100 transform=(shown ? "matrix(1, 0, 0, 1, 120, 40)" : "none"):
+        text "Ink" width=100 height=30 color="black"
+        image "assets/sample.png" alt="Sample" width=100 height=30 object-fit="fill"
+        svg width=100 height=30 viewBox="0 0 100 30":
+          rect width=100 height=30 fill="#ff0000"
+"##;
+    check(open(SOURCE));
+    #[cfg(windows)]
+    check(support::painted(SOURCE, 96));
+}
+
+fn check(display: Display) {
+    let ink =
+        |x, y| (y..y + 30).any(|row| (x..x + 100).any(|col| pixel(&display, col, row) != 0xffffff));
+    for y in [0, 30, 60] {
+        assert!(!ink(0, y), "row {y}");
+        assert!(ink(120, y + 40), "row {y}");
+    }
+    assert_eq!(pixel(&display, 170, 115), RED);
+}
+
+#[test]
+fn a_turned_button_leaves_its_empty_corner_to_the_button_below() {
+    let source = page("rotate=45").replace(
+        "      button testId=\"box\"",
+        r#"      button "Below" press=go pointerdown=down position="absolute" left=90 top=30 width=60 height=60
+      button testId="box""#,
+    );
+    let mut display = open(&source);
+    assert_ne!(pixel(&display, 102, 76), RED);
+    send(&mut display, MouseMove(102, 76, NONE, Button::Up));
+    press(&mut display, 102, 76);
+    assert_eq!(heard(&mut display), "down 12,46 at 102,76 press 12,46");
+    press(&mut display, 120, 60);
+    assert_eq!(heard(&mut display), "down 20,10 at 120,60 in press 20,10");
+}
+
+#[test]
+fn a_turned_label_toggles_only_inside_its_edges() {
+    let mut display = open(
+        r#"component App:
+  state on = false
+  action flip(value: bool):
+    on = value
+  view:
+    column width=400 height=400:
+      label position="absolute" left=100 top=100 width=100 height=30 rotate=45:
+        input type="checkbox" checked=on change=flip width=16 height=16
+        text "Ready"
+      text `${on}` testId="on" position="absolute" top=300 left=0
+"#,
+    );
+    press(&mut display, 110, 150);
+    assert_eq!(display.host.text("on").unwrap(), "false");
+    press(&mut display, 165, 130);
+    assert_eq!(display.host.text("on").unwrap(), "true");
+}
+
+#[test]
+fn a_turn_bounds_only_the_visible_part_of_each_button() {
+    let mut display = open(
+        r#"component App:
+  view:
+    column width=400 height=400:
+      box position="absolute" left=100 top=100 width=100 height=100 overflow="hidden" rotate=45:
+        button aria-label="Half" position="absolute" left=60 top=0 width=80 height=40
+        button aria-label="Gone" position="absolute" left=105 top=0 width=80 height=40 testId="gone"
+"#,
+    );
+    let watch = display.targets().watch();
+    send(&mut display, Expose);
+    let tree = watch.tree();
+    let bounds = |name| tree.items.iter().find(|e| e.name == name).unwrap().bounds;
+    let r = bounds("Half");
+    assert_eq!([r.x, r.y, r.w, r.h], [164, 121, 57, 58]);
+    let r = bounds("Gone");
+    assert!(r.w == 0 || r.h == 0, "{r:?}");
+    let id = display.host.find("gone").unwrap();
+    let c = display
+        .host
+        .presented()
+        .unwrap()
+        .controls
+        .iter()
+        .find(|c| c.node == id)
+        .unwrap();
+    assert!(c.rect.intersect(c.clip).is_empty());
+}
+
+#[test]
+fn reversing_a_turn_retires_queued_presses_in_the_same_bounds() {
+    let mut display = open(&page("rotate=(n == 2 ? 45 : -45)"));
+    let down = display.targets().capture(MouseDown(120, 60, NONE));
+    click(&mut display, "set-1");
+    display.deliver(down, |frame, _| Ok(frame)).unwrap();
+    send(&mut display, MouseUp(120, 60, NONE));
+    assert!(!heard(&mut display).contains("press"));
+}
+
+#[test]
+fn a_choice_of_origins_moves_the_hinge() {
+    let mut display = open(&page(
+        r#"rotate=90 transform-origin=(n == 2 ? "50% 0" : "50% 50%")"#,
+    ));
+    assert_eq!(red(&display), Some([100, 30, 120, 70]));
+    click(&mut display, "set-1");
+    assert_eq!(red(&display), Some([110, 40, 130, 80]));
+}
+
+#[test]
+fn a_turned_link_reports_offsets_from_the_line_pressed() {
+    let source = |angle| {
+        format!(
+            r#"component App:
+  state log = ""
+  action go(e: MouseEvent):
+    log = `${{e.offsetY}}`
+  view:
+    column width=400 height=400:
+      box position="absolute" left=150 top=50 width=110 height=200 rotate={angle} transform-origin="0 0":
+        text width=110:
+          text "one two three four five six seven eight" press=go role="button" testId="link"
+      text log testId="log" position="absolute" top=300
+"#
+        )
+    };
+    let flat = open(&source(0));
+    let id = flat.host.find("link").unwrap();
+    let lines: Vec<_> = flat
+        .host
+        .presented()
+        .unwrap()
+        .controls
+        .iter()
+        .filter(|c| c.node == id)
+        .map(|c| c.rect)
+        .collect();
+    let line = lines[1];
+    let mut display = open(&source(45));
+    let x = (line.x + line.w / 2 - 150) as f32;
+    let y = (line.y + line.h / 2 - 50) as f32;
+    let turn = |n: f32| (n * std::f32::consts::FRAC_1_SQRT_2).round() as i32;
+    press(&mut display, 150 + turn(x - y), 50 + turn(x + y));
+    let offset: f32 = display.host.text("log").unwrap().parse().unwrap();
+    assert!(
+        (offset - (line.h / 2) as f32).abs() < 1.,
+        "{offset} {lines:?}"
+    );
+}
+
+#[test]
+fn opposite_turns_restore_the_reader_bounds() {
+    let mut display = open(
+        r#"component App:
+  view:
+    box width=100 height=100 rotate=45:
+      button aria-label="Box" position="absolute" left=30 top=40 width=40 height=20 rotate=-45
+"#,
+    );
+    let watch = display.targets().watch();
+    send(&mut display, Expose);
+    let tree = watch.tree();
+    let r = tree.items.iter().find(|e| e.name == "Box").unwrap().bounds;
+    assert_eq!([r.x, r.y, r.w, r.h], [30, 40, 40, 20]);
+}
+
+#[test]
+fn a_rounded_clip_leaves_the_corner_to_the_button_below() {
+    let source = page("").replace("      button testId=\"box\"", r#"      button "Below" press=go position="absolute" left=80 top=30 width=80 height=60
+      box position="absolute" left=100 top=50 width=40 height=20 rotate=90 overflow="hidden" border-radius=10:
+        button testId="box""#).replace("hover=over position=\"absolute\" left=100 top=50","hover=over");
+    let mut display = open(&source);
+    assert_ne!(pixel(&display, 111, 41), RED);
+    press(&mut display, 111, 41);
+    assert_eq!(heard(&mut display), "press 31,11");
+    press(&mut display, 120, 60);
+    assert!(heard(&mut display).contains("down"));
+}
+
+#[test]
+fn a_literal_calculation_follows_the_window_size() {
+    let mut display = open(&page(r#"translate="0 min(50vh, 320px)""#));
+    assert_eq!(pixel(&display, 120, 260), RED);
+    send(&mut display, Size(400, 200));
+    assert_eq!(pixel(&display, 120, 160), RED);
 }

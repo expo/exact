@@ -517,7 +517,7 @@ impl<const SELECT: u32> crate::publication::Sites<SELECT> {
 
 #[cfg(all(exact_native, exact_box_transforms))]
 fn box_list(p: &exact_core_plan::paint::PaintInputs<'_>) -> Option<[f32; 6]> {
-    p.matrix.or_else(|| {
+    p.matrix().or_else(|| {
         p.animations
             .iter()
             .flat_map(|entries| entries.iter())
@@ -796,7 +796,7 @@ pub(super) fn keyframe_anim_row(
                 transform_stops: e.transform_stops,
                 #[cfg(exact_box_transforms)]
                 transforms: e
-                    .samples(paint.transform_list)
+                    .samples(paint.transform_list.map(|list| list.text.as_ref()))
                     .iter()
                     .map(|s| s.map(f32::from_bits))
                     .collect(),
