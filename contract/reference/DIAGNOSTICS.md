@@ -13063,7 +13063,7 @@ failed to set deterministic preview clock: …
 Give setup once as `setup="words/threeWords"` for modules/words/previews/threeWords.swift.
 Swift preview setup requires exact dev ios --preview on a Simulator or exact dev macos --preview. Remove setup to use sample props on this host.
 preview option `height` must be a finite positive number
-preview option `now` must be a finite epoch millisecond number
+preview option `now` must be Unix milliseconds in years 1 through 9999
 preview option `reduced-motion` must be a boolean (`true` or `false`)
 preview option `scheme` must be `"light"` or `"dark"`
 preview option `text-scale` must be a finite positive number
