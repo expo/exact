@@ -1355,3 +1355,28 @@ component App:
         refuses("build ios --sdk simulator", "`showFile`");
     }
 }
+
+#[test]
+fn windows_checks_the_executable_resources() {
+    let check = |version: &str, src: &str| {
+        run_with_manifest(
+            "check windows",
+            Some(json!({
+                "app": {"id": "org.example.meter", "name": "Meter", "version": version},
+                "icons": [{"src": src}]
+            })),
+        )
+    };
+    assert_eq!(check("65535.2.3", "icon.png").exit_code, 0);
+    for (out, field) in [
+        (check("65536.2.3", "icon.png"), "app.version"),
+        (check("2.3.4", "missing.png"), "missing.png"),
+    ] {
+        assert_eq!(out.exit_code, 1, "{field}");
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(field)),
+            "{:?}",
+            out.findings
+        );
+    }
+}

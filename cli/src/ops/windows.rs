@@ -17,6 +17,7 @@ use std::{
 };
 
 pub(super) mod providers;
+mod resources;
 use stage::Surfaces;
 
 #[derive(Default)]
@@ -136,6 +137,14 @@ pub(super) fn check(root: &Path, map: &contract::SourceMap, plan: &Plan) -> Vec<
         }
         Err(refusals) => refusals,
     };
+    if let Some((manifest, _)) = map.admitted_manifest() {
+        let checked = manifest
+            .version()
+            .map(resources::numbers)
+            .transpose()
+            .and_then(|_| resources::icon(root, manifest));
+        refusals.extend(checked.err().map(api::Refusal::from));
+    }
     refusals.extend(api::Art::collect(root, plan).err().unwrap_or_default());
     refusals.extend(unnamed.or(streams.err()).map(api::Refusal::from));
     refusals
@@ -508,6 +517,18 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
     fs::create_dir(&built).map_err(|e| e.to_string())?;
     let (host, _) = package.host(&request.cwd, tool, release, &built)?;
     let program = stamp(&package, &host, &built)?;
+    #[cfg(windows)]
+    if release {
+        let manifest = contract::Manifest::read(&request.cwd)?;
+        if manifest.version().unwrap_or("0.0.0") != package.app.version {
+            return Err("app.version changed during the Windows build. Build again.".into());
+        }
+        resources::write(
+            &program,
+            manifest.version(),
+            resources::icon(&request.cwd, &manifest)?,
+        )?;
+    }
     let program = program.file_name().unwrap().to_owned();
     let bundle = output.join(&name);
     let made = release.then(|| zip(&built)).transpose()?;
