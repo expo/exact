@@ -42,10 +42,12 @@ pub struct NativeReason {
     pub key: Option<String>,
 }
 
+pub const STANDALONE_BUILD: &str = "For a standalone build use `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. To sign a development build locally on macOS, use `exact build ios --sdk device --sign-identity ID --provisioning-profile FILE` with one profile per bundle.";
+
 pub fn standalone_sdk(sdk: Option<&str>, device_build: bool) -> Result<SdkTarget, String> {
     let sdk = SdkTarget::parse(sdk.unwrap_or("simulator")).map_err(|e| e.message)?;
     if (sdk == SdkTarget::Device) != device_build {
-        return Err("For a standalone build use `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. To sign a development build with WidgetKit or a share extension, use `exact build ios --sdk device --sign-identity ID --provisioning-profile FILE` with one profile per bundle.".into());
+        return Err(STANDALONE_BUILD.into());
     }
     Ok(sdk)
 }
@@ -70,7 +72,9 @@ pub fn standalone_plan(
     .any(|key| request.arg(key).is_some())
         || request.flag("dmg")
     {
-        return Err("Standalone builds use the app.json identity. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device bundle separately.".into());
+        return Err(format!(
+            "Standalone builds use the app.json identity. {STANDALONE_BUILD}"
+        ));
     }
     let release = request.flag("release");
     let flavor = if release { "release" } else { "development" };

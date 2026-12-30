@@ -125,6 +125,8 @@ impl Ends {
     /// Answer for each motion that is over.
     pub fn report(&mut self, engine: &Engine, boxes: &HashMap<u64, Moved>) {
         let mut started = std::mem::take(&mut self.started);
+        // What starts between two frames belongs to no update, so no action awaits it.
+        started.retain(|s| s.revision.is_some());
         started.retain_mut(|s| {
             if !s.cut && !s.left.is_empty() {
                 let playing = tracks(engine, s.key, boxes.get(&s.key));
