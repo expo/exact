@@ -209,6 +209,8 @@ pub(super) fn engine<C: crate::Sources>(
                 .map_err(|_| "presenter stopped")?;
             done.recv().map_err(|_| "presenter stopped")?
         };
+        #[cfg(feature = "authored-tests")]
+        let mut releases = 0;
         let mut input = targets.capture(Input::Tick);
         let mut pending = None;
         let mut minimized = false;
@@ -289,6 +291,10 @@ pub(super) fn engine<C: crate::Sources>(
             if let (Input::Expose, Some(player)) = (&input.input, &playback) {
                 player.expose();
             }
+            #[cfg(feature = "authored-tests")]
+            if matches!(input.input, Input::Up(..) | Input::MouseUp(..)) {
+                releases += 1;
+            }
             let running = if cfg!(feature = "quads") {
                 let animation = app.animation.as_mut().map(|a| (a, start.elapsed()));
                 display.composed_text(input, animation, &show)?
@@ -299,6 +305,8 @@ pub(super) fn engine<C: crate::Sources>(
             };
             #[cfg(feature = "shell")]
             {
+                #[cfg(feature = "authored-tests")]
+                observations::publish(&display, handle, releases)?;
                 shell::point(handle, &targets, display.host.cursor());
                 if let Some(opened) = opened.take() {
                     opened(shell::Window::new(handle));

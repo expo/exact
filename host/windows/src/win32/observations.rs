@@ -1,0 +1,43 @@
+//! Only the test program publishes the window and its painted targets.
+use display::frame::Grid;
+use std::{fs, path::PathBuf};
+
+pub(super) fn publish<C: crate::Sources>(
+    display: &crate::Display<C>,
+    window: usize,
+    releases: usize,
+) -> Result<(), String> {
+    let host = &display.host;
+    let Some(frame) = host.presented().filter(|_| !host.stale()) else {
+        return Ok(());
+    };
+    let grid = Grid::new(host.size(), display.view.shown);
+    let mut targets = Vec::new();
+    for place in &frame.places {
+        let Some(id) = host
+            .companion()
+            .nodes
+            .get(&place.node)
+            .filter(|m| !m.secure)
+            .and_then(|m| m.test_id.as_deref())
+        else {
+            continue;
+        };
+        let bounds = grid.rect(place.rect.intersect(place.clip));
+        if bounds.is_empty() {
+            continue;
+        }
+        let text = host
+            .snapshot()
+            .row::<exact_scene::Text>(place.node)
+            .map(|(_, text)| text);
+        targets.push((id, bounds.x + bounds.w / 2, bounds.y + bounds.h / 2, text));
+    }
+    let bytes = serde_json::to_vec(&(window, releases, targets)).map_err(|e| e.to_string())?;
+    let dir =
+        PathBuf::from(std::env::var_os("EXACT_TEST_DIRECTORY").ok_or("missing test directory")?);
+    let next = dir.join("next");
+    fs::write(&next, bytes)
+        .and_then(|()| fs::rename(next, dir.join("shown")))
+        .map_err(|e| e.to_string())
+}

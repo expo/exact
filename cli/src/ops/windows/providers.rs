@@ -67,12 +67,21 @@ pub(super) fn collect(
     plan: &Plan,
     app: &mut api::App,
 ) -> Result<Option<Stage>, String> {
+    stage(root, plan, app, false)
+}
+
+pub(super) fn stage(
+    root: &Path,
+    plan: &Plan,
+    app: &mut api::App,
+    testing: bool,
+) -> Result<Option<Stage>, String> {
     let uniform = uniform(root)?;
     // A page can link a module's view and call none of its functions.
     let modules = !plan.modules.is_empty() || !plan.views.is_empty();
     if uniform {
         drawn(plan)?;
-    } else if !modules && plan.surfaces.is_empty() {
+    } else if !testing && !modules && plan.surfaces.is_empty() {
         return Ok(None);
     }
     let mut stage = Stage::default();
@@ -286,7 +295,7 @@ fn digest(path: &Path) -> Result<[u8; 32], String> {
 pub(super) fn link(
     root: &Path,
     (stage, plan, surfaces): (&Stage, &Plan, Option<&super::Surfaces>),
-    (app, runner): (&api::App, api::Runner),
+    (app, runner, testing): (&api::App, api::Runner, bool),
     release: bool,
     cargo: &Path,
     output: &Path,
@@ -345,6 +354,9 @@ pub(super) fn link(
         key: key(&source)?,
     };
     sdk.build(&stage, cargo, release, (PROGRAM, output), |cargo| {
+        if testing {
+            cargo.args(["--features", "exact-windows-app/authored-tests"]);
+        }
         // The program then runs on a computer without the C runtime's installer. Every crate
         // gets the flag, because some compile C or C++ for the same runtime.
         let more = if uniform { UNIFORM_FLAGS } else { "" };
@@ -365,6 +377,7 @@ fn program(
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
     let (feature, variant) = match runner {
+        api::Runner::Plain => ("standard", "Plain"),
         api::Runner::Script => ("script", "Script"),
         api::Runner::Web => ("web", "Web"),
         api::Runner::Streams => ("streams", "Streams"),

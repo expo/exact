@@ -2233,6 +2233,7 @@ dependencies = [
  "toml",
  "url",
  "wat",
+ "windows-sys 0.61.2",
  "zlib-rs",
 ]
 

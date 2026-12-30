@@ -693,3 +693,43 @@ fn mac_signing_files_are_environment_failures() {
         assert_eq!(envelope["findings"][0]["id"], "build.signing-unavailable");
     }
 }
+
+#[cfg(windows)]
+#[test]
+#[ignore = "set EXACT_WINDOWS_METER to surface-meter with a Windows host and canvas width 320"]
+fn seeded_windows_tap_reaches_the_rust_meter() {
+    let app = std::env::var_os("EXACT_WINDOWS_METER").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("meter.test.contract");
+    std::fs::write(
+        &file,
+        r#"test "surface":
+  tap "meter"
+  expect text "taps" == "Taps 1"
+test "missed surface":
+  tap "high"
+  expect text "level" == "Level 0.75"
+  expect text "taps" == "Taps 1"
+"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["test", "windows"])
+        .arg(file)
+        .current_dir(app)
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    assert!(
+        text.contains("2 tests, 1 failed")
+            && text.contains("missed surface")
+            && text.contains("Taps 0")
+            && !text.contains("unknown"),
+        "{text}"
+    );
+}

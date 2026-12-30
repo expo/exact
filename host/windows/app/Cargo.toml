@@ -61,6 +61,7 @@ bench = false
 test = false
 
 [features]
+authored-tests = ["exact-windows/authored-tests"]
 picture-cache = ["standard", "exact-windows/picture-cache", "exact-windows-api/picture-cache"]
 clipboard-image = ["modules", "exact-windows/clipboard-image"]
 canvas-capture = ["surfaces", "exact-windows/canvas-capture"]

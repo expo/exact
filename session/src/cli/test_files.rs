@@ -265,6 +265,7 @@ fn hosted(
         let cases: Vec<_> = cases.collect();
         let rows: Vec<_> = match driver {
             Driver::Web(publish) => web_test::run(publish, &file.app, &cases, findings).collect(),
+            Driver::Windows(publish) => windows_test::run(publish, &file.app, &cases, findings),
             Driver::Ios(launch) => ios_test::run(launch, &file.app, &cases, findings),
         };
         let mut results = rows.into_iter();
@@ -607,6 +608,20 @@ mod tests {
     fn places(outcome: &Outcome) -> Vec<(&str, usize)> {
         let ranges = outcome.findings.iter().map(|f| f.range.as_ref().unwrap());
         ranges.map(|r| (r.file.as_str(), r.line)).collect()
+    }
+
+    #[test]
+    fn windows_rejects_an_unsupported_step_before_publishing_the_app() {
+        let suite = r#"test "crop"
+  tap "meter"
+  remember screenshot "meter" at 144 12 size 32 24 as before
+"#;
+        let dir = folder(&[("app.contract", APP), ("app.test.contract", suite)]);
+        let mut command = request(dir.path(), &[]);
+        command.host = Some("windows");
+        let result = windows_test(&command, |_, _| panic!("published an unsupported case"));
+        assert_eq!(places(&result), [("app.test.contract", 3)]);
+        assert!(result.result["tests"][0]["unknown"].is_string());
     }
 
     #[test]

@@ -227,7 +227,10 @@ impl Watch {
 impl Viewport {
     /// Keep what a tree needs only while a client reads the page.
     pub(super) fn follow_readers<C: Sources>(&self, host: &mut Host<C>) {
-        host.keep_places(self.targets.tree.0.lock().unwrap().strong_count() > 0);
+        host.keep_places(
+            cfg!(feature = "authored-tests")
+                || self.targets.tree.0.lock().unwrap().strong_count() > 0,
+        );
     }
 
     /// Describe the frame that has just been shown, while `host` still holds it.
