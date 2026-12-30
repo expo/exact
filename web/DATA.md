@@ -226,7 +226,7 @@ For pasted files and pictures, bind `paste=pasted` to a `textarea`, a text `inpu
 
 While the promise from `pickFiles` is pending, the action has not run. It never runs if its element leaves the page or the login changes first.
 
-To preview a picked file, return `URL.createObjectURL(file)` as its `path` and bind that value to an `image`, `video` or `audio` source. For streaming playback, the module can return `URL.createObjectURL(mediaSource)` for a `video` or `audio` element. Call `URL.revokeObjectURL(url)` when the app no longer needs the URL. Links and literal sources in Contract refuse `blob:` URLs.
+To preview a picked file, return `URL.createObjectURL(file)` as its `path` and bind that value to an `image`, `video` or `audio` source. If `pickFiles` in `app.ts` stored the file with `import.meta.storage.fs`, it can return the `app:` path instead. The page then shows the stored file until it closes or the login changes. A page opened later refuses that path. For streaming playback, the module can return `URL.createObjectURL(mediaSource)` for a `video` or `audio` element. Call `URL.revokeObjectURL(url)` when the app no longer needs the URL. Links and literal sources in Contract refuse `blob:` URLs.
 
 Set `fn.pure = true` on a source method only if it computes its result from its arguments and has no side effects. Once the app module loads, the host can run an ordinary marked read before commit and discard its result on rollback. Paged reads and mutations still start after commit. For all three calls the host rejects streams and promises from marked methods before decoding the reply. Unmarked methods may return promises.
 

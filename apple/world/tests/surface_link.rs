@@ -61,8 +61,21 @@ impl Surface for Ear {
     }
     fn input(&mut self, input: Input<'_>, cx: &mut Cx) {
         let heard = match input {
+            Input::Pointer(p) if p.kind != exact_gpu_surface::PointerKind::Unknown => {
+                format!("{:?} {:?}", p.phase, p.kind)
+            }
             Input::Pointer(pointer) => format!("{:?}", pointer.phase),
+            Input::Wheel(w) if w.modifiers.control => "zoom".into(),
             Input::Wheel(wheel) => format!("wheel {}", wheel.delta[1]),
+            Input::Key(key) if !key.key.is_empty() => format!(
+                "{} {} {:?} {:?} {} {}",
+                key.code,
+                key.key,
+                key.text(),
+                key.modifiers,
+                key.down,
+                key.repeat
+            ),
             Input::Key(key) => key.code.into(),
             _ => "busy".into(),
         };
@@ -259,4 +272,198 @@ fn a_reader_wakes_a_surface_at_rest() {
     assert_eq!(rows.text, "📁abc");
     assert_eq!(rows.selected, Some(4..7));
     assert_eq!((rows.height, rows.top), (10.0, -1.5));
+}
+
+#[test]
+fn a_canvas_hears_text_and_shortcuts() {
+    use exact_apple_world::ffi::*;
+    // SAFETY: This mount has no layer or callbacks. All buffers live through the call.
+    let handle = unsafe {
+        mount_in(
+            &[EAR],
+            Some("ear"),
+            None,
+            std::ptr::null_mut(),
+            [8; 2],
+            1.,
+            0,
+            None,
+            None,
+        )
+    };
+    let next = || {
+        let mut bytes = vec![0; 65536];
+        let mut len = 0;
+        wait("input", || unsafe {
+            exact_world_take_message(handle, bytes.as_mut_ptr(), bytes.len(), &mut len)
+                .then(|| String::from_utf8(bytes[..len].to_vec()).unwrap())
+        })
+    };
+    let shift = Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    let control = Modifiers {
+        control: true,
+        ..Default::default()
+    };
+    let option = Modifiers {
+        alt: true,
+        ..Default::default()
+    };
+    let command = Modifiers {
+        meta: true,
+        ..Default::default()
+    };
+    let none = Modifiers::default();
+    for (code, usage, flags, chars, plain, key, typed, held) in [
+        (c"Digit1", 30, 1, c"!", c"1", "!", Some("!"), shift),
+        (c"KeyE", 8, 4, c"", c"e", "Dead", None, option),
+        (c"KeyC", 6, 2, c"\x03", c"c", "c", None, control),
+        (c"KeyE", 8, 0, c"é", c"e", "é", Some("é"), none),
+        (c"KeyO", 18, 4, c"ø", c"o", "ø", Some("ø"), none),
+        (c"KeyC", 6, 8, c"c", c"c", "c", None, command),
+        (c"Tab", 43, 1, c"\x19", c"\t", "Tab", None, shift),
+        (c"CapsLock", 0x39, 0, c"", c"", "CapsLock", None, none),
+        (c"F1", 0x3a, 0, c"\u{f704}", c"", "F1", None, none),
+        (c"F12", 0x45, 0, c"", c"", "F12", None, none),
+        (c"F13", 0x68, 0, c"", c"", "F13", None, none),
+        (c"F20", 0x6f, 0, c"", c"", "F20", None, none),
+        (c"Insert", 0x49, 0, c"\u{f727}", c"", "Insert", None, none),
+        (c"Home", 0x4a, 0, c"\u{f729}", c"", "Home", None, none),
+        (c"PageUp", 0x4b, 0, c"", c"", "PageUp", None, none),
+        (c"Delete", 0x4c, 0, c"\x7f", c"", "Delete", None, none),
+        (c"End", 0x4d, 0, c"", c"", "End", None, none),
+        (c"PageDown", 0x4e, 0, c"", c"", "PageDown", None, none),
+        (c"NumLock", 0x53, 0, c"", c"", "Clear", None, none),
+        (c"NumpadEnter", 0x58, 0, c"\r", c"", "Enter", None, none),
+        (c"NumpadAdd", 0x57, 0, c"+", c"+", "+", Some("+"), none),
+        (c"Numpad0", 0x62, 0, c"0", c"0", "0", Some("0"), none),
+        (c"NumpadDecimal", 0x63, 0, c",", c",", ",", Some(","), none),
+        (c"KeyA", 4, 0, c"\u{f700}", c"a", "Unidentified", None, none),
+        (c"KeyK", 14, 5, c"", c"K", "", Some(""), shift),
+        (
+            c"Digit1",
+            30,
+            5,
+            c"!",
+            c"!",
+            "!",
+            None,
+            Modifiers { alt: true, ..shift },
+        ),
+        (c"Digit1", 30, 5, c"⁄", c"!", "⁄", Some("⁄"), shift),
+        (c"KeyE", 8, 4, c"", c"e", "Dead", None, option),
+        (c"KeyE", 8, 0, c"é", c"e", "é", Some("é"), none),
+        (c"IntlHash", 0x32, 0, c"#", c"#", "#", Some("#"), none),
+        (c"F21", 0x70, 0, c"", c"", "F21", None, none),
+        (c"F24", 0x73, 0, c"", c"", "F24", None, none),
+        (
+            c"Space",
+            44,
+            4,
+            c"\u{a0}",
+            c" ",
+            "\u{a0}",
+            Some("\u{a0}"),
+            none,
+        ),
+        (c"Space", 44, 4, c" ", c" ", " ", None, option),
+        (c"KeyA", 4, 2, c"", c"", "Unidentified", None, control),
+        (c"KeyA", 4, 0, c"\x1f", c"", "Unidentified", None, none),
+        (c"AltLeft", 226, 4, c"", c"", "Alt", None, option),
+    ] {
+        for (name, hid) in [(code, 0), (c"", usage)] {
+            for (down, repeat) in [(true, false), (true, true), (false, false)] {
+                assert!(unsafe {
+                    exact_world_surface_key(
+                        handle,
+                        name.as_ptr(),
+                        hid,
+                        down,
+                        flags,
+                        chars.as_ptr(),
+                        plain.as_ptr(),
+                    )
+                });
+                let typed = if down { typed } else { None };
+                let code = code.to_str().unwrap();
+                assert_eq!(
+                    next(),
+                    format!("{code} {key} {typed:?} {held:?} {down} {repeat}")
+                );
+            }
+        }
+    }
+    let press = |down| unsafe {
+        exact_world_surface_key(
+            handle,
+            c"KeyA".as_ptr(),
+            0,
+            down,
+            0,
+            c"a".as_ptr(),
+            c"a".as_ptr(),
+        )
+    };
+    for _ in 0..2 {
+        assert!(press(true));
+        assert_eq!(next(), format!("KeyA a Some(\"a\") {none:?} true false"));
+        unsafe { exact_world_release_keys(handle) };
+        assert!(!press(false));
+        assert_eq!(next(), format!("KeyA a None {none:?} false false"));
+    }
+    unsafe { exact_world_wheel(handle, 255, false, false, 0., 0., 0., 1., 2) };
+    assert_eq!(next(), "zoom");
+    for (kind, name) in [(1, "Mouse"), (2, "Touch"), (3, "Pen")] {
+        for (phase, step) in [(0, "Down"), (2, "Up")] {
+            assert!(unsafe { exact_world_point(handle, phase, 0, kind, 0, 0, 0., 0., 0.) });
+            assert_eq!(next(), format!("{step} {name}"));
+        }
+    }
+    unsafe { exact_world_close(handle) };
+}
+
+#[test]
+fn a_release_after_focus_loss_or_hiding_passes_on() {
+    use exact_apple_world::ffi::*;
+    for loss in ["focus", "hide", "suspend"] {
+        // SAFETY: The headless mount and the strings live through each call.
+        unsafe {
+            let handle = mount_in(
+                &[EAR],
+                Some("ear"),
+                None,
+                std::ptr::null_mut(),
+                [8; 2],
+                1.,
+                0,
+                None,
+                None,
+            );
+            let key = |down| {
+                exact_world_surface_key(
+                    handle,
+                    c"KeyA".as_ptr(),
+                    0,
+                    down,
+                    0,
+                    c"a".as_ptr(),
+                    c"a".as_ptr(),
+                )
+            };
+            wait("ready", || {
+                exact_world_gamepad_ready(handle, &mut false).then_some(())
+            });
+            assert!(key(true));
+            match loss {
+                "focus" => assert!(exact_world_set_focus(handle, false)),
+                "hide" => exact_world_set_visible(handle, false),
+                _ => exact_world_set_suspended(handle, true),
+            }
+            let consumed = key(false);
+            exact_world_close(handle);
+            assert!(!consumed, "{loss}");
+        }
+    }
 }

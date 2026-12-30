@@ -75,8 +75,25 @@ impl Package<'_> {
             .arg(&obj);
             run(cc, "compile app.c")?;
             let _ = fs::remove_file(&library);
-            ar.arg("rcs").arg(&library).arg(&obj);
-            run(ar, "archive app.c")?;
+            if self.crate_type == crate::CrateType::Cdylib {
+                let (mut link, _) = c_compiler(self.target, self.env, &out_dir)?;
+                if self.target.contains("-apple-") {
+                    link.args(["-dynamiclib", "-O1"])
+                        .arg(&obj)
+                        .args([
+                            "-Wl,-adhoc_codesign",
+                            "-Wl,-exported_symbol,_exact_library_app",
+                            "-o",
+                        ])
+                        .arg(&library);
+                } else {
+                    link.arg("-shared").arg(&obj).arg("-o").arg(&library);
+                }
+                run(link, "link app.c")?;
+            } else {
+                ar.arg("rcs").arg(&library).arg(&obj);
+                run(ar, "archive app.c")?;
+            }
         } else {
             cc.arg(if release { "-O2" } else { "-O0" })
                 .args(["-Wl,--no-entry", "-Wl,--gc-sections"])

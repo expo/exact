@@ -2,7 +2,7 @@
 //! `apps/surface-meter`; the others draw by clearing alone.
 #![cfg(any(target_os = "linux", windows))]
 use exact_gpu_surface::*;
-use exact_linux_surface::ffi::Row;
+use exact_linux_surface::ffi::{Host, Row};
 use exact_linux_surface::{make, Again, Canvas};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
@@ -204,6 +204,100 @@ fn a_baked_shader_draws_at_the_size_of_the_canvas() {
     assert_eq!(same.0, None);
 }
 
+/// A window that counts how often it gets its context back.
+fn host(released: &AtomicUsize) -> Host {
+    use std::ffi::c_void;
+    #[cfg(windows)]
+    extern "C" fn refuse(_: *mut c_void, _: *const u8, _: usize) -> *mut c_void {
+        std::ptr::null_mut()
+    }
+    extern "C" fn signal(_: *mut c_void) {}
+    extern "C" fn release(count: *mut c_void) {
+        // SAFETY: The context is the counter of `host`, which outlives the session.
+        unsafe { &*count.cast::<AtomicUsize>() }.fetch_add(1, SeqCst);
+    }
+    Host {
+        context: std::ptr::from_ref(released).cast_mut().cast(),
+        signal,
+        #[cfg(windows)]
+        open_file: refuse,
+        release,
+    }
+}
+
+/// Says each key, wheel and pointer.
+struct Ear;
+impl Surface for Ear {
+    const PIPELINES: &'static [Pipeline] = &[];
+    fn new(_cx: &mut Cx) -> Result<Self, Refusal> {
+        Ok(Self)
+    }
+    fn device(&mut self, _gpu: &mut Gpu<'_>) -> Result<(), Refusal> {
+        Ok(())
+    }
+    fn input(&mut self, input: Input<'_>, cx: &mut Cx) {
+        let (said, held) = match input {
+            Input::Key(key) => (
+                format!("{} {} {}", key.code, key.key, key.down),
+                key.modifiers,
+            ),
+            Input::Wheel(wheel) => (format!("wheel {}", wheel.precise), wheel.modifiers),
+            Input::Pointer(p) => (format!("{:?} {:?}", p.phase, p.kind), p.modifiers),
+            _ => return,
+        };
+        let held = [held.shift, held.control, held.alt, held.meta].map(u8::from);
+        cx.send(format!("{said} {held:?}")).unwrap();
+    }
+    fn draw(&mut self, _view: &View, _gpu: &mut Gpu<'_>) -> Result<Next, Refusal> {
+        Ok(Next::Rest)
+    }
+}
+
+#[test]
+#[ignore = "requires SPIRV-Tools 2025.1 and a Vulkan device"]
+fn flags_carry_the_modifiers_the_device_and_the_precision() {
+    use exact_linux_surface::ffi::*;
+    let (released, mut told) = (AtomicUsize::new(0), Vec::new());
+    // SAFETY: One thread makes the calls in order, with texts and places that outlive them.
+    unsafe {
+        let session = open(rows::<Ear>(), "probe".as_ptr(), 5, host(&released));
+        for (down, flags, key) in [(true, 0b1001, "é"), (false, 0b0110, "")] {
+            let (code, len) = ("KeyE".as_ptr(), key.len());
+            exact_linux_surface_key_v1(session, 0, down, flags, code, 4, key.as_ptr(), len);
+        }
+        for (phase, flags) in [
+            (0, 0b0010),
+            (3, 0),
+            (0, 0b01_0100),
+            (3, 0b01_0000),
+            (0, 0b10_0000),
+        ] {
+            exact_linux_surface_point_v1(session, 0, 0, phase, 0, 0, flags, 1.0, 1.0, 0.0, 0.0);
+        }
+        exact_linux_surface_point_v1(session, 0, 1, 255, 0, 0, 0b01_1000, 1.0, 1.0, 0.0, 1.0);
+        let (mut picture, mut text, mut len) = (std::ptr::null(), std::ptr::null(), 0);
+        exact_linux_surface_frame_v1(session, 4, 4, 1.0, 0, PERIOD, &mut picture);
+        while exact_linux_surface_take_v1(session, 0, &mut text, &mut len) {
+            let text = std::slice::from_raw_parts(text, len);
+            told.push(String::from_utf8(text.to_vec()).unwrap());
+        }
+        exact_linux_surface_close_v1(session);
+    }
+    assert_eq!(
+        told,
+        [
+            "KeyE é true [1, 0, 0, 1]",
+            "KeyE é false [0, 1, 1, 0]",
+            "Down Mouse [0, 1, 0, 0]",
+            "Cancel Mouse [0, 0, 0, 0]",
+            "Down Touch [0, 0, 1, 0]",
+            "Cancel Touch [0, 0, 0, 0]",
+            "Down Pen [0, 0, 0, 0]",
+            "wheel true [0, 0, 0, 1]",
+        ]
+    );
+}
+
 /// Panics when a message says so, and when it drops.
 struct Falls;
 impl Surface for Falls {
@@ -235,31 +329,13 @@ impl Drop for Falls {
 #[ignore = "requires SPIRV-Tools 2025.1 and a Vulkan device"]
 fn a_panic_ends_the_surface_and_gives_its_reason() {
     use exact_linux_surface::ffi::*;
-    use std::ffi::c_void;
-    #[cfg(windows)]
-    extern "C" fn refuse(_: *mut c_void, _: *const u8, _: usize) -> *mut c_void {
-        std::ptr::null_mut()
-    }
-    extern "C" fn signal(_: *mut c_void) {}
-    extern "C" fn release(count: *mut c_void) {
-        // SAFETY: The context is the counter below.
-        unsafe { &*count.cast::<AtomicUsize>() }.fetch_add(1, SeqCst);
-    }
     let released = AtomicUsize::new(0);
     let rows = rows::<Falls>();
     let run = |name: &str, message: &str| {
-        let context = std::ptr::from_ref(&released).cast_mut().cast();
-        let host = Host {
-            context,
-            signal,
-            #[cfg(windows)]
-            open_file: refuse,
-            release,
-        };
         let mut told = Vec::new();
         // SAFETY: One thread makes the calls in order, with places that it owns.
         unsafe {
-            let session = open(rows, name.as_ptr(), name.len(), host);
+            let session = open(rows, name.as_ptr(), name.len(), host(&released));
             let mut picture = std::ptr::null();
             for _ in 0..2 {
                 exact_linux_surface_pass_v1(session, 0, 1, message.as_ptr(), message.len());
