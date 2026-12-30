@@ -347,6 +347,7 @@ pub(crate) struct Facts {
     pub(crate) scalar_decoder: Cell<bool>,
     pub(crate) array_decoder: Cell<bool>,
     pub(crate) flat_view: Cell<bool>,
+    /// Lists whose lowered keys or rows read a position.
     pub(crate) index_reads: RefCell<BTreeSet<RegionsId>>,
     pub(crate) parent_keys: RefCell<BTreeSet<RegionsId>>,
     /// Fields read from each enclosing row. A whole-row read records None.
