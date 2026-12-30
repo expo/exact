@@ -89,6 +89,8 @@ fn a_file_input_opens_from_an_action_and_its_mount_hears_the_answer() {
     assert_eq!(input.text, ".epub,image/*");
     assert_eq!(input.label, "Documents");
     assert_eq!(input.file.unwrap() & 32, 32, "several files");
+    let covered = input.flags & exact_android::FLAG_COVERED != 0;
+    assert!(covered && !input.inert, "hidden, and `showPicker` opens it");
 
     let day = node(&mirror, "day");
     for (button, input) in [("choose", docs), ("pick-day", day)] {
