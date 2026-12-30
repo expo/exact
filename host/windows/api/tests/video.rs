@@ -84,3 +84,17 @@ fn seeded_a_video_stays_out_of_what_the_player_cannot_follow() {
     app.uniform = true;
     assert!(refused(&clip, &app).contains("Remove `renderer`"));
 }
+
+#[test]
+fn seeded_a_media_event_belongs_on_the_video() {
+    let plan = page("video \"assets/a.mp4\" ended=next\n      button \"Go\" ended=next");
+    let errors = admit(&plan, &App::default()).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0]
+            .message
+            .contains("`ended` only from the app's `video`"),
+        "{errors:?}"
+    );
+    assert_eq!(errors[0].sites.len(), 1);
+}

@@ -532,7 +532,7 @@ Show the returned path in an `image`. Here `7` identifies the account. Give each
 
 ## Play part of a video
 
-Put one MP4 file of at most 64 MiB in `assets/`. Windows needs a decoder for the file. For example, use H.264. Write the path directly on one `video` in the main view. Give it a width and height. The video uses the same part of the window as pictures, so leave `image`, `svg`, `readImage` and `writeImage` out of this app. A box with a transform cannot hold the video, and an app with `"renderer": "uniform"` cannot play one.
+Put one MP4 file of at most 64 MiB in `assets/`. Windows needs a decoder for the file. For example, use H.264. Write the path directly on one `video` in the main view. Give it a width and height. The video uses the same part of the window as pictures, so leave `image`, `svg`, `readImage` and `writeImage` out of this app. A box with a transform cannot hold the video, and an app with `"renderer": "uniform"` or `pictureCache` cannot play one.
 
 ```contract
 component App:

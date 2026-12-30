@@ -987,15 +987,25 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         report.node(NodesId(index as u32), &node, &leaf);
     }
     for (index, handler) in plan.handlers.iter().enumerate() {
-        #[cfg(feature = "video")]
-        if video && MEDIA_EVENTS.contains(&handler.event) {
-            continue;
-        }
         if !EVENTS.contains(&handler.event) {
             let owner = plan
                 .nodes
                 .iter()
                 .position(|n| n.handlers.iter().any(|id| id.0 == index as u32));
+            #[cfg(feature = "video")]
+            if video && MEDIA_EVENTS.contains(&handler.event) {
+                let node = owner.map(|n| NodesId(n as u32));
+                if !node.is_some_and(|n| plan.node(n).node_type == NodeType::Video as u8) {
+                    report.refuse(
+                        format!(
+                            "Windows sends `{}` only from the app's `video`. Move it there.",
+                            handler.event.name()
+                        ),
+                        node.map(AdmissionSite::Node),
+                    );
+                }
+                continue;
+            }
             if cfg!(feature = "surfaces")
                 && handler.event == EventKind::Capture
                 && owner.is_some_and(|n| plan.node(NodesId(n as u32)).surface.is_some())
@@ -1292,7 +1302,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         }
     }
     #[cfg(feature = "picture-cache")]
-    if let Err(message) = app.check_picture_cache(plan, calls, frames) {
+    if let Err(message) = app.check_picture_cache(plan, calls, frames || video) {
         report.refuse(message, None);
     }
     if let Err(message) = app.check_id(plan) {
