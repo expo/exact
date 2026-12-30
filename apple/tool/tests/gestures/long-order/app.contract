@@ -1,0 +1,22 @@
+component App:
+  state rows = range(300).map(i => `r${i}`)
+  state downs = 0
+  state moved = "Ready"
+  action down:
+    downs = downs + 1
+  action drop(item: string, before: string?):
+    let rest = rows.filter(k => k != item)
+    let at = match before { case some(b) => rest.indexOf(b), case none => rest.length }
+    rows = rest.slice(0, at).concat([item]).concat(rest.slice(at))
+    moved = `${item} at ${at}, ${downs} downs`
+  view:
+    column width="100%" height="100%":
+      text moved testId="moved" height=30
+      list id="rows" virtualized=true flex=1 min-height=0 estimated-item-height=54 reorderdrop=drop:
+        for id in rows key=id:
+          row height=54 align-items="center" gap=12:
+            if id == "r3":
+              box role="button" pointerdown=down reorderFor="rows" touch-action="none" width=48 height=48 aria-label=`Move ${id}` testId=`grip-${id}`
+            else:
+              box role="button" reorderFor="rows" touch-action="none" width=48 height=48 aria-label=`Move ${id}` testId=`grip-${id}`
+            text id

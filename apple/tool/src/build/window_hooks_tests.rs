@@ -1256,9 +1256,12 @@ fn only_an_accent_that_follows_a_dial_links_the_windows_accent() {
 #[test]
 fn edit_reply_waits_for_its_frame_and_belongs_to_its_client() {
     let source = include_str!("../../../development/Listener.swift");
+    let location = &source[source.find("  var interactiveLocation:").unwrap()
+        ..source.find("  func openInteractive(").unwrap()];
     let method = &source
         [source.find("  func receive()").unwrap()..source.find("  func disconnect()").unwrap()];
-    let probe = include_str!("../../tests/EditReply.swift").replace("// receiveEdit", method);
+    let probe = include_str!("../../tests/EditReply.swift")
+        .replace("// receiveEdit", &format!("{location}{method}"));
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("main.swift");
     std::fs::write(&file, probe).unwrap();

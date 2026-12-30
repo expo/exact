@@ -14,7 +14,8 @@ fn a_switch_that_changes_under_the_finger_does_not_turn() -> Result<()> {
     let class = &switch[switch.find("/// Native `UISwitch`").unwrap()..];
     let class = &class[..class.find("extension SessionView {").unwrap()];
     let source = format!(
-        "{}{class}",
+        "{}{}{class}",
+        include_str!("../../../controls/SwitchWidth.swift"),
         include_str!("../../../controls/SwitchSurround.swift")
     );
     let probe = root().join("apple/tool/tests/accessibility/SwitchTouch.swift");
@@ -26,7 +27,14 @@ fn a_switch_that_changes_under_the_finger_does_not_turn() -> Result<()> {
         let files = [&file, &probe].map(|path| path.display().to_string());
         let target = "arm64-apple-ios16.0-simulator";
         let mut args = strings(&["swiftc", "-parse-as-library", "-sdk", &sdk]);
-        args.extend(strings(&["-target", target, "-swift-version", "5"]));
+        args.extend(strings(&[
+            "-target",
+            target,
+            "-swift-version",
+            "5",
+            "-D",
+            "DEVELOPMENT",
+        ]));
         args.extend(files);
         args.extend(["-o".into(), out.display().to_string()]);
         run_swift(&args, dir)?;
@@ -56,6 +64,17 @@ fn a_switch_that_changes_under_the_finger_does_not_turn() -> Result<()> {
     let run = device.run_probe(&whole)?;
     let error = String::from_utf8_lossy(&run.stderr);
     assert!(run.status.success(), "{error}");
+    let output = String::from_utf8_lossy(&run.stdout);
+    let widths = output
+        .lines()
+        .find(|line| line.starts_with("switch has"))
+        .unwrap();
+    // One for the first row, one for the row that recycles its switch.
+    assert_eq!(error.matches("switch has").count(), 2, "{error}");
+    assert!(
+        error.contains(widths) && error.contains("Remove the explicit size"),
+        "{error}"
+    );
     for (probe, reason) in seeds {
         let run = device.run_probe(&probe)?;
         let error = String::from_utf8_lossy(&run.stderr);

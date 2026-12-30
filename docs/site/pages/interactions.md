@@ -2257,7 +2257,9 @@ In an app with a target for files, a file that is dropped anywhere else does not
 
 To reorder rows in a vertical virtualized list, use a stable string key for each row. Give each row a grip with `reorderFor` naming the list, `touch-action="none"` and an accessible name. In the list’s `reorderdrop` action, move the first key before the second key, or to the end if the second key is `none`.
 
-The web, iOS, Android, Linux and macOS support reordering within a vertical list. On iOS, Android and the web, a small collection can use a fully mounted wrapping grid instead. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
+The web, iOS, Android, Linux and macOS support reordering within a vertical list. On iOS, Android and the web, a small collection can use a fully mounted wrapping grid instead. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. On macOS, with the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
+
+On the web, focus the grip and press Space or Enter to lift the row. Up and Down move it, and the list scrolls with it. Left and Right move it to the list before or after it in the same `reorderGroup`; in a grid, each arrow moves the tile that way. Space or Enter drops the row. Escape or Tab puts it back. Exact takes Space and Enter on a grip, so a `keydown` on the grip does not receive them. A screen reader says nothing about the place of the row while it moves. In the `reorderdrop` action, write the new place to a [live region](accessibility.md#announce-a-result).
 
 In a standalone iOS or macOS app, use the same action to reorder a [sideways list](#long-and-grouped-lists). Give each clip its own width. The estimate is for clips the list has yet to measure.
 
