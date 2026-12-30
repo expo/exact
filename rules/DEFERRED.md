@@ -251,8 +251,8 @@ than the beta still needs that reason answered.
   actor in ordinary standalone iOS and macOS development apps. The owner
   waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
   `exact test` runs it.
-  The owner also released shared in-memory state in single-window iOS
-  account development apps. The account host retires the actor on a change
+  The owner also released shared in-memory state and grant-scoped
+  `exact:http` fetch in single-window iOS and macOS account development apps. The account host retires the actor on a change
   of login and keeps it across a token refresh.
   The Apple worker retains its realm from first use until navigation
   resets, the session ends or code changes. Apps without a host login must reset
