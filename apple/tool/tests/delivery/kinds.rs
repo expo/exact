@@ -126,6 +126,18 @@ fn install<const N: usize>(
     entry: &str,
     canvas: bool,
 ) -> (Journey, Origin, [Release; N]) {
+    install_with(dir, name, installed, updates, entry, canvas, |_, _| {})
+}
+
+fn install_with<const N: usize>(
+    dir: &Path,
+    name: &str,
+    installed: &str,
+    updates: [(&str, Option<&[u8]>); N],
+    entry: &str,
+    canvas: bool,
+    edit: impl Fn(u64, &mut [u8]),
+) -> (Journey, Origin, [Release; N]) {
     let base = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -143,7 +155,8 @@ fn install<const N: usize>(
     let releases = updates.map(|(text, script)| {
         seq += 1;
         fs::write(&source, text).unwrap();
-        let plan = contract::compile_path(&source).unwrap().encode();
+        let mut plan = contract::compile_path(&source).unwrap().encode();
+        edit(seq, &mut plan);
         let extra = script.map(|bytes| {
             blobs.insert(encode_hex(sha256(bytes)), bytes.to_vec());
             ("app.ibc", bytes)
@@ -166,7 +179,7 @@ fn install<const N: usize>(
         !link::live(&link::link_map(&app), entry).is_empty(),
         "missing {entry}"
     );
-    let device = Simulator::fresh_named("fx-apple-updates").unwrap();
+    let device = Simulator::fresh_named(name).unwrap();
     device.install(&app).unwrap();
     let journey = Journey {
         device,
@@ -242,4 +255,122 @@ export { label };"#;
         false,
     );
     check_release(app, "exact:secrets");
+}
+
+fn label_top(launch: &Launch, text: &str) -> f64 {
+    let session = &launch.tree["sessions"][0];
+    let label = session["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["text"] == text)
+        .unwrap();
+    eprintln!(
+        "content area {}, label {}",
+        launch.tree["contentArea"], label["sceneFrame"]
+    );
+    label["sceneFrame"][1].as_f64().unwrap()
+}
+
+#[test]
+#[ignore = "launches a signed safe-area update on a Simulator"]
+fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let installed = r#"component App:
+  state count = 1
+  view:
+    column padding-top=24:
+      text (count == 1 ? "Today" : "Away")
+"#;
+    let next = installed
+        .replace("count == 1", "count > 0 && count < 3")
+        .replace("24", r#""env(safe-area-inset-top)""#);
+    let (mut journey, origin, [bad, good]) = install_with(
+        dir.path(),
+        "f3-update-lengths",
+        installed,
+        [(&next, None), (&next, None)],
+        "exact_delivery_is_staged",
+        false,
+        |sequence, plan| {
+            if sequence == 2 {
+                let name = b"safe-area-inset-top";
+                let at = plan.windows(name.len()).position(|w| w == name).unwrap();
+                plan[at + name.len() - 1] = b'x';
+            }
+        },
+    );
+    origin.serve(bad.json());
+    let first = journey.launch();
+    assert_eq!(label_top(&first, "Today"), 24.);
+    journey.until("sequence 2 staged", 30, |r| sequence(&r["a"]) == Some(2));
+    journey.stop(&first);
+    origin.serve(good.json());
+    let kept = journey.launch();
+    let refusal = journey.logged(&kept, "refused the update");
+    eprintln!("{refusal}");
+    assert!(refusal.contains("style.value-unlinked"), "{refusal}");
+    assert_eq!(label_top(&kept, "Today"), 24.);
+    journey.until("sequence 3 staged", 30, |r| sequence(&r["a"]) == Some(3));
+    journey.stop(&kept);
+
+    origin.serve(Vec::new());
+    let updated = journey.launch();
+    // The default viewport already starts below the safe area.
+    assert!(updated.tree["contentArea"][1].as_f64().unwrap() > 0.);
+    assert_eq!(label_top(&updated, "Today"), 0.);
+    assert_eq!(sequence(&journey.record()["a"]), Some(3));
+    journey.stop(&updated);
+}
+
+#[test]
+#[ignore = "checks a signed scroll update on a Simulator"]
+fn a_covering_scroll_credits_updated_padding_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let installed = r##"component App:
+  view:
+    scroll height=430 viewport-fit="cover" -exact-scroll-inset-adjustment="always" padding-top=24:
+      box width=100 height=20 background-color="#ff0000"
+      text "Embedded"
+      box height=900
+"##;
+    let next = installed
+        .replace("24", r#""env(safe-area-inset-top)""#)
+        .replace("Embedded", "Updated");
+    let (mut journey, origin, [update]) = install(
+        dir.path(),
+        "f3-update-lengths-scroll",
+        installed,
+        [(&next, None)],
+        "exact_delivery_is_staged",
+        false,
+    );
+    origin.serve(update.json());
+    let first = journey.launch();
+    let marker_height = 20.;
+    assert_eq!(label_top(&first, "Embedded"), 24. + marker_height);
+    journey.until("sequence 2 staged", 30, |r| sequence(&r["a"]) == Some(2));
+    journey.stop(&first);
+
+    origin.serve(Vec::new());
+    let updated = journey.launch();
+    let top = updated.tree["contentArea"][1].as_f64().unwrap();
+    let scale = updated.tree["scale"].as_f64().unwrap();
+    assert!(top > 0.);
+    assert_eq!(label_top(&updated, "Updated"), top + marker_height);
+    // The scene frame omits UIKit's scroll adjustment. Measure the painted edge.
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let bands = drawn(&journey.device, "delivery-scroll.png");
+        if bands.first() == Some(&((top * scale).round() as usize, RED)) {
+            eprintln!("top inset {top} pt at {scale}x, painted bands {bands:?}");
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "top inset {top} pt at {scale}x, painted bands {bands:?}"
+        );
+        thread::sleep(Duration::from_millis(100));
+    }
+    journey.stop(&updated);
 }
