@@ -137,7 +137,7 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate, UIGestureRecognizerD
     return range
   }
 
-  private func clearSelection() {
+  fileprivate func clearSelection() {
     selectedRange = nil
     selectionAnchor = nil
     editMenu?.dismissMenu()
@@ -278,6 +278,12 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate, UIGestureRecognizerD
       lines, in: ctx, origin: CGPoint(x: originX, y: originY), height: canvasHeight,
       font: { exact_session_font_ref(session, $0, $1) }, ink: ink, inks: inks, dark: dark,
       color: { rgba($0).cgColor })
+  }
+}
+
+@MainActor func clearGlyphSelections(_ host: SessionView) {
+  for case let label as GlyphTextView in host.views.values where label.selectedRange != nil {
+    label.clearSelection()
   }
 }
 

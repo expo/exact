@@ -60,6 +60,7 @@ fn run(fixture: &str, canvas: bool) -> Result<()> {
         build::build_app_core_from(options, name, &source)?
     };
     http_symbols::check(&product, false)?;
+    http_symbols::check_js_engine(&product, true)?;
     let mut device = Simulator::fresh_named(name)?;
     let result = (|| -> Result<()> {
         device.install(&product)?;

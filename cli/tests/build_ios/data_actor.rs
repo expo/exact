@@ -349,7 +349,8 @@ fn seeded_data_actor_admission() {
             "  resource a = count() as shape number else empty()\n  resource account",
         ),
     );
-    refused(dir, "ios", "standalone");
+    assert_eq!(findings(dir, &["check", "ios"]), Vec::<String>::new());
+    refused(dir, "macos", "standalone");
     exact_js_ts_build::Tools::resolve().expect("install the TypeScript build tools");
     manifest(actor.clone());
     write("app.contract", APP);

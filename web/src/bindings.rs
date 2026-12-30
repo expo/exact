@@ -621,7 +621,7 @@ fn row_choice(
 
 #[derive(PartialEq)]
 enum ModeTest {
-    Equal(exact_plan::StrId),
+    Comparison(String),
     Position(Vec<exact_plan::StrId>),
 }
 
@@ -629,17 +629,19 @@ enum ModeTest {
 // For both includes and indexOf keep the first match, so a hit at a
 // different position still checks the new amount of list work.
 fn mode_test(
+    plan: &Plan,
+    field: bool,
     before: &[u8],
     ops: &mut std::iter::Peekable<impl Iterator<Item = exact_plan::bytecode::Instruction>>,
 ) -> Option<ModeTest> {
     use exact_plan::{
-        Opcode::{Call, Eq, List, Ne, Str},
+        Opcode::{Call, List, Number, Str},
         Stdlib, StrId,
     };
     let next = ops.peek()?;
-    if next.op == Str {
-        let text = StrId(ops.next()?.args[0] as u32);
-        return matches!(ops.peek()?.op, Eq | Ne).then_some(ModeTest::Equal(text));
+    // Reading a numeric field can check finiteness, so retain its value.
+    if next.op == Str || (!field && next.op == Number) {
+        return comparison_key(plan, ops.next()?, ops.peek()?.op).map(ModeTest::Comparison);
     }
     if next.op != Call
         || !matches!(
@@ -662,6 +664,28 @@ fn mode_test(
     let list = items.next()?;
     (list.op == List && list.args[0] as usize == words.len() && items.next().is_none())
         .then_some(ModeTest::Position(words))
+}
+
+// Equality and inequality change together. Keep the direction and boundary
+// of an ordered comparison so distinct tests fall back to the input.
+fn comparison_key(
+    plan: &Plan,
+    literal: exact_plan::bytecode::Instruction,
+    op: Opcode,
+) -> Option<String> {
+    use exact_plan::bytecode::{js_binary_operator, js_number_literal};
+    use Opcode::{Eq, Ge, Gt, Le, Lt, Ne, Number, Str};
+    match (literal.op, op) {
+        (Str, Eq | Ne) => {
+            let text = plan.str(exact_plan::StrId(literal.args[0] as u32));
+            Some(format!("==={}", crate::resource::quote(text)))
+        }
+        (Number, Eq | Ne | Lt | Le | Gt | Ge) => {
+            let operator = js_binary_operator(op).unwrap_or("===");
+            Some(format!("{operator}{}", js_number_literal(literal.number)?))
+        }
+        _ => None,
+    }
 }
 
 fn version_inputs(
@@ -768,7 +792,9 @@ fn version_inputs(
                         let root = slot.owner.is_none();
                         let field = ops.next_if(|i| root && i.op == Opcode::Field);
                         if root && !callback && count.is_none() {
-                            if let Some(test) = mode_test(&bytes[..i.pc], &mut ops) {
+                            if let Some(test) =
+                                mode_test(plan, field.is_some(), &bytes[..i.pc], &mut ops)
+                            {
                                 let key = (index, field.map(|i| i.args[0]));
                                 if comparisons.get(&key).is_none_or(|prior| *prior == test) {
                                     comparisons.insert(key, test);
@@ -832,7 +858,7 @@ fn version_inputs(
         } else {
             let quoted = |id| crate::resource::quote(plan.str(id));
             values.insert(match test {
-                ModeTest::Equal(text) => format!("{input}==={}", quoted(text)),
+                ModeTest::Comparison(test) => format!("{input}{test}"),
                 ModeTest::Position(words) => {
                     let list = crate::resource::comma(words.into_iter().map(quoted));
                     format!("[{list}].indexOf({input})")
@@ -1434,6 +1460,9 @@ pub(crate) fn scope_wire(
     Ok(source)
 }
 
+#[cfg(test)]
+#[path = "binding_comparison_tests.rs"]
+mod comparison_tests;
 #[cfg(test)]
 #[path = "binding_length_tests.rs"]
 mod length_tests;
