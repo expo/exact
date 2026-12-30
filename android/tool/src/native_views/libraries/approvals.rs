@@ -302,6 +302,9 @@ impl Approvals {
                 && node.attribute((ANDROID, "exported")) == Some("true")
                 && !node.has_attribute((ANDROID, "permission"));
             let child = refused_child(node).filter(|_| parent == "application/");
+            let attribute = node.attributes().find(|a| {
+                is_component(kind) && a.namespace() != Some(TOOLS) && attribute(node, a).is_none()
+            });
             let directive = node.attributes().find(|a| {
                 let removal = app && matches!(a.name(), "node" | "selector");
                 a.namespace() == Some(TOOLS) && !idle(a) && !removal
@@ -311,6 +314,10 @@ impl Approvals {
             } else if let Some(a) = directive {
                 let value = a.value().escape_debug();
                 format!(" Its tools:{}=\"{value}\" is not supported.", a.name())
+            } else if let Some(a) = attribute {
+                let prefix = a.namespace().map_or("", |_| "android:");
+                let value = a.value().escape_debug();
+                format!(" Its {prefix}{}=\"{value}\" is not supported.", a.name())
             } else if let Some(child) = child {
                 format!(" {child}")
             } else {
@@ -583,14 +590,20 @@ fn identifier(name: &str) -> bool {
         })
 }
 
+fn is_component((parent, tag): (&str, &str)) -> bool {
+    let tags = [
+        "activity",
+        "provider",
+        "activity-alias",
+        "receiver",
+        "service",
+    ];
+    parent == "application/" && tags.contains(&tag)
+}
+
 fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
     let nested = node.first_element_child().is_some();
-    if kind.0 == "application/"
-        && matches!(
-            kind.1,
-            "activity" | "provider" | "activity-alias" | "receiver" | "service"
-        )
-    {
+    if is_component(kind) {
         return component(node, kind.1);
     }
     if nested {
@@ -692,62 +705,70 @@ pub(super) fn component_name(name: &str) -> bool {
         )
 }
 
+/// Whether an attribute of a component says more than its default, or `None` if it is not admitted.
+fn attribute(node: Node, a: &Attribute) -> Option<bool> {
+    let tag = node.tag_name().name();
+    let word = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphabetic());
+    let words = |value: &str| value.split('|').all(word);
+    let resource = |kinds: &[&str]| {
+        let name = kinds.iter().find_map(|kind| a.value().strip_prefix(kind));
+        name.is_some_and(identifier)
+    };
+    let value = a.value();
+    let boolean = matches!(value, "true" | "false");
+    let valid = match (a.namespace()?, a.name()) {
+        (ANDROID, "name") => return Some(false),
+        // The default of every component.
+        (ANDROID, "enabled") if value == "true" => return Some(false),
+        // The process of the app, which is the default too.
+        (ANDROID, "process") if value.is_empty() => return Some(false),
+        // Android reads it from a view or a theme, not from an activity's declaration.
+        (ANDROID, "fitsSystemWindows") if tag == "activity" && boolean => return Some(false),
+        (ANDROID, "exported" | "enabled") if boolean => true,
+        // A library can enable a component from an API level on, with a boolean of its own.
+        (ANDROID, "enabled") => resource(&["@bool/"]),
+        (ANDROID, "permission") => identifier(value) && value.contains('.'),
+        (ANDROID, "directBootAware") if matches!(tag, "provider" | "receiver" | "service") => {
+            boolean
+        }
+        (ANDROID, "visibleToInstantApps") if matches!(tag, "activity" | "provider" | "service") => {
+            boolean
+        }
+        (ANDROID, "excludeFromRecents" | "stateNotNeeded") if tag == "activity" => boolean,
+        (ANDROID, "multiprocess") if tag == "provider" => boolean,
+        (ANDROID, "stopWithTask") if tag == "service" => boolean,
+        // The system shows both for a service that a person picks, such as a Quick Settings tile.
+        (ANDROID, "label") if tag == "service" => literal(value) || resource(&["@string/"]),
+        (ANDROID, "icon") if tag == "service" => {
+            resource(&["@drawable/", "@mipmap/", "@android:drawable/"])
+        }
+        // aapt2 refuses a word that Android does not have.
+        (ANDROID, "foregroundServiceType") if tag == "service" => words(value),
+        (ANDROID, "configChanges") if tag == "activity" => words(value),
+        (ANDROID, "launchMode") if tag == "activity" => word(value),
+        (ANDROID, "initOrder") if tag == "provider" => value.parse::<i32>().is_ok(),
+        (ANDROID, "grantUriPermissions") if tag == "provider" => {
+            value == "false"
+                || value == "true" && node.attribute((ANDROID, "exported")) == Some("false")
+        }
+        (ANDROID, "authorities") if tag == "provider" => address(value),
+        (ANDROID, "targetActivity") if tag == "activity-alias" => class_name(value),
+        (ANDROID, "theme") if tag == "activity" => resource(&["@style/", "@android:style/"]),
+        _ => false,
+    };
+    valid.then_some(true)
+}
+
 fn component(node: Node, tag: &str) -> Option<BundleContribution> {
     let name = node.attribute((ANDROID, "name"))?;
     if !component_name(name) {
         return None;
     }
     let mut attributes = BTreeMap::new();
-    let word = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphabetic());
-    let words = |value: &str| value.split('|').all(word);
     for a in node.attributes().filter(|a| !idle(a)) {
-        let value = a.value();
-        let boolean = matches!(value, "true" | "false");
-        let valid = match (a.namespace()?, a.name()) {
-            (ANDROID, "name") => continue,
-            // The default of every component.
-            (ANDROID, "enabled") if value == "true" => continue,
-            // The process of the app, which is the default too.
-            (ANDROID, "process") if value.is_empty() => continue,
-            // Android reads it from a view or a theme, not from an activity's declaration.
-            (ANDROID, "fitsSystemWindows") if tag == "activity" && boolean => continue,
-            (ANDROID, "exported" | "enabled") if boolean => true,
-            // A library can enable a component from an API level on, with a boolean of its own.
-            (ANDROID, "enabled") => value.strip_prefix("@bool/").is_some_and(identifier),
-            (ANDROID, "permission") => identifier(value) && value.contains('.'),
-            (ANDROID, "directBootAware") if matches!(tag, "provider" | "receiver" | "service") => {
-                boolean
-            }
-            (ANDROID, "visibleToInstantApps")
-                if matches!(tag, "activity" | "provider" | "service") =>
-            {
-                boolean
-            }
-            (ANDROID, "excludeFromRecents" | "stateNotNeeded") if tag == "activity" => boolean,
-            (ANDROID, "multiprocess") if tag == "provider" => boolean,
-            (ANDROID, "stopWithTask") if tag == "service" => boolean,
-            // aapt2 refuses a word that Android does not have.
-            (ANDROID, "foregroundServiceType") if tag == "service" => words(value),
-            (ANDROID, "configChanges") if tag == "activity" => words(value),
-            (ANDROID, "launchMode") if tag == "activity" => word(value),
-            (ANDROID, "initOrder") if tag == "provider" => value.parse::<i32>().is_ok(),
-            (ANDROID, "grantUriPermissions") if tag == "provider" => {
-                value == "false"
-                    || value == "true" && node.attribute((ANDROID, "exported")) == Some("false")
-            }
-            (ANDROID, "authorities") if tag == "provider" => address(value),
-            (ANDROID, "targetActivity") if tag == "activity-alias" => class_name(value),
-            (ANDROID, "theme") if tag == "activity" => identifier(
-                value
-                    .strip_prefix("@style/")
-                    .or_else(|| value.strip_prefix("@android:style/"))?,
-            ),
-            _ => false,
-        };
-        if !valid {
-            return None;
+        if attribute(node, &a)? {
+            attributes.insert(a.name().to_owned(), a.value().to_owned());
         }
-        attributes.insert(a.name().to_owned(), value.to_owned());
     }
     let exported = attributes.get("exported")? == "true";
     let guarded = attributes.contains_key("permission")

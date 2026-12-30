@@ -24,6 +24,7 @@ import exact.android.IMAGE_BLUR
 import exact.android.IMAGE_EVENTS
 import exact.android.blurred
 import java.io.IOException
+import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -70,7 +71,8 @@ class ImageStore(
     private val address: (String) -> String,
     private val onBatchReady: () -> Unit,
 ) : ImageSizeHost() {
-    private val maxRamBytes = (Runtime.getRuntime().maxMemory() / 8L)
+    // The uniform renderer needs room for more: [isUnscaled] keeps more pixels, and each takes 4 bytes, not 2.
+    private val maxRamBytes = (if (UNIFORM) 2 else 1) * (Runtime.getRuntime().maxMemory() / 8L)
         .coerceIn(12L * 1024L * 1024L, 32L * 1024L * 1024L)
         .toInt()
     // The canvas draws from the LRU. A no-store image or a key too large to retain
@@ -82,7 +84,8 @@ class ImageStore(
     private var chosenAt: Float? = null
     /** How many bytes the pixels take of each picture of the scene that was downloaded. */
     private val loaded = ConcurrentHashMap<String, Int>()
-    private val withoutPixels = ConcurrentLinkedQueue<String>()
+    /** What the cache dropped. Where the host draws the page, nothing takes it from here, so this does not keep it. */
+    private val dropped = ConcurrentLinkedQueue<Pair<String, WeakReference<Bitmap>>>()
     /** What [getUnlessGiven] finds, during [looking]. */
     private var seen: Map<ImageCacheKey, Decoded> = emptyMap()
     private val cache = object : LruCache<ImageCacheKey, Decoded>(maxRamBytes) {
@@ -97,7 +100,7 @@ class ImageStore(
         override fun entryRemoved(evicted: Boolean, key: ImageCacheKey, oldValue: Decoded, newValue: Decoded?) {
             if (newValue == null) complete = -1L
             if (evicted) liveKeys.remove(key)
-            if (UNIFORM && newValue == null && !oldValue.isGiven) withoutPixels.add(key.url)
+            if (UNIFORM && newValue == null && !oldValue.isGiven) dropped.add(key.url to WeakReference(oldValue.bitmap))
             appImages.forget(key, oldValue)
         }
     }
@@ -319,7 +322,7 @@ class ImageStore(
         fun room(spec: ImageDemandSpec): Int = when {
             // The scene holds these itself.
             spec.url.startsWith("app:/") || spec.widthPx <= 0 || spec.heightPx <= 0 -> 0
-            else -> loaded[spec.url] ?: (bucket(spec.widthPx) * bucket(spec.heightPx) * 4)
+            else -> loaded[spec.url] ?: (bucket(spec.widthPx) * bucket(spec.heightPx) * 4 * if (UNIFORM) 2 else 1)
         }
         // What is on the screen needs its pixels at the same time.
         val shown = specs.sumOf { if (it.away == 0f) room(it).toLong() else 0L }.coerceIn(maxRamBytes.toLong(), Int.MAX_VALUE.toLong())
@@ -333,8 +336,14 @@ class ImageStore(
         return specs.all { it.decodes }
     }
 
-    /** Gives the address of a picture that the cache had no room for, whose pixels the uniform renderer is to drop too. */
-    fun evicted(): String? = withoutPixels.poll()
+    /** Names each picture that the cache had no room for, and drops its pixels if [free] says that nothing reads them. */
+    fun evicted(free: (String) -> Boolean) {
+        while (true) {
+            val (url, bitmap) = dropped.poll() ?: return
+            // The garbage collector would wait, as it does not count the memory of the pixels.
+            if (free(url)) bitmap.get()?.recycle()
+        }
+    }
 
     /** Drops the pixels of the pictures of [url], which the uniform renderer has, if they can be decoded again. */
     fun give(url: String) = synchronized(cache) {
@@ -749,12 +758,16 @@ class ImageStore(
     private fun readHeaders(flight: Flight, encoded: Encoded, dataHeader: String?): Boolean {
         val keys = flight.takeHeaders()
         if (keys.isEmpty()) return false
-        val natural = encoded.source()?.let { naturalSize(it, dataHeader) }
+        val header = encoded.source()?.let { header(it, dataHeader) }
+        val natural = header?.size
         for (key in keys) synchronized(flight) {
             if (flight.cancelled || shutdown.get() || flights[flight.url] !== flight) return false
             failures.decoded(key, natural != null, encoded.asset != null || dataHeader != null, SystemClock.uptimeMillis())
             if (natural == null) return@synchronized
-            val (w, h) = keptSize(natural.width, natural.height, key.bucketW, key.bucketH) ?: (natural.width to natural.height)
+            val (w, h) = keptSize(natural.width, natural.height, key.bucketW, key.bucketH)?.let { (w, h) ->
+                if (!isUnscaled(key.fit)) return@let w to h
+                shrunkSide(header.type, natural.width, w) to shrunkSide(header.type, natural.height, h)
+            } ?: (natural.width to natural.height)
             loaded.merge(flight.url, w * h * 4, ::maxOf)
             if (IMAGE_SIZES) sizes?.found(key, natural)
             if (IMAGE_EVENTS) flight.decoded(key)
@@ -782,19 +795,27 @@ class ImageStore(
         }
     }
 
-    /** The size that the header of a picture says, or null if this is none. */
-    private fun naturalSize(source: ImageDecoder.Source, dataHeader: String?): Size? {
-        var size: Size? = null
+    /** The size and type that the header of a picture says. */
+    private class Header(val size: Size, val type: String)
+
+    /** The header of a picture, or null if this is none. */
+    private fun header(source: ImageDecoder.Source, dataHeader: String?): Header? {
+        var header: Header? = null
         try {
             ImageDecoder.decodeBitmap(source) { _, info, _ ->
-                if (!IMAGE_DATA || dataHeader == null || dataHeader == "data:${info.mimeType};base64,") size = info.size
+                if (!IMAGE_DATA || dataHeader == null || dataHeader == "data:${info.mimeType};base64,") {
+                    header = Header(info.size, info.mimeType)
+                }
                 // The decoder says the size before it decodes, and has no other way to stop then.
                 throw HeaderRead()
             }
         } catch (_: Exception) {
         }
-        return size
+        return header
     }
+
+    /** Whether a picture keeps up to twice the width and height of its box, as the uniform renderer scales it itself. */
+    private fun isUnscaled(fit: Int) = UNIFORM && (!IMAGE_BLUR || fit <= FIT_MASK)
 
     private class HeaderRead : RuntimeException(null, null, false, false)
 
@@ -832,7 +853,7 @@ class ImageStore(
                     }
                 }
             }
-            val sized = if (width == 0) image else image.with(image.bitmap.shrunk(width, height))
+            val sized = if (width == 0) image else image.with(image.bitmap.shrunk(width, height, !isUnscaled(fit)))
             if (IMAGE_BLUR && fit > FIT_MASK) sized.with(sized.bitmap.blurred(bucketW, bucketH, fit)) else sized
         } catch (_: Exception) {
             null

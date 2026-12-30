@@ -829,9 +829,9 @@ pub(super) fn project<const MOTION: bool>(
             .map(|(r, _)| *r);
         // `visibility` comes from the element around it, also where the window puts a fixed box
         // elsewhere. In an app that nests nothing, the boxes hide with the widget that holds them.
-        let within = (MOTION && !root && nests).then(|| {
+        let within = (MOTION && nests).then(|| {
             let around = std::iter::successors(scene.parent(node), |&id| scene.parent(id));
-            let mut around = around.take_while(|&id| Some(id) != card && !companion.menu_root(id));
+            let mut around = around.take_while(|&id| Some(id) != card);
             let has = |id: &u32| {
                 let motion = companion.node(*id).and_then(|m| m.motion.as_ref());
                 motion.is_some_and(|m| m.plays())

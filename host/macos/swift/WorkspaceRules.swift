@@ -102,9 +102,19 @@ struct MacWorkspaceLayout: Codable {
   }
 }
 
-enum MacReview {
-  static func confirm<T>(_ editors: [T], allows: (T) -> Bool, discard: (T) -> Bool) -> Bool {
-    editors.allSatisfy(allows) && editors.allSatisfy(discard)
+struct MacReview<Editor> {
+  enum Choice { case save, cancel, discard }
+  private(set) var saves: [Editor] = []
+  private(set) var discards: [Editor] = []
+
+  init?(_ editors: [Editor], choose: (Editor) -> Choice) {
+    for editor in editors {
+      switch choose(editor) {
+      case .cancel: return nil
+      case .save: saves.append(editor)
+      case .discard: discards.append(editor)
+      }
+    }
   }
 }
 
