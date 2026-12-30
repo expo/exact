@@ -3,9 +3,9 @@ use crate::{
     app_http::Sender,
     worker::{Owner, Requests},
 };
-use exact_js_ibex::download::{self, StagedFile};
-use exact_js_ibex::upload::{whole, AppFile, FilePart};
 use exact_js_ibex::IbexAppCarrier;
+use exact_service_http::download::{self, StagedFile};
+use exact_service_http::upload::{whole, AppFile, FilePart};
 use std::{
     collections::HashMap,
     fs::File,

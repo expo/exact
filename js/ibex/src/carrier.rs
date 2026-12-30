@@ -5,12 +5,14 @@
 //! declared source signatures, and [`IbexEngine`] with zero process-wide mutable state and
 //! zero compile-time/Oxc dependencies.
 
-use crate::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
-use crate::{verify_ibc_bytes, CachedEntry, IbexEngine};
+use crate::{verify_ibc_bytes, CachedEntry, IbexEngine, JsHttpTransport};
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Kind, Reply};
 use exact_js_api::{BytecodeFormat, CallSignature, CompiledModule, EngineConfig, RuntimeFault};
 use exact_js_value::{PlanShapes, Shape};
 use exact_plan::{Plan, TypesId, Value};
+use exact_service_authority::CapSecSession;
+use exact_service_http::download::NO_REPLY_FILES;
+use exact_service_http::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -30,7 +32,7 @@ struct SourceSpec {
 
 // Keep the resolver out of hosts that only run local operations.
 pub(crate) struct InstallHttp {
-    pub(crate) session: crate::CapSecSession,
+    pub(crate) session: CapSecSession,
     /// What the transport does with `exactBodyTo`.
     pub(crate) replies: Result<crate::download::Read, &'static str>,
     stateless: Box<dyn Fn(&mut IbexEngine)>,
@@ -48,7 +50,7 @@ enum DirectBinding {
 
 #[derive(Default)]
 struct Services {
-    http: Option<std::sync::Arc<dyn crate::capsec_carriers::HttpTransport>>,
+    http: Option<std::sync::Arc<dyn JsHttpTransport>>,
     secrets: Option<crate::capsec_secrets::Bind>,
     #[cfg(feature = "direct")]
     direct: Option<DirectBinding>,
@@ -114,6 +116,8 @@ impl HttpTransport for Unsent {
         Err(CarrierError::Transport("a check sends nothing".into()))
     }
 }
+
+impl JsHttpTransport for Unsent {}
 
 struct Unkept;
 
@@ -320,7 +324,7 @@ impl IbexAppCarrier {
     /// sees it. A module without those lines gets no HTTP capability.
     pub fn with_http_transport(
         mut self,
-        transport: std::sync::Arc<dyn crate::capsec_carriers::HttpTransport>,
+        transport: std::sync::Arc<dyn JsHttpTransport>,
     ) -> Result<Self, String> {
         self.services.http = Some(transport);
         self.install_services(None)?;
@@ -343,7 +347,7 @@ impl IbexAppCarrier {
     pub fn with_wake_http(
         mut self,
         handler: &str,
-        transport: std::sync::Arc<dyn HttpTransport>,
+        transport: std::sync::Arc<dyn JsHttpTransport>,
     ) -> Result<Self, String> {
         self.services.http = Some(transport);
         self.install_services(Some(handler))?;
@@ -406,7 +410,7 @@ impl IbexAppCarrier {
         }
         .resolve(&Default::default())
         .map_err(|errors| errors.join("; "))?;
-        let session = crate::CapSecSession::new(std::sync::Arc::new(policy));
+        let session = CapSecSession::new(std::sync::Arc::new(policy));
         let gate = crate::CallGate {
             sends: match wake {
                 Some(handler) => [(None, handler.to_owned())].into(),
@@ -455,7 +459,7 @@ impl IbexAppCarrier {
         let http = self.services.http.as_ref();
         self.install_http = Some(Box::new(InstallHttp {
             session,
-            replies: http.map_or(Err(crate::download::NO_REPLY_FILES), |to| to.file_replies()),
+            replies: http.map_or(Err(NO_REPLY_FILES), |to| to.file_replies()),
             stateless: Box::new(install),
             fetches,
         }));

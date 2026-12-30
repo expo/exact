@@ -33,13 +33,12 @@ pub fn source(case: &str) -> Result<String> {
     let mut source = fs::read_to_string(file).map_err(|e| e.to_string())?;
     let lost = case.starts_with("lost-wake");
     let early = case == "uncertified-ready";
-    let edit = "        host.open(\"exact3:///\", launching: true)";
     if case == "withheld-covering-reads" {
-        // A presenter that never acknowledges is unqualified: Collecting::acknowledge in engine/interim/origin/src/lib.rs needs a typed receipt through engine/api/src/collections.rs to Runner::origin_answer in runner/src/runner/origin/answers.rs.
+        let open = "        host.open(";
         change(
             &mut source,
-            edit,
-            &format!("        exact_origin_probe_hold_covering_reads(session, true)\n{edit}"),
+            open,
+            &format!("        exact_origin_probe_hold_covering_reads(session, true)\n{open}"),
         )?;
     }
     if case == "other-directory" {

@@ -116,6 +116,16 @@ pub struct PositionedMargins {
 }
 
 impl BoxStyle {
+    /// The bits of `positioned_flags` in a table's row or cell that say whether the row group or
+    /// row around it contains absolute boxes, and whether it contains fixed ones. The tree
+    /// holds these parts next to each other.
+    pub const ROW_CONTAINS: [u8; 2] = [1 << 4, 1 << 5];
+
+    /// Whether a row or row group around this part of a table contains a `child` in it.
+    pub fn is_in_row_containing(&self, child: Position) -> bool {
+        self.positioned_flags & Self::ROW_CONTAINS[usize::from(child == Position::Fixed)] != 0
+    }
+
     /// The viewport handles any out-of-flow descendant exported past this box.
     pub fn contains_positioned(&self, child: Position) -> bool {
         self.contains_fixed || (child != Position::Fixed && self.position != Position::Static)
@@ -160,9 +170,9 @@ impl BoxStyle {
     ) -> Result<[Option<U>; 4], UnitDiagnostic> {
         let basis = [rect.height, rect.width, rect.height, rect.width].map(Some);
         let mut insets = resolve_lengths(self.inset, basis, calc)?;
-        if self.inset_credit != 0 {
+        if self.positioned_flags != 0 {
             for (side, amount) in clearance.into_iter().enumerate() {
-                if self.inset_credit & (1 << side) != 0 && amount > Z {
+                if self.positioned_flags & (1 << side) != 0 && amount > Z {
                     insets[side] = insets[side].map(|v| (v - amount).max(Z));
                 }
             }
