@@ -115,7 +115,9 @@ pub(crate) fn http(reply: Reply) -> Result<Outcome, String> {
             kind: kind(k),
             message,
         },
-        Reply::Called(_) => return Err("an app call's answer was delivered to HTTP work".into()),
+        Reply::Called(_) | Reply::CalledTable(_) => {
+            return Err("an app call's answer was delivered to HTTP work".into());
+        }
         Reply::Durable(_) => {
             return Err("a durable completion was delivered to HTTP work".into());
         }

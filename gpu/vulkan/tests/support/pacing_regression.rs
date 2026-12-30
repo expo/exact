@@ -155,3 +155,54 @@ fn check_regression(gap: bool, restart: bool, before_regression: impl FnOnce(&Up
         }
     ));
 }
+
+#[test]
+fn a_new_context_takes_two_updates_without_the_previous_rate_cap() {
+    let (mut executor, source, wake) = setup();
+    executor.set_rate_cap(NonZeroU32::new(1).unwrap());
+    executor.updates(true).unwrap();
+    let old = source.sink();
+    old.frame_time(old.requested().unwrap(), 1, 1);
+    assert!(matches!(
+        executor.wait(&wake, None, 0).unwrap(),
+        Wait::Update { .. }
+    ));
+    old.fail("previous source".into());
+    executor
+        .retire_display_updates(Instant::now() + crate::present::BOUND)
+        .unwrap();
+    assert_eq!(
+        executor.wait(&wake, None, 0).unwrap_err(),
+        "previous source"
+    );
+    assert!(matches!(executor.wait(&wake, None, 0).unwrap(), Wait::Rest));
+    let next = source.sink();
+    next.timeline(next.requested().unwrap(), 2, (1, 0), |_| 3, |_| 16_666_669);
+    let update = executor.wait(&wake, None, 0).unwrap();
+    assert!(
+        matches!(
+            update,
+            Wait::Update {
+                period: 16_666_667,
+                ..
+            }
+        ),
+        "{update:?}"
+    );
+    next.frame_time(next.requested().unwrap(), 16_666_669, 16_666_669);
+    let second = executor.wait(&wake, None, 0).unwrap();
+    assert!(
+        matches!(
+            second,
+            Wait::Update {
+                target: 33_333_336,
+                ..
+            }
+        ),
+        "{second:?}"
+    );
+    assert!(
+        old.requested().is_none(),
+        "retired source can still publish"
+    );
+}
