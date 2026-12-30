@@ -825,7 +825,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         reader::emit(&hooks, selected_inputs, &mut header, &mut registry);
         let captured_inputs = selected_inputs.filter(|_| origin.is_none());
         let captured = captured_inputs.is_some();
-        let placement = list_placement::select(&plan, captured, is_resident, &mut sources)?;
+        let placement = list_placement::select(&plan, captured, reloadable, &mut sources)?;
         if let Some(selected) = captured_inputs {
             if !app_worlds.is_empty() {
                 selected.emit_worlds(hooks.surfaces, &mut header, &mut registry);
