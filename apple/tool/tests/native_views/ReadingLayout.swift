@@ -4,8 +4,10 @@ import UIKit
 @main struct ReadingLayout {
   @MainActor static func main() throws {
     var size = CGSize.zero
+    var messages: [String] = []
     let instance = Sentence(
-      events: ExactNativeEvents(emit: { _, _ in }, onIntrinsicSize: { size = $0 }))
+      events: ExactNativeEvents(
+        emit: { _, value in messages.append(value) }, onIntrinsicSize: { size = $0 }))
     let page = instance.view as! ReadingView
     let text = page.text
     let root = UIViewController()
@@ -50,6 +52,9 @@ import UIKit
       return lines
     }
     let hidden = try show(false)
+    let actions = text.accessibilityCustomActions ?? []
+    precondition(actions.map(\.name) == ["京 1"])
+    let lookup = actions[0]
     let initial = size
     precondition(initial.width == 90 && initial.height > 72 && text.accessibilityHint == nil)
     let word = NSRange(3..<5)
@@ -88,6 +93,9 @@ import UIKit
     checkFont()
     text.selectAll(nil)
     text.copy(nil)
+    precondition(messages.isEmpty)
+    precondition(lookup.actionHandler?(lookup) == true)
+    precondition(messages.count == 1 && messages[0].contains("capital"))
     text.selectedRange = word
     let font = page.bodyFont.pointSize
     root.traitOverrides.preferredContentSizeCategory = .accessibilityLarge
@@ -101,6 +109,8 @@ import UIKit
     runs[1] = ReadingRun(id: "today", base: "今日", reading: "きょう", spans: [])
     _ = try show(false)
     precondition(text.selectedRange.length == 0)
+    precondition(lookup.actionHandler?(lookup) == false && messages.count == 1)
+    precondition(text.accessibilityCustomActions?.isEmpty != false)
     runs = [("東京", "とうきょう"), ("駅から", nil), ("新宿", "しんじゅく"), ("駅まで", nil)]
       .map { ReadingRun(id: $0.0, base: $0.0, reading: $0.1, spans: []) }
     try instance.update(
@@ -109,6 +119,7 @@ import UIKit
         lang: "ja", fontFamily: "Hiragino Sans", fontSize: "-exact-scaled(21px, -exact-headline)",
         color: "-exact-secondary-label", scale: 0.5,
         singleLine: true))
+    precondition(text.accessibilityCustomActions?.isEmpty != false)
     let largeFont = text.textStorage.attribute(.font, at: 0, effectiveRange: nil) as! UIFont
     precondition(largeFont.familyName == "Hiragino Sans")
     page.frame.size.width = largeFont.pointSize * 6.5
