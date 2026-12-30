@@ -1,0 +1,34 @@
+type Account = { state: string }
+type Outcome = { ok: bool }
+
+component App:
+  state key = "hi"
+  state open = true
+  resource account = exactAccount() as shape Account
+  resource greeting = greet(key) when open as shape string else empty()
+  resource member = greet(key) when open && account.state == "signed-in" as shape string else empty()
+  mutation entered as shape Outcome
+  mutation left as shape Outcome
+  action setKey(next: string):
+    key = next
+  action toggle:
+    open = !open
+  action signIn:
+    send entered = exactSignIn()
+  action signOut:
+    send left = exactSignOut()
+  derive errCode = match failure(greeting) { case some(f) => f.code, case none => "" }
+  view:
+    column:
+      text account.state testId="acct"
+      text greeting testId="greeting"
+      text member testId="member"
+      text errCode testId="err-code"
+      if failed(greeting):
+        text "Failed" testId="greet-failed"
+      button "Hi" press=setKey("hi") testId="hi"
+      button "Bye" press=setKey("bye") testId="bye"
+      button "Bad" press=setKey("bad") testId="bad"
+      button "Toggle" press=toggle testId="toggle"
+      button "Sign in" press=signIn testId="sign-in"
+      button "Sign out" press=signOut testId="sign-out"
