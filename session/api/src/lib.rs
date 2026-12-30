@@ -149,6 +149,15 @@ pub enum Op {
     TestDeadline,
     /// Advance through the next release or the end of the authored interval.
     TestClock(TestClock),
+    TestSound {
+        src: String,
+        at: Option<f64>,
+        gain: Option<f64>,
+        ends: Option<f64>,
+        rate: Option<f64>,
+        pan: Option<f64>,
+        by: Option<String>,
+    },
     /// Match one committed value without exporting its contents.
     TestMatches {
         path: String,
@@ -339,6 +348,8 @@ pub struct Attach {
     /// Whether the person lets clients act in the app.
     pub input: bool,
 }
+/// Why no command reaches the app of [`Attach`] without a socket, and what to use instead.
+pub const NO_LISTENER: &str = "This build has no listener, because the app uses something that the prebuilt host of `exact dev` lacks. Use the app by hand and run `xcrun simctl io booted screenshot screen.png` for a picture of it. For commands that read and press, run `exact open web /`, then `exact show web` and `exact press web`.";
 /// The longest bound a wait takes: a day.
 pub const LONGEST_WAIT_MS: u64 = 86_400_000;
 /// What a wait waits for.
@@ -427,6 +438,7 @@ pub enum Answer {
     TestDeadline(Result<TestSchedule, String>),
     TestClock(Result<Option<TestClock>, String>),
     TestMatches(Result<(), String>),
+    TestSound(Result<bool, String>),
     TestFailures(Result<Vec<TestFailure>, String>),
     Screen(Result<Vec<String>, String>),
     ImageNodes(Vec<u32>),

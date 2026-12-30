@@ -105,7 +105,13 @@ impl PresentedApp {
             release,
             views,
             self.packages.calls,
-            self.account.is_some(),
+            if self.account.is_some() {
+                select::Session::Account
+            } else if self.origin_envelope.is_some() {
+                select::Session::Origin
+            } else {
+                select::Session::App
+            },
             self.packages
                 .declared_widgets()
                 .is_some_and(|w| w.saves_values()),
@@ -113,6 +119,7 @@ impl PresentedApp {
         selected.rust_streams = self.packages.rust_streams();
         selected.module_launch = self.packages.launches();
         selected.picked_files = self.packages.calls && self.packages.picked_files;
+        selected.mac_file_read = self.packages.calls && self.packages.launch_file;
         selected.protocol_handlers = self.packages.opens_window_routes();
         selected
     }
@@ -203,6 +210,18 @@ impl PresentedApp {
             write(crate::plist::ICON, &icns)?;
         }
         let mut config = config.clone();
+        if exact_core_plan::open_url_required(&self.plan)
+            || exact_apple_stamp::classify::url_results(&self.plan)
+        {
+            let schemes = exact_apple_stamp::plist::PlistOptions::default()
+                .with_open_url_schemes(&manifest)
+                .query_schemes;
+            if !schemes.is_empty() {
+                config
+                    .info_keys
+                    .insert("LSApplicationQueriesSchemes".into(), schemes.into());
+            }
+        }
         if exact_core_plan::show_file_required(&self.plan) {
             let reads = contract::file_commands::show_file(&self.plan, &manifest.json)?;
             config

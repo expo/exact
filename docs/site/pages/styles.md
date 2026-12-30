@@ -546,9 +546,27 @@ component App:
       text "Cut"
 ```
 
-All five hosts draw the button's `light-dark()` background under a pointer. A tap on a touchscreen leaves the resting colour in place. You don't need a [`hover` action](interactions.md#gestures-and-pointer-events). Only the web draws the outline in this `:focus-visible` block. Linux draws a `:focus-visible` look of the rows in the table below, and shows GTK's own focus ring too.
+All five hosts draw the button's `light-dark()` background under a pointer. A tap on a touchscreen leaves the resting colour in place. You don't need a [`hover` action](interactions.md#gestures-and-pointer-events). Only the web draws the outline in this `:focus-visible` block. macOS and Linux keep the system focus ring when you change the background.
 
 On Android and Linux, `:hover` shows while a pointer is over the element or anything inside it, and none of your app's code runs for it. On Android the pointer is a mouse, a trackpad or a stylus, so a tap never leaves the look on. The look follows the content: when a list scrolls under a still pointer, the row that arrives takes it. A disabled element doesn't show one. While the element is pressed, its `:active` rows go over its `:hover` rows. On Linux, `:focus-visible` rows go between the two.
+
+On macOS, press Tab or Shift-Tab to move to a custom button or focusable tile. Each property in the box’s `:focus-visible` block overrides the same property in `:hover`. Enable Keyboard Navigation in System Settings or set `host.macos.keyboardNavigation` to `true` to include ordinary buttons. The focus style disappears while another window has the keyboard. Pressing any mouse button in the window clears the look even when the control keeps focus. While you hold the button down, `:active` overrides `:hover`. The background takes the same colours as `:hover`. This button turns blue under the pointer and gold on keyboard focus.
+
+```contract
+component App:
+  state opened = false
+  action openCard:
+    opened = true
+  view:
+    button appearance="none" press=openCard padding=12:
+      background-color="light-dark(#e5e7eb, #1c1f24)"
+      :hover:
+        background-color="light-dark(#9ac6ff, #264160)"
+      :focus-visible:
+        background-color="light-dark(#facc15, #854d0e)"
+        scale=1.02
+      text "Open card"
+```
 
 On Linux, `:focus-visible` shows on an element that took the focus after a key, such as Tab, and not after a click. A text field shows it for any focus, as on the web.
 
@@ -563,7 +581,8 @@ On the web, Android and Linux it changes at once unless the element has a [`tran
 | `:hover` with `color` or `border-color` | Yes | Not yet | Not yet | Yes | Yes |
 | `:hover` with `box-shadow` or `outline` | Yes | Not yet | Not yet | Not yet | Not yet |
 | `:hover` with `#name:`, a child's rows | Yes | Not yet | Not yet | Yes | Yes |
-| `:focus-visible` with `background-color`, `color`, `border-color`, `opacity` or `scale`, or with `#name:` | Yes | Not yet | Not yet | Not yet | Yes |
+| `:focus-visible` with `background-color`, `opacity` or `scale` | Yes | Not yet | Yes, with the same colour limits as `:hover` | Not yet | Yes |
+| `:focus-visible` with `color`, `border-color` or `#name:` | Yes | Not yet | Not yet | Not yet | Yes |
 | `:focus-visible` with `box-shadow` or `outline` | Yes | Not yet | Not yet | Not yet | Not yet |
 | `:active` with `background-color` | Yes | Yes | Yes | Yes | Yes |
 | `:active` with `opacity` or `scale` | Yes | Yes | Yes | Yes | Yes |
@@ -825,6 +844,18 @@ On iOS, macOS and Linux, `exact check` refuses any other image there, and a marg
 ## Font sizes
 
 A plain number, such as `font-size=14`, is the same size on every host and ignores the reader's text size. A size in `rem` follows it, where the host has one. `1rem` is the platform's body size: 16 on the web and Android, 17 on iOS and 13 on macOS, before the reader changes it. The same `rem` text is therefore smaller on a Mac, like the text of other Mac apps. To set a floor, write `font-size="max(14px, 0.875rem)"`. That is never smaller than 14 and grows with the reader's text size. On iOS it starts at 14.9.
+
+To give a face a base size and a reference text style on iOS and macOS, write a positive `px` length and the style name in `-exact-scaled()`.
+
+```contract
+component App:
+  view:
+    column:
+      text "東京駅" font-family="HiraginoSans-W3, serif" lang="ja" font-size="-exact-scaled(20px, -exact-title2)"
+      text "駅前" font-family="HiraginoSans-W3, serif" lang="ja" font-size="-exact-scaled(21px, -exact-headline)"
+```
+
+On iOS these labels measure 20 and 21 points at Large and 29 and 32 points at the first accessibility size. Changing the text size remeasures both labels. The reference style supplies only the scaling curve. The face keeps its weight and line metrics, and a fallback face gets the same point size. On macOS the labels keep their base sizes. For other targets use a fixed size or a named style such as `font-size="-exact-title2"`.
 
 `exact check` for the web, iOS or Android warns once when most of an app's text sizes, and at least 10, are plain numbers (`lower-fixed-text`). It names the first one. A size that has to stay, as in a badge of a fixed width, can say so with `font-size="14px"`.
 
@@ -1097,7 +1128,7 @@ component App:
 
 `space.xl` defaults to 35 points on iOS and 32 on macOS and Android. The same scale applies to `gap`, `padding`, `width` and `border-radius`. Both `gap="calc(space.xl + 1px)"` and `gap=(wide ? "calc(space.xl + 1px)" : "4px")` give 36 points on iOS and 33 on macOS and Android when `wide` is true. On those three hosts, `gap` cannot use a changing number, so choose between complete lengths that resolve to points. On every host, a literal `gap` calculation refuses percentages and viewport units.
 
-For sizes and offsets, put a changing number in a `calc()`, `min()`, `max()` or `clamp()` template. The number can carry `px` or `%`, or it can multiply or divide a length. On every host but [the web](../../@main/web/REFERENCE.md#lengths-and-insets), it can also carry `rem`, a viewport unit or a container unit. This works for width, height, their minimum and maximum values, `flex-basis`, padding, margins and the four offsets. You can pass the result through a component prop, return it from a helper, or place it inside another calculation.
+For sizes and offsets, put a changing number in a `calc()`, `min()`, `max()` or `clamp()` template. The number can carry `px`, `%`, `rem`, a viewport unit or a container unit, or it can multiply or divide a length. This works for width, height, their minimum and maximum values, `flex-basis`, padding, margins and the four offsets. You can pass the result through a component prop, return it from a helper, or place it inside another calculation.
 
 ```contract
 component App:
@@ -1142,12 +1173,29 @@ SwiftUI measures from the letters, so these points do not include the space that
 
 Exact has these numbers in a table, read from iOS 27.0 and macOS 27.2. They change with a release of Exact, not with the user's system.
 
-- Text without a text style, or with a `line-height` of its own, stands 0 points below other text. A SwiftUI `Text` without a font has the body style, so write `font="-exact-body"` for the same distance.
+- On iOS, text without a font declaration uses the spacing of `-exact-body` and keeps its font’s natural line height. On macOS, it stands 0 points below other text. Write `font="-exact-body"` for body spacing on both platforms. A numeric `font-size` or an explicit `line-height` gives a distance of 0 points below other text.
 - Text with a height counts as a box that is not text. Text with padding or a border counts as one on the side that has it.
 - A nested `column` or `row` shows its neighbors what it contains, as SwiftUI's stacks do. A `column` shows its first box above and its last box below. A `row` of only text counts as its largest text. A `row` with text beside another box stands from a box as its text does, and from text as a box does. A stack counts as a box too when it has a height, wraps, grows in its column or has nothing in it. With padding or a border it counts as one on that side.
 - The distance adds to the margins of the two boxes. A box with `display="none"` or `position="absolute"` takes none.
-- The value belongs to a `column` or a `row` that does not wrap, not to a grid. Write it in the attribute or in a style. The compiler does not check it in a state or a `derive`.
+- A flex row (`row` or `view display="flex"`) leaves 8 points between wrapped lines, and a flex column must stay on one line to use the system gap. Write it in the attribute or in a style. The compiler does not check it in a state or a `derive`.
 - On any other host, `exact check` refuses both values. Use the design tokens there: `gap="space.sm" padding="space.md"`.
+
+To give two buttons equal widths, reserve half the 8-point gap in each button's `flex-basis`. Set `min-width="max-content"` so that each button needs room for its whole title.
+
+```contract
+component App:
+  state mode = ""
+  action choose(value: string):
+    mode = value
+  view:
+    column:
+      row flex-wrap="wrap" gap="-exact-system":
+        button "Learn new cards" press=choose("new") flex-grow=1 flex-basis="calc(50% - 4px)" min-width="max-content"
+        button "Review" press=choose("due") flex-grow=1 flex-basis="calc(50% - 4px)" min-width="max-content"
+      text mode
+```
+
+If either button needs more than its half, the second button moves to the next line. Each button then grows to fill its line. Resizing keeps both buttons in place in the view tree, so there is only one copy of each action. A title wider than the whole row still needs more room.
 
 ## Pin a header or button to the window
 
@@ -1216,11 +1264,11 @@ component App:
           text "Inside a box with 10 pixels of its own"
 ```
 
-On iOS 26 and later, each side gets the part of the system margin that the parent hasn't already supplied. If the left margin is 20 points, the first row gets 20 points and the nested row gets 10. Both start at 20. If the parent already clears the margin, that side gets zero. The two margins can differ and change as the phone turns.
+On macOS and on iOS 26 and later, each side gets the part of the system margin that the parent hasn't already supplied. If the left margin is 20 points, the first row gets 20 points and the nested row gets 10. Both start at 20. If the parent already clears the margin, that side gets zero. The two margins can differ and change as the phone turns. On a Mac, moving the divider or hiding the sidebar moves both rows with the detail pane’s margin.
 
 A vertical `scroll` around a row preserves the margins. In a horizontal `scroll`, each full-width page gets the margins. Narrower cards move across the screen, so they read zero. To inset the whole strip, put the style on the `scroll` itself.
 
-Each value needs a fallback in pixels. On earlier iOS versions and other hosts the fallback is fixed, so the nested row starts 10 pixels further in.
+Each value needs a fallback in pixels. On iOS before 26, Android, Linux, Windows and the web, and in a Mac app with a `collection`, the fallback is fixed, so the nested row starts 10 pixels further in.
 
 These apps pass `exact check` on the web, iOS, Android, macOS and Linux. iOS 26 and later report each region (earlier iOS versions fall back to the safe area). Android reports the window's insets as the safe area. On a host that reports no regions, every region is the safe area.
 
@@ -1320,7 +1368,7 @@ To adapt the transcript to its position, read `exactGeometry("transcript")`. Whe
 To follow a pane's size class on iOS, add `horizontalSizeClass: string?` or `verticalSizeClass: string?` to the shape of its `exactGeometry` reading. Each is `"compact"` or `"regular"`, and is absent before the pane is mounted or when UIKit leaves it unspecified. For example, after `resource pane = exactGeometry("transcript") as shape Pane`, show action labels when `(pane.horizontalSizeClass ?? "compact") == "regular"`.
 
 - An iOS app with a `canvas` that its `data/` crate draws refuses both fields.
-- The web, Android, macOS and Linux refuse both fields, and Windows refuses `exactGeometry`. To support these hosts, put the labels in a component and [give iOS its own file](#give-a-platform-its-own-styles) with the reading. In the shared file, branch on the window's `width` from `exactViewport()`.
+- The web, Android, macOS, Linux and Windows refuse both fields. To support these hosts, put the labels in a component and [give iOS its own file](#give-a-platform-its-own-styles) with the reading. In the shared file, branch on the window's `width` from `exactViewport()`.
 
 Read `exactGeometry("page")` on the route’s root. On iOS 27.1 and later, `chrome.verticalBarEdge` gives UIKit’s [preferred edge](https://developer.apple.com/documentation/uikit/uitraitcollection/verticalbaredge), even when the bar is hidden. Resolve it in the controller view’s effective layout direction.
 

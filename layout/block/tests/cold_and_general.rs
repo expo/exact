@@ -71,6 +71,8 @@ mod scroll;
 mod sheets;
 #[path = "cold_and_general/sidebars.rs"]
 mod sidebars;
+#[path = "cold_and_general/tables.rs"]
+mod tables;
 #[path = "cold_and_general/tracks.rs"]
 mod tracks;
 #[path = "cold_and_general/unread_ratios.rs"]

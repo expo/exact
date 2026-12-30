@@ -420,6 +420,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             // each input, so a hover that moves it away cannot repeat.
             still = true;
             host.settle_hover()?;
+            #[cfg(all(windows, feature = "uniform"))]
+            if let Some(labels) = view.as_ref().and_then(|v| v.labels.as_ref()) {
+                let uniform = labels.uniform.as_ref();
+                due = uniform.is_some_and(|uniform| uniform.turns(host));
+            }
             continue;
         }
         if !host.stale() && !due {
@@ -669,6 +674,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         let pixels = if native { dest } else { host.size() };
         v.surfaces.sync(host, pixels)?;
         v.surfaces.post(host);
+        #[cfg(feature = "canvas-capture")]
+        v.surfaces.capture(host);
     }
     if let Some((a, _)) = animation {
         a.projected = revision;

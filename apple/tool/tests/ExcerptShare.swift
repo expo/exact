@@ -333,12 +333,12 @@ extension DialogPopoverAnchorMain {
   }
 
   /// A box without a view, 10 points from the corner of a page. Its children stand in the page.
-  static func checkBox(in host: SessionView) {
+  static func checkBox(in host: SessionView, on route: UIView) {
     let page = UIView(frame: CGRect(x: 20, y: 30, width: 300, height: 200))
     let port = UIScrollView(frame: CGRect(x: 400, y: 100, width: 320, height: 240))
     port.contentSize = CGSize(width: 320, height: 1000)
     port.addSubview(page)
-    host.addSubview(port)
+    route.addSubview(port)
     host.boxParent = page
     func box(_ id: UInt32, _ frame: CGRect, _ color: UIColor?) -> UIView {
       let view = UIView(frame: frame.offsetBy(dx: 8, dy: 8))

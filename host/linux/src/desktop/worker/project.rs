@@ -109,6 +109,26 @@ fn number_from_row(
     }
 }
 
+/// The elements in a dialog in reading order, those with `autofocus` before the others.
+pub(super) fn stops(host: &Surface<'_>, dialog: Target) -> Vec<Target> {
+    let (scene, companion) = (host.view.snapshot, host.view.companion);
+    let mut inside = Vec::new();
+    let mut next = vec![dialog.node];
+    while let Some(item) = next.pop().and_then(|node| scene.item(node)) {
+        inside.push(Target {
+            visit: dialog.visit,
+            node: item.node.node,
+            generation: item.node.generation,
+        });
+        next.extend(item.children.iter().rev());
+    }
+    inside.sort_by_key(|t| {
+        let asks = companion.node(t.node).and_then(|m| m.preferences.as_ref());
+        !asks.is_some_and(|p| p.autofocus)
+    });
+    inside
+}
+
 pub(super) fn project<const MOTION: bool>(
     fills: &mut Vec<paint::Quad>,
     host: &Surface<'_>,
@@ -267,6 +287,7 @@ pub(super) fn project<const MOTION: bool>(
                     rect,
                     title: name,
                     alert: role == Role::Alertdialog,
+                    stops: None,
                     meta: Box::new(meta),
                 });
             }
@@ -351,31 +372,39 @@ pub(super) fn project<const MOTION: bool>(
         }
         // A widget of its own keeps it out of the content that scrolls.
         let lifted = fixed(node).is_some();
-        #[cfg(feature = "context-menus")]
         let around = fixed(node).and_then(|f| {
             let past = f.path.len() - usize::from(!f.pinned);
             let path = f.path[..past].iter().copied();
             let path = path.take_while(|&id| Some(id) != card);
-            let nearest = |hears: fn(&exact_core_engine::TerminalNodeMeta) -> bool| {
-                let node = (!hears(&meta)).then_some(path.clone())?;
-                let node = { node }.find(|&id| companion.node(id).is_some_and(hears))?;
-                let generation = scene.item(node)?.node.generation;
+            let named = |node| {
                 Some(Target {
                     node,
-                    generation,
+                    generation: scene.item(node)?.node.generation,
                     ..target
                 })
+            };
+            #[cfg(feature = "context-menus")]
+            let nearest = |hears: fn(&exact_core_engine::TerminalNodeMeta) -> bool| {
+                let node = (!hears(&meta)).then_some(path.clone())?;
+                named({ node }.find(|&id| companion.node(id).is_some_and(hears))?)
             };
             let around = Around {
                 #[cfg(feature = "commands")]
                 pointer: nearest(layers::hears_pointer)
                     .and_then(|t| Some((t, companion.node(t.node)?.pointer))),
+                #[cfg(feature = "context-menus")]
                 context: nearest(layers::asks_context),
+                hovers: path
+                    .clone()
+                    .filter_map(|id| {
+                        let meta = companion.node(id)?;
+                        let hears = meta.has_hover && !meta.pointer_ignored;
+                        hears.then_some((named(id)?, layers::crosses(meta)))
+                    })
+                    .collect(),
             };
             around.hears().then(|| Box::new(around))
         });
-        #[cfg(not(feature = "context-menus"))]
-        let around = None::<()>;
         let hovered = paint::hover_paints(scene, companion, node);
         // The widget of the box applies its opacity to everything in it at once. A box whose
         // opacity can change keeps the widget at 1, so that a change rebuilds nothing in it. One
@@ -686,8 +715,9 @@ pub(super) fn project<const MOTION: bool>(
             parts.line_inks = line_inks;
         }
         let spills = (MOTION || hovers || fades) && !clips;
-        // A box that has lost its last child still holds that child's exit.
-        if rect.is_empty() && !(group && (fades || spills && kind == Kind::Box)) {
+        // A box that has lost its last child still holds that child's exit, and one with `hover`
+        // tells of the pointer over a fixed box in it.
+        if rect.is_empty() && !(group && (fades || meta.has_hover || spills && kind == Kind::Box)) {
             return true;
         }
         let mut ancestor = scene.parent(node).filter(|_| !root);
@@ -791,7 +821,6 @@ pub(super) fn project<const MOTION: bool>(
         let routed = routed || link.is_some();
         controls.push(Control {
             palette,
-            #[cfg(feature = "context-menus")]
             around,
             #[cfg(all(feature = "providers", not(exact_native)))]
             child: None,

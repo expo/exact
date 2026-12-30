@@ -1,6 +1,7 @@
 pub mod account_origin;
 mod action;
 use action::BuildAction;
+pub use action::{embedded_delegate, embedded_swift, embedded_swift_for_sdk, EmbeddedSwift};
 mod admission;
 use admission::build_fix;
 mod ahap;
@@ -11,6 +12,7 @@ pub mod clipboard;
 pub mod delivery;
 pub mod haptics;
 mod motion;
+pub use motion::{motion_wire, timelines, NO_VIEW_TIMELINE};
 pub mod native_session;
 pub mod native_views;
 mod sdui;
@@ -28,7 +30,9 @@ mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
 pub(crate) use world::manifest_range;
-pub use world::{check_worlds, link_swift_product, world_surface_selector, world_table_name};
+pub use world::{
+    check_worlds, default_world, link_swift_product, world_surface_selector, world_table_name,
+};
 pub use world_target::build_target_world_archive_with_options;
 pub mod button_metrics;
 mod captured_inputs;
@@ -65,7 +69,7 @@ pub use origin_product::{
 };
 mod app_bytecode;
 pub mod app_code;
-pub use app_bytecode::admit_kept;
+pub use app_bytecode::{admit_kept, resolve as resolve_app_bytecode};
 
 pub mod actor;
 

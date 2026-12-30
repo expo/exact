@@ -82,7 +82,7 @@ Use the optional `host.web.head` array for extra tags. Omitting it has the same 
 | `orientation` | Screen Orientation value, such as `portrait` | The default orientation. iPhone and Android lock to it; iPad keeps every orientation, as its multitasking requires. |
 | `lang` | BCP 47 tag | Sets the page's initial `<html lang>` and, in an app without string tables, [the language an iOS or macOS bundle declares](#languages-of-an-apple-app). On the web it defaults to the base `strings` table's language, or `en` without tables. A live page with a `setLocale` picker starts in the base table’s language even when `lang` is set. While another table is active, the page uses its language. The active table determines `dir`, even when `lang` overrides the base tag. On macOS the default is `en`. Exact titles its standard macOS menus in Japanese for `ja` and tags such as `ja-JP`, and in English for other languages. |
 | `assets` | list of paths | Files and folders under `assets/` that the app's own modules read and Contract does not name, such as `["assets/words"]`. The web, iOS, macOS and Android builds package them, whatever their type. `exact check` refuses a path that does not exist. For files that only one platform reads, use `host.web.assets`, `host.ios.assets`, `host.macos.assets` or `host.android.assets`: the other apps leave them out and build without them. See [how a module reads them](../../modules/AUTHORING.md#package-the-files-that-a-module-reads). |
-| `icons` | list of `{ src, sizes, type, purpose }` | Put icons under `assets/`. Static web accepts PNG, SVG, ICO and WebP and uses the first icon as the favicon. macOS and local Android builds use the largest PNG. macOS prefers one for `any` and Android one for `maskable`. When the list has entries but no PNG for either purpose, their checks warn that the app has the system's default icon. `exact check`, `exact build` and `exact dev web` refuse a damaged PNG that the build would publish or package. For iOS, list an opaque PNG with `"sizes": "1024x1024"`: a build that links the app takes no other. For an iOS distribution build, supply an Icon Composer project in `host.ios.icon` or a square `maskable` or `any` icon of at least 1024 px. |
+| `icons` | list of `{ src, sizes, type, purpose }` | Put icons under `assets/`. Static web accepts PNG, SVG, ICO and WebP and uses the first icon as the favicon. macOS and local Android builds use the largest PNG. macOS prefers one for `any` and Android one for `maskable`. `exact build windows --release` uses the largest square PNG and prefers one for `any`. When the list has entries but no such PNG, the checks for these systems warn that the app has the system's default icon. `exact check`, `exact build` and `exact dev web` refuse a damaged PNG that the build would publish or package. For iOS, list an opaque PNG with `"sizes": "1024x1024"`: a build that links the app takes no other. For an iOS distribution build, supply an Icon Composer project in `host.ios.icon` or a square `maskable` or `any` icon of at least 1024 px. |
 | `alternate_icons` | list of `{ name, icons }` | Icons for iOS and Android beside the app's own. For example, `[{"name":"Alt","icons":[{"src":"assets/alt.png","sizes":"1024x1024"}]}]`. On iOS and Android, a person can choose one with [`@exact/app-icon`](../../modules/PACKAGES.md#exactapp-icon), and each needs a PNG. Android takes the largest, one with the `maskable` purpose first. For the primary icon and each alternate, iOS picks the first opaque 1024 × 1024 PNG without the `monochrome` purpose. The store archive worker takes the primary icon from `--icon`. Use ASCII letters and digits, starting with a letter. Names must be unique ignoring case. `AppIcon` is reserved. For iOS, build on macOS with Xcode. For Android, build on macOS or Linux. |
 | `background_color` | `#RGB`, `#RRGGBB` or `#RRGGBBAA` | The first frame's background: the web page, the iOS launch screen and the Android launch window. Unset, each platform uses its own. On iOS it colors the light launch screen. Set `color_scheme_dark.background_color` for the dark one, which is black without it. An app with `userInterfaceStyle` set to `dark` always opens on its dark launch screen, and `background_color` colors that screen if you set no dark color. iOS draws a translucent color over black. Building the color needs Xcode; `exact build ios` without it leaves the launch screen white or black. |
 | `theme_color` | color | The web manifest's theme color, which a browser uses for its toolbar and an installed app's title bar. |
@@ -204,7 +204,7 @@ Set `host.ios.minimumOS` to `"18.0"` or later and include `"audio"` in `host.ios
 
 Use `startAudioRecording()` and `stopAudioRecording()` from `@exact/media` in a single-window app with the `media.microphone` grant and `apple.permissions.NSMicrophoneUsageDescription`. Build from source with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. The builder supplies the button, intent and timer. Omit `widgets` and `live_activities`. Use `stopAudioRecording()` to collect the clip before another press.
 
-For an unsigned device build, provision the app and its `<bundle-id>.widgets` extension separately. Use `host.ios.bundleId` when set, otherwise `app.id`. Sign `PlugIns/ExactWidgets.appex` first with `widgets-entitlements.plist`, then sign the app with `entitlements.plist`. The signing inputs for both bundles are in `product.json`.
+For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) with a profile for the app and another for `<bundle-id>.widgets`. Use `host.ios.bundleId` when set, otherwise `app.id`. With `--unsigned`, sign `PlugIns/ExactWidgets.appex` first with `widgets-entitlements.plist`, then sign the app with `entitlements.plist`. The signing inputs for both bundles are in `product.json`.
 
 ### iPhone widgets
 
@@ -254,7 +254,7 @@ The app saves the value when it leaves the front, and after each change in the b
 
 A [signed update](../../toolchain/guides/app.md) can change the values of a widget, and not the widget itself, because iOS keeps the widgets of the installed binary. The installed app and `exact push --check` refuse an update in which a widget differs, and name its `kind`. A widget differs when its entry in `app.json`, what its component draws, or a resource that the `refresh` value reads is another one, or when it is new or gone. Ship a new binary for it. A picture that an update replaces under the same name stays the old one in the widget.
 
-Build from source with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. For a device, provision the app and its `<bundle-id>.widgets` extension separately. Both profiles need the App Group `group.<bundle-id>.widgets`, which holds the values. Sign `PlugIns/ExactWidgets.appex` first with `widgets-entitlements.plist`, then sign the app with `entitlements.plist`. `exact check` names the hosts that show no widgets.
+Build from source with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) by passing `--provisioning-profile` once for the app and once for `<bundle-id>.widgets`. Both profiles need the App Group `group.<bundle-id>.widgets`, which holds the values. With `--unsigned`, sign `PlugIns/ExactWidgets.appex` first with `widgets-entitlements.plist`, then sign the app with `entitlements.plist`. `exact check` names the hosts that show no widgets.
 
 #### Mac widgets
 
@@ -478,7 +478,7 @@ WidgetCenter.shared.reloadTimelines(ofKind: "last-book")
 
 The widget opens the book with `.widgetURL(URL(string: "exact3:///books/dune"))` even when the app is closed. The second widget uses its own `TimelineProvider` to schedule a change at 4 a.m.
 
-Build from source with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. For a device, provision the app and `<bundle-id>.widgets` separately with the shared App Group. Sign `PlugIns/ExactWidgets.appex` with its profile and `widgets-entitlements.plist` before signing the app. To change the extension, ship a new binary. A [signed update](../../toolchain/guides/app.md) leaves the installed extension in place.
+Build from source with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) with separate profiles for the app and `<bundle-id>.widgets`. Enable the shared App Group in both profiles. With `--unsigned`, sign `PlugIns/ExactWidgets.appex` with its profile and `widgets-entitlements.plist` before signing the app. To change the extension, ship a new binary. A [signed update](../../toolchain/guides/app.md) leaves the installed extension in place.
 
 ### Receiving a share on iOS
 
@@ -551,7 +551,7 @@ component App:
 
 If the user needs to sign in, save the share in persistent app state when the route opens. An app with [records per account](../../docs/site/pages/sign-in.md#keep-records-per-account) keeps that state apart for each login, so what a signed-out person saved is not there after the sign-in. A person who signs in while the share's route is open gets that route again, with the same share. A cancelled sign-in, or one from another route, does not bring the share back.
 
-Use a single-window app without `surfaces`, `worlds` or Canvas drawers in `data/`. Its collections, if any, must have `partition account keep-sealed`. Build from source with `exact build ios --sdk simulator`. For `exact build ios --sdk device --unsigned`, enable the same App Group `group.<bundle-id>.share` on the app and the `<bundle-id>.share` extension. Use `host.ios.bundleId` when set, otherwise `app.id`. Sign the extension first using `share-entitlements.plist`, then the app using `entitlements.plist`. Release plans report the required archive or catalogue link. Omit `share_target` for Android, macOS, Linux and Windows builds.
+Use a single-window app without `surfaces`, `worlds` or Canvas drawers in `data/`. Its collections, if any, must have `partition account keep-sealed`. Build from source with `exact build ios --sdk simulator`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) with two profiles. Enable the same App Group `group.<bundle-id>.share` on the app and the `<bundle-id>.share` extension. Use `host.ios.bundleId` when set, otherwise `app.id`. With `--unsigned`, sign the extension first using `share-entitlements.plist`, then the app using `entitlements.plist`. Release plans report the required archive or catalogue link. Omit `share_target` for Android, macOS, Linux and Windows builds.
 
 ### Handling text inside the iOS share sheet
 
@@ -814,7 +814,7 @@ Which packages and native modules the app links, and how each is configured.
 | `android` | `{ permissions, contributions }` | What the app approves for the local modules it selects. `permissions` is an array of the Android permissions that their `AndroidManifest.xml` fragments and libraries can request, without usage text. The top-level `permissions` is for the standard packages. `contributions` lists the [native libraries](../../modules/AUTHORING.md#approve-native-code-in-an-android-library) to take from each Android archive. |
 | `apple` | object | Apple build switches: `permissions` (usage text by permission name), `haptics` ([a haptic cue to an AHAP file](../../docs/site/pages/ios-haptics.md) under `haptics/`), `twoFingerWorlds` and `launchLink`. |
 | `surfaces` | object | [Canvases that your own Rust and shaders draw](docs/recipes/gpu-module.md) on the web, macOS, Android, Linux, Windows and [standalone iOS builds](../../docs/site/pages/platforms/ios.md#build-a-standalone-simulator-app): each Contract canvas surface name to its crate and type, such as `{ "meter": "meter_view::Meter" }`. Android takes either `worlds` or `surfaces`. A name can be in `surfaces` or in `worlds`, not in both. |
-| `worlds` | object | 3D game world surfaces on iOS, macOS, Android, Linux and the web: each Contract canvas surface name to its Rust world crate. The `canvas` takes no arguments, and `postMessage` sends the game its values. Android supports a single `"world"` surface key. |
+| `worlds` | object | 3D game world surfaces on iOS, macOS, Android, Linux and the web: each Contract canvas surface name to its Rust world crate. The `canvas` takes no arguments, and `postMessage` sends the game its values. On iOS and macOS, a `canvas` without `surface` shows the first name in alphabetical order. Android supports a single `"world"` surface key. |
 | `multiTouchWorlds` | list of surface names | The surfaces of `worlds` whose game receives [every finger](../../game/guide/TWO-FINGER.md#every-finger-on-ios-android-and-the-web), up to sixteen, on iOS and Android. On the web, `page.mjs` opts in instead. The other hosts refuse this key. |
 
 ## Module capabilities
@@ -1160,7 +1160,7 @@ An [App Group](https://developer.apple.com/documentation/bundleresources/entitle
 }
 ```
 
-Write the group’s full identifier. In your Apple developer account, [register the group](https://developer.apple.com/help/account/identifiers/register-an-app-group/), assign it to the App ID of each app and regenerate the provisioning profiles. The app’s share and widget extensions join the group too, so assign it to their App IDs. The Watch app does not join. A signed build stops when the app’s profile lacks a group.
+Write the group’s full identifier. In your Apple developer account, [register the group](https://developer.apple.com/help/account/identifiers/register-an-app-group/), assign it to the App ID of each app and regenerate the provisioning profiles. The app’s share and widget extensions join the group too, so assign it to their App IDs. The Watch app does not join. A signed build stops if a profile lacks a group that its bundle requests.
 
 To share files from Contract or TypeScript, add `"grants": ["group:group.org.example.shared/"]` and run `exact module install group-storage` in each app. The [installed provider](../../modules/AUTHORING.md#share-files-between-ios-apps) replaces each file atomically. Both apps read the last complete value.
 
@@ -1252,7 +1252,6 @@ opens those types.
 
 For a Mac reader, declare `read "/read" Reader` in `routes` and add these keys to
 `app.json`. Listing `macos` under `host` includes it in `exact check` without a target.
-Registration alone does not deliver the book to the window.
 
 ```json
 {
@@ -1266,6 +1265,15 @@ Registration alone does not deliver the book to the window.
 Each action must be a local route path without a query or fragment. A Mac viewer can also
 register `application/pdf` with `.pdf`, `text/plain` with `.txt` and `text/markdown` with `.md`.
 A workspace already edits plain text and Markdown. Give each type one handler.
+
+In a standalone Mac app, opening two matching files from Finder opens two windows
+at the action route, even when the app starts with that selection. Finder can list
+the app under Open With. To use a double-click, choose it as the default viewer.
+The route gets no file path. Without a Swift call that reads the file, the app
+opens the route after checking that the file is readable. A Swift provider can
+read a private snapshot for its window. Closing the window releases that
+snapshot and leaves the originals alone. The window title is the file name until
+the page sets one with `head title`.
 
 In a Swift module with `requires fs.read`, a call can use
 `try await self.context.readLaunchFile(context, offset: 0, count: 4096)`.
@@ -1311,6 +1319,8 @@ Unnamed windows do not save their frames. The main window saves its frame only i
 For an edge-to-edge picture, set `trafficLights` to `false` in `host.macos.window`. The window keeps its menu bar, resize edges and keyboard shortcuts. Set `app-region="drag"` on a strip so the person can move it. Put the strip in every window view, outside any conditional that could leave the window without one. Hiding the buttons also hides the title, so `hiddenTitle: true` adds nothing. The window buttons are visible by default.
 
 If the app draws its own title bar, set `hiddenTitle` to `true` in `host.macos.window`. The main window and named windows open with the title hidden. An empty toolbar reserves space for the window buttons. Set `compactToolbar` to `true` for the compact style. Neither option changes the requested content size. [`app-region="drag"`](../../docs/site/pages/windows.md#move-a-small-window-by-its-empty-space) lets a person move a window by the empty space below its title bar too.
+
+For a `fullscreen` route that draws its own controls, set `navigationBar="none"` on the page’s outer element. In that window the empty toolbar goes away. The window buttons stay visible. With `viewport-fit="cover"`, use `env(safe-area-inset-top)` to keep controls below them. Back restores the previous toolbar and inset.
 
 To match the page before the first scene appears, set `background` in the same object. Supply both colors in `#rrggbb` form, for example `"background": {"light": "#f8fafc", "dark": "#0f172a"}`. The color follows the window's appearance. Omit `background` for the system window color.
 
@@ -1372,7 +1382,7 @@ The [publication server](../../web/AUTHORING.md#serve-and-deploy) sends the poli
 
 Use `host.web.csp` to list exact origins (scheme, host and optional port, with no paths or wildcards) for `script-src`, `connect-src` or `img-src`. The web build does not accept `style-src`. Entries in `script-src` add to Exact's sources. The policy omits `connect-src` and `img-src` until you list an origin for them. Once you do, that directive allows only `'self'` (plus `data:` for `img-src`) and the listed origins, so include every remote origin the app uses. Exact adds the `net.websocket` origins that `app.ts` grants in an app with [`dataActor`](#data-build-and-run). A second policy in `meta http-equiv` could only narrow the first, so Exact refuses it.
 
-For server-driven screens, use only metadata and discovery links in `host.web.head`. Remove scripts, inline styles, stylesheet links and `host.web.csp`. These screens use a separate policy.
+For server-driven screens, `host.web.head` takes metadata, discovery links and scripts from `assets/` files. Remove inline and remote scripts, JSON-LD, import maps, styles, stylesheet links and `host.web.csp`. These screens use a separate policy.
 
 ### Routes that load separately
 

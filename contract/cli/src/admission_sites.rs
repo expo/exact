@@ -136,6 +136,7 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
     use exact_core_plan::{node_bindings, BindingKey};
     let follows_box = exact_core_plan::follows_box_test(plan);
     let gaps_lines = exact_core_plan::gaps_lines(plan);
+    let scales_font = exact_core_plan::scales_font(plan);
     let intervals = matches!(target, "ios" | "macos" | "android");
     let corners = matches!(target, "web" | "terminal");
     let lines = !matches!(target, "ios" | "macos" | "android" | "windows" | "terminal");
@@ -160,6 +161,9 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
             }
             if !intervals && b.is_prop(PropId::Start) {
                 return Some((b, crate::terminal::no_interval_progress(target)));
+            }
+            if !matches!(target, "ios" | "macos") && scales_font(b) {
+                return Some((b, crate::terminal::no_scaled_font(target)));
             }
             if corners && follows_box(&b) {
                 return Some((b, crate::terminal::no_concentric_corner(target)));
@@ -519,9 +523,9 @@ fn check_sidebar(
         if prop(&node, PropId::ListStyle).and_then(|b| b.direct_text(plan)) != Some("sidebar") {
             continue;
         }
-        let message = if target != "ios" {
+        let message = if !matches!(target, "ios" | "macos") {
             format!(
-                r#"`listStyle="sidebar"` needs an iOS split. Use `listStyle="inset-grouped"` on {target}."#
+                r#"`listStyle="sidebar"` needs an iOS or macOS split. Use `listStyle="inset-grouped"` on {target}."#
             )
         } else {
             let id = prop(&node, PropId::Id);
@@ -531,7 +535,7 @@ fn check_sidebar(
             .find(|n| prop(n, PropId::NavigationKey).is_some())
             .and_then(|n| prop(&n, PropId::NavigationScroll));
             if let (Some(id), Some(scroll)) = (id, scroll) {
-                // UIKit compares computed names after evaluating the visit.
+                // A computed name is compared as the page runs.
                 if id
                     .direct_text(plan)
                     .zip(scroll.direct_text(plan))

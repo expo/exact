@@ -2,13 +2,13 @@
 # expect: the turn is refused
 --- a/layout/flex/src/lib.rs
 +++ b/layout/flex/src/lib.rs
-@@ -58,6 +58,9 @@ impl SolverFrame for FlexFrame {
-         match &mut self.state {
-             State::Initial(kind) => {
-                 let tree = ctx.tree;
-+                if tree.children(ctx.node).len() == 101 {
-+                    return FrameStep::Refuse(LayoutRefusal::UnsupportedSpace);
-+                }
-                 let nested_row = |node| {
-                     let s = tree.style(node);
-                     s.display == Display::Flex
+@@ -84,6 +84,9 @@
+         let State::Initial(kind, scratch, resume) = &mut self.state else {
+             return None;
+         };
++        if ctx.tree.children(ctx.node).len() == 101 {
++            return Some(FrameStep::Refuse(LayoutRefusal::UnsupportedSpace));
++        }
+         if parent.display == Display::Flex
+             && parent.is_scroll_container()
+             && parent.align_items == AlignItems::Baseline

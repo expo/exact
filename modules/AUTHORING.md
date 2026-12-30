@@ -513,25 +513,35 @@ base64 without line breaks. To try the clock silently, use `["AAA="]`.
 
 The [practice example](schema/src/local/install/audio/practice.contract)
 reads the bank with `data samples: string[] from "./samples.json"`. It
-places the first sample at 250 and 750 milliseconds in a two-second take.
+plays the first sample at 250 and 750 milliseconds every two seconds.
 
 ```text
-send take = scheduleSounds(durationMs=2000, samples=samples, cues=[
+send take = loopSounds(durationMs=2000, samples=samples, cues=[
   SoundCue(sample=0, atMs=250, gain=1),
   SoundCue(sample=0, atMs=750, gain=0.5)
 ])
 ```
 
+Use `scheduleSounds` with the same arguments for a count-in that plays
+once. For a backing groove, `loopSounds` repeats the mixed buffer without
+a gap until you call `stopTransport()` or start another take. The clock
+counts across passes. Once `startClockMs` is available, it stays fixed
+for the loop. For a MIDI note played during this example, its place in
+the bar in milliseconds is `(note.clockMs - startClockMs) % 2000`.
+
 Use 1 to 16 samples totaling at most 128,000 encoded characters and
 1 to 128 cues. Each cue names a zero-based sample index, a nonnegative
 offset in milliseconds and a gain from 0 to 1. Overlapping cues mix.
-The whole take lasts 1 to 10,000 whole milliseconds. Every sample must
-finish within it after rounding the start to the nearest frame at 48 kHz.
+Set `durationMs` to 1 through 60,000 whole milliseconds for one pass.
+At 48,000 mono floats per second, a minute takes 11.52 MB per buffer.
+This limit leaves room for the player’s copy and a replacement mix.
+The player rounds each start to the nearest frame at 48 kHz. Each sample
+must finish within the pass.
 An invalid batch leaves a pending or playing take alone.
 
 A successful call replaces the take and returns its number. Take numbers
 increase within a session and may skip values. Read `transportTime()` for
-the take number and its playback position in milliseconds. The clock
+the take number and its playback position in milliseconds. A one-shot take
 holds at the end. `stopTransport()` clears both values to zero. The
 position measures progress through the audio buffer. Output latency
 varies by device and route. `startClockMs` tells when the first frame
@@ -539,7 +549,7 @@ of the take reached the output, on the device's steady clock and as the
 platform reports it. It is `none` until the platform has a reading, a
 few frames into the take, and stays after the end. A very short take,
 or one during which the app was too busy to look, can end without one.
-If playback stalls, the value moves along with the sounds that follow.
+For a one-shot take, this estimate adjusts if playback stalls.
 
 On iOS, playback uses the app's current audio session. The default
 [`soloAmbient` category](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/soloambient)
@@ -1650,8 +1660,20 @@ Split a word where its reading ends. For 食べる, put 食 with the reading
 た in one run and べる in the next. A change to `runs` replaces the text
 and clears a selection in it.
 
+For a vocabulary row, set `singleLine=true`. The label drops whole annotated
+bases at the ellipsis and shows them again when the row widens. It has no
+selection or span actions. Give the button the full expression as its
+accessible name. Let the label shrink so the count keeps its space.
+
+```contract
+button press=visit aria-label="東京駅から新宿駅まで" appearance="none" width="100%" height="3.5rem":
+  row width="100%" gap=8 pointer-events="none":
+    reading-text runs=route revealed=["tokyo", "shinjuku"] singleLine=true flex=1 min-width=0 min-height=1
+    text "12"
+```
+
 The [example](schema/src/local/install/reading-text/sentence.contract)
-also hides the readings again. On the other hosts `exact check` refuses
+defines `route` and `visit`. On the other hosts `exact check` refuses
 the view. Show the sentence in a `text` there.
 
 To edit the sentence in a standalone iOS app, run
@@ -4788,6 +4810,27 @@ Omit `--device` to skip the check for a specific phone. Exact reads the
 team and App ID prefix separately from the profile. It signs only for
 this build. It never registers devices or creates credentials.
 
+For an app with extensions, build from an Exact checkout without a host
+pack. Supply one profile for the app and one for each extension. For
+example, an app with a widget and a share target uses three profiles.
+
+```sh
+exact build ios --sdk device --profile direct \
+  --sign-identity "$IDENTITY" --device "$UDID" \
+  --provisioning-profile app.mobileprovision \
+  --provisioning-profile widgets.mobileprovision \
+  --provisioning-profile share.mobileprovision
+```
+
+Exact matches each profile by its `application-identifier` in any order.
+Use the app’s bundle ID, that ID with `.widgets` for the WidgetKit bundle
+and with `.share` for the share extension. Widgets, controls and Live
+Activities use one WidgetKit bundle. Omit the profile for an extension
+the build leaves out. Each profile must match just one bundle, include
+the same signing certificate and cover the phone you name. If the phone
+is missing from one profile, the error names that bundle. Add the phone
+to that profile and regenerate it before building again.
+
 For an app with a `watch` entry in `app.json`, `exact build ios` refuses
 `--sign-identity`, because the watch app needs a provisioning profile of
 its own. From an Exact checkout, run
@@ -4802,9 +4845,9 @@ early. Exact decodes the profile without verifying its CMS signature.
 The iPhone verifies the profile at installation and can reject a build
 that passed the local checks.
 
-Exact signs the frameworks first and the app last. It verifies the code
-signatures and reads back the signing certificate, entitlements and
-embedded profile before publishing the app in
+Exact signs nested code before the app. It verifies each signature and
+checks each bundle’s certificate, entitlements and embedded profile
+before publishing the app in
 `.exact/build/ios/device-signed/` or your chosen `--out` directory.
 A failed build leaves the previous output intact. Keep the signed copy
 private because it contains the profile.
@@ -6923,8 +6966,7 @@ module:
 
 On iOS, the second grant adds `bluetooth-central` to
 [`UIBackgroundModes`](https://developer.apple.com/documentation/bundleresources/information-property-list/uibackgroundmodes).
-Exact does not restore Bluetooth state after iOS ends the app. A Linux module
-cannot require these grants. On Android, declare
+A Linux module cannot require these grants. On Android, declare
 [`android.permission.BLUETOOTH_CONNECT` and `android.permission.BLUETOOTH_SCAN`](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions)
 in the module's `android/AndroidManifest.xml` and approve them in
 `android.permissions`.
@@ -6942,6 +6984,193 @@ filter some beacons out of scan results.
 
 Keep the permission in `android.permissions`. A module may request it with
 or without this flag. If a library sets the flag, the app must set it too.
+
+To rejoin a subscription after iOS reclaims the process, give the same
+Swift module all three grants. Add `requires app.launch` to the module
+above and `"app.launch"` to the app's `grants`. Use one of the module's
+operations in the app so the builder links it. The
+[launch hook](#run-a-module-at-launch-on-ios) gives the first window the
+instance that ran before any window opened. Core Bluetooth restores the
+subscription. The module owns the manager and saves incoming data.
+
+Check [Apple's relaunch rules](https://developer.apple.com/documentation/technotes/tn3115-bluetooth-state-restoration-app-relaunch-rules)
+for the target OS and accessory setup. A pending subscription needs a
+matching event. After a restart, unlock the phone once before testing.
+The grants alone cannot guarantee a wake. This example covers system
+termination under memory pressure and excludes a user force-quit.
+
+<details>
+<summary>Restore one accessory and read a buffered batch on iOS</summary>
+
+Add this to the provider alongside its generated operation methods. In a
+foreground operation, after opt-in and Bluetooth authorization, call
+`try enable(peripheral.identifier)` for a known accessory. Keep the
+restoration identifier stable across builds. The manager delivers callbacks
+on the main queue. Reattach the peripheral delegate immediately in
+`willRestoreState` and wait for `.poweredOn` before issuing commands.
+
+Replace the example service and characteristic UUIDs with the accessory's.
+Here the accessory holds one batch at a time. It signals on `FF01` and
+returns the batch in a single read of `FF02`. The first eight bytes are a
+unique batch ID. A signal that arrives before discovery completes stays
+pending until the module can read the batch. Use a file protection class
+that permits access while locked after the first unlock only if the
+app's data policy allows it.
+
+```swift
+import CoreBluetooth
+import ExactAppModules
+import Foundation
+
+final class StrapModule: ExactModule {
+  private var receiver: Receiver?
+
+  static let selection = URL.applicationSupportDirectory.appending(path: "strap.selection")
+
+  func enable(_ id: UUID) throws {
+    try FileManager.default.createDirectory(
+      at: URL.applicationSupportDirectory,
+      withIntermediateDirectories: true)
+    try Data(id.uuidString.utf8).write(
+      to: Self.selection,
+      options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    startIfEnabled()
+  }
+
+  func launch() { startIfEnabled() }
+
+  private func startIfEnabled() {
+    guard receiver == nil, let id = try? String(contentsOf: Self.selection, encoding: .utf8),
+      let selected = UUID(uuidString: id),
+      CBManager.authorization == .allowedAlways
+    else { return }
+    receiver = Receiver(selected)
+  }
+
+  override func destroy() { receiver = nil }
+}
+
+@MainActor
+private final class Receiver: NSObject, @preconcurrency CBCentralManagerDelegate,
+  @preconcurrency CBPeripheralDelegate
+{
+  private var central: CBCentralManager!
+  private var strap: CBPeripheral?
+  private var pending = false
+  private let ready = CBUUID(string: "FF01")
+  private let batch = CBUUID(string: "FF02")
+
+  private let selected: UUID
+  private let service = CBUUID(string: "FF00")
+
+  init(_ selected: UUID) {
+    self.selected = selected
+    super.init()
+    central = CBCentralManager(
+      delegate: self, queue: nil,
+      options: [CBCentralManagerOptionRestoreIdentifierKey: "strap.batches"])
+  }
+
+  func centralManager(_ central: CBCentralManager, willRestoreState state: [String: Any]) {
+    let devices = state[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral]
+    strap = devices?.first { $0.identifier == selected }
+    strap?.delegate = self
+  }
+
+  func centralManagerDidUpdateState(_ central: CBCentralManager) {
+    guard central.state == .poweredOn else { return }
+    if strap == nil {
+      strap = central.retrievePeripherals(withIdentifiers: [selected]).first
+      strap?.delegate = self
+    }
+    guard let strap else { return }
+    if strap.state == .disconnected { central.connect(strap) }
+    if strap.state == .connected { resume(strap) }
+  }
+
+  func centralManager(_ central: CBCentralManager, didConnect device: CBPeripheral) {
+    if device === strap { resume(device) }
+  }
+
+  private func resume(_ device: CBPeripheral) {
+    if let found = device.services?.first(where: { $0.uuid == service }) {
+      if !subscribe(device, found) { device.discoverCharacteristics([ready, batch], for: found) }
+    } else {
+      device.discoverServices([service])
+    }
+  }
+
+  func peripheral(_ device: CBPeripheral, didDiscoverServices error: Error?) {
+    if error == nil, let found = device.services?.first(where: { $0.uuid == service }) {
+      device.discoverCharacteristics([ready, batch], for: found)
+    }
+  }
+
+  func peripheral(
+    _ device: CBPeripheral, didDiscoverCharacteristicsFor found: CBService,
+    error: Error?
+  ) {
+    if error == nil { _ = subscribe(device, found) }
+  }
+
+  private func subscribe(_ device: CBPeripheral, _ found: CBService) -> Bool {
+    guard let values = found.characteristics, values.contains(where: { $0.uuid == batch }),
+      let signal = values.first(where: { $0.uuid == ready })
+    else { return false }
+    if !signal.isNotifying { device.setNotifyValue(true, for: signal) }
+    readPending(device, found)
+    return true
+  }
+
+  private func readPending(_ device: CBPeripheral, _ found: CBService) {
+    guard pending, central.state == .poweredOn,
+      let data = found.characteristics?.first(where: { $0.uuid == batch })
+    else { return }
+    pending = false
+    device.readValue(for: data)
+  }
+
+  func peripheral(
+    _ device: CBPeripheral, didUpdateValueFor value: CBCharacteristic,
+    error: Error?
+  ) {
+    guard device === strap, error == nil, let found = value.service, found.uuid == service
+    else { return }
+    if value.uuid == ready {
+      pending = true
+      readPending(device, found)
+    } else if value.uuid == batch, let bytes = value.value, bytes.count > 8 {
+      let id = bytes.prefix(8).map { String(format: "%02x", $0) }.joined()
+      let file = URL.applicationSupportDirectory.appending(path: "strap-\(id)")
+      do {
+        try bytes.write(
+          to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      } catch {
+        NSLog("Could not store strap batch: %@", error.localizedDescription)
+      }
+    }
+  }
+}
+```
+
+Have the page operation list the `strap-` files in Application Support
+and key rows by batch ID. A repeated read replaces the same file. Keep
+the receiver on the module when the window opens. Creating another
+manager there would compete for the same restoration identifier.
+If the accessory requires an acknowledgment, send it only after the
+write succeeds. Handle failed reads and missed signals by querying the
+accessory for outstanding batches on reconnect. On opt-out, unsubscribe,
+cancel the connection, release the receiver and remove `strap.selection`.
+
+To check on a physical iPhone, confirm the subscription, disconnect the
+debugger and lock the phone. Confirm a system memory termination in the
+device logs before triggering a batch. Record the process launch,
+restoration callback, successful write and first window with timestamps
+without logging the payload. Verify that the write precedes the first
+window, that opening the app shows one row and that a second signal
+causes one read and adds one row.
+
+</details>
 
 Changing a selected purpose requires a new native release. An update that only
 changes an optional text is accepted, but the installed app keeps its old one.

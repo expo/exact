@@ -575,6 +575,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.checkbox || hooks.switch_control, "controls/Toggle");
     sources.swift(hooks.switch_control, "swift/Switch");
     sources.swift(hooks.switch_control, "controls/SwitchSurround");
+    sources.swift(hooks.switch_control, "controls/SwitchWidth");
     sources.swift(
         hooks.file_picker || hooks.date_picker.button() || hooks.color_well,
         "swift/PickerButton",
@@ -641,6 +642,7 @@ pub(super) fn select_opt_in_hosts(
         sources.swift(hooks.scroll_timelines, "motion/TimelineNames");
         sources.swift(hooks.scroll_timelines, "motion/ScrollTimelines");
         sources.swift(hooks.view_timelines, "motion/ViewTimeline");
+        sources.swift(hooks.view_timelines, "motion/UIKitTimeline");
         sources.swift(hooks.drag_timelines, "motion/DragTimeline");
         sources.swift(
             (reloadable || link::plan_uses_exits(plan))
@@ -753,7 +755,49 @@ pub(super) fn triple(simulator: bool, minimum_os: &str) -> String {
     format!("arm64-apple-ios{minimum_os}{suffix}")
 }
 
-/// The Swift conditions of the presenters that a host links.
+pub(super) fn bridge_flags(
+    hooks: &swift_hooks::SwiftHooks,
+    geometry: bool,
+    admission: bool,
+) -> [(bool, &'static [&'static str]); 5] {
+    [
+        (geometry, &["-Xcc", "-DEXACT_GEOMETRY_OBSERVERS"]),
+        (hooks.images, SWIFT_IMAGES),
+        (hooks.vectors, SWIFT_VECTORS),
+        (hooks.native_hints, SWIFT_NATIVE_HINTS),
+        (admission, SWIFT_SCENE_ADMISSION),
+    ]
+}
+
+pub(super) fn captured_defines(captured: Option<CapturedInputs>) -> [(bool, &'static str); 3] {
+    [
+        (captured.is_some(), "CAPTURED_SESSION"),
+        (captured.is_some_and(|i| i.clock), "CAPTURED_CLOCK"),
+        (captured.is_some_and(|i| i.shown), "CAPTURED_SHOWN"),
+    ]
+}
+
+pub(super) fn presenter_bridge(
+    own: &core_product::Selected,
+    hooks: &swift_hooks::SwiftHooks,
+    sources: &mut Vec<PathBuf>,
+) -> String {
+    let mut bridge = String::new();
+    own.select_scene_fields(&mut bridge);
+    hooks.link_dialog_fields(&mut bridge, sources);
+    if hooks.box_transforms {
+        bridge += "#define EXACT_BOX_TRANSFORMS 1\n";
+        sources.swift(true, "transform/BoxList");
+        sources.swift(true, "transform/ListHit");
+    }
+    hooks.link_background_layers(&mut bridge, sources);
+    bridge
+}
+
+pub(super) fn document_head(hooks: &swift_hooks::SwiftHooks, own: &core_product::Selected) -> bool {
+    hooks.document_head || own.config.screen_requests()
+}
+
 pub(super) fn host_defines(
     hooks: &swift_hooks::SwiftHooks,
     flags: &SwiftFlags,
@@ -998,15 +1042,7 @@ pub(super) fn compile_and_link(
         development,
         reference,
     } = ctx.options;
-    let mut bridge = String::new();
-    ctx.own.select_scene_fields(&mut bridge);
-    hooks.link_dialog_fields(&mut bridge, &mut sources);
-    if hooks.box_transforms {
-        bridge += "#define EXACT_BOX_TRANSFORMS 1\n";
-        sources.swift(true, "transform/BoxList");
-        sources.swift(true, "transform/ListHit");
-    }
-    hooks.link_background_layers(&mut bridge, &mut sources);
+    let mut bridge = presenter_bridge(ctx.own, hooks, &mut sources);
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
     }
@@ -1185,16 +1221,11 @@ pub(super) fn compile_and_link(
     // can import the same Clang SDK modules.
     let per_app = ordinary_resident.is_none();
     if per_app {
-        for (enabled, flag) in [
-            (
-                ctx.own.config.geometry_observers,
-                &["-Xcc", "-DEXACT_GEOMETRY_OBSERVERS"][..],
-            ),
-            (hooks.images, SWIFT_IMAGES),
-            (hooks.vectors, SWIFT_VECTORS),
-            (hooks.native_hints, SWIFT_NATIVE_HINTS),
-            (ctx.flags.scene_admission, SWIFT_SCENE_ADMISSION),
-        ] {
+        for (enabled, flag) in bridge_flags(
+            hooks,
+            ctx.own.config.geometry_observers,
+            ctx.flags.scene_admission,
+        ) {
             if enabled && incremental {
                 bridge.insert_str(0, &format!("#define {} 1\n", &flag[1][2..]));
             } else if enabled {
@@ -1254,13 +1285,12 @@ pub(super) fn compile_and_link(
     } else if per_app {
         let transport = sources.iter().any(|p| p.ends_with("TransportHost.swift"));
         let counted = ctx.probe.is_some_and(|p| p.name == "counted");
-        let lifecycle = ctx.own.config.screen_requests();
         args.extend(swift_defines(host_defines(&hooks, &ctx.flags)));
         args.extend(swift_defines([
             (ctx.piece == "image_reports", "IMAGE_REPORTS"),
             (transport, "TRANSPORT"),
             // This flag links didMoveToWindow even without navigation or a canvas.
-            (hooks.document_head || lifecycle, "DOCUMENT_HEAD"),
+            (document_head(hooks, ctx.own), "DOCUMENT_HEAD"),
             (counted, "ORIGIN_ROW_REUSE"),
             (ctx.app == "notes", "NOTES"),
             (reference, "REFERENCE"),
@@ -1270,12 +1300,11 @@ pub(super) fn compile_and_link(
     let captured = ctx
         .selected_inputs
         .filter(|_| per_app && ctx.origin.is_none());
-    args.extend(swift_defines([
-        (per_app && hooks.has_acceptance(), "ACCEPTANCE"),
-        (captured.is_some(), "CAPTURED_SESSION"),
-        (captured.is_some_and(|i| i.clock), "CAPTURED_CLOCK"),
-        (captured.is_some_and(|i| i.shown), "CAPTURED_SHOWN"),
-    ]));
+    args.extend(swift_defines([(
+        per_app && hooks.has_acceptance(),
+        "ACCEPTANCE",
+    )]));
+    args.extend(swift_defines(captured_defines(captured)));
     sources.swift(ctx.observed || hooks.notes_acceptance, "swift/Observation");
     if simulator && !ctx.own.module_host {
         if hooks.nested_paging_fixture {

@@ -407,6 +407,41 @@ fn an_app_with_its_own_widget_bundle_needs_a_standalone_ios_link() {
     let message = packed["findings"][0]["message"].as_str().unwrap();
     let expected = "host.ios.widgetBundle needs a standalone iOS";
     assert!(message.contains(expected), "{message}");
+    #[cfg(not(windows))]
+    {
+        let signed = mobile(
+            &shelf,
+            "build ios --sign-identity me --provisioning-profile app --provisioning-profile widgets",
+            false,
+        );
+        let why = signed["findings"][0]["message"].as_str().unwrap();
+        assert!(
+            why.contains("--sdk device --sign-identity") && why.contains("--provisioning-profile"),
+            "{why}"
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn signed_extensions_check_the_destination_and_profiles_before_building_providers() {
+    let shelf =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../apple/tool/tests/fixtures/widget-bundle");
+    let dir = TempDir::new().unwrap();
+    let app = dir.path().join("app");
+    exact_session::copy_app(&shelf, &app).unwrap();
+    let parent = dir.path().join("new");
+    let mut args = "build ios --sdk device --sign-identity me --provisioning-profile app --provisioning-profile widgets --out"
+        .split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    args.push(parent.join("signed").display().to_string());
+    let refused = exact_cli::run(&args, &app);
+    let why = &refused.findings[0].message;
+    assert!(why.contains("profile file"), "{why}");
+    assert!(
+        !parent.exists(),
+        "created the output parent before checking the profiles"
+    );
+    assert!(!app.join(".exact/build/ios/work").exists());
 }
 
 #[test]
@@ -519,6 +554,13 @@ component App:
     assert_eq!(run(cmd).result["build_mode"], "local-xcode");
     refuses("check ios", "share.ts");
     refuses("check --strict", "share.ts");
+    #[cfg(target_os = "macos")]
+    {
+        let refused = run("build ios --sdk device --sign-identity me --provisioning-profile app --provisioning-profile share --out .exact/build/ios/device/sub");
+        let why = &refused.findings[0].message;
+        assert!(why.contains("--out"), "{why}");
+        assert!(!dir.join(".exact/build/ios/device").exists());
+    }
     manifest["worlds"] = serde_json::json!({"world": "exact-game-plant-life"});
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     for command in ["check ios", cmd] {
@@ -783,7 +825,11 @@ fn a_host_pack_that_cannot_hold_an_app_names_the_whole_build() {
     let missing = mobile(dir, "check ios --host-pack missing", false);
     assert_eq!(missing["findings"][0]["id"], "check.finding", "{missing}");
     let device = ["python3", "-B", "toolchain/mobile_worker.py", "ios-payload"];
-    let simulator = ["cargo", "run", "--locked", "-p"];
+    // Only a checkout on a Mac can link the app, and its own CLI does so without building a tool.
+    let simulator = match cfg!(target_os = "macos") {
+        true => ["exact", "build", "ios", "--sdk"],
+        false => ["cargo", "run", "--locked", "-p"],
+    };
     for (command, whole) in [
         ("check ios --host-pack pack", device),
         ("check ios --host-pack sim --sdk simulator", simulator),

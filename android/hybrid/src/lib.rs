@@ -570,6 +570,8 @@ impl Session {
             wall_clock,
             #[cfg(any(test, exact_android_diagnostics))]
             next_report: 0,
+            #[cfg(any(test, exact_android_diagnostics))]
+            next_line: 0,
             error: errors.join("; "),
             #[cfg(all(feature = "tier2-text", exact_tier2_text))]
             tier2_delta: tier2_text::Tier2DeltaState::default(),
@@ -1317,6 +1319,32 @@ fn turn_warning(engine: &ActiveEngine, index: u64) -> Option<String> {
 
 #[cfg(any(test, exact_android_diagnostics))]
 fn style_warning(action: &str, reason: &str) -> Option<String> {
+    let repair = style_repair(reason)?;
+    let action = action.replace(['\0', '\r', '\n'], " ");
+    Some(format!("{action} refused. {repair}"))
+}
+
+#[cfg(any(test, exact_android_diagnostics))]
+impl Session {
+    /// The warnings for the styles left unset since the last call.
+    fn unset_warnings(&mut self) -> impl Iterator<Item = String> {
+        let lines = core(&mut self.engine).journal_since(&mut self.next_line);
+        lines.into_iter().filter_map(|line| unset_warning(&line))
+    }
+}
+
+/// The warning for a journal line about a style whose value the engine left out. It omits the value.
+#[cfg(any(test, exact_android_diagnostics))]
+fn unset_warning(line: &str) -> Option<String> {
+    let (_, invalid) = line.strip_suffix("; unset")?.split_once(": invalid ")?;
+    let (name, _) = invalid.split_once(" value")?;
+    let repair = style_repair(&format!("Invalid `{name}` binding "));
+    let repair = repair.unwrap_or("Check the computed value and its units.");
+    Some(format!("`{name}` left unset. {repair}"))
+}
+
+#[cfg(any(test, exact_android_diagnostics))]
+fn style_repair(reason: &str) -> Option<&'static str> {
     let repair = if let Some(key) = exact_core::layout_seam::LayoutRefusalKey::named(reason) {
         key.fix()
     } else if reason.starts_with("Invalid `animation` binding ")
@@ -1334,8 +1362,7 @@ fn style_warning(action: &str, reason: &str) -> Option<String> {
     } else {
         return None;
     };
-    let action = action.replace(['\0', '\r', '\n'], " ");
-    Some(format!("{action} refused. {repair}"))
+    Some(repair)
 }
 
 /// Bit 6 is field-only on inputs. Images use it to request the file dimensions.

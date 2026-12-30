@@ -43,13 +43,14 @@ pub mod shadow {
     include!(concat!(env!("OUT_DIR"), "/shadow.rs"));
 }
 
-// The second line is the condition of the `HoverFeedback` table, whose flags are here.
+// Hover and keyboard focus share the paint flags.
 #[cfg(any(
     not(exact_core_no_std),
     exact_native,
     feature = "native_headers",
     test,
     exact_hover_look,
+    exact_focus_look,
     not(any(target_os = "android", target_os = "ios", exact_no_scene_colours)),
 ))]
 pub mod motion {
@@ -86,11 +87,15 @@ mod entry_index;
 #[cfg(not(exact_core_no_std))]
 pub mod fixed;
 #[cfg(not(exact_core_no_std))]
+mod placed;
+#[cfg(not(exact_core_no_std))]
 mod placement;
 #[cfg(not(exact_core_no_std))]
 pub mod points;
 #[cfg(not(exact_core_no_std))]
 pub mod stacking;
+#[cfg(not(exact_core_no_std))]
+pub use placed::Placed;
 #[cfg(not(exact_core_no_std))]
 pub use placement::{Mounted, Placement, Stand};
 #[cfg(exact_native)]

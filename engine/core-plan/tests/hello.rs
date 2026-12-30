@@ -1365,3 +1365,34 @@ fn computed_inherited_text_above_controls_is_admitted_and_stops_at_native_contro
 mod descriptions;
 #[path = "hello/selection.rs"]
 mod selection;
+
+#[test]
+fn native_features_include_the_last_distinct_binding() {
+    use exact_core_plan as features;
+
+    let ordinary = "      column position=\"relative\" align-items=\"center\" gap=2 translate=\"2px 0\"\n        text \"go\" href=\"/here\"\n";
+    let special = "      column position=\"fixed\" align-items=\"unsafe center\" gap=\"-exact-system\" translate=(on ? \"2px 0\" : \"0 0\")\n        text \"go\" href=\"https://example.org\"\n";
+    for count in [1, 32] {
+        for (last, expected) in [(ordinary, false), (special, true)] {
+            let rows = ordinary.repeat(count);
+            let source =
+                format!("component App\n  state on = true\n  view\n    column\n{rows}{last}");
+            let plan = Plan::decode(&contract::compile(&source).unwrap().encode()).unwrap();
+            assert_eq!(
+                plan.bindings.unique_iter().count() < plan.bindings.len(),
+                count == 32
+            );
+            assert_eq!(
+                [
+                    features::uses_fixed(&plan),
+                    features::uses_safe_alignment(&plan),
+                    features::plan_uses_hrefs(&plan),
+                    features::computes_translate(&plan),
+                    features::needs_system_spacing(&plan),
+                    features::writes_system_spacing(&plan),
+                ],
+                [expected; 6]
+            );
+        }
+    }
+}

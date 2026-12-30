@@ -219,7 +219,7 @@ pub(super) fn build_macos(
     let missing_store_signing = profile == DistributionProfile::AppStore
         && (sign_identity.is_none()
             || installer_identity.is_none()
-            || request.string("provisioning-profile").is_none());
+            || request.strings("provisioning-profile").is_empty());
     if !plan_only && missing_store_signing {
         return usage(build::STORE_SIGNING);
     }
@@ -233,7 +233,8 @@ pub(super) fn build_macos(
         build_number_override: request.string("build-number").map(str::to_owned),
         signing_identity: sign_identity.map(str::to_owned),
         provisioning_profile: request
-            .string("provisioning-profile")
+            .strings("provisioning-profile")
+            .first()
             .map(|file| request.cwd.join(file)),
     };
     let host_pack = request.string("host-pack").map(|dir| request.cwd.join(dir));

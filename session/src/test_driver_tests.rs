@@ -97,6 +97,8 @@ mod reminder_tests;
 #[path = "test_driver_tests/scrollend_tests.rs"]
 mod scrollend_tests;
 
+#[path = "test_driver_tests/answer_body_tests.rs"]
+mod answer_body_tests;
 #[path = "test_driver_tests/authored_scroll_tests.rs"]
 mod authored_scroll_tests;
 #[path = "test_driver_tests/file_input_tests.rs"]
@@ -109,6 +111,8 @@ mod picture_tests;
 mod refusal_tests;
 #[path = "test_driver_tests/select_text_tests.rs"]
 mod select_text_tests;
+#[path = "test_driver_tests/sequence_tests.rs"]
+mod sequence_tests;
 #[path = "test_driver_tests/setting_address_tests.rs"]
 mod setting_address_tests;
 #[path = "test_driver_tests/target_tests.rs"]

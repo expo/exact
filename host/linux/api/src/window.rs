@@ -1,0 +1,149 @@
+#[cfg(feature = "reader")]
+use super::iframe;
+use super::{motion, presenter, BindingKind, NodeType, Plan, PropId};
+use exact_core_plan::native_tables::NativeTables;
+
+pub fn reads_page(plan: &Plan) -> bool {
+    plan.sources.iter().any(|s| plan.str(s.name) == "exactPage")
+}
+
+pub fn before_unload(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::root_before_unload(plan) != Ok(false)
+}
+
+pub fn keydown(plan: &Plan) -> bool {
+    plan.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Key)
+}
+
+/// Whether a command only changes the colours of its window, so that a window without other
+/// commands can take it.
+#[cfg(any(feature = "activities", feature = "signed-live"))]
+pub(crate) fn recolours(name: &str, arguments: u64) -> bool {
+    matches!((name, arguments), ("setScheme", 1) | ("setMode", 2))
+}
+
+#[derive(Default, PartialEq)]
+pub(super) struct Interactions {
+    pub(super) motion: bool,
+    /// A gesture, a row that a drag reorders or a sheet that a drag sizes.
+    pub(super) drags: bool,
+    pub(super) collection_commands: bool,
+    pub(super) other_commands: bool,
+}
+
+pub(super) fn command_control(name: &str) -> bool {
+    matches!(
+        name,
+        "select" | "checkbox" | "switch" | "range" | "date" | "time"
+    ) || (cfg!(feature = "commands") && name == "file")
+}
+
+pub(super) fn interactions(plan: &Plan, drawing: bool) -> Interactions {
+    use exact_core_plan::{native_tables::binding_uses_menu_placement, BindingKey};
+    use PropId::*;
+    let mut drags = false;
+    let commands = presenter::commands(plan);
+    let mut collection_commands = commands.editor
+        || presenter::shows_picker(plan)
+        || presenter::takes_pointers(plan)
+        || presenter::text_selection(plan);
+    let mut placed = false;
+    let other_commands = commands.open_window || reads_page(plan);
+    for b in plan.bindings.iter().filter(|b| b.kind == BindingKind::Prop) {
+        match PropId::from_wire(b.id) {
+            Some(Dataset) => drags |= exact_core_link::literal_gesture(plan, &b).is_some(),
+            Some(ReorderFor | ReorderGroup | HeightDragFor) => drags = true,
+            Some(AccessibilityKeyShortcuts) => collection_commands |= !drawing,
+            Some(MenuPlacement | MenuRemove | Title) if cfg!(feature = "tray") => placed = true,
+            Some(MenuPlacement | MenuRemove | MenuKeys | Title) => collection_commands = true,
+            Some(SemanticTag) => collection_commands |= b.direct_text(plan) == Some("label"),
+            Some(Type) => {
+                collection_commands |= b
+                    .direct_text(plan)
+                    .is_some_and(|name| name == "color" || command_control(name))
+            }
+            _ => {}
+        }
+    }
+    // The panel shows a status item with its `title` and Quit. None of them needs a menu bar.
+    collection_commands |= cfg!(feature = "tray")
+        && placed
+        && plan.nodes.iter().any(|n| {
+            let bindings = || n.bindings.iter().map(|id| plan.binding(id));
+            let item = bindings().any(|b| binding_uses_menu_placement(plan, &b, "status"));
+            let quit = |s: &str| s.split_whitespace().eq(["status-quit"]);
+            bindings().any(|b| {
+                !item && (b.is_prop(MenuPlacement) || b.is_prop(Title))
+                    || b.is_prop(MenuRemove) && !b.direct_text(plan).is_some_and(quit)
+            })
+        });
+    collection_commands |= plan.nodes.iter().any(|n| {
+        NodeType::from_wire(n.node_type) == Some(NodeType::TextInput)
+            && n.bindings
+                .iter()
+                .map(|id| plan.binding(id))
+                .any(|b| b.kind == BindingKind::Prop && b.id == PropId::Markup as u16)
+    });
+    Interactions {
+        motion: drags || motion::used(plan),
+        drags,
+        collection_commands,
+        other_commands,
+    }
+}
+
+const WINDOW: NativeTables = {
+    let window = NativeTables::GTK
+        .with_full_screen()
+        .with_intersections()
+        .with_before_unload();
+    #[cfg(feature = "reader")]
+    let window = window.with_frame_moves();
+    window
+};
+
+pub fn desktop_links() -> exact_core_plan::Links {
+    exact_core_plan::Links {
+        native: Some(&WINDOW),
+        styles: Some(&motion::STYLES),
+        columns: Some(exact_core_link::VISIBILITY_COLUMNS),
+        ..exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true)
+    }
+}
+
+/// Whether a plan has a button beside the system's clock.
+pub fn status_item(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::plan_uses_menu_placement(plan, "status")
+}
+
+/// A status item takes no room in the window, and can bring back a window that the app hides.
+/// The presenter of an `iframe` runs `openURL`.
+pub fn window_links(plan: &Plan) -> exact_core_plan::Links {
+    let links = desktop_links();
+    #[cfg(feature = "reader")]
+    let links = match iframe(plan) {
+        true => exact_core_plan::Links {
+            native: Some(const { &WINDOW.with_web_links() }),
+            ..links
+        },
+        false => links,
+    };
+    #[cfg(feature = "tray")]
+    if status_item(plan) {
+        const KEPT: &NativeTables = &WINDOW.with_kept_window();
+        #[cfg(feature = "reader")]
+        const OPENS: &NativeTables = &KEPT.with_web_links();
+        return exact_core_plan::Links {
+            columns: Some(const { &exact_core_link::VISIBILITY_COLUMNS.with_status_items() }),
+            #[cfg(feature = "reader")]
+            native: Some(if iframe(plan) { OPENS } else { KEPT }),
+            #[cfg(not(feature = "reader"))]
+            native: Some(KEPT),
+            ..links
+        };
+    }
+    let _ = plan;
+    links
+}
