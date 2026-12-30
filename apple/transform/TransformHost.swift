@@ -556,7 +556,10 @@ private final class PresentationPolicy {
     let joining = outer.filter { !shadows.contains($0) }
     if !joining.isEmpty {
       for key in keys + (row.transitions & 256 == 0 ? [] : ["transform"]) {
-        guard let track = face?.animation(forKey: "exact." + key) else { continue }
+        guard let track = face?.animation(forKey: "exact." + key)?.copy() as? CAAnimation else {
+          continue
+        }
+        track.delegate = nil
         for shadow in joining { shadow.add(track, forKey: "exact." + key) }
       }
     }

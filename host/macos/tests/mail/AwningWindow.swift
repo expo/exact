@@ -10,10 +10,10 @@ extension ExactMacAppDelegate {
     func track(_ name: String) -> CAKeyframeAnimation {
       layer(name).animation(forKey: "exact.keyframe.0.transform") as! CAKeyframeAnimation
     }
-    func wait(_ done: () -> Bool) {
+    func wait(_ line: Int = #line, _ done: () -> Bool) {
       let limit = Date().addingTimeInterval(8)
       while !done() {
-        precondition(Date() < limit, "missing awning")
+        if Date() >= limit { fatalError("awning did not settle at line \(line)") }
         window.layoutIfNeeded()
         RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
       }
@@ -68,6 +68,27 @@ extension ExactMacAppDelegate {
     let local = host.snapshot!.text(id("offset"))
     if local != "10,30" { errors.append("pointer at \(local), expected 10,30") }
     let moving = layer("moving")
+    let centre = layer("centre")
+    // The background window needs a compositor to deliver the end of the transition.
+    var root = centre
+    while let parent = root.superlayer { root = parent }
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+      pixelFormat: .bgra8Unorm, width: Int(root.bounds.width), height: Int(root.bounds.height),
+      mipmapped: false)
+    descriptor.usage = [.renderTarget, .shaderRead, .shaderWrite]
+    let renderer = CARenderer(mtlTexture: device.makeTexture(descriptor: descriptor)!, options: nil)
+    renderer.layer = root
+    renderer.bounds = root.bounds
+    defer { renderer.layer = nil }
+    func present() {
+      CATransaction.flush()
+      renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
+      renderer.addUpdate(renderer.bounds)
+      renderer.render()
+      renderer.endFrame()
+    }
+    centre.speed = 0
+    centre.timeOffset = 10
     moving.speed = 0
     moving.timeOffset = 10
     precondition(host.performAccessiblePress(id("resize")))
@@ -96,6 +117,24 @@ extension ExactMacAppDelegate {
     check("destination after layout", moving.transform.m21, tan(.pi / 3) * 2)
     corner(0.5, 30, 1.5)
     let forward = keyframeAnimations(moving)
+    centre.timeOffset = start + 0.15
+    present()
+    precondition(host.performAccessiblePress(id("grow")))
+    wait { centre.bounds.height == 80 }
+    let resized = centre.animation(forKey: "exact.transform") as! CAKeyframeAnimation
+    check("clock after resize", resized.beginTime, start)
+    let values = resized.values!
+    let midpoint = (values[values.count / 2] as! NSValue).caTransform3DValue
+    check("pivot after resize", midpoint.m41, -40 * tan(.pi / 6))
+    if host.snapshot!.text(id("result")) != "" { errors.append("early completion") }
+    present()
+    centre.beginTime = CACurrentMediaTime() - centre.timeOffset
+    centre.timeOffset = 0
+    centre.speed = 1
+    wait {
+      present()
+      return host.snapshot!.text(id("result")) == "done"
+    }
     precondition(host.performAccessiblePress(id("reset")))
     wait { moving.transform.m21 == 0 }
     check("shortened reversal", transition().duration, 0.15)
@@ -104,6 +143,11 @@ extension ExactMacAppDelegate {
     drawKeyframes(moving, start, [0.15], device, side: 256, animations: forward) { _, ink in
       abs(ink.width - 135) <= 1 && abs(ink.height - 60) <= 1
     }
+    precondition(host.performAccessiblePress(id("instant")))
+    wait { moving.transform.m21 != 0 }
+    if moving.animation(forKey: "exact.transform") != nil { errors.append("still motion") }
+    MacTransitions.reset(box)
+    if moving.value(forKey: "exactFunctions") != nil { errors.append("stale functions") }
     _ = placeMacView(pad, pad.frame, id("resize"), host.snapshot!)
     precondition(CATransform3DIsIdentity(pad.layer!.transform))
     if !errors.isEmpty { fatalError(errors.joined(separator: "\n")) }

@@ -1313,10 +1313,7 @@ pub(crate) fn attach_effect_hosts(
     );
     let timing = hooks.transform || hooks.vector_motion;
     sources.swift(timing, "transform/TransitionTiming");
-    sources.swift(
-        hooks.box_transforms && enabled(exact_core_plan::presentation::uses_list_transition),
-        "transform/ListTransition",
-    );
+    sources.swift(hooks.list_transitions, "transform/ListTransition");
     sources.swift(hooks.vector_motion, "vectors/Timing");
     sources.swift(hooks.scroll_edge, "scroll-edge/ScrollEdgeHost");
 }

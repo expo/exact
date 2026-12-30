@@ -223,6 +223,7 @@ final class DeferredView: UIView {
 @MainActor func reorderCredit(_ host: SessionView, _: UInt32) -> UIEdgeInsets { host.credit }
 
 @MainActor func scrollsLeft(_ host: SessionView, _ id: UInt32) -> Bool { host.leftward == id }
+@MainActor func skipsTransitions(_ host: SessionView) -> Bool { host.still }
 
 @MainActor
 final class SessionView: UIView, UIScrollViewDelegate {
@@ -233,6 +234,7 @@ final class SessionView: UIView, UIScrollViewDelegate {
   var entryByNode: [UInt32: ExactSceneEntry] = [:]
   var controllers: [UInt32: UIViewController] = [:]
   var leftward: UInt32?
+  var still = false
   var credit = UIEdgeInsets.zero
   var views: [UInt32: UIView] = [:]
   var layers: [UInt32: CALayer] = [:]

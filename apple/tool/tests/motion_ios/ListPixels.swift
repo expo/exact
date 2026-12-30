@@ -176,6 +176,7 @@
     layer.timeOffset = 10
     defer {
       session.retireTransform(id)
+      session.outerShadows[id] = nil
       scene.transforms[id] = nil
       scene.listWires[id] = nil
       session.views[id] = nil
@@ -245,5 +246,36 @@
         zip(actual, expected).allSatisfy { abs($0 - $1) < 0.0001 },
         "\(from) to \(to) gave \(actual), expected \(expected)")
     }
+    session.still = true
+    update(0, 1)
+    session.still = false
+    corner(0, 0, 1)
+    let shadow = CALayer()
+    session.outerShadows[id] = [shadow]
+    beginMotionResults(session)
+    update(60, 2)
+    var answers = [Bool]()
+    MotionResults.of(session).follow(id) { _, finished in
+      answers.append(finished)
+      return true
+    }
+    corner(0.15, 30, 1.5)
+    beginMotionResults(session)
+    row.pivot_y = -20
+    update(60, 2)
+    corner(0, 30, 1.5)
+    let joining = CALayer()
+    session.outerShadows[id] = [shadow, joining]
+    update(60, 2)
+    shadow.removeAllAnimations()
+    joining.removeAllAnimations()
+    layer.beginTime = CACurrentMediaTime()
+    layer.speed = 1
+    CATransaction.flush()
+    let deadline = Date().addingTimeInterval(5)
+    while answers.isEmpty && Date() < deadline {
+      RunLoop.main.run(mode: .default, before: deadline)
+    }
+    check(answers == [true], "resized transition should finish once, got \(answers)")
   }
 #endif

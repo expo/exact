@@ -756,7 +756,10 @@ when the box loses its list.
 Controls inside the box move with it. Put the list on a box or button
 so its hit test can invert the matrix for presses and pointer offsets.
 A singular matrix takes no press. A transition owns the layer transform
-through layout and retargets from the displayed list. Keyframes use
+through layout and retargets from the displayed list. A resize moves the
+centre relative to the layer’s corner even when the transform row stays
+the same. Resolve the pivot again and keep the original clock. Recycling
+a view clears its list and any pending transition. Keyframes use
 the engine’s samples (LLP 1172.012). A change to either scale factor
 rebuilds the layer track at its current time. Check both factors, a
 half drag, stepped playback and a reversal halfway through a shear with

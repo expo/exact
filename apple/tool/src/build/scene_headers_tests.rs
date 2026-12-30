@@ -315,6 +315,59 @@ fn only_box_lists_extend_the_transform_row() {
             .native_hints()
     };
     let animated = contract::compile("keyframes lean:\n  to transform=\"skewX(5deg)\"\ncomponent App:\n  view:\n    box animation=\"lean 1s\"\n").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (header, _) = scene_headers(false, false, true, true, false, false);
+    std::fs::write(dir.path().join("Scene.h"), header).unwrap();
+    let standalone = |plan: &exact_plan::Plan, lists: bool, transitions: bool| {
+        use crate::build::swift_link;
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.configure_plan_providers(plan, &serde_json::json!({}), (false, false, false))
+            .unwrap();
+        own.config.target = "aarch64-apple-ios".into();
+        own.config.catalogue = "rust-native".into();
+        own.config.piece = "session".into();
+        let args = core_archive_recipe("out", &own.config, Some("links.rs")).unwrap();
+        let mut sources = Vec::new();
+        let hooks = swift_link::select_opt_in_hosts(
+            plan,
+            dir.path(),
+            false,
+            false,
+            false,
+            &mut sources,
+            &own,
+        )
+        .unwrap();
+        let bridge = swift_link::presenter_bridge(&own, &hooks, &mut sources);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("ListTransition.swift")),
+            transitions
+        );
+        assert_eq!(bridge.contains("EXACT_BOX_TRANSFORMS"), lists);
+        assert_eq!(bridge.contains("EXACT_LIST_TRANSITIONS"), transitions);
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_list_transitions")),
+            transitions
+        );
+        if lists {
+            let source = dir.path().join("bridge.c");
+            let last = if transitions {
+                "functions_count"
+            } else {
+                "pivot_y"
+            };
+            std::fs::write(&source, format!(
+                "{bridge}#include \"Scene.h\"\n#include <stddef.h>\n_Static_assert(sizeof(ExactSceneTransform) == offsetof(ExactSceneTransform, {last}) + 4, \"transform stride\");"
+            )).unwrap();
+            assert!(std::process::Command::new("cc")
+                .arg("-fsyntax-only")
+                .arg(source)
+                .status()
+                .unwrap()
+                .success());
+        }
+    };
+    standalone(&animated, true, false);
     let error = host().emit(&animated).err().expect("no embedded player");
     assert!(error.to_string().contains("`transform`"), "{error}");
     for (style, uses) in [
@@ -328,11 +381,20 @@ fn only_box_lists_extend_the_transform_row() {
     ] {
         let plan =
             contract::compile(&format!("component App:\n  view:\n    box {style}\n")).unwrap();
-        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
-        own.configure_plan_providers(&plan, &serde_json::json!({}), (false, false, false))
-            .unwrap();
-        assert_eq!(own.config.box_transforms, uses, "{style}");
+        let transitions = style.contains("transition=");
+        standalone(&plan, uses, transitions);
         let bindings = host().emit(&plan).unwrap();
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_list_transitions"),
+            transitions
+        );
+        assert_eq!(
+            bindings
+                .required_flags
+                .iter()
+                .any(|f| f == "-DEXACT_LIST_TRANSITIONS"),
+            transitions
+        );
         assert_eq!(
             bindings.required_cfgs.contains(&"exact_box_transforms"),
             uses
@@ -349,7 +411,7 @@ fn only_box_lists_extend_the_transform_row() {
                 .required_sources
                 .iter()
                 .any(|p| p.ends_with("ListTransition.swift")),
-            style.contains("transition=")
+            transitions
         );
         for name in ["BoxList.swift", "ListHit.swift"] {
             assert_eq!(

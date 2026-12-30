@@ -147,7 +147,7 @@
   // Placement includes descendants carried by a layout-only parent.
   // The transform row is unchanged unless we handled it before the commit.
   mutating func placing(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32) {
-    guard MacLayoutViewport.enabled, snapshot.hasTable(.transform),
+    guard MacLayoutViewport.enabled || macListTransitions, snapshot.hasTable(.transform),
       !introduced.contains(id), host.views[id]?.superview != nil
     else { return }
     capture(host, snapshot, id, layoutOnly: true)
@@ -163,8 +163,12 @@
       let node = snapshot.node(id),
       let row: ExactSceneTransform = snapshot.row(id, .transform), row.transitions != 0
     else { return }
-    if layoutOnly && row.boxTiming == nil { return }
-    if row.transitions & 256 != 0 {
+    let list = macListTransitions && row.transitions & 256 != 0
+    if layoutOnly && row.boxTiming == nil {
+      // A centre-relative pivot can stay zero across a resize. AppKit anchors at the corner.
+      guard list, view.layer?.animation(forKey: "exact.transform") != nil else { return }
+    }
+    if list {
       view.layer?.setValue(listTarget(snapshot, id), forKey: "exactFunctions")
     }
     let placed = row.factors
@@ -281,6 +285,7 @@
     MacHeights.drop(view)
     guard let layer = view.layer else { return }
     stopLabel(layer)
+    if macListTransitions { layer.setValue(nil, forKey: "exactFunctions") }
     guard let keys = layer.animationKeys() else { return }
     for key in keys where allResetKeys.contains(key) || isPoseClock(key) {
       layer.removeAnimation(forKey: key)
@@ -424,7 +429,7 @@
           }
         }
       }
-      if row.transitions & 256 != 0 {
+      if macListTransitions && row.transitions & 256 != 0 {
         let centre = CGPoint(x: size.width / 2, y: size.height / 2)
         transitionList(
           layer, row, snapshot, macListBase(row, size), centre, now, still, reduced, []

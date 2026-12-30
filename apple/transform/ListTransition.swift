@@ -159,6 +159,7 @@ private struct ListPath {
     path = last
     path.pivot = pivot
     path.base = base
+    copy.delegate = nil
     track = copy
   } else {
     guard !still, timing.duration + timing.delay > 0 else { return cancel() }
@@ -194,6 +195,11 @@ private struct ListPath {
     return NSValue(caTransform3D: pivot.applying(to: base, replacing: list))
   }
   for shadow in mirrors { shadow.add(track, forKey: key) }
-  if old != target { observe(track) }
+  if old == target {
+    track.delegate = running?.delegate
+    transferMotion(track)
+  } else {
+    observe(track)
+  }
   layer.add(track, forKey: key)
 }
