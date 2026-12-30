@@ -132,9 +132,10 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
     };
     let stateful_flag = needs_session(p, used, links.opcodes);
     // The column that carries `visibility` is a session's.
-    #[cfg(not(exact_core_product))]
-    let stateful_flag =
-        stateful_flag || links.carries_visibility() && crate::visibility::selected(used);
+    let stateful_flag = stateful_flag
+        || SELECT & crate::HIDDEN_TEXT != 0
+            && links.carries_visibility()
+            && crate::visibility::selected(used);
     if SELECT & crate::MOUNTED_STYLE != 0 && links.mounts_scene() {
         session.styles = crate::baked::mount_operands(&session.plan, links, stateful_flag);
         #[cfg(exact_dials)]

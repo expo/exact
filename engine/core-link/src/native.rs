@@ -188,6 +188,7 @@ pub const ANDROID_STYLES: super::Links = {
     use super::{dynamic, Links, BOUND_ROWS};
     const BASE: Links = dynamic(StyleColumn::Web);
     Links {
+        columns: Some(&const { BASE.columns.unwrap().with_canvas_visibility() }),
         styles: Some(&const { android_unit::<BOUND_ROWS, true>(*BASE.styles.unwrap()) }),
         ..BASE
     }
@@ -198,6 +199,7 @@ pub const fn android_target() -> super::Links {
     use super::{dynamic_images, links::IMAGE_ROWS, Links};
     const BASE: Links = dynamic_images(StyleColumn::Web);
     Links {
+        columns: Some(&const { BASE.columns.unwrap().with_canvas_visibility() }),
         styles: Some(&const { android_unit::<IMAGE_ROWS, false>(*BASE.styles.unwrap()) }),
         ..BASE
     }

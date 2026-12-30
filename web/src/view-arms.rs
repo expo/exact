@@ -1,5 +1,4 @@
 //! Route, conditional and keyed arms share the lexical layout used by the view.
-use super::range_rows::direct_index;
 use crate::control_emission::{choose, optional};
 use crate::{
     census::Census,
@@ -324,13 +323,14 @@ pub(super) fn emit(
                 && !plan.facts.test_hooks
                 && !plan.facts.index_reads.borrow().contains(&row);
             let index = index.filter(|_| !omit_index);
-            let (pattern, position) = match index {
-                Some(i) if direct_index(plan, scope, lazy.is_some()) => {
-                    (item.into(), format!(",{i}"))
-                }
-                Some(i) => (format!("[{item},{i}]"), String::new()),
-                None => (item.into(), String::new()),
-            };
+            // Published routes get the index from each. A window can
+            // revisit a row outside that traversal, so it keeps the pair.
+            let direct = super::range_rows::pass_index(plan) && lazy.is_none();
+            let pair = index.filter(|_| !direct);
+            let pattern = pair.map_or_else(|| item.into(), |i| format!("[{item},{i}]"));
+            let argument = index
+                .filter(|_| direct)
+                .map_or_else(String::new, |i| format!(",{i}"));
             let layout = match (joined, env.as_slice()) {
                 (true, _) => ",a".into(),
                 (false, []) => String::new(),
@@ -346,14 +346,19 @@ pub(super) fn emit(
             });
             // Match the lowered expression so a guard or a projection on an
             // outer frame can never be dropped with the unused parameters.
-            let simple = super::range_rows::simple_key(&key_expr, item);
+            let value = choose(joined && !key_arguments, "items[0]", item);
+            let simple = super::range_rows::simple_key(&key_expr, value);
             // A single list outside a component has no other key function to share.
-            let share =
-                compact && !joined && (scope.component_def.is_some() || multiple_lists(plan));
+            let share = !census.development
+                && (joined || scope.component_def.is_some() || multiple_lists(plan));
             let key = if share && index == Some(key_expr.as_str()) {
-                census.view_functions.declare("v", "return v[1]")
+                if direct {
+                    census.view_functions.declare("v,s,i", "return i")
+                } else {
+                    census.view_functions.declare("v", "return v[1]")
+                }
             } else if let Some(path) = simple.filter(|_| share) {
-                let value = choose(index.is_some(), "v[0]", "v");
+                let value = choose(pair.is_some(), "v[0]", "v");
                 census
                     .view_functions
                     .declare("v", &format!("return {value}{path}"))
@@ -361,7 +366,7 @@ pub(super) fn emit(
                 // Calls to a derived value can still pass the complete frame.
                 let key_frames = choose(!key_arguments || key_expr.contains("items"), &frames, "");
                 census.view_functions.declare(
-                    &format!("{pattern},[k{layout}]{position}"),
+                    &format!("{pattern},[k{layout}]{argument}"),
                     &format!("{key_frames}return {key_expr}"),
                 )
             };
@@ -402,7 +407,7 @@ pub(super) fn emit(
             let arm = arm.as_deref().unwrap_or("[]");
             let mut row_function = |value: &str| {
                 census.view_functions.declare(
-                    &format!("{pattern},key,[parentKey{layout}]{position}"),
+                    &format!("{pattern},key,[parentKey{layout}]{argument}"),
                     &format!("const k={instance};{frames}{parent_key}return {value}"),
                 )
             };
@@ -446,9 +451,9 @@ pub(super) fn emit(
                     usize::from(window.item_only_key)
                 ));
             }
-            let mut list_expr = match index {
-                Some(_) if !direct_index(plan, scope, false) => with_positions(subject),
-                _ => subject.to_owned(),
+            let mut list_expr = match pair {
+                Some(_) => with_positions(subject),
+                None => subject.to_owned(),
             };
             if census.data_regions {
                 if let Some(gate) = crate::regions::data_split::tab_panel_active_expr(

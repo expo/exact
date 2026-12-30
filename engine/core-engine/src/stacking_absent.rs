@@ -4,10 +4,6 @@ use exact_core::scene_delta::TextNode;
 use exact_core_plan::{paint::Reader, Site};
 use exact_scene::Tables;
 
-pub(super) fn can_change(_: &exact_plan::Plan, _: Site) -> bool {
-    false
-}
-
 #[derive(Default)]
 pub(super) struct Stacking;
 
