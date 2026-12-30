@@ -1,14 +1,76 @@
 import AVFoundation
 
+/// The host and its video views share a short window of measured transfers.
+/// Keep the window across player replacement and list row recycling.
+@MainActor final class VideoRates {
+  private static let key = unsafeBitCast(VideoRates.self, to: UnsafeRawPointer.self)
+  private var samples: [(time: TimeInterval, rate: Double)] = []
+
+  static func of(_ owner: NSObject) -> VideoRates? {
+    objc_getAssociatedObject(owner, key) as? VideoRates
+  }
+
+  static func attach(_ view: SceneVideoView, to host: SessionView) {
+    let rates = of(host) ?? VideoRates()
+    if of(view) === rates { return }
+    objc_setAssociatedObject(host, key, rates, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    objc_setAssociatedObject(view, key, rates, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+
+  func record(_ rate: Double, at time: TimeInterval) {
+    guard rate.isFinite, rate > 0 else { return }
+    samples.append((time, rate))
+    samples.sort { $0.time < $1.time }
+    if samples.count > 4 { samples.removeFirst() }
+  }
+
+  func budget(at time: TimeInterval) -> Double? {
+    samples.filter { time - $0.time < 30 }.map(\.rate).max().map { $0 * 0.85 }
+  }
+
+  func sample(_ item: AVPlayerItem) {
+    // Reading the access log synchronously contacts the media server.
+    let time = ProcessInfo.processInfo.systemUptime
+    DispatchQueue.global(qos: .utility).async { [weak self] in
+      guard let rate = item.accessLog()?.events.last?.observedBitrate else { return }
+      DispatchQueue.main.async { [weak self] in self?.record(rate, at: time) }
+    }
+  }
+}
+
+@MainActor func shareVideoRates(_ view: SceneVideoView, _ host: SessionView) {
+  VideoRates.attach(view, to: host)
+}
+
 /// Only the master travels through the loader. The original media playlists and
 /// segments stay on HTTP so AVPlayer can measure throughput and switch down.
 private final class VideoStartQueue: AVQueuePlayer, AVAssetResourceLoaderDelegate {
   var address: URL?
   var master = Data()
   var preparation: Task<Void, Never>?
+  private var logEntry: NSObjectProtocol?
   var route: NSKeyValueObservation?
 
-  deinit { preparation?.cancel() }
+  deinit {
+    preparation?.cancel()
+    stopMeasuring()
+  }
+
+  func stopMeasuring() {
+    if let logEntry { NotificationCenter.default.removeObserver(logEntry) }
+    logEntry = nil
+  }
+
+  @MainActor func measure(_ item: AVPlayerItem, _ rates: VideoRates) {
+    logEntry = NotificationCenter.default.addObserver(
+      forName: .AVPlayerItemNewAccessLogEntry, object: item, queue: nil
+    ) { [weak self, weak item] _ in
+      DispatchQueue.main.async {
+        guard let self, self.logEntry != nil, let item else { return }
+        rates.sample(item)
+      }
+    }
+  }
 
   func resourceLoader(
     _ loader: AVAssetResourceLoader,
@@ -50,6 +112,7 @@ func cancelVideoStart(_ player: AVQueuePlayer?) {
   guard let queue = player as? VideoStartQueue else { return }
   queue.preparation?.cancel()
   queue.preparation = nil
+  queue.stopMeasuring()
   queue.route = nil
 }
 
@@ -58,9 +121,11 @@ func cancelVideoStart(_ player: AVQueuePlayer?) {
     ["http", "https"].contains(url.scheme?.lowercased())
   else { return nil }
   let queue = VideoStartQueue()
+  let rates = VideoRates.of(view)
   queue.preparation = Task { [weak view, weak queue] in
     guard !Task.isCancelled else { return }
-    let master = try? await videoMaster(url)
+    let master = try? await videoMaster(
+      url, budget: rates?.budget(at: ProcessInfo.processInfo.systemUptime))
     guard !Task.isCancelled, let view, let queue, view.player === queue else { return }
     queue.preparation = nil
     // Both hosts keep the latest seek until the first item (or loop replica)
@@ -91,6 +156,7 @@ func cancelVideoStart(_ player: AVQueuePlayer?) {
       }
     }
     install(item)
+    if let rates, let current = queue.currentItem { queue.measure(current, rates) }
   }
   return queue
 }
@@ -133,21 +199,21 @@ private func playlist(_ url: URL) async throws -> [String] {
 
 /// Keep unfamiliar master tags, rendition groups, live streams and key handling
 /// entirely with AVPlayer. A key can appear only in a child playlist.
-func videoMaster(_ url: URL) async throws -> Data? {
+func videoMaster(_ url: URL, budget: Double? = nil) async throws -> Data? {
   let lines = try await playlist(url)
   guard lines.first == "#EXTM3U" else { return nil }
   var header = ["#EXTM3U"]
-  var variants: [(pixels: Int, tag: String, url: URL)] = []
+  var variants: [(pixels: Int, rate: Double, tag: String, url: URL)] = []
   var iterator = lines.dropFirst().makeIterator()
   while let tag = iterator.next() {
     if tag.hasPrefix("#EXT-X-VERSION:") || tag == "#EXT-X-INDEPENDENT-SEGMENTS" {
       header.append(tag)
       continue
     }
+    let attributes = tag.dropFirst("#EXT-X-STREAM-INF:".count).split(separator: ",")
     guard tag.hasPrefix("#EXT-X-STREAM-INF:"), !tag.contains("AUDIO="),
       !tag.contains("VIDEO="), !tag.contains("SUBTITLES="),
-      let field = tag.dropFirst("#EXT-X-STREAM-INF:".count).split(separator: ",")
-        .first(where: { $0.hasPrefix("RESOLUTION=") }),
+      let field = attributes.first(where: { $0.hasPrefix("RESOLUTION=") }),
       let size = field.split(separator: "=").last,
       let split = size.firstIndex(of: "x"),
       let width = UInt16(size[..<split]), width > 0,
@@ -157,7 +223,14 @@ func videoMaster(_ url: URL) async throws -> Data? {
       child.scheme == url.scheme, child.host == url.host, child.port == url.port,
       variants.count < 8
     else { return nil }
-    variants.append((Int(width) * Int(height), tag, child))
+    func rate(_ name: String) -> Double? {
+      guard let field = attributes.first(where: { $0.hasPrefix(name) }),
+        let value = UInt64(field.dropFirst(name.count)), value > 0
+      else { return nil }
+      return Double(value)
+    }
+    guard let bandwidth = rate("AVERAGE-BANDWIDTH=") ?? rate("BANDWIDTH=") else { return nil }
+    variants.append((Int(width) * Int(height), bandwidth, tag, child))
   }
   guard variants.count > 1 else { return nil }
   let clear = try await withThrowingTaskGroup(of: Bool.self) { group in
@@ -177,7 +250,14 @@ func videoMaster(_ url: URL) async throws -> Data? {
   guard clear else { return nil }
   // The item's preferredMaximumResolution determines eligibility, including
   // when every variant is larger than the box.
-  for variant in variants.sorted(by: { $0.pixels > $1.pixels }) {
+  let ordered = variants.sorted { a, b in
+    if let budget {
+      if (a.rate <= budget) != (b.rate <= budget) { return a.rate <= budget }
+      if a.rate > budget && a.rate != b.rate { return a.rate < b.rate }
+    }
+    return a.pixels > b.pixels
+  }
+  for variant in ordered {
     header += [variant.tag, variant.url.absoluteString]
   }
   return Data((header.joined(separator: "\n") + "\n").utf8)

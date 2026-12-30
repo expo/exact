@@ -125,6 +125,12 @@ import AVKit
     precondition(videoMasterRange(body, offset: 1, length: 3, toEnd: false) == Data("EXT".utf8))
     precondition(videoMasterRange(body, offset: 5, length: 1, toEnd: true) == body.dropFirst(5))
     precondition(videoMasterRange(body, offset: .max, length: .max, toEnd: false) == nil)
+    let address = URL(string: "PLAYLIST_BASE/ranges/master.m3u8")!
+    for (budget, height) in [(5_999_999.0, 360), (6_000_000.0, 1080)] {
+      let data = try! await videoMaster(address, budget: budget)!
+      let first = String(decoding: data, as: UTF8.self).split(separator: "\n")[2]
+      precondition(first.hasSuffix("/\(height).m3u8"))
+    }
     for name in ["live", "many"] {
       let result = try! await master(name)
       precondition(result == nil)
@@ -137,6 +143,31 @@ import AVKit
   }
   waitFor("playlist checks") { checked }
   precondition(retired.currentItem == nil)
+  let history = VideoRates()
+  for invalid in [-1.0, 0, .infinity, .nan] { history.record(invalid, at: 0) }
+  precondition(history.budget(at: 0) == nil)
+  history.record(100, at: 0)
+  for _ in 1...3 { history.record(20, at: 1) }
+  precondition(history.budget(at: 29) == 85)
+  history.record(20, at: 2)
+  precondition(history.budget(at: 29) == 17)
+  precondition(history.budget(at: 32) == nil)
+
+  let rates = VideoRates.of(stream)!
+  #if os(iOS)
+    let other = SessionView()
+    let sibling = SceneVideoView(frame: .zero)
+    shareVideoRates(sibling, other)
+    precondition(VideoRates.of(sibling) !== rates)
+    precondition(VideoRates.of(sibling) === VideoRates.of(other))
+  #endif
+  func budget() -> Double? { rates.budget(at: ProcessInfo.processInfo.systemUptime) }
+  precondition(budget() == nil)
+  play("limited", best: true)
+  waitFor("slow transfer") { budget() != nil }
+  play("second", best: true)
+  waitFor("fast transfer") { (budget() ?? 0) >= 6_000_000 }
+  play("recovered", best: true)
   let pending = "PLAYLIST_BASE/pending/master.m3u8"
   stream.configure(source: pending, flags: best | 5, fit: 2, label: "")
   let preparing = stream.player!
