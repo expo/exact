@@ -2790,6 +2790,9 @@ Grant read access to temporary files in `app.json`.
 ```
 
 In `modules/dictionary/module.contract`, declare the same capability.
+Only then does `self.context` have `withFile`, `readFile` and
+`releasePickedFile`. Without `requires fs.read` the Swift compiler reports
+`value of type 'ExactModuleContext' has no member 'withFile'`.
 
 ```text
 type ImportResult = { count: int }
