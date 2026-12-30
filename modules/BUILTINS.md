@@ -140,6 +140,7 @@ account. Changes to those settings take effect on the next mount.
 | `showBorders` | `bool` | iOS 26.1 and macOS 26.1 or later | `false` |
 | `screenReader` | `string` | iOS and macOS (`"on"` or `"off"`) | `"unknown"` |
 | `accessibilityTextSize` | `bool` | iOS | `false` |
+| `liquidGlassAvailable` | `bool` | Standalone iOS and macOS apps without collections on OS 26 or later | `false` on older systems and other platforms |
 | `arrangementAvailable` | `bool` | iOS 27.1 or later | `false` |
 | `devicePosture` | `string` | Web, iOS 27.1 or later, Android | `"continuous"` |
 | `horizontalViewportSegments`, `verticalViewportSegments` | `number` | Web, iOS 27.1 or later, Android | 1 |
@@ -158,6 +159,23 @@ account. Changes to those settings take effect on the next mount.
 | `colorGamut` | `string` | None | `"srgb"`. The web refuses it |
 | `dynamicRange` | `string` | None | `"standard"`. The web refuses it |
 | `gpuTier` | `string` | None | `"unknown"`. The web refuses it |
+
+Use `liquidGlassAvailable` to choose a symbol and its instructions before the
+first layout. It reports OS support even when Reduce Transparency is on.
+Apple collection apps and embedded UIKit views refuse this field.
+
+```contract
+type Screen = { liquidGlassAvailable: bool }
+
+component App:
+  resource screen = exactViewport() as shape Screen
+  derive symbol = screen.liquidGlassAvailable ? "symbol:add" : "symbol:sf/plus.circle.fill"
+  view:
+    column:
+      image symbol alt="Add"
+      if screen.liquidGlassAvailable:
+        text "Use the plus button in the toolbar."
+```
 
 On iOS, `prefersReducedResourceUsage` changes while the view is open. Use it
 to skip optional work such as loading the next illustration. Keep the current

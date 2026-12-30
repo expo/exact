@@ -97,6 +97,10 @@ pub fn viewport_preferences(plan: &Plan) -> bool {
     )
 }
 
+pub fn glass_availability(plan: &Plan) -> bool {
+    reads_viewport(plan, &["liquidGlassAvailable"])
+}
+
 pub(crate) fn screen_turn(plan: &Plan) -> bool {
     plan.resources
         .iter()
@@ -108,6 +112,7 @@ pub fn fold_env(plan: &Plan) -> bool {
     if !plan.route_splits.is_empty()
         || keyboard_geometry(plan)
         || viewport_preferences(plan)
+        || glass_availability(plan)
         || screen_turn(plan)
     {
         return true;

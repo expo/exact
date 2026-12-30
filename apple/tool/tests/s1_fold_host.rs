@@ -189,6 +189,7 @@ fn fold_host_probe(turns: bool) {
     };
     let harness = if turns {
         let probe = concat!(
+            include_str!("../../glass/Availability.swift"),
             include_str!("../../screen-turn/ScreenOrientation.swift"),
             include_str!("../../screen-turn/SceneGeometry.swift"),
             include_str!("navigation/ScreenTurnProbe.swift"),

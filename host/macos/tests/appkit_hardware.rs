@@ -305,6 +305,7 @@ fn appkit_reports_the_system_scheme_under_window_overrides() {
     check_viewport(&[
         include_str!("../swift/WindowInsets.swift"),
         include_str!("../swift/SystemScheme.swift"),
+        include_str!("../../../apple/glass/Availability.swift"),
         include_str!("../swift/ScreenOrientation.swift"),
         include_str!("SystemScheme.swift"),
     ]);

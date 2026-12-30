@@ -27,7 +27,8 @@ extension WindowSample {
     reportWindowInsets(
       session, width, height, font, insets, content != nil, edges(content), screen != nil,
       edges(screen), frames, scheme.dark != nil, scheme.dark ?? false,
-      scheme.reader != nil, scheme.reader ?? false, scheme.fullscreen, scheme.display)
+      scheme.reader != nil, scheme.reader ?? false, scheme.fullscreen,
+      withGlassAvailability(scheme.display))
   }
 }
 
@@ -68,3 +69,5 @@ extension WindowSource {
     }
   }
 }
+
+@inline(__always) private func withGlassAvailability<T>(_ bits: T) -> T { bits }

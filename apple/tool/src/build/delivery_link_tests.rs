@@ -106,6 +106,10 @@ fn an_ios_update_needs_the_screen_orientation_reader() {
     let kind = screen("orientationType", "string");
     let angle = screen("orientationAngle", "number");
     let installed = ios_needs(&width);
+    let glass = screen("liquidGlassAvailable", "bool");
+    let needs = ios_needs(&glass);
+    assert!(stage(&installed, &glass, needs.clone()).contains("glass_availability"));
+    assert_eq!(stage(&needs, &glass, needs.clone()), "staged");
     for next in [&angle, &kind] {
         let needs = ios_needs(next);
         let refusal = stage(&installed, next, needs.clone());
