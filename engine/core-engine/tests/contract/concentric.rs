@@ -172,5 +172,9 @@ fn a_surface_of_its_own_has_no_box_around_it() {
           view width=200 height=200 border-radius="-exact-concentric" background-color="red" testId="inner""#
         ));
         assert_eq!(shown.corners("inner")[0], [radius; 2], "{tag}");
+        shown
+            .engine
+            .set_window_corners([0., 0., 300., 600.], [72.; 4]);
+        assert!(shown.engine.take_revision().unwrap().is_none(), "{tag}");
     }
 }
