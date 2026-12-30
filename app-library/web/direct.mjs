@@ -1,6 +1,7 @@
 // Direct-function and IBSL v1 table runtime for plain WebAssembly app libraries on the web
-// (LLP 1279 D1, D4). Tables are written once into Wasm linear memory via `exact_alloc`, passed
-// by address on synchronous main-thread calls, and reclaimed via `FinalizationRegistry`.
+// (LLP 1279 D1, D4). Tables are written once into Wasm linear memory via `exact_alloc` (or
+// returned from Rust direct functions and reclaimed via `exact_drop_view`), passed by address
+// on synchronous main-thread calls, and reclaimed via `FinalizationRegistry`.
 // All JS reads and UTF-8 encoding complete before any view over `memory.buffer` is taken.
 
 import { align8, inspectModule, LIMIT_BYTES, reserve } from './carrier.mjs';
@@ -9,6 +10,7 @@ const UTF8_ENCODE = new TextEncoder();
 const UTF8_DECODE = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const DIRECT_ARG_SIZE = 16;
 const DIRECT_SCRATCH_CAP = 256;
+const WASM_VIEW_SIZE = 16;
 
 function writeIbsl(rows, sLo, sHi, stride, hasNull, cols, alloc) {
   if (!Array.isArray(rows)) throw new TypeError('expected an array of rows');
@@ -20,7 +22,7 @@ function writeIbsl(rows, sLo, sHi, stride, hasNull, cols, alloc) {
   const rowsOff = 64 + n * 24;
   const poolOff = rowsOff + n * stride;
   if (!Number.isFinite(poolOff) || align8(poolOff) > LIMIT_BYTES) {
-    throw new RangeError('table exceeds 16 MiB limit');
+    throw new RangeError('WebAssembly memory limit: table exceeds 16 MiB');
   }
 
   // Pass 1: read, validate, and UTF-8-encode every row/field from JS before allocating or taking
@@ -66,18 +68,18 @@ function writeIbsl(rows, sLo, sHi, stride, hasNull, cols, alloc) {
         }
         if (isAscii) {
           if (align8(poolOff + poolLen + v.length) > LIMIT_BYTES) {
-            throw new RangeError('table exceeds 16 MiB limit');
+            throw new RangeError('WebAssembly memory limit: table exceeds 16 MiB');
           }
           vals[rowBase + c] = v;
           poolLen += v.length;
         } else {
           ascii = 0;
           if (align8(poolOff + poolLen + v.length) > LIMIT_BYTES) {
-            throw new RangeError('table exceeds 16 MiB limit');
+            throw new RangeError('WebAssembly memory limit: table exceeds 16 MiB');
           }
           const u = UTF8_ENCODE.encode(v);
           if (align8(poolOff + poolLen + u.byteLength) > LIMIT_BYTES) {
-            throw new RangeError('table exceeds 16 MiB limit');
+            throw new RangeError('WebAssembly memory limit: table exceeds 16 MiB');
           }
           vals[rowBase + c] = u;
           poolLen += u.byteLength;
@@ -94,7 +96,7 @@ function writeIbsl(rows, sLo, sHi, stride, hasNull, cols, alloc) {
 
   const total = align8(poolOff + poolLen);
   if (!Number.isFinite(total) || total > LIMIT_BYTES) {
-    throw new RangeError('table exceeds 16 MiB limit');
+    throw new RangeError('WebAssembly memory limit: table exceeds 16 MiB');
   }
 
   // Pass 2: allocate and copy purely from the snapshotted JS primitives / Uint8Arrays.
@@ -153,11 +155,54 @@ function writeIbsl(rows, sLo, sHi, stride, hasNull, cols, alloc) {
   return finish();
 }
 
+function validateIbslHeader(buf, ptr, len, sLo, sHi, stride, hasNull) {
+  if (len < 64 || ptr + len > buf.byteLength) {
+    return { error: 'truncated table header' };
+  }
+  const dv = new DataView(buf, ptr, len);
+  if (dv.getUint32(0, true) !== 0x4c534249 || dv.getUint32(4, true) !== 1) {
+    return { error: 'invalid table magic or version' };
+  }
+  if (dv.getUint32(8, true) !== (sLo >>> 0) || dv.getUint32(12, true) !== (sHi >>> 0)) {
+    return { error: 'table schema does not match expected row type' };
+  }
+  const rowCount = dv.getUint32(24, true);
+  const rowStride = dv.getUint32(28, true);
+  const flags = dv.getUint32(32, true);
+  if (rowStride !== stride) {
+    return { error: 'table row stride does not match expected row type' };
+  }
+  if ((flags & ~7) !== 0 || (flags & 2) !== 0 || ((flags & 4) !== 0) !== Boolean(hasNull)) {
+    return { error: 'table flags do not match schema' };
+  }
+  const dirOff = dv.getUint32(36, true);
+  const rowsOff = dv.getUint32(40, true);
+  const poolOff = dv.getUint32(44, true);
+  const poolLen = dv.getUint32(48, true);
+  const totalLo = dv.getUint32(56, true);
+  const totalHi = dv.getUint32(60, true);
+  const expRows = 64 + rowCount * 24;
+  const expPool = rowsOff + rowCount * rowStride;
+  const poolEnd = poolOff + poolLen;
+  if (
+    dirOff !== 64
+    || rowsOff !== expRows
+    || poolOff !== expPool
+    || totalHi !== 0
+    || totalLo !== len
+    || poolEnd > len
+  ) {
+    return { error: 'table section offsets or total length are invalid' };
+  }
+  return { rowCount, rowsOff, poolOff, poolEnd };
+}
+
 function readIbslRow(buf, ptr, len, stride, hasNull, cols, index) {
   const bytes = new Uint8Array(buf, ptr, len);
   const dv = new DataView(buf, ptr, len);
   const rowsOff = dv.getUint32(40, true);
   const poolOff = dv.getUint32(44, true);
+  const poolLen = dv.getUint32(48, true);
   const base = rowsOff + index * stride;
   const nLo = hasNull ? dv.getUint32(base, true) : 0;
   const nHi = hasNull ? dv.getUint32(base + 4, true) : 0;
@@ -172,12 +217,19 @@ function readIbslRow(buf, ptr, len, stride, hasNull, cols, index) {
       }
     }
     if (kind === 1) {
-      row[name] = dv.getFloat64(base + off, true);
+      const num = dv.getFloat64(base + off, true);
+      if (!Number.isFinite(num)) {
+        throw Object.assign(Error(`the answer does not fit its type: non-finite number for ${name}`), { code: 'shape' });
+      }
+      row[name] = num;
     } else if (kind === 4) {
       row[name] = dv.getUint32(base + off, true) !== 0;
     } else if (kind === 5) {
       const sOff = dv.getUint32(base + off, true);
       const sLen = dv.getUint32(base + off + 4, true);
+      if (sOff + sLen > poolLen) {
+        throw Object.assign(Error(`the answer does not fit its type: string range out of bounds for ${name}`), { code: 'shape' });
+      }
       row[name] = UTF8_DECODE.decode(bytes.subarray(poolOff + sOff, poolOff + sOff + sLen));
     }
   }
@@ -192,10 +244,45 @@ export function encodeIbsl(rows, sLo, sHi, stride, hasNull, cols) {
   });
 }
 
-function readDirectReturn(memory, outPtr, ret) {
+/** Decodes an IBSL v1 byte buffer answered by a compiled source into an array of JS records. */
+export function decodeIbsl(bytes, sLo, sHi, stride, hasNull, cols) {
+  const hdr = validateIbslHeader(
+    bytes.buffer,
+    bytes.byteOffset,
+    bytes.byteLength,
+    sLo,
+    sHi,
+    stride,
+    hasNull,
+  );
+  if (hdr.error) {
+    throw Object.assign(Error(`the answer does not fit its type: ${hdr.error}`), { code: 'shape' });
+  }
+  const out = new Array(hdr.rowCount);
+  for (let i = 0; i < hdr.rowCount; i++) {
+    out[i] = readIbslRow(
+      bytes.buffer,
+      bytes.byteOffset,
+      bytes.byteLength,
+      stride,
+      hasNull,
+      cols,
+      i,
+    );
+  }
+  return out;
+}
+
+function readDirectReturn(memory, outPtr, ret, wrapReturnedTable) {
   const dv = new DataView(memory.buffer);
   if (ret === 'N') return dv.getFloat64(outPtr, true);
   if (ret === 'B') return dv.getUint8(outPtr) !== 0;
+  if (ret.kind === 'T') {
+    const handle = dv.getBigUint64(outPtr, true);
+    const ptr = dv.getUint32(outPtr + 8, true);
+    const len = dv.getUint32(outPtr + 12, true);
+    return wrapReturnedTable(handle, ptr, len, ret);
+  }
   const obj = {};
   for (let i = 0; i < ret.fields.length; i++) {
     const [fieldName, kind, offset] = ret.fields[i];
@@ -208,7 +295,8 @@ function readDirectReturn(memory, outPtr, ret) {
 
 /**
  * Opens one synchronous direct-function instance on the JS main thread (LLP 1279 D1, D4).
- * Tables are written once into linear memory via `exact_alloc` and reclaimed via `FinalizationRegistry`.
+ * Tables are written once into linear memory via `exact_alloc` (or returned from Rust direct
+ * functions and reclaimed via `exact_drop_view`) and reclaimed via `FinalizationRegistry`.
  * After a Wasm trap, the next call or table construction opens a fresh instance; handles from
  * before the trap fail with an error asking to make the table again.
  */
@@ -220,6 +308,7 @@ export function openDirect(module, imports = []) {
   let memory = null;
   let exactAlloc = null;
   let exactFree = null;
+  let exactDropView = null;
   let scratchPtr = 0;
   let libraryExports = null;
   let gen = 1;
@@ -250,6 +339,9 @@ export function openDirect(module, imports = []) {
     const mem = inst.exports.memory;
     const allocFn = inst.exports.exact_alloc;
     const freeFn = inst.exports.exact_free;
+    const dropViewFn = typeof inst.exports.exact_drop_view === 'function'
+      ? inst.exports.exact_drop_view
+      : null;
     const scratch = allocFn(DIRECT_SCRATCH_CAP) >>> 0;
     if (
       scratch === 0
@@ -263,6 +355,7 @@ export function openDirect(module, imports = []) {
     memory = mem;
     exactAlloc = allocFn;
     exactFree = freeFn;
+    exactDropView = dropViewFn;
     scratchPtr = scratch;
   }
 
@@ -271,6 +364,7 @@ export function openDirect(module, imports = []) {
     memory = null;
     exactAlloc = null;
     exactFree = null;
+    exactDropView = null;
     scratchPtr = 0;
     gen++;
   }
@@ -284,16 +378,92 @@ export function openDirect(module, imports = []) {
   openInstance();
 
   const registry = typeof FinalizationRegistry === 'function'
-    ? new FinalizationRegistry(({ ptr, len, g }) => {
-      if (!closed && instance !== null && g === gen) {
+    ? new FinalizationRegistry((token) => {
+      if (!closed && instance !== null && token.g === gen) {
         try {
-          exactFree(ptr, len);
+          if (token.kind === 'view') {
+            exactDropView?.(token.handle);
+          } else {
+            exactFree(token.ptr, token.len);
+          }
         } catch {
           resetAfterTrap();
         }
       }
     })
     : null;
+
+  function makeFrozenHandle(n, ptr, total, g, sLo, sHi, stride, hasNull, colsCopy, arcHandle, regToken) {
+    const handle = Object.freeze({
+      length: n,
+      get(index) {
+        if (closed) throw new Error('the library closed');
+        if (g !== gen || instance === null) {
+          throw new Error(
+            'table handle is from before a library restart; make the table again',
+          );
+        }
+        if (
+          typeof index !== 'number'
+          || !Number.isInteger(index)
+          || index < 0
+          || index >= n
+        ) {
+          throw new RangeError(`table index ${index} out of bounds (length ${n})`);
+        }
+        return readIbslRow(memory.buffer, ptr, total, stride, hasNull, colsCopy, index);
+      },
+    });
+    handles.set(handle, { ptr, len: total, g, sLo, sHi, arcHandle });
+    registry?.register(handle, regToken);
+    return handle;
+  }
+
+  function wrapReturnedTable(arcHandle, ptr, len, retSpec) {
+    const g = gen;
+    const dropNow = () => {
+      if (arcHandle !== 0n && exactDropView !== null) {
+        try {
+          exactDropView(arcHandle);
+        } catch {
+          resetAfterTrap();
+        }
+      }
+    };
+    if (arcHandle !== 0n && exactDropView === null) {
+      throw new Error('the library does not export exact_drop_view for returned tables');
+    }
+    const hdr = validateIbslHeader(
+      memory.buffer,
+      ptr,
+      len,
+      retSpec.sLo,
+      retSpec.sHi,
+      retSpec.stride,
+      retSpec.hasNull,
+    );
+    if (hdr.error) {
+      dropNow();
+      throw new TypeError(`direct function returned an invalid table: ${hdr.error}`);
+    }
+    const colsCopy = retSpec.cols.map((c) => c.slice());
+    const regToken = arcHandle !== 0n
+      ? { kind: 'view', handle: arcHandle, g }
+      : { kind: 'alloc', ptr, len, g };
+    return makeFrozenHandle(
+      hdr.rowCount,
+      ptr,
+      len,
+      g,
+      retSpec.sLo,
+      retSpec.sHi,
+      retSpec.stride,
+      retSpec.hasNull,
+      colsCopy,
+      arcHandle,
+      regToken,
+    );
+  }
 
   return {
     exports: libraryExports,
@@ -321,31 +491,19 @@ export function openDirect(module, imports = []) {
         return {
           buf,
           ptr,
-          finish: () => {
-            const handle = Object.freeze({
-              length: n,
-              get(index) {
-                if (closed) throw new Error('the library closed');
-                if (g !== gen || instance === null) {
-                  throw new Error(
-                    'table handle is from before a library restart; make the table again',
-                  );
-                }
-                if (
-                  typeof index !== 'number'
-                  || !Number.isInteger(index)
-                  || index < 0
-                  || index >= n
-                ) {
-                  throw new RangeError(`table index ${index} out of bounds (length ${n})`);
-                }
-                return readIbslRow(memory.buffer, ptr, total, stride, hasNull, colsCopy, index);
-              },
-            });
-            handles.set(handle, { ptr, len: total, g, sLo, sHi });
-            registry?.register(handle, { ptr, len: total, g });
-            return handle;
-          },
+          finish: () => makeFrozenHandle(
+            n,
+            ptr,
+            total,
+            g,
+            sLo,
+            sHi,
+            stride,
+            hasNull,
+            colsCopy,
+            0n,
+            { kind: 'alloc', ptr, len: total, g },
+          ),
         };
       });
     },
@@ -357,7 +515,7 @@ export function openDirect(module, imports = []) {
       }
       const pLen = params.length;
       const argBytes = pLen * DIRECT_ARG_SIZE;
-      const outSize = ret === 'N' ? 8 : ret === 'B' ? 1 : ret.size;
+      const outSize = ret === 'N' ? 8 : ret === 'B' ? 1 : ret.kind === 'T' ? WASM_VIEW_SIZE : ret.size;
       const outBytes = align8(outSize);
       const hasStrings = params.some((p) => p[0] === 'S');
       const useScratch = !hasStrings && argBytes + outBytes <= DIRECT_SCRATCH_CAP;
@@ -447,8 +605,7 @@ export function openDirect(module, imports = []) {
           const v = snap[i];
           switch (params[i][0]) {
             case 'T':
-              dv.setUint32(slot, 1, true);
-              dv.setUint32(slot + 4, 0, true);
+              dv.setBigUint64(slot, v.arcHandle ?? 0n, true);
               dv.setUint32(slot + 8, v.ptr, true);
               dv.setUint32(slot + 12, v.len, true);
               break;
@@ -478,7 +635,7 @@ export function openDirect(module, imports = []) {
           throw new Error(`direct function ${name} failed with code ${code}`);
         }
         // Re-take a fresh view of `memory.buffer` after the call in case memory grew.
-        return readDirectReturn(memory, outPtr, ret);
+        return readDirectReturn(memory, outPtr, ret, wrapReturnedTable);
       };
     },
 
@@ -497,6 +654,7 @@ export function openDirect(module, imports = []) {
       memory = null;
       exactAlloc = null;
       exactFree = null;
+      exactDropView = null;
       scratchPtr = 0;
     },
   };

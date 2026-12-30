@@ -39,25 +39,51 @@
   return host.performAccessiblePress(button.nodeId)
 }
 
-@MainActor private func pageMenu(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> UInt32? {
+@MainActor private func pageMenu(
+  _ host: SessionView, _ scene: Snapshot, _ id: UInt32, opening: Bool = false
+) -> UInt32? {
   guard let root = macInvokedMenu(scene, id), let button = host.views[id] as? SceneControlView,
     button.window === host.window, !button.isHiddenOrHasHiddenAncestor,
     !button.visibleContentBounds.isEmpty,
     let dialogs = host.dialogHostStorage as? MacDialogHost, !dialogs.background,
-    !dialogs.isOpenDialog(root), fitsPageMenu(scene, root, owner: root, [])
+    !dialogs.isOpenDialog(root),
+    fitsPageMenu(scene, root, owner: root, [], opener: opening ? id : nil, trigger: id)
   else { return nil }
   return root
 }
 
 // The context menu collector skips arbitrary content. A pull-down must preserve every visible row.
 private func fitsPageMenu(
-  _ scene: Snapshot, _ root: UInt32, owner: UInt32, _ ancestors: Set<UInt32>
+  _ scene: Snapshot, _ root: UInt32, owner: UInt32, _ ancestors: Set<UInt32>,
+  opener: UInt32?, trigger: UInt32
 ) -> Bool {
-  guard !ancestors.contains(root), !scene.displayNone(root) else { return false }
+  // Mouse and keyboard probes run before the press. Only the opening command has an opener.
+  func reject(_ item: UInt32, _ reason: StaticString) -> Bool {
+    #if DEVELOPMENT
+      if let opener {
+        func title(_ id: UInt32) -> String {
+          let name = scene.name(id)
+          let fallback = name.isEmpty ? scene.text(id) : name
+          let label = menuLabels(scene, id, fallback: fallback, hidden: scene.displayNone).title
+          return label.isEmpty ? "node \(id)" : label
+        }
+        let path = item == opener ? title(opener) : "\(title(opener)) → \(title(item))"
+        fputs("exact-macos: using a popover because \(path) \(reason)\n", stderr)
+      }
+    #endif
+    return false
+  }
+  guard !ancestors.contains(root), !scene.displayNone(root) else {
+    return reject(trigger, "targets a hidden or recursive menu.")
+  }
   if root == owner {
     guard let panel: ExactSceneDialog = scene.row(root, .dialog), panel.kind == 3,
-      panel.closedby == 2, macDialogCanOpen(scene, root, false)
-    else { return false }
+      macDialogCanOpen(scene, root, false)
+    else { return reject(trigger, "cannot open its menu.") }
+    guard panel.closedby == 2 else {
+      return reject(
+        trigger, "does not dismiss on an outside click. Use closedby=\"any\" for a pull-down.")
+    }
   }
   let path = ancestors.union([root])
   var rows = false
@@ -65,7 +91,7 @@ private func fitsPageMenu(
   var panels = Set<UInt32>()
   func visit(_ parent: UInt32) -> Bool {
     for id in scene.children(parent) where !scene.displayNone(id) {
-      guard let node = scene.node(id) else { return false }
+      guard let node = scene.node(id) else { return reject(id, "is missing from the scene.") }
       let role = scene.role(id)
       if role == .separator { continue }
       if role == .menu {
@@ -83,25 +109,44 @@ private func fitsPageMenu(
         guard node.kind == SceneKind.button.rawValue || node.kind == SceneKind.pressable.rawValue,
           let part: ExactSceneDialogPart = scene.row(id, .dialogpart), part.part == 4,
           part.owner == owner
-        else { return false }
+        else { return reject(id, "is custom content. Use a button for a menu item.") }
         var hasImage = false
         for child in scene.children(id) where !scene.displayNone(child) {
           if scene.node(child)?.kind == SceneKind.text.rawValue { continue }
-          guard !hasImage, let kind = scene.node(child)?.kind,
-            isImageSceneKind(kind), macRowSymbol(scene, id).0 != nil
-          else { return false }
+          guard let kind = scene.node(child)?.kind, isImageSceneKind(kind) else {
+            return reject(id, "has custom content. Use text and at most one symbol.")
+          }
+          if hasImage {
+            return reject(
+              id,
+              "has multiple images. Use role=\"menuitemcheckbox\" and aria-checked for the checkmark."
+            )
+          }
+          guard macRowSymbol(scene, id).0 != nil else {
+            return reject(id, "has an unsupported image. Use a menu symbol.")
+          }
           hasImage = true
         }
       }
       if let sub = macSubmenu(scene, id), !path.contains(sub) {
-        guard fitsPageMenu(scene, sub, owner: sub == id ? owner : sub, path) else { return false }
+        guard
+          fitsPageMenu(
+            scene, sub, owner: sub == id ? owner : sub, path, opener: opener, trigger: id)
+        else {
+          return false
+        }
         nested.insert(sub)
       }
       rows = true
     }
     return true
   }
-  return visit(root) && rows && panels.isSubset(of: nested)
+  guard visit(root) else { return false }
+  guard rows else { return reject(trigger, "has no visible menu items.") }
+  guard panels.isSubset(of: nested) else {
+    return reject(trigger, "contains a submenu with no visible button to open it.")
+  }
+  return true
 }
 
 // A module can keep the menu open after the press returns. Only that menu needs a cancellation.
@@ -130,7 +175,7 @@ private final class MacPageMenu: NSMenu {
     if command != 4 { menu.cancelTracking() }
     return true
   }
-  guard command != 5, pageMenu(host, scene, id) == root, let owner = scene.node(id),
+  guard command != 5, pageMenu(host, scene, id, opening: true) == root, let owner = scene.node(id),
     let dialogs = host.dialogHostStorage as? MacDialogHost, let button = host.views[id],
     let window = button.window
   else { return false }
