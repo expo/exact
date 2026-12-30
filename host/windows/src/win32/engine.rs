@@ -258,10 +258,11 @@ pub(super) fn engine<C: crate::Sources>(
             }
             #[cfg(feature = "controls")]
             if let Some(files) = &mut files {
-                if files.finish(&mut display.host)?
-                    && unsafe { PostMessageW(handle as HWND, options::FAILED, 0, 0) } == 0
-                {
-                    return Err(error("posting a file import error"));
+                if let Some(why) = files.finish(&mut display.host)? {
+                    let why = options::failure(why);
+                    if unsafe { PostMessageW(handle as HWND, options::FAILED, why, 0) } == 0 {
+                        return Err(error("posting a file import error"));
+                    }
                 }
             }
             #[cfg(feature = "system-theme")]

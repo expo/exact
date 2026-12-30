@@ -609,9 +609,6 @@ impl Program {
                 Some(Control) if exact_core_plan::range_input(&plan, &node) => {
                     return Err("Enable the slider feature for input type=range on Windows".into());
                 }
-                Some(Control) if exact_core_plan::takes_folder(&plan, &node) => {
-                    return Err("Replace `webkitdirectory` with `multiple` on Windows.".into());
-                }
                 #[cfg(not(feature = "controls"))]
                 Some(Control) if exact_core_plan::file_input(&plan, &node) => {
                     return Err("Enable the controls feature for input type=file on Windows".into());

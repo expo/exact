@@ -1,6 +1,7 @@
 //! Drive the painted page and replace only the system dialog (LLP 1069.002).
 #![cfg(feature = "standard")]
 mod support;
+use exact_linux::folder::{Refused, MAX_FILES};
 use exact_windows::{files::Files, tree::Kind, Display, Held, Input};
 use exact_windows_app::Standard;
 use std::{path::PathBuf, sync::mpsc, time::Duration};
@@ -41,7 +42,11 @@ fn answer(
     let (tx, rx) = mpsc::channel();
     dialog.show(choose, move || tx.send(()).unwrap());
     rx.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert!(!files.finish(&mut page.host).unwrap(), "unexpected alert");
+    assert_eq!(
+        files.finish(&mut page.host).unwrap(),
+        None,
+        "unexpected alert"
+    );
     show(page);
 }
 
@@ -138,7 +143,7 @@ fn a_file_chosen_after_replacement_never_reaches_the_new_button() {
         move || tx.send(()).unwrap(),
     );
     rx.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert!(!files.finish(&mut page.host).unwrap());
+    assert_eq!(files.finish(&mut page.host).unwrap(), None);
     assert_eq!(page.host.root_string("log"), Some(""));
 }
 
@@ -166,8 +171,11 @@ fn a_single_file_button_reports_an_unhandled_failure_and_keeps_its_title() {
     click(&mut page, "files");
     let dialog = files.take(&mut page.host).unwrap().unwrap();
     dialog.show(|_, _, _| Ok(vec![path.clone(), path]), || {});
-    assert!(files.finish(&mut page.host).unwrap());
-    assert!(!files.finish(&mut page.host).unwrap());
+    assert_eq!(
+        files.finish(&mut page.host).unwrap(),
+        Some(Refused::Unreadable)
+    );
+    assert_eq!(files.finish(&mut page.host).unwrap(), None);
     let tree = watch.tree();
     let button = tree.items.iter().find(|e| e.name == "Import").unwrap();
     assert_eq!(button.description, "note.txt Plain text");
@@ -224,7 +232,7 @@ fn a_replacement_does_not_inherit_the_file_name() {
     click(&mut page, "swap");
     dialog.show(|_, _, _| Err(std::io::ErrorKind::NotFound.into()), || {});
     assert!(
-        !files.finish(&mut page.host).unwrap(),
+        files.finish(&mut page.host).unwrap().is_none(),
         "the previous button's error must be silent"
     );
     assert_eq!(page.host.find("files"), Some(node));
@@ -238,5 +246,66 @@ fn a_replacement_does_not_inherit_the_file_name() {
             .unwrap()
             .description,
         ""
+    );
+}
+
+#[test]
+fn a_folder_button_hands_over_the_matching_files_with_their_paths() {
+    let mut page = open(&PAGE.replace(" multiple input=received", " webkitdirectory=true"));
+    let mut files = Files::default();
+    let root = tempfile::tempdir().unwrap();
+    let album = root.path().join("album");
+    std::fs::create_dir_all(album.join("2026/empty")).unwrap();
+    for (name, bytes) in [("z.JPG", "12"), ("2026/a.png", "345"), ("notes.csv", "x")] {
+        std::fs::write(album.join(name), bytes).unwrap();
+    }
+    let node = page.host.find("files").unwrap();
+    let mut log = String::new();
+    let mut choose = |page: &mut Display<Standard>, folder: PathBuf, expected: &str| {
+        click(page, "files");
+        answer(&mut files, page, |title, filters, multiple| {
+            assert_eq!((title, filters, multiple), ("Choose files", &[][..], false));
+            Ok(vec![folder])
+        });
+        log += expected;
+        assert_eq!(page.host.text("log").unwrap(), log);
+    };
+    let pictures = " change a.png:image/png:3:album/2026/a.png+z.JPG:image/jpeg:2:album/z.JPG";
+    choose(&mut page, album.clone(), pictures);
+    assert_eq!(page.host.field_text(node), "album");
+    choose(&mut page, album.join("2026/empty"), " change ");
+    assert_eq!(page.host.root_string("paths"), Some(""));
+    assert_eq!(page.host.field_text(node), "empty");
+
+    // Neither failure changes the selection.
+    let many = root.path().join("many");
+    std::fs::create_dir(&many).unwrap();
+    for i in 0..=MAX_FILES {
+        std::fs::File::create(many.join(format!("{i}.png"))).unwrap();
+    }
+    choose(&mut page, many, " too-many-files");
+    let drive = album.ancestors().last().unwrap().to_owned();
+    choose(&mut page, drive, " copy-failed");
+    assert_eq!(page.host.field_text(node), "empty");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_leaves_out_a_file_that_the_person_may_not_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut page = open(&PAGE.replace(" multiple", " webkitdirectory=true"));
+    let root = tempfile::tempdir().unwrap();
+    let album = root.path().join("album");
+    std::fs::create_dir(&album).unwrap();
+    for name in ["a.png", "b.png"] {
+        std::fs::write(album.join(name), "1").unwrap();
+    }
+    let locked = std::fs::Permissions::from_mode(0);
+    std::fs::set_permissions(album.join("a.png"), locked).unwrap();
+    click(&mut page, "files");
+    answer(&mut Files::default(), &mut page, |_, _, _| Ok(vec![album]));
+    assert_eq!(
+        page.host.text("log").unwrap(),
+        " input b.png change b.png:image/png:1:album/b.png"
     );
 }

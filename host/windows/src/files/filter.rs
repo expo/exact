@@ -66,6 +66,27 @@ pub(super) fn pattern(accept: &str) -> String {
     pattern_with(accept, registered)
 }
 
+/// The files of a folder that `accept` takes, by name. A list with no readable entry takes all.
+pub(super) fn matcher(accept: &str) -> impl Fn(&str) -> bool {
+    let pattern = pattern(accept);
+    let families: Vec<_> = accept
+        .split(',')
+        .map(|token| token.trim().to_lowercase())
+        .filter(|token| file_filter(token))
+        .filter_map(|token| Some(token.strip_suffix('*')?.to_owned()))
+        .collect();
+    move |name| {
+        let name = name.to_lowercase();
+        pattern.is_empty()
+            || pattern.split(';').any(|glob| name.ends_with(&glob[1..]))
+            // The registry can know more pictures than the list above.
+            || !families.is_empty() && {
+                let mime = mime(&name);
+                families.iter().any(|family| mime.starts_with(family))
+            }
+    }
+}
+
 fn pattern_with(accept: &str, lookup: impl Fn(&str, &str) -> Option<String>) -> String {
     let mut patterns = std::collections::BTreeSet::new();
     for token in accept.split(',').map(str::trim).filter(|s| !s.is_empty()) {
@@ -142,6 +163,20 @@ fn the_shell_gets_one_pattern_for_the_union_and_no_injected_wildcards() {
     }
     assert_eq!(mime("clip.MP4"), "video/mp4");
     assert_eq!(mime("note"), "application/octet-stream");
+}
+
+#[test]
+fn a_folder_takes_names_by_extension_type_and_family() {
+    let takes = |accept: &str, names: [&str; 4]| names.map(matcher(accept));
+    let names = ["a.JPG", "b.tar.gz", "c.csv", "jpg"];
+    assert_eq!(
+        takes("image/*, nonsense", names),
+        [true, false, false, false]
+    );
+    assert_eq!(takes(".tar.gz,text/csv", names), [false, true, true, false]);
+    for all in ["", "nonsense", ".csv,*/*"] {
+        assert_eq!(takes(all, names), [true; 4]);
+    }
 }
 
 #[test]

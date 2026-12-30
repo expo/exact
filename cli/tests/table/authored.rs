@@ -76,7 +76,7 @@ fn file_inputs_read_computed_filters_and_name_the_alternative_to_folders() {
             "webkitdirectory=true",
         ] {
             let out = check(host, attribute);
-            if matches!(host, "android" | "windows") && attribute == "webkitdirectory=true" {
+            if host == "android" && attribute == "webkitdirectory=true" {
                 assert!(
                     out.findings
                         .iter()

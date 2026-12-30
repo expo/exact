@@ -1,5 +1,7 @@
 //! A provider grants a read. Only the owning worker can publish the resulting copies.
 use super::*;
+// A window may hold as many files as one folder.
+use crate::folder::{self, MAX_FILES};
 use exact_core_engine::forms::{FileInput, Picker};
 use gtk4::gio;
 use std::{
@@ -16,9 +18,6 @@ pub(in crate::desktop) mod tests;
 
 const MIB: usize = 1024 * 1024;
 const MAX_BYTES: usize = 512 * MIB;
-// One folder may hold as many, and it needs no more than its entries: the bytes have a limit of
-// their own.
-const MAX_FILES: usize = 10_000;
 const MAX_BATCH: usize = 64;
 const FULL: &str = "File limit reached. Choose fewer or smaller files or reopen the window.";
 const UNREADABLE: &str = "Could not read the selection. Choose local files you can open.";
@@ -185,53 +184,13 @@ fn accepts(kinds: &[&str], name: &str) -> bool {
     })
 }
 
-/// The files that `accept` takes at any depth, each with its path from the folder that the person
-/// chose, in the order of the paths. A link is no part of the folder. As in a browser, neither is a
-/// folder inside it that nobody may read, nor a name that is not text. `/` has no name to begin the
-/// paths with, so it is refused.
 fn folder(root: &Path, accept: &str, cancel: &gio::Cancellable) -> Result<Vec<(PathBuf, String)>> {
-    let name = root.file_name().and_then(|n| n.to_str());
     let kinds = kinds(accept);
-    let mut files = Vec::new();
-    let mut open = vec![(root.to_owned(), name.ok_or(UNREADABLE)?.to_owned())];
-    while let Some((folder, parent)) = open.pop() {
-        let entries = match std::fs::read_dir(&folder) {
-            Ok(entries) => entries,
-            Err(_) if folder == root => return Err(UNREADABLE),
-            Err(why) => {
-                eprintln!("A file input leaves out the folder `{parent}`: {why}");
-                continue;
-            }
-        };
-        for entry in entries {
-            if cancel.is_cancelled() {
-                return Err(UNREADABLE);
-            }
-            let (kind, entry) = match entry.and_then(|entry| Ok((entry.file_type()?, entry))) {
-                Ok(read) => read,
-                Err(why) => {
-                    eprintln!("A file input leaves out an entry of `{parent}`: {why}");
-                    continue;
-                }
-            };
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else {
-                eprintln!("A file input leaves out {name:?} in `{parent}`: its name is not UTF-8.");
-                continue;
-            };
-            let place = (entry.path(), format!("{parent}/{name}"));
-            if kind.is_dir() {
-                open.push(place);
-            } else if kind.is_file() && accepts(&kinds, name) {
-                files.push(place);
-                if files.len() > MAX_FILES {
-                    return Err(TOO_MANY);
-                }
-            }
-        }
-    }
-    files.sort_by(|a, b| a.1.cmp(&b.1));
-    Ok(files)
+    let files = folder::files(root, |name| accepts(&kinds, name), || cancel.is_cancelled());
+    files.map_err(|why| match why {
+        folder::Refused::TooMany => TOO_MANY,
+        folder::Refused::Unreadable => UNREADABLE,
+    })
 }
 
 fn copy_folder(

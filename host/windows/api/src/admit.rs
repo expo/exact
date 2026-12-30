@@ -616,11 +616,6 @@ impl Report<'_> {
                 || binding.is_prop(PropId::Webkitdirectory))
                 && exact_core_plan::file_input(self.plan, node)
             {
-                if binding.is_prop(PropId::Webkitdirectory)
-                    && exact_core_plan::takes_folder(self.plan, node)
-                {
-                    self.refuse("Windows cannot choose a folder in a file input. Replace `webkitdirectory` with `multiple` to choose individual files.".into(), Some(site));
-                }
                 continue;
             }
             if binding.is_prop(PropId::Name)
