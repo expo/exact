@@ -97,12 +97,25 @@ pub struct DoorCapability {
     pub(crate) login: u64,
     pub(crate) credentialed: bool,
     pub(crate) inner: Capability,
+    #[cfg(feature = "account-actor")]
+    pub(crate) actor: Option<(u64, String)>,
     /// A request carrying the login's OAuth credential, sent for the first time: what it is
     /// sent again as after a refresh, once.
     pub(crate) resend: Option<Resend>,
 }
 
 impl DoorCapability {
+    /// Keep the issuing realm with the ticket even while the store lease delays delivery.
+    #[cfg(feature = "account-actor")]
+    pub fn bind_actor(&mut self, epoch: u64, source: &str) {
+        self.actor = Some((epoch, source.to_owned()));
+    }
+
+    #[cfg(feature = "account-actor")]
+    pub fn is_actor(&self) -> bool {
+        self.actor.is_some()
+    }
+
     /// The identity of the door that handed it out ([`AccountDoor::id`]).
     pub fn door_id(&self) -> u128 {
         self.door
@@ -837,6 +850,20 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         let (mut reply, mut verdict) = (Some(reply), Verdict::StaleGeneration);
         let held = committed.holding(opened, false, &mut || {
             if let Some(reply) = reply.take() {
+                #[cfg(feature = "account-actor")]
+                let reply = match &capability.actor {
+                    Some((epoch, source)) if *epoch != engine.navigation_epoch() => {
+                        if engine.retry_actor_read(&capability.inner) {
+                            verdict = Verdict::Accepted;
+                            return;
+                        }
+                        Reply::Called(Err(CallFailure::new(
+                            CallFailureKind::Unavailable,
+                            format!("{source}: [js:retired]"),
+                        )))
+                    }
+                    _ => reply,
+                };
                 verdict = engine.deliver(&capability.inner, reply);
                 let kept = (verdict == Verdict::Accepted).then(|| engine.take_kept());
                 if let (Some(bytes), Some(key)) = (kept.flatten(), &key) {
@@ -896,6 +923,8 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
             credentialed,
             inner,
             resend: None,
+            #[cfg(feature = "account-actor")]
+            actor: None,
         }
     }
 

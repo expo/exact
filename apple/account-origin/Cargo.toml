@@ -12,7 +12,7 @@ doctest = false
 
 [features]
 account-streams = ["exact-auth-door/stream-retirement", "exact-apple-session/event-streams"]
-account-actor = ["app-sources", "dep:exact-js-api"]
+account-actor = ["app-sources", "dep:exact-js-api", "exact-auth-door/account-actor"]
 app-sources = ["dep:exact-js-ibex"]
 account-files = ["app-sources", "dep:base64"]
 # The C entries show each window of an app with several (LLP 1172.009.001).

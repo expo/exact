@@ -862,6 +862,12 @@ impl Collecting {
         verdict
     }
 
+    /// Reissue a still-open actor resource after its realm retired.
+    #[cfg(all(feature = "app-modules", not(exact_core_product)))]
+    pub fn retry_actor_read(&mut self, capability: &Capability) -> bool {
+        matches!(capability, Capability::Engine(cap) if self.engine.retry_actor_read(cap))
+    }
+
     /// Whether a reply under `capability` is admitted, checked as its delivery checks it.
     pub fn admit(&self, capability: &Capability) -> Result<(), Verdict> {
         match capability {

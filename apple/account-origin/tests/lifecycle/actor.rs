@@ -1,0 +1,177 @@
+use super::*;
+use exact_plan::Value;
+
+fn signed_out() -> (World, Host) {
+    let mut world = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = std::fs::read_to_string(root().join("apps/notes/release/app.json"))
+        .unwrap()
+        .replace("127.0.0.1:8787", &format!("127.0.0.1:{}", world.port))
+        .replacen(
+            '{',
+            r#"{"dataActor":{"scope":"session-reset","sources":["visit","change"]},"#,
+            1,
+        );
+    std::fs::write(dir.path().join("app.json"), manifest).unwrap();
+    let script = r#"
+let count = 0
+export function visit(draft: string): number { return ++count }
+export function change(): number { return 42 }
+export function plain(): number { return 7 }
+"#;
+    std::fs::write(dir.path().join("app.ts"), script).unwrap();
+    let source = source(world.port, false)
+        .replace("  action signIn:", "  action restart:\n    nav = reset(nav, path(\"notes\"))\n    draftText = \"reset\"\n  action signIn:")
+        .replace("        button \"Sign out\"", "        button \"Start over\" press=restart testId=\"restart\"\n        button \"Sign out\"")
+        .replace("  resource account =", "  resource visits = visit(draftText) as shape number else empty()\n  resource account =")
+        .replace("    column gap=8:", "    column gap=8:\n      text visits.toString()")
+        .replace("  action restart:", r#"  state resetOnReply = false
+  state received = 0
+  mutation ordinary as shape number then replied
+  mutation changed as shape number
+  derive outcome = match failure(changed) { case some(f) => f.message, case none => "" }
+  action replied:
+    received = match ordinary { case some(n) => n, case none => 0 }
+    if resetOnReply:
+      resetOnly()
+  action warm:
+    draftText = "warm"
+  action resetOnly:
+    nav = reset(nav, path("notes"))
+  action issue(automatic: bool):
+    resetOnReply = automatic
+    send ordinary = plain()
+    send changed = change()
+  action readAgain:
+    draftText = "pending"
+  action restart:"#)
+        .replace("      button \"Sign in\"", r#"      text outcome
+      text received.toString()
+      button "Warm" press=warm testId="warm"
+      button "Read" press=readAgain testId="read"
+      button "Issue" press=issue(false) testId="issue"
+      button "Automatic" press=issue(true) testId="automatic"
+      button "Reset" press=resetOnly testId="reset"
+      button "Sign in""#);
+    let path = dir.path().join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    let contract::PortCompiled::Collection(app) =
+        contract::compile_path_ported_for_target(&path, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let declarations = app
+        .map
+        .publication_declarations(app.plan.plan(), true, false)
+        .unwrap()
+        .unwrap();
+    let sources = ["visit".into(), "change".into()];
+    let ibc = exact_js_ts_build::calls::compile_app(
+        dir.path(),
+        &declarations.text,
+        &["visit".into(), "change".into(), "plain".into()],
+        false,
+        &Default::default(),
+        &sources,
+    )
+    .unwrap();
+    world.app = app;
+    let mut host = world.begin_with_script(Some(ibc));
+    host.settle();
+    (world, host)
+}
+
+#[test]
+fn account_actor_survives_refresh_but_not_a_change_of_login() {
+    let (world, mut host) = signed_out();
+    let check = |host: &mut Host, expected| {
+        assert_eq!(
+            host.engine().resource("visits"),
+            Some(&Value::Number(expected))
+        );
+    };
+    check(&mut host, 1.);
+    host.carrier.hold.store(true, SeqCst);
+    host.sign_in(ACCOUNTS[0]);
+    check(&mut host, 1.);
+    host.type_draft("north");
+    check(&mut host, 2.);
+    world.provider().expire_access();
+    host.carrier.release();
+    host.settle();
+    assert_eq!(world.provider().refreshes(), 1);
+    host.type_draft("after refresh");
+    check(&mut host, 3.);
+    host.press("restart");
+    check(&mut host, 1.);
+    host.type_draft("before sign-out");
+    check(&mut host, 2.);
+    host.press("sign-out");
+    check(&mut host, 1.);
+    host.sign_in(ACCOUNTS[1]);
+    check(&mut host, 1.);
+    assert_eq!(host.profile().as_deref(), Some(ACCOUNTS[1]));
+    let sent = host.carrier.bearers();
+    assert_eq!(sent.len(), 3);
+    assert!(sent[0] != sent[1] && !sent[..2].contains(&sent[2]));
+}
+
+fn queue_replies(host: &mut Host, button: &str) {
+    host.press("warm");
+    assert_eq!(host.engine().resource("visits"), Some(&Value::Number(2.)));
+    post(host.engine(), button, None);
+    // Issue the read in a later turn so it follows the mutation that can reset navigation.
+    post(host.engine(), "read", None);
+    // Each completed call wakes the host. Leave all three replies for one pump.
+    let seen = host.signal.count();
+    host.origin.pump();
+    host.wait_after(seen + 2);
+    assert_eq!(host.origin.outstanding(), 3);
+}
+
+#[test]
+fn reset_with_three_pending_calls() {
+    let (_world, mut host) = signed_out();
+    queue_replies(&mut host, "issue");
+    host.press("reset");
+    check_reset(&mut host);
+}
+
+#[test]
+fn reset_by_first_reply_in_one_pump() {
+    let (_world, mut host) = signed_out();
+    queue_replies(&mut host, "automatic");
+    let epoch = host.engine().navigation_epoch();
+    host.origin.pump();
+    assert_ne!(host.engine().navigation_epoch(), epoch);
+    host.settle();
+    check_reset(&mut host);
+}
+
+#[test]
+fn reset_while_the_door_holds_replies() {
+    let (world, mut host) = signed_out();
+    queue_replies(&mut host, "issue");
+    let (release, _, holder) = held_elsewhere(&world);
+    host.origin.pump();
+    assert_eq!(host.engine().slot("received"), Some(&Value::Number(0.)));
+    post(host.engine(), "reset", None);
+    release.send(()).unwrap();
+    holder.join().unwrap();
+    host.settle();
+    check_reset(&mut host);
+}
+
+fn check_reset(host: &mut Host) {
+    let engine = host.engine();
+    assert_eq!(engine.slot("received"), Some(&Value::Number(7.)));
+    assert!(
+        engine
+            .derive("outcome")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.contains("change")),
+        "{:?}",
+        engine.derive("outcome")
+    );
+    assert_eq!(engine.resource("visits"), Some(&Value::Number(1.)));
+}

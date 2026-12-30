@@ -18,7 +18,7 @@ pub(crate) struct App {
     script: Arc<Vec<u8>>,
     live: Option<Worker>,
     #[cfg(feature = "account-actor")]
-    sources: Arc<[String]>,
+    sources: Vec<String>,
     #[cfg(feature = "account-actor")]
     epoch: u64,
 }
@@ -26,7 +26,13 @@ pub(crate) struct App {
 struct Worker {
     scope: Scope,
     inbox: Arc<Inbox>,
-    sender: mpsc::Sender<Job>,
+    sender: mpsc::Sender<Work>,
+}
+
+enum Work {
+    Call(Job),
+    #[cfg(feature = "account-actor")]
+    Reset,
 }
 
 struct Job {
@@ -65,7 +71,7 @@ impl App {
             script: Arc::new(script),
             live: None,
             #[cfg(feature = "account-actor")]
-            sources: sources.into(),
+            sources,
             #[cfg(feature = "account-actor")]
             epoch: 0,
         })
@@ -74,7 +80,9 @@ impl App {
     #[cfg(feature = "account-actor")]
     pub fn reset(&mut self, epoch: u64) {
         if self.epoch != epoch && !self.sources.is_empty() {
-            self.live = None;
+            if let Some(worker) = &self.live {
+                let _ = worker.sender.send(Work::Reset);
+            }
             self.epoch = epoch;
         }
     }
@@ -103,13 +111,19 @@ impl App {
         if scope != (call.capability.generation(), call.capability.login()) {
             return;
         }
+        #[cfg(feature = "account-actor")]
+        let call = {
+            let mut call = call;
+            if self.sources.contains(&call.source) {
+                call.capability.bind_actor(self.epoch, &call.source);
+            }
+            call
+        };
         let worker = self.live.get_or_insert_with(|| {
             let host = Arc::clone(host);
             let inbox = Inbox::new(Arc::new(move || host.wake()));
-            let (sender, receiver) = mpsc::channel::<Job>();
+            let (sender, receiver) = mpsc::channel::<Work>();
             let (plan, script) = (self.plan.clone(), self.script.clone());
-            #[cfg(feature = "account-actor")]
-            let sources = self.sources.clone();
             let _ = std::thread::Builder::new().spawn(move || {
                 let carrier = IbexAppCarrier::from_plan(
                     (*plan).clone(),
@@ -121,7 +135,15 @@ impl App {
                 let mut carrier = carrier;
                 #[cfg(feature = "account-actor")]
                 let mut actor = None;
-                for mut job in receiver {
+                for work in receiver {
+                    let mut job = match work {
+                        Work::Call(job) => job,
+                        #[cfg(feature = "account-actor")]
+                        Work::Reset => {
+                            actor = None;
+                            continue;
+                        }
+                    };
                     if job.reply.strong_count() == 0 {
                         break;
                     }
@@ -129,7 +151,7 @@ impl App {
                     let kind = AccountEngine::info(call.capability.engine()).kind();
                     let reply = match &mut carrier {
                         #[cfg(feature = "account-actor")]
-                        Ok(runtime) if sources.contains(&call.source) => {
+                        Ok(runtime) if call.capability.is_actor() => {
                             actor_call(&mut actor, runtime, scope.1, call)
                         }
                         #[cfg(feature = "account-files")]
@@ -153,12 +175,12 @@ impl App {
             }
         });
         worker.inbox.owe();
-        let _ = worker.sender.send(Job {
+        let _ = worker.sender.send(Work::Call(Job {
             reply: Arc::downgrade(&worker.inbox),
             call: Some(call),
             #[cfg(feature = "account-files")]
             files,
-        });
+        }));
     }
 }
 

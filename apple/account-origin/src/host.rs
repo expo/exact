@@ -370,10 +370,6 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             .auth
             .as_ref()
             .expect("an open door has a configuration");
-        #[cfg(feature = "account-actor")]
-        if let Some(app) = &mut self.app {
-            app.reset(W::navigation_epoch(door));
-        }
         let completions = self.inbox.take();
         #[cfg(feature = "app-sources")]
         let completions = completions.into_iter().chain(

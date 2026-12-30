@@ -1031,6 +1031,21 @@ export function welcome() {
         error.contains("WebSocket") && error.contains("declared HTTP"),
         "{error}"
     );
+    fs::write(
+        app.path().join("app.ts"),
+        r#"import { fetch } from "exact:http"
+export const grants = "net.fetch https://chat.example.com"
+export async function welcome() {
+  const response = await fetch("https://chat.example.com/profile", {})
+  return {subject: String(response.status)}
+}"#,
+    )
+    .unwrap();
+    let error = build(Options::development(true)).err().unwrap();
+    assert!(
+        error.contains("fetch") && error.contains("declared HTTP"),
+        "{error}"
+    );
     fs::remove_file(app.path().join("app.ts")).unwrap();
     assert!(super::selected(app.path()).unwrap_err().contains("welcome"));
 }
@@ -1117,6 +1132,40 @@ fn edit_manifest(dir: &Path, key: &str, value: serde_json::Value) {
     let mut m: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     m[key] = value;
     fs::write(&path, m.to_string()).unwrap();
+}
+
+#[test]
+fn account_actor_refuses_local_storage() {
+    let app = files_app(&[]);
+    edit_manifest(
+        app.path(),
+        "dataActor",
+        serde_json::json!({"scope":"session-reset","sources":["welcome"]}),
+    );
+    let error = super::selected(app.path()).unwrap_err();
+    assert!(error.contains("local/storage"), "{error}");
+}
+
+#[test]
+fn account_actor_refuses_several_windows() {
+    let app = account_app_with(&[
+        ("  resource account =", "  resource greeting = welcome() as shape Profile else empty(subject=\"\")\n  resource account ="),
+        ("      button \"Sign in\"", "      text greeting.subject\n      button \"Sign in\""),
+        ("type Note = {", "routes nav:\n  notes \"/\":\n    note \"/notes/:id\"\n\ntype Note = {"),
+        ("  action signOut:", "  action signOut:\n    openWindow(path(\"note\", \"other\"))"),
+    ]);
+    fs::write(
+        app.path().join("app.ts"),
+        "export function welcome() { return {subject: 'Ready'} }",
+    )
+    .unwrap();
+    edit_manifest(
+        app.path(),
+        "dataActor",
+        serde_json::json!({"scope":"session-reset","sources":["welcome"]}),
+    );
+    let error = super::selected(app.path()).unwrap_err();
+    assert!(error.contains("single window"), "{error}");
 }
 
 #[test]
