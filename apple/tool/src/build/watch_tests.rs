@@ -615,8 +615,8 @@ component WatchTrains:
       text st.name
       text note
       button "Keep" press=keep
-      if saved != null:
-        text saved
+      if let kept = saved:
+        text kept
 "#,
     )
     .unwrap();
