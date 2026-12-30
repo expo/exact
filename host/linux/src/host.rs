@@ -1300,54 +1300,6 @@ impl<
         self.settle()
     }
 
-    /// A native editor sees the same outstanding draft as a painted field.
-    pub fn field_text(&self, node: u32) -> &str {
-        field_value(&self.snapshot, &self.companion, &self.typed, node)
-    }
-
-    /// Show the host's draft or file selection until the app supplies a value.
-    #[cfg(any(feature = "native-fields", feature = "toggles"))]
-    pub fn show_draft(&mut self, node: u32, text: &str) {
-        if self.field_text(node) != text {
-            self.typed.insert(node, text.to_owned());
-            self.stale = true;
-        }
-    }
-
-    /// Give the field `node` the text `text`, as typing it would. A native editor calls this
-    /// after it has applied `maxlength`, so that Undo can restore a longer text.
-    pub fn enter(&mut self, node: u32, text: String) -> Result<(), String> {
-        self.type_text(node, text);
-        self.settle()
-    }
-
-    fn type_text(&mut self, field: u32, text: String) {
-        if self.record_text(field, &text) {
-            self.posted = true;
-            self.engine.post(Event::Text { node: field, text });
-        }
-    }
-
-    fn record_text(&mut self, field: u32, text: &str) -> bool {
-        let read_only = |m: &TerminalNodeMeta| m.preferences.as_ref().is_some_and(|p| p.read_only);
-        if !self.enabled(field)
-            || self.inert(field)
-            || self.companion.node(field).is_some_and(read_only)
-        {
-            return false;
-        }
-        if let Some(e) = self
-            .editor
-            .as_mut()
-            .filter(|e| e.field.node == field && e.initial.is_some())
-        {
-            e.changed = Some(text.to_owned());
-        }
-        self.typed.insert(field, text.to_owned());
-        self.stale = true;
-        true
-    }
-
     #[cfg(all(target_os = "linux", feature = "desktop"))]
     pub(crate) fn size_images(
         &mut self,
