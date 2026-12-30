@@ -146,10 +146,10 @@ fn the_shell_gets_one_pattern_for_the_union_and_no_injected_wildcards() {
 
 #[test]
 fn a_registered_extension_and_its_literal_share_one_pattern() {
-    let pattern = pattern_with(".opus, audio/opus", |key, value| {
-        assert_eq!(key, r"MIME\Database\Content Type\audio/opus");
+    let pattern = pattern_with(".jxl, image/jxl", |key, value| {
+        assert_eq!(key, r"MIME\Database\Content Type\image/jxl");
         assert_eq!(value, "Extension");
-        Some(".OPUS".into())
+        Some(".JXL".into())
     });
-    assert_eq!(pattern, "*.opus");
+    assert_eq!(pattern, "*.jxl");
 }
