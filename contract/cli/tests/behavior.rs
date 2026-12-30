@@ -1,6 +1,7 @@
 //! The captured corpus observations and typed refusals (LLP 1177 §3).
 //! Kept separate from CLI integration tests so the gate can run them alone.
 
+use crate::folder::Folder;
 #[path = "support/core_runner.rs"]
 pub(crate) mod exact_runner;
 
@@ -417,8 +418,7 @@ fn the_scene_runner_needs_a_presenter_for_computed_outlines() {
 
 #[test]
 fn apple_share_checks_each_literal_against_the_manifest_read_grants() {
-    let dir = std::env::temp_dir().join(format!("contract-share-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = Folder::new();
     let entry = dir.join("app.contract");
     let source = r##"type Page = { canShareFiles: bool }
 component App:
@@ -491,7 +491,6 @@ component App:
     check(&web, read, "ios").unwrap();
     let errors = check(&sharing, read, "ios").unwrap_err();
     assert_eq!(errors[0].id, "command.showFile");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

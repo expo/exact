@@ -1,4 +1,4 @@
-check = "cargo test --release --manifest-path game/Cargo.toml -p exact-game-physics-2d -p exact-game-physics-3d --test continuation -- sequence_checks:: a_mid_range_cursor a_restore_before_initialisation --nocapture"
+check = "cargo test --release --manifest-path game/Cargo.toml -p exact-game-physics-2d -p exact-game-physics-3d --test all -- continuation::sequence_checks:: continuation::a_mid_range_cursor continuation::saved_input::a_restore_before_initialisation --nocapture"
 
 gate = false
 

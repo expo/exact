@@ -404,7 +404,7 @@ internal class ExactDialogHost(
 
     internal fun dispatchDismissDialog(dialogNode: Int, gen: Int, outsideTarget: Int = 0, light: Boolean = true) {
         // The element that is held can leave with the dialog.
-        if (POINTER_EVENTS) presented[dialogNode]?.sheetCanvas?.pointers?.takeAway()
+        if (POINTER_EVENTS) presented[dialogNode]?.sheetCanvas?.takeAwayPointers()
         owner.execute {
             val h = handleProvider()
             if (h != 0L) {
@@ -424,6 +424,7 @@ internal class ExactDialogHost(
         light: Boolean = true,
         onSettled: () -> Unit,
     ) {
+        if (POINTER_EVENTS) presented[dialogNode]?.sheetCanvas?.pointers?.clearHover()
         owner.execute {
             val h = handleProvider()
             if (h != 0L) {
