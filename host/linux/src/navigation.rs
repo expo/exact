@@ -119,10 +119,11 @@ impl Navigation {
             {
                 continue;
             }
-            let local = palette.at(scene, companion, Some(node));
-            let Some(p) = local.box_paint(scene, node) else {
+            let Some((paint, _)) = scene.row::<exact_scene::Paint>(node) else {
                 continue;
             };
+            let local = palette.at(scene, companion, Some(node));
+            let p = local.resolve(scene, node, *paint);
             if p.background_light & 255 != 255
                 || p.top_left_x > 0.
                 || p.top_right_x > 0.

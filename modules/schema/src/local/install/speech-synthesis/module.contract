@@ -1,3 +1,4 @@
+enum SpeechAudioSession = "ambient" | "voicePrompt"
 type SpeechUtteranceInfo = { id: string }
 type SpeechSynthesisEnd = { utterance: string, error: option<string> }
 type SpeechSynthesisState = { utterance: string, charIndex: number, charLength: number, paused: boolean }
@@ -5,7 +6,7 @@ type SpeechSynthesisState = { utterance: string, charIndex: number, charLength: 
 type SpeechSynthesisVoice = { voiceURI: string, name: string, lang: string, quality: string, localService: boolean, default: boolean }
 
 module:
-  async speak(text: string, lang: string, rate: option<number>, queue: option<bool>, voice: option<string>) -> SpeechUtteranceInfo
+  async speak(text: string, lang: string, rate: option<number>, queue: option<bool>, voice: option<string>, audioSession: option<SpeechAudioSession>) -> SpeechUtteranceInfo
   async enqueueSpeech(text: string, lang: string, voice: option<string>) -> SpeechUtteranceInfo
   async pauseSpeech(id: string) -> boolean
   async resumeSpeech(id: string) -> boolean

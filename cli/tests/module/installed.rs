@@ -324,6 +324,41 @@ fn install_metro_map_with_a_live_route_only_on_web() {
 }
 
 #[test]
+fn install_fit_actions_on_apple_and_offer_plain_buttons_elsewhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.actions","name":"Actions"}}"#,
+    )
+    .unwrap();
+    let install = ["module", "install", "fit-actions"].map(String::from);
+    let out = exact_cli::run(&install, app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../../modules/schema/src/local/install/fit-actions/row.contract"),
+    )
+    .unwrap();
+    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        if matches!(host, "ios" | "macos") {
+            assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+        } else {
+            assert_ne!(out.exit_code, 0);
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|d| d.message.contains("local/fit-actions")
+                        && d.message.contains("ordinary buttons")),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}
+
+#[test]
 fn install_readings_and_name_the_plain_text_on_unsupported_hosts() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
@@ -1340,36 +1375,51 @@ fn live_watch_pulse() {
 }
 
 #[test]
-fn install_fit_actions_on_apple_and_offer_plain_buttons_elsewhere() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path();
+fn only_ios_accepts_a_speech_audio_session() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
     fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"example.actions","name":"Actions"}}"#,
+        r#"{"app":{"id":"example.cards","name":"Cards"}}"#,
     )
     .unwrap();
-    let install = ["module", "install", "fit-actions"].map(String::from);
+    let install = ["module", "install", "speech-synthesis"].map(String::from);
     let out = exact_cli::run(&install, app);
     assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
-    fs::write(
-        app.join("app.contract"),
-        include_str!("../../../modules/schema/src/local/install/fit-actions/row.contract"),
-    )
-    .unwrap();
-    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+    let check = |host: &str, refusal: Option<&str>| {
         let out = exact_cli::run(&["check".into(), host.into()], app);
-        if matches!(host, "ios" | "macos") {
-            assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
-        } else {
-            assert_ne!(out.exit_code, 0);
-            assert!(
-                out.findings
-                    .iter()
-                    .any(|d| d.message.contains("local/fit-actions")
-                        && d.message.contains("ordinary buttons")),
-                "{host}: {:?}",
-                out.findings
-            );
+        let said = format!("{:?}", out.findings);
+        match refusal {
+            None => assert_eq!(out.verdict, Verdict::Pass, "{host}: {said}"),
+            Some(why) => assert!(
+                out.verdict != Verdict::Pass && said.contains(why),
+                "{host}: {said}"
+            ),
         }
+    };
+    let guide = include_str!("../../../modules/AUTHORING.md");
+    let (_, section) = guide
+        .split_once(r#"pass `audioSession="ambient"`"#)
+        .unwrap();
+    let (_, example) = section.split_once("```contract\n").unwrap();
+    let (page, _) = example.split_once("```").unwrap();
+    let entry = app.join("app.contract");
+    fs::write(&entry, page).unwrap();
+    check("ios", None);
+    for host in ["macos", "android", "web"] {
+        check(host, Some("Omit `audioSession`"));
     }
+    fs::write(&entry, page.replace("ambient", "recording")).unwrap();
+    check("ios", Some("recording"));
+    fs::write(&entry, "component Cards:\n  view:\n    text \"Tea\"\n").unwrap();
+    let ts = app.join("app.ts");
+    let call = r#"import { speak as say } from "local/speech-synthesis"
+async function listen() {
+  return say({ text: "tea", lang: "en-US", rate: null, queue: null, voice: null, audioSession: "voicePrompt" })
+}"#;
+    fs::write(&ts, call).unwrap();
+    check("ios", None);
+    check("web", Some("pass `null` in TypeScript"));
+    fs::write(&ts, call.replace(r#""voicePrompt""#, "null")).unwrap();
+    check("web", None);
 }
