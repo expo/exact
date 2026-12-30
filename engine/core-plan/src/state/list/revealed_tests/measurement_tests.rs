@@ -1080,3 +1080,123 @@ fn a_long_step_away_from_either_edge_covers_the_next_step() {
         assert_eq!(mounted_rows(&s, id).len(), 104);
     }
 }
+
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+mod replacement {
+    use super::*;
+
+    fn scrolled(places: bool) -> (Session, SlotId) {
+        let source = r#"component App
+  state rows = range(128)
+  action replace(next: number[])
+    rows = next
+  view
+    list id="window" virtualized=true listStyle="none" height=200 width=120 estimated-item-height=40 testId="window"
+      for i in rows key=i
+        view height=(i == 128 ? 5120 : i >= 200 ? 500 : 40) testId=`row-${i}`
+          view height=(i == 129 ? 5000 : 20)
+"#;
+        let (mut s, id) = uikit_list(source, 200);
+        settle(&mut s, id, 0.);
+        if places {
+            s.publish_list(id, 0.5, false);
+            s.report_list(id, 2600., 4920., false, 0.5);
+        }
+        settle(&mut s, id, 2600.);
+        if places {
+            s.publish_list(id, 0.5, false);
+        }
+        (s, id)
+    }
+
+    fn replace(s: &mut Session, id: SlotId, rows: Range<i32>, places: bool) {
+        let items = Value::list(rows.map(|i| Value::Number(i.into())).collect());
+        s.action(ActionsId(0), &[items]).unwrap();
+        let mut preparation = s.window_preparation(id);
+        if places {
+            preparation = s.list_preparation(id).or(preparation);
+        }
+        if let Some((at, target)) = preparation {
+            s.measure_window(id, at, target).unwrap();
+        }
+    }
+
+    #[test]
+    fn uikit_keeps_the_viewport_when_switching_between_rows_and_a_single_card() {
+        for places in [false, true] {
+            let (mut s, id) = scrolled(places);
+            for rows in [128..129, 0..128] {
+                replace(&mut s, id, rows, places);
+                assert_eq!(s.window_position(id), Some((2600., 4920.)));
+                assert!(s.window_preparation(id).is_none());
+                drain(&mut s);
+                if places {
+                    s.publish_list(id, 0.5, false);
+                }
+            }
+            assert!((65..70).all(|i| s.target(&format!("row-{i}")).is_some()));
+        }
+    }
+
+    #[test]
+    fn a_reveal_keeps_its_destination_until_the_host_reports() {
+        for publish in [false, true] {
+            let (mut s, id) = scrolled(true);
+            s.reveal_row(
+                "window",
+                &Value::Number(0.),
+                ["start"; 2],
+                None,
+                None,
+                false,
+            )
+            .unwrap()
+            .unwrap();
+            if publish {
+                s.publish_list(id, 0.5, false);
+                drain(&mut s);
+            }
+            replace(&mut s, id, 128..129, true);
+            assert_eq!(s.window_position(id).unwrap().0, 0., "published {publish}");
+        }
+    }
+
+    #[test]
+    fn a_replacement_keeps_the_previous_end_pin_without_placement() {
+        let source = r#"component App
+  state card = false
+  action replace
+    card = true
+  view
+    list virtualized=true scrollFollowEnd=true listStyle="none" height=(card ? 180 : 200) width=120 estimated-item-height=40 testId="window"
+      for i in range(card ? 1 : 128) key=(card ? 128 : i)
+        view height=(card ? 6000 : 40)
+"#;
+        for (top, expected) in [(4920., 5820.), (2600., 2600.)] {
+            let (mut s, id) = uikit_list(source, 200);
+            settle(&mut s, id, 0.);
+            settle(&mut s, id, top);
+            s.action(ActionsId(0), &[]).unwrap();
+            let (at, target) = s.window_preparation(id).unwrap();
+            s.measure_window(id, at, target).unwrap();
+            assert_eq!(s.window_position(id), Some((expected, 5820.)));
+        }
+    }
+
+    #[test]
+    fn measuring_new_rows_does_not_move_the_reader_with_their_estimates() {
+        let (mut s, id) = scrolled(false);
+        replace(&mut s, id, 200..220, false);
+        assert_eq!(s.window_position(id).unwrap().0, 2600.);
+        assert_eq!(s.list(id).unwrap().anchor_shift, 0.);
+    }
+
+    #[test]
+    fn overflow_below_the_row_does_not_keep_measurement_pending() {
+        let (mut s, id) = scrolled(true);
+        replace(&mut s, id, 129..130, true);
+        assert_eq!(s.list_port(id).unwrap().maximum, 4800.);
+        assert_eq!(s.window_position(id), Some((0., 0.)));
+        assert!(s.window_preparation(id).is_none());
+    }
+}

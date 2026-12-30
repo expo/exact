@@ -191,6 +191,11 @@ impl Policy {
     }
 }
 
+/// Whether a command can answer this chord, also after an earlier one that has it.
+fn names(item: &Item, key: &Chord) -> bool {
+    item.keys.contains(key) || item.shared.contains(key)
+}
+
 /// The chords to show for a command. A controller button has no key label.
 fn hints(item: &Item) -> impl Iterator<Item = &Chord> {
     item.keys.iter().filter(|key| !key.pad())
@@ -216,7 +221,13 @@ impl Bindings {
             },
             Chord::authored,
         );
+        // The first owner of a chord keeps it alone, unless it can play away.
+        let mut kept = std::collections::BTreeSet::new();
         for item in &mut items {
+            item.shared.retain(|key| !kept.contains(key));
+            if !companion.can_play_away(scene, item.node) {
+                kept.extend(item.keys.iter().chain(&item.shared).cloned());
+            }
             let key = hints(item).next().filter(|_| item.help.ends_with(')'));
             if let Some(help) = key.map(|key| key.help(&item.help)) {
                 item.help = help;
@@ -242,7 +253,7 @@ impl Bindings {
             self.target(i) == target
                 && i.enabled
                 && match key {
-                    Some(k) => i.keys.contains(k),
+                    Some(k) => names(i, k),
                     None => placement(&i.placement).is_some(),
                 }
         })
@@ -291,7 +302,7 @@ impl Shown {
     fn press(&self, chord: &Chord) -> Option<Action> {
         let mut items = self.bindings.items.iter().zip(&self.buttons);
         let (item, _) = items.find(|(item, button)| {
-            item.keys.contains(chord) && !button.upgrade().is_some_and(|w| native::concealed(&w))
+            names(item, chord) && !button.upgrade().is_some_and(|w| native::concealed(&w))
         })?;
         Some(Action::Command(
             self.bindings.target(item),

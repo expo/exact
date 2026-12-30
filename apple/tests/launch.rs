@@ -415,10 +415,33 @@ fn the_first_window_adopts_the_windowless_session_once() {
     )
     .replace("import UIKit", "")
     .replace("import AppIntents", "");
+    let native = include_str!("../native-views/NativeCalls.swift");
+    let turn = |condition: &str| {
+        native
+            .lines()
+            .find(|line| line.trim_start().starts_with(condition))
+            .unwrap()
+    };
+    let source = format!(
+        "{source}
+@MainActor extension SessionView {{
+  func publish() {{
+    let needsTake = true
+    {}
+  }}
+  func reply() {{
+    let accepted = true
+    {}
+  }}
+}}",
+        turn("if needsTake"),
+        turn("if accepted &&")
+    );
+    let calls = include_str!("../intents/CallSession.swift").replace("import UIKit", "");
     let run = |name, source: &str| {
         compile_and_run(
             name,
-            &[("Check.swift", source)],
+            &[("Check.swift", source), ("CallSession.swift", &calls)],
             &["-parse-as-library", "-D", "CLOCK"],
         )
     };
@@ -429,6 +452,30 @@ fn the_first_window_adopts_the_windowless_session_once() {
         String::from_utf8_lossy(&output.stdout)
     );
     for (name, guard, fault, failure) in [
+        (
+            "call-timer",
+            "if !finishWindowlessWake(host) { host.take() }",
+            "host.take()",
+            "timer pump",
+        ),
+        (
+            "call-publish",
+            "needsTake && !finishPendingModuleTurn(self)",
+            "needsTake",
+            "pending frame",
+        ),
+        (
+            "call-reply",
+            "accepted && !finishPendingModuleTurn(self)",
+            "accepted",
+            "pending frame",
+        ),
+        (
+            "call-replay",
+            "session = pending",
+            "session = pending\n        session.actions.append(\"answer\")",
+            "action order",
+        ),
         (
             "intent-no-adoption",
             "adoptPendingSession(appDelegate, frame(i))",

@@ -328,7 +328,10 @@ impl Site<'_> {
                 crate::bindings::value(plan, b.expr, scope, id, length, census)?
             };
             attrs.push(format!("{name}:{length}"));
-            census.record(format!("binding {}", id.0), "script");
+            census.record(
+                crate::census::binding_key(exact_plan::NodesId(node_site as u32), id),
+                "script",
+            );
             return Ok(());
         }
         let translation = matches!(
@@ -385,7 +388,10 @@ impl Site<'_> {
             );
             *link_ink = Some(ink.clone());
             styles.push(ink);
-            census.record(format!("binding {}", id.0), "script");
+            census.record(
+                crate::census::binding_key(exact_plan::NodesId(node_site as u32), id),
+                "script",
+            );
             return Ok(());
         }
         style_scope.numeric_style = numeric(b);

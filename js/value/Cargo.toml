@@ -10,6 +10,10 @@ build = "../../plan/build/field_defaults.rs"
 exact-sort = { path = "../../kernel/sort" }
 exact-num = { path = "../../num" }
 exact-plan = { path = "../../plan" }
+exact-slab = { path = "../../app-library/slab" }
 # The native adapters (to_json, from_json, Reply) hold serde_json's values;
 # the web's path (json::*) reaches none of it.
 serde_json = "1.0"
+
+[dev-dependencies]
+exact-slab = { path = "../../app-library/slab", features = ["test-golden"] }
