@@ -284,6 +284,30 @@ fn an_action_waits_only_for_what_its_own_update_starts() {
     assert_eq!(live.ended(), 1);
 }
 
+/// The box around the card hides, and the card starts its own transition because of that.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn an_action_awaits_the_visibility_that_its_update_changes_around_the_element() {
+    let card = |panel: &str, card: &str| {
+        Live::open(&format!(
+            r#"column width=100 height=40 visibility=(away ? "hidden" : "visible") {panel}:
+        column id="card" width=50 height=40 transition="visibility 0s 1s" {card}"#
+        ))
+    };
+    // The window places the card before the box around it.
+    let mut live = card("", r#"position="fixed" z-index=-1"#);
+    live.press("go");
+    live.expect([(10., 0), (10.5, 0), (11., 1), (20., 1)]);
+    live.press("undo");
+    live.expect([(30., 1), (32., 1)]);
+    // The card starts at the end of the delay around it, and no update has started that.
+    let mut live = card(r#"transition="visibility 0s 1s""#, "");
+    live.press("go");
+    live.expect([(10., 1), (11., 1), (11.5, 1)]);
+    live.press("await");
+    live.expect([(11.6, 2)]);
+}
+
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn an_action_runs_at_once_with_animations_off() {

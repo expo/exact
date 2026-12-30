@@ -1,7 +1,22 @@
 import UIKit
 
+final class ReadingTextView: UITextView {
+  weak var sentence: Sentence?
+
+  override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+    get {
+      let actions = super.accessibilityCustomActions
+      guard let sentence else { return actions }
+      return sentence.lookupActions(addingTo: actions) { name, activate in
+        UIAccessibilityCustomAction(name: name) { _ in activate() }
+      }
+    }
+    set { super.accessibilityCustomActions = newValue }
+  }
+}
+
 final class ReadingView: UIView, UIGestureRecognizerDelegate {
-  let text = UITextView(usingTextLayoutManager: true)
+  let text = ReadingTextView(usingTextLayoutManager: true)
   private weak var sentence: Sentence?
   var storage: NSTextStorage { text.textStorage }
   var bodyFont: UIFont { .preferredFont(forTextStyle: .body, compatibleWith: traitCollection) }
@@ -15,6 +30,7 @@ final class ReadingView: UIView, UIGestureRecognizerDelegate {
 
   func prepare(_ sentence: Sentence) {
     self.sentence = sentence
+    text.sentence = sentence
     isOpaque = false
     contentMode = .redraw
     text.isEditable = false

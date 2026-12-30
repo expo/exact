@@ -38,6 +38,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         WidgetFacts::read(self.properties(node)?.carried()?.as_ref())
     }
 
+    /// Whether the lines of an element run from right to left.
+    #[cfg(any(not(exact_core_product), target_os = "linux"))]
+    pub fn is_rtl(&self, node: u32) -> bool {
+        let reader = self.session.as_ref().map(|session| session.reader());
+        reader.is_some_and(|reader| {
+            let id = self.view.numbers.id(node).or_else(|| reader.resolve(node));
+            let layout = id.and_then(|id| reader.get(id)?.layout);
+            layout.is_some_and(|l| l.direction() == exact_core_plan::Direction::Rtl)
+        })
+    }
+
     /// The name that ties a mounted node to its place in another layout (LLP 1013.000).
     pub fn shared_element(&self, node: u32) -> Option<String> {
         owned_text(&self.properties(node)?, PropId::SharedElement)

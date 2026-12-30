@@ -23,6 +23,9 @@ struct PixelGrid {
   }
 }
 
+@inline(__always) func macTemplateScale<T>(_: T, _: UInt32) -> CGFloat? { nil }
+@inline(__always) func hasTemplates<T>(_: T) -> Bool { false }
+
 typealias MacPlacement = (parent: NSView, frame: CGRect, origin: CGPoint, grid: PixelGrid)
 
 extension SessionView {
@@ -50,6 +53,9 @@ extension SessionView {
       if parent == nil {
         parent = views[pid].map { nativeSlot(self, id, $0, &frame) ?? containerView($0) }
         if parent == nil { frame = frame.offsetBy(dx: CGFloat(pn.x), dy: CGFloat(pn.y)) }
+      }
+      if let scale = macTemplateScale(snapshot, pid) {
+        return (parent ?? self, frame, absOrigin, PixelGrid(scale: scale))
       }
       // New containers mount bottom-up. Their window may still be nil.
       if sheets, let pane = routeOwners.pane(pid, pn.generation) {
