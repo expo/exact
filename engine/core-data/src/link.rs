@@ -138,8 +138,8 @@ fn resources<const CALLS: bool, const MEMBERS: bool, const PAGINATED: bool>(
         };
         let sampled_viewport = source == "exactViewport";
         let sampled_surface = source == "exactSurface" && terminal_surface.is_some();
-        let sampled_host =
-            !sampled_surface && host_facts.is_some() && host_facts::is_host_resource(source);
+        let sampled_host = !sampled_surface
+            && host_facts.is_some_and(|project| host_facts::samples(plan, row, project));
         let live = (!sampled_viewport && !sampled_surface && !sampled_host)
             .then(|| live_by_source.get(&row.source.0).map(|&i| &plan.modules[i]))
             .flatten();
