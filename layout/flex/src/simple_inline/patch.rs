@@ -301,9 +301,18 @@ fn padding_box_edges(pad: [U; 4], border: LayoutSides) -> [U; 2] {
     ]
 }
 
+/// Whether an item stands where the flow puts it.
+fn stands_in_flow(cs: &BoxStyle) -> bool {
+    match cs.position {
+        Position::Static => true,
+        Position::Relative => cs.inset == [LengthValue::Auto; 4],
+        _ => false,
+    }
+}
+
 /// Whether an edited item is a container in the flow of its line that a patch lays out again.
 fn patchable(cs: &BoxStyle, info: &NodeInfo<'_>) -> bool {
-    cs.position == Position::Static
+    stands_in_flow(cs)
         && cs.order == 0
         && cs.float == FloatSide::None
         && cs.writing == Writing::default()
@@ -781,7 +790,7 @@ impl<'a> FlexPatch<'a, '_> {
         let top = |j: usize| {
             let jst = tree.style(kids[j]);
             if jst.needs_general_sizing()
-                || jst.position != Position::Static
+                || !stands_in_flow(jst)
                 || jst.margin.contains(&LengthValue::Auto)
                 || !matches!(
                     jst.align_self,

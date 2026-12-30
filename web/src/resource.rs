@@ -1410,6 +1410,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     let view_fns = census.view_functions.take();
     js.push_str(&view_body);
     js.push_str(if turned { ";" } else { ")} " });
+    plan.facts.append_actions(&mut js);
     js.push_str(&view_fns);
     let mut template = runtime(simple_get, dependent, turned || sources::can_reask(plan));
     let embedded = census.fragment.is_some() || census.embed.is_some();
