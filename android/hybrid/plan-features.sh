@@ -40,6 +40,7 @@ read_plan_features() {
         has_field_commands:--has-field-commands \
         has_field_decorations:--has-field-decorations \
         has_field_sizing:--has-field-sizing \
+        has_file_drops:--has-file-drops \
         has_file_input:--has-file-input \
         has_focus_groups:--has-focus-groups \
         has_focus_pairs:--has-focus-pairs \
@@ -76,6 +77,7 @@ read_plan_features() {
         has_placement:--has-list-placement \
         has_list_reveals:--has-list-reveals \
         has_list_strip:--has-list-strip \
+        has_list_transitions:--has-list-transitions \
         has_live_options:--has-live-options \
         has_markdown:--has-markdown \
         has_markdown_field:--has-markdown-field \
@@ -156,6 +158,8 @@ read_plan_features() {
         has_video_picture:--has-video-picture \
         has_video_policy:--has-video-policy \
         has_video_poster:--has-video-poster \
+        has_video_start:--has-video-start \
+        has_visibility:--has-visibility \
         has_wakelock:--has-wakelock \
         has_window_requests:--has-window-requests \
         has_wall_clock:--has-wall-clock \

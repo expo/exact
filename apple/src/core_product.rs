@@ -421,7 +421,7 @@ pub unsafe extern "C" fn exact_mac_table_matches(
     activation: bool,
     type_select: bool,
 ) -> bool {
-    use exact_core_plan::{native_tables::workspace_table, node_bindings, BindingKey};
+    use exact_core_plan::{BindingKey, native_tables::workspace_table, node_bindings};
     let bytes = core::slice::from_raw_parts(bytes, len);
     crate::let_or_return!(Ok(input) = decode::<INSPECTION_TABLES>(bytes, false) => false);
     let plan = input.plan();

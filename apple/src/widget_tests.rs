@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::{presented, Measured};
+use crate::tests::{Measured, presented};
 
 #[test]
 fn a_ticking_time_names_its_instant_and_a_fixed_one_does_not() {

@@ -252,7 +252,11 @@ pub(crate) fn prune_elements(
                 }
             }
         }
-        pending.extend(node.child_lists_mut().flatten());
+        if let Node::Element { children, .. } = node {
+            pending.extend(children);
+        } else {
+            pending.extend(node.child_lists_mut().flatten());
+        }
     }
     ex.decided_arms = false;
     ex.owning_arms = false;

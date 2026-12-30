@@ -4,7 +4,7 @@ use exact_service_http::upload::{FilePart, Progress};
 use std::ffi::c_void;
 use std::fs::File;
 use std::os::fd::{FromRawFd, IntoRawFd};
-use std::sync::{mpsc::SyncSender, Arc};
+use std::sync::{Arc, mpsc::SyncSender};
 
 /// An owned descriptor of the file an `app:/` path names, or a negated errno.
 pub(crate) type Open = unsafe extern "C" fn(*const u8, usize) -> i32;

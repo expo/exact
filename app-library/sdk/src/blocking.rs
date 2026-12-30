@@ -11,11 +11,11 @@ use std::future::Future;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use crate::{runtime, Error};
+    use crate::{Error, runtime};
     use std::any::Any;
     use std::collections::VecDeque;
-    use std::future::{poll_fn, Future};
-    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::future::{Future, poll_fn};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::{Arc, Condvar, Mutex};
     use std::task::{Poll, Waker};
     use std::thread::JoinHandle;
@@ -138,9 +138,9 @@ mod native {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::blocking;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use native::Pool;
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::blocking;
 
 /// Runs `work` off the turn thread on native hosts (inline on `wasm32`) and wakes the turn on
 /// completion.

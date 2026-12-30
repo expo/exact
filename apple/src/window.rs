@@ -4,9 +4,9 @@
 //! Zero process-wide mutable state (`P12`): every `ExactApp` handle is heap-allocated
 //! and owned by the host app instance; every `Session` owns its own reply/output buffers.
 
-use crate::{read, Session, SessionState};
 #[cfg(exact_core_product)]
 use crate::{Measure, PlatformMeasure, StyledMeasure};
+use crate::{Session, SessionState, read};
 use core::{ffi::c_void, ops::RangeInclusive, ptr, slice};
 #[cfg(exact_core_product)]
 use exact_engine_api::Viewport;
@@ -912,6 +912,35 @@ macro_rules! window_entries {
                 text_out,
                 text_len_out,
             )
+        }
+
+        /// # Safety
+        /// The session is exclusive and node is writable.
+        #[cfg(any(exact_apple_world, all(test, not(exact_core_product))))]
+        #[cfg_attr($export, export_name = concat!($prefix, "motion_target"))]
+        pub unsafe extern "C" fn exact_session_motion_target(raw: *mut c_void, node: *mut u32) -> bool {
+            #[cfg(any(exact_core_product, test))]
+            if let Ok(loaded) = (&mut *raw.cast::<$session>()).engine() {
+                if let Some(target) = loaded.engine.motion_target() {
+                    *node = target.unwrap_or(u32::MAX);
+                    return true;
+                }
+            }
+            false
+        }
+
+        /// # Safety
+        /// The session is exclusive and still holds the request read by motion_target.
+        #[cfg(any(exact_apple_world, all(test, not(exact_core_product))))]
+        #[cfg_attr($export, export_name = concat!($prefix, "answer_motion"))]
+        pub unsafe extern "C" fn exact_session_answer_motion(
+            raw: *mut c_void, ready: bool, available: bool,
+        ) -> bool {
+            #[cfg(any(exact_core_product, test))]
+            if let Ok(loaded) = (&mut *raw.cast::<$session>()).engine() {
+                return loaded.engine.answer_motion(ready.then_some(available));
+            }
+            false
         }
 
         /// The arguments that a shown canvas passes its surface, readable until the next call.

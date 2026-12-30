@@ -85,11 +85,11 @@ pub(crate) mod gl {
 
 macro_rules! calls {
     (
-        safe { $($name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)?;)* }
+        safe { $($(#[$attr:meta])* $name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)?;)* }
         raw { $($raw:ident($($rty:ty),*) $(-> $rret:ty)?;)* }
     ) => {
         struct Calls {
-            $($name: unsafe extern "C" fn($($ty),*) $(-> $ret)?,)*
+            $($(#[$attr])* $name: unsafe extern "C" fn($($ty),*) $(-> $ret)?,)*
             $($raw: unsafe extern "C" fn($($rty),*) $(-> $rret)?,)*
         }
         impl Calls {
@@ -106,7 +106,7 @@ macro_rules! calls {
                 // SAFETY: each signature is the one that its specification gives the name.
                 unsafe {
                     Ok(Self {
-                        $($name: std::mem::transmute::<Ptr, unsafe extern "C" fn($($ty),*) $(-> $ret)?>(get(stringify!($name))?),)*
+                        $($(#[$attr])* $name: std::mem::transmute::<Ptr, unsafe extern "C" fn($($ty),*) $(-> $ret)?>(get(stringify!($name))?),)*
                         $($raw: std::mem::transmute::<Ptr, unsafe extern "C" fn($($rty),*) $(-> $rret)?>(get(stringify!($raw))?),)*
                     })
                 }
@@ -114,7 +114,7 @@ macro_rules! calls {
         }
         #[allow(clippy::too_many_arguments)]
         impl Context {
-            $(pub fn $name(&self, $($arg: $ty),*) $(-> $ret)? {
+            $($(#[$attr])* pub fn $name(&self, $($arg: $ty),*) $(-> $ret)? {
                 // SAFETY: the context is current and every argument is a number.
                 unsafe { (self.calls.$name)($($arg),*) }
             })*
@@ -162,6 +162,8 @@ calls! {
         glBlendFuncSeparate(src: c_uint, dst: c_uint, src_alpha: c_uint, dst_alpha: c_uint);
         glDrawArraysInstanced(mode: c_uint, first: c_int, count: c_int, instances: c_int);
         glFlush();
+        #[cfg(target_os = "android")]
+        glBlitFramebuffer(x0: i32, y0: i32, x1: i32, y1: i32, u0: i32, v0: i32, u1: i32, v1: i32, mask: u32, filter: u32);
     }
     raw {
         glGetError() -> c_uint;
@@ -210,14 +212,14 @@ calls! {
 type BaseVertexDraw = unsafe extern "C" fn(c_uint, c_int, c_uint, Ptr, c_int, c_int);
 
 macro_rules! egl {
-    ($($name:ident($($ty:ty),*) -> $ret:ty;)*) => {
+    ($($(#[$attr:meta])* $name:ident($($ty:ty),*) -> $ret:ty;)*) => {
         #[link(name = "dl")]
         unsafe extern "C" {
             fn dlopen(name: *const c_char, flags: c_int) -> *mut c_void;
             fn dlsym(library: *mut c_void, name: *const c_char) -> *mut c_void;
         }
         #[derive(Clone, Copy)]
-        struct Egl { $($name: unsafe extern "C" fn($($ty),*) -> $ret,)* }
+        struct Egl { $($(#[$attr])* $name: unsafe extern "C" fn($($ty),*) -> $ret,)* }
         impl Egl {
             /// The library stays open for the life of the process: a driver keeps state for each
             /// thread that used it, whose destructors run after the last context.
@@ -234,7 +236,7 @@ macro_rules! egl {
                     if library.is_null() {
                         return Err(format!("OpenGL ES: {NAME:?} did not open; fix: use the Vulkan device"));
                     }
-                    Ok(Self { $($name: {
+                    Ok(Self { $($(#[$attr])* $name: {
                         let name = concat!(stringify!($name), "\0");
                         let found = dlsym(library, name.as_ptr().cast());
                         if found.is_null() {
@@ -261,9 +263,61 @@ egl! {
     eglDestroySurface(Ptr, Ptr) -> c_uint;
     eglDestroyContext(Ptr, Ptr) -> c_uint;
     eglGetError() -> c_int;
+    #[cfg(target_os = "android")]
+    eglGetConfigAttrib(Ptr, Ptr, c_int, *mut c_int) -> c_uint;
+    #[cfg(target_os = "android")]
+    eglCreateWindowSurface(Ptr, Ptr, Ptr, *const c_int) -> Ptr;
+    #[cfg(target_os = "android")]
+    eglGetCurrentSurface(c_int) -> Ptr;
+    #[cfg(target_os = "android")]
+    eglQuerySurface(Ptr, Ptr, c_int, *mut c_int) -> c_uint;
+    #[cfg(target_os = "android")]
+    eglSwapBuffers(Ptr, Ptr) -> c_uint;
+}
+
+#[cfg(target_os = "android")]
+fn window_config(configs: impl IntoIterator<Item = [i32; 5]>) -> Result<usize, String> {
+    configs.into_iter().position(|attributes| attributes == [8, 8, 8, 8, 0]).ok_or_else(|| {
+        "OpenGL ES needs a single-sample RGBA8 EGL window and pbuffer; fix: use the Vulkan device".into()
+    })
 }
 
 impl Egl {
+    #[cfg(target_os = "android")]
+    fn window_config(&self, display: Ptr) -> Result<Ptr, String> {
+        // ES 3, window and pbuffer. Channel sizes in eglChooseConfig are only minima.
+        let wanted = [0x3040, 0x40, 0x3033, 5, 0x3038];
+        let mut count = 0;
+        // SAFETY: the first query sizes the array, the second writes at most its length.
+        // All handles belong to this display and each attribute has one writable integer.
+        unsafe {
+            if (self.eglChooseConfig)(display, wanted.as_ptr(), null_mut(), 0, &mut count) == 0 {
+                return Err(self.failed("eglChooseConfig"));
+            }
+            let mut configs = vec![null(); count as usize];
+            if count > 0
+                && (self.eglChooseConfig)(
+                    display,
+                    wanted.as_ptr(),
+                    configs.as_mut_ptr(),
+                    count,
+                    &mut count,
+                ) == 0
+            {
+                return Err(self.failed("eglChooseConfig"));
+            }
+            // EGL_RED_SIZE, GREEN_SIZE, BLUE_SIZE, ALPHA_SIZE, SAMPLE_BUFFERS
+            let attributes = configs[..count as usize].iter().map(|&config| {
+                [0x3024, 0x3023, 0x3022, 0x3021, 0x3032].map(|key| {
+                    let mut value = -1;
+                    (self.eglGetConfigAttrib)(display, config, key, &mut value);
+                    value
+                })
+            });
+            Ok(configs[window_config(attributes)?])
+        }
+    }
+
     fn failed(&self, what: &str) -> String {
         // SAFETY: the call reads this thread's last error.
         let code = unsafe { (self.eglGetError)() };
@@ -306,6 +360,8 @@ unsafe fn string(text: *const c_char) -> String {
 /// An EGL context and the driver's functions. A 1 by 1 buffer stands in for a surface.
 pub(crate) struct Context {
     egl: Egl,
+    #[cfg(target_os = "android")]
+    config: Ptr,
     display: Ptr,
     context: Ptr,
     surface: Ptr,
@@ -325,13 +381,18 @@ impl Context {
             if (egl.eglInitialize)(display, null_mut(), null_mut()) == 0 {
                 return Err(egl.failed("the display"));
             }
-            let (mut config, mut found) = (null(), 0);
-            // EGL_RENDERABLE_TYPE: EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE: EGL_PBUFFER_BIT.
-            let wanted = [0x3040, 0x40, 0x3033, 1, 0x3038];
-            (egl.eglChooseConfig)(display, wanted.as_ptr(), &mut config, 1, &mut found);
-            if found != 1 {
-                return Err(egl.failed("an OpenGL ES 3 configuration"));
-            }
+            #[cfg(target_os = "android")]
+            let config = egl.window_config(display)?;
+            #[cfg(not(target_os = "android"))]
+            let config = {
+                let (mut config, mut found) = (null(), 0);
+                let wanted = [0x3040, 0x40, 0x3033, 1, 0x3038];
+                (egl.eglChooseConfig)(display, wanted.as_ptr(), &mut config, 1, &mut found);
+                if found != 1 {
+                    return Err(egl.failed("an OpenGL ES 3 configuration"));
+                }
+                config
+            };
             // EGL_CONTEXT_CLIENT_VERSION 3 gives the highest version that is compatible.
             let context =
                 (egl.eglCreateContext)(display, config, null(), [0x3098, 3, 0x3038].as_ptr());
@@ -372,6 +433,8 @@ impl Context {
                     .map(|found| std::mem::transmute::<Ptr, BaseVertexDraw>(found)),
                 name: string((calls.glGetString)(0x1F01)),
                 egl,
+                #[cfg(target_os = "android")]
+                config,
                 display,
                 context,
                 surface,
@@ -739,3 +802,167 @@ impl Drop for Fence {
         }
     }
 }
+
+#[cfg(target_os = "android")]
+pub(crate) use android::Window;
+
+#[cfg(target_os = "android")]
+mod android {
+    use super::*;
+    use crate::GlesDevice;
+    use exact_gpu_device::{Presentation, Size, SurfaceId};
+
+    pub(crate) struct Window {
+        cx: Rc<Context>,
+        id: SurfaceId,
+        visible: bool,
+        surface: Ptr,
+    }
+
+    impl GlesDevice {
+        /// Presents to one Android window until detached. The context keeps its textures across windows.
+        ///
+        /// # Safety
+        /// `window` must point to a live ANativeWindow available to EGL until detach or device drop.
+        pub unsafe fn attach_android_surface(
+            &mut self,
+            id: SurfaceId,
+            window: *mut c_void,
+        ) -> Result<(), String> {
+            if self.lost {
+                return Err("OpenGL ES device lost; fix: open another".into());
+            }
+            if self.window.is_some() {
+                return Err(
+                    "OpenGL ES already has a window. Detach it before attaching another.".into(),
+                );
+            }
+            let cx = &self.cx;
+            // SAFETY: the caller supplies the window and the open context owns the config.
+            let surface =
+                unsafe { (cx.egl.eglCreateWindowSurface)(cx.display, cx.config, window, null()) };
+            if surface.is_null() {
+                return Err(cx.egl.failed("eglCreateWindowSurface"));
+            }
+            let attached = Window {
+                cx: cx.clone(),
+                surface,
+                visible: true,
+                id,
+            };
+            attached.bind(surface)?;
+            self.window = Some(attached);
+            self.table.attach(id);
+            Ok(())
+        }
+
+        /// A hidden window stays attached but receives no buffers until shown again.
+        pub fn set_android_visible(&mut self, shown: bool) -> Result<(), String> {
+            if self.lost {
+                return Err("OpenGL ES device lost; fix: open another".into());
+            }
+            let window = self.window.as_mut().ok_or_else(|| {
+                "OpenGL ES has no window. Attach one before changing visibility.".to_owned()
+            })?;
+            window.visible = shown;
+            Ok(())
+        }
+
+        /// Releases the window before the host returns it to Android.
+        pub fn detach_android_surface(&mut self, id: SurfaceId) -> Result<(), String> {
+            let window = self.window.as_ref().filter(|w| w.id == id).ok_or_else(|| {
+                format!(
+                    "OpenGL ES surface {} is not attached. Detach the active surface.",
+                    id.0
+                )
+            })?;
+            let result = window.bind(self.cx.surface);
+            self.table.detach(id);
+            self.window = None;
+            result
+        }
+    }
+
+    impl Window {
+        fn bind(&self, surface: Ptr) -> Result<(), String> {
+            let cx = &self.cx;
+            // SAFETY: both surfaces have the context's config and live on this thread.
+            if unsafe { (cx.egl.eglMakeCurrent)(cx.display, surface, surface, cx.context) } == 0 {
+                return Err(cx.egl.failed("eglMakeCurrent"));
+            }
+            Ok(())
+        }
+
+        pub fn present(&self, size: Size) -> Result<Presentation, String> {
+            let cx = &self.cx;
+            if !self.visible {
+                return Ok(Presentation::PresentSkipped);
+            }
+            // A second device may have taken the thread since the last swap.
+            // SAFETY: EGL_DRAW asks for the current thread's draw surface.
+            if unsafe { (cx.egl.eglGetCurrentSurface)(0x3059) } != self.surface {
+                self.bind(self.surface)?;
+            }
+            let dimension = |attribute| {
+                let mut value = 0;
+                // SAFETY: the window is attached and the output is a local integer.
+                if unsafe {
+                    (cx.egl.eglQuerySurface)(cx.display, self.surface, attribute, &mut value)
+                } == 0
+                {
+                    return Err(cx.egl.failed("eglQuerySurface"));
+                }
+                Ok(value)
+            };
+            let (width, height) = (dimension(0x3057)?, dimension(0x3056)?);
+            if let Some(error) = cx.error() {
+                return Err(format!("OpenGL ES frame before presentation: {error}"));
+            }
+            if width <= 0 || height <= 0 {
+                return Ok(Presentation::PresentSkipped);
+            }
+            // Keep the texture bound for reading. Its first row goes at the top of the window.
+            cx.glBindFramebuffer(0x8CA9, 0);
+            cx.glDisable(gl::SCISSOR_TEST);
+            cx.glColorMask(1, 1, 1, 1);
+            cx.glBlitFramebuffer(
+                0,
+                0,
+                size.width as i32,
+                size.height as i32,
+                0,
+                height,
+                width,
+                0,
+                0x4000,
+                gl::LINEAR,
+            );
+            cx.glEnable(gl::SCISSOR_TEST);
+            if let Some(error) = cx.error() {
+                return Err(format!("OpenGL ES window blit: {error}"));
+            }
+            // SAFETY: this thread owns the current surface.
+            if unsafe { (cx.egl.eglSwapBuffers)(cx.display, self.surface) } == 0 {
+                return Err(cx.egl.failed("eglSwapBuffers"));
+            }
+            Ok(Presentation::NotReported)
+        }
+    }
+
+    impl Drop for Window {
+        fn drop(&mut self) {
+            let cx = &self.cx;
+            // SAFETY: release our current surface even if the pbuffer bind failed.
+            // A different device may own this thread by now.
+            unsafe {
+                if (cx.egl.eglGetCurrentSurface)(0x3059) == self.surface {
+                    (cx.egl.eglMakeCurrent)(cx.display, null(), null(), null());
+                }
+                (cx.egl.eglDestroySurface)(cx.display, self.surface);
+            }
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "android"))]
+mod window_tests;

@@ -1,23 +1,23 @@
 //! Retain the original caller for each ticket. A provider operation belongs
 //! to the instance even when navigation revokes the first caller.
 use super::{
-    modules::Dispatch, Answers, Batch, Call, CallFailure, CallFailureKind, Reply, Runtime, Ticket,
+    Answers, Batch, Call, CallFailure, CallFailureKind, Reply, Runtime, Ticket, modules::Dispatch,
 };
 use crate::app_modules::ModuleResult;
 use exact_js_api::{ActorIdentity, EngineConfig, ExecutionMode};
 use exact_js_ibex::{
-    actor::{
-        sockets::{SocketEvent, SocketRequest},
-        ActorInstance, ActorOperation, ActorRead, ActorTicket,
-    },
     IbexActorRuntime, IbexAppCarrier,
+    actor::{
+        ActorInstance, ActorOperation, ActorRead, ActorTicket,
+        sockets::{SocketEvent, SocketRequest},
+    },
 };
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::{
+    Arc,
     atomic::{AtomicU64, Ordering},
     mpsc::{Receiver, RecvTimeoutError, Sender},
-    Arc,
 };
 use std::time::Duration;
 
@@ -367,7 +367,12 @@ impl Actor {
         // After everything that can retire the actor, which closes its sockets.
         for (id, request) in self.vm.take_sockets() {
             #[cfg(any(exact_app_socket, test))]
-            if self.sockets.ask(id, &request, &self.requests) {
+            if self.sockets.ask(id, &request, || {
+                let requests = self.requests.clone();
+                move |event| {
+                    let _ = requests.send(super::Request::Socket(id, event));
+                }
+            }) {
                 continue;
             }
             if let SocketRequest::Open { .. } = request {

@@ -217,13 +217,73 @@ export class Reader {
   }
 }
 
-function asBytes(input) {
+export function asBytes(input) {
   if (input instanceof Uint8Array) return input;
   if (ArrayBuffer.isView(input)) {
     return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
   }
   if (input instanceof ArrayBuffer) return new Uint8Array(input);
   throw new TypeError('expected bytes as a Uint8Array');
+}
+
+export function isWhole(n) {
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0 && n < 9e15 && Math.trunc(n) === n;
+}
+
+const BATCH_SIZE = 16;
+const VIEW_SIZE = 16;
+
+export function copyWorkOut(memory, workPtr, limitBytes, limitRecords) {
+  const buf = memory.buffer;
+  if (workPtr + BATCH_SIZE > buf.byteLength) {
+    return { error: 'work batch outside memory' };
+  }
+  const dv = new DataView(buf);
+  const recData = dv.getUint32(workPtr, true);
+  const recLen = dv.getUint32(workPtr + 4, true);
+  const viewsData = dv.getUint32(workPtr + 8, true);
+  const viewCount = dv.getUint32(workPtr + 12, true);
+
+  let room = limitBytes;
+  if (recLen > room) return { error: 'WebAssembly memory limit: batch exceeds 16 MiB' };
+  room -= recLen;
+  let records;
+  if (recLen === 0) {
+    records = new Uint8Array(0);
+  } else {
+    if (recData === 0 || recData + recLen > buf.byteLength) {
+      return { error: 'bytes outside memory' };
+    }
+    records = new Uint8Array(buf, recData, recLen).slice();
+  }
+  if (viewCount > limitRecords) {
+    return { error: 'WebAssembly memory limit: too many views in batch' };
+  }
+  const views = new Array(viewCount);
+  if (viewCount > 0) {
+    const viewsBytes = viewCount * VIEW_SIZE;
+    if (viewsData === 0 || (viewsData & 7) !== 0 || viewsData + viewsBytes > buf.byteLength) {
+      return { error: 'views outside memory' };
+    }
+    for (let i = 0; i < viewCount; i++) {
+      const off = viewsData + i * VIEW_SIZE;
+      const handle = dv.getBigUint64(off, true);
+      if (handle !== 0n) return { error: 'a view in work with a handle' };
+      const vData = dv.getUint32(off + 8, true);
+      const vLen = dv.getUint32(off + 12, true);
+      if (vLen > room) return { error: 'WebAssembly memory limit: batch exceeds 16 MiB' };
+      room -= vLen;
+      if (vLen === 0) {
+        views[i] = new Uint8Array(0);
+      } else {
+        if (vData === 0 || vData + vLen > buf.byteLength) {
+          return { error: 'view bytes outside memory' };
+        }
+        views[i] = new Uint8Array(buf, vData, vLen).slice();
+      }
+    }
+  }
+  return { records, views };
 }
 
 export function splitPrivatePath(raw) {

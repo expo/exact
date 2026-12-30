@@ -31,9 +31,9 @@ pub use runtime::thread;
 pub use slab::{Row, Rows};
 pub use spawn::spawn;
 pub use state::State;
-pub use table::{Kept, Table};
+pub use table::{Table, TableBuilder, TableEditor};
 pub use time::{
-    interval, now, now_duration, now_ms, sleep, timeout, Elapsed, Instant, Interval, Sleep,
+    Elapsed, Instant, Interval, Sleep, interval, now, now_duration, now_ms, sleep, timeout,
 };
 
 use std::fmt;
@@ -110,6 +110,11 @@ macro_rules! export_wasm {
         }
 
         #[no_mangle]
+        pub unsafe extern "C" fn exact_drop_view(handle: u64) {
+            unsafe { $crate::__private::wasm::drop_view(handle) }
+        }
+
+        #[no_mangle]
         pub unsafe extern "C" fn exact_open(
             host: *const $crate::abi::Host,
         ) -> *mut ::core::ffi::c_void {
@@ -159,17 +164,28 @@ macro_rules! export {
 pub mod __private {
     #[cfg(target_arch = "wasm32")]
     pub use crate::runtime::wasm;
-    pub use crate::runtime::{library, Function};
-    pub use crate::table::{RawKept, RawTable};
+    pub use crate::runtime::{Function, library};
+    pub use crate::table::{AnswerTable, RawKept, RawTable};
     pub use crate::value::{ContractValue, Value};
-    use crate::{abi, Error};
+    use crate::{Error, abi};
     use std::{future::Future, pin::Pin, rc::Rc};
 
-    pub type Answering = Pin<Box<dyn Future<Output = Result<Value, Error>>>>;
+    pub enum Answer {
+        Value(Value),
+        Table(AnswerTable),
+    }
+
+    impl From<Value> for Answer {
+        fn from(value: Value) -> Self {
+            Self::Value(value)
+        }
+    }
+
+    pub type Answering = Pin<Box<dyn Future<Output = Result<Answer, Error>>>>;
 
     pub trait App: Default + 'static {
         fn call(self: Rc<Self>, source: &str, args: Vec<Value>, tables: Vec<RawTable>)
-            -> Answering;
+        -> Answering;
     }
 
     #[derive(Default)]

@@ -3,7 +3,7 @@ use exact_js_api::{CallSignature, EngineConfig};
 use exact_js_ibex::IbexRuntime;
 use exact_js_value::Shape;
 use exact_plan::Value;
-use std::ffi::{c_char, CStr};
+use std::ffi::{CStr, c_char};
 use std::{slice, str};
 
 const REFUSED: u8 = 0;

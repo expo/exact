@@ -161,6 +161,9 @@ macro_rules! appkit_inset_entry {
             );
         );
 
+        $crate::appkit_inset_entry!(@window $prefix, $session);
+    };
+    (@window $prefix:literal, $session:ty) => {
         $crate::appkit_window_entries!(
             $prefix,
             exact_session_resize_with_window_insets,
@@ -170,7 +173,7 @@ macro_rules! appkit_inset_entry {
 
         unsafe fn resize_appkit_window(
             raw: *mut c_void,
-            viewport: Viewport,
+            viewport: exact_engine_api::Viewport,
             insets: SafeAreaInsets,
             window: exact_engine_api::WindowInsets,
         ) -> i32 {
@@ -473,7 +476,7 @@ fn emit_stops(
     context: *mut c_void,
     emit: RouteStop,
 ) {
-    use exact_schema::detents::{route_order, Detent};
+    use exact_schema::detents::{Detent, route_order};
     for (key, words) in stops {
         for (index, stop) in route_order(&words) {
             let (unit, value) = match stop {

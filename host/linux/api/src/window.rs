@@ -64,7 +64,9 @@ pub(super) fn interactions(plan: &Plan, drawing: bool) -> Interactions {
             Some(ReorderFor | ReorderGroup | HeightDragFor) => drags = true,
             Some(AccessibilityKeyShortcuts) => collection_commands |= !drawing,
             Some(MenuPlacement | MenuRemove | Title) if cfg!(feature = "tray") => placed = true,
-            Some(MenuPlacement | MenuRemove | MenuKeys | Title) => collection_commands = true,
+            Some(MenuPlacement | MenuRemove | MenuKeys | Title | Decorations) => {
+                collection_commands = true
+            }
             Some(SemanticTag) => collection_commands |= b.direct_text(plan) == Some("label"),
             Some(Type) => {
                 collection_commands |= b
@@ -108,6 +110,8 @@ const WINDOW: NativeTables = {
         .with_before_unload();
     #[cfg(feature = "reader")]
     let window = window.with_frame_moves();
+    #[cfg(feature = "videos")]
+    let window = window.with_gtk_video();
     window
 };
 

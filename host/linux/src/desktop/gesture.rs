@@ -291,8 +291,7 @@ pub(super) fn attach(
         }
         runtime.measure(key, rest_position.get().width());
         let height = runtime
-            .height_program_nodes()
-            .contains(&key)
+            .has_height_program(key)
             .then(|| widget.height_request());
         let (property, start) = if let Some(h) = height {
             (

@@ -980,13 +980,32 @@ fn answer_complex(
         };
         Ok((to - ratio_edges[1 - axis]).max(ZERO))
     };
-    if intrinsic_query && !replaced && !has_ratio && style.uses_intrinsic_keyword(0) {
+    // The content widths of a text whose height, or limits of its height, give it others.
+    let through_ratio =
+        |block: Option<U>, [lo, hi]: [U; 2]| -> Result<MinMaxSizes, UnitDiagnostic> {
+            let upper = match hi {
+                U::MAX => U::MAX,
+                hi => transfer(1, hi)?,
+            };
+            let fit = InlineTransfer {
+                size: block.map(|v| transfer(1, v)).transpose()?,
+                limits: [transfer(1, lo)?, upper],
+                content_minimum: style.ratio_can_grow_to_content(0),
+            };
+            Ok(fit.apply(answer.contributions[0]))
+        };
+    if intrinsic_query && !replaced && style.uses_intrinsic_keyword(0) {
         let (preferred, specified) = if space.ignore_own_size[0] {
             (None, None)
         } else {
             (style.size[0].intrinsic_keyword(), known[0])
         };
-        let sizes = answer.contributions[0].contribution(
+        let content = if has_ratio && !space.ignore_own_size[0] {
+            through_ratio(known[1], [min[1], max[1]])?
+        } else {
+            answer.contributions[0]
+        };
+        let sizes = content.contribution(
             style,
             [min[0], max[0]],
             space.ignore_own_bounds[0],
@@ -1035,18 +1054,7 @@ fn answer_complex(
                 _ => None,
             };
             let sizes = match (axis, known[1 - axis]) {
-                (_, block) if has_ratio && !replaced => {
-                    let upper = match max[1] {
-                        U::MAX => U::MAX,
-                        max => transfer(1, max)?,
-                    };
-                    InlineTransfer {
-                        size: block.map(|v| transfer(1, v)).transpose()?,
-                        limits: [transfer(1, min[1])?, upper],
-                        content_minimum: style.ratio_can_grow_to_content(0),
-                    }
-                    .apply(answer.contributions[0])
-                }
+                (_, block) if has_ratio && !replaced => through_ratio(block, [min[1], max[1]])?,
                 (0, Some(block))
                     if has_ratio
                         && answer.has_natural_size
@@ -1090,12 +1098,8 @@ fn answer_complex(
                     max[axis] = max[axis].min(v);
                 }
             }
-            // Fit-content text contributes both endpoints until it has an offer.
             // A ratio-only block size follows the used inline size to avoid rounding twice.
-            let fit_query = !replaced
-                && intrinsic_query
-                && style.size[axis] == LengthValue::Keyword(SizeKeyword::FitContent);
-            if !space.ignore_own_size[axis] && !fit_query && !(axis == 1 && ratio_only) {
+            if !space.ignore_own_size[axis] && !(axis == 1 && ratio_only) {
                 known[axis] = known[axis].or_else(|| keyword(style.size[axis]));
             }
             known[axis] = known[axis].map(|v| clamp_bounds(axis, min, max, v));

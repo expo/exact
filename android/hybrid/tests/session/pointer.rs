@@ -19,6 +19,8 @@ const TALKS: &str = r#"component App:
     log = `${log}up ${e.offsetX} ${e.buttons};`
   action cancel(e: PointerEvent):
     log = `${log}cancel ${e.offsetX} ${e.buttons};`
+  action over(inside: bool, e: PointerEvent):
+    log = `${log}${inside} ${e.buttons};`
   action lock:
     locked = true
   action remove:
@@ -36,7 +38,7 @@ const TALKS: &str = r#"component App:
       button "Hide" press=hide testId="hide"
       column inert=covered display=(hidden ? "none" : "flex"):
         if !gone:
-          button "Talk" pointerdown=down pointermove=move pointerup=up pointercancel=cancel disabled=locked testId="talk"
+          button "Talk" hover=over pointerdown=down pointermove=move pointerup=up pointercancel=cancel disabled=locked testId="talk"
         button "Plain" pointerdown=down pointerup=up disabled=locked testId="plain"
         button "Ends" pointercancel=cancel disabled=locked testId="ends"
         button "Tap" press=lock testId="tap"
@@ -258,5 +260,86 @@ fn button_core_android_focus_and_disabled_parity() {
         app.press("btn-b");
         assert_eq!(app.text("counts"), "A:0 B:1 B;");
         assert_eq!(app.button_states(), ["U:B", "D:F"]);
+    }
+}
+
+#[test]
+fn hover_reports_the_crossing_pointer() {
+    let plan = contract::compile(
+        r#"component App:
+  state log = ""
+  action over(inside: bool, e: PointerEvent):
+    log = `${inside} ${e.pointerType} ${e.offsetX},${e.offsetY} ${e.clientX},${e.clientY} ${e.shiftKey} ${e.isPrimary} ${e.button}`
+  action down(e: PointerEvent):
+    log = e.pointerType
+  view:
+    column id="row":
+      box testId="pad" width=160 height=80 border="4px solid red" hover=over pointerdown=down
+      text log testId="log"
+"#,
+    ).unwrap();
+    let mut app = App::boot(&plan);
+    let pad = app.node("pad");
+    assert_ne!(app.scene.nodes[&pad.0].flags & flag::NATIVEHOVER, 0);
+    assert!(app.send(pad, DOWN, "20,20,40,130,0.5,1,1"));
+    assert_eq!(app.text("log"), "mouse");
+    for bad in [
+        "",
+        "20,20,40,130,0,0,97",
+        "20,20,40,130,0,0,16",
+        "20,20,40,130,0,0,1,2",
+    ] {
+        assert!(!app.send(pad, NativeEvent::HoverEnter, bad));
+    }
+    for (kind, flags, expected) in [
+        (NativeEvent::HoverEnter, 1, "true mouse"),
+        (NativeEvent::HoverLeave, 1, "false mouse"),
+        (NativeEvent::HoverEnter, 33, "true pen"),
+        (NativeEvent::HoverLeave, 33, "false pen"),
+    ] {
+        assert!(app.send(pad, kind, &format!("20,20,40,130,0,0,{flags}")));
+        assert_eq!(
+            app.heard(""),
+            format!("{expected} 16,16 40,130 true true -1")
+        );
+    }
+}
+
+#[test]
+fn boolean_hover_does_not_subscribe_a_canvas_to_crossings() {
+    let plan = contract::compile(
+        r#"component App:
+  state seen = false
+  action down(e: PointerEvent):
+    seen = e.shiftKey
+  action over(inside: bool):
+    seen = inside
+  view:
+    box testId="pad" width=40 height=40 hover=over pointerdown=down
+"#,
+    )
+    .unwrap();
+    assert!(!plan.reads_event_facts());
+    let mut app = App::boot(&plan);
+    let pad = app.node("pad");
+    assert_eq!(app.scene.nodes[&pad.0].flags & flag::NATIVEHOVER, 0);
+    assert!(app.send(pad, DOWN, "20,20,40,130,0.5,1,1"));
+}
+
+#[test]
+fn hover_leave_reaches_only_a_mounted_handler() {
+    for (change, buttons) in [("lock", 2), ("cover", 4), ("remove", 32)] {
+        let mut app = App::open();
+        let talk = app.node("talk");
+        let sample = format!("20,20,40,130,0.5,{buttons},32");
+        assert!(app.send(talk, NativeEvent::HoverEnter, &sample));
+        app.press(change);
+        let delivered = app.send(talk, NativeEvent::HoverLeave, &sample);
+        assert_eq!(delivered, change != "remove");
+        let mut expected = format!("true {buttons};");
+        if delivered {
+            expected.push_str(&format!("false {buttons};"));
+        }
+        assert_eq!(app.text("log"), expected);
     }
 }

@@ -1,7 +1,7 @@
 //! Read-only scene observations for the development comparison, independent of any mount.
 use super::*;
 use exact_scene::{Host, Role};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// # Safety
 /// Consumer and offsets are readable; output is writable for capacity. Returns the required byte count.

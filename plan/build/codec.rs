@@ -382,56 +382,13 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
     let _ = writeln!(w, "        for r in &self.theme {{ if !design(r) {{ values[r.value.0 as usize] = false; }} }}");
     w.push_str(
         r#"        let mut code = self.code.to_vec();
-        let mut r = Reader::new(&code);
-        let mut whole = true;
-        let mut code_strings = Vec::new();
-        let mut starts = vec![false; code.len()];
-        'code: while !r.is_empty() {
-            starts[r.position()] = true;
-            let Some(op) = r.u8().ok().and_then(Opcode::from_wire) else {
-                whole = false;
-                break;
-            };
-            for operand in op.operands() {
-                let at = r.position();
-                let ok = match operand {
-                    Operand::U8 | Operand::Enum(_) => r.u8().is_ok(),
-                    Operand::U16 => r.u16().is_ok(),
-                    Operand::U32 | Operand::Idx(_) => r.u32().is_ok(),
-                    Operand::F64 => r.f64().is_ok(),
-                    Operand::Str => match r.u32() {
-                        Ok(v) => match values.get_mut(v as usize) {
-                            Some(value) => {
-                                *value = false;
-                                code_strings.push((at, v as usize));
-                                true
-                            }
-                            None => false,
-                        },
-                        Err(_) => false,
-                    },
-                };
-                if !ok {
-                    whole = false;
-                    break 'code;
-                }
-            }
-        }
-        // Table-only comparisons omit the code pool but retain body offsets.
-        if !code.is_empty() {
-            // A separately validated body can start inside an operand and
-            // read a string that the pooled scan did not see.
-            self.each_code(&mut |c| {
-                if c.len != 0 && starts.get(c.offset as usize) != Some(&true) {
-                    whole = false;
-                }
-            });
+        let code_strings = self.code_strings(&code);
+        let whole = code_strings.is_some();
+        match &code_strings {
+            Some(found) => found.iter().for_each(|&(_, id)| values[id] = false),
+            None => values.fill(false),
         }
 "#,
-    );
-    let _ = writeln!(
-        w,
-        "        if !whole {{ values.iter_mut().for_each(|v| *v = false); }}"
     );
     let _ = writeln!(
         w,
@@ -454,10 +411,8 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
             }
         }
         if !code.is_empty() {
-            if whole {
-                for (at, id) in code_strings {
-                    code[at..at + 4].copy_from_slice(&ids[id].to_le_bytes());
-                }
+            for (at, id) in code_strings.into_iter().flatten() {
+                code[at..at + 4].copy_from_slice(&ids[id].to_le_bytes());
             }
             w.u32(code.len() as u32);
             w.bytes(&code);

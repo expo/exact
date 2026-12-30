@@ -1127,6 +1127,17 @@ component App:
 }
 
 #[test]
+#[ignore = "validates a window command, shortcut and submenu in two offscreen AppKit windows"]
+fn toolbar_commands_follow_the_key_window_and_its_dialogs() {
+    dialog_keys_window(
+        "ToolbarCommands",
+        false,
+        include_str!("toolbar-inspector.contract"),
+        include_str!("ToolbarInspectorMenu.swift"),
+    );
+}
+
+#[test]
 #[ignore = "exercises the Message submenu in the AppKit menu bar offscreen"]
 fn message_submenu() {
     dialog_keys_window(

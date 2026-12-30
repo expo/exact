@@ -165,6 +165,17 @@ pub fn plan_uses_return_default(plan: &Plan) -> bool {
     })
 }
 
+pub fn handles_view_event(plan: &Plan, tag: &str, event: &str) -> bool {
+    plan.nodes.iter().any(|node| {
+        node.handlers
+            .iter()
+            .any(|id| plan.view_event_name(plan.handler(id)) == Some(event))
+            && node_bindings(plan, &node).any(|b| {
+                b.is_prop(PropId::NativeViewModuleName) && literal_string(plan, b.expr) == Some(tag)
+            })
+    })
+}
+
 pub fn literal_string(plan: &Plan, expr: exact_plan::Code) -> Option<&str> {
     let (body, _) = plan.read_code_at(expr);
     crate::direct(&body, Opcode::Str).map(|id| plan.str(StrId(id)))
@@ -696,6 +707,7 @@ native_readers! {
         "pointer-events" => [pointer_events],
         "intersections" => [intersections],
         "frame-moves" => [frame_moves],
+        "gtk-video" => [gtk_video],
         "before-unload" => [before_unload],
         "gtk-live" => [live_delivery],
     }
@@ -800,6 +812,10 @@ impl NativeTables {
         }
         match key {
             "handlers.event.paste" => self.unpainted,
+            #[cfg(feature = "gtk-video")]
+            "command.fastSeek" if self.gtk_video => true,
+            #[cfg(feature = "gtk-video")]
+            _ if self.gtk_video && PLAYER_EVENTS.iter().any(|row| row.1 == key) => true,
             #[cfg(feature = "desktop-audio")]
             "handlers.event.ended" | "handlers.event.error" => self.desktop_audio,
             #[cfg(feature = "desktop-audio")]
@@ -951,6 +967,13 @@ impl NativeTables {
     #[cfg(feature = "frame-moves")]
     pub const fn with_frame_moves(mut self) -> Self {
         self.frame_moves = true;
+        self
+    }
+
+    /// A GTK presenter that plays bundled videos and reports what their players do.
+    #[cfg(feature = "gtk-video")]
+    pub const fn with_gtk_video(mut self) -> Self {
+        self.gtk_video = true;
         self
     }
 

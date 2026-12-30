@@ -1,7 +1,7 @@
 //! Triangle primitives without indices or normals, strips and fans, and the
 //! text of a refusal.
 
-mod models;
+use crate::models;
 
 use exact_game_asset::animation::AnimatedModel;
 use exact_game_asset::model::ModelRecord;

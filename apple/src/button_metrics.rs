@@ -1,6 +1,6 @@
 //! The UI lends no control to layout. Ownership of one immutable Core Text snapshot
 //! moves through the worker mailbox, then to the leaves of a single session.
-use super::{c_void, CoreEngine, Metrics, SessionState, Verdict};
+use super::{CoreEngine, Metrics, SessionState, Verdict, c_void};
 use exact_core::layout_seam::ButtonMetrics;
 
 pub type Measure =

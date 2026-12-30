@@ -1,0 +1,26 @@
+# This is a Gradle generated file for dependency locking.
+# Manual edits can break the build and are not advised.
+# This file is expected to be part of source control.
+# To regenerate this file, run: ./gradlew :dependencies --write-locks
+androidx.annotation:annotation:1.1.0=runtimeClasspath,testRuntimeClasspath
+com.google.android.datatransport:transport-api:3.0.0=runtimeClasspath,testRuntimeClasspath
+com.google.android.datatransport:transport-backend-cct:3.1.0=runtimeClasspath,testRuntimeClasspath
+com.google.android.datatransport:transport-runtime:3.1.0=runtimeClasspath,testRuntimeClasspath
+com.google.code.findbugs:jsr305:3.0.2=runtimeClasspath,testRuntimeClasspath
+com.google.errorprone:error_prone_annotations:2.2.0=runtimeClasspath,testRuntimeClasspath
+com.google.firebase:firebase-encoders-json:18.0.0=runtimeClasspath,testRuntimeClasspath
+com.google.firebase:firebase-encoders-proto:16.0.0=runtimeClasspath,testRuntimeClasspath
+com.google.firebase:firebase-encoders:17.0.0=runtimeClasspath,testRuntimeClasspath
+com.google.flogger:flogger-system-backend:0.6=runtimeClasspath,testRuntimeClasspath
+com.google.flogger:flogger:0.6=runtimeClasspath,testRuntimeClasspath
+com.google.guava:failureaccess:1.0.1=runtimeClasspath,testRuntimeClasspath
+com.google.guava:guava:27.0.1-android=runtimeClasspath,testRuntimeClasspath
+com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava=runtimeClasspath,testRuntimeClasspath
+com.google.j2objc:j2objc-annotations:1.1=runtimeClasspath,testRuntimeClasspath
+com.google.mediapipe:tasks-core:0.10.29=runtimeClasspath,testRuntimeClasspath
+com.google.mediapipe:tasks-vision:0.10.29=runtimeClasspath,testRuntimeClasspath
+com.google.protobuf:protobuf-javalite:4.26.1=runtimeClasspath,testRuntimeClasspath
+javax.inject:javax.inject:1=runtimeClasspath,testRuntimeClasspath
+org.checkerframework:checker-compat-qual:2.5.3=runtimeClasspath,testRuntimeClasspath
+org.codehaus.mojo:animal-sniffer-annotations:1.17=runtimeClasspath,testRuntimeClasspath
+empty=annotationProcessor,compileClasspath,testAnnotationProcessor,testCompileClasspath

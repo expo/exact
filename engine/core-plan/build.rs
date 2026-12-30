@@ -361,6 +361,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
     println!("cargo:rustc-check-cfg=cfg(exact_file_error)");
     println!("cargo:rustc-check-cfg=cfg(exact_show_picker)");
+    println!("cargo:rustc-check-cfg=cfg(exact_android_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
     println!("cargo:rustc-check-cfg=cfg(exact_vertical_input)");
@@ -518,7 +519,6 @@ fn main() {
         println!("cargo:rustc-cfg=exact_list_selection");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
-    println!("cargo:rustc-check-cfg=cfg(exact_text_root_admission)");
     println!("cargo:rustc-check-cfg=cfg(exact_native)");
     println!("cargo:rustc-check-cfg=cfg(exact_scene_admission)");
     let native = env::var_os("CARGO_CFG_EXACT_NATIVE").is_some();

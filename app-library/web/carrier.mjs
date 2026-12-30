@@ -5,15 +5,17 @@ import {
   WEB_REFUSAL_LIFE_BG_TASK,
   WEB_REFUSAL_SECRETS,
   Writer,
+  asBytes,
+  copyWorkOut,
   createOpfsStore,
   handleWebFileWork,
+  isWhole,
 } from './services.mjs';
 
-const LIBRARY_SIZE = 40;
+const LIBRARY_SIZE = 44;
 const VIEW_SIZE = 16;
 const BATCH_SIZE = 16;
 const HOST_SIZE = 16;
-const DEEPEST = 64;
 
 // BEGIN GENERATED FROM app-library/tables/capabilities.toml (P15)
 const VERSION = 1;
@@ -47,6 +49,8 @@ const WORK_KEEP = 4;
 const WORK_RELEASE = 5;
 const WORK_AGAIN = 6;
 const WORK_REOPEN = 7;
+const WORK_ANSWER_VIEW = 8;
+const WORK_ANSWER_HANDLE = 9;
 const WORK_TIMER_SET = 20;
 const WORK_TIMER_CLEAR = 21;
 const WORK_LIFE_BEGIN_TASK = 22;
@@ -125,9 +129,6 @@ const REQUIRED_EXPORTS = [
   ['exact_close', 'function'],
 ];
 
-const UTF8_DECODE = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-const UTF8_ENCODE = new TextEncoder();
-
 /** Why a call has no answer. `unknown` is true when a write may have happened. */
 export class LibraryFailure extends Error {
   constructor(kind, message, code = null) {
@@ -140,19 +141,6 @@ export class LibraryFailure extends Error {
 }
 
 export const align8 = (n) => Math.ceil(n / 8) * 8;
-
-function asBytes(input) {
-  if (input instanceof Uint8Array) return input;
-  if (ArrayBuffer.isView(input)) {
-    return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
-  }
-  if (input instanceof ArrayBuffer) return new Uint8Array(input);
-  throw new TypeError('expected bytes as a Uint8Array');
-}
-
-function isWhole(n) {
-  return typeof n === 'number' && Number.isFinite(n) && n >= 0 && n < 9e15 && Math.trunc(n) === n;
-}
 
 class Events {
   constructor() {
@@ -348,7 +336,7 @@ function decodeWork(records, views) {
   const reader = new Reader(records);
   if (reader.u8() !== TAG_LIST) throw new Error('the work is not a list');
   const count = reader.u32();
-  if (count > LIMIT_RECORDS) throw new Error('too many records');
+  if (count > LIMIT_RECORDS) throw new Error('WebAssembly memory limit: batch exceeds 4,096 records');
   if (count > reader.left()) throw new Error('truncated work');
   const out = new Array(count);
   const expectWhole = () => {
@@ -370,6 +358,18 @@ function decodeWork(records, views) {
       case WORK_ANSWER:
         if (fields !== 3) throw new Error('wrong answer record');
         out[i] = { kind, call: expectWhole(), value: reader.sliceValue(2) };
+        break;
+      case WORK_ANSWER_VIEW: {
+        if (fields !== 3) throw new Error('wrong answer view record');
+        const call = expectWhole();
+        const place = expectWhole();
+        if (place >= views.length) throw new Error('view index out of range');
+        out[i] = { kind, call, value: views[place] };
+        break;
+      }
+      case WORK_ANSWER_HANDLE:
+        if (fields !== 3) throw new Error('wrong answer handle record');
+        out[i] = { kind, call: expectWhole(), handle: BigInt(expectWhole()) };
         break;
       case WORK_FAIL:
         if (fields !== 4) throw new Error('wrong fail record');
@@ -608,57 +608,6 @@ export function inspectModule(module) {
   return { exports, instance };
 }
 
-function copyWorkOut(memory, workPtr) {
-  const buf = memory.buffer;
-  if (workPtr + BATCH_SIZE > buf.byteLength) {
-    return { error: 'work batch outside memory' };
-  }
-  const dv = new DataView(buf);
-  const recData = dv.getUint32(workPtr, true);
-  const recLen = dv.getUint32(workPtr + 4, true);
-  const viewsData = dv.getUint32(workPtr + 8, true);
-  const viewCount = dv.getUint32(workPtr + 12, true);
-
-  let room = LIMIT_BYTES;
-  if (recLen > room) return { error: 'too many bytes' };
-  room -= recLen;
-  let records;
-  if (recLen === 0) {
-    records = new Uint8Array(0);
-  } else {
-    if (recData === 0 || recData + recLen > buf.byteLength) {
-      return { error: 'bytes outside memory' };
-    }
-    records = new Uint8Array(buf, recData, recLen).slice();
-  }
-  if (viewCount > LIMIT_RECORDS) return { error: 'too many views' };
-  const views = new Array(viewCount);
-  if (viewCount > 0) {
-    const viewsBytes = viewCount * VIEW_SIZE;
-    if (viewsData === 0 || (viewsData & 7) !== 0 || viewsData + viewsBytes > buf.byteLength) {
-      return { error: 'views outside memory' };
-    }
-    for (let i = 0; i < viewCount; i++) {
-      const off = viewsData + i * VIEW_SIZE;
-      const handle = dv.getBigUint64(off, true);
-      if (handle !== 0n) return { error: 'a view in work with a handle' };
-      const vData = dv.getUint32(off + 8, true);
-      const vLen = dv.getUint32(off + 12, true);
-      if (vLen > room) return { error: 'too many bytes' };
-      room -= vLen;
-      if (vLen === 0) {
-        views[i] = new Uint8Array(0);
-      } else {
-        if (vData === 0 || vData + vLen > buf.byteLength) {
-          return { error: 'view bytes outside memory' };
-        }
-        views[i] = new Uint8Array(buf, vData, vLen).slice();
-      }
-    }
-  }
-  return { records, views };
-}
-
 /**
  * Starts one WebAssembly library for one session. The library opens at the first `ask`.
  * `services` is `(replies) => ({ send, stop })` or `{ send, stop }`.
@@ -701,18 +650,26 @@ export function start(module, services) {
     ? services(replies)
     : (services ?? { send() {}, stop() {} });
 
+  let lastLife = LIFE_FOREGROUND;
+  const emitLife = (kind) => {
+    if (kind === lastLife) return;
+    lastLife = kind;
+    replies.pushLife(kind, 0);
+  };
   const onVisibilityChange = () => {
     if (typeof document === 'undefined') return;
-    replies.pushLife(document.visibilityState === 'hidden' ? LIFE_BACKGROUND : LIFE_FOREGROUND, 0);
+    emitLife(document.visibilityState === 'hidden' ? LIFE_BACKGROUND : LIFE_FOREGROUND);
   };
-  const onPageHide = () => {
-    replies.pushLife(LIFE_BACKGROUND, 0);
-  };
+  const onPageHide = () => emitLife(LIFE_BACKGROUND);
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', onVisibilityChange);
   }
-  if (typeof globalThis.addEventListener === 'function') {
-    globalThis.addEventListener('pagehide', onPageHide);
+  if (
+    typeof window !== 'undefined'
+    && typeof document !== 'undefined'
+    && typeof window.addEventListener === 'function'
+  ) {
+    window.addEventListener('pagehide', onPageHide);
   }
 
   function closeChannel() {
@@ -976,8 +933,16 @@ export function start(module, services) {
       const waits = (id) => state.calls.has(id) && !answered.has(id);
       switch (item.kind) {
         case WORK_ANSWER:
+        case WORK_ANSWER_VIEW:
         case WORK_FAIL:
           if (!waits(item.call)) return 'an answer to a call that does not wait';
+          answered.add(item.call);
+          break;
+        case WORK_ANSWER_HANDLE:
+          if (!waits(item.call)) return 'an answer to a call that does not wait';
+          if (events.viewed(item.handle) === undefined && !kept.has(item.handle)) {
+            return 'it answers with a handle that it does not hold';
+          }
           answered.add(item.call);
           break;
         case WORK_SEND:
@@ -1022,11 +987,20 @@ export function start(module, services) {
 
   function startWorkItem(state, item, events) {
     switch (item.kind) {
-      case WORK_ANSWER: {
+      case WORK_ANSWER:
+      case WORK_ANSWER_VIEW: {
         state.answered = true;
         const call = state.calls.get(item.call);
         state.calls.delete(item.call);
         call?.resolve?.(item.value);
+        break;
+      }
+      case WORK_ANSWER_HANDLE: {
+        state.answered = true;
+        const call = state.calls.get(item.call);
+        state.calls.delete(item.call);
+        const bytes = state.kept.get(item.handle) ?? events.viewed(item.handle);
+        call?.resolve?.(bytes);
         break;
       }
       case WORK_FAIL: {
@@ -1202,7 +1176,7 @@ export function start(module, services) {
     }
 
     // Re-read memory.buffer after exact_turn in case linear memory grew.
-    const copied = copyWorkOut(state.memory, workPtr);
+    const copied = copyWorkOut(state.memory, workPtr, LIMIT_BYTES, LIMIT_RECORDS);
     try {
       state.instance.exports.exact_release(state.app);
     } catch (err) {
@@ -1264,7 +1238,13 @@ export function start(module, services) {
     const reopen = work.some((item) => item.kind === WORK_REOPEN);
     for (const item of work) {
       if (closed) break;
-      if (!reopen || item.kind === WORK_ANSWER || item.kind === WORK_FAIL) {
+      if (
+        !reopen
+        || item.kind === WORK_ANSWER
+        || item.kind === WORK_ANSWER_VIEW
+        || item.kind === WORK_ANSWER_HANDLE
+        || item.kind === WORK_FAIL
+      ) {
         startWorkItem(state, item, events);
       }
     }
@@ -1325,8 +1305,12 @@ export function start(module, services) {
     if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
       document.removeEventListener('visibilitychange', onVisibilityChange);
     }
-    if (typeof globalThis.removeEventListener === 'function') {
-      globalThis.removeEventListener('pagehide', onPageHide);
+    if (
+      typeof window !== 'undefined'
+      && typeof document !== 'undefined'
+      && typeof window.removeEventListener === 'function'
+    ) {
+      window.removeEventListener('pagehide', onPageHide);
     }
     const droppedIds = new Set();
     for (const message of inbox) {

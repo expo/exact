@@ -4,9 +4,9 @@ package exact.app
 internal object Abi {
     const val VERSION = 1
     const val SESSION = 0L
-    const val LIMIT_RECORDS = 4096
-    const val LIMIT_BYTES = 16777216
-    const val LIMIT_KEPT = 268435456
+    const val WASM_LIMIT_RECORDS = 4096
+    const val WASM_LIMIT_BYTES = 16777216
+    const val WASM_LIMIT_KEPT = 268435456
 
     const val EXPORT_SOURCE = 1
     const val EXPORT_FUNCTION = 2
@@ -33,6 +33,8 @@ internal object Abi {
     const val WORK_RELEASE = 5
     const val WORK_AGAIN = 6
     const val WORK_REOPEN = 7
+    const val WORK_ANSWER_VIEW = 8
+    const val WORK_ANSWER_HANDLE = 9
     const val WORK_TIMER_SET = 20
     const val WORK_TIMER_CLEAR = 21
     const val WORK_LIFE_BEGIN_TASK = 22

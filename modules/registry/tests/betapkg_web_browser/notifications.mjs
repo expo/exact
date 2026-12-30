@@ -231,7 +231,11 @@ test("published web push registers on demand and forwards receipt and click", as
       expect(await page.evaluate(async ([key, push]) => {
         const {implementation} = await import(push);
         const adapter = implementation({config: {"web.vapidPublicKey": key}});
+        window.calls = [];
+        const current = await adapter.pushSubscription();
+        if (window.calls.length) throw Error("reading subscribed again");
         const token = JSON.parse((await adapter.subscribePush()).token);
+        if (current.token !== JSON.stringify(token)) throw Error("different subscription");
         // One call is cancelled while the browser asks, the other while it waits for its turn.
         window.permission = "default";
         window.calls = [];
@@ -276,3 +280,160 @@ test("published web push registers on demand and forwards receipt and click", as
     rmSync(dir, {recursive: true, force: true});
   }
 }, 30000);
+
+async function withReminders(name, run) {
+  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
+  const app = join(ROOT, "modules/packages/notifications/tests", name);
+  const dir = mkdtempSync(join(tmpdir(), "exact-reminders-"));
+  const site = join(dir, "site");
+  const browser = await suiteBrowser();
+  try {
+    const build = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"]);
+    expect(build.exitCode, build.stdout.toString()).toBe(0);
+    writeFileSync(site + ".json", build.stdout);
+    await withStaticHandler(site, origin => run(browser, origin, site));
+  } finally {
+    await browser.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+}
+
+test("a page hears the fields of a local reminder on click", () =>
+  withReminders("clicks", async (browser, origin) => {
+    const page = await browser.newPage();
+    await page.addInitScript(() => {
+      window.Notification = class {
+        static permission = "granted";
+        constructor() { window.note = this; }
+        close() {}
+      };
+    });
+    await page.goto(origin);
+    await page.getByText("Post").click();
+    await page.waitForFunction(() => window.note?.onclick != null);
+    await page.evaluate(() => window.note.onclick());
+    await page.getByText("gateVisitor{}", {exact: true}).waitFor();
+    expect(await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length)).toBe(0);
+  }), 30_000);
+
+test("permission follows focus and a routed reminder opens after its page closes", () =>
+  withReminders("status", async (browser, origin, site) => {
+    const script = readFileSync(join(site, "exact-pkg/notifications/push-worker.js"), "utf8");
+    expect(script).not.toContain('addEventListener("push"');
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.prompts = 0;
+      window.permission = "default";
+      Object.defineProperty(Notification, "permission", {get: () => window.permission});
+      Notification.requestPermission = async () => {
+        window.prompts++;
+        return window.permission = "granted";
+      };
+      ServiceWorkerRegistration.prototype.showNotification = async (title, options) => {
+        window.shown = {title, ...options};
+      };
+    });
+    await page.goto(origin);
+    await page.getByText("prompt", {exact: true}).waitFor();
+    const adapter = scriptIn(site, "exact-pkg/notifications/*/push.mjs").slice(site.length);
+    expect(await page.evaluate(async path => {
+      const session = (await import(path)).implementation({});
+      const errors = [];
+      for (const tapUrl of ["//example.org", "/%2e%2e/out", "/a%2fb"]) {
+        try {
+          await session.scheduleLocal({id: "invalid", title: "Ready", requestPermission: true, tapUrl});
+        } catch (error) {
+          errors.push(error.code);
+        }
+      }
+      for (const [field, value] of [
+        ["id", ""], ["id", "a".repeat(129)], ["title", "a".repeat(513)], ["body", "é".repeat(2049)],
+        ["id", 1], ["title", false], ["body", {}],
+      ]) {
+        const reminder = {id: "1", title: "Ready", tapUrl: "/imports/42", requestPermission: true};
+        try {
+          await session.scheduleLocal({...reminder, [field]: value});
+          throw new Error("accepted invalid " + field);
+        } catch (error) {
+          if (!error.message.startsWith("invalid " + field)) throw error;
+        }
+      }
+      await session.destroy();
+      return [window.prompts, (await navigator.serviceWorker.getRegistrations()).length, errors];
+    }, adapter)).toEqual([0, 0, Array(3).fill("InvalidArgument")]);
+    await page.getByText("Allow").click();
+    await page.getByText("granted", {exact: true}).waitFor();
+    expect(await page.evaluate(() => [window.prompts, !!window.shown])).toEqual([1, false]);
+    const started = page.context().waitForEvent("serviceworker");
+    await page.getByText("Remind").click();
+    await page.waitForFunction(() => window.shown);
+    const worker = await started;
+    const note = await page.evaluate(() => window.shown);
+    const target = new URL("imports/42", origin).href;
+    expect(note.data.navigate).toBe(target);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hasFocus", {value: () => false, configurable: true});
+      window.dispatchEvent(new Event("blur"));
+      window.permission = "denied";
+    });
+    await page.evaluate(() => {
+      delete document.hasFocus;
+      window.dispatchEvent(new Event("focus"));
+    });
+    await page.getByText("denied", {exact: true}).waitFor();
+    await page.close();
+    const opened = await worker.evaluate(async note => {
+      let done, url;
+      self.clients.openWindow = async path => { url = path; };
+      self.dispatchEvent(Object.assign(new Event("notificationclick"), {
+        notification: {...note, close() {}}, waitUntil(job) { done = job; },
+      }));
+      await done;
+      return url;
+    }, note);
+    expect(opened).toBe(target);
+    const reopened = await context.newPage();
+    await reopened.goto(opened);
+    await reopened.getByText("Import 42", {exact: true}).waitFor();
+    await context.close();
+  }), 60_000);
+
+test("a reminder replaces the one with its id, with or without a path", () =>
+  withReminders("status", async (browser, origin, site) => {
+    const page = await browser.newPage();
+    await page.goto(origin);
+    const adapter = scriptIn(site, "exact-pkg/notifications/*/push.mjs").slice(site.length);
+    expect(await page.evaluate(async path => {
+      // Headless Chromium denies notifications.
+      const open = new Set(), routed = new Map();
+      window.Notification = class {
+        static permission = "granted";
+        constructor(title) { this.title = title; open.add(this); }
+        close() { open.delete(this); }
+      };
+      Object.assign(ServiceWorkerRegistration.prototype, {
+        async showNotification(title, {tag}) {
+          await new Promise(resolve => setTimeout(resolve, 5));
+          routed.set(tag, {title, close: () => routed.delete(tag)});
+        },
+        async getNotifications({tag}) { return routed.has(tag) ? [routed.get(tag)] : []; },
+      });
+      const session = (await import(path)).implementation({});
+      const post = (id, title, tapUrl) => session.scheduleLocal({id, title, tapUrl});
+      const seen = [];
+      const look = () => seen.push([...open, ...routed.values()].map(note => note.title).sort().join());
+      await post("other", "Other");
+      await post("a", "Page");
+      await post("a", "Routed", "/imports/42");
+      look();
+      await post("a", "Page again");
+      look();
+      await Promise.all([post("a", "Routed again", "/imports/42"), post("a", "Last")]);
+      look();
+      await Promise.all([post("a", "Page last"), post("a", "Routed last", "/imports/42")]);
+      look();
+      return seen;
+    }, adapter)).toEqual(["Other,Routed", "Other,Page again", "Last,Other", "Other,Routed last"]);
+    await page.close();
+  }), 60_000);

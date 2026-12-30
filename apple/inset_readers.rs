@@ -1,5 +1,5 @@
 //! One selection for a fixed plan at build time and a reusable host at load time.
-use exact_core_plan::{node_bindings, BindingKey, ComponentCache, Mounts};
+use exact_core_plan::{BindingKey, ComponentCache, Mounts, node_bindings};
 use exact_kernel_style::style::sides::is_padding;
 use exact_plan::bytecode::instructions_of;
 use exact_schema::{NodeType, PropId, StyleId};
@@ -18,7 +18,7 @@ pub struct InsetReaders {
     pub keyboard: bool,
     /// The document and the pages of its stack stay in the safe area, below the navigation bar.
     pub below_bar: bool,
-    pub glass: bool,
+    pub opening_display: bool,
 }
 
 pub(crate) fn grouped_section_top(value: &str) -> bool {
@@ -35,13 +35,19 @@ pub fn glass_availability(plan: &exact_plan::Plan) -> bool {
     exact_core_plan::reads_resource(plan, "exactViewport", &["liquidGlassAvailable"])
 }
 
+pub(crate) fn screen_turn(plan: &exact_plan::Plan) -> bool {
+    plan.resources
+        .iter()
+        .any(|row| exact_core_plan::reads_orientation(plan, &row))
+}
+
 pub fn inset_readers(plan: &exact_plan::Plan) -> InsetReaders {
     let geometry = exact_core_plan::geometry_insets(plan);
     let mut result = InsetReaders {
         reserved: geometry.reserved,
         controller: geometry.reserved || geometry.observations,
         regions: geometry.regions,
-        glass: glass_availability(plan),
+        opening_display: glass_availability(plan) || screen_turn(plan),
         keyboard: exact_core_plan::reads_resource(plan, "exactViewport", &["keyboardHeight"]),
         ..Default::default()
     };

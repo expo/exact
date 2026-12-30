@@ -1,6 +1,6 @@
 use super::*;
 use crate::exact_session_take_haptics;
-use crate::tests::{presented, Measured};
+use crate::tests::{Measured, presented};
 use exact_plan::HAPTIC_KINDS;
 use exact_scene::flag::PRESSABLE;
 use std::{cell::Cell, rc::Rc};

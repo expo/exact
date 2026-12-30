@@ -7,15 +7,14 @@
 //! Links zero JS engine (`exact-js-ibex`).
 
 use exact_library_session::{
-    abi,
-    background::{run_background_task, BackgroundCancel},
-    services::{BackgroundBackend, LifeBackend, ServiceBundle},
     BgReply, BgRequest, LifeEvent, LifeTaskReply, Replies, ServiceError, ServiceReply, Services,
-    Token,
+    Token, abi,
+    background::{BackgroundCancel, run_background_task},
+    services::{BackgroundBackend, LifeBackend, ServiceBundle},
 };
 use exact_plan::Value;
 use std::collections::BTreeMap;
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{CStr, c_char, c_void};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 

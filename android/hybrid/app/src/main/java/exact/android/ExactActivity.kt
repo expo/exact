@@ -67,7 +67,7 @@ open class ExactActivity : SourcePictureActivity() {
     @Volatile internal var activityDestroyed: Boolean = false
     private lateinit var httpTransport: HttpTransport
     internal lateinit var httpCoordinator: OwnerHttpCoordinator
-    private lateinit var keptStore: ExactKeptStore
+    internal lateinit var keptStore: ExactKeptStore
     internal lateinit var preloadCache: ExactPreloadCache
     internal val quietScratch = FloatArray(2)
     private val readyImageUrls = ArrayList<String>(32)
@@ -305,6 +305,8 @@ open class ExactActivity : SourcePictureActivity() {
             h != 0L
         }
 
+        if (REMINDER_CLICKS) queueReminder(intent, savedInstanceState != null)
+
         images = ImageStore(this, assets, httpTransport, preloadCache::rewriteOrigin) {
             canvasView.postOnAnimation(flushImagesRunnable)
         }
@@ -336,7 +338,7 @@ open class ExactActivity : SourcePictureActivity() {
             onGestureCommit = { rev, node, gen, wireKind, payload ->
                 dispatchGestureCommitOnOwner(canvasView, rev, node, gen, wireKind, payload)
             },
-            onLocalScroll = { syncOverlays() },
+            onLocalScroll = { syncOverlays(scrolled = true) },
         )
         if (TRACK_OVERFLOW) scene.trackScrollMotion { node ->
             val canvas = canvasOf(node)
@@ -732,6 +734,7 @@ open class ExactActivity : SourcePictureActivity() {
         if (::images.isInitialized) {
             images.onTrimMemory(level)
         }
+        if (UNIFORM && level >= TRIM_MEMORY_RUNNING_LOW) scene.uniform.trim()
         worldHost.onTrimMemory(level)
     }
 
@@ -783,6 +786,7 @@ open class ExactActivity : SourcePictureActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (REMINDER_CLICKS && queueReminder(intent, false)) return
         val appHost = application as? ExactAppHost
         val url = resolveNewIntentUrl(intent, appHost) ?: return
         deliverReuseUrl(url)
@@ -1000,6 +1004,7 @@ open class ExactActivity : SourcePictureActivity() {
         val h = sessionHandle
         if (h == 0L) return DrainOutcome.IDLE
         if (EVENT_STREAMS) streams?.drain(h, nowMs())
+        if (worldHost.answerMotion(h)) owner.scheduleDrain { drainOwner() }
         val delta = themeState.drainScheme({ themeState.setDark(h, it, nowMs()) }) {
             if (SCREEN_WAKE) takeWakeDelta(h) else Native.takeDelta(h)
         }
@@ -1307,8 +1312,8 @@ open class ExactActivity : SourcePictureActivity() {
     private fun syncSceneImages() =
         syncSceneImages(images, windowInsets.current, openSheets())
 
-    private fun syncOverlays() {
-        syncNativeFields()
+    private fun syncOverlays(scrolled: Boolean = false) {
+        syncNativeFields(scrolled)
         syncSceneImages()
         syncMedia()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.syncNativeViewHost()
@@ -1327,8 +1332,8 @@ open class ExactActivity : SourcePictureActivity() {
     }
 
     /** Synchronize only live editable nodes, in `O(#editable * depth)` (`LLP 1246.000` D4). */
-    private fun syncNativeFields() {
-        if (::fieldHost.isInitialized) {
+    private fun syncNativeFields(scrolled: Boolean = false) {
+        if (::fieldHost.isInitialized && !(UNIFORM && scrolled && fieldHost.staysBehind())) {
             fieldHost.sync(darkMode)
         }
         if (NATIVE_SLOTS) scene.eachSlot { it.fields.sync(it.canvas.isDarkMode) }
@@ -1345,6 +1350,7 @@ open class ExactActivity : SourcePictureActivity() {
         presentations.removeCallbacks(restOwner)
         if (DATE_PICKERS) scene.dismissPicker()
         if (SELECT_MENUS) scene.dismissMenu()
+        if (FILE_DROPS) scene.releaseDroppedFiles()
         scene.layoutMotion.clear()
         if (SHARED_ELEMENTS) {
             scene.shared.clear()

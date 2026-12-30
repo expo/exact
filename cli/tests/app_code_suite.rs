@@ -11,7 +11,7 @@
 //!   direct functions (`exact:app` / `exact:table`), HTTP fixtures, reload/sign-out/drop/end-of-test
 //!   closing, shared `exact check` build folder caching, and refusal messages.
 
-use exact_library_build::{capabilities, Host};
+use exact_library_build::{Host, capabilities};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -232,6 +232,7 @@ fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
 
     let mut works_ran = 0usize;
     let mut gaps_checked = 0usize;
+    let mut refused_checked = 0usize;
 
     for cap in capabilities::CAPABILITIES.iter().filter(|c| c.suite) {
         for &lang in SUITE_LANGUAGES {
@@ -257,6 +258,7 @@ fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
                     }
                     capabilities::CellStatus::Refused { .. } => {
                         assert_ne!(env.exit_code, 0, "refused cell {label} unexpectedly passed");
+                        refused_checked += 1;
                     }
                 }
             }
@@ -264,12 +266,16 @@ fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
     }
 
     assert_eq!(
-        works_ran, 36,
-        "expected 36 passing works cells across 9 rows x 3 langs x 2 hosts"
+        works_ran, 50,
+        "expected 50 passing works cells across 12 rows x 3 langs x 2 hosts"
     );
     assert_eq!(
-        gaps_checked, 12,
-        "expected 12 verified app.ts gap cells across hostless & web"
+        gaps_checked, 14,
+        "expected 14 verified app.ts gap cells across hostless & web"
+    );
+    assert_eq!(
+        refused_checked, 8,
+        "expected 8 verified refused cells (large_table, secrets, and background on web)"
     );
 }
 
@@ -311,6 +317,24 @@ fn seeded_mistakes_fail_each_suite_row() {
             "rust",
             "https://denied.example.test/nope",
             "https://api.example.test/profile",
+        ),
+        ("tables", "rust", "{tag}-{i}", "wrong-{i}"),
+        ("tables", "c", "EXACT_ANSWER_HANDLE", "EXACT_ANSWER"),
+        ("tables", "ts", "`${tag}-${i}`", "`wrong-${i}`"),
+        ("keep_table", "rust", "kept:{len}", "wrong:{len}"),
+        ("keep_table", "c", "\"kept:\"", "\"bad:\""),
+        (
+            "large_table",
+            "rust",
+            "{id_sum}:{bytes}:ok",
+            "{id_sum}:0:ok",
+        ),
+        ("large_table", "c", "\":ok\"", "\":no\""),
+        (
+            "large_table",
+            "ts",
+            "`${idSum}:${bytes}:ok`",
+            "`${idSum}:0:ok`",
         ),
         ("timers", "rust", "slept:{want}", "wrong:{want}"),
         ("timers", "c", "\"timed-out\"", "\"finished\""),

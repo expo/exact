@@ -6,7 +6,7 @@ use exact_engine_api::Engine;
 pub use exact_library_session::AppLibraries;
 #[cfg(not(exact_app_http))]
 use exact_library_session::NoNetwork;
-use exact_library_session::{abi, Libraries as SessionLibraries};
+use exact_library_session::{Libraries as SessionLibraries, abi};
 use std::sync::Arc;
 
 pub(super) struct Libraries {

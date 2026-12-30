@@ -463,7 +463,7 @@ pub fn may_return_unit(plan: &Plan, binding: &BindingsRow, unit: &str) -> bool {
 
 pub(crate) use exact_num::css_f64 as parse_css_number_open;
 
-fn strip_unit<'a>(token: &'a str, expected: &str) -> Option<&'a str> {
+pub(crate) fn strip_unit<'a>(token: &'a str, expected: &str) -> Option<&'a str> {
     let (number, unit) = token.split_at_checked(token.len().checked_sub(expected.len())?)?;
     unit.eq_ignore_ascii_case(expected).then_some(number)
 }

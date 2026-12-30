@@ -188,6 +188,7 @@ pub const ANDROID_STYLES: super::Links = {
     use super::{dynamic, Links, BOUND_ROWS};
     const BASE: Links = dynamic(StyleColumn::Web);
     Links {
+        columns: Some(&const { BASE.columns.unwrap().with_canvas_visibility() }),
         styles: Some(&const { android_unit::<BOUND_ROWS, true>(*BASE.styles.unwrap()) }),
         ..BASE
     }
@@ -198,6 +199,7 @@ pub const fn android_target() -> super::Links {
     use super::{dynamic_images, links::IMAGE_ROWS, Links};
     const BASE: Links = dynamic_images(StyleColumn::Web);
     Links {
+        columns: Some(&const { BASE.columns.unwrap().with_canvas_visibility() }),
         styles: Some(&const { android_unit::<IMAGE_ROWS, false>(*BASE.styles.unwrap()) }),
         ..BASE
     }
@@ -1207,11 +1209,11 @@ pub use android::{
     android_presenter_refusals, check_android_commands, check_android_source_plan, PresenterRefusal,
 };
 
-/// On iOS, macOS and Linux, which play a transition and cannot yet skip it for one update.
+/// On iOS, macOS, Linux and Windows, which play a transition and cannot yet skip it for one update.
 pub const MOTION_REPAIR: &str = "Remove `motion(transition=\"none\")` from this entry. The web, Android, iOS and macOS skip the transitions of one update. Here, bind `transition` to a state that each action sets, as in `transition=(still ? \"none\" : \"opacity 200ms ease\")`.";
 
 /// What an app can do where the host does not say when a motion ends.
-pub const MOTION_THEN_REPAIR: &str = "Remove `motion(…, then=…)` from this entry. The web, Android, Linux and standalone iOS and macOS apps report when motion ends. Here, call the action directly if it can run before the motion ends.";
+pub const MOTION_THEN_REPAIR: &str = "Remove `motion(…, then=…)` from this entry. The web, Android, Linux, Windows and standalone iOS and macOS apps report when motion ends. Here, call the action directly if it can run before the motion ends.";
 
 /// What an app can do where the host does not report `compositionstart`.
 pub const COMPOSITION_START_REPAIR: &str = "Only the web, iOS, macOS and Android report `compositionstart`. Linux runs `input` only after a composition ends, so it needs no flag.";
@@ -1238,6 +1240,25 @@ fn check_apple_lists(p: &Plan, mac: bool) -> Result<(), String> {
             node_bindings(p, &node).fold(0, |bits, b| bits | transition_properties(p, &b));
         let moving = properties & LIST_TRANSITION != 0;
         if moving {
+            // The Apple layer player pairs functions by position.
+            for b in node_bindings(p, &node).filter(|b| b.is_style(StyleId::Transform)) {
+                use exact_motion::transform::TransformList;
+                let mut first: Option<TransformList> = None;
+                let mut mismatch = false;
+                let _ = exact_core_plan::binding_closed_values(p, &b, |v| {
+                    if let Some(list) = v
+                        .as_str()
+                        .and_then(TransformList::parse)
+                        .filter(|l| !l.0.is_empty())
+                    {
+                        mismatch |= !first.get_or_insert_with(|| list.clone()).matches(&list);
+                    }
+                    Some(())
+                });
+                if mismatch {
+                    return Err("For a `transform` transition on iOS and macOS give both ends the same functions in the same order, or use `none` at one end.".into());
+                }
+            }
             if may_have_gesture(p, &node) {
                 return Err("A gesture owns the layer transform. Move the `transform` transition to a box inside the gesture.".into());
             }

@@ -228,7 +228,7 @@ fn a_page_zoom_is_one_factor_above_zero() {
 #[test]
 fn scaled_font_sizes_require_an_apple_host_and_a_positive_base() {
     use contract::compile_path_ported_for_target;
-    let files = crate::diagnostics::App::new("scaled-font");
+    let files = crate::diagnostics::App::new();
     let source = |value: &str| {
         format!("component App:\n  state small = false\n  view:\n    text \"Station\" font-size={value}\n")
     };

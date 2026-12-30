@@ -4,7 +4,7 @@ use super::*;
 use exact_grants::{HttpMethod, Origin};
 use exact_service_authority::CapSecSession;
 use exact_service_http::{CarrierError, ExactHttpCarrier};
-use std::ffi::{c_char, CStr, CString};
+use std::ffi::{CStr, CString, c_char};
 use std::net::Ipv6Addr;
 use std::path::Path;
 use std::{sync::Arc, time::Duration};
@@ -280,10 +280,11 @@ fn each_hop_reaches_the_address_the_carrier_selected(sender: &Sender<()>) {
             let mut req = request(&url, host, port);
             req.headers.push(("X-Trace".into(), "a:b, c".into()));
             let mut response = sender.send_hop(&req, ip, &mut |_| Ok(())).unwrap();
-            assert!(response
-                .headers
-                .iter()
-                .any(|(name, value)| { name.eq_ignore_ascii_case("x-echo") && value == "a:b, c" }));
+            assert!(
+                response.headers.iter().any(|(name, value)| {
+                    name.eq_ignore_ascii_case("x-echo") && value == "a:b, c"
+                })
+            );
             let cookies = response.headers.iter().filter_map(|(name, value)| {
                 name.eq_ignore_ascii_case("set-cookie")
                     .then_some(value.as_str())
@@ -538,7 +539,7 @@ fn a_large_delegate_callback_is_split_before_copying_into_the_channel() {
 fn cancellation_stops_a_hop_before_the_reply(sender: &Sender<()>) {
     use crate::mac_calls::*;
     use exact_engine_api::{Answered, Engine, Event, Question, Verdict};
-    use exact_js_ibex_compile::{compile_bundle, BundleInput};
+    use exact_js_ibex_compile::{BundleInput, compile_bundle};
     use std::ptr::null_mut;
 
     unsafe extern "C" fn notify(_: *mut c_void, _: bool) {}
@@ -575,7 +576,7 @@ export {{ save }};"#
 
     // A fresh wake may use the same grant. Expiry must close its pending hop.
     for expire in [false, true] {
-        use crate::ibex_carrier::{wake_http::*, AppleIbexCarrier};
+        use crate::ibex_carrier::{AppleIbexCarrier, wake_http::*};
         use exact_engine_api::Reply;
         let mut wake = AppleIbexCarrier::open(&plan, ibc.clone(), Default::default()).unwrap();
         let ticket = unsafe {

@@ -1,7 +1,7 @@
-check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-3d --test suite -- --ignored --nocapture animated:: animation_blends:: animation_pixels:: animation_states:: joint_turns::"
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-3d --test suite -- --ignored --nocapture animated:: animation_blends:: animation_pixels:: animation_states:: joint_turns:: morphs::"
 
 gate = false
 
 paths = ["game/3d", "game/render-core", "game/clips", "game/asset", "game/post"]
 
-reason = "Skinned pixels, fades and blends, turned joints and their shadows, mirrored bindings, refused records, palette writes and resting frames run on a device on the hourly lane."
+reason = "Skinned pixels, fades and blends, turned joints and their shadows, mirrored bindings, refused records, palette writes, morph targets and resting frames run on a device on the hourly lane."

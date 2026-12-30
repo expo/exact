@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::{presented, Measured};
+use crate::tests::{Measured, presented};
 
 type Seen = Vec<(u32, u64, String, [f64; 5])>;
 

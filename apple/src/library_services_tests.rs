@@ -1,22 +1,22 @@
 //! Host integration tests for Apple compiled app-code Step 5a services (LLP 1279 step 5).
 
 use super::*;
-use exact_app::{background, files, life, secrets, Error, Instant, State};
+use exact_app::{Error, Instant, State, background, files, life, secrets};
 use exact_library_session::{
-    services::{NativeFileBackend, NativeSecretBackend},
     Carrier, Library, NoNetwork,
+    services::{NativeFileBackend, NativeSecretBackend},
 };
 use exact_service_files::{
     AppFolders, DirAssetBackend, FileError, PickRequest, PickedBackend, PickedItem,
 };
-use exact_service_secrets::memory_keys::{ecies_encrypt, MemoryHardwareKeys};
+use exact_service_secrets::memory_keys::{MemoryHardwareKeys, ecies_encrypt};
 use exact_service_secrets::native::{
     GrantedSecrets, NativeSecretStore, SecretError, SecretOptions,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 #[derive(Default)]
@@ -124,7 +124,8 @@ impl exact_app::__private::App for AppleServicesApp {
                         timed_out,
                         r1 != r2,
                         now_ok
-                    )))
+                    ))
+                    .into())
                 }
                 "life_check" => {
                     let mut stream = exact_app::life();
@@ -137,7 +138,8 @@ impl exact_app::__private::App for AppleServicesApp {
                     Ok(exact_app::__private::Value::Text(format!(
                         "{rem}:{ev1:?}:{ev2:?}:{ev3:?}:{:?}",
                         life::state()
-                    )))
+                    ))
+                    .into())
                 }
                 "secrets_check" => {
                     // 96 KiB secret (> app.ts's 64 KiB cap) + options + denied key + hardware keys.
@@ -167,7 +169,8 @@ impl exact_app::__private::App for AppleServicesApp {
                         !sig.is_empty(),
                         String::from_utf8_lossy(&pt),
                         s1 == s2 && s1.len() == 32
-                    )))
+                    ))
+                    .into())
                 }
                 "files_check" => {
                     let dirs = files::dirs().await?;
@@ -195,7 +198,8 @@ impl exact_app::__private::App for AppleServicesApp {
                     handle.close();
                     Ok(exact_app::__private::Value::Text(format!(
                         "asset={asset}:io={read_back}:watch={changed}:picked={picked_text}"
-                    )))
+                    ))
+                    .into())
                 }
                 "bg_check" => {
                     let avail = background::availability().await?;
@@ -208,15 +212,15 @@ impl exact_app::__private::App for AppleServicesApp {
                     .await?;
                     background::request("sync", &background::RequestSpec::default()).await?;
                     background::unregister("sync").await?;
-                    Ok(exact_app::__private::Value::Text(avail.lifetime))
+                    Ok(exact_app::__private::Value::Text(avail.lifetime).into())
                 }
                 "bg_wake" => {
                     exact_app::sleep(Duration::from_millis(5)).await;
-                    Ok(exact_app::__private::Value::Text("bg-ran".into()))
+                    Ok(exact_app::__private::Value::Text("bg-ran".into()).into())
                 }
                 "bg_hang" => {
                     exact_app::sleep(Duration::from_secs(60)).await;
-                    Ok(exact_app::__private::Value::Text("never".into()))
+                    Ok(exact_app::__private::Value::Text("never".into()).into())
                 }
                 _ => {
                     let _ = (args, this.life_log.get());
@@ -258,7 +262,7 @@ fn ask_text(carrier: &Carrier, source: &str) -> String {
         },
     );
     let bytes = rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
-    Value::from_bytes(&bytes)
+    Value::from_bytes(bytes.bytes())
         .unwrap()
         .as_str()
         .unwrap()
@@ -410,7 +414,7 @@ fn apple_host_services_timers_life_secrets_files_and_headless_background() {
     });
     on_expire();
     let life_ans = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
-    let life_text = Value::from_bytes(&life_ans)
+    let life_text = Value::from_bytes(life_ans.bytes())
         .unwrap()
         .as_str()
         .unwrap()
@@ -431,7 +435,10 @@ fn apple_host_services_timers_life_secrets_files_and_headless_background() {
         None,
     )
     .unwrap();
-    assert_eq!(Value::from_bytes(&bg_out).unwrap().as_str(), Some("bg-ran"));
+    assert_eq!(
+        Value::from_bytes(bg_out.bytes()).unwrap().as_str(),
+        Some("bg-ran")
+    );
 
     let cancel = BackgroundCancel::new();
     let cancel_t = cancel.clone();

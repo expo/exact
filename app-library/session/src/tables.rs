@@ -2,9 +2,9 @@
 //! compiled app libraries (`app.rs`, LLP 1279 D4). Calls owned by `app.ts` are never passed here.
 
 use exact_library_carrier::Table;
-use exact_plan::bytes::Reader;
 use exact_plan::Plan;
-use exact_slab::{flat_list_layout, ColKind, RowLayout, SlabWriter};
+use exact_plan::bytes::Reader;
+use exact_slab::{ColKind, RowLayout, SlabWriter, flat_list_layout};
 use std::collections::BTreeMap;
 
 const MAX_SKIP_DEPTH: u32 = 64;
@@ -102,7 +102,7 @@ fn read_table(r: &mut Reader<'_>, source: &str, layout: &RowLayout) -> Result<Ta
         r.u32()
             .map_err(|_| format!("truncated flat table list for `{source}`"))? as usize;
     let mut writer = SlabWriter::new(layout, row_count)
-        .ok_or_else(|| "flat table exceeds 16 MiB limit".to_owned())?;
+        .ok_or_else(|| "flat table exceeds 4 GiB IBSL v1 format limit".to_owned())?;
 
     let cols = layout.cols.len();
     for row_idx in 0..row_count {
@@ -174,7 +174,7 @@ fn read_table(r: &mut Reader<'_>, source: &str, layout: &RowLayout) -> Result<Ta
                         ));
                     }
                     if !writer.write_str_bytes(row_idx, col.offset, bytes) {
-                        return Err("flat table exceeds 16 MiB limit".to_owned());
+                        return Err("flat table exceeds 4 GiB IBSL v1 format limit".to_owned());
                     }
                 }
                 _ => {
@@ -186,7 +186,7 @@ fn read_table(r: &mut Reader<'_>, source: &str, layout: &RowLayout) -> Result<Ta
         }
     }
 
-    let (words, total) = writer.finish();
+    let (words, total) = writer.finish_words();
     Ok(Table::from_words(words, total))
 }
 
@@ -300,19 +300,19 @@ mod tests {
             .map(|_| Value::record(vec![Value::Number(1.0)]))
             .collect();
         let huge_bytes = Value::list(vec![Value::list(huge_rows)]).to_bytes();
-        let err = split_call_args("check", &layouts["check"], &huge_bytes)
-            .err()
-            .expect("oversized list refused");
-        assert!(err.contains("16 MiB"), "{err}");
+        let (_, tables) = split_call_args("check", &layouts["check"], &huge_bytes)
+            .expect("native hosts accept tables larger than 16 MiB");
+        assert_eq!(tables.len(), 1);
+        assert!(tables[0].bytes().len() > exact_slab::WASM_MAX_BYTES);
     }
 
     #[test]
     fn libraries_take_wakes_and_fails_bad_list_and_leaves_ts_sources_untouched() {
-        use crate::{abi, AppLibraries, Libraries, NoNetwork};
+        use crate::{AppLibraries, Libraries, NoNetwork, abi};
         use exact_engine_api::{Call, CallFailureKind, Reply as EngineReply};
         use std::sync::{
-            atomic::{AtomicUsize, Ordering},
             Arc,
+            atomic::{AtomicUsize, Ordering},
         };
 
         extern "C" fn stub_open(_: *const abi::Host) -> *mut core::ffi::c_void {
@@ -356,6 +356,7 @@ mod tests {
                     turn: stub_turn,
                     release: stub_noop,
                     close: stub_noop,
+                    drop_view: None,
                 };
                 (exports, SyncLib(lib))
             });

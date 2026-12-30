@@ -12,6 +12,7 @@ type TextLine = { rawValue: string, boundingBox: VisionBox }
 type DetectedText = { lines: TextLine[], width: number, height: number }
 
 module:
+  async cropImage(image: string, crop: VisionBox) -> string
   async detectBarcodes(image: string, formats: string[]?) -> DetectedBarcodes
   async detectFaces(image: string, maxDetectedFaces: int?) -> DetectedFaces
   async detectText(image: string) -> DetectedText

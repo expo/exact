@@ -3,11 +3,10 @@
 
 #![cfg(all(target_os = "macos", feature = "timers", feature = "secrets"))]
 
-use exact_app::{secrets, Error};
+use exact_app::{Error, secrets};
 use exact_library_session::{
-    abi,
+    Carrier, Library, NoNetwork, abi,
     services::{NativeSecretBackend, OsTimerBackend, ServiceBundle},
-    Carrier, Library, NoNetwork,
 };
 use exact_plan::Value;
 use exact_service_secrets::native::{
@@ -16,7 +15,7 @@ use exact_service_secrets::native::{
 use std::collections::BTreeSet;
 use std::ffi::c_void;
 use std::ptr::null;
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -34,11 +33,11 @@ impl exact_app::__private::App for BenchApp {
             match source.as_str() {
                 "sleep5" => {
                     exact_app::sleep(Duration::from_millis(5)).await;
-                    Ok(exact_app::__private::Value::Unit)
+                    Ok(exact_app::__private::Value::Unit.into())
                 }
                 "read_secret" => {
                     let bytes = secrets::read("bench_key").await?.unwrap_or_default();
-                    Ok(exact_app::__private::Value::Number(bytes.len() as f64))
+                    Ok(exact_app::__private::Value::Number(bytes.len() as f64).into())
                 }
                 other => Err(Error::code("E_UNKNOWN", other)),
             }
@@ -279,11 +278,7 @@ impl LegacyMacKeychain {
             CFRelease(acc);
             CFRelease(svc);
         }
-        if status == 0 {
-            Ok(())
-        } else {
-            Err(status)
-        }
+        if status == 0 { Ok(()) } else { Err(status) }
     }
     fn raw_delete(&self, acct: &str) -> Result<(), i32> {
         let svc = Self::cf_str(&self.service);

@@ -1,7 +1,7 @@
 //! The Swift hop of a saved reply against a server in this process. The caller owns the one
 //! sender library, whose app keeps its files in `home`.
 use crate::url_session::tests::{accept, read_head};
-use crate::url_session::{upload::tests::footprint, HttpCalls, Sender};
+use crate::url_session::{HttpCalls, Sender, upload::tests::footprint};
 use exact_service_authority::CapSecSession;
 use exact_service_http::download::Download;
 use exact_service_http::{CarrierError, ExactHttpCarrier};

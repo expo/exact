@@ -28,7 +28,7 @@ use exact_engine_api::*;
 use exact_engine_selected::Interim;
 #[cfg(not(exact_core_no_std))]
 use exact_loader::Exchange;
-use exact_loader::{faults::Faults, Loaded};
+use exact_loader::{Loaded, faults::Faults};
 use exact_scene::{Array, Header, Metrics, Revision, Target};
 #[cfg(not(exact_core_no_std))]
 mod running;
@@ -780,7 +780,7 @@ pub unsafe extern "C" fn exact_session_orientationlock(
 #[cfg(any(exact_event_streams, feature = "event-streams", test))]
 pub mod streams;
 #[cfg(any(exact_event_streams, feature = "event-streams", test))]
-pub use streams::{exact_session_stream_input, exact_session_take_streams, StreamEmit};
+pub use streams::{StreamEmit, exact_session_stream_input, exact_session_take_streams};
 #[cfg(any(exact_sounds, not(exact_core_product)))]
 #[path = "sounds.rs"]
 pub mod sounds;
@@ -916,6 +916,57 @@ session_entries!(
     Session,
     any(not(feature = "captured-archive"), exact_apple_canvas)
 );
+
+/// # Safety
+/// The calling window owns the live session.
+#[cfg(all(exact_leave_reply, not(exact_apple_canvas)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_session_departure(raw: *mut c_void) -> u64 {
+    let session = &*raw.cast::<SessionState<CoreEngine>>();
+    session
+        .engine
+        .as_ref()
+        .and_then(|s| s.engine.departure_ticket())
+        .unwrap_or(0)
+}
+
+/// # Safety
+/// The calling window owns the live session exclusively.
+#[cfg(all(exact_leave_reply, not(exact_apple_canvas)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_session_answer_departure(
+    raw: *mut c_void,
+    ticket: u64,
+    discard: bool,
+    #[cfg(exact_host_appkit)] saved: bool,
+) -> bool {
+    #[cfg(not(exact_host_appkit))]
+    let saved = false;
+    let answer = departure_answer(discard, saved);
+    let session = &mut *raw.cast::<SessionState<CoreEngine>>();
+    let settle = session.settler();
+    let result = session.engine().and_then(|s| {
+        let verdict = s.engine.answer_departure(ticket, answer);
+        if verdict == Verdict::Dropped {
+            return Ok(());
+        }
+        settle(s);
+        match verdict {
+            Verdict::Accepted => Ok(()),
+            other => Err(s.engine.turn_error(other)),
+        }
+    });
+    session.record(result)
+}
+
+#[cfg(all(exact_leave_reply, not(exact_apple_canvas)))]
+pub fn departure_answer(discard: bool, saved: bool) -> DepartureAnswer {
+    match (discard, saved) {
+        (true, false) => DepartureAnswer::Discard,
+        (false, true) => DepartureAnswer::Saved,
+        _ => DepartureAnswer::KeepEditing,
+    }
+}
 
 #[cfg(test)]
 mod snapshot_tests;
@@ -1210,7 +1261,7 @@ pub unsafe extern "C" fn exact_mac_window_page(
 pub use exact_core_engine::RowPairConfig;
 #[cfg(all(exact_native, not(exact_core_no_std)))]
 #[doc(hidden)]
-pub use exact_core_engine::{ends_held_state, GONE};
+pub use exact_core_engine::{GONE, ends_held_state};
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub use exact_core_engine::{
@@ -1280,11 +1331,11 @@ pub unsafe extern "C" fn exact_session_image_sizes(
 }
 
 #[cfg(not(exact_core_no_std))]
-pub use exact_core_engine::{Lifecycle, LifecyclePublisher, DEFAULT_VIEWPORT};
-#[cfg(exact_native)]
-pub use exact_core_plan::lists::{ACROSS as LIST_STRIP, SECTION_REORDER};
+pub use exact_core_engine::{DEFAULT_VIEWPORT, Lifecycle, LifecyclePublisher};
 #[cfg(exact_host_appkit)]
 pub use exact_core_plan::ListRows;
+#[cfg(exact_native)]
+pub use exact_core_plan::lists::{ACROSS as LIST_STRIP, SECTION_REORDER};
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub mod captured_session;
@@ -1325,6 +1376,12 @@ pub type ExactReorderVisit = unsafe extern "C" fn(
     emit: Option<ExactReorderRowEmit>,
 );
 
+#[cfg(any(
+    feature = "actor-sockets",
+    all(feature = "data-actor", any(exact_app_socket, test))
+))]
+#[path = "mac_calls/sockets.rs"]
+pub mod actor_sockets;
 #[cfg(all(
     target_vendor = "apple",
     any(exact_app_secrets, exact_live_queries, exact_app_library_secrets)

@@ -933,3 +933,20 @@ fn equal_actions_wrap_when_either_native_button_outgrows_its_half() {
         }
     }
 }
+
+#[test]
+fn a_view_box_joined_by_signs_keeps_its_ratio() {
+    let (mut engine, scene) = open_intrinsic(
+        r#"component App:
+  view:
+    column width=120 align-items="flex-start":
+      svg testId="spaced" width=120 viewBox="-5 -5 24 12"
+      svg testId="joined" width=120 viewBox="-5-5 24 12"
+      svg testId="points" width=120 viewBox=".5.5 24 12"
+"#,
+    );
+    for id in ["spaced", "joined", "points"] {
+        let (_, _, width, height) = node_frame(&mut engine, &scene, id);
+        assert_eq!((width, height), (120., 60.), "{id}");
+    }
+}

@@ -10,11 +10,11 @@ use exact_js_ibex::IbexAppCarrier;
 use std::sync::Arc;
 #[cfg(exact_live_queries)]
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Mutex,
+    atomic::{AtomicBool, Ordering},
 };
 use std::{
-    ffi::{c_char, c_void, CStr},
+    ffi::{CStr, c_char, c_void},
     slice,
     sync::mpsc,
     thread,
@@ -208,7 +208,7 @@ mod library;
 #[cfg(feature = "data-actor")]
 pub(crate) mod actor;
 #[cfg(all(feature = "data-actor", any(exact_app_socket, test)))]
-mod sockets;
+use crate::actor_sockets as sockets;
 
 enum Request {
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
@@ -523,7 +523,7 @@ impl Worker {
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    return Err("Mac app worker stopped".into())
+                    return Err("Mac app worker stopped".into());
                 }
             };
         }

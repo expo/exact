@@ -1,4 +1,4 @@
-# test: exact-core-layout fresh a_promoted_child_publishes_its_rectangle_in_its_own_viewport
+# test: exact-core-layout all fresh::a_promoted_child_publishes_its_rectangle_in_its_own_viewport
 # expect: width: 0, height: 0
 --- a/engine/core-layout/src/unmount.rs
 +++ b/engine/core-layout/src/unmount.rs

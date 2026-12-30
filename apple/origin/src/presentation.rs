@@ -26,6 +26,8 @@ pub(super) struct Presentation {
     started: exact_origin_start::Started<OriginEngine, EditDoor>,
     #[cfg(exact_native)]
     identity: ShownIdentity,
+    #[cfg(feature = "app-modules")]
+    modules: Box<ModuleCalls>,
     error: String,
     output: Vec<u8>,
     #[cfg(any(test, feature = "timer"))]
@@ -90,6 +92,8 @@ impl Presentation {
             #[cfg(exact_native)]
             identity: started.engine.0.shown_identity(),
             started,
+            #[cfg(feature = "app-modules")]
+            modules: Box::default(),
             error: String::new(),
             output: Vec::new(),
             #[cfg(any(test, feature = "timer"))]
@@ -329,6 +333,11 @@ impl Presentation {
         engine.forget_turns(engine.next_turn_index());
     }
 
+    #[cfg(any(test, exact_restoration_state))]
+    fn can_save_window(&self) -> bool {
+        true
+    }
+
     fn shown(&mut self) -> Result<&mut ViewEngine, String> {
         Ok(&mut self.started.engine.0)
     }
@@ -354,31 +363,73 @@ macro_rules! entry {
     };
 }
 
-include!("../../src/origin_view.rs");
+#[cfg(feature = "app-modules")]
+type ModuleCalls = exact_apple_session::app_modules::Pending<
+    <exact_apple_session::CoreEngine as Engine>::Capability,
+>;
 
-#[cfg(any(test, exact_restoration_state))]
-entry!(exact_origin_view_export_nav(s, len: *mut usize) -> *const u8 {
-    *len = 0;
-    let Some(record) = s.started.engine.0.engine().export_nav_snapshot() else {
-        return ptr::null();
-    };
-    s.output = record;
-    *len = s.output.len();
-    s.output.as_ptr()
-});
+#[cfg(feature = "app-modules")]
+mod modules {
+    use super::*;
+    use exact_apple_session::app_modules::{provider_reply, Cancel, Receive};
 
-#[cfg(any(test, exact_restoration_state))]
-entry!(exact_origin_view_restore_nav(s, bytes: *const u8, len: usize) -> bool {
-    if bytes.is_null() || len == 0 {
-        return false;
+    impl Presentation {
+        // A sample can write rows, and a timer can commit even when it cancels
+        // the sample. Settle those turns before taking more calls.
+        fn module_turn<T>(
+            &mut self,
+            run: impl FnOnce(&mut ModuleCalls, &mut exact_apple_session::CoreEngine) -> T,
+        ) -> (T, bool) {
+            let engine = &mut self.started.engine.0;
+            let before = engine.next_turn_index();
+            let result = run(&mut self.modules, engine.engine_mut());
+            engine.settle(before);
+            let changed = before != engine.next_turn_index();
+            self.post_released();
+            self.prune();
+            (result, changed)
+        }
     }
-    s.call(|engine| {
-        let before = engine.next_turn_index();
-        let result = engine.engine_mut().restore_nav_snapshot(slice::from_raw_parts(bytes, len));
-        engine.settle(before);
-        result
-    }).is_some()
-});
+
+    entry!(exact_origin_modules_take(s, owner: *mut c_void, activated: bool, receive: Receive, cancel: Cancel) -> () {
+        if s.started.engine.0.collection_opening() {
+            return;
+        }
+        let (notices, _) = s.module_turn(|calls, engine| calls.collect(engine, activated));
+        for notice in notices {
+            notice.send(owner, receive, cancel);
+        }
+    });
+
+    entry!(exact_origin_modules_live(s, ticket: u64) -> bool {
+        s.modules.accepts(s.started.engine.0.engine(), ticket)
+    });
+
+    entry!(exact_origin_modules_issuer(s, ticket: u64, len: &mut usize) -> *const u8 {
+        let name = s.modules.issuer(s.started.engine.0.engine(), ticket);
+        *len = name.map_or(0, str::len);
+        name.map_or(ptr::null(), str::as_ptr)
+    });
+
+    entry!(exact_origin_modules_retire(s, ticket: u64) -> bool {
+        s.module_turn(|calls, engine| calls.retire(engine, ticket)).0
+    });
+
+    entry!(exact_origin_modules_publish(s, ticket: u64, bytes: *const u8, len: usize, take: &mut bool) -> bool {
+        let (accepted, changed) = s.module_turn(|calls, engine| {
+            !bytes.is_null() && calls.publish(engine, ticket, slice::from_raw_parts(bytes, len)) == Verdict::Accepted
+        });
+        *take = accepted || changed;
+        accepted
+    });
+
+    entry!(exact_origin_modules_reply(s, ticket: u64, success: bool, bytes: *const u8, len: usize) -> bool {
+        let body = if bytes.is_null() { &[] } else { slice::from_raw_parts(bytes, len) };
+        s.module_turn(|calls, engine| calls.complete(engine, ticket, provider_reply(success, body))).1
+    });
+}
+
+include!("../../src/origin_view.rs");
 
 #[cfg(exact_widget_values)]
 entry!(exact_origin_view_widget_values(s, names: *const u8, len: usize, text: *mut *const u8, size: *mut usize) -> i32 {

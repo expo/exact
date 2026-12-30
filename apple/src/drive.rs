@@ -1,6 +1,6 @@
 //! Development commands carry fixtures in process through the same loader as a transport.
 use super::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Parse development/transport fixture rows from JSON text (`P11`).
 #[doc(hidden)]

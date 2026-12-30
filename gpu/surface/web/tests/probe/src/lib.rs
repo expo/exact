@@ -109,6 +109,9 @@ impl Surface for Probe {
                     held(k.modifiers)
                 )
             }
+            Input::Edit(Edit::Compose { text, marked }) => format!("draft {text} {marked:?}"),
+            Input::Edit(Edit::Commit(text)) => format!("commit {text}"),
+            Input::Edit(edit) => format!("{edit:?}"),
             Input::Visibility(visible) => format!("visible {visible}"),
             Input::Focus(focused) => format!("focus {focused}"),
             Input::Message(message) => {
@@ -152,6 +155,7 @@ impl Surface for Probe {
             return Ok(Next::Rest);
         }
         let woken = self.woken.load(Ordering::Relaxed);
+        self.waker.set_text_cursor([40.0, 30.0], 20.0);
         gpu.pass([self.tint, if woken { 1.0 } else { 0.0 }, 0.0, 1.0], |_| {})?;
         Ok(self.next)
     }

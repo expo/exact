@@ -1,14 +1,6 @@
 //! The refusal and its semantic exemptions, through the compiler's diagnostic path.
-use std::path::{Path, PathBuf};
-
-// Both this module and behavior::read_after_write run in the same process.
-fn scratch(name: &str) -> PathBuf {
-    let suite = module_path!().replace("::", ".");
-    std::env::temp_dir().join(format!(
-        "read-after-write-{name}-{}-{suite}",
-        std::process::id()
-    ))
-}
+use crate::folder::Folder;
+use std::path::Path;
 
 #[test]
 fn every_read_after_write_shape_has_a_positive_and_negative_fixture() {
@@ -71,14 +63,12 @@ fn every_read_is_reported_beyond_the_ordinary_diagnostic_cap() {
         source += &format!("    let value{i} = count\n");
     }
     source += "  view\n    text count\n";
-    let dir = scratch("cap");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, source).unwrap();
     let errors = contract::compile_path_all(&path, false)
         .err()
         .expect("refused");
-    std::fs::remove_dir_all(dir).unwrap();
     assert_eq!(errors.len(), 30);
     assert!(errors
         .iter()
@@ -92,14 +82,12 @@ fn an_assignment_and_a_read_are_reported_once_however_many_actions_reach_them() 
         source += &format!("  action key{i}\n    go()\n");
     }
     source += "  view\n    column\n      text label\n";
-    let dir = scratch("paths");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, source).unwrap();
     let errors = contract::compile_path_all(&path, false)
         .err()
         .expect("refused");
-    std::fs::remove_dir_all(dir).unwrap();
     let lines: Vec<_> = errors.iter().map(|e| e.span.line).collect();
     assert_eq!(lines, [7, 8]);
     for error in &errors {
@@ -148,8 +136,7 @@ fn the_message_names_transitive_derives_and_both_sides_of_calls() {
 
 #[test]
 fn a_read_in_another_file_names_its_write_and_call_in_the_root_file() {
-    let dir = scratch("files");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let dir = std::fs::canonicalize(&dir).unwrap();
     let helper = dir.join("helper.contract");
     let app = dir.join("app.contract");
@@ -164,7 +151,6 @@ fn a_read_in_another_file_names_its_write_and_call_in_the_root_file() {
     assert_eq!(error.related[0].file.as_deref(), Some(app.as_path()));
     assert_eq!(error.related[0].span.line, 6);
     assert!(error.message.contains("action `show`"));
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

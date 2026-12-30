@@ -48,6 +48,7 @@ const DATA_MARKERS: &[&str] = &[
     "window-item",
     "window-pos",
     "world-cursor",
+    "world-focused",
     "world-options",
     "world-pressed",
     ACTIVE_SITE_WORD,

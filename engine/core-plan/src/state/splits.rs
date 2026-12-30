@@ -265,6 +265,8 @@ impl SavedPane {
 #[derive(Clone, Default)]
 pub(super) struct Departure {
     pub(super) visits: Vec<u64>,
+    pub(super) target: Option<Value>,
+    pub(super) ticket: u64,
     pub(super) withheld: bool,
 }
 
@@ -416,6 +418,31 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         self.departure().map_or(&[], |d| &d.visits)
     }
 
+    #[cfg(exact_confirm_leave)]
+    pub fn departure_ticket(&self) -> Option<u64> {
+        let request = self.departure()?;
+        request.target.as_ref().map(|_| request.ticket)
+    }
+
+    /// Consume the saved router before attempting the move, even if settlement fails.
+    #[cfg(exact_confirm_leave)]
+    pub fn take_departure(&mut self, ticket: u64) -> Option<Value> {
+        let request = self
+            .state
+            .as_mut()?
+            .split_saved_styles
+            .requests
+            .as_mut()?
+            .departure
+            .as_mut()?;
+        if request.ticket != ticket {
+            return None;
+        }
+        request.visits.clear();
+        request.withheld = false;
+        request.target.take()
+    }
+
     /// Only the turn that proposed the move skips publication.
     #[cfg(exact_confirm_leave)]
     pub fn move_withheld(&self) -> bool {
@@ -493,8 +520,19 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         entering: &[SlotId],
         bars: impl Iterator<Item = (SlotId, Option<bool>, Option<SlotId>)>,
     ) -> Result<bool, exact_core::CoreVerdict> {
+        self.set_navigation_coverage_with_resize(leaving, entering, bars)
+            .map(|(changed, _)| changed)
+    }
+
+    /// Report whether layout ran and whether it also changed a controller allocation.
+    pub fn set_navigation_coverage_with_resize(
+        &mut self,
+        leaving: &[SlotId],
+        entering: &[SlotId],
+        bars: impl Iterator<Item = (SlotId, Option<bool>, Option<SlotId>)>,
+    ) -> Result<(bool, bool), exact_core::CoreVerdict> {
         let mut updates = Vec::new();
-        let mut changed = !leaving.is_empty() || !entering.is_empty();
+        let mut resized = false;
         if let Some(state) = self.state.as_ref() {
             for (slot, bar, scroll) in bars {
                 let Some(pane) = state.split_saved_styles.saved.get(&slot) else {
@@ -515,10 +553,11 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
                     ..pane.policy
                 };
                 let resize = next.set_owner(Some(owner.with_title_scroll(scroll)), policy);
-                changed |= resize;
+                resized |= resize;
                 updates.push((slot, next, resize, pane.overrides()));
             }
         }
+        let changed = resized || !leaving.is_empty() || !entering.is_empty();
         if changed {
             self.core.turn(|turn| {
                 for &id in leaving {
@@ -541,7 +580,7 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
                 state.split_saved_styles.saved.insert(slot, pane);
             }
         }
-        Ok(changed)
+        Ok((changed, resized))
     }
 
     /// The provider supplies only a width. Inset readers still use the enclosing owner's edges.
@@ -975,7 +1014,7 @@ pub(super) fn route_columns(
     }) else {
         return Ok(());
     };
-    let Some(router) = routes.router(router_value) else {
+    let Some(router) = routes.router_rc(router_value) else {
         return Ok(());
     };
     let depth = router.tabs.iter().map(|tab| tab.stack.len()).sum::<usize>();

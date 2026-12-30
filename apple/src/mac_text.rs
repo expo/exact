@@ -1,8 +1,8 @@
 // A list replacement creates new measured leaves even for labels whose text and
 // resolved metrics match a previous row. Keep short single-run answers in the
 // window that owns the CoreText callback. LLP 1252 §7.
-use exact_scene::text::{AxisOffer, Measurement, Paragraph, StyledPlatform};
 use exact_scene::Metrics;
+use exact_scene::text::{AxisOffer, Measurement, Paragraph, StyledPlatform};
 use std::cell::RefCell;
 
 const BUCKETS: usize = 128;

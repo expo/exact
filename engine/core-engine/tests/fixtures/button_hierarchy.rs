@@ -1,6 +1,6 @@
 #[path = "button_core.rs"]
 mod button_core;
-use exact_scene::{flag, Label, Role, Snapshot, Text};
+use exact_scene::{Label, Role, Snapshot, Text, flag};
 
 pub const PRESSES: [&str; 8] = [
     "btn-a",

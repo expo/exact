@@ -142,6 +142,8 @@ pub(super) fn invalidate(edit: &FieldEdit) -> u64 {
 // X11 can deliver the loss of PRIMARY for the deleted range after the
 // same entry has selected its replacement. A new gesture, owner or edit
 // always takes precedence over that one pending selection.
+// The loss is already queued here, and events run before `HIGH_IDLE`. GTK
+// draws after it, so no frame shows the entry without its selection.
 pub(super) fn selection(text: &Text, edit: &Rc<FieldEdit>) {
     let version = invalidate(edit);
     if text.selection_bounds().is_none()
@@ -156,9 +158,9 @@ pub(super) fn selection(text: &Text, edit: &Rc<FieldEdit>) {
     let ends = [text.selection_bound(), text.position()];
     let weak = Rc::downgrade(edit);
     let widget = text.downgrade();
-    glib::idle_add_local_once(move || {
+    let restore = move || {
         let (Some(edit), Some(text)) = (weak.upgrade(), widget.upgrade()) else {
-            return;
+            return glib::ControlFlow::Break;
         };
         if edit.selection.get() == version
             && edit.focus_serial.get() == focus
@@ -173,7 +175,9 @@ pub(super) fn selection(text: &Text, edit: &Rc<FieldEdit>) {
         {
             text.select_region(ends[0], ends[1]);
         }
-    });
+        glib::ControlFlow::Break
+    };
+    glib::idle_add_local_full(glib::Priority::HIGH_IDLE, restore);
 }
 
 pub(super) fn watch(native: &Native, edit: &Rc<FieldEdit>) {

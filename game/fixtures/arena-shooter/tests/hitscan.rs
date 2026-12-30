@@ -1,9 +1,8 @@
 //! Brute-force binary64 slab, finite-cylinder and hemisphere intersections.
-mod support;
+use crate::support::*;
 use exact_game_arena_shooter::{arena, weapons, Fighter, Mode};
 use exact_game_core::{math::Vec3, Entity, Transform, World};
 use exact_game_physics_3d::{MotionKind, RigidBody3D};
-use support::*;
 
 type V = [f64; 3];
 fn wide(v: Vec3) -> V {

@@ -99,7 +99,11 @@ pub(crate) fn compile_mapped(
         "Use Browser in a standalone app without collections.");
     reject_if!(origin && local::has_calls(plan) =>
         "macOS Origin collections cannot run app-owned Swift calls yet");
-    reject_if!(origin && (has_ts || config.store) =>
+    let account_actor = origin
+        && map
+            .and_then(|map| map.admitted_manifest())
+            .is_some_and(|(manifest, _)| !manifest.data_actor().is_empty());
+    reject_if!(origin && (has_ts && !account_actor || config.store) =>
         "macOS Origin collections cannot run an app.ts or store.rs worker. Use an ordinary plan for app calls.");
     let signatures = widgets
         .filter(|w| w.has_refresh())
@@ -226,8 +230,11 @@ pub(crate) fn compile_mapped(
         direct_surface.as_ref(),
     )
     .map_err(|error| app_refusal(dir, error))?;
-    exact_apple_tool::build::admit_kept("macOS", &bytes, &reserved, &actor)
+    exact_apple_tool::build::admit_kept("macOS", &bytes, &reserved)
         .map_err(|why| format!("app.ts: {why}"))?;
+    if account_actor {
+        exact_apple_tool::build::admit_account_actor(dir, &bytes)?;
+    }
     let uses_direct = config.app_code && exact_apple_tool::build::app_direct(Some(&bytes));
     Ok(Provider {
         ibc: (!sources.is_empty()).then_some(bytes),
@@ -374,6 +381,9 @@ void exact_mac_calls_close(void *);
         return;
     }
     if !calls {
+        if archive.app_socket {
+            header.push_str(exact_apple_tool::build::APP_SOCKET_HEADER);
+        }
         swift.push_str("@inline(__always) func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool { true }\n");
         swift_sources!(swift; archive.app_modules => ["@MainActor func pumpMacCalls(_ host: SessionView) { host.pumpAppModules() }\n"]
             else "@inline(__always) func pumpMacCalls(_ host: SessionView) {}\n");

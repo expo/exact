@@ -1,4 +1,4 @@
-use exact_core_plan::{literal_text, node_bindings, BindingKey};
+use exact_core_plan::{BindingKey, literal_text, node_bindings};
 use exact_plan::Plan;
 use exact_schema::{NodeType, PropId};
 use std::collections::BTreeSet;

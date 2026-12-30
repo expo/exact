@@ -25,6 +25,7 @@ fn main() {
     }
     println!("cargo:rustc-check-cfg=cfg(exact_box_transforms)");
     product::marked("exact_native_slots", product::code_links::NATIVE_SLOTS);
+    product::marked("exact_theme_modes", product::code_links::THEME_MODES);
     println!("cargo:rustc-check-cfg=cfg(exact_destructive_button)");
     println!("cargo:rustc-check-cfg=cfg(exact_split_detail_bar)");
     println!("cargo:rustc-check-cfg=cfg(exact_header_default)");
@@ -72,6 +73,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_file_error)");
     println!("cargo:rustc-check-cfg=cfg(exact_file_folders)");
     println!("cargo:rustc-check-cfg=cfg(exact_file_photos)");
+    println!("cargo:rustc-check-cfg=cfg(exact_android_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_link_drags)");
     println!("cargo:rustc-check-cfg=cfg(exact_drag_results)");
@@ -81,6 +83,7 @@ fn main() {
     }
     println!("cargo:rustc-check-cfg=cfg(exact_paste)");
     println!("cargo:rustc-check-cfg=cfg(exact_paste_html)");
+    println!("cargo:rustc-check-cfg=cfg(exact_paste_items)");
     println!("cargo:rustc-check-cfg=cfg(exact_composition)");
     println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
     println!("cargo:rustc-check-cfg=cfg(exact_audio_level)");
@@ -201,6 +204,10 @@ fn main() {
     let product = enabled("CORE_PRODUCT");
     let development = env::var_os("CARGO_FEATURE_DEVELOPMENT").is_some();
     let general = !no_std && !product;
+    println!("cargo:rustc-check-cfg=cfg(exact_world_motion)");
+    if general || enabled("APPLE_WORLD") || enabled("ANDROID_WORLD") {
+        println!("cargo:rustc-cfg=exact_world_motion");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_live_streams)");
     let streams = development || env::var_os("CARGO_FEATURE_EVENT_STREAMS").is_some();
     if (general && streams) || enabled("EVENT_STREAMS") {
@@ -253,6 +260,7 @@ fn main() {
         }
         println!("cargo:rustc-cfg=exact_paste");
         println!("cargo:rustc-cfg=exact_paste_html");
+        println!("cargo:rustc-cfg=exact_paste_items");
     }
     if general {
         if enabled("NATIVE") && !uikit && !enabled("NO_SCENE_COLOURS") {

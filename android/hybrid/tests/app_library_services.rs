@@ -2,15 +2,14 @@
 #![cfg(exact_app_library)]
 
 use exact_android::library_services::{
-    compose_android_services, run_android_background_task, AndroidBackgroundHooks,
-    ANDROID_BEGIN_BG_TASK_REFUSAL,
+    ANDROID_BEGIN_BG_TASK_REFUSAL, AndroidBackgroundHooks, compose_android_services,
+    run_android_background_task,
 };
-use exact_app::{background, files, life, secrets, Error, Instant};
+use exact_app::{Error, Instant, background, files, life, secrets};
 use exact_library_session::{
-    abi,
+    Carrier, Library, LifeEvent, NoNetwork, abi,
     background::BackgroundCancel,
     services::{NativeFileBackend, NativeSecretBackend},
-    Carrier, Library, LifeEvent, NoNetwork,
 };
 use exact_plan::Value;
 use exact_service_files::{
@@ -21,7 +20,7 @@ use exact_service_secrets::native::{
     GrantedSecrets, NativeSecretStore, SecretError, SecretOptions,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 #[derive(Default)]
@@ -97,20 +96,21 @@ impl exact_app::__private::App for AndroidServicesApp {
                         "{}:{}",
                         t0.elapsed() >= Duration::from_millis(7),
                         r1 != r2
-                    )))
+                    ))
+                    .into())
                 }
                 "life_refuses_bg_task" => {
                     let err = life::begin_background_task("sync").await.unwrap_err();
-                    Ok(exact_app::__private::Value::Text(format!(
-                        "{}:{}",
-                        err.code, err.message
-                    )))
+                    Ok(
+                        exact_app::__private::Value::Text(format!("{}:{}", err.code, err.message))
+                            .into(),
+                    )
                 }
                 "life_stream" => {
                     let mut s = exact_app::life();
                     let a = s.next().await.unwrap();
                     let b = s.next().await.unwrap();
-                    Ok(exact_app::__private::Value::Text(format!("{a:?}:{b:?}")))
+                    Ok(exact_app::__private::Value::Text(format!("{a:?}:{b:?}")).into())
                 }
                 "secrets" => {
                     let big = vec![0x5Au8; 80 * 1024];
@@ -127,7 +127,8 @@ impl exact_app::__private::App for AndroidServicesApp {
                         read.len(),
                         !sig.is_empty(),
                         s1 == s2 && s1.len() == 32
-                    )))
+                    ))
+                    .into())
                 }
                 "files" => {
                     let dirs = files::dirs().await?;
@@ -139,7 +140,8 @@ impl exact_app::__private::App for AndroidServicesApp {
                     Ok(exact_app::__private::Value::Text(format!(
                         "has_dirs={}:asset={asset}:fd={fd}",
                         dirs.data.exists()
-                    )))
+                    ))
+                    .into())
                 }
                 "bg" => {
                     let avail = background::availability().await?;
@@ -150,9 +152,9 @@ impl exact_app::__private::App for AndroidServicesApp {
                             .requires_network(true),
                     )
                     .await?;
-                    Ok(exact_app::__private::Value::Text(avail.lifetime))
+                    Ok(exact_app::__private::Value::Text(avail.lifetime).into())
                 }
-                "bg_wake" => Ok(exact_app::__private::Value::Text("workmanager-ran".into())),
+                "bg_wake" => Ok(exact_app::__private::Value::Text("workmanager-ran".into()).into()),
                 _ => Err(Error::code("E_UNKNOWN", source)),
             }
         })
@@ -190,7 +192,7 @@ fn ask(carrier: &Carrier, source: &str) -> String {
         },
     );
     let bytes = rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
-    Value::from_bytes(&bytes)
+    Value::from_bytes(bytes.bytes())
         .unwrap()
         .as_str()
         .unwrap()
@@ -285,7 +287,7 @@ fn android_host_services_timers_life_secrets_files_and_workmanager_headless_wake
     });
     let bytes = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
     assert_eq!(
-        Value::from_bytes(&bytes).unwrap().as_str(),
+        Value::from_bytes(bytes.bytes()).unwrap().as_str(),
         Some("Background:MemoryWarning")
     );
     carrier.close();
@@ -299,7 +301,7 @@ fn android_host_services_timers_life_secrets_files_and_workmanager_headless_wake
     )
     .unwrap();
     assert_eq!(
-        Value::from_bytes(&out).unwrap().as_str(),
+        Value::from_bytes(out.bytes()).unwrap().as_str(),
         Some("workmanager-ran")
     );
 }

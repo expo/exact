@@ -251,7 +251,7 @@ fn inset_scroll_extent(r: &Revision, inset: f32) -> (f32, f32) {
 #[cfg(exact_native)]
 #[test]
 fn only_inline_content_extends_the_scroll_view() {
-    use exact_scene::{flag, Dialog, Item, Kind, Node, Producer, Tables};
+    use exact_scene::{Dialog, Item, Kind, Node, Producer, Tables, flag};
     let mut tables = Tables {
         roots: vec![1],
         ..Default::default()
@@ -302,7 +302,7 @@ fn only_inline_content_extends_the_scroll_view() {
 
 #[test]
 fn inferred_scroll_extent_stops_at_clipped_content() {
-    use exact_scene::{flag, ClipRect, Item, Kind, Node, Producer, Tables};
+    use exact_scene::{ClipRect, Item, Kind, Node, Producer, Tables, flag};
 
     let mut tables = Tables {
         roots: vec![1],
@@ -354,7 +354,7 @@ fn inferred_scroll_extent_stops_at_clipped_content() {
 
 #[test]
 fn scroll_extent_accounts_for_negative_and_rtl_origins() {
-    use exact_scene::{flag, Item, Kind, Node, Producer, Tables};
+    use exact_scene::{Item, Kind, Node, Producer, Tables, flag};
     let build = |rtl: bool, children: Vec<Node>| {
         let mut t = Tables {
             roots: vec![1],
@@ -1121,10 +1121,12 @@ fn structural_order_handles_a_deep_scene_on_a_small_stack() {
             assert!(exact_snapshot_apply(snap, ptr::from_ref(&revision).cast()));
             let mut count = 0;
             let ids = exact_snapshot_all(snap, &mut count);
-            assert!(core::slice::from_raw_parts(ids, count)
-                .iter()
-                .copied()
-                .eq(1..=depth));
+            assert!(
+                core::slice::from_raw_parts(ids, count)
+                    .iter()
+                    .copied()
+                    .eq(1..=depth)
+            );
             exact_snapshot_free(snap);
         })
         .unwrap()
@@ -1135,7 +1137,7 @@ fn structural_order_handles_a_deep_scene_on_a_small_stack() {
 #[cfg(exact_native)]
 #[test]
 fn grouped_reorder_reads_the_current_card_in_list_coordinates() {
-    use crate::tests::{presented, Measured};
+    use crate::tests::{Measured, presented};
     use exact_scene::{NativeEvent, Reorder};
 
     unsafe extern "C" fn collect(
@@ -1237,13 +1239,14 @@ fn grouped_reorder_reads_the_current_card_in_list_coordinates() {
         Verdict::Accepted
     );
     let list = sync(&mut session, &mut held, &["c", "a:/é"]);
-    assert!(held
-        .scene
-        .tables()
-        .sides
-        .texts
-        .values()
-        .any(|(_, s)| s == "a:/é/end/items/items"));
+    assert!(
+        held.scene
+            .tables()
+            .sides
+            .texts
+            .values()
+            .any(|(_, s)| s == "a:/é/end/items/items")
+    );
     assert_eq!(
         send(&mut session, list, r#"["a:/é","b","items","items"]"#),
         Verdict::Dropped

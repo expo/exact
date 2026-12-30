@@ -2,7 +2,7 @@
 //! while-running scheduler on desktop, deterministic test clock under `exact test`)
 //! (LLP 1279 step 5, LLP 1266.003).
 
-use crate::{abi, runtime, value::Value, Error};
+use crate::{Error, abi, runtime, value::Value};
 use std::time::Duration;
 
 /// Class of scheduled background work.

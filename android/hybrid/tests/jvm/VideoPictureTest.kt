@@ -179,7 +179,7 @@ internal object VideoPictureTest {
 
     private fun homeAndControls() {
         val auto = 1 shl 12
-        for (flags in listOf(PLAYING, auto or PAUSED, auto or STAYS)) {
+        for (flags in listOf(PLAYING, 1 shl 13, auto or PAUSED, auto or STAYS)) {
             val room = Room(flags)
             room.activity.onUserLeaveHint()
             check(room.activity.picture == null)

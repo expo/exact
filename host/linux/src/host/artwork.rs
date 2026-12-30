@@ -1,5 +1,6 @@
 //! Pictures' sizes and results, and drawings, for a window that paints itself (LLP 1271.003).
 use super::*;
+use crate::frame::{Place, Rect};
 use exact_core_engine::{CaptionAxis, ImageNodeRow, VectorNodeRow};
 use exact_image_api::ImageSize;
 use std::cell::RefCell;
@@ -36,12 +37,29 @@ pub struct Art<'a> {
     pub size: (u32, u32),
 }
 
+/// Where the page has a picture that it does not hold yet. A box without a size waits for the
+/// size of the file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Near {
+    Far,
+    /// Less than a view away.
+    Soon(Place),
+    /// In the view, or in something that can be there, wherever the page has it.
+    Now(Place),
+}
+
 /// Draws symbols and vectors, and knows what became of each picture.
 pub trait Artist {
     fn draw(&mut self, art: &Art<'_>) -> Option<Rc<Picture>>;
 
-    /// A picture's box in the frame's pixels, each time the page draws it.
-    fn drawn(&mut self, source: &str, size: (u32, u32));
+    /// Each time the page draws a picture.
+    fn drawn(&mut self, source: &str, place: Place);
+
+    /// For each box of a picture that the page has no pixels of, before it asks for that.
+    fn expects(&mut self, source: &str, near: Near);
+
+    /// The sources that the page has, in order. `left`: some that it was given are not among them.
+    fn keeps(&mut self, sources: &[&str], left: bool);
 
     /// Whether a source has more pixels to give than the page holds for its box.
     fn wants(&self, source: &str) -> bool;
@@ -82,10 +100,15 @@ pub struct Artwork {
     pub(crate) vectors: HashMap<u32, Vec<(VectorNodeRow, Option<u32>)>>,
     /// What the engine has been told of each image and generation.
     told: HashMap<(u32, u32), (String, Option<Size>)>,
+    /// The frame's pixels in a layout pixel, across and down.
+    scale: (f32, f32),
+    /// The pictures near the view that have no pixels, and whether they are in it. The page asks
+    /// for them each time.
+    pub(super) near: HashMap<String, bool>,
 }
 
 impl Artwork {
-    fn new(artist: Box<dyn Artist>) -> Self {
+    fn new(artist: Box<dyn Artist>, scale: (f32, f32)) -> Self {
         Self {
             artist: RefCell::new(artist),
             images: Vec::new(),
@@ -94,6 +117,8 @@ impl Artwork {
             symbols: HashMap::new(),
             vectors: HashMap::new(),
             told: HashMap::new(),
+            scale,
+            near: HashMap::new(),
         }
     }
 
@@ -152,11 +177,109 @@ impl<
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
 {
     /// Draw this app's symbols and vectors with `artist`, and tell its images what loaded.
-    pub fn artwork_with(&mut self, artist: Box<dyn Artist>) -> Result<(), String> {
-        self.artwork = Some(Box::new(Artwork::new(artist)));
+    /// `scale` is the frame's pixels in a layout pixel.
+    pub fn artwork_with(
+        &mut self,
+        artist: Box<dyn Artist>,
+        scale: (f32, f32),
+    ) -> Result<(), String> {
+        self.artwork = Some(Box::new(Artwork::new(artist, scale)));
         self.follow_artwork()?;
         self.stale = true;
         self.settle()
+    }
+
+    /// The window moved to a display of another density.
+    pub fn artwork_scale(&mut self, scale: (f32, f32)) {
+        if let Some(artwork) = self.artwork.as_deref_mut() {
+            artwork.scale = scale;
+        }
+    }
+
+    /// Tell the artist where the page has each picture without pixels, so that it decodes those
+    /// near the view, for their boxes, before they scroll in.
+    pub(super) fn expect_pictures(&mut self) {
+        let Some(mut artwork) = self.artwork.take() else {
+            return;
+        };
+        artwork.near.clear();
+        for row in artwork.images.iter().filter(|row| row.kind != 2) {
+            let given = self.given.get(&row.source);
+            if given.is_some_and(|picture| !picture.pixels.is_empty()) {
+                continue;
+            }
+            let Some(near) = self.near(row.node, artwork.scale) else {
+                continue;
+            };
+            artwork.artist.get_mut().expects(&row.source, near);
+            if let Near::Soon(place) | Near::Now(place) = near {
+                if place.size.0 > 0 && place.size.1 > 0 {
+                    let now = matches!(near, Near::Now(_));
+                    *artwork.near.entry(row.source.clone()).or_default() |= now;
+                }
+            }
+        }
+        self.artwork = Some(artwork);
+    }
+
+    fn near(&self, node: u32, scale: (f32, f32)) -> Option<Near> {
+        let item = self.snapshot.item(node)?.node;
+        let (mut x, mut y) = (0., 0.);
+        // A dialog, a menu, a sticky or a moving box and an icon of the system show elsewhere
+        // than the layout has them.
+        let mut elsewhere = false;
+        let mut at = Some(node);
+        while let Some(id) = at {
+            let node = self.snapshot.item(id)?.node;
+            (x, y) = (x + node.x, y + node.y);
+            elsewhere |= self.companion.node(id).is_some_and(|meta| {
+                meta.sticky
+                    || meta.motion.is_some()
+                    || meta.popover.is_some()
+                    || meta.semantic_tag.as_deref() == Some("dialog")
+            });
+            #[cfg(feature = "status-item")]
+            {
+                elsewhere |= self
+                    .statuses()
+                    .iter()
+                    .any(|status| status.button.node == id);
+            }
+            at = self.snapshot.parent(id);
+            if let Some(scroller) = at {
+                let above = self.snapshot.item(scroller)?.node;
+                if above.flags & flag::SCROLLS != 0 {
+                    #[cfg(feature = "pointing")]
+                    {
+                        x -= self.offset_across(scroller);
+                    }
+                    y -= self.offset(scroller);
+                }
+            }
+        }
+        let paint = self.snapshot.row::<exact_scene::Paint>(node);
+        let edges = paint.map_or([0.; 4], |(p, _)| [p.top, p.right, p.bottom, p.left]);
+        let rect = Rect::snap(x, y, item.width, item.height).inset(edges.map(|n| n.round() as i32));
+        let place = Place {
+            size: (rect.w, rect.h),
+            fit: self.companion.node(node).map_or(0, |m| m.object_fit),
+            scale,
+        };
+        // Whether the box is within so many views of the view.
+        let within = |views: f32| {
+            let side = |from: f32, side: f32, view: u32| {
+                let view = view as f32;
+                from < (1. + views) * view && from + side > -views * view
+            };
+            side(x, item.width, self.size.0) && side(y, item.height, self.size.1)
+        };
+        Some(if elsewhere || within(0.) {
+            Near::Now(place)
+        } else if within(1.) {
+            Near::Soon(place)
+        } else {
+            Near::Far
+        })
     }
 
     /// The images of the applied revision.

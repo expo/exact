@@ -34,7 +34,7 @@ fn activity_state(
     plan: &exact_plan::Plan,
     text: &[u8],
 ) -> Option<Result<(SlotsId, Value), String>> {
-    use exact_js_value::{from_json_text, Shape};
+    use exact_js_value::{Shape, from_json_text};
     let mut slots = plan.slots.iter();
     let index = slots.position(|slot| plan.str(slot.name) == "snapshot_state")?;
     let id = SlotsId(index as u32);
@@ -155,7 +155,7 @@ fn timeline(plan: &exact_plan::Plan, value: exact_plan::Value) -> Option<String>
 
 #[cfg(any(feature = "ibex-carrier", test))]
 fn refresh(plan: &[u8], ibc: &[u8], now_ms: f64) -> Option<String> {
-    use exact_js_ibex::{signatures_from_plan, IbexRuntime};
+    use exact_js_ibex::{IbexRuntime, signatures_from_plan};
     let plan = refresh_plan(plan)?;
     let name = plan.str(plan.source(plan.snapshot_refresh?).name);
     let signatures = signatures_from_plan(&plan).ok()?;

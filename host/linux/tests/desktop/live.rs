@@ -74,6 +74,64 @@ const SOURCE: &str = r#"component App:
       text result.toString() testId="result"
 "#;
 
+/// What a window with commands does needs no module and no `copyText` beside the Rust queries.
+#[test]
+fn live_queries_open_a_window_with_commands_for_what_needs_one() {
+    let root = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(root.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.pane","name":"Pane"}}"#,
+    );
+    let worker = root.path().join(live::FILE);
+    std::fs::write(&worker, b"worker").unwrap();
+    let press = |to: &str| SOURCE.replace("press=increment", to);
+    let text = |to: &str| SOURCE.replace("text result.toString()", to);
+    let command = |to: &str| SOURCE.replace("n = n + 1", to);
+    let crossed = press("press=increment hover=over").replacen(
+        "  action increment",
+        "  action over(inside: bool, e: PointerEvent):\n    n = e.clientX\n  action increment",
+        1,
+    );
+    let field = r#"textarea aria-label="Note" value=note input=edit decorations=TextDecorations(value=note, spans=[])"#;
+    let marked = text(field).replace(
+        "  action inc",
+        "  state note = \"\"\n  action edit(next: string):\n    note = next\n  action inc",
+    );
+    let page = SOURCE.replace(
+        "  state n",
+        "  resource page = exactPage() as shape Page\n  state n",
+    );
+    let page = page.replace("result.toString()", "(page.hasFocus ? \"Here\" : \"Away\")");
+    let clocked = press("pointerdown=increment").replace(
+        "      button",
+        "      time datetime=1700000300000 format=\"countdown\"\n      button",
+    );
+    for source in [
+        press("-exact-menu=\"status\" press=increment"),
+        press("pointerdown=increment"),
+        crossed,
+        text("text result.toString() user-select=\"text\" selectionchange=increment"),
+        command("removeAllRanges()"),
+        format!("decoration mark color=\"#15803d\"\n{marked}"),
+        command("openURL(\"https://example.test/\")"),
+        format!("type Page = {{ hasFocus: bool }}\n{page}"),
+        clocked,
+    ] {
+        write("app.contract", &source);
+        let plan = contract::compile_path(&root.path().join("app.contract")).unwrap();
+        let mut app = live::describe(root.path(), &plan, false, "sample")
+            .unwrap_or_else(|e| panic!("{e}\n{source}"));
+        assert_eq!(app.provider(&plan), Provider::QueryCommands, "{source}");
+        live::seal(&mut app, &plan, &worker).unwrap();
+        let bytes = encode(&app, &plan).unwrap();
+        live::decode(&bytes, &worker, Provider::QueryCommands).unwrap();
+        for other in [Provider::Queries, Provider::TimedQueries] {
+            assert!(live::decode(&bytes, &worker, other).is_err(), "{source}");
+        }
+    }
+}
+
 #[test]
 fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
     let root = tempfile::tempdir().unwrap();
@@ -101,34 +159,6 @@ fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
     assert!(live::decode(&bytes, &worker, Provider::TimedQueries).is_err());
     assert!(exact_linux_api::context_part(&app, &context));
     assert!(!exact_linux_api::context_part(&app, &plain));
-    let item =
-        compile(&SOURCE.replace("press=increment", "-exact-menu=\"status\" press=increment"));
-    let refusal = live::describe(root.path(), &item, false, "sample").unwrap_err();
-    assert!(refusal.contains("no status item"), "{refusal}");
-    let crossed = SOURCE.replace("press=increment", "press=increment hover=over");
-    let crossed = crossed.replacen(
-        "  action increment",
-        "  action over(inside: bool, e: PointerEvent):\n    n = e.clientX\n  action increment",
-        1,
-    );
-    for source in [
-        SOURCE.replace("press=increment", "pointerdown=increment"),
-        crossed,
-    ] {
-        let refusal = live::describe(root.path(), &compile(&source), false, "sample").unwrap_err();
-        assert!(refusal.contains("no pointer events"), "{refusal}");
-    }
-    for (from, to) in [
-        (
-            "text result.toString()",
-            "text result.toString() user-select=\"text\" selectionchange=increment",
-        ),
-        ("n = n + 1", "removeAllRanges()"),
-    ] {
-        let selects = compile(&SOURCE.replace(from, to));
-        let refusal = live::describe(root.path(), &selects, false, "sample").unwrap_err();
-        assert!(refusal.contains("reports no selection"), "{refusal}");
-    }
     let time = r#"time datetime=1700000300000 format="countdown""#;
     let countdown =
         compile(&SOURCE.replace("      button", &format!("      {time}\n      button")));
@@ -433,6 +463,11 @@ fn seeded_live_queries_require_every_drawer_and_refuse_other_services() {
         "input aria-label=\"Search\" keydown=hear",
     ));
     live::drawing_services(&field, &drawer).unwrap();
+    let turned = source
+        .replace("component App:\n", "type Turn = { orientationAngle: number }\ncomponent App:\n  resource at = exactViewport() as shape Turn\n")
+        .replace("    column:\n", "    column:\n      text `${at.orientationAngle}`\n");
+    let why = live::drawing_services(&compile(&turned), &drawer).unwrap_err();
+    assert!(why.contains("`orientationAngle`"), "{why}");
     for duplicate in [1, 2] {
         let roster = [drawer[0].clone(), ("plot".to_owned(), duplicate)];
         assert!(live::drawing_services(&plan, &roster).is_err());

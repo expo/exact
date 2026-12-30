@@ -20,7 +20,7 @@ pub(super) fn check_module(ibc: &[u8]) -> Result<(), String> {
 }
 
 pub(super) fn check(lines: &str) -> Result<(), String> {
-    use exact_grants::{is_cloud_metadata, is_local_network, line_presence, Grant, GrantSet};
+    use exact_grants::{Grant, GrantSet, is_cloud_metadata, is_local_network, line_presence};
     let mut secret = false;
     let mut fetch = false;
     let allowed = "Declare only secret.keep names without a presence policy and net.fetch \

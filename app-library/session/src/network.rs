@@ -344,7 +344,7 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exact_library_carrier::{abi, Carrier, Library};
+    use exact_library_carrier::{AnswerValue, Carrier, Library, abi};
     use exact_service_http::{HopRequest, OnHopDone};
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
@@ -381,6 +381,13 @@ mod tests {
             self.0.cancelled.fetch_add(1, Ordering::SeqCst);
             self.0.in_flight.lock().unwrap().remove(&id);
         }
+    }
+
+    fn value(answer: &AnswerValue) -> exact_plan::Value {
+        let AnswerValue::Bytes(bytes) = answer else {
+            panic!("expected a value, got a table")
+        };
+        exact_plan::Value::from_bytes(bytes).unwrap()
     }
 
     #[test]
@@ -422,18 +429,18 @@ mod tests {
                                     ok += 1;
                                 }
                             }
-                            Ok(exact_app::__private::Value::Number(ok as f64))
+                            Ok(exact_app::__private::Value::Number(ok as f64).into())
                         }
                         "big" => {
                             let reply = exact_app::http::get("https://api.example.test/big")
                                 .no_timeout()
                                 .send()
                                 .await?;
-                            Ok(exact_app::__private::Value::Number(reply.body.len() as f64))
+                            Ok(exact_app::__private::Value::Number(reply.body.len() as f64).into())
                         }
                         "reopen" => {
                             exact_app::reopen();
-                            Ok(exact_app::__private::Value::Unit)
+                            Ok(exact_app::__private::Value::Unit.into())
                         }
                         _ => Err(exact_app::Error::code("E_UNKNOWN", source)),
                     }
@@ -494,10 +501,7 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap()
             .unwrap();
-        assert_eq!(
-            exact_plan::Value::from_bytes(&ans).unwrap(),
-            exact_plan::Value::Number(200.0)
-        );
+        assert_eq!(value(&ans), exact_plan::Value::Number(200.0));
 
         // Reply larger than 16 MiB succeeds on native hosts.
         let (tx2, rx2) = mpsc::channel();
@@ -526,10 +530,7 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap()
             .unwrap();
-        assert_eq!(
-            exact_plan::Value::from_bytes(&ans).unwrap(),
-            exact_plan::Value::Number(big_size as f64)
-        );
+        assert_eq!(value(&ans), exact_plan::Value::Number(big_size as f64));
 
         // Reopening closes opening 1's client.
         let (tx3, rx3) = mpsc::channel();
@@ -589,7 +590,8 @@ mod tests {
                                 .await?;
                             Ok(exact_app::__private::Value::Text(
                                 String::from_utf8_lossy(&r.body).into_owned(),
-                            ))
+                            )
+                            .into())
                         }
                         "redirect_denied" => {
                             let err = exact_app::http::get("https://a.example.test/escape")
@@ -597,7 +599,7 @@ mod tests {
                                 .await
                                 .err()
                                 .expect("expected outside_grant");
-                            Ok(exact_app::__private::Value::Text(said(err)))
+                            Ok(exact_app::__private::Value::Text(said(err)).into())
                         }
                         "literal_ip" => {
                             let url = match args.first() {
@@ -609,7 +611,7 @@ mod tests {
                                 .await
                                 .err()
                                 .expect("expected refused_address");
-                            Ok(exact_app::__private::Value::Text(said(err)))
+                            Ok(exact_app::__private::Value::Text(said(err)).into())
                         }
                         "spawn_bg" => {
                             exact_app::spawn(async {
@@ -621,7 +623,7 @@ mod tests {
                             let _ = exact_app::http::get("https://a.example.test/fg")
                                 .send()
                                 .await?;
-                            Ok(exact_app::__private::Value::Unit)
+                            Ok(exact_app::__private::Value::Unit.into())
                         }
                         _ => Err(exact_app::Error::code("E_UNKNOWN", source)),
                     }
@@ -672,10 +674,11 @@ mod tests {
         );
         let (hop1, done1) = wait_hop(&pool, "https://a.example.test/start");
         assert_eq!(hop1.tag, redirect_call);
-        assert!(hop1
-            .headers
-            .iter()
-            .any(|(k, _)| k.eq_ignore_ascii_case("authorization")));
+        assert!(
+            hop1.headers
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+        );
         done1(Ok(HopReply {
             status: 302,
             headers: vec![("location".into(), "https://b.example.test/final".into())],
@@ -683,14 +686,17 @@ mod tests {
         }));
         let (hop2, done2) = wait_hop(&pool, "https://b.example.test/final");
         assert_eq!(hop2.tag, redirect_call);
-        assert!(!hop2
-            .headers
-            .iter()
-            .any(|(k, _)| k.eq_ignore_ascii_case("authorization")));
-        assert!(hop2
-            .headers
-            .iter()
-            .any(|(k, v)| k == "x-keep" && v == "yes"));
+        assert!(
+            !hop2
+                .headers
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+        );
+        assert!(
+            hop2.headers
+                .iter()
+                .any(|(k, v)| k == "x-keep" && v == "yes")
+        );
         done2(Ok(HopReply {
             status: 200,
             headers: Vec::new(),
@@ -700,10 +706,7 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap()
             .unwrap();
-        assert_eq!(
-            exact_plan::Value::from_bytes(&ans).unwrap(),
-            exact_plan::Value::str("arrived")
-        );
+        assert_eq!(value(&ans), exact_plan::Value::str("arrived"));
 
         // 2. Redirect to an ungranted origin fails with outside_grant without starting hop 2.
         let (tx, rx) = mpsc::channel();
@@ -725,7 +728,7 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap()
             .unwrap();
-        let val = exact_plan::Value::from_bytes(&ans).unwrap();
+        let val = value(&ans);
         assert!(
             val.text().starts_with("E_NETWORK:") && val.text().contains("outside grants"),
             "unexpected error: {}",
@@ -753,7 +756,7 @@ mod tests {
                 .recv_timeout(std::time::Duration::from_secs(5))
                 .unwrap()
                 .unwrap();
-            let val = exact_plan::Value::from_bytes(&ans).unwrap();
+            let val = value(&ans);
             assert!(
                 val.text().starts_with("E_NETWORK:") && val.text().contains("outside grants"),
                 "failed for {bad}: {}",

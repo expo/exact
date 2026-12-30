@@ -9,8 +9,9 @@
 use exact_library_carrier::{Answer, Carrier, Failure, Library, Replies, Services};
 use exact_plan::Value;
 use std::sync::{
+    Arc,
     atomic::{AtomicBool, Ordering},
-    mpsc, Arc,
+    mpsc,
 };
 use std::time::Duration;
 

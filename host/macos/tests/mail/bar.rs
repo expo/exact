@@ -293,3 +293,22 @@ fn only_a_possible_clear_bar_links_the_window_appearance() {
         assert_eq!(swift.contains("applyClearToolbar"), linked, "{bar}");
     }
 }
+
+#[test]
+#[ignore = "edits a search and toggles an inspector in an offscreen AppKit window"]
+fn window_commands_follow_the_inspector_and_keep_search_editing() {
+    let guide = include_str!("../../../../docs/site/pages/platforms/macos.md");
+    let (_, section) = guide
+        .split_once("### Let people arrange the window's toolbar")
+        .unwrap();
+    let (_, app) = section.split_once("```contract app.contract\n").unwrap();
+    let (source, _) = app.split_once("```").unwrap();
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "ToolbarInspector",
+            source,
+            include_str!("ToolbarInspectorWindow.swift"),
+        );
+    }
+}

@@ -272,6 +272,8 @@ pub struct Look {
     pub by: [f32; 2],
     /// The colour of the box that it is for, as 0xRRGGBBAA, if the host gives one.
     pub fill: Option<u32>,
+    /// Whether it has the text fields in scrollers. The host draws them over tiles itself.
+    pub fields: bool,
 }
 
 pub struct Surface {
@@ -394,7 +396,7 @@ impl Gpu {
     }
 
     /// Gives the thread a frame, and gives its number.
-    fn give(&mut self, frame: Frame, new: Vec<(u32, [u32; 2])>) -> u64 {
+    pub fn give(&mut self, frame: Frame, new: Vec<(u32, [u32; 2])>) -> u64 {
         self.send(frame, new, None);
         self.given
     }
@@ -792,7 +794,7 @@ fn made(new: &[(u32, [u32; 2])], usage: TextureUsage) -> Vec<Command> {
 }
 
 /// A frame that ends textures of these numbers.
-fn ends(numbers: impl Iterator<Item = u32>) -> Frame {
+pub fn ends(numbers: impl Iterator<Item = u32>) -> Frame {
     let commands = numbers.flat_map(|at| {
         [
             Command::Destroy(Kind::TextureView, Handle::new(at, 1)),

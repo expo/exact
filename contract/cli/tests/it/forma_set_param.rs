@@ -6,6 +6,7 @@
 //! `resolve`, `explain`, `uses` and `describe` by the param's full name.
 #![cfg(unix)]
 
+use crate::folder::Folder;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -26,10 +27,8 @@ component App
       PostButton()
 "##;
 
-fn app(tag: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("exact3-set-param-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn app() -> Folder {
+    let dir = Folder::new();
     let root = "use PostButton from \"./post.contract\"\n\n".to_string()
         + VIEW
             .split("component App")
@@ -110,7 +109,7 @@ impl Drop for Serve {
 
 #[test]
 fn set_param_writes_the_apps_value_and_undo_restores_the_default() {
-    let dir = app("set");
+    let dir = app();
     let mut s = Serve::start(&dir);
     // A length param's value is live; a duration's rebuilds.
     let live = s.ask(json!({"method": "propose", "ops": [{"op": "set-param", "name": "PostButton.radius", "value": "8px"}]}));
@@ -196,7 +195,7 @@ fn set_param_writes_the_apps_value_and_undo_restores_the_default() {
 /// one undo restores the bytes; a `when` branch moves to the same branch.
 #[test]
 fn a_re_scope_between_a_param_and_its_token_is_one_transaction_and_one_undo() {
-    let dir = app("rescope");
+    let dir = app();
     let mut s = Serve::start(&dir);
     let read = || std::fs::read_to_string(dir.join("app.forma")).unwrap();
     let compact = json!([{"axis": "density", "value": "compact"}]);
@@ -283,7 +282,7 @@ params"
 /// `changed`, never by the IR token a plan names it by.
 #[test]
 fn a_token_edit_names_the_params_it_reaches_in_full() {
-    let dir = app("changed");
+    let dir = app();
     let mut s = Serve::start(&dir);
     let proposed = s.ask(json!({"method": "propose", "ops": [{"op": "set-token", "name": "radius.md", "when": [], "value": "10px"}]}));
     let changed = proposed["ok"]["changed"].to_string();
@@ -296,7 +295,7 @@ fn a_token_edit_names_the_params_it_reaches_in_full() {
 
 #[test]
 fn a_param_set_out_of_range_or_by_an_unknown_name_is_refused() {
-    let dir = app("refused");
+    let dir = app();
     let mut s = Serve::start(&dir);
     let out = s.write(
         &dir,
@@ -327,7 +326,7 @@ fn a_param_set_out_of_range_or_by_an_unknown_name_is_refused() {
 
 #[test]
 fn the_build_takes_the_apps_value_and_warns_of_one_no_param_answers() {
-    let dir = app("build");
+    let dir = app();
     std::fs::write(
         dir.join("app.forma"),
         format!("{DESIGN}\nparams\n  PostButton.radius = 6px\n  Gone.radius = 1px\n"),
@@ -352,7 +351,7 @@ fn the_build_takes_the_apps_value_and_warns_of_one_no_param_answers() {
 
 #[test]
 fn a_duration_set_reaches_the_row_and_one_transaction_writes_one_line() {
-    let dir = app("motion");
+    let dir = app();
     std::fs::write(
         dir.join("app.forma"),
         format!("{DESIGN}\nparams\n  PostButton.fade = 300ms\n"),
@@ -393,7 +392,7 @@ fn a_duration_set_reaches_the_row_and_one_transaction_writes_one_line() {
 
 #[test]
 fn every_write_keeps_a_param_in_range_at_the_line_that_breaks_it() {
-    let dir = app("range");
+    let dir = app();
     // An unset that unmasks a default out of range.
     std::fs::write(
         dir.join("app.forma"),
@@ -441,8 +440,7 @@ fn every_write_keeps_a_param_in_range_at_the_line_that_breaks_it() {
 
 #[test]
 fn reads_by_an_ambiguous_name_are_refused_and_an_icon_alias_follows_its_set() {
-    let dir = std::env::temp_dir().join(format!("exact3-set-param-icons-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = Folder::new();
     std::fs::create_dir_all(dir.join("b")).unwrap();
     let card = |extra: &str| {
         format!("component Card\n  params\n    inset: length = \"4px\"\n{extra}  view\n    column padding=\"param.inset\"\n      text \"c\"\n")
@@ -514,7 +512,7 @@ component App
 
 #[test]
 fn a_param_may_read_a_dial_only_params_read() {
-    let dir = app("dial");
+    let dir = app();
     std::fs::write(
         dir.join("app.forma"),
         "forma t\n\naxes\n  density = regular | compact\n\ndials\n  pad: length = 8px  in 0px..32px\n\ntheme\n  radius.md = 12px\n  duration.fast = 150ms\n\nparams\n  PostButton.radius = pad\n",
@@ -529,7 +527,7 @@ fn a_param_may_read_a_dial_only_params_read() {
 fn round_two_a_dominated_token_an_ambiguous_line_branch_pins_and_an_icon_file() {
     // A `when` naming a token out of range, though no tuple picks it: at
     // its own line.
-    let dir = app("dominated");
+    let dir = app();
     std::fs::write(
         dir.join("app.forma"),
         "forma t\n\naxes\n  density = regular | compact\n  size = small | large\n\ntheme\n  radius.md = 12px\n  radius.big = 80px\n  duration.fast = 150ms\n\nparams\n  PostButton.radius = 8px\n    when density=compact: radius.big\n    when density=compact size=small: 8px\n    when density=compact size=large: 8px\n",
@@ -556,8 +554,7 @@ fn round_two_a_dominated_token_an_ambiguous_line_branch_pins_and_an_icon_file() 
     drop(s);
     // A short line grown ambiguous: another write is refused until it is
     // removed, which its own spelling may always do.
-    let amb = std::env::temp_dir().join(format!("exact3-set-param-amb-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&amb);
+    let amb = Folder::new();
     std::fs::create_dir_all(amb.join("b")).unwrap();
     std::fs::write(amb.join("a.contract"), "component Card\n  params\n    inset: length = \"4px\"\n  view\n    column padding=\"param.inset\"\n      text \"a\"\n").unwrap();
     std::fs::write(
@@ -588,9 +585,7 @@ fn round_two_a_dominated_token_an_ambiguous_line_branch_pins_and_an_icon_file() 
     assert!(repair["ok"].is_object(), "{repair}");
     drop(s);
     // An icon param set to an SVG the app lacks is refused.
-    let icons = std::env::temp_dir().join(format!("exact3-set-param-svg-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&icons);
-    std::fs::create_dir_all(&icons).unwrap();
+    let icons = Folder::new();
     std::fs::write(
         icons.join("app.contract"),
         "component App\n  params\n    glyph: icon = \"icon(sf \\\"star\\\")\"\n  view\n    column\n      image \"symbol:param.glyph\"\n",
@@ -618,7 +613,7 @@ fn round_two_a_dominated_token_an_ambiguous_line_branch_pins_and_an_icon_file() 
 /// and a file a new `use` reaches is the server's.
 #[test]
 fn a_contract_edit_is_read_again_by_the_next_request() {
-    let dir = app("walk");
+    let dir = app();
     let mut s = Serve::start(&dir);
     let gap = s.ask(json!({"method": "resolve", "token": "PostButton.gap"}));
     assert!(gap["error"].is_object(), "no param yet: {gap}");
@@ -667,8 +662,7 @@ fn a_contract_edit_is_read_again_by_the_next_request() {
 /// file a package's, and a root that comes after the server started.
 #[test]
 fn the_walk_follows_the_design_a_manifest_and_a_late_root() {
-    let dir = std::env::temp_dir().join(format!("exact3-walk-inputs-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = Folder::new();
     std::fs::create_dir_all(dir.join("vendor/p")).unwrap();
     let card = |inset: &str| {
         format!("forma t\n\ntheme\n  ink = #111111\n\ncomponent MapCard\n  params\n    inset: length = {inset}  in 0..24\n")
@@ -712,5 +706,4 @@ fn the_walk_follows_the_design_a_manifest_and_a_late_root() {
         "p/index.contract#Badge.gap",
         "named by its package now"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }

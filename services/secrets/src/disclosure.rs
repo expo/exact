@@ -20,8 +20,18 @@ pub fn one_line(text: &str) -> String {
     out
 }
 
-struct Found {
+/// The values of one name that the check looks for: the newest and seven before it, because an
+/// actor can renew a token for as long as the app runs. The grants limit the names.
+const KEPT_VALUES: usize = 8;
+
+/// A value and its strings that the check finds.
+struct Known {
     name: String,
+    value: String,
+    found: Vec<Found>,
+}
+
+struct Found {
     /// The string and its JSON-escaped form, each as [`one_line`] writes it.
     forms: [String; 2],
     path: String,
@@ -31,17 +41,24 @@ fn found(text: &str) -> bool {
     text.chars().count() >= MIN_FOUND_CHARS
 }
 
-/// The strings the running call read or wrote.
+/// The values that the running call or the actor read or wrote, oldest first.
 #[derive(Default)]
-pub struct Disclosure(Mutex<Vec<Found>>);
+pub struct Disclosure(Mutex<Vec<Known>>);
 
 impl Disclosure {
     pub fn clear(&self) {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
-    /// Record `value`, which the call read from or wrote to `name`.
+    /// Record `value`, which the call read from or wrote to `name`, unless it holds no string
+    /// that the check finds. Such a value would push out one that does.
     pub fn record(&self, name: &str, value: &str) {
+        let mut records = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let same = |known: &Known| known.name == name && known.value == value;
+        if let Some(at) = records.iter().position(same) {
+            records[at..].rotate_left(1);
+            return;
+        }
         let mut texts = Vec::new();
         match parse_json(value.as_bytes()) {
             Some(parsed @ (JsonNode::Array(_) | JsonNode::Object(_) | JsonNode::String(_))) => {
@@ -49,15 +66,30 @@ impl Disclosure {
             }
             _ => texts.push((value.to_owned(), String::new())),
         }
-        let mut records = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        for (text, path) in texts.into_iter().filter(|(text, _)| found(text)) {
-            let escaped = json_escape_inner(&text);
-            records.push(Found {
-                name: name.to_owned(),
-                forms: [one_line(&text), one_line(&escaped)],
-                path,
-            });
+        let found: Vec<_> = texts
+            .into_iter()
+            .filter(|(text, _)| found(text))
+            .map(|(text, path)| {
+                let escaped = json_escape_inner(&text);
+                Found {
+                    forms: [one_line(&text), one_line(&escaped)],
+                    path,
+                }
+            })
+            .collect();
+        if found.is_empty() {
+            return;
         }
+        let same_name = |known: &&Known| known.name == name;
+        if records.iter().filter(same_name).count() == KEPT_VALUES {
+            let oldest = records.iter().position(|known| known.name == name);
+            records.remove(oldest.unwrap());
+        }
+        records.push(Known {
+            name: name.to_owned(),
+            value: value.to_owned(),
+            found,
+        });
     }
 
     /// Returns a refusal detail if `bytes` or `console` discloses a recorded secret.
@@ -368,23 +400,22 @@ fn strings_in<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
 }
 
 fn search<'a>(
-    records: &[Found],
+    records: &[Known],
     texts: impl IntoIterator<Item = &'a str>,
     boundary: &str,
 ) -> Option<String> {
     let mut texts = texts.into_iter().map(one_line);
-    let found = texts.find_map(|text| {
+    let (name, found) = texts.find_map(|text| {
         let holds = |f: &&Found| f.forms.iter().any(|form| text.contains(form));
-        records.iter().find(holds)
+        let mut known = records.iter();
+        known.find_map(|known| Some((&known.name, known.found.iter().find(holds)?)))
     })?;
-    Some(refusal(found, boundary))
+    Some(refusal(name, found, boundary))
 }
 
-fn refusal(found: &Found, boundary: &str) -> String {
-    let mut detail = format!(
-        "{boundary} holds part of the kept secret `{}`, so it was not delivered",
-        found.name
-    );
+fn refusal(name: &str, found: &Found, boundary: &str) -> String {
+    let mut detail =
+        format!("{boundary} holds part of the kept secret `{name}`, so it was not delivered");
     if cfg!(debug_assertions) && !found.path.is_empty() {
         detail.push_str(&format!(" (at `{}` in the value)", found.path));
     }
@@ -487,5 +518,40 @@ mod tests {
         kept.record("totp.entries", "JBSWY3DPEHPK3PXP");
         let why = kept.refuse_answer(b"\xff", &[]).unwrap();
         assert!(why.contains("the answer"), "{why}");
+    }
+
+    /// An actor renews its token for as long as the app runs, and one turn can renew it often.
+    #[test]
+    fn the_last_eight_values_of_each_name_are_found() {
+        let kept = Disclosure::default();
+        kept.record("other", "another-token");
+        for n in 0..8 {
+            kept.record("session.refresh", &format!("refresh-token-{n}"));
+        }
+        // A value that is read again counts once, as the newest.
+        kept.record("session.refresh", "refresh-token-0");
+        kept.record("session.refresh", "refresh-token-8");
+        assert_eq!(answered(&kept, "refresh-token-1", &[]), None);
+        for value in ["another-token", "refresh-token-0", "refresh-token-2"] {
+            assert!(answered(&kept, value, &[]).is_some(), "{value}");
+        }
+        assert_eq!(kept.0.lock().unwrap().len(), 9);
+    }
+
+    #[test]
+    fn values_with_nothing_to_find_take_no_place() {
+        let kept = Disclosure::default();
+        kept.record("session.refresh", "refresh-token-0");
+        for n in 0..100 {
+            kept.record("session.refresh", &n.to_string());
+            kept.record("session.refresh", &format!(r#"{{"on":true,"count":{n}}}"#));
+            kept.record(&format!("pin.{n}"), "1234");
+        }
+        let thrown = kept.refuse_failure("refused refresh-token-0").unwrap();
+        assert!(
+            thrown.contains("a failure detail") && !thrown.contains("refresh-token-0"),
+            "{thrown}"
+        );
+        assert_eq!(kept.0.lock().unwrap().len(), 1);
     }
 }

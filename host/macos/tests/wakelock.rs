@@ -78,7 +78,7 @@ fn session_view_samples_and_releases_at_each_wake_boundary() {
     let source = include_str!("../swift/SessionView.swift");
     for (method, hook) in [
         ("viewDidMoveToWindow", "syncMacWakelock(self)"),
-        ("take", "defer {\n      syncMacWakelock(self)"),
+        ("take", "syncMacWakelock(self)"),
         ("retireWindow", "closeMacWakelock(self)"),
         ("teardownForTermination", "closeMacWakelock(self)"),
     ] {
@@ -86,6 +86,13 @@ fn session_view_samples_and_releases_at_each_wake_boundary() {
         let (_, rest) = source.split_once(&start).unwrap();
         let (body, _) = rest.split_once("\n  }").unwrap();
         assert!(body.contains(hook), "{method} must call {hook}");
+        if method == "take" {
+            let (_, last) = body.split_once("defer {").unwrap();
+            assert!(
+                last.contains(hook),
+                "each way out of {method} must call {hook}"
+            );
+        }
     }
 }
 

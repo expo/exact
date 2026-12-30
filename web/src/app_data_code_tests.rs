@@ -291,8 +291,7 @@ fn coexistence_partitions_sources_and_refuses_overlap_or_missing() {
     assert!(check.is_empty(), "coexistence check failed: {check:?}");
 
     // Overlap: both app.ts and app.rs export `greeting`.
-    let overlap_ts =
-        "export function greeting(): string { return 'dup'; }\nexport function subtitle(): string { return 'from ts'; }\n";
+    let overlap_ts = "export function greeting(): string { return 'dup'; }\nexport function subtitle(): string { return 'from ts'; }\n";
     write_app(
         &app,
         SIMPLE_MANIFEST,
@@ -1158,12 +1157,11 @@ exact_app::export!(Orders: sumScreen);
 
 impl Orders {
     async fn sum_screen(&self, orders: Table<Order>, min_price: f64) -> Result<f64, Error> {
-        Ok(orders.rows(|rows| {
-            rows.iter()
-                .filter(|r| r.active() && r.price() >= min_price)
-                .map(|r| r.price() * r.quantity())
-                .sum::<f64>()
-        }))
+        Ok(orders
+            .iter()
+            .filter(|r| r.active() && r.price() >= min_price)
+            .map(|r| r.price() * r.quantity())
+            .sum::<f64>())
     }
 }
 "#;

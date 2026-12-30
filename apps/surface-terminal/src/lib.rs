@@ -3,7 +3,7 @@
 
 mod source;
 
-use exact_gpu_cells::{Cell, Grid, PIPELINES};
+use exact_gpu_cells::{Cell, Cursor, Grid, PIPELINES, Selection, Shape, cell_flag};
 use exact_gpu_surface::*;
 use source::Source;
 use std::time::Duration;
@@ -32,6 +32,8 @@ pub struct Terminal {
     page: Option<(f64, usize)>,
     /// Where the finger that scrolls was last.
     held: Option<f32>,
+    /// The anchor and moving end, in log lines and columns.
+    selection: Option<[[usize; 2]; 2]>,
     /// The times of a measurement's frames.
     measure: Option<Vec<Duration>>,
 }
@@ -46,6 +48,30 @@ impl Terminal {
         let end = log.count.saturating_sub(shown) as f64;
         let top = self.top.unwrap_or(end) + f64::from(points) / height;
         self.top = (top < end).then(|| top.max(log.first() as f64));
+    }
+
+    fn select(&mut self, pointer: Pointer) {
+        let (Some((height, _)), Some([w, h])) = (self.page, self.grid.cell()) else {
+            return;
+        };
+        let scale = h as f64 / height;
+        let [x, y] = pointer.at.map(|v| f64::from(v) * scale);
+        let row = ((y + f64::from(self.grid.offset)) / f64::from(h)) as usize;
+        let column = (x / f64::from(w)).round() as usize;
+        let at = [
+            self.first + row.min(self.grid.rows()),
+            column.min(self.grid.columns()),
+        ];
+        match pointer.phase {
+            Phase::Down => self.selection = Some([at, at]),
+            Phase::Move | Phase::Up => {
+                if let Some([_, end]) = &mut self.selection {
+                    *end = at;
+                }
+            }
+            Phase::Cancel => self.selection = None,
+            _ => {}
+        }
     }
 
     /// Puts the lines that the canvas shows in the grid.
@@ -64,27 +90,55 @@ impl Terminal {
         // Rows that only move are not uploaded again.
         self.grid.scroll(first as isize - self.first as isize);
         self.first = first;
+        self.grid.selection = self.selection.map(|ends| {
+            let [a, b] = ends.map(|[line, column]| {
+                if line < first {
+                    [0, 0]
+                } else {
+                    [line - first, column]
+                }
+            });
+            Selection {
+                start: a.min(b),
+                end: a.max(b),
+                color: [55, 95, 170, 255],
+            }
+        });
         self.grid.offset = (top.fract() * f64::from(height)).round() as f32;
         for row in 0..rows {
             let line = log.line(first + row).unwrap_or_default();
             let foreground = if line.contains(" 500 ") { FAILED } else { INK };
-            let mut cells = vec![Cell::default(); columns];
-            for (cell, letter) in cells.iter_mut().zip(line.chars()) {
-                *cell = Cell {
-                    glyph: letter.into(),
-                    foreground,
-                    ..Cell::default()
-                };
-            }
+            let letters = line.chars().take(columns).map(|letter| (letter, false));
+            let mut cells = cells(letters, foreground);
+            cells.resize(columns, Cell::default());
             self.grid.set(row, 0, &cells);
         }
-        if self.top.is_none() && (!self.line.is_empty() || !self.draft.is_empty()) {
-            self.grid.set(shown - 1, 0, &self.prompt(columns));
+        self.grid.cursor = None;
+        if self.top.is_none() {
+            let mut column = 0;
+            if !self.line.is_empty() || !self.draft.is_empty() {
+                let (cells, end) = self.prompt(columns);
+                self.grid.cursor = Some(Cursor {
+                    row: shown - 1,
+                    column: end,
+                    shape: Shape::Bar,
+                    blinks: false,
+                    color: INK,
+                });
+                self.grid.set(shown - 1, 0, &cells);
+                column = end;
+            }
+            let x = (column as u32 * width).min(view.size[0].saturating_sub(1));
+            let y = (shown as u32 - 1) * height;
+            self.waker.set_text_cursor(
+                [x as f32 / view.scale, y as f32 / view.scale],
+                height as f32 / view.scale,
+            );
         }
     }
 
-    fn prompt(&self, columns: usize) -> Vec<Cell> {
-        let mut cells = vec![Cell::default(); columns];
+    /// A row with the end of the line that is typed, and the column of the cursor after it.
+    fn prompt(&self, columns: usize) -> (Vec<Cell>, usize) {
         let mut offset = 0;
         let draft = self.draft.chars().map(|letter| {
             let marked = (self.marked[0]..self.marked[1]).contains(&offset);
@@ -92,16 +146,16 @@ impl Terminal {
             (letter, marked)
         });
         let line = "$ ".chars().chain(self.line.chars());
-        let skip = (line.clone().count() + self.draft.chars().count()).saturating_sub(columns);
-        let letters = line.map(|c| (c, false)).chain(draft).skip(skip);
-        for (cell, (letter, marked)) in cells.iter_mut().zip(letters) {
-            cell.glyph = letter.into();
-            cell.foreground = INK;
-            if marked {
-                cell.flags = exact_gpu_cells::cell_flag::UNDERLINE;
-            }
+        let mut cells = cells(line.map(|letter| (letter, false)).chain(draft), INK);
+        let mut cut = (cells.len() + 1).saturating_sub(columns);
+        // The second cell of a wide letter goes with the first.
+        if cut > 0 && cells[cut - 1].flags & cell_flag::WIDE != 0 {
+            cut += 1;
         }
-        cells
+        cells.drain(..cut);
+        let end = cells.len();
+        cells.resize(columns, Cell::default());
+        (cells, end)
     }
 
     /// The prompt stays at the end of the line, so a forward delete has no target.
@@ -210,6 +264,29 @@ impl Terminal {
     }
 }
 
+/// Two cells for a letter of Chinese, Japanese or Korean and for a picture, and one for any other.
+/// A marked letter has a line under it.
+fn cells(letters: impl Iterator<Item = (char, bool)>, foreground: [u8; 4]) -> Vec<Cell> {
+    let mut cells = Vec::new();
+    for (letter, marked) in letters {
+        let wide = matches!(u32::from(letter),
+            0x1100..=0x115f | 0x2e80..=0x303e | 0x3041..=0xa4cf | 0xac00..=0xd7a3
+            | 0xf900..=0xfaff | 0xfe30..=0xfe6f | 0xff01..=0xff60 | 0xffe0..=0xffe6
+            | 0x1f300..=0x1faff | 0x20000..=0x3fffd);
+        let line = if marked { cell_flag::UNDERLINE } else { 0 };
+        cells.push(Cell {
+            glyph: letter.into(),
+            foreground,
+            flags: line | if wide { cell_flag::WIDE } else { 0 },
+            ..Cell::default()
+        });
+        if wide {
+            cells.push(Cell::default());
+        }
+    }
+    cells
+}
+
 impl Surface for Terminal {
     const ARGS: &'static [Arg] = &[Arg::string("name"), Arg::string("work")];
     const PIPELINES: &'static [Pipeline] = &PIPELINES;
@@ -227,6 +304,7 @@ impl Surface for Terminal {
             first: 0,
             page: None,
             held: None,
+            selection: None,
             measure: None,
         })
     }
@@ -251,6 +329,13 @@ impl Surface for Terminal {
             Input::Wheel(wheel) => self.scroll(wheel.delta[1]),
             Input::Pinch(pinch) => self.zoom(pinch.scale),
             Input::Key(key) => self.key(key),
+            Input::Pointer(p)
+                if p.contact == 0 && matches!(p.kind, PointerKind::Mouse | PointerKind::Pen) =>
+            {
+                if p.button == 0 {
+                    self.select(p);
+                }
+            }
             Input::Pointer(finger) if finger.contact == 0 => {
                 let at = finger.at[1];
                 if let (Phase::Move, Some(last)) = (finger.phase, self.held) {
@@ -349,14 +434,71 @@ mod tests {
             text: "a🙂éb".into(),
             marked: [3, 4],
         }));
-        let cells = stage.surface().prompt(3);
-        assert_eq!(cells[0].glyph, '🙂' as u32);
-        assert_eq!(cells[1].glyph, 'é' as u32);
-        assert_eq!(cells[2].glyph, 'b' as u32);
+        let (cells, end) = stage.surface().prompt(5);
+        assert_eq!(end, 4);
+        let shown = cells.iter().map(|c| (c.glyph, c.flags));
         assert_eq!(
-            cells.iter().map(|c| c.flags).collect::<Vec<_>>(),
-            [0, exact_gpu_cells::cell_flag::UNDERLINE, 0]
+            shown.collect::<Vec<_>>(),
+            [
+                ('🙂' as u32, cell_flag::WIDE),
+                (0, 0),
+                ('é' as u32, cell_flag::UNDERLINE),
+                ('b' as u32, 0),
+                (0, 0),
+            ]
         );
+    }
+
+    #[test]
+    fn a_letter_that_is_cut_leaves_no_half() {
+        let mut stage = stage("rest");
+        stage.input(Input::Edit(&Edit::Commit("日本".into())));
+        let (cells, end) = stage.surface().prompt(4);
+        assert_eq!((cells[0].glyph, end), ('本' as u32, 2));
+    }
+
+    #[test]
+    fn the_prompt_covers_the_line_under_it() {
+        let mut stage = written(100);
+        stage.read(true);
+        for (line, prompt) in [("a longer line", "$ n"), ("another", "$ nn")] {
+            stage.surface().source.log.lock().unwrap().add(line.into());
+            stage.input(Input::Edit(&Edit::Commit("n".into())));
+            stage.run(2 * SECOND).unwrap();
+            let shown = stage.description().unwrap();
+            assert_eq!(shown.trim_end().lines().last(), Some(prompt));
+        }
+    }
+
+    #[test]
+    fn typing_after_scrolling_places_the_caret_in_canvas_points() {
+        let link = Link::new(Arc::new(|| {}));
+        let mut terminal = Runner::<Terminal>::new(|| {}, link.clone(), || Box::new(Boxes))
+            .unwrap()
+            .surface;
+        let view = View {
+            size: [120, 95],
+            scale: 3.0,
+            time: SECOND,
+            focused: true,
+            read: false,
+        };
+        for _ in 0..10 {
+            terminal.source.log.lock().unwrap().add("x".into());
+        }
+        terminal.fill(&view, [12, 24]);
+        terminal.scroll(-12.);
+        terminal.fill(&view, [12, 24]);
+        assert_eq!(terminal.grid.offset, 12.);
+        terminal.edit(&Edit::Compose {
+            text: "にほん".into(),
+            marked: [0, 3],
+        });
+        terminal.fill(&view, [12, 24]);
+        assert_eq!(terminal.grid.offset, 0.);
+        assert_eq!(link.text_cursor(), Some([32., 16., 8.]));
+        terminal.fill(&view, [30, 42]);
+        assert_eq!(link.text_cursor(), Some([20., 14., 14.]));
     }
 
     #[test]
@@ -465,13 +607,35 @@ mod tests {
     }
 
     #[test]
+    fn a_mouse_or_pen_selects_in_reading_order_without_scrolling() {
+        for kind in [PointerKind::Mouse, PointerKind::Pen] {
+            let mut stage = written(100);
+            let last = stage.surface().first;
+            let height = stage.surface().page.unwrap().0 as f32;
+            for (phase, row) in [(Phase::Down, 4.), (Phase::Move, 2.), (Phase::Up, 1.)] {
+                stage.input(Input::Pointer(Pointer {
+                    kind,
+                    ..Pointer::new(phase, [0., row * height])
+                }));
+            }
+            stage.run(SECOND).unwrap();
+            let selection = stage.surface().grid.selection.unwrap();
+            assert_eq!((selection.start, selection.end), ([1, 0], [4, 0]));
+            assert_eq!(stage.surface().first, last);
+        }
+    }
+
+    #[test]
     fn a_finger_scrolls_and_a_pinch_sets_the_size() {
         let mut stage = written(100);
         let (columns, last) = (stage.surface().grid.columns(), stage.surface().first);
         let (height, _) = stage.surface().page.unwrap();
         for (phase, at) in [(Phase::Down, 0.0), (Phase::Move, 4.0), (Phase::Up, 4.0)] {
             let at = [1.0, at * height as f32];
-            stage.input(Input::Pointer(Pointer::new(phase, at)));
+            stage.input(Input::Pointer(Pointer {
+                kind: PointerKind::Touch,
+                ..Pointer::new(phase, at)
+            }));
         }
         stage.run(SECOND).unwrap();
         assert_eq!(stage.surface().first, last - 4);

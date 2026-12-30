@@ -5,8 +5,8 @@
 //! [`ServiceBundle`] (P12).
 
 use exact_library_carrier::{
-    refuse_unsupported_service, BgRequest, ClockSample, FileRequest, Replies, Request,
-    SecretRequest, ServiceOp, Services, Token,
+    BgRequest, ClockSample, FileRequest, Replies, Request, SecretRequest, ServiceOp, Services,
+    Token, refuse_unsupported_service,
 };
 use std::time::Duration;
 

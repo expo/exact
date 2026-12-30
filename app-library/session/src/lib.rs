@@ -1,11 +1,11 @@
 //! Per-session compiled app libraries (LLP 1279). Shared by every native host so each routes
 //! sources, cancels dropped calls, maps failures and checks grants identically (P11).
-use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply as EngineReply};
+use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply as EngineReply, SharedBytes};
 pub use exact_library_carrier::{
-    abi, refuse_unsupported_service, Answer, BgReply, BgRequest, Carrier, ClockSample, Failure,
-    FileChangeEvent, FileReply, FileRequest, Library, LifeEvent, LifeTaskReply, Replies, Reply,
-    Request, SecretOptionsWire, SecretReply, SecretRequest, ServiceError, ServiceOp, ServiceReply,
-    Services, Table, Timeout, Token,
+    Answer, AnswerValue, BgReply, BgRequest, Carrier, ClockSample, Failure, FileChangeEvent,
+    FileReply, FileRequest, Library, LifeEvent, LifeTaskReply, Replies, Reply, Request,
+    SecretOptionsWire, SecretReply, SecretRequest, ServiceError, ServiceOp, ServiceReply, Services,
+    Table, Timeout, Token, abi, refuse_unsupported_service,
 };
 use std::{
     any::Any,
@@ -155,13 +155,17 @@ impl Answered {
                 code.map(Into::into),
             )
         };
-        let answer = answer.map_err(|why| match why {
-            Failure::App { code, message } => failure(Some(&code), message),
-            Failure::Unavailable(message) => failure(None, message),
-            Failure::Unknown(message) => failure(Some("E_UNKNOWN"), message),
-        });
+        let reply = match answer {
+            Ok(AnswerValue::Bytes(bytes)) => EngineReply::Called(Ok(bytes)),
+            Ok(AnswerValue::Table(table)) => EngineReply::CalledTable(SharedBytes::new(table)),
+            Err(why) => EngineReply::Called(Err(match why {
+                Failure::App { code, message } => failure(Some(&code), message),
+                Failure::Unavailable(message) => failure(None, message),
+                Failure::Unknown(message) => failure(Some("E_UNKNOWN"), message),
+            })),
+        };
         let mut answers = self.answers.lock().unwrap();
-        answers.push((ticket, EngineReply::Called(answer)));
+        answers.push((ticket, reply));
         let first = answers.len() == 1;
         drop(answers);
         if first {
@@ -521,6 +525,7 @@ mod tests {
         turn: stub_turn,
         release: stub_noop,
         close: stub_noop,
+        drop_view: None,
     };
 
     unsafe extern "C" fn entry(_: *const abi::Platform) -> *const abi::Library {

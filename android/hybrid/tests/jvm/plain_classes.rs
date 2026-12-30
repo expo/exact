@@ -25,6 +25,7 @@ pub(super) fn check(android: &Path, compile_only: &str) {
         "DisplayCornerStubKt.class",
         "ScreenTurnStubKt.class",
         "PointersStubKt.class",
+        "ReminderClicksStubKt.class",
         "ElementActionsStubKt.class",
         "EventFactsStubKt.class",
         "EventStreamsStubKt.class",
@@ -39,6 +40,7 @@ pub(super) fn check(android: &Path, compile_only: &str) {
         "FieldCommandsStubKt.class",
         "FieldDecorationsStubKt.class",
         "FieldSchemeStubKt.class",
+        "FileDropsStubKt.class",
         "FilePickerStubKt.class",
         "FocusGroupsStubKt.class",
         "FocusPairsStubKt.class",
@@ -52,6 +54,7 @@ pub(super) fn check(android: &Path, compile_only: &str) {
         "ImageFadeStubKt.class",
         "KeySurfaceStubKt.class",
         "KeyframesStubKt.class",
+        "ListTransitionsStubKt.class",
         "LaunchQueueStubKt.class",
         "LaunchingApplicationStubKt.class",
         "LayerPlacesStubKt.class",
@@ -120,6 +123,7 @@ pub(super) fn check(android: &Path, compile_only: &str) {
     ] {
         fs::remove_file(android.join(file)).unwrap();
     }
+    assert!(!android.join("ReminderClicks.class").exists());
     assert!(!android.join("BoxListEntry.class").exists());
     assert!(!android.join("RippleMatrices.class").exists());
     assert!(!android.join("MotionResults.class").exists());
@@ -160,7 +164,6 @@ pub(super) fn check(android: &Path, compile_only: &str) {
                 "prepareRings",
                 "trackRing",
                 "TogglesStubKt",
-                "KeySurfaceStubKt",
                 "FocusGroupsStubKt",
                 "FocusStopsStubKt",
                 "ShortcutsStubKt",
@@ -235,15 +238,19 @@ pub(super) fn check(android: &Path, compile_only: &str) {
                 "\0\u{1d}exact/android/BoxShadowStubKt",
                 "\0\u{19}exact/android/AtomsStubKt",
                 "\0\u{1e}exact/android/ScrollClipStubKt",
+                "\0\u{1e}exact/android/KeySurfaceStubKt",
                 "\0\u{1d}exact/android/ListStripStubKt",
+                "\0\u{23}exact/android/ListTransitionsStubKt",
                 "\0\u{21}exact/android/DisplayCornerStubKt",
                 "\0\u{1e}exact/android/ScreenTurnStubKt",
                 "\0\u{1c}exact/android/PointersStubKt",
                 "\0\u{1e}exact/android/FocusPairsStubKt",
+                "\0\u{1e}exact/android/KeySurfaceStubKt",
                 "\0\u{1e}exact/android/EventFactsStubKt",
                 // An inlined call leaves its name inside a longer one.
                 "\0\u{b}takePalette",
                 "\0\u{b}bootSession",
+                "ReminderClicks",
                 "dispatchWheel",
                 "holdForWheel",
                 "getScaledVerticalScrollFactor",

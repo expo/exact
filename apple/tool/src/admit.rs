@@ -112,10 +112,10 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.toggle-target", "Only the web and macOS report `toggle` on a popover. Change your state in the action that shows or hides this popover."),
         ("handlers.scrolldragend-target", "attach `scrolldragend=` to a `scroll` or `list`"),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
-        ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a filter such as `text/csv,.csv`."),
+        ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On Linux and on standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a filter such as `text/csv,.csv`."),
         ("handlers.dragend-event", "Take no `DragEvent` in this action. On iOS, macOS and Linux it carries `dropEffect`. Here, let the `drop` action record what happened."),
         ("value.prop.dataTransfer", "Only iOS, macOS and Linux keep a dragged item inside the app. Add `text` to `DataTransfer` and remove `effectAllowed` for a copy that other apps can also take, or offer a Move button here."),
-        ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a list such as `text/csv,.csv`. Only the web takes dragged text and links."),
+        ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On Linux and on standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a list such as `text/csv,.csv`. Only the web takes dragged text and links."),
         ("handlers.seeked-target", "Put `seeked` on a `video` in a standalone iOS or macOS app."),
         ("handlers.ratechange-target", "Put `ratechange` on a `video`. The speed of an `audio` changes only when the app binds another `playbackRate`."),
         ("handlers.audio-target", AUDIO_BUFFER_HINT),
@@ -425,9 +425,15 @@ pub(crate) enum Unlinked {
     AccountCollection,
 }
 
+fn links_incoming_calls(plan: &Plan) -> bool {
+    local::calls(plan)
+        .any(|row| modules::provider_interface(plan.str(row.package)) == modules::calls::PACKAGE_ID)
+}
+
 /// Use the same provider rows as `Selected::select_app_providers`, including
 /// standard packages that the compiler binds to a local Swift provider.
 fn unlinked_providers(
+    transport: Option<&str>,
     plan: &Plan,
     manifest: &contract::Manifest,
     session: Unlinked,
@@ -456,8 +462,19 @@ fn unlinked_providers(
             ..Default::default()
         }
     };
-    let answered = session == Unlinked::AccountCollection;
-    let calls = local::calls(plan).filter(|_| !answered);
+    // Resolving ExactCalls always selects a transport. Until then we cannot
+    // distinguish its operations from other local providers.
+    let unresolved = transport.is_none() && links_incoming_calls(plan);
+    let calls = local::calls(plan).filter(|row| {
+        let id = modules::provider_interface(plan.str(row.package));
+        match session {
+            Unlinked::AccountCollection => false,
+            Unlinked::Drawers => true,
+            Unlinked::Collection if unresolved => false,
+            Unlinked::Collection => transport
+                .is_none_or(|transport| id != modules::calls::PACKAGE_ID && id != transport),
+        }
+    });
     let calls = calls.map(|row| IosAdmissionRefusal {
         site: Some(AdmissionSite::ModuleSource(
             plan.sources[row.source.0 as usize].name,
@@ -782,7 +799,10 @@ fn paste_refusals(
         }
         if canvas || is_origin {
             unlinked.push(id);
-        } else if !exact_core_plan::hears_paste(plan, &node) || alerts.contains(&id) {
+        } else if (!exact_core_plan::hears_paste(plan, &node)
+            && exact_core_plan::lists::selection(plan, &node).is_none())
+            || alerts.contains(&id)
+        {
             other.push(id);
         }
     }
@@ -798,8 +818,8 @@ fn paste_refusals(
         ),
         (
             other,
-            "`paste=` needs a `textarea` or a one-line text `input` on iOS",
-            "Move `paste=` to the `textarea` or `input` that takes the keyboard. Password, search and `multiple` inputs and the fields of an alert keep UIKit's paste.",
+            "`paste=` needs a bound `list`, a `textarea` or a one-line text `input` on iOS",
+            "Add `bind=` to the virtualized list or move `paste=` to the `textarea` or `input` that takes the keyboard. Password, search and `multiple` inputs and the fields of an alert keep UIKit's paste.",
         ),
     ]
     .into_iter()
@@ -1153,11 +1173,16 @@ pub(crate) fn check_product(
     }
     let mut scene = inspect_scene(plan, canvas, has_world);
     scene.refusals.extend(paste_refusals(plan, canvas, false));
+    let packages = ios_packages(plan, app_dir);
     if let Some((manifest, session)) = unlinked {
-        let refusals = unlinked_providers(plan, manifest, session);
+        let transport = packages
+            .as_ref()
+            .ok()
+            .and_then(|p| p.call_transport.as_deref());
+        let refusals = unlinked_providers(transport, plan, manifest, session);
         scene.refusals.extend(refusals);
     }
-    match ios_packages(plan, app_dir) {
+    match packages {
         Ok(packages) if scene.refusals.is_empty() && other.is_empty() => {
             packages.warn_short_purposes();
             return Ok((scene.bar_menus, packages));
