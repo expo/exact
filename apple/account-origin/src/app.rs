@@ -210,7 +210,12 @@ fn actor_call(
     if vm.next_timer_ms().is_none() && vm.take_requests().is_empty() && vm.take_sockets().is_empty()
     {
         if let Some((_, reply)) = vm.take_replies().pop() {
-            return reply;
+            // Ibex answers a promise with no remaining work with a tagged failure.
+            let unsettled = matches!(&reply, Reply::Called(Err(error))
+                if error.message.starts_with("[js:unsettled-microtask]"));
+            if !unsettled {
+                return reply;
+            }
         }
     }
     *actor = None;

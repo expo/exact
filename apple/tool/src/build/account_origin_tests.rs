@@ -995,7 +995,10 @@ fn account_product_accepts_bundled_typescript_and_images_together() {
             },
             options,
         )
-        .map(|(_, admitted)| admitted.origin.unwrap())
+        .map(|(own, admitted)| {
+            assert!(!own.is_core());
+            admitted.origin.unwrap()
+        })
         .map_err(|error| error.to_string())
     };
     assert!(build(Options::release(true))
@@ -1006,7 +1009,7 @@ fn account_product_accepts_bundled_typescript_and_images_together() {
     let account = &origin;
     let archive =
         origin_product::account_archive("rust", account.archive, account, &Default::default());
-    let (cargo, args) = delivery::archive_command(
+    let (_, args) = delivery::archive_command(
         catalogue::target(false),
         "account-origin",
         Some(archive),
@@ -1014,9 +1017,7 @@ fn account_product_accepts_bundled_typescript_and_images_together() {
     )
     .unwrap();
     assert!(args.iter().any(|arg| arg == "account-actor"));
-    assert!(cargo
-        .get_envs()
-        .any(|(key, value)| key == "EXACT_DATA_ACTOR" && value == Some("welcome".as_ref())));
+    assert!(args.contains(&"env.EXACT_DATA_ACTOR.value=\"welcome\"".into()));
     fs::write(
         app.path().join("app.ts"),
         r#"export const grants = "net.websocket wss://chat.example.com"

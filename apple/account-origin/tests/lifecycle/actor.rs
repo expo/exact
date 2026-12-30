@@ -15,7 +15,12 @@ fn signed_out() -> (World, Host) {
     std::fs::write(dir.path().join("app.json"), manifest).unwrap();
     let script = r#"
 let count = 0
-export function visit(draft: string): number { return ++count }
+export function visit(draft: string) {
+  if (draft === "timer") setTimeout(() => {}, 100)
+  if (draft === "iterator") return { async next() { return { done: false as const, value: 42 } } }
+  if (draft === "promise") return new Promise<number>(() => {})
+  return ++count
+}
 export function change(): number { return 42 }
 export function plain(): number { return 7 }
 "#;
@@ -29,6 +34,7 @@ export function plain(): number { return 7 }
   state received = 0
   mutation ordinary as shape number then replied
   mutation changed as shape number
+  derive refused = match failure(visits) { case some(f) => f.message, case none => "" }
   derive outcome = match failure(changed) { case some(f) => f.message, case none => "" }
   action replied:
     received = match ordinary { case some(n) => n, case none => 0 }
@@ -46,6 +52,7 @@ export function plain(): number { return 7 }
     draftText = "pending"
   action restart:"#)
         .replace("      button \"Sign in\"", r#"      text outcome
+      text refused
       text received.toString()
       button "Warm" press=warm testId="warm"
       button "Read" press=readAgain testId="read"
@@ -174,4 +181,30 @@ fn check_reset(host: &mut Host) {
         engine.derive("outcome")
     );
     assert_eq!(engine.resource("visits"), Some(&Value::Number(1.)));
+}
+
+#[test]
+fn account_actor_rejects_unfinished_calls_and_restarts() {
+    let (_world, mut host) = signed_out();
+    host.sign_in(ACCOUNTS[0]);
+    let refusal =
+        "An account dataActor must return one result without waiting for a host operation or timer";
+    for draft in ["timer", "iterator", "promise"] {
+        host.type_draft("before");
+        assert_eq!(host.engine().resource("visits"), Some(&Value::Number(2.)));
+        host.type_draft(draft);
+        let outcome = host.engine().derive("refused").and_then(Value::as_str);
+        assert_eq!(outcome, Some(refusal), "{draft}");
+        host.type_draft("again");
+        assert_eq!(
+            host.engine().derive("refused").and_then(Value::as_str),
+            Some(""),
+            "{draft}"
+        );
+        assert_eq!(
+            host.engine().resource("visits"),
+            Some(&Value::Number(1.)),
+            "{draft}"
+        );
+    }
 }

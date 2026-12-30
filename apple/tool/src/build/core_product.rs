@@ -359,7 +359,7 @@ impl Selected {
         if (!standalone || self.config.queries.is_none())
             && !self.config.uikit.remote_tab_icons
             && !self.config.playback.needs_own_app()
-            && self.config.data_actor.is_empty()
+            && (!standalone || self.config.data_actor.is_empty())
             && (!standalone || self.config.event_streams.is_empty())
             && !self.uses_local_provider(plan)
             && !self.config.field_decorations
