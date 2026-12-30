@@ -1169,7 +1169,7 @@ for (const [direction, sign] of [['ltr', 1], ['rtl', -1]])
     column width=390:
       list height=100 virtualized=true display="flex" flex-direction="row" align-items="flex-start" gap=8 scroll-snap-type="x proximity" estimated-item-width=guess testId="list":
         for i in range(count) key=i:
-          column testId="row":
+          column testId="row" scroll-snap-align="center":
             button \`Card \${i}\` width=(i == 1 ? 300 : 80) press=more
 `, '/',
     async page => {

@@ -30,7 +30,7 @@
   iPhone (D2).
 - **Native code is not held to its grants.** Exact says so and does not try to prevent it (D3).
 - **An author compiles their own code and no part of Exact,** and disk use has a limit (D5).
-- **Fifteen languages are planned beside TypeScript.** Each has a way onto every native host. Python is the slow one, because it is
+- **Thirteen languages are planned beside TypeScript.** Each has a way onto every native host. Python is the slow one, because it is
   interpreted (D6).
 
 ## Problem
@@ -261,8 +261,8 @@ range over four runs on a busy Mac:
 The call itself took 0.2 µs. A call for each batch is therefore cheap, and one for each row is not. The trial did not cover turns, strings,
 phones or WebAssembly.
 
-The other languages read the same rows when called from C, on the same Mac and without Ibex. C took 1.6 µs, Odin, Go, Java, Zig and C# 2.6 to 3.1 µs, and
-MoonBit 5.6 µs, or 1.7 µs when its C is compiled with the runtime as one unit. Python took about 165 µs. Kotlin was in neither trial. In Ibex's own measurements on a Pixel, handing over
+The other languages read the same rows when called from C, on the same Mac and without Ibex. C took 1.6 µs, Go, Java, Zig and C# 2.6 to 3.1 µs,
+and Python about 165 µs. Kotlin was in neither trial. In Ibex's own measurements on a Pixel, handing over
 a finished table of 4,096 messages and reading 15 took 12.9 µs with Kotlin and 11.5 µs with Rust.
 
 *Settled by:* a table of 4,096 messages made in Rust, of which TypeScript shows 15, on both phones. Count the bytes
@@ -297,10 +297,8 @@ outside the engine makes it pleasant to use. The engine contains nothing about a
 |---|---|---|---|
 | Rust, C, C++ | macOS, iPhone, Android | Plain | Interpreted |
 | Zig 0.15 | macOS, iPhone, Android | Plain | Interpreted |
-| Odin, 2026-12 | macOS, iPhone, Android | Not tried | Not tried |
 | [Blood](https://github.com/anomalyco/blood) 0.0.26 | macOS, iPhone, Android | Plain, from its documentation | Interpreted, not tried |
 | Laser S | macOS. Its C compiled for the phones | Plain | Interpreted, not tried |
-| [MoonBit](https://docs.moonbitlang.com/) 1.0.0-rc3 | macOS. Its C compiled for the phones | From its documentation | Not tried |
 | [Alien](https://github.com/alienlang/alien) 0.1.1 | macOS, iPhone, Android, without its collector | From its documentation | Not tried |
 | Swift | macOS, iPhone. Android needs the [SDK from swift.org](https://www.swift.org/blog/swift-6.3-released/) | Plain, with [its SDK](https://www.swift.org/documentation/articles/wasm-getting-started.html), not tried | Interpreted, not tried |
 | Go 1.26 | macOS, iPhone, Android | Plain, 1.8 MB for an empty library | Interpreted, not tried |
@@ -319,7 +317,7 @@ outside the engine makes it pleasant to use. The engine contains nothing about a
   of the standard library that it uses. Python's makers give phones their [lowest level of support](https://peps.python.org/pep-0011/).
 - **An app has at most one library with a large runtime** beside TypeScript: Go, C#, Kotlin, Java, Python, or Alien with its collector. Each brings a collector,
   threads and sometimes signal handlers. Two in one process were not tried, and some cannot link twice. The build refuses a second one.
-- **Young languages change.** Name one version of the compiler of Blood, Laser S, Alien, Zig, Odin and MoonBit for each Exact release, and refuse others.
+- **Young languages change.** Name one version of the compiler of Blood, Laser S, Alien and Zig for each Exact release, and refuse others.
 
 A calculation can also be written in `.ibx.ts`, which stays with LLP 1208.001 and waits for an app that needs it.
 
@@ -339,7 +337,7 @@ This list covers both documents. Each step lands by itself, and its new pieces f
 4. **Move `apps/caltrain`,** with its watch app (LLP 1126.002), its widget, and its answers fixed at build time. Its drawing stays as it is. Delete each old path after its replacement passes the tests that the old one had.
 5. **The rest of the table:** secrets, files, timers, sockets, replies in parts, packages and streams. Build the chat acceptance
    app in Rust and measure it on a phone.
-6. **The other languages,** each on its own. First those that need only the C header: C, C++, Zig, Odin, Blood and Laser S. Then Swift, Go, C#, Kotlin, MoonBit
+6. **The other languages,** each on its own. First those that need only the C header: C, C++, Zig, Blood and Laser S. Then Swift, Go, C#, Kotlin
    and Alien. Then Java and Python.
 7. **Modules** move to the interface once it has everything that they use (LLP 1279.000 D8).
 
