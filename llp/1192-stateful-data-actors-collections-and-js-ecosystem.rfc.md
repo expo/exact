@@ -55,8 +55,11 @@ The account worker accepts one result per call. It can await a complete
 `exact:http` reply. Each hop needs its own `net.fetch` grant and uses the
 address checked by the HTTP carrier. Only the account door may add the
 bearer, while signed in and for the issuer origin. A 401 uses the same
-refresh and single retry as a declared request. The door checks the login
-and epoch before resuming the promise. The engine ticket stays with the call.
+refresh and single retry as a declared request. If a reply echoes the
+bearer, only a 401 status may pass through. The door checks the login,
+navigation epoch and realm before resuming a shared promise. Each call
+keeps its own engine ticket. Retiring the realm cancels its HTTP requests
+even if the engine still expects a mutation result.
 In apps without a host login the author must reset navigation
 at sign-out and on every change of user. State changes alone preserve the
 realm. Every navigation reset retires it. Unguarded resets stay local to the

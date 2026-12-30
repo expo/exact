@@ -60,7 +60,15 @@ impl Answer {
     /// A server that echoes the request must not hand the login to the script.
     #[cfg(feature = "account-actor")]
     pub(crate) fn without_bearer(self, token: Option<&str>) -> Self {
-        if let (Self::Response { headers, body, .. }, Some(token)) = (&self, token) {
+        if let (
+            Self::Response {
+                status,
+                headers,
+                body,
+            },
+            Some(token),
+        ) = (&self, token)
+        {
             if token.is_empty()
                 || headers
                     .iter()
@@ -69,8 +77,17 @@ impl Answer {
                     .windows(token.len())
                     .any(|bytes| bytes == token.as_bytes())
             {
+                // Preserve the challenge for refresh without parking the echoed
+                // credential or returning it if no refresh is possible.
+                if *status == 401 {
+                    return Self::Response {
+                        status: 401,
+                        headers: Vec::new(),
+                        body: Vec::new(),
+                    };
+                }
                 return Self::Failed {
-                    kind: FailureKind::Refused,
+                    kind: FailureKind::Decode,
                     message: "The response contains a credential".into(),
                 };
             }
@@ -123,8 +140,7 @@ pub(crate) enum Completion {
     Fetch(
         DoorCapability,
         Box<exact_service_http::HttpRequest>,
-        std::net::IpAddr,
-        mpsc::Sender<Reply>,
+        exact_auth_door::ActorFetch,
     ),
     /// A token exchange that sent nothing, the store's lease being held.
     Unsent(u64),

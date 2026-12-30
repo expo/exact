@@ -146,25 +146,25 @@ let entries = AccountOriginEntries(
 /// Hands the host a request as the origin does, and waits for its answer.
 func send(
   _ method: String, _ url: String, _ headers: [(String, String)], id: UInt64 = 0,
-  wait: Bool = true
+  wait: Bool = true, proxy: UInt16 = 0
 ) -> [String] {
   answers.withLock { $0 = [] }
   var (method, url) = (method, url)
   let encoded = AccountOriginHeaders.encode(headers)
   // Handed inside a pool of its own, as from the app's run loop, so no task the session makes
   // is left autoreleased.
-  autoreleasepool { hand(&method, &url, encoded, id) }
+  autoreleasepool { hand(&method, &url, encoded, id, proxy) }
   guard wait else { return [] }
   return settled()
 }
 
-func hand(_ method: inout String, _ url: inout String, _ encoded: Data, _ id: UInt64) {
+func hand(_ method: inout String, _ url: inout String, _ encoded: Data, _ id: UInt64, _ proxy: UInt16) {
   method.withUTF8 { m in
     url.withUTF8 { u in
       encoded.withUnsafeBytes { h in
         heard!.send!(
           heard!.context, m.baseAddress, m.count, u.baseAddress, u.count,
-          h.bindMemory(to: UInt8.self).baseAddress, h.count, nil, 0, id, 0, nil)
+          h.bindMemory(to: UInt8.self).baseAddress, h.count, nil, 0, id, proxy, nil)
       }
     }
   }
@@ -334,6 +334,8 @@ public func check(_ out: UnsafeMutablePointer<UInt8>, _ cap: Int) -> Int {
   // A token thread's send after the host went is refused, and touches no closed session.
   let late = send("POST", "https://id.example/token", [("Content-Type", "x")])
   expect(late.count == 1 && late[0].hasPrefix("-3 "), "late send: \(late)")
+  let closed = send("GET", "https://api.example/me", [], proxy: 1)
+  expect(closed.count == 1 && closed[0].contains("session closed"), "closed relay: \(closed)")
   heard!.release!(heard!.context)
   let freed = Date().addingTimeInterval(3)
   while delegate != nil && Date() < freed { usleep(1000) }
@@ -822,4 +824,91 @@ fn password_sheet_clears_both_fields_and_closes_with_the_view() {
         .unwrap();
     assert!(status.success());
     assert!(Command::new(program).status().unwrap().success());
+}
+
+#[cfg(feature = "account-actor")]
+use exact_apple_account_origin::{Answer, Request, SendDone};
+#[cfg(feature = "account-actor")]
+#[path = "../src/route.rs"]
+mod route;
+
+#[cfg(feature = "account-actor")]
+#[test]
+#[ignore = "compiles the Swift relay and receives a TLS handshake on loopback"]
+fn actor_https_connects_to_the_admitted_peer_with_the_original_name() {
+    use std::io::Read;
+    use std::net::{TcpListener, TcpStream};
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let harness = dir.path().join("Harness.swift");
+    let main = dir.path().join("main.swift");
+    std::fs::write(&harness, HARNESS).unwrap();
+    std::fs::write(
+        &main,
+        r#"
+import Foundation
+let host = AccountOriginHost(entries: entries, planPath: { "/plan" }, environment: [:],
+  protectedData: Notification.Name("protected"), becameActive: Notification.Name("active"))
+host.begin()
+let result = send("GET", CommandLine.arguments[1], [], proxy: UInt16(CommandLine.arguments[2])!)
+print(result)
+heard!.release!(heard!.context)
+"#,
+    )
+    .unwrap();
+    let program = dir.path().join("relay");
+    swiftc(
+        dir.path(),
+        &["swiftc"],
+        &[
+            manifest().join("swift/AccountOriginHost.swift"),
+            manifest().join("swift/ActorHTTP.swift"),
+            harness,
+            main,
+        ],
+        &["-o", program.to_str().unwrap()],
+    );
+    let target = TcpListener::bind("127.0.0.1:0").unwrap();
+    let peer = target.local_addr().unwrap();
+    let request = Request {
+        id: 1,
+        picture: None,
+        peer: Some(peer),
+        method: "GET".into(),
+        url: "https://account.invalid/api/me".into(),
+        headers: vec![],
+        body: vec![],
+    };
+    let (request, done, port) = route::pin(request, Box::new(|_| {})).unwrap();
+    assert_ne!(port, 0);
+    let hello = std::thread::spawn(move || {
+        let (mut socket, _) = target.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut record = [0; 5];
+        socket.read_exact(&mut record)?;
+        assert_eq!(record[0], 22);
+        let mut body = vec![0; u16::from_be_bytes([record[3], record[4]]) as usize];
+        socket.read_exact(&mut body)?;
+        Ok::<_, std::io::Error>(body)
+    });
+    let run = Command::new(program)
+        .arg(request.url)
+        .arg(port.to_string())
+        .output()
+        .unwrap();
+    drop(done);
+    // Release accept if the session never reached the pinned address.
+    drop(TcpStream::connect(peer));
+    let name = b"account.invalid";
+    let body = hello
+        .join()
+        .unwrap()
+        .unwrap_or_else(|e| panic!("{e}: {run:?}"));
+    assert!(
+        run.status.success() && body.windows(name.len()).any(|w| w == name),
+        "{run:?}"
+    );
 }

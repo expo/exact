@@ -90,12 +90,12 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
   /// nothing is made and nil comes back.
   func admit(
     _ id: UInt64, _ done: UnsafeMutableRawPointer?, picture: ((Data) -> Data?)? = nil,
-    make: () -> URLSessionDataTask
+    make: () -> URLSessionDataTask?
   ) -> URLSessionDataTask? {
     let address = UInt(bitPattern: done)
     return flight.withLock { flight in
       guard !flight.gone else { return nil }
-      let task = make()
+      guard let task = make() else { return nil }
       flight.pending[ObjectIdentifier(task)] = Pending(
         done: address, id: id, picture: picture)
       flight.tasks[id] = task
@@ -267,16 +267,17 @@ final class AccountOriginCarrier: @unchecked Sendable {
     for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
     if !body.isEmpty { request.httpBody = body }
     let picture = done.flatMap { entries.picture?($0) }
-    let relay = proxy == 0 ? nil : accountRelay(proxy, tasks)
-    guard proxy == 0 || relay != nil else {
-      return entries.answered(done, -3, Data(), Data("the account relay is unavailable".utf8))
-    }
+    var relay: URLSession?
+    var refusal = "the session closed; send again"
     defer { relay?.finishTasksAndInvalidate() }
-    guard
-      let task = tasks.admit(
-        id, done, picture: picture, make: { (relay ?? session).dataTask(with: request) })
-    else {
-      return entries.answered(done, -3, Data(), Data("the session closed; send again".utf8))
+    let admitted = tasks.admit(id, done, picture: picture) {
+      if proxy == 0 { return session.dataTask(with: request) }
+      relay = accountRelay(proxy, tasks)
+      refusal = "the account relay is unavailable"
+      return relay?.dataTask(with: request)
+    }
+    guard let task = admitted else {
+      return entries.answered(done, -3, Data(), Data(refusal.utf8))
     }
     task.priority =
       (method == "GET" || method == "HEAD")

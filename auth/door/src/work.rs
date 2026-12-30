@@ -25,6 +25,15 @@ pub struct DoorWork {
     pub(crate) work: Work<Capability>,
 }
 
+#[cfg(feature = "account-actor")]
+#[derive(Clone, Debug)]
+pub struct ActorFetch {
+    pub peer: std::net::SocketAddr,
+    pub answer: std::sync::mpsc::Sender<Reply>,
+    /// Held by the realm while it can still resume a shared promise.
+    pub owner: std::sync::Weak<()>,
+}
+
 impl DoorWork {
     pub fn capability(&self) -> &DoorCapability {
         &self.capability
@@ -37,7 +46,12 @@ impl DoorWork {
     }
     #[cfg(feature = "account-actor")]
     pub fn actor_address(&self) -> Option<std::net::SocketAddr> {
-        self.capability.fetch.as_ref().map(|(addr, _)| *addr)
+        self.capability.fetch.as_ref().map(|fetch| fetch.peer)
+    }
+    #[cfg(feature = "account-actor")]
+    pub fn actor_owner(&self) -> Option<(u64, std::sync::Weak<()>)> {
+        let fetch = self.capability.fetch.as_ref()?;
+        Some((self.capability.epoch?, fetch.owner.clone()))
     }
     pub fn method(&self) -> &str {
         &self.work.method
@@ -179,13 +193,13 @@ where
         url: String,
         mut headers: Vec<(String, String)>,
         body: Vec<u8>,
-        answer: (std::net::SocketAddr, std::sync::mpsc::Sender<Reply>),
+        fetch: ActorFetch,
     ) {
         if !capability.is_actor() || !self.is_live(&capability) {
             return;
         }
         if credentialed(&headers) {
-            let _ = answer.1.send(Reply::Failed {
+            let _ = fetch.answer.send(Reply::Failed {
                 kind: FailureKind::Refused,
                 message: "Leave Authorization and Cookie to the account host".into(),
             });
@@ -214,7 +228,7 @@ where
             forced: true,
             cacheable: false,
         };
-        capability.fetch = Some(answer);
+        capability.fetch = Some(fetch);
         capability.credentialed = authenticated;
         capability.resend = authenticated.then(|| Resend::new(work.clone()));
         self.work.push(DoorWork { capability, work });
@@ -254,22 +268,18 @@ where
         if !self.is_live(&work.capability) {
             return Err(Verdict::StaleGeneration);
         }
-        if let Some(resend) = &work.capability.resend {
-            if resend.cancelled() || !self.admitted(&work.capability) {
-                return Err(Verdict::StaleGeneration);
-            }
+        let resend = work.capability.resend.as_ref();
+        let check = resend.is_some();
+        #[cfg(feature = "account-actor")]
+        let check = check || work.capability.fetch.is_some();
+        if resend.is_some_and(Resend::cancelled) || (check && !self.admitted(&work.capability)) {
+            return Err(Verdict::StaleGeneration);
         }
         let Some(engine) = self.stage.asked(&work.capability.inner) else {
             return Err(Verdict::StaleGeneration);
         };
-        #[cfg(feature = "account-actor")]
-        if work.capability.fetch.is_some()
-            && work.capability.epoch != Some(engine.navigation_epoch())
-        {
-            return Err(Verdict::StaleGeneration);
-        }
         let seal = engine.account_seal().unwrap_or_default().to_owned();
-        let (turn, resend) = (self.controller.turn(), work.capability.resend.as_ref());
+        let turn = self.controller.turn();
         match self.fill(work.work.headers.clone(), &seal, &work.work.url) {
             Ok(headers) => {
                 let (mut send, mut sent) = (Some(send), None);

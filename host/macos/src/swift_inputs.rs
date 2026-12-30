@@ -98,9 +98,6 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
     }
     if let Some(account) = &s.account {
         account.appkit_sources(&mut sources);
-        if !s.archive_plan.data_actor.is_empty() {
-            sources.push(ws.join("apple/account-origin/swift/ActorHTTP.swift"));
-        }
     }
     let live = |selected: bool| s.live_reads && selected;
     for (enabled, path) in [

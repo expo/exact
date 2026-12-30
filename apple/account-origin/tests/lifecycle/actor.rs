@@ -35,7 +35,7 @@ export function plain(): number { return 7 }
         script.to_owned()
     } else {
         let fetch = fetch.replace("PORT", &world.port.to_string());
-        format!("{fetch}\nexport function change(): number {{ return 42 }}\nexport function plain(): number {{ return 7 }}")
+        format!("{fetch}\nexport function plain(): number {{ return 7 }}")
     };
     std::fs::write(dir.path().join("app.ts"), script).unwrap();
     let source = source(world.port, false)
@@ -79,6 +79,7 @@ export function plain(): number { return 7 }
       text received.toString()
       button "Together" press=together testId="together"
       button "Pair" press=pair testId="pair"
+      button "Write" press=enqueue testId="write"
       button "Warm" press=warm testId="warm"
       button "Read" press=readAgain testId="read"
       button "Issue" press=issue(false) testId="issue"
@@ -285,6 +286,7 @@ fn account_actor_fetch_uses_the_login_without_exposing_it() {
 import { fetch } from "exact:http"
 export const grants = `net.fetch http://127.0.0.1:PORT
 net.fetch http://127.0.0.1:8081`
+export function change(): number { return 42 }
 let count = 0
 export async function visit(draft: string): Promise<number> {
   if (!draft) return 0
@@ -360,6 +362,10 @@ export async function visit(draft: string): Promise<number> {
                 .and_then(Value::as_str)
                 .unwrap();
             assert!(!error.is_empty() && !error.contains(token));
+            assert!(
+                error.contains("the server's answer could not be read"),
+                "{error}"
+            );
         }
 
         let (request, done) = hold(&mut host, "late");
@@ -394,6 +400,10 @@ fn hold(host: &mut Host, draft: &str) -> (Request, exact_apple_account_origin::S
 fn hold_requests(host: &mut Host, draft: &str, count: usize) {
     host.carrier.hold.store(true, SeqCst);
     post(host.engine(), "draft", Some(draft));
+    wait_held(host, count);
+}
+
+fn wait_held(host: &mut Host, count: usize) {
     loop {
         let seen = host.signal.count();
         host.origin.pump();
@@ -401,5 +411,111 @@ fn hold_requests(host: &mut Host, draft: &str, count: usize) {
             return;
         }
         host.wait_after(seen);
+    }
+}
+
+const SHARED: &str = r#"
+import { fetch } from "exact:http"
+export const grants = "net.fetch http://127.0.0.1:PORT"
+const url = "http://127.0.0.1:PORT/api/me"
+let shared: Promise<number> | undefined
+let count = 0
+async function status() {
+  const response = await fetch(url, {})
+  if (response.status === 401 && (response.body.byteLength || response.headers["www-authenticate"])) return -1
+  return response.status
+}
+export async function visit(draft: string): Promise<number> {
+  if (draft === "shared") {
+    shared = status()
+    return await shared
+  }
+  if (draft === "timer") setTimeout(() => {}, 100)
+  return count
+}
+export async function change(): Promise<number> {
+  if (shared) count += await shared
+  count += await status()
+  return count
+}
+"#;
+
+#[test]
+fn a_second_actor_source_can_fetch_after_awaiting_the_first() {
+    for target in ["ios", "macos"] {
+        let (world, mut host) = client(target, SHARED);
+        host.sign_in(ACCOUNTS[0]);
+        for superseded in [false, true] {
+            hold_requests(&mut host, "shared", 1);
+            post(host.engine(), "write", None);
+            host.origin.pump();
+            if superseded {
+                // Replacing the resource must leave the mutation's shared promise alive.
+                post(host.engine(), "draft", Some("new"));
+                host.origin.pump();
+                world.provider().expire_access();
+            }
+            host.carrier.release();
+            host.settle();
+            if !superseded {
+                assert_eq!(host.engine().resource("visits"), Some(&Value::Number(200.)));
+            }
+            host.type_draft("read");
+            let sum = if superseded { 800. } else { 400. };
+            assert_eq!(host.engine().resource("visits"), Some(&Value::Number(sum)));
+        }
+        assert_eq!(world.provider().refreshes(), 1);
+    }
+}
+
+#[test]
+fn an_echoed_bearer_preserves_only_the_401_status_across_one_retry() {
+    for target in ["ios", "macos"] {
+        let (world, mut host) = client(target, SHARED);
+        host.sign_in(ACCOUNTS[0]);
+        hold_requests(&mut host, "shared", 1);
+        for attempt in 0..2 {
+            if attempt == 1 {
+                wait_held(&mut host, 1);
+            }
+            let (request, done) = host.carrier.held.lock().unwrap().pop().unwrap();
+            let bearer = request
+                .headers
+                .into_iter()
+                .find(|(name, _)| name == "Authorization")
+                .unwrap()
+                .1;
+            let token = bearer.strip_prefix("Bearer ").unwrap().as_bytes().to_vec();
+            done(exact_apple_account_origin::Answer::Response {
+                status: 401,
+                headers: vec![("WWW-Authenticate".into(), bearer)],
+                body: token,
+            });
+        }
+        host.carrier.release();
+        host.settle();
+        assert_eq!(world.provider().refreshes(), 1);
+        assert_eq!(host.engine().resource("visits"), Some(&Value::Number(401.)));
+    }
+}
+
+#[test]
+fn reset_and_containment_cancel_a_pending_actor_mutation() {
+    for target in ["ios", "macos"] {
+        let (_world, mut host) = client(target, SHARED);
+        host.sign_in(ACCOUNTS[0]);
+        host.carrier.hold.store(true, SeqCst);
+        for (action, draft) in [("reset", None), ("draft", Some("timer"))] {
+            post(host.engine(), "write", None);
+            wait_held(&mut host, 1);
+            let id = host.carrier.held_ids()[0];
+            post(host.engine(), action, draft);
+            host.settle();
+            assert!(host.carrier.cancels().contains(&id), "{action}");
+            assert_eq!(
+                host.engine().derive("outcome").and_then(Value::as_str),
+                Some("change: [js:retired]")
+            );
+        }
     }
 }

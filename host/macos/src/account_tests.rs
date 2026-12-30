@@ -1031,6 +1031,12 @@ fn account_actor_requires_one_development_window() {
     fs::write(&path, &source).unwrap();
     let compiled = compile_presented_app(dir, None, false).unwrap();
     assert!(compiled.account.is_some());
+    let mut config = super::MacosAppConfig::load(dir).unwrap();
+    let mut selected = compiled.select(&mut config, false);
+    selected.archive_plan.data_actor = vec!["visit".into()];
+    assert!(!super::host_sources(&selected, dir, false)
+        .iter()
+        .any(|p| p.ends_with("ActorHTTP.swift")));
     let manifest = contract::Manifest::read(dir).unwrap();
     assert!(
         super::admit_manifest(manifest, &compiled.plan, false, true, true)

@@ -173,7 +173,7 @@ impl App {
                         Work::Call(job) => job,
                         #[cfg(feature = "account-actor")]
                         Work::Reset => {
-                            actor.reset();
+                            actor.reset(None);
                             continue;
                         }
                         #[cfg(feature = "account-actor")]

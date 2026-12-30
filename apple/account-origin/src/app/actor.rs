@@ -8,7 +8,7 @@ use exact_service_http::{CarrierError, HttpRequest, HttpResponse, HttpTransport}
 use std::io::{Cursor, Read};
 use std::net::{IpAddr, ToSocketAddrs};
 
-struct Transport(Option<(Weak<Inbox>, DoorCapability)>);
+struct Transport(Option<(Weak<Inbox>, DoorCapability, Weak<()>)>);
 
 impl JsHttpTransport for Transport {}
 
@@ -30,15 +30,21 @@ impl HttpTransport for Transport {
         reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
     ) -> Result<HttpResponse<Box<dyn Read>>, CarrierError> {
         let stopped = || CarrierError::Transport("Account request cancelled".into());
-        let (inbox, capability) = self.0.as_ref().ok_or_else(stopped)?;
+        let (inbox, capability, owner) = self.0.as_ref().ok_or_else(stopped)?;
+        if owner.strong_count() == 0 {
+            return Err(stopped());
+        }
         let queue = inbox.upgrade().ok_or_else(stopped)?;
         let (send, receive) = mpsc::channel();
         queue.owe();
         queue.push(Completion::Fetch(
             capability.clone(),
             Box::new(req.clone()),
-            ip,
-            send,
+            exact_auth_door::ActorFetch {
+                peer: std::net::SocketAddr::new(ip, req.origin.port),
+                answer: send,
+                owner: owner.clone(),
+            },
         ));
         drop(queue);
         match receive.recv() {
@@ -73,13 +79,21 @@ pub(super) fn install(carrier: IbexAppCarrier) -> Result<IbexAppCarrier, String>
 pub(super) struct Actor {
     vm: Option<IbexActorRuntime>,
     pending: Vec<(ActorTicket, Job)>,
+    owner: Arc<()>,
 }
 
 impl Actor {
-    pub(super) fn reset(&mut self) {
+    pub(super) fn reset(&mut self, invalid: Option<&ActorTicket>) {
         self.vm = None;
-        for (_, job) in self.pending.drain(..) {
-            job.finish(failure("An account dataActor must return one result. Await only fetch from exact:http and leave no timers running."));
+        self.owner = Arc::default();
+        for (ticket, job) in self.pending.drain(..) {
+            let reply = if invalid == Some(&ticket) {
+                failure("An account dataActor must return one result. Await only fetch from exact:http and leave no timers running.")
+            } else {
+                let source = &job.call.as_ref().unwrap().source;
+                failure(&format!("{source}: [js:retired]"))
+            };
+            job.finish(reply);
         }
     }
 
@@ -143,38 +157,43 @@ impl Actor {
             || !vm.take_sockets().is_empty()
             || !vm.take_reads().is_empty()
         {
-            return self.reset();
+            return self.reset(Some(&ticket));
         }
         let replies = vm.take_replies();
         while let Some(fetch) = vm.take_fetch() {
-            let Some((_, job)) = self.pending.iter().find(|(id, _)| *id == ticket) else {
-                return self.reset();
+            // Settling a shared promise can finish this call and start another
+            // waiter's request in the same turn. The realm owns the hop.
+            let Some((waiter, job)) = self
+                .pending
+                .iter()
+                .filter(|(id, _)| !replies.iter().any(|(done, _)| done == id))
+                .max_by_key(|(id, _)| id == &ticket)
+            else {
+                return self.reset(Some(&ticket));
             };
-            if replies.iter().any(|(id, _)| *id == ticket) {
-                return self.reset();
-            }
-            let ticket = ticket.clone();
+            let waiter = waiter.clone();
             let sender = worker.clone();
             let transport = Transport(Some((
                 job.reply.clone(),
                 job.call.as_ref().unwrap().capability.clone(),
+                Arc::downgrade(&self.owner),
             )));
             if std::thread::Builder::new()
                 .spawn(move || {
                     let reply = fetch.send(Arc::new(transport));
                     if let Some(sender) = sender.upgrade() {
-                        let _ = sender.send(Work::Fetched(reply, ticket));
+                        let _ = sender.send(Work::Fetched(reply, waiter));
                     }
                 })
                 .is_err()
             {
-                return self.reset();
+                return self.reset(Some(&ticket));
             }
         }
         for (ticket, reply) in replies {
             if matches!(&reply, Reply::Called(Err(error)) if error.message.starts_with("[js:unsettled-microtask]"))
             {
-                return self.reset();
+                return self.reset(Some(&ticket));
             }
             if let Some(index) = self.pending.iter().position(|(id, _)| *id == ticket) {
                 self.pending.swap_remove(index).1.finish(reply);

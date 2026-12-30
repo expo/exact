@@ -815,6 +815,9 @@ fn build_compiled(
         work_dir,
         ibex || config.store || live || config.app_code,
     );
+    if selected.account.is_some() && exact_apple_tool::build::app_http(ibc.as_deref()) {
+        swift_sources.push(ws.join("apple/account-origin/swift/ActorHTTP.swift"));
+    }
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);

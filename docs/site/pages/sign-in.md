@@ -528,9 +528,10 @@ Add this resource to the component that owns `draftText` and show `text visits.t
 resource visits = visit(draftText) as shape number else empty()
 ```
 
-Sign in and type one letter. Wait for 1, then type another and wait for 2. A token refresh keeps the count. Signing in, signing out, switching accounts or resetting navigation starts a fresh count.
+Sign in and type one letter. Wait for 1, then type another and wait for 2. A token refresh keeps the count. Signing in, signing out, switching accounts or resetting navigation cancels pending requests and starts a fresh count.
 
-Grant each origin in `app.ts`, including the scheme and port. Exact checks every redirect too. While signed in, the host adds the access token to requests to the origin of `auth.issuer`. Other granted origins receive no bearer. Leave `Authorization` and `Cookie` out of the script. When the provider returns 401 and a refresh token is available, the host shares one refresh and retries once. TypeScript receives the response without access to the login credentials.
+Grant each origin in `app.ts`, including the scheme and port. Exact checks every redirect too. While signed in, the host adds the access token to requests to the origin of `auth.issuer`. Other granted origins receive no bearer. Leave `Authorization` and `Cookie` out of the script.
+Sources in the same actor can await one shared request. If several requests get a 401 and a refresh token is available, the host refreshes once and retries each request once. If a response echoes the bearer, the host discards its headers and body. A 401 still triggers refresh. If the retry also echoes the bearer in a 401, the script receives only the status. For any other status, an echo makes `fetch` fail.
 
 Await `fetch` from `exact:http` and return one result per call. An account actor cannot stream responses, open WebSockets or call `local/storage`. A timer left running, an async iterator or a promise with no operation that can settle it fails the call. The next call starts with fresh module state.
 
