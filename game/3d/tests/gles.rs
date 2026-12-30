@@ -3,7 +3,7 @@
 //! driver.
 #![cfg_attr(not(unix), allow(unused))]
 use crate::animation_reference as reference;
-use crate::animation_scene;
+use crate::{animation_scene, model_scene, picture_layers};
 use exact_game_asset::animation::AnimatedModel;
 use exact_game_core::{Settings, View, ViewId};
 use exact_game_render_core::Renderer;
@@ -53,6 +53,9 @@ fn hud() -> Frame {
     let target = PresentTarget::SharedTexture(exact_gpu_device::Handle::new(0, 1));
     renderer.frame(&sim, &view, PHASE, target)
 }
+
+/// The stages of each pipeline, by its handle.
+type Programs = BTreeMap<u32, (GlesShader, Option<GlesShader>)>;
 
 /// What a frame's commands leave on the device, by handle.
 #[derive(Default)]
@@ -136,23 +139,25 @@ impl Replay {
     }
 
     /// Every pipeline's stages as the bake writes them.
-    fn programs(&self) -> BTreeMap<u32, (GlesShader, Option<GlesShader>)> {
-        let program = |(desc, vertex, fragment): &(PipelineDesc, String, Option<String>)| {
-            let wgsl = &self.modules[&desc.shader.index];
-            let baked = bake_platform(wgsl, &[&desc.vertices], &Gles).unwrap();
-            let stage = |stage, name: &str, layouts: &[_]| {
-                let (_, artifact) = baked.artifact(stage, name.as_bytes(), layouts).unwrap();
-                GlesShader::decode(stage, artifact).unwrap()
+    fn programs(&self) -> Programs {
+        self.bake().unwrap()
+    }
+
+    /// [`programs`](Self::programs), or the bake's refusal.
+    fn bake(&self) -> Result<Programs, String> {
+        let program =
+            |(h, (desc, vertex, fragment)): (&u32, &(PipelineDesc, String, Option<String>))| {
+                let wgsl = &self.modules[&desc.shader.index];
+                let baked = bake_platform(wgsl, &[&desc.vertices], &Gles)?;
+                let stage = |stage, name: &str, layouts: &[_]| {
+                    let (_, artifact) = baked.artifact(stage, name.as_bytes(), layouts).unwrap();
+                    GlesShader::decode(stage, artifact).unwrap()
+                };
+                let vertex = stage(Stages::Vertex, vertex, &desc.vertices);
+                let fragment = fragment.as_ref().map(|f| stage(Stages::Fragment, f, &[]));
+                Ok((*h, (vertex, fragment)))
             };
-            (
-                stage(Stages::Vertex, vertex, &desc.vertices),
-                fragment.as_ref().map(|f| stage(Stages::Fragment, f, &[])),
-            )
-        };
-        self.pipelines
-            .iter()
-            .map(|(h, p)| (*h, program(p)))
-            .collect()
+        self.pipelines.iter().map(program).collect()
     }
 
     /// The buffer range that a draw binds at a place.
@@ -196,6 +201,31 @@ fn the_scene_and_the_hud_compile_for_es_without_storage_buffers() {
             }
         }
     }
+}
+
+/// With the arrays of 2,048 px pictures, a stage needs more than the 16 texture units that
+/// ES 3.1 promises.
+#[test]
+fn a_model_scene_compiles_for_es_unless_it_has_a_2048_pixel_picture() {
+    let bake = |side| {
+        let rows = [picture_layers::sided(side)];
+        let baked = model_scene::Baked {
+            catalogue: exact_game_asset::catalogue::write(256, [0; 2], &rows, &[]),
+            records: Vec::new(),
+        };
+        let args = model_scene::Args {
+            count: 0,
+            models: 1,
+            shadow: true,
+        };
+        let (sim, view, mut renderer, _) = model_scene::setup_baked(args, false, |s| s, &baked);
+        Replay::of(&model_scene::frame(&sim, &view, &mut renderer, true)).bake()
+    };
+    assert!(!bake(1024).unwrap().is_empty());
+    let Err(refused) = bake(2048) else {
+        panic!("ES compiled the arrays of 2,048 px pictures")
+    };
+    assert!(refused.contains("16 texture units"), "{refused}");
 }
 
 #[cfg(unix)]

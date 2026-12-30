@@ -454,7 +454,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         window_hooks::emit_owner_hooks(out, self);
         let worker = self.ibex_carrier || self.rust_queries || self.app_code;
         let queries = self.rust_queries || (self.app_code && !self.ibex_carrier);
-        out.when(worker && !self.app_http, crate::build::APP_HTTP_STUB);
+        let ibex_http = self.app_http && (self.ibex_carrier || !self.app_code);
+        let library_http = self.app_http && self.app_code;
+        out.when(worker && !ibex_http, crate::build::APP_HTTP_STUB);
+        out.when(worker && !library_http, crate::build::LIBRARY_HTTP_STUB);
         out.when(worker && !self.app_socket, crate::build::APP_SOCKET_STUB);
         if worker {
             out.push_str(match (self.app_code, self.app_code_loaded) {
@@ -463,12 +466,9 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                 (false, _) => crate::build::app_code::NONE,
             });
         }
+        out.when(ibex_http && !self.app_upload, crate::build::APP_UPLOAD_STUB);
         out.when(
-            self.app_http && !self.app_upload,
-            crate::build::APP_UPLOAD_STUB,
-        );
-        out.when(
-            self.app_http && !self.app_download,
+            ibex_http && !self.app_download,
             crate::build::APP_DOWNLOAD_STUB,
         );
         out.when(self.app_upload || self.app_download, "func requestFiles() -> ExactAppFiles { ExactAppFiles(home: NSHomeDirectory(), mac: nil) }\n");

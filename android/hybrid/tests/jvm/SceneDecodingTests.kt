@@ -99,7 +99,7 @@ internal fun testTruncatedExglTailThrowsWithoutMutatingTier2Host() {
 internal fun testTruncatedRun() {
     // The ellipsis is drawn at byte 2 but has no source bytes of its own.
     val run = ExglWire.GlyphRun(
-        0, 18f.toBits(), 0, 0, intArrayOf(1, 2),
+        DEVICE_FACE, 18f.toBits(), 0, 0, intArrayOf(1, 2),
         floatArrayOf(0f, 0f, 10f, 0f), floatArrayOf(10f, 8f), intArrayOf(0, 2), intArrayOf(2, 2),
     )
     val line = ExglWire.DecodedLine(0f, 0f, 13f, 18f, 20f, listOf(run))

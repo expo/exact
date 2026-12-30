@@ -77,9 +77,7 @@ pub(super) fn inspect<const SELECT: u32>(
             projector.filter(|&project| !sampled_surface && host_facts::samples(p, r, project));
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         if project.is_none()
-            && links
-                .native
-                .is_some_and(|t| t.preview && t.sequence_observer)
+            && links.silent_sequence()
             && matches!(src, "exactTransport" | "exactMIDI")
         {
             missing_resource("resources.host-fact-fields");

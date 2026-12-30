@@ -172,8 +172,22 @@ dialog or sheet over the canvas cancel the contacts too. During a predictive bac
 no new touch. When the surface loses the focus, its held keys are released once. The frame thread
 takes up to 256 queued contact samples, reserving the last 16 slots for releases.
 
-A key has the `code` and the `key` of a `KeyboardEvent`. Only Android fills `key` and the
-modifiers. `repeat` comes from the keys that the surface already holds, on every host. On Android
+On iOS and macOS, `Pointer.kind` distinguishes a finger, mouse and pen even on contact zero.
+Other hosts report `Unknown`. Cancellation preserves the device of the last sample.
+
+A key has the `code` and the `key` of a `KeyboardEvent`. Android, iOS and macOS fill `key`
+and the key and wheel modifiers. On Apple hosts the layout supplies text, including composed
+characters. An accepted touch on an interactive iOS canvas asks for keyboard focus.
+A shader takes no keys. Losing first responder releases held keys in typing order
+without ending active contacts. Hiding, suspension and window focus loss also clear
+the host's held keys so a later release passes on. Control and Command keep
+their flags and use the shortcut letter. Named keys and Apple function-key characters
+give no text. A refused press stays with the responder chain. Option drops out
+when it selects a character. AppKit keeps Shift in the comparison string. UIKit
+removes it, so the comparison uses uppercase letters and US shifted symbols. An empty layout result on a printable press gives `Dead`.
+Check `a_canvas_hears_text_and_shortcuts`.
+
+`repeat` comes from the keys that the surface already holds, on every host. On Android
 the keys wait beside the mount's queue in one order with the edits, so a character from a
 hardware keyboard and one from the software keyboard keep their places. A press takes one of 63
 places, and the release of a press that was taken always has room. A press that arrives before the
