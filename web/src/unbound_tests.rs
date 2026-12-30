@@ -5,12 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 /// What a page, a worker or the language has. Add a name here when a script needs another one.
 const BROWSER: &str =
     "AbortController AbortSignal Array ArrayBuffer BigInt BigUint64Array Blob Boolean \
-    BroadcastChannel CSS CustomEvent DOMException DataView Date DecompressionStream Element Error \
+    BroadcastChannel CSS CSSStyleSheet CustomEvent DOMException DataView Date DecompressionStream Element Error \
     ErrorEvent Event File Float32Array Float64Array FontFace Function HTMLAnchorElement HTMLDialogElement HTMLElement \
     HTMLImageElement HTMLVideoElement Headers IDBKeyRange Image Infinity InputEvent Int32Array Int8Array \
     IntersectionObserver Intl JSON Map Math MediaMetadata \
     MessageChannel MessageEvent MouseEvent MutationObserver NaN Node Number Object \
-    OffscreenCanvas Promise RangeError ReadableStream Reflect RegExp Request ResizeObserver \
+    OffscreenCanvas Promise Proxy RangeError ReadableStream Reflect RegExp Request ResizeObserver \
     Response Set ShadowRoot String Symbol TextDecoder TextEncoder TypeError URL URLSearchParams \
     Uint16Array Uint32Array Uint8Array Uint8ClampedArray WeakMap WeakSet WebAssembly WebSocket \
     WheelEvent Worker WritableStream \
@@ -70,9 +70,10 @@ fn names(script: &str, module: bool) -> [BTreeSet<String>; 2] {
     ]
 }
 
-/// Scripts of one publication share the names that they declare outside a function.
+/// Classic scripts of one publication share the names they declare outside a function, while each
+/// ES module keeps its own top-level bindings private to itself.
 fn unbound(files: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, String> {
-    let (mut free, mut own) = (BTreeMap::new(), BTreeSet::new());
+    let (mut free, mut classic_own) = (BTreeMap::new(), BTreeSet::new());
     for (file, bytes) in files {
         let Ok(text) = std::str::from_utf8(bytes) else {
             continue;
@@ -85,11 +86,13 @@ fn unbound(files: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, String> {
         for (script, module) in scripts {
             let [reads, declares] = names(script, module);
             free.extend(reads.into_iter().map(|name| (name, file.clone())));
-            own.extend(declares);
+            if !module {
+                classic_own.extend(declares);
+            }
         }
     }
     let mut known: BTreeSet<_> = BROWSER.split(' ').chain(RUNTIME.split(' ')).collect();
-    known.extend(own.iter().map(String::as_str));
+    known.extend(classic_own.iter().map(String::as_str));
     free.retain(|name, _| !known.contains(name.as_str()));
     free
 }
@@ -105,10 +108,14 @@ pub(crate) fn check(files: &BTreeMap<String, Vec<u8>>) {
 #[test]
 fn seeded_a_name_that_no_script_declares_is_refused() {
     let page = |script: &str| {
-        let html =
-            format!("<script type=\"application/json\">[v]</script><script>{script}</script>");
-        let library = b"export const shared=1;".to_vec();
-        let files = [("index.html", html.into_bytes()), ("library.js", library)];
+        let html = format!(
+            "<script type=\"application/json\">[v]</script><script>const shared=1;</script><script>{script}</script>"
+        );
+        let module = b"var require = 1; export const modulePrivate = 2;".to_vec();
+        let files = [
+            ("index.html", html.into_bytes()),
+            ("assets/app-imports.mjs", module),
+        ];
         unbound(&files.map(|(name, text)| (name.to_owned(), text)).into())
     };
     let handler =
@@ -116,6 +123,17 @@ fn seeded_a_name_that_no_script_declares_is_refused() {
     assert_eq!(page(handler), BTreeMap::new());
     let refused = page(&handler.replace("const v=items[0];", ""));
     assert_eq!(refused, [("v".to_owned(), "index.html".to_owned())].into());
+    // A module's top-level `var require` or `const modulePrivate` must not satisfy another script.
+    let leaked_require = page("const x = require;");
+    assert_eq!(
+        leaked_require,
+        [("require".to_owned(), "index.html".to_owned())].into()
+    );
+    let leaked_const = page("const x = modulePrivate;");
+    assert_eq!(
+        leaked_const,
+        [("modulePrivate".to_owned(), "index.html".to_owned())].into()
+    );
 }
 
 /// Actions, replies, failures and views that read items, in arms inside each other.

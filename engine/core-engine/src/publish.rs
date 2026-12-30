@@ -326,7 +326,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                 && sites.keeps_scene_wide(core, &self.view.numbers, last, &built)
                                 && (const { SELECT & exact_core_plan::NATIVE_BAR == 0 }
                                     || !sites.navigation
-                                    || built.stage_nav(last, pushed, scene))
+                                    || built.stage_nav(last, pushed, scene, |n| {
+                                        self.view
+                                            .numbers
+                                            .id(n)
+                                            .is_some_and(|id| !core.pending_property_change(id))
+                                    }))
                                 && (!sites.has_dialogs() || built.stage_menus(last, scene))
                         }) {
                             #[cfg(not(target_os = "android"))]
@@ -461,6 +466,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let session = self.session.as_mut().expect("a booted session");
         if let Some(next_covered) = coverage {
+            use exact_core::{CoreFault, CoreVerdict, RefusalCause};
             let reader = session.reader();
             let sides = &projection.tables.sides;
             // The projection has already resolved each scroll selector within its visit.
@@ -481,7 +487,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             };
             if session
                 .set_navigation_coverage(&leaving, &entering, bars)
-                .map_err(|error| format!("navigation coverage: {error:?}"))?
+                .map_err(|error| match error {
+                    CoreVerdict::Refused(RefusalCause::Fault(CoreFault::LayoutRefused(key))) => {
+                        session.layout_refusal(key)
+                    }
+                    error => format!("navigation coverage: {error:?}"),
+                })?
             {
                 self.view.covered_headers = next_covered;
                 if retry {
@@ -575,6 +586,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session
             .taken(&mut self.view.status, next.map(|r| r.header.revision))
             .map_err(|e| format!("freeze published core epoch: {e:?}"))?;
+        #[cfg(all(exact_native, exact_window_rotors))]
+        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            if let Some(last) = &self.view.last {
+                for id in publication::rotors::windows(&self.view.numbers, last) {
+                    session.published_rotor(id);
+                }
+            }
+        }
         if ROUTES || cfg!(exact_native) {
             self.view.covered.forget();
         }
@@ -784,7 +803,6 @@ impl<const SELECT: u32> publication::Sites<SELECT> {
         removed: Option<&[SlotId]>,
         discard: bool,
     ) -> Result<(), String> {
-        let reader = core.reader();
         let mut order =
             stacking::Stacking::with_capacity(if discard { 0 } else { next.tables.items.len() });
         let mut fresh = Vec::new();
@@ -801,16 +819,18 @@ impl<const SELECT: u32> publication::Sites<SELECT> {
                 }
                 continue;
             }
-            let row = reader.get(id).ok_or("missing stacking row")?;
-            let (kind, site) = self.site(core, id).ok_or("missing mounted site")?;
-            if discard {
-                continue;
-            }
-            let inputs = self.stacking_inputs(core, &row, kind, site);
-            if stacking::can_change(&self.plan, site) {
-                fresh.push((id, inputs));
-            }
-            order.visit(inputs);
+            core.with_row(id, |row| {
+                let (kind, site) = self.site(core, id).ok_or("missing mounted site")?;
+                if !discard {
+                    let inputs = self.stacking_inputs(core, row, kind, site);
+                    if site.dynamic_stacking {
+                        fresh.push((id, inputs));
+                    }
+                    order.visit(inputs);
+                }
+                Ok(())
+            })
+            .unwrap_or(Err("missing stacking row"))?;
         }
         if discard {
             return Ok(());

@@ -63,6 +63,17 @@ public func reopen() throws {
   runtime.requestReopen()
 }
 
+/// Runs `body` as work owned by the open library rather than by the active call (LLP 1279.000 D3).
+/// Requests started inside `body` name the session as their cause, outlive the call that spawned
+/// them, and are cancelled when the library closes.
+public func spawn(_ body: @escaping @Sendable () async -> Void) throws {
+  guard let runtime = currentRuntimeOnTurnThread() else {
+    throw ExactError.code(
+      "E_CONTEXT", "only the code of a source can do this, on the library's thread")
+  }
+  runtime.startSpawned(body)
+}
+
 /// Returns a waker for the open library, callable from any thread.
 public func waker() throws -> Waker {
   guard let runtime = currentRuntimeOnTurnThread() else {
@@ -113,9 +124,33 @@ public typealias OpenCallback =
 public func open<A: App>(_ type: A.Type, host: UnsafePointer<exact_host>?)
   -> UnsafeMutableRawPointer?
 {
+  open(host: host, makeApp: { A(afterFailure: $0) })
+}
+
+/// Opens an `App` built by `makeApp` for Exact.
+public func open(
+  host: UnsafePointer<exact_host>?,
+  makeApp: @escaping (Bool) -> any App
+) -> UnsafeMutableRawPointer? {
   guard let host else { return nil }
-  let session = OpenSession(host: host.pointee, makeApp: { A(afterFailure: $0) })
+  let session = OpenSession(host: host.pointee, makeApp: makeApp)
   return Unmanaged.passRetained(session).toOpaque()
+}
+
+/// Exported sources and factory for an `App` type, named once in `app.swift` with `exactExport`.
+public struct AppExport: @unchecked Sendable {
+  public let exports: [UInt8]
+  public let makeApp: (Bool) -> any App
+
+  public init<A: App>(_ type: A.Type, sources: [String]) {
+    self.exports = Export.encode(sources.map { Export.source($0, digest: "") })
+    self.makeApp = { A(afterFailure: $0) }
+  }
+}
+
+/// Names the `App` type and its exported sources once in `app.swift`.
+public func exactExport<A: App>(_ type: A.Type, _ sources: String...) -> AppExport {
+  AppExport(type, sources: sources)
 }
 
 /// Constant `exact_library` table pointer, safe to store in a `static let` under Swift 6.

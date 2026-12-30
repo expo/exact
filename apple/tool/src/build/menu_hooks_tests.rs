@@ -410,6 +410,7 @@ fn only_links_in_rows_select_the_row_preview() {
                 let linked = |name: &str| sources.iter().any(|path| path.ends_with(name));
                 assert!(linked("LinkMenu.swift"));
                 assert!(!linked("ListMenu.swift"));
+                assert!(!linked("ListActionRows.swift"));
                 assert_eq!(linked("LinkContentPreview.swift"), preview);
                 assert_eq!(linked("RowPreview.swift"), row, "{container}");
                 assert_eq!(out.contains("func independentPaint("), row && !appearance);
@@ -442,8 +443,17 @@ fn only_a_back_title_links_its_reader() {
 
 #[test]
 fn list_menu_links_row_interactions() {
+    use exact_core_plan::BindingKey;
     let source = include_str!("../../tests/gestures/list-menu/app.contract");
     let plan = contract::compile(source).unwrap();
+    for value in ["Archive", "symbol:sf/archivebox"] {
+        let copies = plan
+            .bindings
+            .iter()
+            .filter(|b| b.direct_text(&plan) == Some(value))
+            .count();
+        assert_eq!(copies, 2, "{value} in the menu and swipe");
+    }
     let dir = root().join("apple/tool/tests/gestures/list-menu");
     crate::admit::admit_ios_plan(&plan, &dir, false).unwrap();
     let mut config = CoreArchivePlan::default();
@@ -462,7 +472,20 @@ fn list_menu_links_row_interactions() {
         false,
         false,
     );
-    for name in ["LinkMenu.swift", "ListMenu.swift"] {
+    // A recycled label must drop its old actions even without swipe support.
+    assert!(!hooks.swipe_actions);
+    hooks.row_recycle = true;
+    let mut links = String::new();
+    hooks.emit(&mut links);
+    assert!(links.contains("view.accessibilityCustomActions = nil"));
+
+    sources.element_actions();
+    for name in [
+        "LinkMenu.swift",
+        "ListMenu.swift",
+        "ListActionRows.swift",
+        "ElementActions.swift",
+    ] {
         assert!(sources.iter().any(|path| path.ends_with(name)), "{name}");
     }
 }

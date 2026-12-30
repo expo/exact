@@ -30,7 +30,8 @@ fn seeded_markdown_is_scoped_to_editable_textareas() {
         assert!(result.is_err());
     }
     assert!(load(&src.replace("input=edit", "readonly=true")).is_err());
-    assert!(load(&src.replace(r#""markdown""#, r#""none""#)).is_err());
+    let plain = load(&src.replace(r#""markdown""#, r#""none""#)).unwrap();
+    assert!(!plain.stage().unwrap().fields[1].markdown);
     assert!(load(&src.replace(r#""markdown""#, "subject")).is_err());
 }
 

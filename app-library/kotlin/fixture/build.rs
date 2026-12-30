@@ -61,6 +61,10 @@ fn main() {
     );
     println!(
         "cargo::rerun-if-changed={}",
+        shim_dir.join("exact_kotlin_app.c").display()
+    );
+    println!(
+        "cargo::rerun-if-changed={}",
         shim_dir.join("exact_kotlin_jni.c").display()
     );
 

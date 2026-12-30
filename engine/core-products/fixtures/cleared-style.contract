@@ -1,0 +1,13 @@
+component App:
+  state tone = "red" persist
+  state on = false
+  action toggle:
+    on = !on
+  view:
+    column:
+      button "Toggle" testId="toggle" press=toggle
+      column background-color=(on ? tone : "unset") border-top-color=(on ? tone : "unset"):
+        text "Plain"
+      for name in ["only"] key=name:
+        column background-color=(on ? tone : "unset") border-top-color=(on ? tone : "unset"):
+          text "Keyed"

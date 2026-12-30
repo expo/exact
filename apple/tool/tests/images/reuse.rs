@@ -3,6 +3,8 @@ use std::path::Path;
 
 const REPORT: &str = "image-reuse.json";
 const SWIFT: &[&str] = &[
+    "apple/image-pipeline/EdgeBands.swift",
+    "apple/image-pipeline/ImageEdges.swift",
     "apple/image-pipeline/ImageArrival.swift",
     "apple/tool/tests/images/ImageReuse.swift",
 ];
@@ -294,7 +296,11 @@ fn image_arrival_belongs_to_the_requested_row() -> Result<()> {
     let mut device = Simulator::named(&name)?;
     device.install(&product)?;
     let base = format!("{}/arrival", server.base);
-    let report = device.launch_once(&product, REPORT, &[&base, "control", "arrival"])?;
+    let report = device.launch_once(
+        &product,
+        "image-arrival.json",
+        &[&base, "control", "arrival"],
+    )?;
     device.delete()?;
     eprintln!("{report}");
     assert_eq!(report["rows"], 200, "{report}");

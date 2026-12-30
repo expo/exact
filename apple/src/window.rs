@@ -457,7 +457,12 @@ fn prepare_window(
 pub use exact_core_engine::HostCommand;
 
 /// The bytes of a text, four to a word of the first kind, then their count in the last.
-#[cfg(any(exact_mac_text_export, exact_document_commands, exact_canvas_capture))]
+#[cfg(any(
+    not(exact_core_product),
+    exact_mac_text_export,
+    exact_document_commands,
+    exact_canvas_capture
+))]
 fn text_words(parts: &mut Vec<(u32, u32)>, kinds: RangeInclusive<u32>, text: &str) {
     parts.reserve(text.len().div_ceil(4) + 1);
     for chunk in text.as_bytes().chunks(4) {
@@ -495,7 +500,7 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         (57, receiver)
     };
     let first = match command {
-        #[cfg(exact_canvas_capture)]
+        #[cfg(any(not(exact_core_product), exact_canvas_capture))]
         HostCommand::CaptureCanvas(node, capture) => {
             text_words(&mut parts, 128..=129, &capture.path);
             match capture.clip {
@@ -909,6 +914,35 @@ macro_rules! window_entries {
             )
         }
 
+        /// # Safety
+        /// The session is exclusive and node is writable.
+        #[cfg(any(exact_apple_world, all(test, not(exact_core_product))))]
+        #[cfg_attr($export, export_name = concat!($prefix, "motion_target"))]
+        pub unsafe extern "C" fn exact_session_motion_target(raw: *mut c_void, node: *mut u32) -> bool {
+            #[cfg(any(exact_core_product, test))]
+            if let Ok(loaded) = (&mut *raw.cast::<$session>()).engine() {
+                if let Some(target) = loaded.engine.motion_target() {
+                    *node = target.unwrap_or(u32::MAX);
+                    return true;
+                }
+            }
+            false
+        }
+
+        /// # Safety
+        /// The session is exclusive and still holds the request read by motion_target.
+        #[cfg(any(exact_apple_world, all(test, not(exact_core_product))))]
+        #[cfg_attr($export, export_name = concat!($prefix, "answer_motion"))]
+        pub unsafe extern "C" fn exact_session_answer_motion(
+            raw: *mut c_void, ready: bool, available: bool,
+        ) -> bool {
+            #[cfg(any(exact_core_product, test))]
+            if let Ok(loaded) = (&mut *raw.cast::<$session>()).engine() {
+                return loaded.engine.answer_motion(ready.then_some(available));
+            }
+            false
+        }
+
         /// The arguments that a shown canvas passes its surface, readable until the next call.
         /// `pans` gives the page one bit each for left, right, up and down.
         ///
@@ -930,7 +964,7 @@ macro_rules! window_entries {
             let shown = s.engine().ok().map_or((None, None), |loaded| {
                 let engine = &loaded.engine;
                 (
-                    engine.apple_surface_args(node, generation, |role| colour(view, role)),
+                    engine.placed_surface_args(node, generation, |role| colour(view, role)),
                     engine.surface_pan_directions(node, generation),
                 )
             });

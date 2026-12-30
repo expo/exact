@@ -7,17 +7,7 @@
 //! `var()` whose name data completes is the name it makes; a fallback is
 //! warned once; a token of another kind is refused as its name is.
 
-use std::path::PathBuf;
-
-fn app(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("exact3-var-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    for (file, text) in files {
-        std::fs::write(dir.join(file), text).unwrap();
-    }
-    dir.join("app.contract")
-}
+use crate::folder::Folder;
 
 const DESIGN: &str = "forma t\n\naxes\n  density = regular | compact\n\ntheme\n  ink = light-dark(#111111, #eeeeee)\n    when density=compact: light-dark(#222222, #dddddd)\n  paper = #ffffff  scheme=fixed\n  space.row = 12px\n    when density=compact: 8px\n  card.min = 9.5rem\n  faded: number = 0.5\n  type.body = -exact-body/1.35 \"InterVariable\"\n  face = \"InterVariable\", system-ui\n  shadow.card: box-shadow = 0 1px 3px ink\n  glow: text-shadow = 0 0 2px #ff0000\n  duration.fast = 150ms\n  easing.standard = cubic-bezier(0.2, 0, 0, 1)\n";
 
@@ -40,20 +30,14 @@ fn view(t: &dyn Fn(&str) -> String) -> String {
 
 #[test]
 fn a_var_compiles_to_the_plan_its_name_does() {
-    let named = app(
-        "named",
-        &[
-            ("app.forma", DESIGN),
-            ("app.contract", &view(&|n| n.to_string())),
-        ],
-    );
-    let var = app(
-        "var",
-        &[
-            ("app.forma", DESIGN),
-            ("app.contract", &view(&|n| format!("var(--{n})"))),
-        ],
-    );
+    let named = Folder::app(&[
+        ("app.forma", DESIGN),
+        ("app.contract", &view(&|n| n.to_string())),
+    ]);
+    let var = Folder::app(&[
+        ("app.forma", DESIGN),
+        ("app.contract", &view(&|n| format!("var(--{n})"))),
+    ]);
     let named = contract::compile_path(&named).unwrap_or_else(|e| panic!("{e}"));
     let var = contract::compile_path(&var).unwrap_or_else(|e| panic!("{e}"));
     // The varying colour and length are kept as tokens, read by the rows.
@@ -82,23 +66,22 @@ fn a_var_compiles_to_the_plan_its_name_does() {
 #[test]
 fn a_var_whose_name_data_completes_is_that_name() {
     const TYPES: &str = "forma t\n\ntheme\n  type-fire = #c2410c  scheme=fixed\n  type-water = #2a5fc4  scheme=fixed\n";
-    let plan = |label: &str, tint: &str| {
+    let plan = |tint: &str| {
         let view = format!("fn tint(t: string) -> string = `{tint}`\n\ncomponent App\n  state t = \"fire\"\n  derive shade = `{tint}`\n  view\n    column\n      text \"a\" color=tint(t) background-color=shade\n      text \"b\" border-color=`{tint}`\n");
-        let dir = app(label, &[("app.forma", TYPES), ("app.contract", &view)]);
+        let dir = Folder::app(&[("app.forma", TYPES), ("app.contract", &view)]);
         contract::compile_path(&dir)
             .unwrap_or_else(|e| panic!("{e}"))
             .encode()
     };
     assert!(
-        plan("completed-name", "type-${t}") == plan("completed-var", "var(--type-${t})"),
+        plan("type-${t}") == plan("var(--type-${t})"),
         "the plans differ"
     );
 }
 
 #[test]
 fn a_name_the_design_lacks_is_refused_naming_the_tokens_of_its_kind() {
-    let path = app(
-        "unknown",
+    let path = Folder::app(
         &[
             ("app.forma", DESIGN),
             ("app.contract", "component App\n  view\n    column color=\"var(--inc)\" padding=\"var(--space.rows, 4px)\"\n      text \"a\" background-color=\"var(--surface-card)\"\n      text \"b\" border=\"1px solid var(--line)\" color=\"var(--exact-label)\"\n"),
@@ -157,7 +140,7 @@ fn a_name_the_design_lacks_is_refused_naming_the_tokens_of_its_kind() {
 fn a_name_the_design_lacks_is_refused_where_an_argument_carries_it_to_a_row() {
     for tint in ["var(--missing, #000)", "var(--missing)"] {
         let view = format!("component App\n  view\n    column\n      Badge(tint=\"{tint}\")\n\ncomponent Badge\n  props\n    tint: string\n  view\n    text \"c\" color=tint\n");
-        let path = app("carried", &[("app.forma", DESIGN), ("app.contract", &view)]);
+        let path = Folder::app(&[("app.forma", DESIGN), ("app.contract", &view)]);
         let e = contract::compile_path(&path).unwrap_err();
         assert_eq!(e.id, "forma-unknown-token", "{tint}: {e}");
         assert!(
@@ -168,14 +151,13 @@ fn a_name_the_design_lacks_is_refused_where_an_argument_carries_it_to_a_row() {
     }
     // An argument no style row reads is text, left as written.
     let view = "component App\n  view\n    column\n      Label(words=\"var(--missing)\")\n\ncomponent Label\n  props\n    words: string\n  view\n    text words\n";
-    let path = app("text", &[("app.forma", DESIGN), ("app.contract", view)]);
+    let path = Folder::app(&[("app.forma", DESIGN), ("app.contract", view)]);
     contract::compile_path(&path).unwrap_or_else(|e| panic!("{e}"));
 }
 
 #[test]
 fn a_fallback_is_ignored_and_warned_once() {
-    let path = app(
-        "fallback",
+    let path = Folder::app(
         &[
             ("app.forma", DESIGN),
             ("app.contract", "component App\n  view\n    column color=\"var(--ink, #000)\" padding=\"var(--space.row, 4px)\"\n      box --ink=\"red\"\n      text \"a\" border=\"1px solid var(--ink, rgb(0 0 0))\"\n"),
@@ -198,16 +180,13 @@ fn a_fallback_is_ignored_and_warned_once() {
     );
     // A design that does not parse fails the build; no fallback is said to
     // name one of its tokens.
-    let path = app(
-        "unparsed",
-        &[
-            ("app.forma", "forma t\n\ntheme\n  ink #111111\n"),
-            (
-                "app.contract",
-                "component App\n  view\n    text \"a\" color=\"var(--typo, red)\"\n",
-            ),
-        ],
-    );
+    let path = Folder::app(&[
+        ("app.forma", "forma t\n\ntheme\n  ink #111111\n"),
+        (
+            "app.contract",
+            "component App\n  view\n    text \"a\" color=\"var(--typo, red)\"\n",
+        ),
+    ]);
     let (result, warnings) = contract::compile_path_all_warned(&path, false);
     let Err(all) = result else {
         panic!("compiled");
@@ -221,20 +200,15 @@ fn a_fallback_is_ignored_and_warned_once() {
 
 #[test]
 fn a_token_of_another_kind_is_refused_as_its_name_is() {
-    let refused = |name: &str, view: &str| {
-        let path = app(name, &[("app.forma", DESIGN), ("app.contract", view)]);
+    let refused = |view: &str| {
+        let path = Folder::app(&[("app.forma", DESIGN), ("app.contract", view)]);
         contract::compile_path(&path).unwrap_err()
     };
-    let e = refused(
-        "length-in-colour",
-        "component App\n  view\n    column color=\"var(--space.row)\"\n      text \"a\"\n",
-    );
+    let e =
+        refused("component App\n  view\n    column color=\"var(--space.row)\"\n      text \"a\"\n");
     assert_eq!(e.id, "forma-kind", "{e:?}");
     assert!(e.message.contains("takes a colour"), "{}", e.message);
-    let e = refused(
-        "colour-in-length",
-        "component App\n  view\n    column padding=\"var(--ink)\"\n      text \"a\"\n",
-    );
+    let e = refused("component App\n  view\n    column padding=\"var(--ink)\"\n      text \"a\"\n");
     assert_eq!(e.id, "forma-kind", "{e:?}");
 }
 
@@ -244,8 +218,7 @@ fn a_token_of_another_kind_is_refused_as_its_name_is() {
 #[test]
 fn a_length_token_in_grid_tracks_is_its_value() {
     let grid = |tracks: &str| {
-        let path = app(
-            "grid",
+        let path = Folder::app(
             &[
                 ("app.forma", DESIGN),
                 ("app.contract", &format!("component App\n  view\n    view display=\"grid\" grid-template-columns=\"{tracks}\"\n      text \"a\"\n")),
@@ -278,22 +251,21 @@ fn a_length_token_in_grid_tracks_is_its_value() {
 /// that varies by app mode, compile.
 #[test]
 fn a_length_token_in_a_math_function_compiles() {
-    for (i, margin) in [
+    for margin in [
         "calc(var(--space.row) * -1)",
         "calc(space.row * -1)",
         "max(var(--card.min), 50%)",
         "clamp(4px, calc(100% - 2 * var(--card.min)), 40rem)",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let path = app(
-            &format!("math-{i}"),
-            &[
-                ("app.forma", DESIGN),
-                ("app.contract", &format!("component App\n  view\n    column margin-top=\"{margin}\"\n      text \"a\"\n")),
-            ],
-        );
+    ] {
+        let path = Folder::app(&[
+            ("app.forma", DESIGN),
+            (
+                "app.contract",
+                &format!(
+                    "component App\n  view\n    column margin-top=\"{margin}\"\n      text \"a\"\n"
+                ),
+            ),
+        ]);
         if let Err(e) = contract::compile_path(&path) {
             panic!("{margin}: {e}");
         }
@@ -312,10 +284,7 @@ fn missing_dotted_measures_name_the_authored_value() {
         "opacity=\"number.missing\"",
     ] {
         let source = format!("component App\n  view\n    column {row}\n      text \"ok\"\n");
-        let path = app(
-            "missing-measure",
-            &[("app.contract", &source), ("app.forma", DESIGN)],
-        );
+        let path = Folder::app(&[("app.contract", &source), ("app.forma", DESIGN)]);
         let error = contract::compile_path(&path).err().unwrap();
         assert_eq!(error.id, "forma-unknown-token", "{row}: {error}");
         let value = row.split('"').rev().nth(1).unwrap();
@@ -329,10 +298,7 @@ fn missing_dotted_measures_name_the_authored_value() {
     ] {
         let source =
             format!("component App\n  view\n    column width=\"{value}\"\n      text \"ok\"\n");
-        let path = app(
-            "invalid-measure",
-            &[("app.contract", &source), ("app.forma", DESIGN)],
-        );
+        let path = Folder::app(&[("app.contract", &source), ("app.forma", DESIGN)]);
         assert_eq!(
             contract::compile_path(&path).err().unwrap().id,
             expected,
@@ -346,7 +312,7 @@ fn substitution_never_fuses_a_variable_with_an_adjacent_identifier() {
     let design = "forma t\n\ntheme\n  pane.primary = #223344\n  pane.primary.stripe = #556677\n  pane.primary2 = #112233\n";
     for attr in ["var(--pane.primary).stripe", "var(--pane.primary)2"] {
         let src = format!("component App\n  view\n    text \"ok\" color=\"{attr}\"\n");
-        let path = app("adjacent", &[("app.contract", &src), ("app.forma", design)]);
+        let path = Folder::app(&[("app.contract", &src), ("app.forma", design)]);
         assert!(contract::compile_path(&path).is_err(), "{attr}");
     }
 }
@@ -356,10 +322,7 @@ fn indent_keywords_are_whole_words() {
     for name in ["indent.hanging", "indent.each-line"] {
         let design = format!("forma t\n\ntheme\n  {name} = 12px\n");
         let src = format!("component App\n  view\n    text \"ok\" text-indent=\"{name}\"\n");
-        let path = app(
-            "indent-token",
-            &[("app.contract", &src), ("app.forma", &design)],
-        );
+        let path = Folder::app(&[("app.contract", &src), ("app.forma", &design)]);
         contract::compile_path(&path).unwrap_or_else(|e| panic!("{e}"));
     }
     for value in ["12px hanging", "12px each-line"] {
@@ -371,10 +334,7 @@ fn indent_keywords_are_whole_words() {
 #[test]
 fn a_bad_synthetic_colour_reports_once_per_source_location() {
     let src = "component App\n  view\n    column\n      text \"one\" color=\"light-dark(ink, missing.one)\"\n      text \"two\" color=\"light-dark(paper, missing.two)\"\n";
-    let path = app(
-        "synthetic-errors",
-        &[("app.contract", src), ("app.forma", DESIGN)],
-    );
+    let path = Folder::app(&[("app.contract", src), ("app.forma", DESIGN)]);
     let errors = contract::compile_path_all(&path, false).err().unwrap();
     assert_eq!(errors.len(), 2, "{errors:?}");
     assert!(errors.iter().all(|e| e.id == "forma-unknown-token"));
@@ -402,10 +362,7 @@ component App
         text "state"
 "#
         );
-        let path = app(
-            "bound-shadow",
-            &[("app.contract", &src), ("app.forma", DESIGN)],
-        );
+        let path = Folder::app(&[("app.contract", &src), ("app.forma", DESIGN)]);
         contract::compile_path(&path)
     };
     let named = build("ink").unwrap();
@@ -420,7 +377,7 @@ component App
 #[test]
 fn sharing_a_composite_variable_with_text_preserves_its_spelling() {
     let src = "component App\n  derive shadow = \"0 1px 2px var(--ink)\"\n  view\n    text shadow box-shadow=shadow\n";
-    let path = app("also-text", &[("app.contract", src), ("app.forma", DESIGN)]);
+    let path = Folder::app(&[("app.contract", src), ("app.forma", DESIGN)]);
     let plan = contract::compile_path(&path).unwrap();
     let bytes = plan.encode();
     for value in ["0 1px 2px ink", "0 1px 2px var(--ink)"] {
@@ -456,7 +413,7 @@ component Meter:
         .replace("    column\n", "    column --progress=progress\n")
         .replace("4px", "var(--slider-progress, 4px)")
         .replace("3px", "var(--progress, 3px)");
-    let app = crate::diagnostics::App::new("element-properties");
+    let app = crate::diagnostics::App::new();
     let path = app.write("app.contract", &declared);
     let mut session = contract::CompileSession::default();
     for host in ["ios", "macos", "android", "linux", "web"] {
@@ -612,12 +569,10 @@ fn scoped_vars_report_typos_cycles_and_sibling_declarations() {
 
 #[test]
 fn scoped_vars_cross_files_and_keep_the_declaration_scope() {
-    let path = app(
-        "scoped",
-        &[
-            (
-                "app.contract",
-                r##"use Grid from "./grid.contract"
+    let path = Folder::app(&[
+        (
+            "app.contract",
+            r##"use Grid from "./grid.contract"
 theme
   ink = "#123456"
 component App
@@ -630,17 +585,16 @@ component App
           Grid()
       box background-color="var(--ink)"
 "##,
-            ),
-            (
-                "grid.contract",
-                r#"component Grid
+        ),
+        (
+            "grid.contract",
+            r#"component Grid
   view
     column width="var(--image-cropper-dragging)"
       box width="clamp(0px, min(2px, max(1px, var(--image-cropper-dragging))), 5px)"
 "#,
-            ),
-        ],
-    );
+        ),
+    ]);
     for host in ["ios", "macos", "linux", "windows", "android", "web"] {
         contract::compile_path_ported_for_target(&path, host)
             .unwrap_or_else(|e| panic!("{host} {e:?}"));
@@ -773,7 +727,7 @@ component Badge(tint: string = "var(--ink)", on: bool = true):
     box --badge=(on ? tint : "blue"):
       text tint
 "##;
-    let app = crate::diagnostics::App::new("scoped-text");
+    let app = crate::diagnostics::App::new();
     let plans = [source.to_owned(), source.replace("--ink=", "--other=")].map(|text| {
         let path = app.write("app.contract", &text);
         contract::compile_path_ported_for_target(&path, "web").unwrap();

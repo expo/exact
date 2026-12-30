@@ -205,7 +205,7 @@ impl Shell {
     }
 
     /// Put the window where the person left it, if a monitor still shows that.
-    unsafe fn restore(&self, hwnd: HWND) -> Option<()> {
+    unsafe fn restore(&self, hwnd: HWND) -> Option<bool> {
         let text = std::fs::read_to_string(self.place.as_ref()?).ok()?;
         let (bounds, maximized) = placement(&text)?;
         if MonitorFromRect(&bounds, MONITOR_DEFAULTTONULL).is_null() {
@@ -215,28 +215,23 @@ impl Shell {
             length: size_of::<WINDOWPLACEMENT>() as u32,
             // The caller shows the window when it is ready.
             showCmd: SW_HIDE as u32,
-            flags: if maximized { WPF_RESTORETOMAXIMIZED } else { 0 },
             rcNormalPosition: bounds,
             ..Default::default()
         };
-        (SetWindowPlacement(hwnd, &place) != 0).then_some(())?;
-        if maximized {
-            ShowWindow(hwnd, SW_SHOWMAXIMIZED);
-        }
-        Some(())
+        (SetWindowPlacement(hwnd, &place) != 0).then_some(maximized)
     }
 
-    /// Apply the name and size while the window is still hidden.
-    pub(super) unsafe fn open(&self, hwnd: HWND) -> Result<(), String> {
+    /// Apply the name and size, and say whether to maximize the window when shown.
+    pub(super) unsafe fn open(&self, hwnd: HWND) -> Result<bool, String> {
         let title: Vec<u16> = self.title.encode_utf16().chain([0]).collect();
         if SetWindowTextW(hwnd, title.as_ptr()) == 0 {
             return Err(error("SetWindowTextW"));
         }
         let WindowKind::Framed { size, .. } = self.kind else {
-            return overlay::open(hwnd);
+            return overlay::open(hwnd).map(|()| false);
         };
-        if self.restore(hwnd).is_some() {
-            return Ok(());
+        if let Some(maximized) = self.restore(hwnd) {
+            return Ok(maximized);
         }
         let size = outer(hwnd, size).ok_or_else(|| error("window frame size"))?;
         let mut info = MONITORINFO {
@@ -261,7 +256,7 @@ impl Shell {
         {
             return Err(error("SetWindowPos"));
         }
-        Ok(())
+        Ok(false)
     }
 }
 
@@ -292,6 +287,9 @@ pub type Moved = Arc<Mutex<Option<Motion>>>;
 #[derive(Default)]
 pub(super) struct Moves {
     slot: std::cell::RefCell<Moved>,
+    /// The flags of the last [`Input::Pointing`].
+    #[cfg(feature = "surfaces")]
+    pointing: std::cell::Cell<u8>,
     #[cfg(feature = "pointers")]
     press: std::cell::Cell<Press>,
 }
@@ -324,6 +322,17 @@ impl Moves {
         let slot = self.slot.borrow();
         let first = slot.lock().unwrap().replace(motion).is_none();
         first.then(|| slot.clone())
+    }
+
+    /// Whether these flags of [`Input::Pointing`] are new, so that the window queues them. A later
+    /// move then comes after them.
+    #[cfg(feature = "surfaces")]
+    pub(super) fn points(&self, flags: u8) -> bool {
+        let new = self.pointing.replace(flags) != flags;
+        if new {
+            self.part();
+        }
+        new
     }
 
     /// Start a new slot, so that a later move cannot overtake the message queued next.
@@ -505,6 +514,48 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Op
 mod tests {
     use super::*;
 
+    #[cfg(feature = "login-item")]
+    #[test]
+    fn restoring_a_maximized_window_at_login_keeps_it_hidden() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = dir.path().join("window");
+        std::fs::write(&place, "10 10 210 210 1").unwrap();
+        let shell = Shell {
+            title: String::new(),
+            kind: WindowKind::Framed {
+                size: (200., 200.),
+                minimum: (100., 100.),
+            },
+            place: Some(place),
+            keep: true,
+            #[cfg(feature = "hints")]
+            hints: [None; 2],
+            opened: None,
+        };
+        unsafe {
+            let hwnd = CreateWindowExW(
+                0,
+                windows_sys::w!("STATIC"),
+                std::ptr::null(),
+                WS_OVERLAPPEDWINDOW,
+                10,
+                10,
+                200,
+                200,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            assert!(!hwnd.is_null());
+            let restored = shell.restore(hwnd);
+            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            DestroyWindow(hwnd);
+            assert_eq!(restored, Some(true));
+            assert_eq!(style & WS_VISIBLE, 0);
+        }
+    }
+
     #[test]
     fn seeded_a_move_after_a_press_stays_behind_it() {
         let moves = Moves::default();
@@ -524,6 +575,26 @@ mod tests {
         moves.part();
         let after = keep(3).expect("a move after the press takes its own turn");
         assert_eq!((read(&before), read(&after)), (Some(2), Some(3)));
+    }
+
+    #[cfg(feature = "surfaces")]
+    #[test]
+    fn a_move_of_another_device_stays_behind_its_kind() {
+        let moves = Moves::default();
+        let keep = |x| {
+            moves.keep(Motion {
+                at: (x, 0),
+                held: Default::default(),
+                button: crate::Button::Up,
+            })
+        };
+        let mouse = keep(1).unwrap();
+        assert!(!moves.points(0) && keep(2).is_none());
+        // The kind of a pen goes into the queue here.
+        assert!(moves.points(2 << 4));
+        let pen = keep(3).expect("the pen's first move takes its own turn");
+        let read = |slot: &Moved| slot.lock().unwrap().take().map(|motion| motion.at.0);
+        assert_eq!((read(&mouse), read(&pen)), (Some(2), Some(3)));
     }
 
     #[cfg(feature = "pointers")]

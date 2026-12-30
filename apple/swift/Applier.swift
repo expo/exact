@@ -382,11 +382,18 @@ final class SessionView: UIView {
   }
   #if DEVELOPMENT
     private static let showDiagnostics = true
-    static func installDevelopmentSites(_ raw: UnsafeMutableRawPointer) throws {
-      guard let table = Bundle.main.url(forResource: "hello", withExtension: "sites") else {
-        throw NSError(domain: "embed the development site table; rebuild the bundle", code: 1)
+    static func installDevelopmentSites(_ raw: UnsafeMutableRawPointer, table override: Data? = nil)
+      throws
+    {
+      let sites: Data
+      if let override {
+        sites = override
+      } else {
+        guard let table = Bundle.main.url(forResource: "hello", withExtension: "sites") else {
+          throw NSError(domain: "embed the development site table; rebuild the bundle", code: 1)
+        }
+        sites = try Data(contentsOf: table)
       }
-      let sites = try Data(contentsOf: table)
       try requireSession(
         raw,
         sites.withUnsafeBytes {
@@ -478,7 +485,8 @@ final class SessionView: UIView {
   #endif
   init(
     frame: CGRect, identity: UInt64, openAtCreation: Bool = true,
-    exactApp: UnsafeMutableRawPointer? = nil, isPrimary: Bool = true, rooted: Bool = false
+    exactApp: UnsafeMutableRawPointer? = nil, isPrimary: Bool = true, rooted: Bool = false,
+    screen: UIViewController? = nil
   ) {
     self.identity = identity
     super.init(frame: frame)
@@ -499,7 +507,7 @@ final class SessionView: UIView {
             openImmediately)
         }
         if raw == nil {
-          let bytes = try loadDeliveryPlan(self) ?? loadBundledPlan()
+          let bytes = try loadDeliveryPlan(self) ?? liveDevPlan(for: screen) ?? loadBundledPlan()
           #if RESIDENT && (DIALOG_COMMANDS || BACK_GUARDS || AUTHORED_INERT)
             let flags = bytes.withUnsafeBytes {
               exact_session_plan_flags($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
@@ -526,7 +534,7 @@ final class SessionView: UIView {
         enableListPlacement(raw)
         try prepareButtonMetrics(self, raw, openAtCreation)
         #if DEVELOPMENT
-          try Self.installDevelopmentSites(raw)
+          try Self.installDevelopmentSites(raw, table: liveDevSites(for: screen))
         #endif
         #if NOTES && !RESIDENT
           if !CommandLine.arguments.contains("--notes-suite") {
@@ -593,7 +601,10 @@ final class SessionView: UIView {
           attachTabBarControllerHook(self, owner)
         }
         publishWindowActivity()
-        if window != nil { presentWaitingModals() }
+        if window != nil {
+          presentWaitingModals()
+          syncDeparture(self)
+        }
       #endif
     }
   #endif
@@ -626,9 +637,8 @@ final class SessionView: UIView {
     #endif
     return bounds
   }
-  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
-    super.traitCollectionDidChange(previous)
-    (bodyFont, typographyCache) = (nil, nil)
+  @inline(__always) func refreshBodyFonts() {
+    (bodyFont, typographyCache) = (previewBody(self), nil)
     for (id, view) in views {
       if let label = view as? UILabel {
         label.font = platformFont(id)
@@ -638,6 +648,10 @@ final class SessionView: UIView {
       }
       controlFace(id)
     }
+  }
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    refreshBodyFonts()
     let colourChanged = traitCollection.hasDifferentColorAppearance(comparedTo: previous)
     if colourChanged { scheduleHatchAppearanceRefresh(self) }
     #if APPEARANCE
@@ -769,7 +783,7 @@ final class SessionView: UIView {
       set { super.automationElements = newValue }
     }
   #endif
-  func open(_ location: String, launching: Bool = false) {
+  func open(_ location: String, launching: Bool = false, restoring record: NSUserActivity? = nil) {
     guard let session else { return }
     #if CLOCK && !RESIDENT
       if !wake.live {
@@ -780,8 +794,8 @@ final class SessionView: UIView {
       }
     #endif
     #if VIEWPORT
-      let covered = launching && viewportCover
-      if covered, let error = prepareOpeningViewport() { return refuse(error) }
+      let sampled = launching && samplesBeforeOpen
+      if sampled, let error = prepareOpeningViewport() { return refuse(error) }
     #endif
     let opened = openAppSession(self, session, location, launching: launching)
     let refusal = opened ? nil : sessionError()
@@ -799,10 +813,11 @@ final class SessionView: UIView {
     if launching { pumpAppTransport(self) }
     _ = pumpIbexCarrier(self)
     #if VIEWPORT
-      if !covered, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }
+      if !sampled, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }
     #endif
     failure = nil
-    take()
+    // A successful restore takes the first revision itself.
+    if record.map(restoreWindowActivity) != true { take() }
     if let refusal { refuse(refusal) }
   }
   func refuse(_ message: String) {
@@ -981,6 +996,10 @@ final class SessionView: UIView {
           s.firstIndex(of: upper).map { $0 > 0 && s[$0 - 1] === layer }
         }) != true
     else { return }
+    guard !wouldCycle(layer, under: parent) else {
+      NSLog("Refusing to mount a layer inside itself")
+      return
+    }
     parent.insertSublayer(layer, below: upper)
   }
   private func childPositions<T: AnyObject>(_ children: [T]) -> [ObjectIdentifier: Int] {
@@ -1080,9 +1099,12 @@ private func initialPublication<T: UIView>(_: T.Type)
 private func defersAppSession<T: UIView>(_: T.Type) -> Bool { false }
 
 // Concrete hooks in Links.swift outrank these fallbacks. Only selected hosts need storage.
+@inline(__always) func syncDeparture(_: some UIView) {}
 private func prepareDeliveryHost(_: some UIView) {}
 
 private func loadDeliveryPlan(_: some UIView) -> Data? { nil }
+@MainActor private func liveDevPlan<T: UIViewController>(for _: T?) -> Data? { nil }
+@MainActor private func liveDevSites<T: UIViewController>(for _: T?) -> Data? { nil }
 
 /// `Moments.swift` has the functions of this kind for what an app links.
 private func closeLinkedHosts(_: some UIView) {}
@@ -1160,6 +1182,7 @@ private func refreshMountedOwners(_: some UIView) {}
 private func resolveFontFamilyHook(_: some UIView, _: UInt32, _ f: UIFont) -> UIFont { f }
 /// `ContextClick` replaces this for an app that handles `contextmenu`.
 @inline(__always) private func moveContextClick(_: some UIView, to _: UIWindow?) {}
+@inline(__always) private func previewBody(_: some UIView) -> UIFont? { nil }
 @inline(__always) private func bodyTextFont<T: UIView>(_: T, _ body: UIFont, _ size: Float)
   -> UIFont
 {

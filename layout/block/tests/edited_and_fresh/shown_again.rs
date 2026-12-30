@@ -1,6 +1,6 @@
 //! A containing block that loses a positioned box as it gains another box, and so lays out
 //! as many as before. What it asked the box that left counts no more. Nor does it where the run
-//! that laid out the box in its new container was given up.
+//! that laid out the box in its new container was given up, or where a box above it was hidden.
 use super::*;
 
 /// 0 root > { 1 list > { 2 row, 3 wrapper > 4 popup > 5 text, 6 hidden box }, 7 hidden row }
@@ -87,4 +87,51 @@ fn a_fixed_text_enters_the_flow_in_a_run_that_is_given_up() {
     let tree = node(root, vec![text(centered, 4), block(vec![row])]);
     let edits = [Edit::Style(6, shown()), Edit::Text(6, 3)];
     assert_fresh_in(ConstraintSpace::default(), tree, &edits);
+}
+
+/// One turn hides a box around the popup, not a child of the root, and makes the grid in the popup
+/// higher, so that no box asks for the popup's new layout. An edit in the grid then goes on to the
+/// popup. The record that says otherwise shows by a debug assertion alone.
+#[test]
+fn an_edit_in_a_hidden_box_reaches_a_popup_that_kept_its_layout() {
+    let grid = |width| BoxStyle {
+        size: [width, LengthValue::Auto],
+        ..style(Display::Grid)
+    };
+    let popup = BoxStyle {
+        inset: [LengthValue::Auto, px(8.), px(8.), px(8.)],
+        ..positioned(Position::Absolute)
+    };
+    let grids = vec![node(grid(LengthValue::Auto), vec![text(shown(), 3)])];
+    let around = node(shown(), vec![node(popup, grids)]);
+    let page = node(shown(), vec![node(shown(), vec![around])]);
+    let hides = vec![Edit::Style(2, hidden()), Edit::Style(4, grid(px(20.)))];
+    let edits = [
+        Edit::AtOnce(hides),
+        Edit::Text(5, 2),
+        Edit::Style(2, shown()),
+        Edit::Text(5, 7),
+    ];
+    assert_fresh(page, &edits);
+}
+
+/// Without a hidden box, the box around the popup has asked for the popup's new layout, and the
+/// records in it stand: an edit that changes no size there stops below the popup.
+#[test]
+fn an_edit_stays_in_a_popup_whose_new_layout_was_asked_for() {
+    let popup = BoxStyle {
+        inset: [LengthValue::Auto, px(8.), px(8.), px(8.)],
+        ..positioned(Position::Absolute)
+    };
+    let of_height = |height| sized(LengthValue::Auto, px(height));
+    let panels = vec![node(of_height(50.), vec![text(shown(), 3)])];
+    let around = node(shown(), vec![node(popup, panels)]);
+    let page = node(shown(), vec![node(shown(), vec![around])]);
+    let edits = [
+        Edit::Style(4, of_height(90.)),
+        Edit::Text(5, 4),
+        Edit::Text(5, 3),
+    ];
+    let spent = assert_fresh(page, &edits);
+    assert_eq!(spent[0][2], spent[0][3]);
 }

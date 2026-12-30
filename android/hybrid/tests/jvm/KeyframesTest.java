@@ -470,7 +470,152 @@ final class KeyframesTest {
         return pressable;
     }
 
+    private ByteBuffer installAwning() {
+        box.setLabel("Awning");
+        box.setX(20);
+        box.setY(20);
+        box.setOpacity(1);
+        var tail = ByteBuffer.allocate(73).order(ByteOrder.LITTLE_ENDIAN);
+        tail.putInt(0x45585446).put((byte) 4).putInt(0).putInt(1).putInt(2);
+        for (int i = 0; i < 5; i++) tail.putFloat(0);
+        tail.putInt(1);
+        for (float v : new float[]{1, 0, 0, 1, 0, 0, 0, -40}) tail.putFloat(v);
+        scene.getTransforms$main().applyTail(tail.flip(), scene);
+        return tail;
+    }
+
+    private void heldAwning(boolean dialog) {
+        var tail = installAwning();
+        var owner = canvas;
+        if (dialog) {
+            box.setFlags(FLAG_PRESSABLE | FLAG_DIALOG_ROOT);
+            owner = canvas();
+            owner.setRenderRootOverride(2);
+        }
+        Native.active = false;
+        Native.style = new double[]{0, 0, 1, 0, 0, Double.NaN, 0, 0, 1, 1, 0, 0.5, 1, 0, 0};
+        row("held");
+        if (dialog) owner.onSceneUpdated();
+        played("4294967298 held false");
+        if (dialog) {
+            Native.style[9] = Double.NaN;
+        } else {
+            tail.put(4, (byte) 5);
+            scene.getTransforms$main().applyTail(tail.rewind(), scene);
+        }
+        update();
+        if (dialog) owner.onSceneUpdated();
+        float[] corner = {0, 80};
+        BoxListsKt.list(scene.getTransforms$main(), 2).matrix(null, 200, 80).mapPoints(corner);
+        check(corner[0] == 40, dialog ? "page cleared the dialog" : "whole delta lost the hold");
+        played("4294967298 held false");
+    }
+
+    private void awning() {
+        var tail = installAwning();
+        // The player sends CSS coefficients at 0%, halfway to 35%, 35%, 65% and 100%.
+        for (double[] stop : new double[][]{{-3, 1.06}, {-0.5, 1.03}, {2, 1}, {-1, 1}, {0, 1}}) {
+            double shear = Math.tan(Math.toRadians(stop[0])) * stop[1];
+            Native.style = new double[]{0, 0, 1, 0, 1, Double.NaN, 0, 0, 1, 1, 0, shear, stop[1], 0, 0};
+            if (stop[0] == -3) row("awning");
+            else Choreographer.tick();
+            canvas.draw(new Canvas());
+            var bounds = heard.shownBounds$main(2);
+            check(bounds != null && bounds.left == Math.round(20 + Math.min(0, 80 * shear))
+                    && bounds.right == Math.round(220 + Math.max(0, 80 * shear))
+                    && bounds.bottom == Math.round(20 + 80 * stop[1]), "TalkBack bounds " + bounds);
+            float[] corners = {0, 0, 200, 80};
+            BoxListsKt.list(scene.getTransforms$main(), 2).matrix(null, 200, 80).mapPoints(corners);
+            check(corners[0] == 0 && corners[1] == 0 && Math.abs(corners[2] - 200 - 80 * shear) < 0.001
+                    && Math.abs(corners[3] - 80 * stop[1]) < 0.001, "awning at " + stop[0]);
+            boolean moved = CanvasPointerKt.hitTest(canvas, 18, 102, 0, false).getPressableId() == 2;
+            check(moved == (stop[0] == -3), "awning corner at " + stop[0]);
+        }
+        // The last frame holds the identity over a new resting shear until the animation leaves.
+        tail.putFloat(49, 0.5f);
+        scene.getTransforms$main().applyTail(tail.rewind(), scene);
+        var list = BoxListsKt.list(scene.getTransforms$main(), 2);
+        float[] corner = {0, 80};
+        list.matrix(null, 200, 80).mapPoints(corner);
+        check(corner[0] == 0, "rest replaced the held frame");
+        row("");
+        list.matrix(null, 200, 80).mapPoints(corner);
+        check(corner[0] == 40, "stopped animation did not restore the shear");
+    }
+
+    private void transitionRow(String target) {
+        var text = target == null ? new byte[0] : target.getBytes(StandardCharsets.UTF_8);
+        var row = ByteBuffer.allocate(96 + text.length).order(ByteOrder.LITTLE_ENDIAN);
+        row.putInt(0x4e544f4d).putInt(1).putInt(2).putInt(0).putInt(0).putInt(0);
+        // Switch to opacity alone while keeping the style slot.
+        row.putFloat(0).putFloat(0).putFloat(1).putFloat(1).putInt(target == null ? 4 : 1024).put(new byte[24]);
+        row.putInt(0).putFloat(1).put(new byte[16]);
+        if (target != null) row.putInt(text.length).put(text);
+        CanvasMotionKt.readMotion(scene, row.flip());
+        SceneMetadataKt.rebuildGestureAncestors(scene);
+        Native.style = new double[]{0, 0, 1, 0, 1, Double.NaN, 0, 0, 1, 1, 0, Math.sqrt(3)/2, 1.5, 0, 0};
+        ListNative.calls.clear();
+        update();
+    }
+
+    private void dialogTransition() {
+        installAwning();
+        box.setFlags(FLAG_PRESSABLE | FLAG_DIALOG_ROOT);
+        var dialog = canvas();
+        dialog.setRenderRootOverride(2);
+        transitionRow("skewX(60deg)");
+        var list = BoxListsKt.list(scene.getTransforms$main(), 2);
+        check(ListNative.calls.isEmpty() && !list.getHasListSample(), "page played the dialog transition");
+        dialog.onSceneUpdated();
+        check(ListNative.calls.equals(List.of("skewX(60deg)")) && list.getHasListSample(), "missing dialog sample");
+        Native.style[9] = Double.NaN;
+        update();
+        float[] corner = {0, 80};
+        list.matrix(null, 200, 80).mapPoints(corner);
+        check(Math.abs(corner[0] - 69.282) < 0.001, "page replaced the dialog sample");
+    }
+
+    private void interruptTransition() {
+        installAwning();
+        transitionRow("none");
+        transitionRow("skewX(60deg)");
+        transitionRow(null);
+        check(ListNative.calls.equals(List.of("snap ")), "list still running " + ListNative.calls);
+        var list = BoxListsKt.list(scene.getTransforms$main(), 2);
+        check(!list.getHasListSample(), "opacity kept the list sample");
+        transitionRow("skewX(60deg)");
+        scene.setStill$main(true);
+        transitionRow("none");
+        check(ListNative.calls.get(0).equals("snap none"), "still change animated");
+        scene.setStill$main(false);
+        transitionRow("skewX(60deg)");
+        android.animation.ValueAnimator.enabled = false;
+        update();
+        android.animation.ValueAnimator.enabled = true;
+        check(ListNative.calls.contains("snap skewX(60deg)"), "reduced motion kept the transition");
+    }
+
+    private void transition() {
+        installAwning();
+        for (String target : new String[]{"skewX(60deg) scaleY(2)", "none"}) {
+            transitionRow(target);
+            check(ListNative.calls.equals(List.of(target)), "missing transition target");
+            canvas.draw(new Canvas());
+            var bounds = heard.shownBounds$main(2);
+            check(bounds != null && bounds.left == 20 && bounds.top == 20 &&
+                    bounds.right == 289 && bounds.bottom == 140, "transition bounds " + bounds);
+            check(CanvasPointerKt.hitTest(canvas, 240, 100, 0, false).getPressableId() == 2, "missed moved corner");
+            check(CanvasPointerKt.hitTest(canvas, 30, 90, 0, false).getPressableId() != 2, "hit old corner");
+        }
+    }
+
     static void run() {
+        new KeyframesTest().dialogTransition();
+        new KeyframesTest().interruptTransition();
+        new KeyframesTest().transition();
+        new KeyframesTest().heldAwning(true);
+        new KeyframesTest().heldAwning(false);
+        new KeyframesTest().awning();
         new KeyframesTest().drawsTheSampleOverTheRestingStyles();
         new KeyframesTest().asksForFramesOnlyWhileShown();
         new KeyframesTest().paintsTheFillOverTheRestingOne();
@@ -507,5 +652,14 @@ final class KeyframesNative {
 
     static int fill(long handle, long node, int resting) {
         return fill == null ? resting : fill;
+    }
+}
+
+final class ListNative {
+    static final List<String> calls = new ArrayList<>();
+    static boolean observe(long handle, long id, String text, int curve, double duration, double delay,
+            double p1, double p2, double p3, double p4, double now) {
+        calls.add(curve == -1 ? "snap " + text : text);
+        return id == (1L << 32) + 2 && (curve == -1 && duration == 0 || curve == 0 && duration == 1);
     }
 }

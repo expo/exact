@@ -21,6 +21,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use use_node::Provided;
 
+/// Resolve a prop in the current view scope, including component bindings.
+pub fn visible_prop<'a>(c: &'a Component, name: &str, locals: &[&str]) -> Option<&'a Param> {
+    if locals.contains(&name) || c.states.iter().chain(&c.derives).any(|b| b.name == name) {
+        return None;
+    }
+    c.props.iter().find(|p| p.name == name)
+}
+
 mod arms;
 pub mod calls;
 mod derives;
@@ -48,7 +56,7 @@ pub(crate) use rename::renamed_values;
 use rename::{map_attr_value, map_positional};
 pub use subst::subst_values;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
-pub use vnext::is_popover;
+pub use vnext::{guard_name, is_popover};
 
 fn err<T>(
     id: &'static str,
@@ -70,7 +78,7 @@ pub fn lifted(name: &str, n: u32) -> String {
 
 /// The sources a child may read itself: the device's facts, which hold no
 /// app data and open no request, the same for every instance.
-pub const DEVICE_FACTS: &[&str] = &["exactViewport", "exactPage"];
+pub const DEVICE_FACTS: &[&str] = &["exactViewport", "exactPage", "exactTime"];
 
 /// Whether `r` reads a device fact, gated or not, as a child may declare.
 pub fn device_fact(r: &ResourceDecl) -> bool {
@@ -135,6 +143,10 @@ pub struct Expanded {
     pub instances: Vec<Instance>,
     /// Instance indices in a separately expanded shared body are local to that body.
     pub body_instances: BTreeMap<String, Vec<Instance>>,
+    /// Enclosing instance index in `instances` for each retained `Node::Use` in `root.view`, in walk order.
+    pub use_parents: Vec<u32>,
+    /// Same for retained `Node::Use`s inside each separately expanded shared body (indexes `body_instances[name]`).
+    pub body_use_parents: BTreeMap<String, Vec<u32>>,
     /// For each of `root.states`, the instance whose component declared it
     /// (0 for the root's own; a lifted `name#N` names its child's).
     pub state_instances: Vec<u32>,
@@ -171,6 +183,8 @@ pub struct Expanded {
     pub bodies: BTreeSet<u32>,
     /// A literal argument rules out a nonempty arm that [`expand_pruned`] can omit.
     pub decided_arms: bool,
+    /// An excluded arm can call a component directly or through a slot.
+    pub excluded_calls: bool,
     /// A constant condition stands here whose taken arm [`expand_pruned`] can put in its place.
     pub folded_arms: bool,
     /// Every condition is kept and owns what its arms declare.
@@ -257,6 +271,8 @@ impl Expanded {
             .map(|(action, &instance)| (&self.instances[instance as usize], action.name.as_str()))
     }
 }
+
+pub use vnext::CallChainInterner;
 
 /// Expand the file's root: inline every use and lift every child's own
 /// declarations into it, every action call expanded (LLP 1089).
@@ -354,9 +370,10 @@ pub fn expand_pruned(
     (expanded, errors)
 }
 
-/// Filter calls by name, span and whether the nearest element is a popover.
-/// An inlined helper can put one call in both contexts.
-pub type KeepSite<'a> = dyn Fn(&str, crate::Span, bool) -> bool + 'a;
+/// Filter calls by name, span, whether the nearest element is a popover, and the enclosing
+/// instance ancestry (`(instances, parent_instance)`). An inlined helper can put one call
+/// in both clean and tainted contexts.
+pub type KeepSite<'a> = dyn Fn(&str, crate::Span, bool, &[Instance], u32) -> bool + 'a;
 
 /// Retain calls to `compiled` components that pass the site filter and inline
 /// the rest (LLP 1243.002 D4). As in the `checked` expansion, keep the arms
@@ -368,6 +385,26 @@ pub fn expand_selective_sites(
     sites: Option<&KeepSite<'_>>,
     capture_callers: bool,
     checked: &Expanded,
+) -> (Expanded, Vec<Component>, Vec<SyntaxError>) {
+    expand_selective_sites_with_guards(
+        file,
+        compiled,
+        sites,
+        capture_callers,
+        checked,
+        &BTreeMap::new(),
+    )
+}
+
+/// [`expand_selective_sites`], where every retained call of a component in `dead_empty_guards`
+/// passes `""` or `false` for the props named there. The arms that need more leave its body.
+pub fn expand_selective_sites_with_guards(
+    file: &File,
+    compiled: &BTreeSet<String>,
+    sites: Option<&KeepSite<'_>>,
+    capture_callers: bool,
+    checked: &Expanded,
+    dead_empty_guards: &BTreeMap<String, BTreeSet<String>>,
 ) -> (Expanded, Vec<Component>, Vec<SyntaxError>) {
     let (called, mut errors) = calls::expand_file(file);
     let mut called = called.into_owned();
@@ -382,7 +419,21 @@ pub fn expand_selective_sites(
     // Inlining a prepared body would substitute caller actions into nested defaults.
     let (mut expanded, root_errors) =
         owned::expand_prepared(&called, flags, Some(compiled), sites, Root::App);
-    let (body_instances, body_errors) =
+    if !dead_empty_guards.is_empty() {
+        for c in called.components.iter_mut().skip(1) {
+            if compiled.contains(&c.name) {
+                if let Some(props) = dead_empty_guards.get(&c.name) {
+                    let visible = props
+                        .iter()
+                        .filter(|p| visible_prop(c, p, &[]).is_some())
+                        .cloned()
+                        .collect();
+                    vnext::prune_empty_guard_arms(&mut c.view, &visible);
+                }
+            }
+        }
+    }
+    let (body_instances, body_use_parents, body_errors) =
         vnext::inline_non_compiled_body_uses(&mut called, compiled, sites, flags);
     let records = record_constructors(&called);
     let declarations: BTreeMap<_, _> = file
@@ -407,6 +458,7 @@ pub fn expand_selective_sites(
         }
     }
     expanded.body_instances = body_instances;
+    expanded.body_use_parents = body_use_parents;
     ascribe_use_args(&mut expanded.root.view, file, &declarations);
     calls::hygiene(&mut expanded.root.actions, &records);
     errors.extend(body_errors);
@@ -640,6 +692,7 @@ fn expand_once<'a>(
         },
         component_index,
         resolved_derives_cache: HashMap::new(),
+        placed_views: HashMap::new(),
         records: &records,
         discarded_slots: &discarded_slots,
         counter: &mut counter,
@@ -680,9 +733,11 @@ fn expand_once<'a>(
         visit_visible,
         page_task: None,
         instance: 0,
+        use_parents: Vec::new(),
         capture_callers,
         mode,
         decided_arms: false,
+        excluded_calls: false,
         folded_arms: false,
         compiled,
         compiled_sites,
@@ -721,7 +776,7 @@ fn expand_once<'a>(
         .flatten();
     let source_view = screen.as_deref().unwrap_or(view_after_outlet);
     let renamed = rename_nodes(source_view, &BTreeMap::new(), 0, &discarded_slots);
-    root.view = inline_nodes(&renamed, &mut subst, &mut ctx).unwrap_or_default();
+    root.view = inline_nodes(&renamed, &mut subst, &mut ctx);
     let misplaced = (!ctx.too_many_sites()).then(|| std::mem::take(&mut ctx.misplaced));
     let mut owners = vec![Owner::Root; root.states.len()];
     let mut state_instances = vec![0; root.states.len()];
@@ -765,6 +820,8 @@ fn expand_once<'a>(
         owners,
         instances: ctx.instances,
         body_instances: BTreeMap::new(),
+        use_parents: ctx.use_parents,
+        body_use_parents: BTreeMap::new(),
         region_instances: ctx.region_instances,
         state_instances,
         action_instances,
@@ -778,6 +835,7 @@ fn expand_once<'a>(
         unexpanded: BTreeSet::new(),
         bodies: ctx.bodies,
         decided_arms: ctx.decided_arms,
+        excluded_calls: ctx.excluded_calls,
         folded_arms: ctx.folded_arms,
         owning_arms: mode.owning(),
         too_large: false,
@@ -798,6 +856,7 @@ struct Ctx<'a> {
     /// First-declared component index by name for O(1) lookups during inlining.
     component_index: HashMap<&'a str, usize>,
     /// Per-component cached resolved derives so repeated uses don't re-resolve them.
+    placed_views: HashMap<usize, use_node::PlacedView<'a>>,
     resolved_derives_cache: HashMap<&'a str, Rc<Vec<(&'a Binding, Expr)>>>,
     /// The file's record constructors (`record_constructors`).
     records: &'a BTreeSet<String>,
@@ -872,9 +931,12 @@ struct Ctx<'a> {
     page_task: Option<crate::Span>,
     /// The instantiation whose view is being inlined: 0 at the root.
     instance: u32,
+    /// Enclosing `ctx.instance` recorded in walk order for each retained `Node::Use`.
+    use_parents: Vec<u32>,
     capture_callers: bool,
     mode: Expansion,
     decided_arms: bool,
+    excluded_calls: bool,
     folded_arms: bool,
     /// Components kept as `Node::Use` for compiled-once lowering.
     compiled: Option<&'a BTreeSet<String>>,
@@ -941,7 +1003,7 @@ impl Ctx<'_> {
             && !self.unshared.contains(&span)
             && self
                 .compiled_sites
-                .is_none_or(|keep| keep(name, span, popover))
+                .is_none_or(|keep| keep(name, span, popover, &self.instances, self.instance))
     }
 
     /// Whether this call to a component with or without a `slot` shows its body.
@@ -963,14 +1025,32 @@ impl Ctx<'_> {
     /// Inline under arm `arm` of the region tagged `tag`, which `gate`
     /// shows: what a child used there declares, that arm's instance owns.
     fn in_arm<T>(&mut self, tag: u32, arm: u8, gate: Gate, f: impl FnOnce(&mut Self) -> T) -> T {
+        let in_element = self.enter_arm(tag, arm, gate);
+        let out = f(self);
+        self.leave_arm(in_element);
+        out
+    }
+
+    /// Enter an arm as [`Self::in_arm`] does. [`Self::leave_arm`] takes the answer.
+    fn enter_arm(&mut self, tag: u32, arm: u8, gate: Gate) -> bool {
         self.arms.push(Owner::Arm { tag, arm });
         self.gates.push(gate);
-        let in_element = std::mem::replace(&mut self.in_element, false);
-        let out = f(self);
+        std::mem::replace(&mut self.in_element, false)
+    }
+
+    fn leave_arm(&mut self, in_element: bool) {
         self.in_element = in_element;
         self.gates.pop();
         self.arms.pop();
-        out
+    }
+
+    #[inline(never)]
+    fn refuse_depth(&mut self, span: crate::Span) {
+        self.refuse(
+            "syntax-inline-depth",
+            "inlined views nest more than 256 sites deep",
+            span,
+        );
     }
 
     fn refuse(&mut self, id: &'static str, message: impl Into<String>, span: crate::Span) {
@@ -995,7 +1075,7 @@ fn inline_match(
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
+) {
     let tag = ctx.tag();
     let body = ctx.in_arm(tag, 0, Gate::Option, |ctx| {
         inline_nodes(&some.1, subst, ctx)
@@ -1004,18 +1084,15 @@ fn inline_match(
     out.push(Node::Match {
         tag,
         subject: subst_expr(subject, subst),
-        some: (some.0.clone(), body?),
-        none: none?,
+        some: (some.0.clone(), body),
+        none,
         span,
     });
-    Ok(())
 }
 
-fn inline_nodes(
-    nodes: &[Node],
-    subst: &mut Subst<'_, Expr>,
-    ctx: &mut Ctx<'_>,
-) -> Result<Vec<Node>, SyntaxError> {
+/// Inline each of `nodes`. The stack holds this frame under every view site,
+/// so what makes a node is in functions of its own.
+fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> Vec<Node> {
     let mut out = Vec::with_capacity(nodes.len());
     for n in nodes {
         let is_site = !matches!(
@@ -1023,11 +1100,7 @@ fn inline_nodes(
             Node::Use { .. } | Node::Children { .. } | Node::Slot { .. } | Node::Empty(_)
         );
         if is_site && ctx.site_depth >= 256 {
-            ctx.refuse(
-                "syntax-inline-depth",
-                "inlined views nest more than 256 sites deep",
-                n.span(),
-            );
+            ctx.refuse_depth(n.span());
             continue;
         }
         if ctx.too_many_sites() {
@@ -1035,7 +1108,7 @@ fn inline_nodes(
         }
         ctx.site_depth += usize::from(is_site);
         ctx.sites += usize::from(is_site);
-        let res = match n {
+        match n {
             Node::Use {
                 name,
                 args,
@@ -1048,17 +1121,11 @@ fn inline_nodes(
             {
                 vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out)
             }
-            Node::Use { .. } => {
-                out.extend(use_node::inline_use(n, subst, ctx)?);
-                Ok(())
-            }
+            Node::Use { .. } => use_node::inline_use(n, subst, ctx, &mut out),
             Node::Children { span } => vnext::inline_fill(None, *span, ctx, &mut out),
             Node::Slot { name, span } => vnext::inline_fill(name.as_deref(), *span, ctx, &mut out),
-            Node::Empty(_) => Ok(()),
-            Node::Hole(span) => {
-                out.push(Node::Hole(*span));
-                Ok(())
-            }
+            Node::Empty(_) => {}
+            Node::Hole(span) => inline_hole(*span, &mut out),
             Node::Let {
                 name,
                 value,
@@ -1124,11 +1191,15 @@ fn inline_nodes(
                 ctx,
                 &mut out,
             ),
-        };
+        }
         ctx.site_depth -= usize::from(is_site);
-        res?;
     }
-    Ok(out)
+    out
+}
+
+#[inline(never)]
+fn inline_hole(span: crate::Span, out: &mut Vec<Node>) {
+    out.push(Node::Hole(span));
 }
 
 /// Whether a statement of `body`, in a called action's too, is `name(…)`.

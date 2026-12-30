@@ -836,6 +836,40 @@ fn pick(points: number) -> string = points >= 16 ? "1rem" : `${{points}}%`
             ],
         ),
         (
+            "padding-top=`calc(${points}rem + 1px)`",
+            [
+                "padding-top:calc(12rem + 1px);",
+                "padding-top:calc(20rem + 1px);",
+            ],
+        ),
+        (
+            "padding-top=`max(1px, -${points}vw)`",
+            [
+                "padding-top:max(1px, -12vw);",
+                "padding-top:max(1px, -20vw);",
+            ],
+        ),
+        (
+            "padding-top=`calc(${points}ch + ${points}lh)`",
+            [
+                "padding-top:calc(96px + 12lh);",
+                "padding-top:calc(160px + 20lh);",
+            ],
+        ),
+        (
+            "line-height=`${points}ch`",
+            ["line-height:96px;", "line-height:160px;"],
+        ),
+        (
+            "line-height=`${points}rem`",
+            ["line-height:12rem;", "line-height:20rem;"],
+        ),
+        ("z-index=`-${points}`", ["z-index:-12;", "z-index:-20;"]),
+        (
+            "stroke-miterlimit=(points - 12)",
+            ["stroke-miterlimit:1;", "stroke-miterlimit:8;"],
+        ),
+        (
             "perspective=`${points - 12}px`",
             ["perspective:none;", "perspective:8px;"],
         ),
@@ -879,8 +913,422 @@ fn pick(points: number) -> string = points >= 16 ? "1rem" : `${{points}}%`
             "FontSize",
         ),
         ("letter-spacing=`${points}cqw`", "LetterSpacing"),
+        ("padding-top=`calc(${points}qu + 1px)`", "padding-top needs"),
     ] {
         let error = build(style).expect_err(style);
         assert!(error.contains(refusal), "{style}: {error}");
     }
+}
+
+/// A shared body writes a number that a call gives as the literal in its place, and refuses the
+/// numbers that the literal refuses.
+#[test]
+fn a_shared_body_prints_each_number_as_its_literal() {
+    let table: [(&str, &[f64], &[f64]); 6] = [
+        (
+            "letter-spacing text-indent outline-offset text-underline-offset inset-block-start \
+             scroll-margin-top margin-top left stroke-dashoffset",
+            &[-3.0, 0.0, 2.5, 12.0],
+            &[],
+        ),
+        (
+            "font-size row-gap column-gap border-top-width column-width scroll-padding-top \
+             -webkit-text-stroke-width perspective border-spacing outline-width \
+             shape-margin stroke-width padding-top width flex-grow flex-shrink",
+            &[0.0, 2.5, 12.0],
+            &[-3.0],
+        ),
+        ("opacity scale fill-opacity", &[-3.0, 0.0, 0.5, 12.0], &[]),
+        (
+            "z-index order",
+            &[-3.0, 0.0, 12.0],
+            &[2.5, -2147483649.0, 2147483648.0],
+        ),
+        (
+            "font-weight",
+            &[1.0, 400.0, 1000.0],
+            &[-3.0, 0.0, 2.5, 1001.0],
+        ),
+        (
+            "orphans widows",
+            &[1.0, 12.0, 65535.0],
+            &[-3.0, 0.0, 2.5, 65536.0],
+        ),
+    ];
+    let mut calls = String::new();
+    let mut bodies = String::new();
+    let mut literals = String::from("component App:\n  view:\n    column:\n");
+    let mut names = Vec::new();
+    for (styles, takes, refuses) in table {
+        for style in styles.split_ascii_whitespace() {
+            let name = format!("Sample{}", names.len());
+            calls.push_str(&format!(
+                "      {name}(points=points)\n      {name}(points=1)\n"
+            ));
+            bodies.push_str(&format!(
+                "\ncomponent {name}(points: number):\n  view:\n    text \"{style}\" {style}=points\n"
+            ));
+            for n in takes {
+                literals.push_str(&format!("      text \"{style} {n}\" {style}=({n})\n"));
+            }
+            for n in refuses {
+                let literal = format!("component App:\n  view:\n    text \"A\" {style}=({n})\n");
+                assert!(contract::compile(&literal).is_err(), "{style}={n}");
+            }
+            names.push((style, takes, refuses));
+        }
+    }
+    let shared = format!(
+        "component App:\n  state points = 1\n  action enlarge:\n    points = 12\n  view:\n    column:\n      \
+         button \"Enlarge\" press=enlarge\n{calls}{bodies}"
+    );
+    let js = extract_scripts(&crate::expr_tests::build(&shared).unwrap());
+    let literals = crate::expr_tests::build(&literals).unwrap();
+    let mut styles = String::new();
+    let mut expected = Vec::new();
+    for (style, takes, refuses) in names {
+        let before = js
+            .split_once(&format!(r#"}},text:"{style}""#))
+            .expect(style)
+            .0;
+        let value = before.rsplit_once("attrs:{style:").unwrap().1;
+        for n in takes.iter().chain(refuses) {
+            styles.push_str(&format!("()=>(($p)=>{value})([{n}]),"));
+        }
+        expected.extend(takes.iter().map(|n| {
+            let before = literals.split_once(&format!(">{style} {n}<")).unwrap().0;
+            let css = before.rsplit_once("style=\"").unwrap().1;
+            css.trim_end_matches('"').to_owned()
+        }));
+        expected.extend(refuses.iter().map(|_| format!("Invalid {style}")));
+    }
+    let output = crate::tests::run_js(&format!(
+        "console.log(JSON.stringify([{styles}].map(f => {{ try {{ return f() }} catch (e) {{ return e.message }} }})))"
+    ));
+    let actual: Vec<String> = serde_json::from_slice(&output).unwrap();
+    assert_eq!(actual, expected);
+}
+
+/// `-2147483648` is the lowest `z-index`, and no number after a minus sign goes below it.
+#[test]
+fn a_negated_z_index_stays_within_the_range_of_its_literal() {
+    for (n, fits) in [("2147483648", true), ("2147483649", false)] {
+        let literal = format!("component App:\n  view:\n    text \"A\" z-index=\"-{n}\"\n");
+        assert_eq!(contract::compile(&literal).is_ok(), fits, "{n}");
+    }
+    let js = extract_scripts(
+        &crate::expr_tests::build(
+            "component App:
+  state points = 1
+  action enlarge:
+    points = 12
+  view:
+    column:
+      button \"Enlarge\" press=enlarge
+      Sample(points=points)
+      Sample(points=1)
+
+component Sample(points: number):
+  view:
+    text \"Sample\" z-index=`-${points}`
+",
+        )
+        .unwrap(),
+    );
+    let before = js.split_once(r#"},text:"Sample""#).unwrap().0;
+    let value = before.rsplit_once("attrs:{style:").unwrap().1;
+    let output = crate::tests::run_js(&format!(
+        "console.log(JSON.stringify([2147483648, 2147483649, -1, 0.5].map(n => {{
+           try {{ return (($p)=>{value})([n]) }} catch (e) {{ return e.message }}
+         }})))"
+    ));
+    let actual: Vec<String> = serde_json::from_slice(&output).unwrap();
+    let invalid = "Invalid z-index";
+    assert_eq!(actual, ["z-index:-2147483648;", invalid, invalid, invalid]);
+}
+
+#[test]
+fn shared_action_calls_read_the_same_snapshot_and_commit_in_order() {
+    let app = r#"{"app":{"name":"Calls","id":"dev.example.calls"}}"#;
+    let steps = (1..=15)
+        .map(|i| format!("    let v{i} = v{} + 1\n", i - 1))
+        .collect::<String>();
+    let source = format!(
+        r#"component App:
+  state count = 1
+  state before = 0
+  state after = 0
+  derive twice = count * 2
+  action add(v0: number):
+{steps}    count = twice + v15
+  action first:
+    let was = count
+    before = was
+    add(2)
+    after = was
+  action second:
+    add(3)
+  view:
+    column:
+      button "First" press=first
+      button "Second" press=second
+      text `${{before}} ${{count}} ${{after}}`
+"#
+    );
+    let scalar = component_page(app, &source);
+    let folded = source
+        .replace(&steps, "")
+        .replace("twice + v15", "twice + (v0 + 15)");
+    let small = component_page(app, &folded);
+    let source = source.replace(
+        "count = twice + v15",
+        "if v15 > 0:\n      count = twice + v15",
+    );
+    assert_eq!(scalar, small);
+    assert_eq!(component_page(app, &source), small);
+    let dynamic = source.replace("v15 > 0", "count > 0");
+    let js = extract_scripts(&component_page(app, &dynamic));
+    assert_eq!(js.matches("function _a0(").count(), 1);
+    super::component_dom::run(
+        &js,
+        r#"
+buttons(root)[0].onclick(ev());
+if (!walk(root).includes('1 19 1')) throw Error(walk(root));
+buttons(root)[1].onclick(ev());
+if (!walk(root).includes('1 56 1')) throw Error(walk(root));
+"#,
+    );
+}
+
+/// Each page says the same with the call as with the statements of the action in its place.
+#[test]
+fn a_shared_action_call_keeps_the_page_that_its_statements_need() {
+    let app = r#"{"app":{"name":"Calls","id":"dev.example.calls"}}"#;
+    let steps: String = (0..16).map(|i| format!("    let n{i} = {i}\n")).collect();
+    let same = |source: &str| {
+        let page = component_page(app, &source.replace("STEPS", &steps));
+        assert_eq!(page, component_page(app, &source.replace("STEPS", "")));
+    };
+    same("component App:\n  state count = 1\n  state most = 1\n  action clamp(v: number):\nSTEPS    if v > 100:\n      most = v\n  action go:\n    clamp(3)\n    count = count + 1\n  view:\n    column:\n      button \"Go\" press=go\n      text `${count} ${most}`\n");
+    // A plain link opens each page, so the site has no script.
+    same(
+        r#"routes nav:
+  home "/" render=build
+  about "/about" render=build
+  notfound render=build
+component App:
+  action goTo(url: string):
+STEPS    nav = push(nav, url)
+  action follow(url: string):
+    goTo(url)
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow:
+      link "Home" href="/"
+      link "About" href="/about"
+      text top(nav).name
+"#,
+    );
+    // The address that a link opens can differ from its own, and can change other state.
+    let moves = r#"routes nav:
+  home "/" render=build
+  about "/about" render=request
+  login "/login" render=build
+  notfound render=build
+component App:
+  state seen = 0
+  action goTo(url: string):
+STEPS    MOVE
+  action follow(url: string):
+    goTo(url)
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow:
+      link "Home" href="/"
+      link "About" href="/about"
+      text `${top(nav).name} ${seen}`
+"#;
+    for body in [
+        "nav = push(nav, seen > 0 ? url : \"/login\")",
+        "seen = seen + 1\n    nav = push(nav, url)",
+    ] {
+        let source = moves.replace("MOVE", body);
+        // The chunks hold the call, so their digests differ. Their names have one length.
+        let sizes =
+            [&*steps, ""].map(|steps| component_page(app, &source.replace("STEPS", steps)).len());
+        assert_eq!(sizes[0], sizes[1], "{body}");
+    }
+    same(
+        r#"routes nav:
+  home "/" render=build
+  item "/item" render=build
+component App:
+  state count = 0
+  action add(v: number):
+STEPS    if v > 0:
+      count = count + v
+  action go:
+    add(2)
+  view:
+    column:
+      if top(nav).name == "home":
+        button "Go" press=go
+        text `${count}`
+      if top(nav).name == "item":
+        text "Item"
+"#,
+    );
+}
+
+/// The build checks that each script declares the names that it reads.
+#[test]
+fn each_route_script_has_the_actions_that_it_shares() {
+    let app = r#"{"app":{"name":"Calls","id":"dev.example.calls"}}"#;
+    let steps: String = (0..16).map(|i| format!("    let n{i} = {i}\n")).collect();
+    let page = component_page(
+        app,
+        &format!(
+            r#"routes nav:
+  home "/" render=build
+  item "/item/:id" render=request
+component App:
+  state count = 0
+  action add:
+{steps}    count = count + 1
+  action take:
+{steps}    count = count - 1
+  action more:
+    add()
+  action less:
+    take()
+  view:
+    column:
+      if top(nav).name == "home":
+        button "More" press=more
+        text `${{count}}`
+        link "Item" href="/item/a"
+      if top(nav).name == "item":
+        button "Less" press=less
+        text `Item ${{count}}`
+        if count > 4:
+          text "Large"
+"#
+        ),
+    );
+    assert_eq!(page.matches("function _a").count(), 1, "{page}");
+}
+
+#[test]
+fn a_shared_action_counts_the_list_steps_that_its_caller_can_grow() {
+    let app = r#"{"app":{"name":"Calls","id":"dev.example.calls"}}"#;
+    let steps: String = (0..16).map(|i| format!("    let n{i} = {i}\n")).collect();
+    let page = component_page(
+        app,
+        &format!(
+            r#"component App:
+  state items: number[] = range(300)
+  state found = 0
+  action count:
+{steps}    found = items.map(i => items.filter(j => j == i).length).length
+  action go:
+    count()
+    items = items.concat([1])
+  view:
+    column:
+      button "Go" press=go
+      text `${{found}} ${{items.length}}`
+"#
+        ),
+    );
+    let js = extract_scripts(&page);
+    assert!(js.contains("function _a0("));
+    // 90,000 steps are past the limit, so the whole turn is refused, as on native.
+    super::component_dom::run(
+        &js,
+        "buttons(root)[0].onclick(ev());if(!walk(root).includes('0 300'))throw Error(walk(root));",
+    );
+}
+
+#[test]
+fn a_shared_action_reads_a_field_as_the_press_finds_it() {
+    let app = r#"{"app":{"name":"Calls","id":"dev.example.calls"}}"#;
+    let steps: String = (0..16).map(|i| format!("    let n{i} = {i}\n")).collect();
+    let page = component_page(
+        app,
+        &format!(
+            r#"routes nav:
+  home "/" render=build
+component App:
+  state on = false
+  state seen = "none"
+  action flip(v: bool):
+    on = v
+  action look:
+{steps}    seen = on ? "on" : "off"
+  action go:
+    look()
+  view:
+    column:
+      input type="checkbox" checked=on change=flip press=go aria-label="Box"
+      text seen
+"#
+        ),
+    );
+    assert!(page.contains("function _a1(k,$stores,e){"), "{page}");
+    assert!(page.contains("(e._fields?.get(1)??s0)"));
+    assert!(page.contains(",$stores,e);"));
+}
+
+#[test]
+fn a_shared_action_call_takes_a_turn_beside_a_request() {
+    let app = r#"{"app":{"name":"Calls","id":"dev.example.calls"}}"#;
+    let steps: String = (0..16).map(|i| format!("    let n{i} = {i}\n")).collect();
+    let page = component_page(
+        app,
+        &format!(
+            r#"source rows() -> string[]:
+  url "https://example.com/rows"
+component App:
+  state count = 0
+  resource items = rows() as shape string[] else empty()
+  action add(v: number):
+{steps}    count = count + v
+  action go:
+    add(2)
+  view:
+    column:
+      button "Go" press=go
+      text `${{count}} ${{items.length}}`
+"#
+        ),
+    );
+    assert!(page.contains("$stores.push("));
+}
+
+#[test]
+fn a_shared_action_reads_the_time_of_the_task_that_calls_it() {
+    let app = r#"{"app":{"name":"Calls","id":"dev.example.calls"}}"#;
+    let steps: String = (0..16).map(|i| format!("    let n{i} = {i}\n")).collect();
+    let page = component_page(
+        app,
+        &format!(
+            r#"component App:
+  state first = 0
+  state second = 1
+  action stamp:
+{steps}    second = performanceNow()
+  action beat:
+    first = performanceNow()
+    stamp()
+  task ticks mount:
+    every(frame, beat)
+  view:
+    text `${{first}} ${{second}}`
+"#
+        ),
+    );
+    let js = extract_scripts(&page);
+    super::component_dom::run(
+        &js,
+        "frame(40);if(!walk(root).includes('40 40'))throw Error(walk(root));",
+    );
+    assert!(js.contains(",$stores,$clockAt)"), "{js}");
 }

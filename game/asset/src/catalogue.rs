@@ -13,7 +13,7 @@
 //! | 8 | 8 | the record's digest |
 //! | 16 | 8 | its group's hash |
 //! | 24 | 4 | the record's bytes |
-//! | 28 | 1 | kind: 1 picture, 2 sound, 5 rigid model |
+//! | 28 | 1 | kind: 1 picture, 2 sound, 5 model, 6 model picture |
 //! | 29 | 1 | place: 0 the nearest array, 1 the linear array, 2 its producer's own texture, 3 none (a sound) |
 //! | 30 | 1 | sampling: 0 nearest, 1 linear |
 //! | 31 | 1 | rectangles: 0 a grid, 1 named |
@@ -21,14 +21,14 @@
 //! | 33 | 1 | keepers: the producers that keep it as their own texture, each an array (from 1 to [`KEPT`](crate::KEPT)'s count); zero for any other place |
 //! | 34 | 2 | zero |
 //! | 36 | 4 | layer, among its group's in its array, from zero (`u32::MAX` for its own texture) |
-//! | 40 | 8 | origin in the layer, x and y |
+//! | 40 | 8 | origin in the layer, x and y; the weights and device words of a model's morph targets, zero without |
 //! | 48 | 8 | width and height; a sound's samples and channels; a model's vertices and indices |
 //! | 56 | 8 | a grid's columns and rows; the first named rectangle and the count; a sound's rate and zero; a model's parts and materials |
 //!
 //! A named rectangle is a record's ([`RECT`] bytes), its place in layer pixels.
 //! The rows of named rectangles take them in row order, each after the last.
 
-use crate::model_picture::{Encoding, EncodingSet};
+use crate::model_picture::{pool, Encoding, EncodingSet, POOLS};
 use crate::record::{cell, product, put_rect, rect_from, sized, u32_at, u64_at};
 use crate::record::{ReadSeed, Rect, Refused, Sampling, Seeded, RECT};
 use crate::Kind;
@@ -87,6 +87,7 @@ pub struct Entry {
     pub sampling: Sampling,
     pub border: u32,
     pub layer: u32,
+    /// A picture's place in its layer; a model's morph weights and their words.
     pub origin: [u32; 2],
     /// A picture's width and height; a sound's samples and channels.
     pub size: [u32; 2],
@@ -114,7 +115,7 @@ impl<'a> Catalogue<'a> {
     /// emitting a clean single-encoding v1 catalogue with any `EXCV1` trailer
     /// stripped (LLP 1232.006 D2).
     ///
-    /// For each of the 6 `(size_class, srgb)` model-picture pools independently,
+    /// For each `(size_class, srgb)` model-picture pool independently,
     /// selects the first encoding in [`Encoding::PRIORITY`] that is both present in
     /// `supported` and available for every `ModelPicture` entry in that pool.
     /// Returns [`Refused::UnsupportedEncoding`] (`E0839`) if no encoding qualifies.
@@ -367,9 +368,11 @@ fn check_row(c: &Catalogue, row: &[u8], next: u64, seeds: Seeded) -> Result<u64,
             + u64::from(width) * 36
             + u64::from(height) * 4
             + u64::from(a) * 48
-            + u64::from(b) * 96;
+            + u64::from(b) * 96
+            + u64::from(y) * 4;
         let valid = [place, sampling, form, border, keepers] == [3, 0, 0, 0, 0]
-            && [w(36), x, y] == [0; 3]
+            && w(36) == 0
+            && ([x, y] == [0; 2] || (1..=crate::morph::WEIGHTS as u32).contains(&x) && y > width)
             && width > 0
             && height > 0
             && height.is_multiple_of(3)
@@ -548,8 +551,7 @@ pub fn digests(bytes: &[u8]) -> Result<Vec<u64>, Refused> {
 }
 
 fn pool_of_row(row: &[u8]) -> usize {
-    let size = u32_at(row, 48);
-    (size.trailing_zeros() - 8) as usize + if row[32] == 1 { 0 } else { 3 }
+    pool(u32_at(row, 48), row[32] == 1)
 }
 
 fn base_len(bytes: &[u8]) -> Result<usize, Refused> {
@@ -611,14 +613,14 @@ fn variant_slice(tail: &[u8]) -> Result<(usize, &[u8]), Refused> {
 }
 
 /// Validates all `EXCV1` variant rows against `cat` in a single `O(rows + variants)` pass,
-/// returning `(pool_has, pool_common)` bitmasks across the 6 `(size_class, srgb)` pools.
+/// returning `(pool_has, pool_common)` bitmasks across the `(size_class, srgb)` pools.
 fn validate_variants(
     cat: &Catalogue<'_>,
     var_count: usize,
     var_bytes: &[u8],
-) -> Result<([bool; 6], [u8; 6]), Refused> {
-    let mut pool_has = [false; 6];
-    let mut pool_common = [EncodingSet::ALL.bits(); 6];
+) -> Result<([bool; POOLS], [u8; POOLS]), Refused> {
+    let mut pool_has = [false; POOLS];
+    let mut pool_common = [EncodingSet::ALL.bits(); POOLS];
     let mut v_idx = 0usize;
     let mut prev: Option<(u64, u8)> = None;
     for i in 0..cat.len() {
@@ -696,8 +698,8 @@ fn select_encoding(bytes: &[u8], supported: EncodingSet) -> Result<Vec<u8>, Refu
     let cat = Catalogue::read(base)?;
     let (var_count, var_bytes) = variant_slice(&bytes[base_len..])?;
     let (pool_has, pool_common) = validate_variants(&cat, var_count, var_bytes)?;
-    let mut chosen = [Encoding::Rgba8; 6];
-    for p in 0..6 {
+    let mut chosen = [Encoding::Rgba8; POOLS];
+    for p in 0..POOLS {
         if !pool_has[p] {
             continue;
         }

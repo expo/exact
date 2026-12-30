@@ -15,14 +15,14 @@ const OWN_BUILD_ONLY: [(&str, &str); 18] = [
         "offers a switch the taps beside its row; the template's styled boxes offer them to any child",
     ),
     (
-        "apple/list-placement/",
-        "holds rows in place; an app that opens at the end is refused (LLP 1172.002.001)",
-    ),
-    (
         "apple/worker/",
         "runs the engine of a simple app off the main thread",
     ),
     ("apple/panes/Inspector", "shows the inspector of a split"),
+    (
+        "apple/panes/SplitResize",
+        "lets the user drag the divider where the template keeps the plan's column widths",
+    ),
     ("apple/search/SearchResults", "places results in a split"),
     (
         "apple/selection/GlyphLayout",
@@ -59,7 +59,7 @@ const OWN_BUILD_ONLY: [(&str, &str); 18] = [
 ];
 
 /// Files that stand in for a reader the app does not use.
-const STAND_INS: [&str; 13] = [
+const STAND_INS: [&str; 15] = [
     "apple/accessibility/FlatAccessibility.swift",
     "apple/excerpt/Plain.swift",
     "apple/fonts/FaceOptionsStub.swift",
@@ -68,9 +68,11 @@ const STAND_INS: [&str; 13] = [
     "apple/motion/NoReorder.swift",
     "apple/scene/PastePlain.swift",
     "apple/selection/NoParagraphLinks.swift",
+    "apple/share-files/NoFiles.swift",
     "apple/share-preview/None.swift",
     "apple/swift/NoLeftwardScrolls.swift",
     "apple/swift/NoTestIdentifiers.swift",
+    "apple/swift/ScrollInterruption.swift",
     "apple/swift/TextMeasureLabel.swift",
     "apple/title/NoBackTitle.swift",
 ];
@@ -243,13 +245,15 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
     let options = Options::development(false);
     let template = BuildAction::LinkOwn(Own::DynamicCore);
     let template = Linked::of(template, options, &placeholder, &included).unwrap();
-    for pane in ["SplitHost", "ContentPane"] {
-        assert!(
-            template
-                .names
-                .contains(&format!("apple/panes/{pane}.swift")),
-            "{pane}"
-        );
+    for reader in [
+        "apple/panes/SplitHost.swift",
+        "apple/panes/ContentPane.swift",
+        "apple/share-files/ShareFiles.swift",
+        "apple/swift/Reports.swift",
+        "apple/list-placement/ListPlacement.swift",
+        "apple/list-placement/AppliedPlacement.swift",
+    ] {
+        assert!(template.names.contains(reader), "{reader}");
     }
     let host = HostPackManifest::default_for(SdkTarget::Device);
 
@@ -474,6 +478,92 @@ fn unrelated_apps_share_only_the_files_that_every_app_links() {
     assert_eq!(&shared & &link("apple-alerts"), every);
     every.insert("apple/accessibility/FlatAccessibility.swift".to_owned());
     assert_eq!(shared, every);
+}
+
+pub(super) fn split_header(detail: &str, body: &str) -> String {
+    let child = if detail == "empty=Decks" {
+        "Library"
+    } else {
+        "Decks"
+    };
+    let body = body.replace('\n', "\n      ");
+    format!(
+        r#"routes nav:
+  library "/" split Library width=240 minWidth=600 {detail}:
+    all "/all" {child}
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      outlet
+component Library:
+  view:
+    text "Library"
+component Decks:
+  view:
+    column:
+      {body}
+"#
+    )
+}
+
+#[test]
+fn a_split_detail_alone_selects_its_native_title_and_controls() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    let body = r#"header:
+  row:
+    image "assets/logo.png" alt=""
+    h2 "All Decks"
+  select aria-label="Mode":
+    option "One" value="one""#;
+    for (detail, page, grouped, projected) in [
+        ("default=all", body, false, true),
+        ("empty=Decks", body, false, true),
+        ("default=all", body, true, true),
+        ("empty=Decks", body, true, true),
+        (
+            "empty=Decks",
+            "column:\n  header:\n    h2 \"Nested\"",
+            false,
+            false,
+        ),
+    ] {
+        let mut fixture = split_header(detail, page);
+        if grouped {
+            fixture = fixture.replace(
+                r#"text "Library""#,
+                r#"column navigationScroll="decks":
+      list id="decks" listStyle="inset-grouped":
+        section:
+          link href="/all":
+            text "Library"
+            Count(value=3)"#,
+            );
+            fixture.insert_str(0, "use Count from \"exact:content\"\n");
+        }
+        fs::write(&source, fixture).unwrap();
+        let build = BuildAction::LinkOwn(Own::Core);
+        let linked = Linked::of(build, Options::release(false), &source, &Included::new()).unwrap();
+        assert_eq!(linked.links.contains("func toolbarPage("), projected);
+        for name in ["SidebarList", "SidebarCount"] {
+            assert!(
+                !linked.names.contains(&format!("apple/panes/{name}.swift")),
+                "{detail} {name}"
+            );
+        }
+        for file in [
+            "swift/Chrome",
+            "title/Wordmark",
+            "controls/BarSelect",
+            "panes/Inspector",
+        ] {
+            assert_eq!(
+                linked.names.contains(&format!("apple/{file}.swift")),
+                projected,
+                "{detail} {file}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -841,4 +931,89 @@ fn scene_record_follows_the_session_that_opens_the_plan() {
     let marked = notes.replace("state opened = \"\"", "state opened = \"\" restore");
     assert_ne!(marked, notes);
     check(BuildAction::Link, &marked, None, false, false);
+}
+
+#[test]
+fn only_writing_mode_links_vertical_columns() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    for (mode, vertical) in [("", false), (r#" writing-mode="vertical-rl""#, true)] {
+        fs::write(
+            &source,
+            format!("component App:\n  view:\n    text \"今日\" user-select=\"text\" height=130{mode}\n"),
+        )
+        .unwrap();
+        let linked = Linked::of(
+            BuildAction::LinkOwn(Own::Core),
+            Options::release(true),
+            &source,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        for name in [
+            "VerticalText",
+            "UIKitColumns",
+            "ColumnSelection",
+            "ColumnReader",
+        ] {
+            assert_eq!(
+                linked
+                    .names
+                    .contains(&format!("apple/vertical/{name}.swift")),
+                vertical
+            );
+        }
+    }
+}
+
+#[test]
+fn concentric_list_keeps_its_worker() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.readers","name":"Readers"}}"#,
+    )
+    .unwrap();
+    for control in [
+        r#"list height=200:
+        for i in range(80) key=i:
+          row height=40:
+            text "Message" font-size=17"#,
+        r#"button "More" appearance="auto" -exact-control-size="regular" press=more"#,
+    ] {
+        fs::write(
+            &source,
+            format!(
+                r#"component App:
+  state count = 1
+  action more:
+    count = 2
+  view:
+    column:
+      text count.toString() font-size=20
+      {control}
+      column border-radius=24 padding=8:
+        view height=80 border-radius="-exact-concentric"
+"#
+            ),
+        )
+        .unwrap();
+        let linked = Linked::select(
+            BuildAction::LinkOwn(Own::Core),
+            Options::release(false),
+            &source,
+            None,
+        )
+        .unwrap();
+        assert!(
+            linked
+                .links
+                .contains("exact_worker_create_styled_ctx_inputs"),
+            "{control}"
+        );
+        assert!(!linked
+            .names
+            .contains("apple/display-corner/WindowCorners.swift"));
+    }
 }

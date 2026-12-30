@@ -11,10 +11,22 @@ doctest = false
 bench = false
 
 [features]
-http = ["dep:exact-grants", "dep:exact-js-ibex"]
+http = ["dep:exact-grants", "dep:exact-service-authority", "dep:exact-service-http"]
+host-load = ["dep:libloading"]
 
 [dependencies]
 exact-engine-api = { path = "../../engine/api" }
 exact-library-carrier = { path = "../carrier" }
+exact-plan = { path = "../../plan" }
+exact-slab = { path = "../slab", features = ["plan"] }
 exact-grants = { path = "../../grants", optional = true }
-exact-js-ibex = { path = "../../js/ibex", default-features = false, optional = true }
+exact-service-authority = { path = "../../services/authority", optional = true }
+exact-service-http = { path = "../../services/http", optional = true }
+libloading = { version = "0.8", optional = true }
+
+[dev-dependencies]
+exact-app = { path = "../sdk" }
+exact-slab = { path = "../slab", features = ["plan", "test-golden"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_app_library)'] }

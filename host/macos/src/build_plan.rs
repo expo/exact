@@ -78,13 +78,16 @@ pub(super) fn sandbox(
         .into_iter()
         .flatten()
         .filter_map(|g| g.as_str());
-    // The Apple HTTP carrier listens on loopback to connect URLSession to the approved address.
-    let http = app_http(config, manifest, ibc);
-    let mut server = http || app.pointer("/host/macos/mcpHttp").is_some();
+    // The `app.ts` HTTP carrier listens on loopback to connect URLSession to the approved address.
+    // Compiled app code uses URLSession directly without a relay and needs only network.client.
+    let ibex_http = exact_apple_tool::build::app_http(ibc);
+    let http = ibex_http || (config.app_code && app_code::sends(&manifest.json));
+    let mut server = ibex_http || app.pointer("/host/macos/mcpHttp").is_some();
     let mut client = http
         || online
         || !plan.fetches.is_empty()
         || contract::needs_network_source(plan)
+        || exact_module_schema::local::uses_sign_in(plan, "google")
         || exact_apple_tool::build::app_socket(ibc, &manifest.data_actor());
     for grant in grants {
         match grant.split_whitespace().next() {
@@ -246,8 +249,10 @@ pub fn record_signing_plan(
         ));
     }
     if use_pack && config.app_code {
-        let refusal = exact_apple_tool::build::app_code::STANDALONE;
-        return Err(BuildError::Admission(refusal.into()));
+        let refusal = exact_apple_tool::build::app_code::standalone(
+            exact_apple_tool::build::app_code::file_name_in(app_dir),
+        );
+        return Err(BuildError::Admission(refusal));
     }
     if use_pack && config.store {
         crate::calls::store_package(app_dir, &config, use_pack).map_err(BuildError::Admission)?;

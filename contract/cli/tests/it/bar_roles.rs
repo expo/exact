@@ -4,7 +4,7 @@ use super::control_roles::app;
 #[test]
 fn rename_inline_title_is_an_ios_header_field() {
     let source = include_str!("../../../../apps/apple-navigation/title-editor/app.contract");
-    let path = app("title-editor", "", "", source);
+    let path = app("", "", source);
     let check = |host| contract::compile_path_ported_for_target(&path, host);
     check("ios").unwrap();
     for &host in contract::MODULE_TARGETS.iter().filter(|&&h| h != "ios") {
@@ -62,7 +62,7 @@ component App:
             h2 "Edit"
             button "Undo" -exact-visibility-priority="high" press=undo
 "#;
-    let path = app("bar-priority", "", "", view);
+    let path = app("", "", view);
     let check = |host| contract::compile_path_ported_for_target(&path, host);
     for &host in contract::MODULE_TARGETS {
         if matches!(host, "ios" | "macos") {
@@ -98,7 +98,7 @@ component App:
     );
     std::fs::write(&path, &group).unwrap();
     for &host in contract::MODULE_TARGETS {
-        if host == "ios" {
+        if matches!(host, "ios" | "macos") {
             check(host).unwrap();
         } else {
             let errors = check(host).err().expect("unsupported compact group");
@@ -107,6 +107,32 @@ component App:
                 .any(|e| e.message.contains("toolbarPlacement")));
         }
     }
+    let busy = group.replace(
+        r#"button "Reset" press=undo"#,
+        r#"button press=undo:
+                if count == 0:
+                  progress aria-label="Resetting"
+                text "Reset""#,
+    );
+    std::fs::write(&path, &busy).unwrap();
+    let errors = check("macos").err().expect("compact spinner");
+    assert!(errors[0].message.contains("progress"), "{errors:?}");
+    std::fs::write(&path, busy.replace(r#" toolbarPlacement="menu""#, "")).unwrap();
+    check("macos").unwrap();
+    let context = group.replace(
+        r#"button "Reset" press=undo"#,
+        r#"button "Reset" contextPopover="options" press=undo"#,
+    ) + r#"          column id="options" role="menu" popover="auto":
+            button "Undo" press=undo
+"#;
+    std::fs::write(&path, &context).unwrap();
+    check("ios").unwrap();
+    let errors = check("macos").err().expect("compact context menu");
+    assert!(errors[0].message.contains("contextPopover"), "{errors:?}");
+    let (plan, _) = contract::compile_path_source_mapped(&path, &context).unwrap();
+    assert!(contract::check_plan_target(&plan, "macos", None, &path).is_err());
+    std::fs::write(&path, context.replace(r#" toolbarPlacement="menu""#, "")).unwrap();
+    check("macos").unwrap();
     for invalid in [
         group.replace("header:", "column:"),
         group.replace("row role", r#"row flex-direction="column" role"#),
@@ -118,7 +144,9 @@ component App:
         group.replace(r#"aria-label="Text size""#, ""),
     ] {
         std::fs::write(&path, invalid).unwrap();
-        assert!(check("ios").is_err());
+        for host in ["ios", "macos"] {
+            assert!(check(host).is_err(), "{host}");
+        }
     }
     for placement in ["pinned-trailing", "overflow"] {
         let source = view.replace(
@@ -191,7 +219,7 @@ component App:
           row role="toolbar" toolbarPlacement="bottom":
             button "Play" press=play -exact-bar-axis=(reset ? "automatic" : "vertical-preferred")
 "#;
-    let path = app("bar-axis", "", "", view);
+    let path = app("", "", view);
     let check = |host| contract::compile_path_ported_for_target(&path, host);
     let (plan, map) = contract::compile_path_source_mapped(&path, view).unwrap();
     for &host in contract::MODULE_TARGETS {
@@ -334,7 +362,7 @@ component App:
 #[test]
 fn customizable_tabs_require_stable_keys_and_ipad() {
     let source = include_str!("../../../../apps/apple-tabs/custom-v1.contract");
-    let path = app("editable-tabs", "", "", source);
+    let path = app("", "", source);
     let check = |host| contract::compile_path_ported_for_target(&path, host);
     check("ios").unwrap();
     for host in ["macos", "android", "linux", "windows", "web"] {
@@ -427,7 +455,7 @@ fn customizable_tabs_require_stable_keys_and_ipad() {
 #[test]
 fn compact_tabs_need_visible_sibling_ids_on_ios() {
     let source = include_str!("../../../../apps/duo-lab/compact.contract");
-    let path = app("compact-tabs", "", "", source);
+    let path = app("", "", source);
     let check = |host| contract::compile_path_ported_for_target(&path, host);
     check("ios").unwrap();
     let refused = |host| {
@@ -514,7 +542,7 @@ component App:
         button "Archive" id="archive" press=archive
         button "Share" id="share" press=archive
 "#;
-    let path = app("window-commands", "", "", view);
+    let path = app("", "", view);
     let check = |host| contract::compile_path_ported_for_target(&path, host);
     check("macos").unwrap();
     for host in ["ios", "windows", "linux", "android", "web"] {

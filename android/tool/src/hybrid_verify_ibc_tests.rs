@@ -155,6 +155,11 @@ fn app_ibc_verified_against_compiled_plan_and_dex_p9_isolation() {
             tools.android_exports
         ))
     };
+    let kept_queries = package(&src_plan, None, false, &[&rust, &native, &cipher]);
+    check_with(&kept_queries, &with_store(&linked)).unwrap();
+    assert!(check_with(&kept_queries, &linked)
+        .unwrap_err()
+        .contains("KeptSecrets"));
     for (apk, tools) in [
         (make(plain_plan, None, false), with_store(&plain_tools)),
         (
@@ -164,6 +169,59 @@ fn app_ibc_verified_against_compiled_plan_and_dex_p9_isolation() {
     ] {
         let err = check_with(&apk, &tools).unwrap_err();
         assert!(err.contains("KeptSecretsNative_install"), "{err}");
+    }
+
+    let folders = minimal_dex("Lexact/android/QueryFolders;");
+    let folder_stub = minimal_dex("Lexact/android/QueryFoldersStubKt;");
+    let app = tempfile::tempdir().unwrap();
+    let data = app.path().join("data/src");
+    std::fs::create_dir_all(&data).unwrap();
+    let options = HybridVerifyOptions {
+        app_dir: Some(app.path().into()),
+        ..Default::default()
+    };
+    let file_queries = package(&src_plan, None, false, &[&rust, &folders]);
+    let bare = package(&src_plan, None, false, &[&rust]);
+    let store = with_store(&linked);
+    for (grant, apk, tools, expected) in [
+        ("fs.read app:/data", &file_queries, &linked, "QueryFolders"),
+        (
+            "secret.keep reader.token",
+            &kept_queries,
+            &store,
+            "secret.keep",
+        ),
+    ] {
+        let check = |apk: &[u8], tools: &MockTools| verify_hybrid_with(apk, &options, &exp, tools);
+        let write = |value: &str| {
+            std::fs::write(
+                data.join("lib.rs"),
+                format!("fn grants(&self) -> &str {{\n    {value:?}\n}}\n"),
+            )
+            .unwrap()
+        };
+        write(grant);
+        check(apk, tools).unwrap();
+        let error = check(&bare, &linked).unwrap_err();
+        assert!(error.contains(expected), "{error}");
+        write("");
+        let error = check(apk, tools).unwrap_err();
+        assert!(error.contains(expected), "{error}");
+    }
+    for (apk, tools, class) in [
+        (
+            package(plain_plan, None, false, &[&folders]),
+            &plain_tools,
+            "QueryFolders",
+        ),
+        (
+            package(&src_plan, None, false, &[&rust, &folder_stub]),
+            &linked,
+            "QueryFoldersStubKt",
+        ),
+    ] {
+        let error = check_with(&apk, tools).unwrap_err();
+        assert!(error.contains(class), "{error}");
     }
 
     let stub = minimal_dex("Lexact/android/KeptSecretsStubKt;");

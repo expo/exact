@@ -185,6 +185,7 @@ row_hooks! {
     cancel_drag_entry: bool = false,
     drop_tokens: crate::events::drops::DropTokens = Default::default(),
     hover_record: bool = false,
+    hover_pointer: bool = false,
     /// Delivers the document's early media events, where no log of early presses does.
     early_media: String = String::new(),
     layout_pan: bool = false,
@@ -198,6 +199,10 @@ row_hooks! {
     pan_switch: bool = false,
     fieldset: bool = false,
     source_selection: bool = false,
+    /// The page can stand in a shadow tree.
+    hosted: bool = false,
+    /// The page is a mount, which can put a prefix before each id.
+    embedded: bool = false,
     /// A styled editor has a `select`.
     formats: bool = false,
     /// A `select multiple` has a `change`.

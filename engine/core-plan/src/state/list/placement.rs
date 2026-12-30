@@ -38,8 +38,13 @@ pub(super) struct Placement {
     published: Option<Request>,
     /// A reveal ran since the planner's last turn.
     pub(super) revealed: bool,
+    /// The last reveal ends at the end of the list.
+    pub(super) to_end: bool,
     /// A reveal ran since the last host report.
     directed: bool,
+    /// Passes that measured rows before the end of a replacement, since the last report or
+    /// change of the rows.
+    pub(super) steps_back: u8,
     /// An element reveal may leave a prepared window ahead of the clip.
     resume_at_clip: bool,
     /// AppKit can reuse mounted rows when it measures the next nearest reveal.
@@ -148,6 +153,7 @@ impl Placement {
         self.other.set(0.);
         self.inside = false;
         self.revealed = true;
+        self.to_end = false;
         self.directed = true;
         (self.goal, self.gliding) = (None, false);
         self.nearest = cfg!(exact_host_appkit) && nearest;
@@ -182,7 +188,7 @@ impl List {
             Some((index.held_key(i)?, top, visible.contains(&i)))
         });
         let rows: Rc<[_]> = rows.collect();
-        let paging = !self.start_armed && at <= 0. && index.max_offset(port) > 0.;
+        let paging = !self.start_armed && index.max_offset(port) > 0.;
         let first = rows.first().filter(|_| paging);
         self.placement.paging = first.and_then(|(key, ..)| index.position(key));
         self.placement.shown = Some(rows);
@@ -205,7 +211,8 @@ impl List {
             return index.restore_anchor(anchor, port, resolve).map(restored);
         };
         let shift = |(key, top, visible): &(Rc<str>, f64, bool)| {
-            Some((index.prefix(index.position(key)?)? - top, *visible))
+            let now = index.prefix(index.position(key)?)?;
+            Some((now, now - top, *visible))
         };
         let shifts = rows.iter().filter_map(shift);
         let section = self.placement.section.as_ref();
@@ -219,18 +226,20 @@ impl List {
         // A reader at the start stays there otherwise. The host decides for one who left.
         let common = if at <= 0. && !paged {
             staged
-        } else if let Some((by, _)) = section.and_then(shift) {
+        } else if let Some((_, by, _)) = section.and_then(shift) {
             by
         } else {
-            let visible = shifts.clone().filter(|&(_, visible)| visible);
-            visible_shift(visible.map(|(by, _)| by))
+            // The rows behind a leading "Loading…" row are the reader's when their page arrives.
+            let led = paged && shifts.clone().next().is_some_and(|(_, by, _)| by == 0.);
+            visible_shift(shifts.clone().skip(usize::from(led)))
         };
-        if shifts.clone().any(|(by, _)| by.abs() > 1. / 64.) || shifts.clone().count() < rows.len()
+        if shifts.clone().any(|(_, by, _)| by.abs() > 1. / 64.)
+            || shifts.clone().count() < rows.len()
         {
             self.placement.moves.set(true);
         }
         // A plain edit keeps the other shift of an unanswered mixed edit.
-        let mut others = shifts.map(|(by, _)| by - common);
+        let mut others = shifts.map(|(_, by, _)| by - common);
         if let Some(other) = others.find(|by| by.abs() > 1. / 64.) {
             self.placement.other.set(other);
         }
@@ -243,6 +252,52 @@ impl List {
         }
         let offset = (at + shift).clamp(-index.leading(), index.max_offset(port));
         Ok(restored((offset, shift)))
+    }
+
+    /// Without a placement consumer, the window report retires the reveal
+    /// and records the end pin before an edit can clamp the offset.
+    pub(super) fn report_unplaced_window(&mut self, index: &SizeIndex, height: f64) {
+        let placement = &mut self.placement;
+        if placement.planner.host_offset().is_some() {
+            return;
+        }
+        placement.directed = false;
+        placement.revealed = false;
+        if self.options.follow_end {
+            let distance = index.max_offset(height) - self.offset;
+            placement.planner.set_follow_end(true, Some(distance));
+        }
+    }
+
+    /// A replacement can fill the host clip beyond the estimated end.
+    /// Stop once the end is measured, even if a child overflows its row.
+    pub(super) fn replacement_preparation(
+        &self,
+        index: &SizeIndex,
+        port: &exact_core::layout_seam::ScrollPort,
+    ) -> Option<(f64, WindowTarget)> {
+        self.port?;
+        let placement = &self.placement;
+        if placement.revealed || placement.directed {
+            return None;
+        }
+        let top = placement
+            .planner
+            .host_offset()
+            .unwrap_or(self.observed_offset);
+        let shown = top.min(port.maximum);
+        if shown <= self.offset + index.leading() {
+            return None;
+        }
+        let end = feedback::physical_max(index, port);
+        if shown <= end || end_measured(self, index, f64::from(port.height)) {
+            return None;
+        }
+        Some(if placement.planner.pinned() {
+            (end, WindowTarget::PrepareEnd)
+        } else {
+            (shown, WindowTarget::Prepare(Some(top)))
+        })
     }
 
     pub(super) fn prepare_current(&self, index: &SizeIndex) -> (f64, WindowTarget) {
@@ -413,7 +468,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let [host, shown, other] = list.deferred_bands(&index, height).ok()?;
         let landing = index.window_band(list.offset, height, [0.; 2]).ok()?;
         let measured = index.bands_measured([host, landing, shown, other]);
-        (!measured || !list.sections_measured()).then(|| list.prepare_current(&index))
+        // The deferred band needs measurement alongside the replacement's
+        // target, even when the estimated window still sits at the start.
+        (!measured || !list.sections_measured()).then(|| {
+            self.window_preparation(id)
+                .unwrap_or_else(|| list.prepare_current(&index))
+        })
     }
 
     fn placing_mut(&mut self, id: SlotId) -> Option<&mut List> {
@@ -470,7 +530,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     || (list.port.is_some() && end_measured(list, &index, height)),
             };
             // The reader can see other rows at delivery than Core knows now.
-            // Every edit that moves a row near them needs the host's vote.
+            // Every edit that moves a row near them needs the host's comparison.
             list.placement.shown = None;
             let vote = list.placement.moves.take();
             list.placement.planner.set_pixel(pixel);
@@ -479,6 +539,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     geometry,
                     displacement: list.placement.staged(),
                     reveal: core::mem::take(&mut list.placement.revealed),
+                    to_end: list.placement.to_end,
                 },
                 vote,
             );

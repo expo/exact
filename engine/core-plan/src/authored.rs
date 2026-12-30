@@ -2,21 +2,15 @@
 //! The plan starts, the construct has no effect, and a step that would observe it says so.
 use alloc::boxed::Box;
 
-use crate::support::{Lower, VISIBILITY_ID};
+pub use crate::visibility::VISIBILITY_COLUMN;
 use crate::vocab::StyleId;
 use crate::{Admission, BoundStyle, ColumnLink, Links, StyleWrite};
 use exact_core::scene_delta::{columns::Kind, Field, TextNode};
 use exact_core::{CoreFault, SlotId, Turn};
 use exact_plan::{Plan, Value};
 
-/// The column that carries `visibility` where the links ask for it. Style ordinals share their
-/// numbers with properties, so the high bit keeps the two apart.
-pub const VISIBILITY_COLUMN: u16 = 0x8000 | VISIBILITY_ID;
-
 /// The columns that mark each style of a node whose present value the core cannot read.
 const UNREAD: u16 = 0x4000;
-
-pub(crate) const VISIBILITY: Lower = Lower::Column(VISIBILITY_COLUMN, Kind::Str);
 
 /// Styles of a list or its rows that the core mounts and may place wrongly.
 const LIST_BOXES: [&str; 14] = [
@@ -101,11 +95,7 @@ pub(crate) fn settle(
     clear: impl FnOnce(&mut Turn<'_>) -> Result<(), CoreFault>,
 ) -> Result<(), CoreFault> {
     let column = UNREAD | style;
-    let unread = match written {
-        Err(CoreFault::MalformedStyle) => true,
-        Err(CoreFault::InvalidPlan) => matches!(field, Field::HostStyle(_) | Field::Border { .. }),
-        _ => false,
-    };
+    let unread = crate::field::unread(field, written);
     if unread {
         clear(turn)?;
     } else {

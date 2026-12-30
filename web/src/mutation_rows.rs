@@ -116,7 +116,15 @@ pub(super) fn hooks(
     crate::media::push_row_hooks(plan, &mut row_hooks);
     row_hooks.after_patch = crate::head::patch_end(authored.unwrap_or(plan), census);
     if routed && crate::route_scroll::enabled(plan) {
-        crate::route_scroll::wire_mount(&mut row_hooks);
+        // Mount precedes attribute writes. An adopted static row can have only its key.
+        row_hooks.mount = if plan.facts.route_options.mark_scrollers {
+            "routeScrollAdd(node,row.attrs?.['data-exact-scroll']!==undefined);"
+        } else {
+            "routeScrollAdd(node);"
+        };
+        row_hooks.record.push_str(
+            "if(row.scrollFrame!==undefined)routeScrollFrames.set(node,row.scrollFrame);",
+        );
     }
     let split = routed && crate::routes::split::active(plan, census);
     let media = plan.facts.media.enabled();
@@ -137,7 +145,17 @@ pub(super) fn hooks(
     if routed {
         routes.push_str(&crate::route_window::runtime(plan, census, true));
         if sheets {
-            routes.push_str(&crate::routes::split::sheet_runtime(plan));
+            let runtime = crate::routes::split::sheet_runtime(plan);
+            let media = "routeCompactMedia.addEventListener(";
+            if census.split_regions && runtime.contains(media) {
+                page.region_edits.push(Edit::template(
+                    routes.len(),
+                    &runtime,
+                    media,
+                    "regionListen(routeCompactMedia,",
+                )?);
+            }
+            routes.push_str(&runtime);
             inert.push_str("if(row.sheet)routeSheetMount(node,row);");
         }
     }
@@ -159,6 +177,7 @@ pub(super) fn hooks(
             controls.change,
             census.embed.is_some(),
             census.app_id.as_deref(),
+            census.list_windows,
         );
         if census.split_regions {
             page.region_edits.push(Edit::template(
@@ -184,6 +203,10 @@ pub(super) fn hooks(
     row_hooks.pan_switch = events::pan_switch(plan);
     row_hooks.fieldset = plan.session_fieldset(census);
     row_hooks.source_selection = events::selects_source(plan);
+    let mount = crate::projection::props::idref::field::mount(plan);
+    row_hooks.hosted = mount.hosted;
+    row_hooks.embedded = mount.embedded;
+    row_hooks.pointer_fields = mount.pointer_fields;
     row_hooks.formats = events::selects_formats(plan);
     row_hooks.choices = events::chooses_several(plan);
     row_hooks.field_press = events::presses_field(plan);
@@ -198,13 +221,13 @@ pub(super) fn hooks(
     row_hooks.menu_pointer = plan.view_handlers().any(|h| events::menu_record(plan, &h));
     row_hooks.character = plan.names_character();
     row_hooks.primary = plan.names_primary();
-    row_hooks.pointer_fields = events::optional_fields(plan, "PointerEvent");
     row_hooks.every_pointer = plan.handlers.iter().any(|h| plan.reads_primary(h));
     row_hooks.paste_outside = events::pastes_outside(plan);
     row_hooks.drag_record = events::drag_record(plan);
     row_hooks.cancel_drag_entry =
         kinds.contains(&E::Dragenter) && crate::commands::cancels_drag_entry(cap_plan);
     row_hooks.drop_tokens = events::drops::DropTokens::of(plan);
+    row_hooks.hover_pointer = plan.view_handlers().any(|h| plan.hover_pointer(&h));
     row_hooks.hover_record = events::hover_record(plan);
     row_hooks.paste_html = exact_core_plan::paste_html_required(plan);
     row_hooks.route_blur = route_blur;

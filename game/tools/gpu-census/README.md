@@ -18,7 +18,7 @@ the fixture that attached a pixel view. An unnamed module is refused.
 | Renderer | What defines it in the engine | How the census holds it |
 |---|---|---|
 | Solids, cascades | `Solids::shadows` accepts one to three cascades | swept from one to the first count the engine refuses |
-| Solids, model pools | `exact_game_asset::model_picture::CLASSES` and a border of 0 or 1 | enumerated from `CLASSES`; a side outside it and a border of 2 are asserted refused |
+| Solids, model pools | `exact_game_asset::model_picture::CLASSES` and a border of 0 or 1 | enumerated from `CLASSES`; a side of 2,048, which a game asks for, records a selection of its own (`selections/solids.rs`); a side outside it and a border of 2 are asserted refused |
 | Solids, lights and panes | `Solids::lamps`, `Solids::panes` | swept |
 | Post | `Post::builtins()` | the census's effects are asserted to assemble the text of `builtins()`; every ordering of them, with and without `lit` |
 | Sprites | `Sprites::KINDS` (shapes, numbers, text, pixel placement, particles), each with its builder method | every subset of the listed kinds, nine layer and kept-atlas choices, and the cutout registration; a listed kind the sweep does not apply is refused |
@@ -27,7 +27,7 @@ the fixture that attached a pixel view. An unnamed module is refused.
 | Pixel clear | `PixelArt::attach` | each sprite selection with pixel placement attaches a view |
 
 Each renderer type's public methods are held to the list in `tests/corpus/axes.rs`, each
-classified: swept, probed, data, asset, query or development. A method the engine adds,
+classified: swept, probed, data, asset, unrecorded, query or development. A method the engine adds,
 or one it removes, fails every census row until it is classified. A method classified as
 data is asserted in the sweep to leave the assembled text unchanged where it can be: a
 cascade's side, a layer array's count and size, a glyph set, particle options, the particle
@@ -40,8 +40,10 @@ follow a game's catalogue, so they are captured from each game.
 from `cargo metadata`: each place names the games it builds and the census case that
 registers their producers, or builds no game. A game whose producers are private to its
 example is named in `unreachable` and gets no bundle. A package or target the table does
-not name is refused. Games' labels in the ledgers come from that table. Engine packages'
-examples and binaries are pages of those crates' own checks.
+not name is refused. Games' labels in the ledgers come from that table.
+The `platform_window` example uses the hosted Greybox producers,
+so its `native-greybox-platform` bundle uses the same case as `native-greybox`.
+Engine packages' examples and binaries are pages of those crates' own checks.
 
 Easel and Plant Life are baked as their windows are: each game's `description` example,
 then the scene check, into the temporary directory. Plant Life's art is written by its

@@ -1,7 +1,7 @@
 const routeScrollFrames=new WeakMap(),routeScrollMounts=new WeakMap(),routeScrollActive=new Map();
 let routeScrollMount=0,routeScrollSelection;
-function routeScrollAdd(node){
-  if(Element.prototype.matches.call(node,scrollers))routeScrollMounts.set(node,++routeScrollMount);
+function routeScrollAdd(node/*marked{*/,marked/*}else{*//*}marked*/){
+  if(/*marked{*/marked||/*}else{*//*}marked*/Element.prototype.matches.call(node,scrollers))routeScrollMounts.set(node,++routeScrollMount);
 }
 function routeScrollConfirm(tabChanged,visit){
   const previous=routeScrollActive.get(nav.tab);

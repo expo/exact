@@ -238,6 +238,42 @@ component Search:
     );
 }
 
+/// An `outlet` keys its pages by visit, so the root's key is the compiler's to choose, also when
+/// every screen has a key of its own.
+#[test]
+fn the_root_key_is_the_authors_only_when_it_names_the_open_visit() {
+    use crate::Node;
+    let written = |root: &str, screen: &str| {
+        let source = format!(
+            "routes nav:\n  home \"/\" Home\n  far \"/far\" Far\ncomponent App:\n  view:\n    main navigationKey={root}:\n      outlet\n\
+             component Home:\n  view:\n    {screen}\n\
+             component Far:\n  view:\n    column navigationKey=\"/far\":\n      text \"Far\"\n"
+        );
+        let file = crate::parse(&source).unwrap();
+        let view = super::routes::expand_outlets(&file, &file.components[0].view).unwrap();
+        let [Node::Element { attrs, .. }] = &view[..] else {
+            panic!("the root is an element")
+        };
+        attrs[0].written
+    };
+    for screen in [
+        "text \"Home\"",
+        "column navigationKey=\"/\":\n      text \"Home\"",
+    ] {
+        for (root, own) in [
+            ("top(nav).url", false),
+            ("`page-${top(nav).id}`", false),
+            ("key", false),
+            ("nav.tab", false),
+            ("\"home\"", false),
+            ("`${top(nav).id}`", true),
+            ("top(nav).id", true),
+        ] {
+            assert_eq!(written(root, screen), own, "{root} {screen}");
+        }
+    }
+}
+
 /// Every visit stays mounted, so the open visit's key on a screen is on all of them at once.
 #[test]
 fn a_screen_of_an_outlet_cannot_take_the_key_of_the_open_visit() {

@@ -939,8 +939,9 @@ fn provider_record_keeps_the_resource_and_separates_user_info_from_grants() {
 #[test]
 fn account_product_accepts_bundled_typescript_and_images_together() {
     let app = account_app_with(&[
+        ("component Notebook:", "type Page = { platform: string }\ncomponent Notebook:\n  resource page = exactPage() as shape Page"),
         ("  resource account =", "  resource greeting = welcome() as shape Profile else empty(subject=\"\")\n  resource account ="),
-        ("      button \"Sign in\"", "      text greeting.subject\n      image \"symbol:sf/star.fill\" width=40 height=40 aria-label=\"Star\"\n      button \"Sign in\""),
+        ("      button \"Sign in\"", "      if page.platform == \"ios\":\n        text greeting.subject\n      image \"symbol:sf/star.fill\" width=40 height=40 aria-label=\"Star\"\n      button \"Sign in\""),
     ]);
     fs::write(
         app.path().join("app.ts"),
@@ -979,7 +980,86 @@ fn account_product_accepts_bundled_typescript_and_images_together() {
             json.is_some()
         );
     }
-    fs::remove_file(app.path().join("app.ts")).unwrap();
+    edit_manifest(
+        app.path(),
+        "dataActor",
+        serde_json::json!({"scope":"session-reset","sources":["welcome"]}),
+    );
+    let manifest = contract::Manifest::read(app.path()).unwrap();
+    let build = |options| {
+        admit(
+            app.path(),
+            &manifest,
+            BuildAction::LinkPath {
+                core: true,
+                out: None,
+            },
+            options,
+        )
+        .map(|(own, admitted)| {
+            assert!(!own.is_core());
+            admitted.origin.unwrap()
+        })
+        .map_err(|error| error.to_string())
+    };
+    assert!(build(Options::release(true))
+        .err()
+        .unwrap()
+        .contains("dataActor"));
+    let origin = build(Options::development(true)).unwrap();
+    let account = &origin;
+    let archive =
+        origin_product::account_archive("rust", account.archive, account, &Default::default());
+    let (_, args) = delivery::archive_command(
+        catalogue::target(false),
+        "account-origin",
+        Some(archive),
+        true,
+    )
+    .unwrap();
+    assert!(args.iter().any(|arg| arg == "account-actor"));
+    assert!(args.contains(&"env.EXACT_DATA_ACTOR.value=\"welcome\"".into()));
+    fs::write(
+        app.path().join("app.ts"),
+        r#"export const grants = "net.websocket wss://chat.example.com"
+export function welcome() {
+  const socket = new WebSocket("wss://chat.example.com/live")
+  return {subject: socket.url}
+}"#,
+    )
+    .unwrap();
+    build(Options::development(true)).unwrap();
+    fs::write(
+        app.path().join("app.ts"),
+        r#"import { fetch } from "exact:http"
+export const grants = "net.fetch https://chat.example.com"
+export async function welcome() {
+  const response = await fetch("https://chat.example.com/profile", {})
+  return {subject: String(response.status)}
+}"#,
+    )
+    .unwrap();
+    build(Options::development(true)).unwrap();
+    let script = app.path().join("app.ts");
+    let http = fs::read_to_string(&script).unwrap();
+    let keeps = r#"import { read } from "exact:secrets"
+export const grants = "secret.keep session.refresh"
+export async function welcome() {
+  return {subject: (await read("session.refresh")) ?? ""}
+}"#;
+    fs::write(&script, keeps).unwrap();
+    let why = build(Options::development(true)).err().unwrap();
+    assert!(
+        why.contains("exact:secrets") && why.contains("keeps the login"),
+        "{why}"
+    );
+    fs::write(&script, http.replace("exact:http", "exact:fetch")).unwrap();
+    let why = build(Options::development(true)).err().unwrap();
+    assert!(
+        why.contains("exact:fetch") && why.contains("exact:http"),
+        "{why}"
+    );
+    fs::remove_file(script).unwrap();
     assert!(super::selected(app.path()).unwrap_err().contains("welcome"));
 }
 
@@ -1065,6 +1145,40 @@ fn edit_manifest(dir: &Path, key: &str, value: serde_json::Value) {
     let mut m: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     m[key] = value;
     fs::write(&path, m.to_string()).unwrap();
+}
+
+#[test]
+fn account_actor_refuses_local_storage() {
+    let app = files_app(&[]);
+    edit_manifest(
+        app.path(),
+        "dataActor",
+        serde_json::json!({"scope":"session-reset","sources":["welcome"]}),
+    );
+    let error = super::selected(app.path()).unwrap_err();
+    assert!(error.contains("local/storage"), "{error}");
+}
+
+#[test]
+fn account_actor_refuses_several_windows() {
+    let app = account_app_with(&[
+        ("  resource account =", "  resource greeting = welcome() as shape Profile else empty(subject=\"\")\n  resource account ="),
+        ("      button \"Sign in\"", "      text greeting.subject\n      button \"Sign in\""),
+        ("type Note = {", "routes nav:\n  notes \"/\":\n    note \"/notes/:id\"\n\ntype Note = {"),
+        ("  action signOut:", "  action signOut:\n    openWindow(path(\"note\", \"other\"))"),
+    ]);
+    fs::write(
+        app.path().join("app.ts"),
+        "export function welcome() { return {subject: 'Ready'} }",
+    )
+    .unwrap();
+    edit_manifest(
+        app.path(),
+        "dataActor",
+        serde_json::json!({"scope":"session-reset","sources":["welcome"]}),
+    );
+    let error = super::selected(app.path()).unwrap_err();
+    assert!(error.contains("single window"), "{error}");
 }
 
 #[test]
@@ -1192,7 +1306,7 @@ fn admit(
 pub(in crate::build) fn admit_origin(
     dir: &Path,
     manifest: &contract::Manifest,
-    action: BuildAction<'_>,
+    mut action: BuildAction<'_>,
     options: Options,
     qualify_origin: bool,
 ) -> crate::Result<(core_product::Selected, admission::Admitted)> {
@@ -1203,7 +1317,7 @@ pub(in crate::build) fn admit_origin(
     own.select_watch(&action, manifest).unwrap();
     let admitted = admission::admit(
         &mut own,
-        &action,
+        &mut action,
         admission::Request {
             source: &dir.join("app.contract"),
             app_dir: dir,
@@ -1303,198 +1417,5 @@ fn account_origin_keeps_the_authored_profile_photo() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn an_account_origin_carries_each_stream_format() {
-    for (address, accept, format) in [
-        ("https://feed.example", "", "0"),
-        (
-            "https://feed.example",
-            "  header \"Accept\" \"application/x-ndjson\"\n",
-            "1",
-        ),
-        ("wss://feed.example", "", "socket"),
-    ] {
-        let app = account_app_with(&[
-            ("http://127.0.0.1:8787/api/me", address),
-            (
-                "  header \"Authorization\"",
-                &format!("{accept}  header \"Authorization\""),
-            ),
-            (
-                "  action signIn:",
-                "  action record:\n    draft = profile.subject\n  action signIn:",
-            ),
-        ]);
-        edit_manifest(
-            app.path(),
-            "event_streams",
-            serde_json::json!({"profile":{"on_event":"record"}}),
-        );
-        if format == "socket" {
-            edit_manifest(
-                app.path(),
-                "grants",
-                serde_json::json!(["net.websocket wss://feed.example"]),
-            );
-        }
-        let manifest = contract::Manifest::read(app.path()).unwrap();
-        let action = BuildAction::LinkPath {
-            core: true,
-            out: None,
-        };
-        let (own, admitted) =
-            admit(app.path(), &manifest, action, Options::release(false)).unwrap();
-        let origin = admitted.origin.unwrap();
-        assert!(!own.is_core() && origin.account.is_some());
-        assert_eq!(
-            origin.account_streams,
-            format!("profile record - - 60000 0 {format}")
-        );
-    }
-}
-
-#[test]
-fn account_archive_folders_distinguish_stream_rows_and_readers_on_both_hosts() {
-    let app = account_app(true);
-    let dir = app.path();
-    let (_, origin) = origin::compile_for_build(
-        None,
-        &dir.join("app.contract"),
-        origin::Target::Standalone(dir, false),
-        false,
-        |errors| contract::format_compile_errors(&errors).into(),
-    )
-    .unwrap();
-    let mut origin = origin.unwrap();
-    let mut folders = |(rows, modes, dials): (&str, bool, bool)| {
-        origin.archive.code.theme_modes = modes;
-        origin.archive.code.dials = dials;
-        origin.account_streams = rows.into();
-        let archive =
-            origin_product::account_archive("rust", origin.archive, &origin, &Default::default());
-        let (_, args) = delivery::archive_command(
-            catalogue::target(true),
-            "account-origin",
-            Some(archive),
-            false,
-        )
-        .unwrap();
-        let at = args.iter().position(|s| s == "--target-dir").unwrap();
-        let ios = PathBuf::from(&args[at + 1]);
-        let plan = CoreArchivePlan {
-            piece: "account-origin".into(),
-            catalogue: "rust".into(),
-            event_streams: rows.into(),
-            ..Default::default()
-        };
-        let mac = origin_product::target_directory(
-            dir,
-            origin.archive,
-            false,
-            &plan,
-            &origin_product::target_flags(&plan),
-        );
-        [ios, mac]
-    };
-    let choices = [
-        ("", false, false),
-        ("", true, false),
-        ("", false, true),
-        ("", true, true),
-        ("profile record - - 60000 0 0", false, false),
-        ("profile record - - 60000 1 0", false, false),
-        ("profile record - - 60000 0 socket", false, false),
-    ];
-    let paths = choices.map(&mut folders);
-    assert_eq!(paths, choices.map(folders));
-    let distinct = [0, 1].map(|host| {
-        paths
-            .iter()
-            .map(|pair| &pair[host])
-            .collect::<std::collections::BTreeSet<_>>()
-            .len()
-    });
-    assert_eq!(distinct, [choices.len(); 2], "{paths:?}");
-}
-
-#[test]
-fn password_products_select_a_native_sheet_and_no_callback_scheme() {
-    let app = account_app(true);
-    let path = app.path().join("app.json");
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    manifest["auth"] = serde_json::from_str(include_str!(
-        "../../../../contract/tests/fixtures/account/password-auth.json"
-    ))
-    .unwrap();
-    manifest["auth"]["tokenRequest"] = serde_json::json!({
-        "format":"json", "usernameField":"email", "subjectField":"user.id", "headers":{"apikey":"public-key"}
-    });
-    fs::write(&path, manifest.to_string()).unwrap();
-    let plan = collection(app.path()).unwrap();
-    let (_, origin) = origin::compile_for_build(
-        None,
-        &app.path().join("app.contract"),
-        origin::Target::Standalone(app.path(), false),
-        false,
-        |errors| contract::format_compile_errors(&errors).into(),
-    )
-    .unwrap();
-    let mut args = Vec::new();
-    link(&mut args, true, origin.as_ref(), true).unwrap();
-    assert_eq!(args, ["-framework", "Security"]);
-    for (ios, field) in [
-        (true, "isSecureTextEntry = true"),
-        (false, "NSSecureTextField"),
-    ] {
-        let account = select_for(app.path(), &plan, ios).unwrap().unwrap();
-        assert_eq!(account.callback_scheme(), None);
-        let (line, grant) = account.record.split_once('\n').unwrap();
-        assert_eq!(grant, "auth.access_token");
-        let json = line.strip_prefix("password ").unwrap();
-        let config: exact_auth_oauth::AuthConfig = serde_json::from_str(json).unwrap();
-        assert_eq!(config.grant, exact_auth_oauth::Grant::Password);
-        assert_eq!(
-            serde_json::to_value(config.token_request).unwrap(),
-            manifest["auth"]["tokenRequest"]
-        );
-        let swift = hooks(&account.record, false, &mut String::new(), ios);
-        assert!(swift.contains(field));
-        assert!(!swift.contains("startAuthSignIn("));
-    }
-}
-
-#[test]
-fn route_motion_selects_both_origin_archives_and_their_cache_folders() {
-    let (_, _, origin) = account_build();
-    let out = tempfile::tempdir().unwrap();
-    let target = catalogue::target(true);
-    for enabled in [false, true] {
-        let mut hooks = swift_hooks::SwiftHooks::default();
-        hooks.route_motion = enabled;
-        let (_, ordinary) = origin_product::command(
-            out.path(),
-            (target, false),
-            ("rust-native", "shown"),
-            (false, origin.archive, &hooks),
-        )
-        .unwrap();
-        let archive =
-            origin_product::account_archive("rust-native", origin.archive, &origin, &hooks);
-        let (_, account) =
-            delivery::archive_command(target, "account-origin", Some(archive), false).unwrap();
-        for args in [ordinary, account] {
-            let at = args.iter().position(|arg| arg == "--target-dir").unwrap();
-            let folder = Path::new(&args[at + 1])
-                .file_name()
-                .unwrap()
-                .to_str()
-                .unwrap();
-            assert_eq!(folder.contains("-route-motion"), enabled);
-            assert_eq!(
-                args.iter().any(|arg| arg.contains("exact_route_motion")),
-                enabled
-            );
-        }
-    }
-}
+#[path = "account_archive_tests.rs"]
+mod account_archive;

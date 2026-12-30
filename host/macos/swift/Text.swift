@@ -1038,6 +1038,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
             attr, from: start, to: end, label: label, ink: ink, baseline: baseline, in: ctx)
         } else {
           ctx.textPosition = CGPoint(x: origins[i].x, y: baseline)
+          drawHighlights(label.runs, line, in: ctx)
           drawAtoms(line, rect, ctx)
           CTLineDraw(line, ctx)
         }
@@ -1183,6 +1184,8 @@ func macAppearanceIsDark(_ appearance: NSAppearance) -> Bool {
 
 func macViewIsDark(_ view: NSView) -> Bool { macAppearanceIsDark(macViewAppearance(view)) }
 
+@inline(__always) func macTemplateSpace<T>(_: T) -> CGColorSpace? { nil }
+
 class SceneDrawingView: SceneIdentifiedView {
   override var wantsUpdateLayer: Bool { true }
   func clearDisplay() { layer?.contents = nil }
@@ -1246,7 +1249,7 @@ class SceneBitmapView: SceneDrawingView {
       bounds.height > 0.5
     else { return clearDisplay() }
     let scale = backingScale
-    let space = space ?? macWindowRGBSpace(window)
+    let space = macTemplateSpace(self) ?? space ?? macWindowRGBSpace(window)
     let key = (bounds.size, scale, appearance, space)
     if let bitmap, bitmap == key, layer.contents != nil { return }
     guard let image = draw(scale, space) else { return clearDisplay() }
@@ -1291,3 +1294,5 @@ class SceneBitmapView: SceneDrawingView {
 @MainActor @inline(__always) private func hoverHit<T>(_: T, _: NSPoint) -> Bool { false }
 
 @inline(__always) private func hasSpacedRun<T>(_: T) -> Bool { false }
+
+@inline(__always) private func drawHighlights<T>(_: T, _: CTLine, in _: CGContext) {}

@@ -148,6 +148,12 @@ public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.I
         return view;
     }
 
+    /** The owner may check for hardware without starting a subscription on main. */
+    public Boolean accelerometerAvailable() {
+        if (!ready || destroyed) return null;
+        return ExactShake.accelerometer(activity.getSystemService(android.hardware.SensorManager.class)) != null;
+    }
+
     public int postMessage(String text) {
         if (text == null) {
             return POST_OVERSIZED;

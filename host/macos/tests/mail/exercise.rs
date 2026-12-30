@@ -15,7 +15,7 @@ pub(in super::super) fn exercise_list_fixture(
         ("Navigation", true) => "ar",
         _ => "en",
     };
-    let compact_toolbar = worker && matches!(case, "Search" | "Regions");
+    let compact_toolbar = worker && matches!(case, "Search" | "Regions" | "Review");
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
     fs::write(dir.join("app.contract"), contract).unwrap();
@@ -82,12 +82,29 @@ pub(in super::super) fn exercise_list_fixture(
     }
     let mut manifest = serde_json::json!({
         "lang": language,
-        "data": if matches!(case, "Atoms" | "Collection") { vec!["markdown-links"] } else { vec![] },
+        "data": if matches!(case, "Atoms" | "Collection" | "SelectionGroup") { vec!["markdown-links"] } else { vec![] },
         "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
         "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement" | "Audio"), "compactToolbar":compact_toolbar}}}
     });
-    if matches!(case, "Tab" | "PressAtoms" | "GroupKeys") {
+    if case == "Paste" {
+        manifest["packages"] =
+            serde_json::json!([exact_module_schema::local::clipboard::PACKAGE_ID]);
+        manifest["grants"] = serde_json::json!(["clipboard.write"]);
+    }
+    if case == "OpenURL" {
+        manifest["open_url"] = serde_json::json!({"schemes":["reader"]});
+    }
+    if case == "Share" {
+        manifest["grants"] = serde_json::json!(["fs.read app:/data"]);
+    }
+    if matches!(
+        case,
+        "Tab" | "Sidebar" | "PressLook" | "PressAtoms" | "GroupKeys"
+    ) {
         manifest["host"]["macos"]["keyboardNavigation"] = true.into();
+    }
+    if case == "Review" {
+        manifest["host"]["macos"]["window"]["hiddenTitle"] = true.into();
     }
     if case == "Region" {
         manifest["host"]["macos"]["window"]["trafficLights"] = false.into();
@@ -97,6 +114,12 @@ pub(in super::super) fn exercise_list_fixture(
             "panes":["left","right"], "dividers":["divider"], "rows":"scroll",
             "documentField":"draft", "documentTitle":"find"
         });
+    }
+    if case == "Restore" {
+        manifest["start_url"] = "/library".into();
+        manifest["protocol_handlers"] = serde_json::json!([
+            {"protocol":"books-demo","url":"/book?source=%s"}
+        ]);
     }
     if case == "Protocol" {
         manifest["protocol_handlers"] = serde_json::json!([
@@ -109,6 +132,9 @@ pub(in super::super) fn exercise_list_fixture(
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     let suffix = if worker { "" } else { "-direct" };
     let out = format!("target/macos-{}{suffix}", case.to_lowercase());
+    // The hourly run requests an offscreen window. Otherwise check the live editor in a key window.
+    let active_editor =
+        case == "KeepMounted" && std::env::var("EXACT_MAIL_VISIBLE").as_deref() != Ok("0");
     exercise_window(
         dir,
         &workspace_root().join(out),
@@ -123,7 +149,7 @@ pub(in super::super) fn exercise_list_fixture(
                 | "TitleSegments"
                 | "Closing"
                 | "WorkerRestart"
-        ),
+        ) || active_editor,
     )
 }
 

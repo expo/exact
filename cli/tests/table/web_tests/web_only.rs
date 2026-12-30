@@ -162,6 +162,8 @@ component App:
     };
     for host in ["ios", "macos"] {
         for view in [
+            r#"box transform="skewX(8deg)" transition="transform 300ms, opacity 1s""#,
+            r#"box transform="skewX(8deg)" transition="transform -exact-spring()""#,
             r#"box rotate="10deg" transform-origin="50% 0" animation="swing 1s""#,
             r#"box translate="10px" transform-origin="50% 0" animation="swing 1s""#,
             "box animation=\"grow 1s\":\n      box animation=\"swing 1s\"",
@@ -169,15 +171,23 @@ component App:
             let out = check(host, &source(view));
             assert_eq!(out.exit_code, 0, "{host} {view}: {:?}", out.findings);
         }
-        for view in [
-            r#"box animation="mixed 1s""#,
-            r#"box animation="swing 1s, grow 1s""#,
+        for (view, reason) in [
+            (r#"box animation="mixed 1s""#, "`scale`"),
+            (
+                r#"box transform="skewX(8deg)" transition="transform 1s, scale 1s""#,
+                "`scale`",
+            ),
+            (
+                r#"box transform="skewX(8deg)" transition="transform 1s" animation="swing 1s""#,
+                "transition or keyframes",
+            ),
+            (r#"box animation="swing 1s, grow 1s""#, "`scale`"),
         ] {
             let out = check(host, &source(view));
             assert!(
                 out.findings
                     .iter()
-                    .any(|f| f.message.contains("`transform`") && f.message.contains("`scale`")),
+                    .any(|f| f.message.contains("`transform`") && f.message.contains(reason)),
                 "{host} {view}: {:?}",
                 out.findings
             );
@@ -202,6 +212,147 @@ fn mac_lists_keep_native_controls_inside_the_transformed_box() {
             out.findings
         );
         assert_eq!(check("ios", &app).exit_code, 0);
+    }
+}
+
+#[test]
+fn android_list_pivot_leaves_individual_tracks_available() {
+    for motion in ["transition=\"translate 200ms\"", "animation=\"turn 200ms\""] {
+        let app = format!(
+            r#"keyframes turn:
+  to rotate="20deg" translate="12px"
+component App:
+  view:
+    box transform="skewX(10deg)" transform-origin="50% 0" {motion}
+"#
+        );
+        let out = check("android", &app);
+        assert_eq!(out.exit_code, 0, "{motion}: {:?}", out.findings);
+    }
+}
+
+#[test]
+fn android_keeps_native_fields_outside_a_moving_list() {
+    let app = r#"keyframes sway:
+  to transform="skewX(5deg)"
+component App:
+  view:
+    column animation="sway 1s":
+      input aria-label="Name"
+"#;
+    let out = check("android", app);
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("`input`") && f.message.contains("`transform`")),
+        "{:?}",
+        out.findings
+    );
+    let transition = app.replace(
+        "animation=\"sway 1s\"",
+        "transform=\"none\" transition=\"transform 1s\"",
+    );
+    let out = check("android", &transition);
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("`input`") && f.message.contains("`transform`")),
+        "{:?}",
+        out.findings
+    );
+    let exit = app.replace("animation=", "-exact-exit-animation=");
+    let out = check("android", &exit);
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("`-exact-exit-animation`")
+                && f.message.contains("`transform`")),
+        "{:?}",
+        out.findings
+    );
+}
+
+#[test]
+fn android_plays_the_animated_list_and_leaves_svg_to_its_own_checks() {
+    let out = check(
+        "android",
+        r#"keyframes motion:
+  to transform="rotate(15deg)"
+component App:
+  view:
+    box transform="skewX(10deg)" animation="motion 200ms"
+"#,
+    );
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let svg = check(
+        "android",
+        r#"component App:
+  view:
+    svg width=100 height=100 transform="skewX(10)" transition="all 200ms":
+      rect width=10 height=10
+"#,
+    );
+    assert!(
+        !svg.findings
+            .iter()
+            .any(|f| f.message.contains("cannot transition `transform`")),
+        "{:?}",
+        svg.findings
+    );
+}
+
+#[test]
+fn transform_transitions_with_different_functions_need_matrix_interpolation() {
+    let source = r#"component App:
+  state on = true
+  view:
+    box transform=(on ? "skewX(45deg)" : "scaleY(2)") transition="transform 1s linear"
+"#;
+    for host in ["android", "linux", "web"] {
+        let out = check(host, source);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    for host in ["ios", "macos"] {
+        let out = check(host, source);
+        assert!(
+            out.findings
+                .iter()
+                .any(|f| f.message.contains("same functions")),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
+fn android_checks_the_last_transition_that_matches_the_box_list() {
+    for (timing, refused) in [
+        ("transform 0s", false),
+        ("transform 200ms -200ms", false),
+        ("transform 1s, transform 0s", false),
+        ("transform 0s 1s", false),
+        ("transform 1s steps(3)", true),
+        ("all 200ms", true),
+        ("all 200ms, transform 0s", false),
+    ] {
+        let app = format!(
+            r#"component App:
+  view:
+    box transform="skewX(10deg)" transition="{timing}"
+"#
+        );
+        let out = check("android", &app);
+        assert_eq!(
+            out.findings
+                .iter()
+                .any(|f| f.message.contains("cannot transition `transform`")),
+            refused,
+            "{timing}: {:?}",
+            out.findings
+        );
+        if !refused && !timing.contains("all") {
+            assert_eq!(out.exit_code, 0, "{timing}: {:?}", out.findings);
+        }
     }
 }
 
@@ -251,28 +402,28 @@ component App:
         ),
         (sway("  to transform=\"none\"\n"), "this `transform` list"),
     ] {
-        for host in ["web", "linux", "ios", "macos"] {
+        for host in ["web", "linux", "ios", "macos", "android"] {
             let out = check(host, &list);
-            if matches!(host, "ios" | "macos") && list.contains("transition=") {
-                assert!(
-                    out.findings
-                        .iter()
-                        .any(|f| f.message.contains("cannot transition `transform`")),
-                    "{host}: {:?}",
-                    out.findings
-                );
+            assert_eq!(out.exit_code, 0, "{host}: {list} {:?}", out.findings);
+        }
+        {
+            let host = "windows";
+            let transition = "`transition` only as a literal `none`";
+            let out = check(host, &list);
+            let reason = if list.contains("transition=") {
+                transition.to_owned()
+            } else if list.contains("keyframes") {
+                format!("Windows draws {named} only at rest")
             } else {
                 assert_eq!(out.exit_code, 0, "{host}: {list} {:?}", out.findings);
-            }
-        }
-        for host in ["android", "windows"] {
-            let out = check(host, &list);
+                continue;
+            };
             assert_ne!(out.exit_code, 0, "{host}: {list}");
-            let refusal =
-                format!("{named} is not drawn on `{host}`, only on the web, iOS, macOS and Linux");
             assert!(
-                (out.findings.iter()).any(|f| f.message.contains(&refusal) && f.range.is_some()),
-                "{host}: {list}{:?}",
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains(&reason) && f.range.is_some()),
+                "{host}: {list} {:?}",
                 out.findings
             );
         }

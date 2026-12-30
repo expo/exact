@@ -51,10 +51,14 @@ impl Writer {
         }
     }
 
+    pub fn map_offsets(&mut self, distance: impl Fn(usize) -> usize) {
+        self.make = self.make.map(&distance);
+        self.paint = self.paint.map(&distance);
+        self.reuse = self.reuse.map(distance);
+    }
+
     pub fn relative_to(&mut self, end: usize) {
-        self.make = self.make.map(|at| end - at);
-        self.paint = self.paint.map(|at| end - at);
-        self.reuse = self.reuse.map(|at| end - at);
+        self.map_offsets(|at| end - at);
     }
 
     fn install(self, html: &mut String, end: usize) -> Result<(), String> {
@@ -438,7 +442,11 @@ fn split_tx(
     let mut unshown: Vec<_> = plan
         .nodes
         .iter()
-        .filter(|node| crate::census::sites(node).any(|key| !census.emitted.contains_key(&key)))
+        .enumerate()
+        .filter(|(idx, node)| {
+            crate::census::sites(exact_plan::NodesId(*idx as u32), node)
+                .any(|key| !census.emitted.contains_key(&key))
+        })
         .collect();
     for (route_row, sample) in plan.routes.iter().zip(samples) {
         let name = plan.str(route_row.name).to_string();
@@ -511,18 +519,14 @@ fn split_tx(
                 false,
                 false,
             )?);
-            let derives: String = facts
-                .derive_functions
-                .borrow()
-                .values()
-                .map(String::as_str)
-                .collect();
+            let mut derives = crate::derive::emit_definitions(&selected_plan);
+            facts.append_actions(&mut derives);
             let view_code =
                 shapes.runtime(&selected_plan, reached_len, true) + &local.view_functions.take();
-            let fns = crate::expr::fns::definitions(
-                &selected_plan,
-                &[&helpers, &derives, &mut_install, &view_code, &view_expr],
+            let mut body = format!(
+                "{helpers}{derives}{val_install}{mut_install}{view_code}return ()=>({view_expr});"
             );
+            let fns = crate::expr::fns::definitions(&selected_plan, &mut body, |_| {});
             let row_tables = crate::markup::row::tables(&mut local);
             let tables = local.member_tables.as_deref().unwrap_or_default();
             let css_pairs = local
@@ -544,17 +548,17 @@ fn split_tx(
             // A route can encode a segment where no cold document does.
             let encoder =
                 crate::routes::encoder(&selected_plan, common_bound.contains("urlEncode"));
-            Ok(format!("(()=>{{{encoder}{css_install}{rules}{tab_install}{login}{tables}{row_tables}{helpers}{fns}{derives}{val_install}{mut_install}{view_code}return ()=>({view_expr});}})()"))
+            Ok(format!("(()=>{{{encoder}{css_install}{rules}{tab_install}{login}{tables}{row_tables}{fns}{body}}})()"))
         })();
         census.css_sheet = std::mem::take(&mut local.css_sheet);
-        unshown.retain(|node| !regions::emitted_node(&selected_plan, node));
+        unshown.retain(|(_, node)| !regions::emitted_node(&selected_plan, node));
         for (key, classes) in local.emitted {
             census.emitted.entry(key).or_default().extend(classes);
         }
         raw_templates.insert(name, emitted?);
     }
-    for node in unshown {
-        census.unshown(&node);
+    for (idx, node) in unshown {
+        census.unshown(exact_plan::NodesId(idx as u32), &node);
     }
 
     const NAV_MODULE_KEY: &str = "__tx_nav__";
@@ -598,9 +602,9 @@ fn split_tx(
         "urlEncode",
     ];
     for (name, module_source) in &closed_modules {
-        let missing = chunk_api::missing_session_helpers(module_source, SESSION_HELPERS)?;
+        let missing = missing_route_bindings(module_source, SESSION_HELPERS, plan.derives.len())?;
         if !missing.is_empty() {
-            return Err(format!("Split route {name} calls session helper(s) {missing:?} absent from a cold document"));
+            return Err(format!("Split route {name} needs {missing:?}. Define these names in the template or in every opening document."));
         }
     }
     let mut store_mod = |src| regions::chunk(files, src);
@@ -765,6 +769,18 @@ function regionEnsureCss(rows){{let a='';for(const[k,v]of rows)if(!regionCss.has
     manifest["single_session"] = true.into();
     census.regions = Some(manifest);
     Ok(outcome)
+}
+
+// Check after closure because a template can take a derive from the session.
+fn missing_route_bindings(
+    module: &str,
+    helpers: &[&str],
+    derive_count: usize,
+) -> Result<Vec<String>, String> {
+    chunk_api::missing_bindings(module, |name| {
+        helpers.contains(&name)
+            || crate::derive::derive_id(name).is_some_and(|id| (id as usize) < derive_count)
+    })
 }
 
 fn extract_tx_script(html: &str) -> Result<&str, String> {

@@ -132,7 +132,7 @@ pub(crate) fn omit_unread_viewport(plan: &mut exact_plan::Plan) {
     for row in &mut plan.resource_pages {
         row.resource.0 = map[row.resource.0 as usize].unwrap();
     }
-    renumber_guards(plan, |id| map[id as usize]);
+    renumber_routes(plan, |id| map[id as usize]);
     let mut id = 0;
     plan.resources.retain(|_| {
         let keep = map[id].is_some();
@@ -157,9 +157,14 @@ pub(crate) fn guards_wait(plan: &Plan) -> bool {
     guards.any(|guard| !plan.route_guard_resources(&guard).is_empty())
 }
 
-/// Gives the guards the new places of their sources. A source without a place has a fixed answer,
-/// so no guard waits for it.
-pub(crate) fn renumber_guards(plan: &mut exact_plan::Plan, place: impl Fn(u32) -> Option<u32>) {
+/// Gives the guards and the inputs of route requests the new places of their sources. A source
+/// without a place has a fixed answer, so no guard waits for it and it reads no input.
+pub(crate) fn renumber_routes(plan: &mut exact_plan::Plan, place: impl Fn(u32) -> Option<u32>) {
+    plan.visit_inputs.retain_mut(|input| {
+        let id = place(input.resource.0);
+        input.resource.0 = id.unwrap_or_default();
+        id.is_some()
+    });
     for guard in 0..plan.route_guards.len() {
         let ids = plan.route_guard_resources(&plan.route_guards[guard]);
         let ids = ids.into_iter().filter_map(&place).map(|id| id.to_string());

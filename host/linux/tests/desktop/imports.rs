@@ -411,7 +411,7 @@ fn a_folder_import_names_in_the_log_what_it_leaves_out() {
         "A file input ignores `nonsense` in `accept`.",
         "A file input leaves out the folder `photos/lost+found`: ",
         "A file input leaves out `photos/2026/aa.jpg`, which cannot be read.",
-        "A file input leaves out \"\\xFF.txt\" in `photos`: its name is not UTF-8.",
+        "A file input leaves out \"\\xFF.txt\" in `photos`: its name is not valid Unicode.",
     ] {
         assert!(log.contains(line), "{line}\n{log}");
     }

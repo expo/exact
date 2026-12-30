@@ -1,22 +1,29 @@
-use super::{insert, PropId, Properties, Sides, StringProperty};
+//! The ranges of a field or a text, and the paint that its `decoration` declarations give them.
 use crate::carried::owned_text;
+use exact_core::scene_delta::Properties;
 use exact_core_plan::ColumnLink;
-use exact_scene::{FieldDecorations, FieldSpan};
-use exact_schema::decorations::{Decorations, Range, Span};
+use exact_schema::{
+    decorations::{Decorations, Range, Span},
+    PropId,
+};
 use std::collections::BTreeMap;
 
-pub(crate) fn publish(
+/// A range in the displayed text and its paint, as the link's `decoration` gives it.
+pub(crate) type Painted = (Range, [u32; 5]);
+
+/// Later ranges are painted over earlier ones. `None` means that the element has no record.
+pub(crate) fn resolve(
     plan: &exact_plan::Plan,
-    sides: &mut Sides,
-    node: u32,
     props: &Properties,
     columns: Option<&ColumnLink>,
-) -> Result<(), String> {
+    displayed: &str,
+    before_transform: Option<(String, u8)>,
+) -> Result<Option<Vec<Painted>>, String> {
     let Some(columns) = columns else {
-        return Ok(());
+        return Ok(None);
     };
     let Some(record) = owned_text(props, PropId::Decorations) else {
-        return Ok(());
+        return Ok(None);
     };
     let table = owned_text(props, PropId::DecorationStyles).ok_or("missing decoration styles")?;
     let (value, spans): (String, Vec<(String, u32, u32)>) =
@@ -29,23 +36,43 @@ pub(crate) fn publish(
         })
         .collect();
     let record = Decorations { value, spans };
-    let resolved = match props.string(StringProperty::Value) {
-        Some(source) => source.with_str(|text| record.resolve(text)),
-        None => record.resolve(""),
+    let resolved = if let Some((source, transform)) = before_transform {
+        let mut resolved = record.resolve(&source);
+        map_case(&source, displayed, transform, &mut resolved.spans);
+        resolved
+    } else {
+        record.resolve(displayed)
+    };
+    let mut paints = BTreeMap::new();
+    let painted = resolved.spans.into_iter().filter_map(|span| {
+        let paint = *paints
+            .entry(span.name)
+            .or_insert_with_key(|name| (columns.decoration)(plan, &table, name));
+        Some((span.range, paint?))
+    });
+    Ok(Some(painted.collect()))
+}
+
+#[cfg(all(exact_native, exact_field_decorations))]
+pub(crate) fn publish(
+    plan: &exact_plan::Plan,
+    sides: &mut exact_scene::Sides,
+    node: u32,
+    props: &Properties,
+    columns: Option<&ColumnLink>,
+    displayed: &str,
+    before_transform: Option<(String, u8)>,
+) -> Result<(), String> {
+    use exact_scene::{FieldDecorations, FieldSpan};
+    let Some(painted) = resolve(plan, props, columns, displayed, before_transform)? else {
+        return Ok(());
     };
     let mut wire = Vec::new();
-    let mut paints = BTreeMap::new();
-    for span in resolved.spans {
-        let Some([flags, light, dark, background, night]) = *paints
-            .entry(span.name)
-            .or_insert_with_key(|name| (columns.decoration)(plan, &table, name))
-        else {
-            continue;
-        };
+    for (range, [flags, light, dark, background, night]) in painted {
         let mut bytes = [0; FieldSpan::LAYOUT_SIZE];
         for (offset, word) in [
-            (FieldSpan::OFFSET_START, span.range.start),
-            (FieldSpan::OFFSET_END, span.range.end),
+            (FieldSpan::OFFSET_START, range.start),
+            (FieldSpan::OFFSET_END, range.end),
             (FieldSpan::OFFSET_FLAGS, flags),
             (FieldSpan::OFFSET_LIGHT, light),
             (FieldSpan::OFFSET_DARK, dark),
@@ -56,10 +83,42 @@ pub(crate) fn publish(
         }
         wire.extend(bytes);
     }
-    insert(
+    crate::publication::insert(
         sides,
         FieldDecorations::new(node),
         exact_scene::exgl::encode_base64(&wire),
     );
     Ok(())
+}
+
+/// Like a DOM range, the record counts the text before CSS changes its case.
+/// Map UTF-16 boundaries only when a letter expands, as in ß → SS.
+fn map_case(source: &str, shown: &str, transform: u8, spans: &mut [Span]) {
+    if spans.is_empty() || source.encode_utf16().count() == shown.encode_utf16().count() {
+        return;
+    }
+    let mut boundaries = vec![0];
+    let mut output = shown.chars().peekable();
+    let mut at = 0;
+    for ch in source.chars() {
+        // For capitalize, the displayed letter tells us whether it started a word.
+        let count = if output.peek() == Some(&ch) {
+            1
+        } else if transform == 2 {
+            ch.to_lowercase().count()
+        } else {
+            ch.to_uppercase().count()
+        };
+        if ch.len_utf16() == 2 {
+            boundaries.push(at + 1);
+        }
+        for next in output.by_ref().take(count) {
+            at += next.len_utf16() as u32;
+        }
+        boundaries.push(at);
+    }
+    for span in spans {
+        span.range.start = boundaries[span.range.start as usize];
+        span.range.end = boundaries[span.range.end as usize];
+    }
 }

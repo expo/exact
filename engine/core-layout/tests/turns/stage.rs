@@ -99,6 +99,23 @@ impl Stage {
         self.flush_until(units, usize::MAX).expect("the flush ends")
     }
 
+    /// What a flush is charged.
+    pub fn charged(&mut self) -> (Vec<LayoutDelta>, u32) {
+        let (text, slices) = (TextSource::default(), LayoutCheckpoints::default());
+        let (mut deltas, mut budget) = (vec![], Budget::new(u32::MAX));
+        let mut emit = |delta| {
+            deltas.push(delta);
+            Ok(())
+        };
+        let mut work = Box::pin(self.driver.flush_at(&text, &mut emit, &slices));
+        while !matches!(
+            slices.poll(work.as_mut(), &mut budget),
+            std::task::Poll::Ready(Ok(_))
+        ) {}
+        drop(work);
+        (deltas, u32::MAX - budget.remaining)
+    }
+
     /// `flush`, dropped after `limit` polls where it has not answered by then.
     pub fn flush_until(&mut self, units: u32, limit: usize) -> Option<Vec<LayoutDelta>> {
         let (text, slices) = (TextSource::default(), LayoutCheckpoints::default());
@@ -195,6 +212,7 @@ impl Stage {
 fn text_and_environment_edits_roll_back_together() {
     let mut stage = Stage::new();
     let text = stage.texts[0];
+    stage.driver.expect_env_revision(1);
     stage.driver.set_env_revision(1);
     let before = (stage.trees(), stage.driver.state_text());
     stage.driver.begin();

@@ -362,10 +362,11 @@ export const sections = [{ title: 'Learn', tab: 'learn', pages: [
     expect(startMd).toContain(`[the repo](https://github.com/expo/exact/tree/${head})`);
     expect(startMd).toContain(`[root](https://github.com/expo/exact/tree/${head})`);
     expect(startMd).toContain(`/blob/${head}/web/uncommitted.rs)`);
+    expect(startData).toContain('"movedFrom":["/old-setup"]');
     const redirectsModule = readFileSync(join(dir, 'content/redirects.ts'), 'utf8');
-    expect(redirectsModule).toContain('"/old-setup":"/docs/start"');
+    expect(redirectsModule).toContain('"/old-setup":"/docs/start#setup"');
     const siteData = JSON.parse(readFileSync(join(dir, 'assets/content/site-data.json'), 'utf8'));
-    expect(siteData.redirects['/old-setup']).toBe('/docs/start');
+    expect(siteData.redirects['/old-setup']).toBe('/docs/start#setup');
 
     write('docs/site/constants/redirects.ts', `export const redirects = {
   '/bad-section': '/docs/start#missing',

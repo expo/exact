@@ -7,7 +7,7 @@
 //! states, as the same texels of a computed atlas drawn about that pivot are.
 //! Not run without an adapter.
 
-mod support;
+use crate::support;
 
 use exact_game_2d::{Atlas, Sprite, Sprites};
 #[cfg(debug_assertions)]

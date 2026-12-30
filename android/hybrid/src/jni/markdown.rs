@@ -11,9 +11,24 @@ pub unsafe extern "C" fn Java_exact_android_MarkdownNative_style(
     env: JNIEnv,
     _: JClass,
     source: JString,
+    start: JInt,
+    end: JInt,
+    kinds: JString,
+    faces: JString,
 ) -> JIntArray {
     let source = try_read_utf16(env, source).unwrap_or_default();
-    new_int_array(env, &markdown::rows(&source))
+    let reveal = (start >= 0).then(|| exact_markdown::Range::new(start as u32, end as u32));
+    #[cfg(exact_inline_atoms)]
+    if !kinds.is_null() {
+        let atoms = exact_markdown::Atoms::parse(
+            &super::read_jstring(env, kinds),
+            &super::read_jstring(env, faces),
+        );
+        return new_int_array(env, &markdown::rows_with(&source, reveal, &atoms));
+    }
+    #[cfg(not(exact_inline_atoms))]
+    let _ = (kinds, faces);
+    new_int_array(env, &markdown::rows(&source, reveal))
 }
 
 /// The four offsets of the edit, or an empty string for none, then its text and what to announce.

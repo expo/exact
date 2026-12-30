@@ -104,6 +104,7 @@ import UIKit
           answer.request == request, answer.node == id, answer.generation == generation
         else { return }
         reported = range
+        columnMenuReady(host, id, self, selectionVersion)
       }
     }
   }
@@ -111,7 +112,9 @@ import UIKit
   private func record(_ view: UITextView, _ host: SessionView, _ range: NSRange) -> String? {
     if range.length == 0 { return view.selectedRange.length == 0 ? "0 0 none change\n" : nil }
     guard range == view.selectedRange, let selection = view.selectedTextRange,
-      let own = sourceRange(range, view.textStorage, host.textStyle(id)?.whitespace ?? 0)
+      let own = paragraphSourceRange(
+        range, source, shown, host.textStyle(id)?.whitespace ?? 0,
+        labelAt: { paragraphLabel(view.textStorage, $0) })
     else { return nil }
     var record = "\(own.location) \(NSMaxRange(own)) none change"
     let rectangles = view.selectionRects(for: selection).lazy.map {
@@ -125,47 +128,10 @@ import UIKit
     }
     return record + "\n" + (source as NSString).substring(with: own)
   }
-
-  // Walk TextKit's UTF-16 units up to the selection. A space can stand for a run of
-  // whitespace, and one attachment stands for the entire label in the scene.
-  private func sourceRange(_ range: NSRange, _ storage: NSAttributedString, _ white: UInt32)
-    -> NSRange?
-  {
-    guard NSMaxRange(range) <= storage.length else { return nil }
-    if source.utf8.elementsEqual(shown.utf8) { return range }
-    let original = source as NSString
-    let display = shown as NSString
-    let mode = SceneKernelWhiteSpace(rawValue: white)
-    let collapse = mode == .normal || mode == .nowrap || mode == .preline
-    var cursor = 0
-    var start = 0
-    func unit() -> unichar? { cursor < original.length ? original.character(at: cursor) : nil }
-    func space() -> Bool {
-      switch unit() {
-      case 9, 12, 32: return true
-      case 10, 13: return mode != .preline
-      default: return false
-      }
-    }
-    for i in 0..<NSMaxRange(range) {
-      let c = display.character(at: i)
-      if collapse && c != 32 { while space() { cursor += 1 } }
-      if i == range.location { start = cursor }
-      if c == 32 && collapse && space() {
-        repeat { cursor += 1 } while space()
-      } else if c == 10 && unit() == 13 {
-        cursor += 1
-        if unit() == 10 { cursor += 1 }
-      } else if c == 0xfffc, let label = paragraphLabel(storage, i) {
-        cursor += label.utf16.count
-      } else {
-        guard unit() == c else { return nil }
-        cursor += 1
-      }
-    }
-    guard cursor <= original.length else { return nil }
-    return NSRange(start..<cursor)
-  }
 }
 
 @inline(__always) private func paragraphLabel<T>(_: T, _: Int) -> String? { nil }
+
+@inline(__always) private func columnMenuReady(
+  _: SessionView?, _: UInt32, _: some UITextViewDelegate, _: Int
+) {}

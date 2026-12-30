@@ -1,5 +1,7 @@
 import AppKit
 
+@inline(__always) private func resizeSidebarDocument<T>(_: T) {}
+
 @MainActor func refreshDialogSections(_ host: SessionView) {
   guard let sidebar = host.window?.contentViewController as? WindowSidebar,
     sidebar.hasSections, let scene = host.snapshot
@@ -107,6 +109,7 @@ import AppKit
   private func disclosure(_ note: Notification, expanded: Bool) {
     guard !restoring, let section = group(note.userInfo?["NSObject"]) else { return }
     if let key = preference(section) { UserDefaults.standard.set(expanded, forKey: key) }
+    resizeSidebarDocument(list)
     updateAccessibility()
     selectPublished()
   }
@@ -156,6 +159,8 @@ import AppKit
     if let section = group(item) {
       let cell = SidebarHeading()
       cell.configure(section.heading.title, focused: cursor == section.item)
+      host.trackPointer(
+        in: cell, activity: .activeInKeyWindow, events: .mouseEnteredAndExited, for: cell)
       for action in section.actions {
         let button = SidebarButton(title: action.title, target: self, action: #selector(invoke))
         button.item = action
@@ -272,10 +277,6 @@ private final class SidebarHeading: NSTableCellView {
     stack.autoresizingMask = [.width, .height]
     addSubview(stack)
     self.focused = focused
-    addTrackingArea(
-      NSTrackingArea(
-        rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .mouseEnteredAndExited],
-        owner: self))
   }
 
   override func mouseEntered(with event: NSEvent) {

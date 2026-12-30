@@ -1,0 +1,13 @@
+component App:
+  state mode = "flex" persist
+  action hide:
+    mode = "none"
+  action show:
+    mode = "flex"
+  view:
+    main:
+      button "Hide" testId="hide" press=hide
+      button "Show" testId="show" press=show
+      text "Plain" testId="plain" display=mode
+      for name in ["only"] key=name:
+        text "Keyed" testId="keyed" display=mode

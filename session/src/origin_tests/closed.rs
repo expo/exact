@@ -721,7 +721,8 @@ fn a_request_during_the_end_is_refused_at_once() {
         std::thread::sleep(Duration::from_millis(1));
     }
     let mut stream = UnixStream::connect(crate::socket(&dir)).expect("the socket accepts");
-    stream.set_read_timeout(Some(BOUND)).unwrap();
+    // macOS takes no timeout for a connection that the other side has closed.
+    let _ = stream.set_read_timeout(Some(BOUND));
     let request = api::Request {
         seq: 1,
         op: Op::Url,

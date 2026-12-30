@@ -66,11 +66,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                 return None;
             }
             let (_, site) = self.site(core, row.id)?;
-            let update = Navigation::extract(node, row, site, &self.plan, None).ok()?;
+            let update = Navigation::extract(node, row, site, &self.plan).ok()?;
             if !nav.same_row(node, &update) {
-                let mut check = update.clone();
-                check.props.keep_disabled(&nav.nodes.get(&node)?.props);
-                if !nav.same_row(node, &check) {
+                if !nav.only_disabled_changed(node, &update) {
                     return None;
                 }
                 staged.push((node, update));
@@ -81,17 +79,10 @@ impl<const SELECT: u32> Sites<SELECT> {
 }
 
 impl Navigation {
-    /// True when a delta cannot alter `chrome`, `chrome_items`, `covered`,
-    /// `tab_bars`, or navigation coverage, allowing direct delta publication without cloning
-    /// the whole projection.
-    pub(super) fn unchanged(
+    pub(super) fn keeps_routes(
         &self,
         removed: &[(usize, u32, u64)],
-        rebuilt: &[u32],
-        nav_updates: &[(u32, NavUpdate)],
         pushed: &BTreeSet<u64>,
-        sides: &Sides,
-        scene: &Snapshot,
     ) -> bool {
         #[cfg(exact_route_flights)]
         if removed
@@ -100,19 +91,20 @@ impl Navigation {
         {
             return false;
         }
-        if self.last_pushed != *pushed
-            || removed.iter().any(|&(_, node, _)| {
+        self.last_pushed == *pushed
+            && !removed.iter().any(|&(_, node, _)| {
                 self.routes.contains_key(&node)
-                    || self.watches(self.nodes.get(&node).and_then(|n| n.props.name.as_deref()))
+                    || self.watches(self.nodes.get(&node).and_then(|n| n.name.as_deref()))
             })
-            || !nav_updates
-                .iter()
-                .all(|(n, update)| self.same_row(*n, update))
-        {
+    }
+
+    fn only_disabled_changed(&self, node: u32, update: &NavUpdate) -> bool {
+        let Some(held) = self.nodes.get(&node) else {
             return false;
-        }
-        let reads = BarReads::new(self, sides, scene);
-        !rebuilt.iter().any(|&node| reads.touch(node))
+        };
+        let mut check = update.clone();
+        check.props.keep_disabled(held);
+        self.same_row(node, &check)
     }
 
     fn watches(&self, name: Option<&str>) -> bool {
@@ -126,11 +118,10 @@ impl Navigation {
         if self.shared_name(node) != update.shared.as_deref() {
             return false;
         }
-        update.route.is_none()
-            && !self.routes.contains_key(&node)
+        update.route.as_ref() == self.routes.get(&node)
             && self.nodes.get(&node).map_or_else(
                 || !self.watches(update.props.name.as_deref()),
-                |old| old.props == update.props,
+                |old| *old == update.props,
             )
     }
 }
@@ -150,7 +141,7 @@ impl<'a> BarReads<'a> {
     pub(super) fn new(nav: &'a Navigation, sides: &'a Sides, scene: &'a Snapshot) -> Self {
         let mut above = BTreeSet::new();
         let backs = sides.chrome.values().map(|(c, _)| c.back);
-        for tip in backs.filter(|&n| n != 0).chain(nav.routes.keys().copied()) {
+        for tip in backs.filter(|&n| n != 0).chain(nav.bar_roots(scene)) {
             let mut next = Some(tip);
             while let Some(node) = next.filter(|&n| above.insert(n)) {
                 next = scene.parent(node);
@@ -169,15 +160,30 @@ impl<'a> BarReads<'a> {
         }
     }
 
+    /// A splice installs the updated control even when its bar can stay.
+    pub(super) fn keeps_update(&self, node: u32, update: &NavUpdate) -> bool {
+        self.nav.same_row(node, update)
+            || !self.touch(node) && self.nav.only_disabled_changed(node, update)
+    }
+
     /// Whether a bar reads `node`, a node inside it or a node around it.
     pub(super) fn touch(&self, node: u32) -> bool {
-        if self.above.contains(&node) {
+        self.reads_change(node, || false)
+    }
+
+    /// A visit or its ancestors can resize when a descendant arrives. Check their
+    /// properties too: the bar reads navigationBackDisplay outside NavUpdate.
+    pub(super) fn reads_change(&self, node: u32, stable: impl FnOnce() -> bool) -> bool {
+        // A shared element can own a route source anywhere inside a page.
+        if self.above.contains(&node) && !stable()
+            || self.sides.route_sources.contains_key(&u64::from(node))
+        {
             return true;
         }
         let (mut cur, mut in_entry) = (node, false);
         loop {
             if self.nav.nodes.get(&cur).is_some_and(|n| {
-                n.props.bottom_toolbar || n.props.facts & exact_schema::bars::fact::HEADER != 0
+                n.bottom_toolbar || n.facts & exact_schema::bars::fact::HEADER != 0
             }) || self.sides.covered.contains_key(&u64::from(cur))
                 || self.sides.chrome_items.contains_key(&u64::from(cur))
             {

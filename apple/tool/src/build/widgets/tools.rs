@@ -102,8 +102,9 @@ pub fn lower(
                     | Opcode::SendKey
                     | Opcode::Refresh
                     | Opcode::MoreResource
-                    | Opcode::RetryResource
-                    | Opcode::CallActionProp => false,
+                    | Opcode::RetryResource => false,
+                    // The target of a direct call only writes state.
+                    Opcode::CallActionProp => plan.direct_call(&op).is_some(),
                     Opcode::Command => exact_plan::TOOL_SKIPS
                         .contains(&plan.str(exact_plan::StrId(op.args[0] as u32))),
                     _ => true,
@@ -558,4 +559,18 @@ component App:
         }
     }
     assert!(accepted.is_empty(), "{accepted:?}");
+
+    // An action can write its state through another action.
+    let steps: String = (0..16).map(|i| format!("    let n{i} = {i}\n")).collect();
+    let called = fs::read_to_string(&source).unwrap().replace(
+        "  action edit(title: string):\n    last = title\n",
+        &format!("  action keep(note: string):\n{steps}    last = note\n  action edit(title: string):\n    keep(title)\n"),
+    );
+    fs::write(&source, called).unwrap();
+    let plan = contract::compile_path(&source).unwrap();
+    let action = plan.action(plan.tools[0].action);
+    assert!(plan
+        .code(action.body)
+        .contains(&(Opcode::CallActionProp as u8)));
+    assert!(lower(&manifest, &plan, true, app.path()).unwrap().is_some());
 }

@@ -83,9 +83,13 @@ fn resolve(
         let next = if target == bytes.len() {
             steps.len()
         } else {
-            steps
+            // A forward target n bytes away is at most n steps ahead.
+            let ahead = &steps[index + 1..];
+            let limit = ahead.len().min(target - steps[index].pc);
+            let offset = ahead[..limit]
                 .binary_search_by_key(&target, |s| s.pc)
-                .map_err(|_| format!("invalid jump target {target}"))?
+                .map_err(|_| format!("invalid jump target {target}"))?;
+            index + 1 + offset
         };
         steps[index].operand = next as u64;
     }
