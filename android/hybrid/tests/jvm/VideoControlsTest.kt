@@ -447,7 +447,7 @@ object VideoControlsTest {
             positionMs = 12_500,
             completed = false,
             controls = true,
-            userPausedOverride = true,
+            userPausedOverride = PlaybackOverride.PAUSE,
             userMutedOverride = false,
             authoredPaused = false,
             authoredMuted = true,
@@ -457,12 +457,12 @@ object VideoControlsTest {
         store.reconcileSpec(7, authored("clip.mp4", controls = true, paused = false, muted = true))
         val peeked = store.peek(7, 2, "clip.mp4", bundled = true)!!
         requireEquals(12_500, peeked.positionMs, "position preserved on peek")
-        requireEquals(true, peeked.userPausedOverride, "user pause override preserved across offscreen retire")
+        requireEquals(PlaybackOverride.PAUSE, peeked.userPausedOverride, "user pause override preserved across offscreen retire")
         requireEquals(false, peeked.userMutedOverride, "user unmute override preserved across offscreen retire")
 
         // Restoring into onPrepared keeps video paused at saved position instead of auto-resuming.
         val plan = ExactVideoHost.planPreparedPlayback(
-            paused = peeked.userPausedOverride ?: false,
+            paused = peeked.userPausedOverride?.paused ?: false,
             loop = false,
             savedPositionMs = peeked.positionMs,
             savedCompleted = peeked.completed,
@@ -490,7 +490,7 @@ object VideoControlsTest {
             positionMs = 15_000,
             completed = false,
             controls = true,
-            userPausedOverride = true,
+            userPausedOverride = PlaybackOverride.PAUSE,
             userMutedOverride = false,
             authoredPaused = false,
             authoredMuted = true,
@@ -507,7 +507,7 @@ object VideoControlsTest {
             val current = ExactVideoHost.VideoSpec(flags or 16, 0, "clip.mp4")
             store.save(
                 7, 2, current.src, true, 12_500, false, controls = true,
-                userPausedOverride = true, userMutedOverride = false,
+                userPausedOverride = PlaybackOverride.PAUSE, userMutedOverride = false,
                 authoredPaused = false, authoredMuted = true, current = current,
             )
             store.reconcileSpec(7, authored("clip.mp4", controls = true, paused = false, muted = true))
@@ -521,11 +521,11 @@ object VideoControlsTest {
         requireEquals(false, paused.userMutedOverride, "changing only pause keeps user volume")
         requireEquals(null, paused.userPausedOverride, "changing pause on retirement clears user pause")
         val unmuted = retire(ExactVideoHost.FLAG_CONTROLS)
-        requireEquals(true, unmuted.userPausedOverride, "changing only mute keeps user pause")
+        requireEquals(PlaybackOverride.PAUSE, unmuted.userPausedOverride, "changing only mute keeps user pause")
         requireEquals(null, unmuted.userMutedOverride, "changing mute on retirement clears user volume")
 
         // Changing src while offscreen removes the saved entry completely.
-        store.save(7, 2, "clip.mp4", true, 5_000, false, controls = true, userPausedOverride = true, authoredPaused = false)
+        store.save(7, 2, "clip.mp4", true, 5_000, false, controls = true, userPausedOverride = PlaybackOverride.PAUSE, authoredPaused = false)
         store.reconcileSpec(7, authored("other.mp4", controls = true, paused = false, muted = false))
         requireEquals(null, store.peek(7, 2, "clip.mp4", bundled = true), "src change drops saved state")
     }

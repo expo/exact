@@ -314,6 +314,10 @@ component App:
         sample = source.parents[1] / "tests/fixtures/widget-bundle/ios/Widgets/Streak.swift"
         (folder / "Streak.swift").write_text(sample.read_text().replace("struct Streak:", "@main struct Streak:"))
         group = "group." + ID + ".share"
+        plan = ["build", "ios", "--sdk", "device", "--unsigned", "--plan", "--json"]
+        print(json.dumps([str(app), plan]), flush=True)
+        planned = json.loads(input())["result"]["app_groups"]
+        self.assertEqual(planned, {ID: [group], ID + ".share": [group], ID + ".widgets": []})
         profiles = {}
         for name in ["app", "widgets", "share"]:
             path = app / (name + ".mobileprovision")
@@ -342,6 +346,8 @@ component App:
             allowed = profiles[name]["Entitlements"]
             self.assertEqual(actual[dev.APP], allowed[dev.APP])
             self.assertEqual(actual.get(dev.APP_GROUPS), allowed.get(dev.APP_GROUPS))
+            identifier = plistlib.loads((path / "Info.plist").read_bytes())["CFBundleIdentifier"]
+            self.assertEqual(actual.get(dev.APP_GROUPS, []), planned[identifier])
             self.assertEqual((path / "embedded.mobileprovision").read_bytes(),
                              (app / (name + ".mobileprovision")).read_bytes())
         before = files(out)

@@ -272,6 +272,13 @@ fn resolved_alignment(child: &BoxStyle, parent: &BoxStyle) -> GridAlignment {
         own
     }
 }
+/// Whether alignment stretches an automatic width. An automatic margin takes the room instead
+/// (CSS Box Alignment 3 §6.1).
+fn stretches(child: &BoxStyle, parent: &BoxStyle) -> bool {
+    let sides = parent.writing.axis_sides(0);
+    resolved_alignment(child, parent) == GridAlignment::Standard(AlignSelf::Stretch)
+        && sides.iter().all(|&side| !child.margin[side].is_auto())
+}
 /// Whether a block carries an alignment: its own or its parent's inline
 /// alignment, a block-axis `align-self` or a `text-align` other than start.
 /// Read only by a development frame that leaves out the rule that such a
@@ -354,9 +361,7 @@ impl Child {
         }
         // A replaced box fits itself: without a natural size it takes the offer.
         let shrink = float
-            || crate::button_fits(s)
-                && resolved_alignment(s, parent_style)
-                    != GridAlignment::Standard(AlignSelf::Stretch)
+            || crate::button_fits(s) && !stretches(s, parent_style)
             || justify.fits_content() && !s.leaf_sizing.is_replaced();
         let band = bfc && !float && !f.rects().is_empty() && s.uses_stretch(0);
         let automatic = !orthogonal && s.size[0].is_auto();
@@ -367,7 +372,7 @@ impl Child {
                 || s.aspect_ratio.is_some()
                 || s.leaf_sizing.is_replaced()
                 || s.display == Display::Table)
-            && resolved_alignment(s, parent_style) == GridAlignment::Standard(AlignSelf::Stretch);
+            && stretches(s, parent_style);
         if automatic && (s.has_intrinsic_bounds(0) || band) {
             if shrink {
                 space.auto_inline = AutoInline::FitContent;
@@ -493,15 +498,7 @@ impl Child {
                     self.space.fixed[0] = Some((width.min(max).max(min), Definite(true)));
                 }
             }
-        } else if !self.float
-            && child.size[1].is_auto()
-            && resolved_alignment(child, parent) == GridAlignment::Standard(AlignSelf::Stretch)
-            && parent
-                .writing
-                .axis_sides(0)
-                .iter()
-                .all(|&side| !child.margin[side].is_auto())
-        {
+        } else if !self.float && child.size[1].is_auto() && stretches(child, parent) {
             self.space.fixed[1] = Some((width, Definite(true)));
         }
     }
