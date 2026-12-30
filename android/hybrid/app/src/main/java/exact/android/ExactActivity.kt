@@ -292,6 +292,7 @@ open class ExactActivity : SourcePictureActivity() {
                 foldBridge?.latestGeometry?.takeIf { it.dualScreen }?.send(h)
                 sessionHandle = h
                 if (APP_HTTP) installAppHttp(h, applicationContext, waker)
+                if (LIBRARY_HTTP) installLibraryHttp(h, applicationContext)
                 if (APP_CODE && !owner.isClosed()) installAppCode(h, this@ExactActivity, waker, nowMs())
                 if (LIVE_UPDATES) liveUpdates?.open(h)
                 run { reserved.join() }

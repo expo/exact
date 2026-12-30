@@ -10,10 +10,13 @@ import exact.app.Kept
 import exact.app.RawBytes
 import exact.app.Table
 import exact.app.Value
+import exact.app.awaitAll
 import exact.app.byteLength
+import exact.app.coroutineScope
 import exact.app.getDoubleLE
 import exact.app.getIntLE
 import exact.app.reopen
+import exact.app.spawn
 
 private const val NOTES_URL = "https://notes.test/notes"
 internal const val TYPES_DIGEST = "notes-1"
@@ -28,6 +31,8 @@ internal val SOURCE_NAMES = listOf(
     "addThenCrash",
     "signOut",
     "reading",
+    "fanOut",
+    "spawnWork",
 )
 
 internal class Crash : RuntimeException("the test asked for it")
@@ -122,6 +127,22 @@ class Notes(private val afterFailure: Boolean) : App {
             source == "signOut" && args.isEmpty() && tables.isEmpty() -> {
                 reopen()
                 Value.Unit
+            }
+            source == "fanOut" && args.size == 1 && tables.isEmpty() -> {
+                val n = args[0].number?.toInt() ?: throw ExactError.code("E_ARGUMENTS", source)
+                val replies = coroutineScope {
+                    (0 until n).map {
+                        async { Http.get(NOTES_URL).timeout(2500L).send() }
+                    }.awaitAll()
+                }
+                val ok = replies.count { it.status == 200 }
+                Value.Number(ok.toDouble())
+            }
+            source == "spawnWork" && args.isEmpty() && tables.isEmpty() -> {
+                spawn {
+                    runCatching { Http.get("https://notes.test/bg").noTimeout().send() }
+                }
+                answer(Http.get("https://notes.test/fg").send())
             }
             else -> throw ExactError.code("E_ARGUMENTS", source)
         }

@@ -18,7 +18,7 @@ const NOTES: &str = "https://notes.test/notes";
 /// The types of every export, in place of the digest that the build will compute.
 pub const TYPES: &str = "notes-1";
 
-pub const SOURCES: [&str; 9] = [
+pub const SOURCES: [&str; 11] = [
     "addNote",
     "putNote",
     "readNotes",
@@ -28,6 +28,8 @@ pub const SOURCES: [&str; 9] = [
     "addThenCrash",
     "signOut",
     "reading",
+    "fanOut",
+    "spawnWork",
 ];
 
 /// What the direct function `best` gives for a table of orders.
@@ -95,6 +97,28 @@ impl App for Notes {
                 ("signOut", [], []) => {
                     exact_app::reopen();
                     Ok(Value::Unit)
+                }
+                ("fanOut", [Value::Number(n)], []) => {
+                    let count = *n as usize;
+                    let results = exact_app::join_all((0..count).map(|_| {
+                        http::get(NOTES)
+                            .timeout(std::time::Duration::from_millis(2500))
+                            .send()
+                    }))
+                    .await;
+                    let mut ok = 0usize;
+                    for reply in results {
+                        if reply?.status == 200 {
+                            ok += 1;
+                        }
+                    }
+                    Ok(Value::Number(ok as f64))
+                }
+                ("spawnWork", [], []) => {
+                    exact_app::spawn(async {
+                        let _ = http::get("https://notes.test/bg").no_timeout().send().await;
+                    });
+                    answer(http::get("https://notes.test/fg").send().await?)
                 }
                 _ => Err(Error::code("E_ARGUMENTS", source)),
             }

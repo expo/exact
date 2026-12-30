@@ -727,9 +727,9 @@ static void send_post(app_t *app, double call, const char *url, const uint8_t *b
   w->call = call; w->request = ++app->requests; w->is_greeting = is_greeting;
   w->next = app->waiting; app->waiting = w;
   size_t idx = push_body(app, body, len);
-  out_t *out = work_rec(app, EXACT_SEND, 6);
+  out_t *out = work_rec(app, EXACT_SEND, 7);
   put_num(out, call); put_num(out, w->request); put_str(out, "POST"); put_str(out, url);
-  put_count(out, EXACT_LIST, 0); put_tag(out, EXACT_SOME); put_num(out, (double)idx);
+  put_count(out, EXACT_LIST, 0); put_tag(out, EXACT_SOME); put_num(out, (double)idx); put_tag(out, EXACT_NONE);
 }
 static void forget(app_t *app, waiting_t *w) {
   waiting_t **at = &app->waiting;

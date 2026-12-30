@@ -3359,6 +3359,7 @@ dependencies = [
 name = "exact-library-session"
 version = "0.1.0"
 dependencies = [
+ "exact-app",
  "exact-engine-api",
  "exact-grants",
  "exact-library-carrier",

@@ -65,10 +65,12 @@ macro_rules! launch_jni {
 
 #[cfg(exact_activities)]
 mod activities;
-#[cfg(exact_app_http)]
+#[cfg(all(exact_app_http, feature = "ibex-carrier", exact_local_calls))]
 mod app_http;
 #[cfg(exact_app_library)]
 mod app_library;
+#[cfg(all(exact_app_library, exact_app_http))]
+mod app_library_http;
 #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
 mod clipboard;
 #[cfg(exact_dynamic_colours)]

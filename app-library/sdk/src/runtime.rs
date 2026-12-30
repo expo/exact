@@ -1,4 +1,6 @@
-use crate::{abi, http::Reply, table::bytes, Answering, App, Error, Table, Value};
+use crate::{
+    abi, http::Reply, table::bytes, timeout::Timeout, Answering, App, Error, Table, Value,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{any::Any, sync::Condvar, thread::JoinHandle};
 use std::{
@@ -7,10 +9,22 @@ use std::{
     ffi::c_void,
     future::{poll_fn, Future},
     panic::{catch_unwind, AssertUnwindSafe},
+    pin::Pin,
     rc::Rc,
     sync::{Arc, Mutex, MutexGuard},
     task::{Context, Poll, Wake, Waker},
 };
+
+/// Maximum poll waves per turn so a task that yields forever cannot prevent the turn ending.
+const MAX_WAVES_PER_TURN: usize = 16;
+
+type SpawnedFuture = Pin<Box<dyn Future<Output = ()>>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum TaskId {
+    Call(u64),
+    Spawned(u64),
+}
 
 thread_local! {
     /// The runtime whose turn this thread runs. Exact keeps one thread for each library in a session.
@@ -35,7 +49,7 @@ struct Shared {
 
 #[derive(Default)]
 struct State {
-    ready: BTreeSet<u64>,
+    ready: BTreeSet<TaskId>,
     /// Whether the library's thread runs a turn, which looks at this state again before it ends.
     turning: bool,
     /// How many times this library holds each table that Exact keeps for it.
@@ -95,13 +109,13 @@ impl Drop for Hold {
 
 struct Ready {
     shared: Arc<Shared>,
-    call: u64,
+    task: TaskId,
 }
 
 impl Wake for Ready {
     fn wake(self: Arc<Self>) {
         let mut state = self.shared.state();
-        state.ready.insert(self.call);
+        state.ready.insert(self.task);
         self.shared.ask(state);
     }
 }
@@ -153,8 +167,10 @@ struct Work {
     /// The number of a request.
     request: Option<u64>,
     fields: Vec<Value>,
-    /// The body of a request. Its place becomes the last field.
+    /// The body of a request. Its place becomes the second-to-last field of `EXACT_SEND`.
     body: Option<Vec<u8>>,
+    /// The timeout of a request (`EXACT_SEND` last field).
+    timeout: Option<Timeout>,
 }
 
 pub(crate) struct Runtime {
@@ -166,7 +182,9 @@ pub(crate) struct Runtime {
     turn: Cell<u64>,
     call: Cell<u64>,
     requests: Cell<u64>,
-    /// The call of each request, and where its reply goes.
+    next_spawned: Cell<u64>,
+    new_spawned: RefCell<Vec<(u64, SpawnedFuture)>>,
+    /// The call of each request (or `abi::SESSION`), and where its reply goes.
     replies: RefCell<BTreeMap<u64, (u64, ReplySlot)>>,
     keeping: RefCell<BTreeMap<u64, Vec<Slot<Option<Hold>>>>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -187,6 +205,13 @@ impl Runtime {
         self.reopen.set(true);
     }
 
+    pub fn spawn(&self, future: SpawnedFuture) {
+        let id = self.next_spawned.get() + 1;
+        self.next_spawned.set(id);
+        self.new_spawned.borrow_mut().push((id, future));
+        self.shared.state().ready.insert(TaskId::Spawned(id));
+    }
+
     fn work(&self, call: u64, kind: u8, fields: impl IntoIterator<Item = Value>) -> Work {
         let start = [Value::Number(f64::from(kind)), Value::Number(call as f64)];
         Work {
@@ -194,16 +219,18 @@ impl Runtime {
             request: None,
             fields: start.into_iter().chain(fields).collect(),
             body: None,
+            timeout: None,
         }
     }
 
-    /// Sends a request for the call whose code runs now.
+    /// Sends a request for the call whose code runs now (or the session for spawned work).
     pub fn send(
         &self,
         method: String,
         url: String,
         headers: Vec<(String, String)>,
         body: Option<Vec<u8>>,
+        timeout: Timeout,
     ) -> impl Future<Output = Result<Reply, String>> {
         let (call, number) = (self.call.get(), self.requests.get() + 1);
         self.requests.set(number);
@@ -223,6 +250,7 @@ impl Runtime {
         self.work.borrow_mut().push_back(Work {
             request: Some(number),
             body,
+            timeout: Some(timeout),
             ..self.work(call, abi::work::SEND, fields)
         });
         slot.wait()
@@ -317,6 +345,7 @@ struct Out {
 struct Open<A> {
     app: Option<Rc<A>>,
     calls: BTreeMap<u64, Answering>,
+    spawned: BTreeMap<u64, SpawnedFuture>,
     runtime: Rc<Runtime>,
     out: Option<Out>,
 }
@@ -380,6 +409,8 @@ unsafe extern "C" fn open<A: App>(host: *const abi::Host) -> *mut c_void {
         turn: Cell::default(),
         call: Cell::default(),
         requests: Cell::default(),
+        next_spawned: Cell::default(),
+        new_spawned: RefCell::default(),
         replies: RefCell::default(),
         keeping: RefCell::default(),
         #[cfg(not(target_arch = "wasm32"))]
@@ -388,6 +419,7 @@ unsafe extern "C" fn open<A: App>(host: *const abi::Host) -> *mut c_void {
     let open: Open<A> = Open {
         app: None,
         calls: BTreeMap::new(),
+        spawned: BTreeMap::new(),
         runtime: Rc::new(runtime),
         out: None,
     };
@@ -434,6 +466,14 @@ unsafe extern "C" fn close<A: App>(app: *mut c_void) {
     while let Some((_, call)) = open.calls.pop_first() {
         let mut call = Some(call);
         quietly(&mut || drop(call.take()));
+    }
+    while let Some((_, task)) = open.spawned.pop_first() {
+        let mut task = Some(task);
+        quietly(&mut || drop(task.take()));
+    }
+    for (_, task) in runtime.new_spawned.take() {
+        let mut task = Some(task);
+        quietly(&mut || drop(task.take()));
     }
     quietly(&mut || drop(open.app.take()));
     drop(open);
@@ -557,10 +597,20 @@ impl<A: App> Open<A> {
             };
             self.hear(fields, views)?;
         }
-        // A call that becomes ready from here on is for another turn.
-        let ready = std::mem::take(&mut runtime.shared.state().ready);
-        for call in ready {
-            self.poll(call);
+        for _ in 0..MAX_WAVES_PER_TURN {
+            for (id, task) in runtime.new_spawned.take() {
+                self.spawned.insert(id, task);
+            }
+            let ready = std::mem::take(&mut runtime.shared.state().ready);
+            if ready.is_empty() {
+                break;
+            }
+            for task in ready {
+                self.poll(task);
+            }
+        }
+        for (id, task) in runtime.new_spawned.take() {
+            self.spawned.insert(id, task);
         }
         #[cfg(not(target_arch = "wasm32"))]
         for thread in runtime
@@ -579,7 +629,10 @@ impl<A: App> Open<A> {
         let mut next = || fields.next();
         let kind = u8::try_from(next()?.whole()?).ok()?;
         match kind {
-            abi::event::OPENED => self.app = Some(Rc::new(A::open(next()? == Value::Bool(true)))),
+            abi::event::OPENED => {
+                runtime.call.set(abi::SESSION);
+                self.app = Some(Rc::new(A::open(next()? == Value::Bool(true))));
+            }
             abi::event::CALL => {
                 let (id, source) = (next()?.whole()?, next()?);
                 let (Value::List(args), Value::List(places)) = (next()?, next()?) else {
@@ -597,7 +650,7 @@ impl<A: App> Open<A> {
                 runtime.call.set(id);
                 let call = self.app.clone()?.call(source.text()?, args, tables);
                 self.calls.insert(id, call);
-                runtime.shared.state().ready.insert(id);
+                runtime.shared.state().ready.insert(TaskId::Call(id));
             }
             abi::event::DROPPED => {
                 let id = next()?.whole()?;
@@ -670,25 +723,39 @@ impl<A: App> Open<A> {
         Some(())
     }
 
-    fn poll(&mut self, id: u64) {
-        let Some(call) = self.calls.get_mut(&id) else {
-            return;
-        };
-        self.runtime.call.set(id);
+    fn poll(&mut self, task: TaskId) {
         let shared = self.runtime.shared.clone();
-        let waker = Arc::new(Ready { shared, call: id }).into();
-        let Poll::Ready(answer) = call.as_mut().poll(&mut Context::from_waker(&waker)) else {
-            return;
-        };
-        self.calls.remove(&id);
-        let work = match answer {
-            Ok(value) => self.runtime.work(id, abi::work::ANSWER, [value]),
-            Err(Error { code, message }) => {
-                let fields = [Value::Text(code), Value::Text(message)];
-                self.runtime.work(id, abi::work::FAIL, fields)
+        let waker = Arc::new(Ready { shared, task }).into();
+        let mut cx = Context::from_waker(&waker);
+        match task {
+            TaskId::Call(id) => {
+                let Some(call) = self.calls.get_mut(&id) else {
+                    return;
+                };
+                self.runtime.call.set(id);
+                let Poll::Ready(answer) = call.as_mut().poll(&mut cx) else {
+                    return;
+                };
+                self.calls.remove(&id);
+                let work = match answer {
+                    Ok(value) => self.runtime.work(id, abi::work::ANSWER, [value]),
+                    Err(Error { code, message }) => {
+                        let fields = [Value::Text(code), Value::Text(message)];
+                        self.runtime.work(id, abi::work::FAIL, fields)
+                    }
+                };
+                self.runtime.work.borrow_mut().push_back(work);
             }
-        };
-        self.runtime.work.borrow_mut().push_back(work);
+            TaskId::Spawned(id) => {
+                let Some(future) = self.spawned.get_mut(&id) else {
+                    return;
+                };
+                self.runtime.call.set(abi::SESSION);
+                if future.as_mut().poll(&mut cx).is_ready() {
+                    self.spawned.remove(&id);
+                }
+            }
+        }
     }
 
     /// As much work as one batch may hold. The rest goes with the next turn.
@@ -725,6 +792,7 @@ impl<A: App> Open<A> {
                 let place = work.body.as_ref().map(|_| out.bodies.len() as f64);
                 let place = place.map(|place| Box::new(Value::Number(place)));
                 work.fields.push(Value::Option(place));
+                work.fields.push(work.timeout.unwrap_or_default().encode());
             }
             let fields = Value::List(work.fields);
             fields.encode(&mut out.records);
@@ -742,6 +810,7 @@ impl<A: App> Open<A> {
                     unreachable!("it was made a list above")
                 };
                 if work.request.is_some() {
+                    fields.pop();
                     fields.pop();
                 }
                 runtime

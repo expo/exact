@@ -1,10 +1,11 @@
-use crate::{runtime, Error};
+use crate::{runtime, timeout::Timeout, Error};
 
 pub struct Request {
     method: String,
     url: String,
     headers: Vec<(String, String)>,
     body: Option<Vec<u8>>,
+    pub(crate) timeout: Timeout,
 }
 
 pub fn request(method: impl Into<String>, url: impl Into<String>) -> Request {
@@ -13,6 +14,7 @@ pub fn request(method: impl Into<String>, url: impl Into<String>) -> Request {
         url: url.into(),
         headers: Vec::new(),
         body: None,
+        timeout: Timeout::Idle,
     }
 }
 
@@ -53,7 +55,7 @@ impl Request {
 
     pub async fn send(self) -> Result<Reply, Error> {
         let reply = runtime::current(|runtime| {
-            runtime.send(self.method, self.url, self.headers, self.body)
+            runtime.send(self.method, self.url, self.headers, self.body, self.timeout)
         });
         reply
             .await
