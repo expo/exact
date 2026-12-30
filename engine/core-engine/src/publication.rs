@@ -1244,12 +1244,14 @@ impl<const SELECT: u32> Sites<SELECT> {
                         .and_then(|s| s.try_string().ok())
                         .unwrap_or_default()
                 });
+            // UIKit asks only about a button with a shortcut, which can be the Copy of a list.
             #[cfg(exact_list_selection)]
-            let takes_keys = self
-                .plan
-                .nodes
-                .get(site.declaration as usize)
-                .is_some_and(|n| exact_core_plan::lists::takes_menu_keys(&self.plan, &n));
+            let takes_keys = (cfg!(exact_host_appkit) || !key_shortcuts.is_empty())
+                && self
+                    .plan
+                    .nodes
+                    .get(site.declaration as usize)
+                    .is_some_and(|n| exact_core_plan::lists::takes_menu_keys(&self.plan, &n));
             #[cfg(not(exact_list_selection))]
             let takes_keys = false;
             if !menu_placement.is_empty() || !key_shortcuts.is_empty() || takes_keys {

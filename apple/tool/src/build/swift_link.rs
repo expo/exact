@@ -458,7 +458,7 @@ pub(super) fn select_opt_in_hosts(
         Ok(!canvas && (resident || used))
     };
     sources.swift(own.config.list_selection, "list-selection/ListSelection");
-    let copy = exact_core_plan::lists::uses_menu(plan) && selection::shortcuts(plan);
+    let copy = selection::list_copy(plan);
     sources.swift(copy, "list-selection/ListCopy");
     sources.swift(
         copy || exact_core_plan::lists::uses_paste(plan),

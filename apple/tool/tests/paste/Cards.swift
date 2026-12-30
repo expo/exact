@@ -32,6 +32,24 @@ import XCTest
     focus("target")
     app.typeKey("v", modifierFlags: .command)
     try wait("typed cards") { log.label == "x-exact/card One:1 One = 1|x-exact/card Two:2 Two = 2" }
+    // One tap on a circle or on the content of a row selects the row and focuses its list.
+    for x in [22, 400] {
+      func tapRow(_ list: String) {
+        app.descendants(matching: .any)[list].coordinate(withNormalizedOffset: .zero)
+          .withOffset(CGVector(dx: x, dy: 32)).tap()
+      }
+      for (chosen, copied) in [
+        ("Two", "x-exact/card Two:2 Two = 2"),
+        ("One,Two", "x-exact/card One:1 One = 1|x-exact/card Two:2 Two = 2"),
+      ] {
+        tapRow("source")
+        try wait("chosen at \(x)") { app.staticTexts["chosen"].label == chosen }
+        app.typeKey("c", modifierFlags: .command)
+        tapRow("target")
+        app.typeKey("v", modifierFlags: .command)
+        try wait("cards from \(x)") { log.label == copied }
+      }
+    }
     board.string = "Notes"
     app.typeKey("v", modifierFlags: .command)
     try wait("replacement text") { log.label == "Notes" }

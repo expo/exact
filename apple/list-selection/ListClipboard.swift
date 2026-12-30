@@ -69,6 +69,11 @@ private final class ListCommands: UIView, UIGestureRecognizerDelegate {
     return view === superview
   }
 
+  /// The same tap can select a row by its circle.
+  func gestureRecognizer(
+    _ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+  ) -> Bool { other is UITapGestureRecognizer }
+
   @objc private func focusList() { becomeFirstResponder() }
 
   /// A list without a command leaves the keyboard to the field that has it. A disabled Copy button

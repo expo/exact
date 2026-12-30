@@ -2057,9 +2057,11 @@ On iOS, omit the `error` action. If any file cannot be copied, the target receiv
 | --- | --- | --- | --- | --- |
 | `copy` | A text field, or an element that takes the focus (`tabindex`) | | `ClipboardEvent` | Web |
 | `cut` | An element that takes the focus (`tabindex`) | | `ClipboardEvent` | Web |
-| `paste` | A `textarea` or text `input`. On the web also an element that takes the focus (`tabindex`). | | `ClipboardEvent` | Web, iOS, macOS. On the web, an action that reads `files` needs [a module that picks files](../../@main/web/DATA.md). |
+| `paste` | A `textarea` or text `input`. On the web also an element that takes the focus (`tabindex`). On iOS and macOS also a virtualized `list` with `bind`. | | `ClipboardEvent` | Web, iOS, macOS. On the web, an action that reads `files` needs [a module that picks files](../../@main/web/DATA.md). |
 
 `paste` is sent before the text goes into the field, unless files from an earlier paste are still being copied. Copied files, or a picture with no text beside it, arrive in `files` instead, and the field stays as it was. A picture arrives as `image.png`, but on iOS it keeps its format, such as `image.jpeg`, and its name if it has one. Each entry is a `Picked` record with the file’s name, type and size. Use `e.files.map(f => f.path)` for the paths. On iOS and macOS `path` names a copy, such as `app:/tmp/picked/…/report.pdf`. A local module needs `fs.read app:/tmp` to read it. The session or the system removes these copies, so move the ones the app keeps. An iOS or macOS app with an `origin` collection cannot use `paste`. On the web each entry is the record that the app’s `pickFiles` returns. To keep pasted text out of the field on the web, call `preventDefault()` in the action. A `password`, `search` or `multiple` input refuses `paste`, and so does the text field of an alert on iOS.
+
+A [bound list](interactions.md#long-and-grouped-lists) runs `paste` on Command-V while it has the focus, even without rows. It receives text, not files. `e.items` holds the `ClipboardItem` records that the same session last wrote with `writeItems`, or nothing once something else is on the clipboard. The web refuses `e.items`.
 
 On the web, an element with `tabindex`, such as a `role="grid"` or a `canvas`, gets `copy`, `cut` and `paste` while it or an element inside it has the focus. The nearest element with the handler gets the event. A field inside keeps its own copy, cut and paste, except that a read-only field passes them on. While any text is selected, on the page, inside the element or in a field, the browser handles that text and no `copy` or `cut` action runs. Firefox does not tell a page what is selected in an `email` or `number` field, so there a `copy` action on such a field always runs. To copy what the app chose when nothing is selected, call `preventDefault()` and [`copyText`](#text-and-the-clipboard) in the `copy` action. A `cut` action does the same and then removes what it copied:
 
@@ -2509,7 +2511,7 @@ The fields of each record, in order, with each field's Contract type.
 | `DragDataItem` | `index: number`, `type: string`, `data: string` |
 | `ReorderEvent` | `from: string`, `to: string`, `dropEffect: string` (`"move"`, or `"copy"` on macOS when a person holds Option as they drop a [grip with `effectAllowed="copyMove"`](interactions.md#drag-and-drop)) |
 | `ListActionEvent` | `keys: string[]` |
-| `ClipboardEvent` | `text: string`, `files: Picked[]`, `html: string?` |
+| `ClipboardEvent` | `text: string`, `files: Picked[]`, `items: ClipboardItem[]` (iOS and macOS, filled for a bound list), `html: string?` |
 | `ToggleEvent` | `oldState: string`, `newState: string` |
 | `HistorySwipeEvent` | `phase: string`, `direction: string`, `amount: number`, `clientX: number`, `clientY: number` |
 | `MediaSessionActionDetails` | `action: string`, `seekOffset: number`, `seekTime: number`, `fastSeek: bool` |

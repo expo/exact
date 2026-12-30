@@ -334,6 +334,44 @@ fn account_list_selection_uses_the_displayed_row() {
     assert_ne!(flags(&scene, a) & state::SELECTIONMODE, 0);
 }
 
+/// UIKit runs only the Copy button of a list's menu, which it finds by its shortcut.
+#[cfg(all(
+    exact_native,
+    exact_list_selection,
+    exact_context_events,
+    not(exact_host_appkit)
+))]
+#[test]
+fn a_list_menu_button_publishes_a_command_only_for_its_shortcut() {
+    for (keys, flags) in [("", None), (" aria-keyshortcuts=\"Meta+C\"", Some(4))] {
+        let plan = contract::compile(&format!(
+            r#"component Cards:
+  state selected: string[] = []
+  state saved = ""
+  action archive(e: ListActionEvent):
+    saved = e.keys.join(",")
+  view:
+    column:
+      column id="actions" role="menu" popover="auto":
+        button "Archive" testId="archive" press=archive{keys} popovertarget="actions" popovertargetaction="hide"
+      list virtualized=true bind=selected contextPopover="actions" height=100:
+        for card in ["A", "B"] key=card:
+          button card height=44
+"#
+        ))
+        .unwrap();
+        let mut inputs = host(VIEWPORT);
+        inputs.column = exact_core_plan::StyleColumn::Ios;
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, inputs).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        super::present(&mut engine, &mut scene);
+        let button = super::find(&mut engine, "archive").unwrap();
+        let command = scene.row::<exact_scene::MenuCommand>(button);
+        assert_eq!(command.map(|(row, _)| row.flags), flags, "{keys}");
+    }
+}
+
 #[test]
 fn inline_cell_padding_reserves_only_the_authored_edges_even_when_absent() {
     let plan = contract::compile(
