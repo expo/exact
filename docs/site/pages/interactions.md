@@ -1531,16 +1531,25 @@ component App:
 
 In a native app, a row of a virtualized list whose outermost element has no horizontal padding gets the inset of a system list row, 16 points on each side. The web adds none. To get the same rows everywhere, write the padding on the row's outermost element, where `padding=0` makes a row as wide as the list, or write `listStyle="none"` on the list.
 
-On the web, in Android apps, in standalone iOS apps and in `exact test`, a list can scroll sideways and hold only the items near the visible area. Give it a `height` in points and `display="flex"`. `height`, `gap` and `estimated-item-width` take a number or a computed number, and the estimate stands for the width of an item that has not been measured. `keep-mounted`, `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list. `scrollIntoView("shelf", 40, inline="start")` brings the item with the key 40 into view.
+On the web, in standalone iOS, macOS and Android apps and in `exact test`, a list can scroll sideways and build only the cards near the visible area. Set `display="flex"` and give the list a height in points. Use the same number for the card width and `estimated-item-width` so the list can place cards it hasn't measured yet.
 
 ```contract
-component Shelf:
+component App:
+  state w = 100
+  action wider:
+    w = 150
   view:
-    list id="shelf" virtualized=true height=120 display="flex" gap=8 estimated-item-width=96:
-      for i in range(2000) key=i:
-        view width=96 height="100%":
-          text `Card ${i}`
+    column width=390:
+      button "Wider" press=wider
+      list id="shelf" virtualized=true display="flex" height=(w * 1.3) gap=14 estimated-item-width=w overflow-x="scroll" overflow-y="hidden":
+        for i in range(2000) key=i:
+          view width=w height="100%":
+            text `Card ${i}`
 ```
+
+Press **Wider** partway along the strip. The first visible card stays in place as the cards grow from 100 to 150 points wide and the list grows from 130 to 195 points high. The 14-point gap goes between cards. Like `height` and `estimated-item-width`, `gap` can be a computed number.
+
+`scrollIntoView("shelf", 40, inline="start")` brings the card with key 40 to the left edge. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
 
 On the web, `scroll-snap-type` works too, and `width="100%"` on the items makes a pager. For a list that snaps, give every item the same width: a number, `100%`, or a computed number that `estimated-item-width` repeats. Put `scroll-snap-align` on the item itself, and use `gap` instead of a margin. An item with horizontal padding or a border also needs `box-sizing="border-box"`, which counts them in its width.
 
@@ -1559,9 +1568,9 @@ On iOS, build a [standalone app](platforms/ios.md#build-a-standalone-simulator-a
 
 To snap to cards outside the window on iOS and Android, use `scroll-snap-type="x mandatory"` on the strip and `scroll-snap-align="start"` on each card. With `both mandatory`, only mounted cards supply snap targets.
 
-On macOS, only a [reorderable strip](#drag-and-drop) in a standalone app can use `virtualized=true`. For a strip without `reorderdrop`, macOS reports `list.window-axis`. Linux and Windows refuse all virtualized strips.
+On macOS, build a standalone app without an origin. Linux and Windows refuse all virtualized strips.
 
-Reorderable strips on iOS and macOS can run in either direction. For other strips, iOS and Android report `list.window-axis` if anything in the app can run from right to left or wrap backwards. On the web and in `exact test`, the list then builds every item. Any of these is enough, even outside the list:
+[Reorderable strips](#drag-and-drop) on iOS and macOS can run in either direction. For other strips, iOS, macOS and Android report `list.window-axis` if anything in the app can run from right to left or wrap backwards. On the web and in `exact test`, the list then builds every item. Any of these is enough, even outside the list:
 
 - A [strings table](contract.md#translated-text) for a language that reads right to left, such as Arabic.
 - A `direction` on any element that can be something other than `"ltr"`.

@@ -161,11 +161,19 @@ pub fn admit_plan(plan: &Plan, app_dir: &Path, is_origin: bool) -> AdmissionResu
     check_macos_plan(plan, app_dir, None, is_origin, true)
 }
 
-/// Opening a list at its end needs the scene consumer of placement requests, which only a
-/// standalone product with a captured session links (LLP 1172.002.001). Following later
-/// appends needs no consumer.
+/// Only standalone products with captured sessions can apply a strip's anchor
+/// corrections or open a list at its end (LLP 1070 H6, LLP 1172.002.001).
 pub(crate) fn check_list_placement(plan: &Plan, linked: bool) -> Result<(), MacosAdmissionRefusal> {
-    if linked || !exact_core_plan::lists::starts_at_end(plan) {
+    if linked {
+        return Ok(());
+    }
+    if exact_core_plan::lists::uses_strip(plan) {
+        return Err(keyed(
+            "list.window-axis",
+            "Build a standalone Mac app without an origin to window a horizontal list, or omit `virtualized=true` and `estimated-item-width` to build every card.",
+        ));
+    }
+    if !exact_core_plan::lists::starts_at_end(plan) {
         return Ok(());
     }
     Err(keyed(
