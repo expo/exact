@@ -13,6 +13,10 @@ use contract_syntax::{is_scroll_document, Attr, Component, Expr, File, Node, Spa
 use contract_types::Checked;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+#[path = "components_sites.rs"]
+mod sites;
+use sites::{site_step, SiteStep};
+
 /// Keep uses inline when lowering depends on an ancestor or a label needs the title text.
 /// Note: `button` and `list` are checked per-element below (bare `button` with
 /// `appearance="none"` and non-cell `list` with `listStyle="none"` do not taint
@@ -559,92 +563,6 @@ fn places_scroller(n: &Node, styles: &BTreeMap<&str, &[Attr]>) -> bool {
                         if styles.get(style.as_str()).is_some_and(|rows| rows.iter().any(places)))
                 })
     })
-}
-
-#[derive(Debug, PartialEq)]
-enum SiteStep<'a> {
-    Ready,
-    Filter,
-    Inline {
-        names: BTreeSet<&'a str>,
-        nested: bool,
-    },
-}
-
-fn site_step<'a>(
-    contexts: &UseContexts<'a>,
-    body_sites: Vec<(&str, Span, Option<ContextKey>, &'a str)>,
-    allowed: Option<&SiteContexts>,
-    sites: &SiteContexts,
-) -> SiteStep<'a> {
-    let covered = |name: &str, span, ctx: Option<ContextKey>| {
-        ctx.is_some_and(|c| sites.get(&(name.to_owned(), span, c.popover_child)) == Some(&c))
-    };
-    // A nested call needs its caller's context. Reconsider the child after
-    // expanding the parent, which may expose other shareable calls.
-    let mut uncovered = BTreeSet::new();
-    for (name, span, ctx, owner) in body_sites {
-        if !covered(name, span, ctx) {
-            uncovered.insert(owner);
-        }
-    }
-    if !uncovered.is_empty() {
-        return SiteStep::Inline {
-            names: uncovered,
-            nested: true,
-        };
-    }
-    for (&name, list) in contexts {
-        if list.iter().any(|&(span, ctx, _)| !covered(name, span, ctx)) {
-            if uncovered.is_empty() && allowed != Some(sites) {
-                return SiteStep::Filter;
-            }
-            uncovered.insert(name);
-        }
-    }
-    if uncovered.is_empty() {
-        SiteStep::Ready
-    } else {
-        SiteStep::Inline {
-            names: uncovered,
-            nested: false,
-        }
-    }
-}
-
-#[test]
-fn a_stalled_site_filter_inlines_only_the_uncovered_component() {
-    let ctx = ContextKey::default();
-    let span = Span::point(1, 1);
-    let other = Span::point(2, 1);
-    let mut contexts = UseContexts::from([
-        ("Card", vec![(span, Some(ctx), None)]),
-        ("Label", vec![(other, Some(ctx), None)]),
-    ]);
-    let retained = SiteContexts::from([
-        (("Card".into(), span, false), ctx),
-        (("Label".into(), other, false), ctx),
-    ]);
-    assert_eq!(
-        site_step(&contexts, vec![], None, &retained),
-        SiteStep::Ready
-    );
-    // Model an expansion that left a tainted call in the tree even after filtering.
-    contexts
-        .get_mut("Card")
-        .unwrap()
-        .push((Span::point(3, 1), None, Some("tainted")));
-    assert_eq!(
-        site_step(&contexts, vec![], None, &retained),
-        SiteStep::Filter
-    );
-    assert_eq!(
-        site_step(&contexts, vec![], Some(&retained), &retained),
-        SiteStep::Inline {
-            names: ["Card"].into(),
-            nested: false
-        }
-    );
 }
 
 pub(crate) struct Prepared {
