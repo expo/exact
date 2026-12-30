@@ -56,7 +56,18 @@ component Dot(name: string, size: number):
 
 #[test]
 fn publication_reuses_each_selection_and_literal_style() {
-    for (extra, expansions) in [("", 1), ("      Icon(tint=shade)", 2)] {
+    let icon = r##"  view:
+    svg width=16 height=16 viewBox="0 0 24 24" color=tint:
+      path d="M2 2h20v20H2z" fill="currentColor""##;
+    // Badge loses both calls to dynamic tints before Icon loses just one.
+    for (extra, expansions) in [
+        ("", 1),
+        ("      Icon(tint=shade)", 2),
+        (
+            "      Icon(tint=shade)\n      Badge(tint=shade)\n      Badge(tint=shade)",
+            3,
+        ),
+    ] {
         let source = format!(
             r##"component App:
   state shade = "red"
@@ -74,9 +85,9 @@ component Label(flag: bool):
       else:
         text "Keep"
 component Icon(tint: string):
-  view:
-    svg width=16 height=16 viewBox="0 0 24 24" color=tint:
-      path d="M2 2h20v20H2z" fill="currentColor"
+{icon}
+component Badge(tint: string):
+{icon}
 "##
         );
         crate::components_admit::EXPANSIONS.set(0);
