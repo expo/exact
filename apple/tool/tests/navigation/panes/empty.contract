@@ -1,0 +1,48 @@
+routes nav:
+  library "/" split Library width=240 minWidth=600 empty=Decks:
+    deck "/deck" Deck
+
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
+      outlet
+
+component Library:
+  view:
+    column:
+      header:
+        h2 "Library"
+      link "Open deck" href="/deck" testId="open"
+
+component Decks:
+  state count = 0
+  state shown = true
+  action toggle:
+    shown = !shown
+  action add:
+    count = count + 1
+  action settings:
+    count = 0
+  view:
+    column:
+      if shown:
+        header:
+          button "Settings" press=settings
+          row:
+            image "assets/mark.png" alt=""
+            h2 "All Decks"
+          button "Add" press=add
+      button "Toggle title" press=toggle height=60
+      text `Cards ${count}` testId="cards"
+
+component Deck:
+  action leave:
+    nav = back(nav)
+  view:
+    column:
+      header:
+        button "Back" press=leave
+        h2 "Deck"
+      text "First card"

@@ -904,6 +904,7 @@ pub(super) fn check_report(
             refuse(r.message, r.key, r.guidance, sites);
         }
         findings.append(&mut in_app_module);
+        admit::join_rotations(&mut findings);
         if (release || host == "ios" && exact_apple_tool::build::app_code::file(app_dir).is_some())
             && !findings.iter().any(is_error)
         {

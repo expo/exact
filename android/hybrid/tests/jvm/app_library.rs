@@ -106,6 +106,7 @@ open class Context(root: File) {
     let sources = [
         context_stub,
         hybrid.join("app/src/main/java/exact/android/appcode/AppCodeDev.kt"),
+        hybrid.join("app/src/main/java/exact/android/appcode/AppCodeKotlinStub.kt"),
         hybrid.join("app/src/main/java/exact/android/appcode/AppCodeNative.kt"),
         hybrid.join("tests/jvm/url/Native.kt"),
         hybrid.join("tests/jvm/app_library/AppLibraryTest.kt"),

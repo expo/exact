@@ -482,3 +482,35 @@ fn texts_that_change_in_the_first_and_last_row_leave_the_other_rows_alone() {
     let [work, _] = assert_fresh(block(vec![node(list, items)]), &edits);
     assert!(work[1..].iter().all(|&work| work <= 40), "{work:?}");
 }
+
+/// A card gets lower beside one that keeps the row as tall as it was. Since a turn was rolled back,
+/// the cache no longer has the layout of that one. The card is not placed again, so the boxes in it
+/// keep the records of the layout that is placed.
+#[test]
+fn a_card_beside_a_lower_one_keeps_its_records_after_a_rollback() {
+    let words = || text(style(Display::Block), 2);
+    let mut lines = flex(FlexDirection::Row);
+    lines.flex_wrap = FlexWrap::Wrap;
+    lines.min_size[1] = px(1.);
+    // 0 page > 1 grid > { 2 card > 3 text, 4 card > { 5 lines > { 6 > 7 text, 8 > 9 text }, 10 text },
+    // 11 card, 12 card }
+    let two = [7, 9].map(|_| node(column(), vec![words()]));
+    let cards = [
+        vec![words()],
+        vec![node(lines, two.into()), words()],
+        vec![],
+        vec![],
+    ];
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Length(px(77.)); 4];
+    let cards = cards.map(|inside| node(column(), inside));
+    let page = block(vec![node(grid, cards.into())]);
+    let edits = [
+        Edit::AtOnce(vec![Edit::Text(3, 1), Edit::Text(7, 1)]),
+        Edit::AtOnce(vec![Edit::Text(3, 2), Edit::Text(10, 1)]),
+        Edit::Undone(vec![Edit::Text(9, 5)]),
+        Edit::Text(3, 1),
+        Edit::Text(9, 1),
+    ];
+    assert_fresh(page, &edits);
+}

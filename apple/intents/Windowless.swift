@@ -19,17 +19,20 @@ extension AppDelegate {
       frame: UIScreen.main.bounds, identity: allocateSessionId(), openAtCreation: false,
       exactApp: sharedExactApp())
     guard let raw = view.session else {
+      NSLog("Cannot open windowless session. %@", view.sessionError())
       view.dispose()
       return nil
     }
     #if CLOCK && !RESIDENT
       guard exact_session_live_clock(raw, { hostNow() }) else {
+        NSLog("Cannot open windowless session. %@", view.sessionError())
         view.dispose()
         return nil
       }
       view.wake.live = true
     #endif
     guard openWindowless(view, raw) else {
+      NSLog("Cannot open windowless session. %@", view.sessionError())
       view.dispose()
       return nil
     }
@@ -78,3 +81,25 @@ private var adoptionKey: UnsafeRawPointer {
 func openedWithoutWindow(_ view: SessionView) -> Bool {
   objc_getAssociatedObject(view, adoptionKey) != nil
 }
+
+@MainActor private func saveWidgetValues<T>(_: T, immediately: Bool) {}
+
+@MainActor func finishWindowlessTurn(_ host: SessionView) {
+  pumpWindowlessModules(host)
+  #if CLOCK && !RESIDENT
+    host.wake.rearm(host)
+  #endif
+  saveWidgetValues(host, immediately: true)
+}
+
+#if CLOCK && !RESIDENT
+  func finishWindowlessWake(_ host: SessionView) -> Bool {
+    MainActor.assumeIsolated {
+      guard (UIApplication.shared.delegate as? AppDelegate)?.pendingSession === host else {
+        return false
+      }
+      finishWindowlessTurn(host)
+      return true
+    }
+  }
+#endif
