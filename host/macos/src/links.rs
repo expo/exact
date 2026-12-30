@@ -583,7 +583,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
         if selected.worker_engine {
             header.push_str(exact_apple_tool::build::WORKER_ENGINE_C_HEADER);
             bindings! { header, swift, "exact_worker_";
-                selected.route_sheets || selected.dialog_sheets || selected.native_slots, "int32_t", "update_owner",
+                selected.route_sheets || selected.dialog_sheets || selected.native_slots || selected.archive_plan.mac_sidebar_content, "int32_t", "update_owner",
                     "void *, ExactContentOwnerId, const ExactOwnerSample *" => "let exact_session_update_owner";
                 selected.viewport, "int32_t", "resize_with_insets",
                     "void *, float, float, float, ExactSafeAreaInsets" => "let exact_session_resize_with_insets";
@@ -630,7 +630,8 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                 back_history: selected.video_picture,
                 live_routes: false,
                 dialog_owner: selected.dialog_sheets && !selected.worker_engine,
-                slot_owner: selected.native_slots && !selected.worker_engine,
+                slot_owner: (selected.native_slots || selected.archive_plan.mac_sidebar_content)
+                    && !selected.worker_engine,
                 core_in_app: !selected.worker_engine && selected.multi_window,
                 styled: selected.styled_measure,
                 worker: selected.worker_engine,

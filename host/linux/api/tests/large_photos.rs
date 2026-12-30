@@ -2,6 +2,8 @@
 #[path = "../../tests/photos/large.rs"]
 mod large;
 use exact_linux_api::{copied_png, own_still, raster, still, Images, Raster, Still};
+use image::codecs::jpeg::{JpegDecoder, JpegEncoder};
+use image::ImageDecoder;
 use large::*;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -132,6 +134,31 @@ fn seeded_a_small_picture_has_the_same_pixels_as_before() {
         let trailed = [&photo[..], &records].concat();
         assert!(raster(&trailed).unwrap().rgba == before.rgba);
         assert!(own_still(&trailed, (10, 10)).unwrap().raster.rgba == before.rgba);
+    }
+}
+
+#[test]
+fn a_photo_has_the_pixels_of_its_file() {
+    let _one = ONE.lock();
+    let photo = |w: u32, h: u32| {
+        let at = |x: u32, y: u32| [x * y, x * 7 + y, (x ^ y) * 3].map(|c| c as u8);
+        let mut bytes = Vec::new();
+        image::RgbImage::from_fn(w, h, |x, y| image::Rgb(at(x, y)))
+            .write_with_encoder(JpegEncoder::new(&mut bytes))
+            .unwrap();
+        bytes
+    };
+    for photo in [photo(333, 219), turned(&photo(64, 48), 5), photo(7, 3)] {
+        let mut decoder = JpegDecoder::new(std::io::Cursor::new(&photo)).unwrap();
+        let turn = decoder.orientation().unwrap();
+        let mut expected = image::DynamicImage::from_decoder(decoder).unwrap();
+        expected.apply_orientation(turn);
+        let got = own_still(&photo, (u32::MAX, u32::MAX)).unwrap().raster;
+        assert_eq!(
+            (got.width, got.height),
+            (expected.width(), expected.height())
+        );
+        assert!(got.rgba == expected.into_rgba8().into_raw());
     }
 }
 

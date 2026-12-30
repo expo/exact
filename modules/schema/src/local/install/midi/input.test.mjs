@@ -22,7 +22,7 @@ test("notes keep the driver's time from two inputs at once", async () => {
   const piano = new Input("p", "Piano"), organ = new Input("o", null);
   const {host} = browser(piano, organ);
   const midi = implementation({}, host), other = implementation({}, host);
-  assert.deepEqual(midi.readMidi(), {inputs: [], notes: [], missed: 0});
+  assert.deepEqual(midi.readMidi(), {inputs: [], notes: [], controls: [], missed: 0});
   assert.equal(await midi.openMidi(), "granted");
   assert.equal(await other.openMidi(), "granted");
   assert.deepEqual(midi.readMidi().inputs, [
@@ -147,5 +147,32 @@ test("closing or disconnecting also ends what the browser still opens", async ()
   midi.destroy();
   assert.equal(piano.closed, 3);
   assert.equal(access.onstatechange, null);
-  assert.deepEqual(midi.readMidi(), {inputs: [], notes: [], missed: 0});
+  assert.deepEqual(midi.readMidi(), {inputs: [], notes: [], controls: [], missed: 0});
+});
+
+test("a keyboard added after opening sends controls in order with notes", async () => {
+  const {host, access} = browser();
+  const midi = implementation({}, host);
+  await midi.openMidi();
+  assert.deepEqual(midi.readMidi().inputs, []);
+  const piano = new Input("p", "Piano");
+  access.inputs.set("p", piano);
+  assert.deepEqual(midi.readMidi().inputs, [{id: "p", name: "Piano", connected: false}]);
+  assert.ok(await midi.connectInput({id: "p"}));
+  piano.play(10.25, 0xb5, 64, 127);
+  piano.play(10.25, 0x95, 60, 80);
+  piano.play(11, 0xc5, 5);
+  piano.play(12, 0x85, 60, 0);
+  piano.play(12.5, 0xb5, 64, 0);
+  const {notes, controls} = midi.readMidi();
+  assert.deepEqual(notes.map(n => [n.down, n.clockMs]), [[true, 10.25], [false, 12]]);
+  assert.deepEqual(controls, [
+    {input: "p", channel: 6, controller: 64, value: 127, clockMs: 10.25, notesBefore: 0},
+    {input: "p", channel: 6, controller: 64, value: 0, clockMs: 12.5, notesBefore: 2},
+  ]);
+  assert.deepEqual(midi.readMidi().controls, []);
+  for (let i = 0; i < 513; i++) piano.play(i, 0xb0, 1, 100);
+  const flood = midi.readMidi();
+  assert.equal(flood.controls.length, 512);
+  assert.equal(flood.missed, 1);
 });

@@ -1,22 +1,22 @@
 //! The compiler's map names authored locations, not generated names or runtime text.
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Runner, Value};
+use crate::folder::Folder;
 use exact_plan::Plan;
 use serde_json::Value as Json;
 use std::path::PathBuf;
 
-struct App(PathBuf);
+struct App(Folder);
 impl App {
-    fn new(name: &str) -> Self {
+    fn new() -> Self {
         let suffix = if cfg!(windows) {
             "é space"
         } else {
             "é space\""
         };
-        let path =
-            std::env::temp_dir().join(format!("exact-map-{name}-{}-{suffix}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path.canonicalize().unwrap())
+        let path = Folder::new().at(suffix);
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
     }
     fn write(&self, name: &str, source: &str) -> PathBuf {
         let path = self.0.join(name);
@@ -35,11 +35,6 @@ impl App {
         assert_eq!(json["digest"], contract::plan_digest(&plan.encode()));
         assert_eq!(json["nodes"].as_array().unwrap().len(), plan.nodes.len());
         (plan, json)
-    }
-}
-impl Drop for App {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
     }
 }
 struct NoData;
@@ -65,7 +60,7 @@ fn boot(plan: Plan) -> Runner<NoData> {
 
 #[test]
 fn captured_source_paths_relocate_together_without_reading_newer_contents() {
-    let app = App::new("relocate");
+    let app = App::new();
     let root = app.write("app.contract", "use Child from \"./ui/child.contract\"\ncomponent App\n  view\n    column\n      Child()\n");
     app.write(
         "ui/child.contract",
@@ -105,7 +100,7 @@ fn at<'a>(runner: &Runner<NoData>, map: &'a Json, id: &str) -> &'a Json {
 
 #[test]
 fn imports_nested_instances_and_slot_fills_keep_their_own_source_files() {
-    let app = App::new("imports");
+    let app = App::new();
     let root = app.write(
         "app.contract",
         r#"use Panel from "./ui/panel.contract"
@@ -205,7 +200,7 @@ component Panel
 
 #[test]
 fn style_origins_follow_the_winning_expanded_row() {
-    let app = App::new("styles");
+    let app = App::new();
     app.write(
         "app.contract",
         r#"style Spaced
@@ -245,11 +240,7 @@ fn grouped_sections_keep_class_origins_on_the_card() {
 }
 
 fn grouped_class_origin(shadow: bool) {
-    let app = App::new(if shadow {
-        "grouped-shadow"
-    } else {
-        "grouped-class"
-    });
+    let app = App::new();
     let source = format!(
             "style Typography\n  color=\"#123456\"\n{}component App\n  view\n    list listStyle=\"inset-grouped\"\n      section class=Typography testId=\"section\"\n        row testId=\"row\"\n          text \"Profile\"\n",
             if shadow { "  box-shadow=\"0 4px 14px #0008\"\n" } else { "" }
@@ -287,7 +278,7 @@ fn grouped_class_origin(shadow: bool) {
 
 #[test]
 fn router_slot_and_lifted_declarations_keep_aligned_locations() {
-    let app = App::new("router");
+    let app = App::new();
     let path = app.write(
         "app.contract",
         r#"routes nav
@@ -315,7 +306,7 @@ component Child
 
 #[test]
 fn resource_locations_include_the_declared_placeholder_owner() {
-    let app = App::new("resources");
+    let app = App::new();
     let path = app.write("app.contract", "component App\n  resource rows = rows() as shape string else fallback()\n  view\n    text rows\n");
     let (plan, map) = app.compile();
     assert_eq!(
@@ -331,7 +322,7 @@ fn resource_locations_include_the_declared_placeholder_owner() {
 
 #[test]
 fn source_snapshot_and_final_baked_bytes_determine_the_map() {
-    let app = App::new("snapshot");
+    let app = App::new();
     let path = app.write("app.contract", "invalid on disk\n");
     let source = r#"component App
   resource entries = entries() as shape string[]
@@ -353,7 +344,7 @@ fn source_snapshot_and_final_baked_bytes_determine_the_map() {
 
 #[test]
 fn measured_bake_refusal_names_the_imported_node_and_its_caller() {
-    let app = App::new("bake");
+    let app = App::new();
     let root = app.write(
         "app.contract",
         "use Child from \"./child.contract\"\ncomponent App\n  view\n    Child()\n",
@@ -388,7 +379,7 @@ fn the_map_says_each_source_and_the_digest_of_its_text_as_compiled() {
             .map(|b| format!("{b:02x}"))
             .collect()
     };
-    let app = App::new("digests");
+    let app = App::new();
     let root_text =
         "use Child from \"./child.contract\"\ncomponent App\n  view\n    column\n      Child()\n";
     let child_text = "component Child\n  view\n    text \"child\" testId=\"child\"\n";
@@ -424,7 +415,7 @@ fn the_map_says_each_source_and_the_digest_of_its_text_as_compiled() {
 /// lowered row's node.
 #[test]
 fn an_active_row_keeps_its_own_location() {
-    let app = App::new("active");
+    let app = App::new();
     app.write(
         "app.contract",
         r##"style Card
@@ -474,7 +465,7 @@ component App
 /// part's `border-color` line.
 #[test]
 fn a_look_row_is_its_rows_part_beside_the_base() {
-    let app = App::new("looks-map");
+    let app = App::new();
     app.write(
         "app.contract",
         r##"style Card
@@ -543,7 +534,7 @@ component App
 /// no base: no `origin`, `at` or `attr` of the part's borrowed, only its part in `states`.
 #[test]
 fn a_row_only_a_look_writes_has_no_base() {
-    let app = App::new("looks-no-base");
+    let app = App::new();
     app.write(
         "app.contract",
         r##"component App
@@ -574,7 +565,7 @@ fn a_row_only_a_look_writes_has_no_base() {
 /// in the style's own file; a tag's row and a derived one say nowhere.
 #[test]
 fn a_written_row_says_its_attribute() {
-    let app = App::new("written");
+    let app = App::new();
     let root = app.write(
         "app.contract",
         r##"use Card from "./card.contract"
@@ -649,7 +640,7 @@ component Card
 
 #[test]
 fn a_raster_accent_keeps_its_authored_row_address() {
-    let app = App::new("raster-accent");
+    let app = App::new();
     app.write(
         "app.contract",
         "component App\n  view\n    image \"/photo.png\" accent-color=\"red\" testId=\"photo\"\n",
@@ -673,7 +664,7 @@ fn a_raster_accent_keeps_its_authored_row_address() {
 /// a side), its parts beside it (LLP 1122).
 #[test]
 fn a_composed_or_renamed_row_says_nowhere() {
-    let app = App::new("composed");
+    let app = App::new();
     app.write(
         "app.contract",
         r##"style A
@@ -746,7 +737,7 @@ component App
 /// `flex-grow` says nowhere (recorded).
 #[test]
 fn a_rewrite_moves_no_row_across_its_origin() {
-    let app = App::new("rewrites");
+    let app = App::new();
     app.write(
         "app.contract",
         r##"style A
@@ -815,7 +806,7 @@ component App
 /// never their spans, so the node's own `:hover` row stays its own.
 #[test]
 fn a_look_row_beside_a_composed_animation_is_still_its_nodes() {
-    let app = App::new("looks-animated");
+    let app = App::new();
     app.write(
         "app.contract",
         r##"keyframes fade
@@ -864,7 +855,7 @@ component App
 /// names its state and origin and says nowhere.
 #[test]
 fn a_conditional_class_part_says_nowhere() {
-    let app = App::new("looks-conditional");
+    let app = App::new();
     app.write(
         "app.contract",
         r##"style A
@@ -900,7 +891,7 @@ component App
 /// base the node takes unwritten (a link's colour) or a conditional class's.
 #[test]
 fn a_folded_row_says_its_base_and_its_parts() {
-    let app = App::new("folds-map");
+    let app = App::new();
     app.write(
         "app.contract",
         r##"component App
@@ -1029,7 +1020,7 @@ component Pill
 /// that side when it is `none`.
 #[test]
 fn a_folded_row_keeps_each_part_of_a_state() {
-    let app = App::new("folds-two-parts");
+    let app = App::new();
     app.write(
         "app.contract",
         r##"component App
@@ -1087,7 +1078,7 @@ style Card
 /// reader names a param by its full name from the file it reads it in (LLP 1122).
 #[test]
 fn each_source_says_its_home() {
-    let app = App::new("homes");
+    let app = App::new();
     app.write(
         "app.contract",
         "component App\n  view\n    Card()\n\ncomponent Card\n  params\n    fill: color = \"#0a7aff\"\n  view\n    box background-color=\"param.fill\" testId=\"card\"\n",
@@ -1103,7 +1094,7 @@ fn each_source_says_its_home() {
 /// renders only another is none; a node with no fill or element-less component on its way has no `walk`.
 #[test]
 fn steps_follow_the_pages_walk_a_slots_host_one_a_render_only_component_none() {
-    let app = App::new("steps");
+    let app = App::new();
     let source = r#"component App
   view
     column testId="root"
@@ -1237,7 +1228,7 @@ component Plain
 
 #[test]
 fn compiled_instances_keep_their_own_use_and_the_shared_declaration() {
-    let app = App::new("compiled-sites");
+    let app = App::new();
     let entry = app.write(
         "app.contract",
         "use Badge from \"./badge.contract\"\ncomponent App\n  view\n    column\n      Badge(label=\"a\")\n      Badge(label=\"b\")\n      Badge(label=\"c\")\n",
@@ -1291,7 +1282,7 @@ fn compiled_instances_keep_their_own_use_and_the_shared_declaration() {
 
 #[test]
 fn a_development_compile_inside_a_verification_publish_keeps_its_caller_records() {
-    let app = App::new("verification-publish");
+    let app = App::new();
     let entry = app.0.join("app.contract");
     std::fs::write(&entry, "component App\n  view\n    column\n      Badge(id=\"a\")\n      Badge(id=\"b\")\ncomponent Badge\n  props\n    id: string\n  view\n    text id testId=id color=\"ink\"\n").unwrap();
     std::fs::write(
@@ -1315,11 +1306,7 @@ fn a_development_compile_inside_a_verification_publish_keeps_its_caller_records(
 }
 
 fn shared_head(heading: bool) {
-    let app = App::new(if heading {
-        "inline-head"
-    } else {
-        "shared-head"
-    });
+    let app = App::new();
     let entry = app.write(
         "app.contract",
         &format!(
