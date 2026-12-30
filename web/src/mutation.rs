@@ -999,7 +999,10 @@ pub(crate) fn script(
     crate::projection::nodes::specialize(plan, page, census.list_windows.lazy, &mut dom)?;
     if row_hooks.holds_leaving {
         let lists = crate::viewport_list::enabled(plan);
-        crate::leaving::wire(&mut dom, &row_hooks, lists, plan.facts.leaving.get())?;
+        let records = |script: &str| script.contains("._row=") || script.contains("._rows=");
+        let compares = census.list_windows.enabled() || records(&dom) || records(&js);
+        let held = plan.facts.leaving.get();
+        crate::leaving::wire(&mut dom, &row_hooks, lists, compares, held)?;
     }
     if patch_guard {
         dom = events::guard_patch(&dom)?;

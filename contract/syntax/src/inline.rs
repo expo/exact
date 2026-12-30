@@ -775,7 +775,7 @@ fn expand_once<'a>(
         .flatten();
     let source_view = screen.as_deref().unwrap_or(view_after_outlet);
     let renamed = rename_nodes(source_view, &BTreeMap::new(), 0, &discarded_slots);
-    root.view = inline_nodes(&renamed, &mut subst, &mut ctx).unwrap_or_default();
+    root.view = inline_nodes(&renamed, &mut subst, &mut ctx);
     let misplaced = (!ctx.too_many_sites()).then(|| std::mem::take(&mut ctx.misplaced));
     let mut owners = vec![Owner::Root; root.states.len()];
     let mut state_instances = vec![0; root.states.len()];
@@ -1023,14 +1023,32 @@ impl Ctx<'_> {
     /// Inline under arm `arm` of the region tagged `tag`, which `gate`
     /// shows: what a child used there declares, that arm's instance owns.
     fn in_arm<T>(&mut self, tag: u32, arm: u8, gate: Gate, f: impl FnOnce(&mut Self) -> T) -> T {
+        let in_element = self.enter_arm(tag, arm, gate);
+        let out = f(self);
+        self.leave_arm(in_element);
+        out
+    }
+
+    /// Enter an arm as [`Self::in_arm`] does. [`Self::leave_arm`] takes the answer.
+    fn enter_arm(&mut self, tag: u32, arm: u8, gate: Gate) -> bool {
         self.arms.push(Owner::Arm { tag, arm });
         self.gates.push(gate);
-        let in_element = std::mem::replace(&mut self.in_element, false);
-        let out = f(self);
+        std::mem::replace(&mut self.in_element, false)
+    }
+
+    fn leave_arm(&mut self, in_element: bool) {
         self.in_element = in_element;
         self.gates.pop();
         self.arms.pop();
-        out
+    }
+
+    #[inline(never)]
+    fn refuse_depth(&mut self, span: crate::Span) {
+        self.refuse(
+            "syntax-inline-depth",
+            "inlined views nest more than 256 sites deep",
+            span,
+        );
     }
 
     fn refuse(&mut self, id: &'static str, message: impl Into<String>, span: crate::Span) {
@@ -1055,7 +1073,7 @@ fn inline_match(
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
+) {
     let tag = ctx.tag();
     let body = ctx.in_arm(tag, 0, Gate::Option, |ctx| {
         inline_nodes(&some.1, subst, ctx)
@@ -1064,18 +1082,15 @@ fn inline_match(
     out.push(Node::Match {
         tag,
         subject: subst_expr(subject, subst),
-        some: (some.0.clone(), body?),
-        none: none?,
+        some: (some.0.clone(), body),
+        none,
         span,
     });
-    Ok(())
 }
 
-fn inline_nodes(
-    nodes: &[Node],
-    subst: &mut Subst<'_, Expr>,
-    ctx: &mut Ctx<'_>,
-) -> Result<Vec<Node>, SyntaxError> {
+/// Inline each of `nodes`. The stack holds this frame under every view site,
+/// so what makes a node is in functions of its own.
+fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> Vec<Node> {
     let mut out = Vec::with_capacity(nodes.len());
     for n in nodes {
         let is_site = !matches!(
@@ -1083,11 +1098,7 @@ fn inline_nodes(
             Node::Use { .. } | Node::Children { .. } | Node::Slot { .. } | Node::Empty(_)
         );
         if is_site && ctx.site_depth >= 256 {
-            ctx.refuse(
-                "syntax-inline-depth",
-                "inlined views nest more than 256 sites deep",
-                n.span(),
-            );
+            ctx.refuse_depth(n.span());
             continue;
         }
         if ctx.too_many_sites() {
@@ -1095,7 +1106,7 @@ fn inline_nodes(
         }
         ctx.site_depth += usize::from(is_site);
         ctx.sites += usize::from(is_site);
-        let res = match n {
+        match n {
             Node::Use {
                 name,
                 args,
@@ -1108,17 +1119,11 @@ fn inline_nodes(
             {
                 vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out)
             }
-            Node::Use { .. } => {
-                out.extend(use_node::inline_use(n, subst, ctx)?);
-                Ok(())
-            }
+            Node::Use { .. } => use_node::inline_use(n, subst, ctx, &mut out),
             Node::Children { span } => vnext::inline_fill(None, *span, ctx, &mut out),
             Node::Slot { name, span } => vnext::inline_fill(name.as_deref(), *span, ctx, &mut out),
-            Node::Empty(_) => Ok(()),
-            Node::Hole(span) => {
-                out.push(Node::Hole(*span));
-                Ok(())
-            }
+            Node::Empty(_) => {}
+            Node::Hole(span) => inline_hole(*span, &mut out),
             Node::Let {
                 name,
                 value,
@@ -1184,11 +1189,15 @@ fn inline_nodes(
                 ctx,
                 &mut out,
             ),
-        };
+        }
         ctx.site_depth -= usize::from(is_site);
-        res?;
     }
-    Ok(out)
+    out
+}
+
+#[inline(never)]
+fn inline_hole(span: crate::Span, out: &mut Vec<Node>) {
+    out.push(Node::Hole(span));
 }
 
 /// Whether a statement of `body`, in a called action's too, is `name(…)`.
