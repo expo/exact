@@ -152,6 +152,15 @@ pub fn shows_definitions(plan: &Plan) -> bool {
         .any(|m| plan.str(m.package) == PROVIDER && plan.str(m.declared) == LOOK_UP)
 }
 
+pub fn pastes_private_items(plan: &Plan) -> bool {
+    exact_core_plan::paste_items_required(plan)
+        && exact_core_plan::lists::uses_paste(plan)
+        && calls(plan).any(|m| {
+            local::provider_interface(plan.str(m.package)) == local::clipboard::PACKAGE_ID
+                && plan.str(m.declared) == local::clipboard::WRITE_ITEMS
+        })
+}
+
 pub fn needs_clipboard_sanitizer(plan: &Plan) -> bool {
     [
         local::clipboard::WRITE_HTML,

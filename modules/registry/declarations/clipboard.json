@@ -528,10 +528,7 @@
         ]
       },
       "grants": [],
-      "linkUnit": "exact_clipboard_paste",
-      "targetRefusals": {
-        "windows": "Use `readImage` on iOS, macOS, Android, Linux and the web. On `windows`, omit the Paste picture button."
-      }
+      "linkUnit": "exact_clipboard_paste"
     }
   },
   "streams": {

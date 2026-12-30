@@ -8,7 +8,7 @@ The sign-in flow depends on the host.
 - **The web** can use a public OAuth client on a static site or a server-managed cookie session. The page never sees a token (see [Sign in on the web](#sign-in-on-the-web)).
 - **Linux** signs in to an app with an account-partitioned collection. Use an HTTPS origin as the issuer, or `http://127.0.0.1:<port>` for a local test provider, endpoints at that issuer and `<app.id>:/oauth` as the callback. The only API request allowed is a `GET` of one address at the issuer with `Authorization: Bearer {secret:<auth.secret>}`. It answers `{"subject": …}` for the signed-in person. The app can also open a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream). Linux can also [sign in with a user name and password](#sign-in-with-a-password).
 - **macOS** can build an [account app](#try-sign-in-on-macos) with browser or [password](#sign-in-with-a-password) sign-in. Its [windows share the sign-in](windows.md#share-an-account-between-windows). The AppKit flow is **unverified for distribution**.
-- **Android** can [sign in and read an account](#sign-in-on-android) for the current activity using a browser Auth Tab.
+- **Android** can [sign in and read an account](#sign-in-on-android) using a browser Auth Tab.
 
 ## Show screens only to signed-in people
 
@@ -524,7 +524,7 @@ export async function visit(draft: string): Promise<number> {
 
 Add this resource to the component that owns `draftText` and show `text visits.toString()` in its column.
 
-```contract
+```text
 resource visits = visit(draftText) as shape number else empty()
 ```
 
@@ -561,8 +561,8 @@ Configure a public native client in `auth`. Use HTTPS endpoints, set
 `userInfoEndpoint` and register a private scheme callback without a query.
 Use a browser with [Auth Tab support](https://developer.chrome.com/docs/android/custom-tabs/guide-auth-tab).
 Call `exactSignIn()` from a button press. The browser returns the callback
-to that activity. The host exchanges the code, reads UserInfo and keeps
-the subject in memory. `exactAccount()` updates after sign-in and sign-out.
+to that activity. The host exchanges the code and reads UserInfo to confirm
+the subject. `exactAccount()` updates after sign-in and sign-out.
 If sign-in returns `invalid_userinfo`, check the bearer and the returned
 subject. For `userinfo_unavailable`, retry when the service recovers.
 
@@ -576,13 +576,30 @@ URL rewrite. A source with this header skips launch preloading. Give an
 event stream a separate source without a secret header, even when it reads
 the same URL.
 
-The activity keeps the token in memory after UserInfo confirms the subject.
-Start the resource when `account.state == "signed-in"`. Sign out before
-switching accounts. `exactSignOut()` clears the local identity and token.
-A `send` already on the wire can still finish after sign-out. The browser
-may still have a provider session. After activity recreation, sign in again.
-On expiry or a 401, sign out and sign in again. Android has no automatic
-refresh or account collections.
+Wait for `exactAccount()` to return `account.state == "signed-in"` before
+starting a protected resource, as in the
+[profile example](../../@main/android/hybrid/tests/fixtures/account/app.contract).
+To stay signed in, configure the provider to issue a refresh token. Some
+providers require `offline_access` in `scopes`. With a bearer header and a
+refresh token, Android seals the subject and refresh token with an Android
+Keystore key and keeps them outside backups. The access token stays in
+memory. After activity or process recreation, `exactAccount()` restores the
+subject and the first protected request gets a new access token.
+
+Requests waiting for an expired token share one refresh. Android checks
+UserInfo again and keeps any replacement refresh token. On a 401, Android
+retries a GET or HEAD once if it gets a new access token. Otherwise the
+app receives the original 401 response and its body. Android never replays
+a write. If the token endpoint returns `invalid_grant`, Android signs the
+person out unless another activity has already saved a replacement
+refresh token for the same account. In that case, the next request uses
+the replacement.
+Without a refresh token, sign in again after expiry or activity recreation.
+
+Sign out before switching accounts. `exactSignOut()` clears the local
+identity and tokens. A `send` already on the wire can still finish after
+sign-out. The browser may still have a provider session. Android has no
+account collections.
 
 ```json app.json
 {
