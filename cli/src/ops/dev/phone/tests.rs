@@ -1,4 +1,5 @@
 use super::*;
+use std::net::TcpListener;
 
 #[test]
 fn phone_requires_a_target_and_the_device_signing_inputs() {
@@ -29,6 +30,93 @@ fn phone_requires_a_target_and_the_device_signing_inputs() {
             result.findings
         );
     }
+}
+
+#[test]
+fn the_key_bar_names_only_the_keys_that_act_on_the_phone() {
+    let named = |key: &str| KEYS.contains(&format!("{key} "));
+    for key in ["r", "?", "q"] {
+        assert!(named(key) && acts(key.as_bytes()[0]), "{key}");
+    }
+    for key in ["w", "i", "I", "m", "a", "l"] {
+        assert!(!acts(key.as_bytes()[0]), "{key}");
+        assert!(!KEYS.contains(&format!(" {key} ")), "{key}");
+    }
+}
+
+/// The client of the phone host, linked for this Mac with the scene of `PhoneSavesTest.swift`.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_client_reconnects_and_waits_for_its_scene() {
+    let work = tempfile::tempdir().unwrap();
+    let sdk = Command::new("xcrun")
+        .args(["--sdk", "macosx", "--show-sdk-path"])
+        .output()
+        .unwrap();
+    let sdk = String::from_utf8(sdk.stdout).unwrap();
+    let ios = Path::new(sdk.trim()).join("System/iOSSupport");
+    let bin = work.path().join("client");
+    let arch = std::env::consts::ARCH.replace("aarch64", "arm64");
+    let built = Command::new("xcrun")
+        .args([
+            "swiftc",
+            "-parse-as-library",
+            "-D",
+            "ALERTS",
+            "-sdk",
+            sdk.trim(),
+        ])
+        .args(["-target", &format!("{arch}-apple-ios17.0-macabi")])
+        .arg("-Fsystem")
+        .arg(ios.join("System/Library/Frameworks"))
+        .arg("-L")
+        .arg(ios.join("usr/lib"))
+        .args(["../apple/phone/PhoneSaves.swift"])
+        .arg("src/ops/dev/phone/PhoneSavesTest.swift")
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+
+    struct Client(std::process::Child);
+    impl Drop for Client {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut pair = pair::Pair::bind(Ipv4Addr::LOCALHOST).unwrap();
+    fs::write(
+        work.path().join("ExactPhone.json"),
+        pair.configuration().unwrap(),
+    )
+    .unwrap();
+    let address = pair.listener.local_addr().unwrap();
+    // The first attempts find no listener, as when the Mac sleeps.
+    pair.listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let _client = Client(Command::new(&bin).spawn().unwrap());
+    thread::sleep(Duration::from_secs(2));
+    pair.listener = TcpListener::bind(address).unwrap();
+    pair.listener.set_nonblocking(true).unwrap();
+
+    let save = |plan: &str| {
+        let sites: &[u8] = if plan == "no sites" { b"" } else { b"sites" };
+        let parts = [plan.as_bytes(), sites];
+        let bytes = parts.map(|part| [&(part.len() as u32).to_be_bytes(), part].concat());
+        pair.connect(10)?.publish(bytes.concat())
+    };
+    drop(pair.connect(30).unwrap());
+    save("no sites").unwrap();
+    save("dialog").unwrap();
+    // The scene goes away while this save waits for its presentation.
+    thread::sleep(Duration::from_millis(700));
+    let error = save("gone").unwrap_err().to_string();
+    assert!(error.contains("The scene closed."), "{error}");
 }
 
 #[cfg(target_os = "macos")]
@@ -90,28 +178,66 @@ fn phone_saves_on_the_standalone_host() {
     .map(String::from);
     let (_, request) = crate::parse::parse(&crate::grammar(), &args, &app).unwrap();
     check(&request).unwrap();
-    let mut phone = Phone::build(&request, SdkTarget::Simulator, Ipv4Addr::LOCALHOST).unwrap();
+    let build = || Phone::build(&request, SdkTarget::Simulator, Ipv4Addr::LOCALHOST).unwrap();
+    let written = |phone: &Phone| {
+        let manifest = phone.build.pack.join("apple/manifest.json");
+        fs::metadata(manifest).unwrap().modified().unwrap()
+    };
+    let mut phone = build();
+    // `r` stamps the pack of the first build again.
+    assert_eq!(written(&phone), written(&build()));
     let product = &phone.first.product;
     let bundle = product.bundle.to_str().unwrap();
     simctl(&["install", &sim, bundle]);
+    simctl(&["launch", &sim, &product.identifier]);
+    drop(phone.pair.connect(30).unwrap());
+    // While the Mac is idle, the phone drops a connection and others stay without an owner.
+    let address = phone.pair.listener.local_addr().unwrap();
+    let hello = [&phone.pair.identity[..], &[0; 32]].concat();
+    let stale: Vec<_> = (0..4)
+        .map(|_| {
+            let mut stream = std::net::TcpStream::connect(address).unwrap();
+            stream.write_all(&hello).unwrap();
+            stream
+        })
+        .collect();
+    thread::sleep(Duration::from_secs(2));
+    simctl(&["terminate", &sim, &product.identifier]);
     let launch = simctl(&["launch", &sim, &product.identifier]);
+    thread::sleep(Duration::from_secs(40));
+    save("Hello again");
+    let start = Instant::now();
+    phone.save(&request).unwrap();
+    eprintln!("saved past stale connections in {:?}", start.elapsed());
+    drop(stale);
     let pid = launch.trim().split_once(": ").unwrap().1.parse().unwrap();
     eprintln!("launched {launch}");
-    let deadline = || Instant::now() + Duration::from_secs(30);
+    let accept = |pair: &pair::Pair| {
+        let until = Instant::now() + Duration::from_secs(30);
+        loop {
+            match pair.listener.accept() {
+                Ok((stream, _)) => return pair.prove(stream),
+                Err(_) if Instant::now() < until => thread::sleep(Duration::from_millis(50)),
+                Err(error) => return Err(error.into()),
+            }
+        }
+    };
     phone.pair.identity[0] ^= 1;
-    let error = phone.pair.accept(deadline()).err().unwrap();
+    let error = accept(&phone.pair).err().unwrap();
     assert!(error.to_string().contains("another launch"), "{error}");
     phone.pair.identity[0] ^= 1;
     phone.pair.key[0] ^= 1;
-    let error = phone.pair.accept(deadline()).err().unwrap();
+    let error = accept(&phone.pair).err().unwrap();
     assert!(
         error.to_string().contains("before proving its key"),
         "{error}"
     );
     phone.pair.key[0] ^= 1;
-    drop(phone.pair.accept(deadline()).unwrap());
+    drop(accept(&phone.pair).unwrap());
     let initial = label();
     save("Hello phone");
+    phone.save(&request).unwrap();
+    thread::sleep(Duration::from_secs(40));
     phone.save(&request).unwrap();
     assert!(super::super::pid_alive(pid));
     let displayed = label();

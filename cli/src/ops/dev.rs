@@ -212,7 +212,7 @@ pub fn run(request: &Request) -> Outcome {
     }
 
     if interactive {
-        print_keybar();
+        print_keybar(phone.is_some());
     }
 
     let mut stdin = io::stdin();
@@ -225,6 +225,7 @@ pub fn run(request: &Request) -> Outcome {
                 Ok(0) => {
                     // Timeout from `stty min 0 time 1`; not EOF.
                 }
+                Ok(_) if phone.is_some() && !phone::acts(byte[0]) => {}
                 Ok(_) => match byte[0] {
                     b'q' | 0x03 => break,
                     b'w' => {
@@ -277,7 +278,7 @@ pub fn run(request: &Request) -> Outcome {
                             eprintln!("exact dev (logs): {err}");
                         }
                     }
-                    b'?' => print_keybar(),
+                    b'?' => print_keybar(phone.is_some()),
                     _ => {}
                 },
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => break,
@@ -1472,7 +1473,10 @@ fn report_build(inputs: &mut InputWatch, outcome: server::BuildOutcome) {
     }
 }
 
-fn print_keybar() {
+fn print_keybar(phone: bool) {
+    if phone {
+        return eprintln!("{}", phone::KEYS);
+    }
     eprintln!("keys: w web · i iOS · I pick sim · m macOS · r reload · a agent input for last app · l logs · ? keys · q quit");
 }
 

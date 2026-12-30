@@ -147,6 +147,7 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "fixtures.json",
     "canvas-drawers.json",
     "ExactModules.json",
+    "ExactPhone.json",
     "app.ibc",
     "delivery.json",
     "delivery-assets.json",

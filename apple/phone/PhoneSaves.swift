@@ -33,7 +33,7 @@ private struct Pairing: Decodable {
     let box = try await AES.GCM.SealedBox(combined: connection.read(length))
     let edit = try AES.GCM.open(box, using: SymmetricKey(data: derive("save")))
     let count = edit.prefix(4).integer
-    guard (1...2_097_152).contains(count), edit.count > count + 8,
+    guard (1...2_097_152).contains(count), edit.count >= count + 8,
       edit.dropFirst(count + 4).prefix(4).integer == edit.count - count - 8
     else {
       throw CocoaError(.fileReadCorruptFile)
@@ -88,8 +88,8 @@ private final class PhoneSaves {
       let tcp = NWProtocolTCP.Options()
       tcp.enableKeepalive = true
       tcp.keepaliveIdle = 10
-      tcp.connectionTimeout = 10
-      var delay: UInt64 = 250_000_000
+      // An attempt and the pause after it end within the time that a save waits for the phone.
+      tcp.connectionTimeout = 4
       while !Task.isCancelled {
         let connection = NWConnection(
           host: NWEndpoint.Host(pairing.host),
@@ -105,33 +105,33 @@ private final class PhoneSaves {
             connection.cancel()
           }
           connection.cancel()
-          delay = 250_000_000
         } catch {
           connection.cancel()
-          try? await Task.sleep(nanoseconds: delay)
-          delay = min(delay * 2, 5_000_000_000)
+          try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
       }
     }
   }
 
-  private func settle(_ host: SessionView) async {
-    host.layoutIfNeeded()
-    host.take()
-    if !host.presentationIsSettled {
-      await withCheckedContinuation { done in
-        host.afterPresentation = { [weak host] in
-          host?.afterPresentation = nil
-          done.resume()
-        }
-      }
+  /// Waits as the Simulator's listener does. A scene that closes meanwhile ends the wait.
+  private func settled() async -> SessionView? {
+    while !Task.isCancelled, let host {
+      host.layoutIfNeeded()
+      host.take()
+      #if ALERTS
+        let moving = host.dialogues.moving
+      #else
+        let moving = false
+      #endif
+      if !moving, host.presentationIsSettled { return host }
+      try? await Task.sleep(nanoseconds: 10_000_000)
     }
+    return nil
   }
 
   private func apply(_ plan: Data, _ sites: Data) async -> String? {
-    guard let host else { return "The scene closed." }
-    await settle(host)
-    guard !Task.isCancelled, let session = host.session, !host.publication.unapplied else {
+    guard let host = await settled() else { return "The scene closed." }
+    guard let session = host.session, !host.publication.unapplied else {
       return "Wait for the current frame and save again."
     }
     let refused = host.refusedChanges
@@ -143,8 +143,9 @@ private final class PhoneSaves {
       }
     }
     guard accepted else { return host.sessionError() }
-    await settle(host)
-    guard host.session == session, host.refusedChanges == refused, host.failure == nil else {
+    guard await settled() === host, host.session == session, host.refusedChanges == refused,
+      host.failure == nil
+    else {
       return host.failure?.text ?? "The phone could not present this edit."
     }
     return nil
@@ -165,6 +166,5 @@ private final class PhoneSaves {
   guard let screen, let saves = objc_getAssociatedObject(screen, PhoneSaves.key) as? PhoneSaves
   else { return }
   saves.task?.cancel()
-  saves.host?.afterPresentation?()
   objc_setAssociatedObject(screen, PhoneSaves.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
 }

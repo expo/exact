@@ -170,15 +170,23 @@ pub fn pack_dev_sim(out: &Path, commit: &str, quick: bool) -> Result<PathBuf> {
 /// checkout, a compiler or this program changes. `prepare` runs before a new pack is built.
 #[cfg(unix)]
 pub fn checkout_pack(app: &Path, prepare: impl FnOnce() -> Result<()>) -> Result<PathBuf> {
-    let revision = || run("git", &strings(&["rev-parse", "HEAD"]));
-    let key = || -> Result<_> {
-        let key = format!("{}{}", revision()?, linked::checkout_key(app)?);
-        Ok(sha256_hex(key.as_bytes()))
-    };
-    prebuilt::keep("modules", key, module_pack::verify, |out| {
+    prebuilt::keep("modules", checkout(app), module_pack::verify, |out| {
         prepare()?;
         pack_dev_sim(out, &revision()?, true).map(drop)
     })
+}
+
+#[cfg(unix)]
+fn revision() -> Result<String> {
+    run("git", &strings(&["rev-parse", "HEAD"]))
+}
+
+#[cfg(unix)]
+fn checkout(app: &Path) -> impl Fn() -> Result<String> + '_ {
+    move || {
+        let key = format!("{}{}", revision()?, linked::checkout_key(app)?);
+        Ok(sha256_hex(key.as_bytes()))
+    }
 }
 
 #[cfg(not(unix))]
@@ -228,8 +236,23 @@ fn add_phone(
     Ok(())
 }
 
-/// A checkout needs only the phone template. Its Simulator build exercises the same standalone link.
-pub fn pack_phone(out: &Path, simulator: bool) -> Result<()> {
+/// The pack of this checkout with the phone template alone, kept as [`checkout_pack`] is. Its
+/// Simulator build exercises the same standalone link.
+#[cfg(unix)]
+pub fn phone_pack(app: &Path, simulator: bool) -> Result<PathBuf> {
+    let kind = if simulator { "phone-sim" } else { "phone" };
+    prebuilt::keep(kind, checkout(app), module_pack::verify_hosts, |out| {
+        pack_phone(out, simulator)
+    })
+}
+
+#[cfg(not(unix))]
+pub fn phone_pack(_: &Path, _: bool) -> Result<PathBuf> {
+    Err(catalogue::requires_mac())
+}
+
+#[cfg(unix)]
+fn pack_phone(out: &Path, simulator: bool) -> Result<()> {
     let sdk = if simulator {
         SdkTarget::Simulator
     } else {
@@ -237,7 +260,7 @@ pub fn pack_phone(out: &Path, simulator: bool) -> Result<()> {
     };
     let mut manifest = HostPackManifest::default_for(sdk);
     manifest.hosts.clear();
-    let commit = run("git", &strings(&["rev-parse", "HEAD"]))?;
+    let commit = revision()?;
     manifest.commit = validate_commit(&commit)?;
     add_phone(out, &commit, &mut manifest, simulator)?;
     write_pretty(out.join(HOST_MANIFEST_REL_PATH), &manifest)?;

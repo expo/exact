@@ -4,7 +4,7 @@ use ring::{aead, hmac};
 use std::net::{TcpListener, TcpStream};
 
 pub(super) struct Pair {
-    listener: TcpListener,
+    pub(super) listener: TcpListener,
     pub(super) identity: [u8; 16],
     pub(super) key: [u8; 32],
 }
@@ -33,16 +33,8 @@ impl Pair {
         }))?)
     }
 
-    pub(super) fn accept(&self, until: Instant) -> Result<Connection> {
-        let mut stream = loop {
-            match self.listener.accept() {
-                Ok((stream, _)) => break stream,
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < until => {
-                    thread::sleep(Duration::from_millis(50));
-                }
-                Err(e) => return Err(e.into()),
-            }
-        };
+    /// Trades proofs of the key, which only a phone that is still there can do.
+    pub(super) fn prove(&self, mut stream: TcpStream) -> Result<Connection> {
         stream.set_nonblocking(false)?;
         stream.set_read_timeout(Some(Duration::from_secs(3)))?;
         stream.set_write_timeout(Some(Duration::from_secs(3)))?;
@@ -75,11 +67,22 @@ impl Pair {
         })
     }
 
+    /// The phone holds one connection open and dials again when it is lost, so the newest is the
+    /// live one. A phone that left without a word leaves its older ones in the queue.
     pub(super) fn connect(&self, seconds: u64) -> Result<Connection> {
         let until = Instant::now() + Duration::from_secs(seconds);
+        let mut waiting = Vec::new();
         while Instant::now() < until {
-            if let Ok(connection) = self.accept(until) {
-                return Ok(connection);
+            while let Ok((stream, _)) = self.listener.accept() {
+                waiting.push(stream);
+            }
+            match waiting.pop() {
+                Some(stream) => {
+                    if let Ok(connection) = self.prove(stream) {
+                        return Ok(connection);
+                    }
+                }
+                None => thread::sleep(Duration::from_millis(50)),
             }
         }
         Err("No paired iPhone replied. Allow Local Network access, check that the app is open on the same network and save again.".into())
@@ -136,6 +139,7 @@ impl Connection {
 fn a_new_launch_replaces_both_credentials_and_refuses_an_unpaired_peer() {
     let pair = Pair::bind(Ipv4Addr::LOCALHOST).unwrap();
     let other = Pair::bind(Ipv4Addr::LOCALHOST).unwrap();
+    pair.listener.set_nonblocking(false).unwrap();
     assert_ne!(pair.key, other.key);
     assert_ne!(pair.identity, other.identity);
     for identity in [other.identity, pair.identity] {
@@ -145,7 +149,10 @@ fn a_new_launch_replaces_both_credentials_and_refuses_an_unpaired_peer() {
         client.write_all(&identity).unwrap();
         client.write_all(&[0; 32]).unwrap();
         thread::scope(|scope| {
-            let server = scope.spawn(|| pair.accept(Instant::now() + timeout).is_err());
+            let server = scope.spawn(|| {
+                let stream = pair.listener.accept().unwrap().0;
+                pair.prove(stream).is_err()
+            });
             if identity == pair.identity {
                 client.read_exact(&mut [0; 64]).unwrap();
                 client.write_all(&[0; 32]).unwrap();
@@ -154,4 +161,33 @@ fn a_new_launch_replaces_both_credentials_and_refuses_an_unpaired_peer() {
             assert_eq!(client.read(&mut [0; 1]).unwrap(), 0);
         });
     }
+}
+
+#[test]
+fn a_save_skips_connections_that_the_phone_left() {
+    let pair = Pair::bind(Ipv4Addr::LOCALHOST).unwrap();
+    let address = pair.listener.local_addr().unwrap();
+    let hello = [&pair.identity[..], &[7; 32]].concat();
+    let dial = || {
+        let mut client = TcpStream::connect(address).unwrap();
+        let timeout = Some(Duration::from_secs(15));
+        client.set_read_timeout(timeout).unwrap();
+        client.write_all(&hello).unwrap();
+        client
+    };
+    let _silent = [dial(), dial(), dial(), dial()];
+    drop(dial());
+    let mut phone = dial();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut challenge = [0; 64];
+            phone.read_exact(&mut challenge).unwrap();
+            let message = [b"phone", &hello[..], &challenge[..32]].concat();
+            let key = hmac::Key::new(hmac::HMAC_SHA256, &pair.key);
+            phone
+                .write_all(hmac::sign(&key, &message).as_ref())
+                .unwrap();
+        });
+        pair.connect(10).map(drop).unwrap();
+    });
 }

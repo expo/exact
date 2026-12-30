@@ -63,6 +63,13 @@ pub(super) fn check(request: &Request) -> Result<()> {
     Ok(())
 }
 
+pub(super) const KEYS: &str = "keys: r rebuild · ? keys · q quit";
+
+/// The other keys of `exact dev` open or steer an app that is not on the phone.
+pub(super) fn acts(key: u8) -> bool {
+    matches!(key, b'r' | b'?' | b'q' | 0x03)
+}
+
 fn address() -> Result<Ipv4Addr> {
     if let Ok(ip) = std::env::var("EXACT_IOS_DEV_ADDRESS") {
         return ip
@@ -154,9 +161,8 @@ impl Phone {
             if sdk == SdkTarget::Device && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
                 release::installed_host_pack(&request.cwd, sdk, |_| {})?
             } else {
-                let path = work.path().join("pack");
-                dev_host::pack_phone(&path, sdk == SdkTarget::Simulator)?;
-                (path, None, None)
+                let pack = dev_host::phone_pack(&request.cwd, sdk == SdkTarget::Simulator)?;
+                (pack, None, None)
             };
         let build = Build {
             work,

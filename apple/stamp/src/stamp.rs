@@ -203,7 +203,8 @@ pub fn assemble(
     assemble_for_launch(req, on_step, tools, None)
 }
 
-/// Only the phone launcher supplies pairing data. Keep it out of receipts and the host pack.
+/// Only the phone launcher supplies pairing data. A receipt records its file by
+/// name and size, and the host pack never holds it.
 pub fn assemble_for_launch(
     req: &StampRequest<'_>,
     mut on_step: impl FnMut(StepEvent),
