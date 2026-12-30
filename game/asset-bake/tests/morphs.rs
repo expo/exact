@@ -342,3 +342,51 @@ fn a_damaged_record_is_refused() {
     damaged[curves + 12..curves + 16].fill(0xff);
     assert_eq!(MorphModel::read(&damaged).unwrap_err(), Refused::Order);
 }
+
+#[test]
+fn runtime_conversion_keeps_morph_records_and_budgets_weight_channels() {
+    use exact_game_glb::{catalogue, convert, Budget};
+
+    let face = Face {
+        keys: vec![0.0, 0.25, 1.0, 0.75],
+        ..Face::small()
+    };
+    let bytes = face.glb();
+    let converted = convert(&bytes, "face.glb", 1, &Budget::default()).unwrap();
+    assert_eq!(converted.model, face.record());
+    let model = MorphModel::read(&converted.model).unwrap();
+    let entries = catalogue(None, std::slice::from_ref(&converted)).unwrap();
+    let row = exact_game_asset::Catalogue::read(&entries)
+        .unwrap()
+        .entry(0)
+        .unwrap();
+    assert_eq!(row.origin, [model.weight_count(), model.words()]);
+
+    let budget = Budget {
+        animation_bytes: 400,
+        ..Budget::default()
+    };
+    let fault = convert(&bytes, "face.glb", 1, &budget).unwrap_err();
+    assert!(fault.message.contains("channels[1]") && fault.message.contains("animation_bytes"));
+}
+
+#[test]
+fn targets_alone_require_version_three_and_a_geometry_budget() {
+    use exact_game_glb::{convert, Budget};
+
+    let (json, bin) = models::split(&models::triangle("", ""));
+    let json = json.replace(
+        r#""indices":3"#,
+        r#""indices":3,"targets":[{"POSITION":1}]"#,
+    );
+    let bytes = models::glb(&json, bin);
+    let converted = convert(&bytes, "triangle.glb", 1, &Budget::default()).unwrap();
+    let model = MorphModel::read(&converted.model).unwrap();
+    assert_eq!(model.weight_count(), 1);
+    let budget = Budget {
+        geometry_bytes: converted.model.len() as u64 - 1,
+        ..Budget::default()
+    };
+    let fault = convert(&bytes, "triangle.glb", 1, &budget).unwrap_err();
+    assert!(fault.message.contains("geometry_bytes"));
+}

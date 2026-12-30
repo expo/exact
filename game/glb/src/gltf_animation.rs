@@ -10,6 +10,7 @@ use exact_game_asset::animation::clip_id;
 use exact_game_asset::animation::{CurveKey, RigNode};
 use exact_game_asset::model::NONE;
 use exact_game_clips::{Clip, Interp, Key, Kind};
+use std::collections::BTreeSet;
 
 #[path = "gltf_animation_budget.rs"]
 mod budget;
@@ -48,13 +49,14 @@ pub(crate) fn read(
     }
     budget.preflight(json, bin, nodes.len(), morphs.len())?;
     let mut out: Vec<BakedAnimation> = Vec::new();
+    let mut names = BTreeSet::new();
     for (index, a) in rows.iter().enumerate() {
         let context = format!("animations[{index}]");
         let name = a
             .get("name")
             .text()
             .map_err(|w| no("A-model-clip-name", &format!("{context}.name"), w))?;
-        if name.is_empty() || out.iter().any(|a| clip_id(&a.name) == clip_id(name)) {
+        if name.is_empty() || !names.insert(clip_id(name)) {
             return Err(no(
                 "A-model-clip-name",
                 &context,
@@ -230,6 +232,8 @@ pub(crate) fn read(
                 }
                 Ok(v)
             };
+            let input = Accessor::read(json, bin, s.get("input").index().map_err(model_fault)?)
+                .map_err(model_fault)?;
             for (w, row) in rows.iter_mut().enumerate() {
                 let vector = |k: usize, element: usize| at((k * factor + element) * width + w);
                 let mut keys = Vec::with_capacity(ticks.len());
@@ -252,9 +256,6 @@ pub(crate) fn read(
                     let (out_t, into) = if factor == 3 && k + 1 < ticks.len() {
                         // Preserve glTF's segment after quantization: tangents multiplied
                         // by source seconds / quantized ticks, not simply divided by Hz.
-                        let input =
-                            Accessor::read(json, bin, s.get("input").index().map_err(model_fault)?)
-                                .map_err(model_fault)?;
                         let seconds = f64::from(input.component(k + 1, 0).map_err(model_fault)?)
                             - f64::from(input.component(k, 0).map_err(model_fault)?);
                         let ratio = seconds / f64::from(ticks[k + 1] - tick);
