@@ -707,7 +707,8 @@ impl GridFrame {
                     && style.size[0].is_auto()
                     && space.inline_offer().is_some())))
         .then(|| IntrinsicInput {
-            fits_nested_table: style.part == Some(BoxPart::NestedTable),
+            // An absolute one leaves out the percentages of its columns here too.
+            fits_nested_table: style.part == Some(BoxPart::NestedTable) && in_flow(style),
             ..inline_content(space, ctx.tree.epoch(ctx.node))
         })
     }

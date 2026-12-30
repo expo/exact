@@ -39,3 +39,23 @@ fn the_spacing_of_a_table_asks_for_no_width_through_its_ratio() {
         }
     }
 }
+
+/// An absolute table in a flex container leaves out the percentages of its columns also where a
+/// sizing keyword is its width or minimum, as in Chromium. Firefox does where they do not fit.
+#[test]
+fn an_absolute_table_in_a_flex_container_leaves_out_its_column_percentages() {
+    let root = [rule(P::DISPLAY, StyleValue::Display(Display::Flex))];
+    let share = [rule(P::WIDTH, StyleValue::Percent(3000))];
+    let around = [rule(P::POSITION, StyleValue::Keyword(1)), px(P::WIDTH, 200)];
+    for (property, keyword) in [(P::MIN_WIDTH, 1), (P::WIDTH, 2), (P::MAX_WIDTH, 1)] {
+        let table = [
+            rule(P::POSITION, StyleValue::Keyword(2)),
+            rule(property, StyleValue::Keyword(keyword)),
+        ];
+        assert_eq!(
+            width(&root, &around, &table, &share),
+            18 * 64,
+            "{property:?}"
+        );
+    }
+}
