@@ -387,7 +387,7 @@ export const sections: NavSection[] = [
         route: 'platformIos',
         path: '/docs/platforms/ios',
         source: 'site/pages/platforms/ios.md',
-        description: 'Run an app in the iOS Simulator with live reload, and set its bundle identity and oldest iOS version.',
+        description: 'Run an app with live reload, give each Simulator preview its own data, and set the app’s bundle identity and oldest iOS version.',
       },
       {
         route: 'platformAndroid',

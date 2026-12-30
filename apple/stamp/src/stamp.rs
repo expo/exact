@@ -1,6 +1,6 @@
 //! Portable checkout-free unsigned iOS development-host stamper (`LLP 1242` D3, D6).
 
-use crate::classify::{classify_and_compile, ClassifyRequest, DevelopmentHost, PlanClassification};
+use crate::classify::{compile_selection, ClassifyRequest, DevelopmentHost, PlanClassification};
 use crate::fs_confined::{
     copy_dir_confined, dir_bytes, join_confined, read_no_follow, write_file_mode,
 };
@@ -73,6 +73,8 @@ pub struct StampedProduct {
 
 #[derive(Clone, Debug)]
 pub struct StampResult {
+    /// The fixture and its Contract location stay with the launcher.
+    pub preview_setup: Option<(String, String)>,
     pub bundle_path: PathBuf,
     pub executable_path: PathBuf,
     pub entitlements_path: PathBuf,
@@ -210,9 +212,27 @@ pub fn assemble(
 /// name and size, and the host pack never holds it.
 pub fn assemble_for_launch(
     req: &StampRequest<'_>,
+    on_step: impl FnMut(StepEvent),
+    tools: Tools<'_>,
+    pairing: Option<&[u8]>,
+) -> Result<StampResult, StampError> {
+    assemble_inner(req, on_step, tools, pairing, None)
+}
+
+pub fn assemble_selection(
+    req: &StampRequest<'_>,
+    tools: Tools<'_>,
+    preview: Option<&str>,
+) -> Result<StampResult, StampError> {
+    assemble_inner(req, |_| {}, tools, None, preview)
+}
+
+fn assemble_inner(
+    req: &StampRequest<'_>,
     mut on_step: impl FnMut(StepEvent),
     tools: Tools<'_>,
     pairing: Option<&[u8]>,
+    preview: Option<&str>,
 ) -> Result<StampResult, StampError> {
     let mut steps = Vec::with_capacity(4);
 
@@ -233,22 +253,33 @@ pub fn assemble_for_launch(
     );
 
     let finish = start_step(&mut steps, &mut on_step, "compile");
-    let mut compiled = classify_and_compile(&ClassifyRequest {
-        app_dir: req.app_dir,
-        overrides: BundleOverrides {
-            bundle_id: req.bundle_id_override,
-            version: req.version_override,
-            build_number: req.build_number_override,
+    let mut compiled = compile_selection(
+        &ClassifyRequest {
+            app_dir: req.app_dir,
+            overrides: BundleOverrides {
+                bundle_id: req.bundle_id_override,
+                version: req.version_override,
+                build_number: req.build_number_override,
+            },
+            sdk: req.sdk,
+            host_target: req.host_target,
+            host_env: req.host_env,
+            development_host: Some(DevelopmentHost {
+                manifest: &verified.manifest,
+                part_pin: req.part_pin,
+            }),
+            keeps_secrets: false,
         },
-        sdk: req.sdk,
-        host_target: req.host_target,
-        host_env: req.host_env,
-        development_host: Some(DevelopmentHost {
-            manifest: &verified.manifest,
-            part_pin: req.part_pin,
-        }),
-        keeps_secrets: false,
-    })?;
+        preview,
+    )?;
+    let preview_setup = compiled
+        .map
+        .preview_setup()
+        .map(str::to_owned)
+        .zip(compiled.map.preview_setup_location());
+    if preview.is_some() && (preview_setup.is_none() || !compiled.classification.module_link) {
+        return Err(StampError::new("stamp.not-stampable", "A Swift preview needs setup and a provider supported by the Simulator module SDK. Restore the preview or restart exact dev."));
+    }
     let countdown = compiled
         .classification
         .grants
@@ -581,6 +612,7 @@ pub fn assemble_for_launch(
     let entitlements_path = req.out_dir.join("entitlements.plist");
 
     Ok(StampResult {
+        preview_setup,
         bundle_path,
         executable_path,
         entitlements_path,

@@ -443,7 +443,9 @@ than the beta still needs that reason answered.
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.
   Under the waiver of 2026-12-23 the owner released Swift provider tests
-  and an optional development data directory for Mac providers.
+  and an optional development data directory for Mac providers. The same
+  waiver covers Swift setup in a private folder for each named preview
+  on macOS and the iOS Simulator (LLP 1258.002 D2, LLP 1199 D3).
   The owner waiver of 2026-12-23 covers simulator development with
   local Swift providers and executable reuse across compatible Contract
   edits, including providers that import one Swift library, alone or

@@ -81,7 +81,7 @@ func empty(_ folder: URL) throws {
 
 Run `exact dev macos --preview "Three words"` and `exact dev macos --preview "Empty"` in separate terminals. Archive one word in the first window. Layout saves keep the two remaining words. Press `r` in that terminal to run setup again in a fresh folder. The second window stays empty. If setup throws, the terminal shows the error and the previous window stays open.
 
-The folder lasts until you quit the launcher. Omit `--data-dir` when using setup. Only the Mac launcher runs setup. The hostless verifier checks the declaration without running Swift, and app builds omit the fixture files.
+The folder lasts until you quit the launcher. Omit `--data-dir` when using setup. The [iOS Simulator](ios.md#seed-a-swift-preview) can run the same setup functions. The hostless verifier checks the declaration without running Swift, and app builds omit the fixture files.
 
 ## Window and system version
 
