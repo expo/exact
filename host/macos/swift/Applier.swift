@@ -146,7 +146,7 @@ extension SessionView {
     var readers: [() -> Void] = []
     let grid = PixelGrid(scale: textScale)
     let newScale = grid.scale != placementScale
-    let hasSurfaces = routeOwners.hasMounts || appHasDialogSurfaces(self)
+    let hasSurfaces = hasTemplates(snapshot) || routeOwners.hasMounts || appHasDialogSurfaces(self)
     var resnapRoots: [UInt32] = []
     func markScrollAncestors(_ ids: some Sequence<UInt32>) {
       var seen = Set<UInt32>()
@@ -1435,7 +1435,6 @@ private func applyBoxEdges(_: some NSView, _: UInt32) {}
 
 @inline(__always) private func beginMotionResults(_: some NSView) {}
 @inline(__always) private func bindMotionFill<T>(_: some NSView, _: UInt32, _: T) {}
-@inline(__always) private func macTemplateScale<T>(_: T, _: UInt32) -> CGFloat? { nil }
 private func zoomChild<T>(_: T, _: UInt32) -> Bool { false }
 private func retirePhotoZoom(_: some NSView) {}
 private func rememberPhotoZoom(_: some NSView, _: [UInt32]) {}

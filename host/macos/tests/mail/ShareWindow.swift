@@ -84,6 +84,7 @@ extension ExactMacAppDelegate {
       precondition(document.width <= 180 && document.height == 320, "\(document)")
     }
     checkReportTree()
+    window.colorSpace = .displayP3
     let report = press("reportButton").items
     precondition(report.count == 1)
     let picture = report[0] as! NSImage
@@ -105,6 +106,11 @@ extension ExactMacAppDelegate {
     func samples(_ name: String) -> [NSBitmapImageRep] {
       press(name).items.map { ($0 as! NSImage).representations.first as! NSBitmapImageRep }
     }
+    let artwork = host.views.values.compactMap { $0 as? SceneImageView }.filter {
+      $0.window == nil && $0.frame.size == CGSize(width: 40, height: 20)
+    }
+    precondition(artwork.count == 2)
+    until("report images") { artwork.allSatisfy { $0.currentImage != nil } }
     let darkSamples = samples("samples")
     window.appearance = NSAppearance(named: .aqua)
     let lightSamples = samples("samples")
@@ -113,7 +119,8 @@ extension ExactMacAppDelegate {
     for scale in 1...3 {
       let dark = darkSamples[scale - 1]
       let light = lightSamples[scale - 1]
-      precondition(dark.pixelsWide == 60 * scale && dark.pixelsHigh == 54 * scale)
+      precondition(
+        dark.pixelsWide == 60 * scale && dark.pixelsHigh == (scale == 3 ? 76 : 54) * scale)
       precondition(dark.colorSpace == .sRGB)
       func ink(_ x: Int, _ y: Int) -> CGFloat {
         dark.colorAt(x: x, y: y)!.redComponent
@@ -127,6 +134,26 @@ extension ExactMacAppDelegate {
       precondition(ink(10 * scale, 44 * scale) > 0.95)
       precondition(light.colorAt(x: 10 * scale, y: 44 * scale)!.redComponent < 0.05)
     }
+    let icons = host.views.values.compactMap { $0 as? SceneVectorView }
+    precondition(icons.count == 2)
+    func checkSpace(_ view: NSView) {
+      let image = view.layer!.contents as! CGImage
+      precondition(image.colorSpace?.name == CGColorSpace.sRGB)
+    }
+    checkSpace(host.views[find("total")!]!)
+    icons.forEach(checkSpace)
+    for (sample, dark) in [(darkSamples[2], true), (lightSamples[2], false)] {
+      let circle = sample.colorAt(x: 30, y: 192)!
+      precondition(circle.alphaComponent == 1 && circle.greenComponent < 0.05)
+      precondition(dark ? circle.redComponent > 0.95 : circle.blueComponent > 0.95)
+      let photo = sample.colorAt(x: 120, y: 192)!
+      precondition(
+        photo.alphaComponent == 1 && photo.redComponent > 0.95 && photo.blueComponent < 0.05)
+      // At 3× the 0.2-point inset leaves one pixel clear, even under an offset parent.
+      precondition(sample.colorAt(x: 0, y: 225)!.alphaComponent == 0)
+      precondition(sample.colorAt(x: 1, y: 225)!.greenComponent > 0.45)
+    }
+    window.colorSpace = .sRGB
     let item = press("previewReport").items.first as! NSPreviewRepresentingActivityItem
     var reportPreview: Data?
     _ = item.imageProvider?.loadObject(ofClass: NSImage.self) { object, _ in

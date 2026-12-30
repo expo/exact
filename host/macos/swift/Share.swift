@@ -1,6 +1,5 @@
 import AppKit
 
-@inline(__always) private func macTemplateScale<T>(_: T, _: UInt32) -> CGFloat? { nil }
 @inline(__always) private func macTemplatePixels<T>(_: T, _: UInt32, _: NSWindow, _: CGFloat)
   -> NSBitmapImageRep?
 { nil }

@@ -1,5 +1,7 @@
 import AppKit
 
+func hasTemplates(_: Snapshot) -> Bool { true }
+
 func macTemplateScale(_ scene: Snapshot, _ id: UInt32) -> CGFloat? {
   guard let site: ExactSceneSite = scene.row(id, .site), site.grouped_edges & 256 == 0
   else { return nil }
@@ -17,16 +19,22 @@ func macTemplateImageScale(_ scene: Snapshot, _ id: UInt32) -> CGFloat? {
   return nil
 }
 
+@MainActor private func captureScale(_ view: NSView) -> CGFloat? {
+  guard view.window == nil else { return nil }
+  var root = view
+  while let parent = root.superview { root = parent }
+  return root.layer?.value(forKey: "exactTemplateScale") as? CGFloat
+}
+
+@MainActor func macTemplateSpace(_ view: SceneIdentifiedView) -> CGColorSpace? {
+  captureScale(view) == nil ? nil : CGColorSpace(name: CGColorSpace.sRGB)
+}
+
 // Only template apps link this overload. Detached layers have no screen.
 @MainActor func macRasterScale(_ view: SceneIdentifiedView, _ backing: @autoclosure () -> CGFloat)
   -> CGFloat
 {
-  if view.window == nil {
-    var root: NSView = view
-    while let parent = root.superview { root = parent }
-    if let scale = root.layer?.value(forKey: "exactTemplateScale") as? CGFloat { return scale }
-  }
-  return macRasterScale(view as NSView, backing())
+  captureScale(view) ?? macRasterScale(view as NSView, backing())
 }
 
 @MainActor func macTemplatePixels(
@@ -53,7 +61,11 @@ func macTemplateImageScale(_ scene: Snapshot, _ id: UInt32) -> CGFloat? {
     child.subviews.forEach(prepare)
   }
   view.layer?.setValue(scale, forKey: "exactTemplateScale")
-  defer { view.layer?.setValue(nil, forKey: "exactTemplateScale") }
+  let previous = view.appearance
+  defer {
+    view.appearance = previous
+    view.layer?.setValue(nil, forKey: "exactTemplateScale")
+  }
   prepare(view)
   view.appearance = owner.effectiveAppearance
   host.refreshAppearances(in: scene.subtree([id]))

@@ -125,10 +125,13 @@ component App:
         Sample()
       template id="sample2" width=60 scale=2:
         Sample()
-      template id="sample3" width=60 scale=3:
-        Sample()
+      column margin-left=0.2:
+        template id="sample3" width=60 scale=3:
+          Sample()
+          Artwork()
       template id="sample4" width=60 scale=3:
         Sample()
+        Artwork()
       template id="empty" width=360:
         view height=0
       template id="oversized" width=4096 scale=2:
@@ -157,3 +160,11 @@ component Sample:
       view height=10 box-sizing="border-box" border-width=0.25 border-style="solid" border-color="light-dark(black, white)"
       text "H" height=24 font-size=18 color="light-dark(black, white)"
       image "symbol:sf/star.fill" alt="" width=20 height=20 color="light-dark(black, white)"
+
+component Artwork:
+  view:
+    row height=20:
+      svg width=20 height=20 viewBox="0 0 20 20" color="light-dark(blue, red)" fill="currentColor":
+        circle cx=10 cy=10 r=8
+      image "assets/sender.png" width=40 height=20 alt=""
+    view margin-left=0.2 width=5 height=2 background-color="green"
