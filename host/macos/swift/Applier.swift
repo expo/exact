@@ -23,7 +23,8 @@ extension Snapshot {
 // extents even when the container's own geometry did not change.
 func includeMacOwners(
   _ set: inout Set<UInt32>, _ placement: inout Set<UInt32>,
-  parent: (UInt32) -> Int64, node: (UInt32) -> ExactSceneNode?
+  parent: (UInt32) -> Int64, node: (UInt32) -> ExactSceneNode?,
+  refreshBoxName: (UInt32) -> Void = { _ in }
 ) {
   let shared = set.count > 1
   var (seekingButton, aboveButton) = (Set<UInt32>(), Set<UInt32>())
@@ -50,6 +51,7 @@ func includeMacOwners(
         {
           added.append(aid)
         }
+        if kind == SceneKind.box.rawValue && !set.contains(aid) { refreshBoxName(aid) }
         foundButton = foundButton || button
         if kind == SceneKind.scroll.rawValue || (pn.flags & SceneFlag.scrolls) != 0 {
           placement.insert(aid)
@@ -398,7 +400,13 @@ extension SessionView {
       addGlyphTextTouched(&set, revision)
       addMacEditorKeepers(&set, revision)
       addVectorTouched(&set, revision, snapshot)
-      includeMacOwners(&set, &placementSet, parent: snapshot.parent, node: snapshot.node)
+      includeMacOwners(&set, &placementSet, parent: snapshot.parent, node: snapshot.node) { id in
+        guard snapshot.hasTable(.authored), snapshot.role(id) != .none,
+          let box = views[id] as? SceneBoxView,
+          (snapshot.row(id, .label) as ExactSceneLabel?) == nil
+        else { return }
+        box.axLabel = snapshot.name(id)
+      }
       set.formUnion(unpaired)
       set.formUnion(macTokenFields(snapshot, set))
       // Even unchanged frames depend on the absolute pixel grid. A fractional
