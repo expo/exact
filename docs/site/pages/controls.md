@@ -497,7 +497,7 @@ See [Events](contract-grammar.md#events) for the names in `formats` and the othe
 
 ### Choose the keyboard type
 
-Set `inputmode` on an `input` to choose the on-screen keyboard: `"numeric"` for a number pad, `"decimal"` for a number pad with a decimal separator, `"tel"`, `"email"`, `"url"` or `"search"`. A string binding keeps the text as typed. `type="email"`, `type="tel"` and `type="url"` choose their keyboard themselves. On iOS, an editable `type="number"` input without `inputmode` requests the decimal pad, with a minus key above it unless `min` is zero or more. See the [number field recipe](../../@main/contract/reference/docs/recipes/number-field.md) for a number pad with a **Done** button.
+Set `inputmode` on an `input` to choose the on-screen keyboard: `"numeric"` for a number pad, `"decimal"` for a number pad with a decimal separator, `"tel"`, `"email"`, `"url"` or `"search"`. It only chooses the keyboard: the field takes every key that the keyboard shows, such as the comma beside the point on an Android number pad, and any pasted text. A string binding keeps the text as typed. `type="email"`, `type="tel"` and `type="url"` choose their keyboard themselves. On iOS, an editable `type="number"` input without `inputmode` requests the decimal pad, with a minus key above it unless `min` is zero or more. See the [number field recipe](../../@main/contract/reference/docs/recipes/number-field.md) for a number pad with a **Done** button.
 
 To edit a number, bind a text input with `inputmode="decimal"` to a state initialized with a number literal or declared as `number`. For a numeric field such as `bind=settings.speed`, initialize the record with its constructor or declare its type, as in `state settings: Settings = makeSettings()`.
 
@@ -692,11 +692,39 @@ Use `for`, `if` or `match` to change the list of options. Give each option a sta
 
 An option can have an empty value, as in `option "All rooms" value=""`, and a person can choose it again after another. On the web, the blank is a hidden, disabled `option` in front of yours, also with an empty value. A browser test that selects by the value `""` finds the blank and cannot choose it, so select your option by its label.
 
+On iOS, macOS and Android, a pop-up `select` with `align-self="flex-start"` in a column reserves room for its widest title after `text-transform`. Here the picker fits `STRASSE` even when it shows `AB`. The values stay `street` and `other`.
+
+```contract
+component App:
+  state choice = "other"
+  view:
+    column:
+      select align-self="flex-start" text-transform="uppercase" bind=choice aria-label="Street":
+        option "Straße" value="street"
+        option "ab" value="other"
+```
+
 In an iOS source build, a pop-up `select` reserves the width and height of its largest choices before the first frame. UIKit measures each title in the menu’s text size and layout direction. A second line appears only in the open menu. With a custom font size or a title that comes from live data, Exact estimates the size from the text. A wheel or a separate page of choices keeps its own layout.
 
 The closed `select` shows its choice on one line. If the choice is too wide, iOS makes it smaller at the accessibility text sizes, down to half, and then ends it with “…”. At the other sizes it ends with “…” at once. Keep the choices short, or put a longer explanation in a text below.
 
+On the web, WebKit browsers such as Safari ignore the `padding` and `border-radius` of a `select` until you write `appearance="none"`, which also removes the arrow. To match the other fields of your app, draw an arrow over the end and let presses through it:
+
+```contract
+component App:
+  state plan = "team"
+  view:
+    column padding=16:
+      row position="relative" align-items="center":
+        select bind=plan aria-label="Plan" appearance="none" flex-grow=1 height=48 padding-left=12 padding-right=36 border-radius=12 background-color="-exact-fill":
+          option "Free" value="free"
+          option "Team" value="team"
+        text "▾" aria-hidden=true position="absolute" right=14 pointer-events="none"
+```
+
 On Android, the choice stands at the start of the closed `select`, with a dropdown arrow in the same `color` at the end. Your `background-color`, border and corners keep the arrow. For the title in the middle without the arrow or the default fill, write `appearance="none"`.
+
+To change the options from state:
 
 ```contract
 component App:

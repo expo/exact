@@ -8,6 +8,8 @@ pub use exact_windows::clipboard::write_rgba;
 pub use exact_windows::launched_at_login;
 pub use exact_windows::modules::{Context, Fields, Json, Package, Sender, Service};
 use exact_windows::modules::{Services, SessionGrants, Target};
+#[cfg(feature = "reminders")]
+pub use exact_windows::reminders;
 /// The app's own window, and the shape that its page keeps.
 #[cfg(windows)]
 pub use exact_windows::{app_window, copy_screenshot, hold_shape, shaped};
