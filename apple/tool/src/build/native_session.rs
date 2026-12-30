@@ -48,6 +48,7 @@ pub struct Host {
     title_sizing: bool,
     scene_sizing: bool,
     host_visits: bool,
+    screen_orientation: bool,
 }
 
 /// Generated source for the host's build.
@@ -116,7 +117,7 @@ impl Host {
     /// The scene delegate calls `scheduleViewportUpdate()` on each mounted view
     /// when the interface orientation changes, even if the bounds stay the same.
     pub fn screen_orientation(mut self) -> Self {
-        self.hooks.owner.insets.opening_display = true;
+        self.screen_orientation = true;
         self
     }
 
@@ -155,8 +156,8 @@ impl Host {
         heading => "Use native headings.",
         text_styles => "Link the TEXT_STYLES implementation.",
         typography => "Use TypographyLabel for text.",
-        button => "Use native buttons. [Native hints](Self::native_hints) supply authored face overrides.",
-        field => "Compile Field.swift and KeyboardHost.swift.",
+        button => "Compile Button.swift and Control.swift. [Native hints](Self::native_hints) supply authored face overrides.",
+        field => "Compile Field.swift, KeyboardHost.swift and Control.swift.",
         padded_fields => "Use InsetTextField for fields with padding or borders.",
         spaced_fields => "Draw the letter spacing of one-line fields.",
         field_input => "Deliver edits from [fields](Self::field).",
@@ -191,11 +192,8 @@ impl Host {
         plan: &Plan,
         typography: bool,
     ) -> Result<(impl IntoIterator<Item = Need>, Commands, SwiftFlags)> {
-        super::wakelock::reject_unlinked_screen_readers(
-            plan,
-            self.hooks.owner.insets.opening_display,
-        )
-        .map_err(Failure::check)?;
+        super::wakelock::reject_unlinked_screen_readers(plan, self.screen_orientation)
+            .map_err(Failure::check)?;
         if exact_core_plan::page_motion::has_page_motion(plan) {
             return Err(Failure::check(
                 "Use `::view-transition-new` and `::view-transition-old` in a standalone UIKit app or remove both blocks from the embedded view.",
@@ -346,7 +344,9 @@ impl Host {
         need.text_styles = selection::text_styles(plan) || need_or_host(&need, |h| h.typography);
         need.heading = router || selection::heading(plan);
         need.scene_content = router || need_or_host(&need, |h| h.alerts);
-        need.accessibility = selection::accessibility(plan) || need_or_host(&need, |h| h.alerts);
+        need.accessibility = selection::accessibility(plan)
+            || exact_core_plan::atom_press(plan)
+            || need_or_host(&need, |h| h.alerts);
         need.appearance = need.select_appearance(plan, false, &mut sources)
             || host.select_appearance(plan, false, &mut sources)
             || exact_core_plan::uses_text_selection(plan);
@@ -445,7 +445,10 @@ impl Host {
         self.hooks.hrefs = selection::hrefs(plan);
         sources.swift(self.hooks.hrefs, "controls/LinkFeedbackControl");
         sources.swift(self.hooks.hrefs, "swift/Href");
-        sources.swift(self.hooks.hrefs, "swift/Control");
+        sources.swift(
+            self.hooks.hrefs && !self.hooks.button && !self.hooks.field,
+            "swift/Control",
+        );
         let (needs, commands, flags) = self.needs(plan, typography)?;
         let missing: Vec<_> = needs
             .into_iter()
@@ -563,6 +566,9 @@ impl Host {
                 (hooks.text_size_limit, "exact_text_size_limit"),
                 (selection::grouped_labels(plan), "exact_grouped_labels"),
                 (language, "exact_text_language"),
+                (selection::markdown_labels(plan), "exact_apple_markdown"),
+                (exact_core_plan::atom_faces(plan), "exact_inline_atoms"),
+                (exact_core_plan::atom_press(plan), "exact_atom_press"),
                 (hooks.text_line_ink, "exact_text_line_ink"),
                 (hooks.vertical_input, "exact_vertical_input"),
                 (hooks.list_rotors, "exact_list_rotors"),
@@ -723,6 +729,9 @@ impl Host {
             super::scroll_clip::emit(false, header, swift);
             files.swift(true, "clip/ScrollPaint");
         }
+        if selection::spoken_ranges(plan) {
+            files.group("", &["accessibility/SpokenText", "scene/SceneSpeech"]);
+        }
         if language {
             super::text_language::emit(false, header, swift);
         }
@@ -788,6 +797,7 @@ impl Host {
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);
         let native = hooks.hrefs
+            || exact_core_plan::atom_press(plan)
             || hooks.press_detail
             || hooks.paragraph_selection
             || receiver

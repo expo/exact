@@ -247,7 +247,12 @@ fn embedded_language_links_both_readers_with_the_archive() {
         (r#"text "Hello""#, false),
     ] {
         let bindings = styled_host().emit(&plan(view)).unwrap();
-        for file in ["TextLanguage.swift", "LabelLanguage.swift"] {
+        for file in [
+            "TextLanguage.swift",
+            "LabelLanguage.swift",
+            "SpokenText.swift",
+            "SceneSpeech.swift",
+        ] {
             assert_eq!(
                 bindings.required_sources.iter().any(|p| p.ends_with(file)),
                 linked
@@ -281,5 +286,51 @@ fn embedded_runs_require_their_host_services() {
             "{method}"
         );
         let _ = host_without("").emit(page).unwrap();
+    }
+}
+
+#[test]
+fn embedded_controls_already_supply_link_colour() {
+    let link = plan(r#"text "Terms" href="https://example.org/terms""#);
+    for host in [styled_host().button(), styled_host().field()] {
+        let files = host.emit(&link).unwrap().required_sources;
+        assert!(!files.iter().any(|p| p.ends_with("Control.swift")));
+    }
+}
+
+#[test]
+fn embedded_atom_rows_and_presses_match_the_archive() {
+    for pressed in [false, true] {
+        let handler = if pressed { "atompress=read" } else { "" };
+        let page = contract::compile(&format!(
+            r#"atom who link="who:"
+component App:
+  state name = ""
+  action read(e: AtomEvent):
+    name = e.source
+  view:
+    text "[Sam](who:1)" markup="markdown" atoms="who" atomFaces=[] {handler}
+"#
+        ))
+        .unwrap();
+        let bindings = styled_host().images().emit(&page).unwrap();
+        assert!(bindings.required_cfgs.contains(&"exact_apple_markdown"));
+        assert!(bindings.required_cfgs.contains(&"exact_inline_atoms"));
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_atom_press"),
+            pressed
+        );
+        for file in ["NativeInput.swift", "AtomControl.swift"] {
+            assert_eq!(
+                bindings.required_sources.iter().any(|p| p.ends_with(file)),
+                pressed,
+                "{file}"
+            );
+        }
+        if pressed {
+            assert!(refusals(super::Host::default(), &page)
+                .iter()
+                .any(|(name, _)| name == "accessibility"));
+        }
     }
 }
