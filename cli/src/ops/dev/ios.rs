@@ -381,7 +381,7 @@ pub(super) fn edit(bundle: &Path, selections: bool) -> Result<Vec<u8>> {
 }
 
 #[cfg(unix)]
-fn exchange(dir: &Path, bytes: &[u8], binary: bool) -> Result<Vec<u8>> {
+pub(super) fn exchange(dir: &Path, bytes: &[u8], binary: bool) -> Result<Vec<u8>> {
     use std::{
         io::{BufRead, BufReader, Write},
         os::unix::net::UnixStream,

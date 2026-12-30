@@ -510,6 +510,8 @@ pub(crate) fn isolate(manifest: &mut crate::Manifest) {
 pub struct PreviewLaunch {
     /// A Swift fixture relative to its module, and where the example names it.
     pub(crate) setup: Option<Box<(String, Span)>>,
+    /// A fixed instant belongs to the launch. Changing it starts a new sample.
+    pub now: Option<f64>,
     /// Validated overrides for the preview window.
     pub display: serde_json::Value,
 }
@@ -583,6 +585,11 @@ pub(crate) fn select(
     Ok((
         build_preview_file((&base, file), types.as_ref(), p),
         Box::new(PreviewLaunch {
+            now: p
+                .options
+                .iter()
+                .any(|option| option.name == "now")
+                .then_some(options.now),
             setup: options.setup,
             display,
         }),

@@ -548,6 +548,24 @@ pub const PAGE_LINKED: bool = match LINKS.data {
 #[path = "utc_offset.rs"]
 mod local;
 
+#[cfg(all(exact_preview_clock, exact_wall_clock))]
+fn preview_clock() -> Result<Option<f64>, &'static str> {
+    let executable = std::env::current_exe().map_err(|_| "cannot locate preview executable")?;
+    let root = executable.parent().ok_or("cannot locate preview bundle")?;
+    #[cfg(target_os = "macos")]
+    let root = root.join("../Resources");
+    match std::fs::read_to_string(root.join("preview.now")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err("cannot read preview.now"),
+        Ok(value) => value
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .map(Some)
+            .ok_or("invalid preview.now"),
+    }
+}
+
 #[cfg(any(exact_wall_clock, all(test, unix)))]
 pub fn wall_clock(
     facts: &mut exact_core_plan::host_facts::HostFacts,
@@ -563,6 +581,12 @@ pub fn wall_clock(
     let seconds =
         u64::try_from(now.tv_sec).map_err(|_| "the system date precedes the Unix epoch")?;
     let epoch = seconds as f64 * 1_000. + now.tv_nsec as f64 / 1_000_000.;
+    #[cfg(exact_preview_clock)]
+    let (epoch, seconds) = {
+        facts.preview_now = preview_clock()?;
+        let epoch = facts.preview_now.unwrap_or(epoch);
+        (epoch, (epoch / 1000.) as u64)
+    };
     let offset = local::utc_offset(seconds)?;
     #[cfg(target_vendor = "apple")]
     {

@@ -437,3 +437,119 @@ fn dev_preview_respects_the_string_table_read_limit() {
         .unwrap();
     assert_eq!(errors[0].id, "strings-table", "{errors:?}");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "opens AppKit and the Simulator named by EXACT_SIM"]
+fn preview_fixes_the_date_across_layout_edits_while_timers_run() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"org.example.review","name":"Review"}}"#,
+    )
+    .unwrap();
+    let source = r#"type Clock = { epochAtZero: number }
+component App:
+  resource clock = exactTime() as shape Clock
+  state sampled = 0
+  state tapped = false
+  state finished = false
+  action finish:
+    finished = true
+  action review:
+    tapped = true
+    motion("card", then=finish)
+  action sample:
+    sampled = clock.epochAtZero + performanceNow()
+  task timer mount:
+    every(100, sample)
+  view:
+    column padding=10:
+      text (sampled >= 1800000000000 ? "Due" : "Later")
+      text sampled.toString()
+      text "Layout" font-size=18
+      button "Review" testId="review" press=review
+      box id="card" width=48 height=48 opacity=(tapped ? 0 : 1) transition="opacity 200ms ease"
+      text (finished ? "Reviewed" : "Ready")
+
+preview "Before"(now=1799999999999):
+  App()
+
+preview "Due"(now=1800000000000):
+  App()
+
+preview "Live":
+  App()
+"#;
+    for (name, expected) in [
+        ("Before", Some(1799999999999.)),
+        ("Due", Some(1800000000000.)),
+        ("Live", None),
+    ] {
+        let entry = root.join("app.contract");
+        fs::write(&entry, source).unwrap();
+        let mut inputs = InputWatch::new(root);
+        let mut mac = MacosRunner::new(root.to_owned());
+        mac.preview = Some(name.into());
+        mac.launch(&mut inputs).unwrap();
+        let mut ios = IosRunner::new(root.to_owned());
+        ios.preview = Some(name.into());
+        let sim = std::env::var("EXACT_SIM").unwrap();
+        let host = ios.choose(Some(&sim), false, None).unwrap();
+        ios.stamp_and_launch(host).unwrap();
+        let request = |dir: &Path, message: &str| {
+            let reply = ios::exchange(dir, message.as_bytes(), false).unwrap();
+            serde_json::from_slice::<serde_json::Value>(&reply).unwrap()
+        };
+        let check = |dir: &Path, layout: u32, reviewed: bool| {
+            let start = std::time::Instant::now();
+            loop {
+                let display = ios::preview(dir, &json!(true)).unwrap();
+                let reply = request(dir, "{\"texts\":\"\"}\n");
+                let labels = reply["platformTexts"].as_array().unwrap();
+                let sampled = labels
+                    .iter()
+                    .find_map(|text| text.as_str()?.parse::<f64>().ok());
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs_f64()
+                    * 1000.;
+                if let Some(stamp) = sampled {
+                    let status = if stamp >= 1800000000000. {
+                        "Due"
+                    } else {
+                        "Later"
+                    };
+                    if expected.map_or((stamp - now).abs() < 10000., |time| stamp == time)
+                        && labels.contains(&json!(status))
+                        && (!reviewed || labels.contains(&json!("Reviewed")))
+                        && display["labels"]
+                            .as_array()
+                            .unwrap()
+                            .contains(&json!(layout))
+                    {
+                        break;
+                    }
+                }
+                assert!(start.elapsed().as_secs() < 10, "{name}: {reply} {display}");
+                thread::sleep(Duration::from_millis(50));
+            }
+        };
+        for dir in [
+            mac.listener.as_ref().unwrap().path(),
+            ios.listener.as_ref().unwrap().path(),
+        ] {
+            check(dir, 18, false);
+            let answer = request(dir, "{\"press\":\"review\"}\n");
+            assert!(answer["result"]["Ok"].is_object(), "{answer}");
+            check(dir, 18, true);
+        }
+        fs::write(&entry, source.replace("font-size=18", "font-size=19")).unwrap();
+        mac.reload(&mut inputs).unwrap();
+        ios.reload(None).unwrap();
+        check(mac.listener.as_ref().unwrap().path(), 19, false);
+        check(ios.listener.as_ref().unwrap().path(), 19, false);
+    }
+}

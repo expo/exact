@@ -112,7 +112,11 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
                 Some("links.rs"),
             );
             assert!(!args.iter().any(|a| a.contains(DYNAMIC)), "{args:?}");
-            for cfg in [IOS_DEVELOPMENT, "exact_core_development"] {
+            for cfg in [
+                IOS_DEVELOPMENT,
+                "exact_core_development",
+                "exact_preview_clock",
+            ] {
                 assert_eq!(args.iter().any(|a| a.contains(cfg)), development, "{cfg}");
             }
         }
@@ -128,6 +132,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         SELECTS,
         DYNAMIC,
         IOS_DEVELOPMENT,
+        "exact_preview_clock",
         "exact_typography",
         "exact_pointer_samples",
         "exact_split_detail_bar",
