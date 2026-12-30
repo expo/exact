@@ -261,7 +261,7 @@ pub(super) fn live_material(
             crate::control_emission::choose(blur, "data-exact-blur", "data-exact-material");
         super::script_attribute(attribute, &name)
     } else {
-        "...{}".into()
+        String::new()
     })
 }
 

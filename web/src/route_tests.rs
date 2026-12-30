@@ -905,3 +905,31 @@ routes nav:
     assert_eq!(one.matches("more than ten").count(), 1, "{one}");
     assert_eq!(page(4), one);
 }
+
+#[test]
+fn a_lone_retained_row_gets_its_arm_frame_without_an_extra_call() {
+    // Eight routes let a page load its views in modules, where every branch has a function.
+    let routes: String = (1..8)
+        .map(|i| format!("  tab other{i} \"/other/{i}\"\n"))
+        .collect();
+    let source = format!("routes nav:\n  tab home \"/\"\n{routes}")
+        + r#"component App:
+  state visible = true
+  action flip:
+    visible = !visible
+  view:
+    main:
+      button "Toggle" press=flip
+      for name, i in ["A", "B"] key=name:
+        if visible:
+          text `${name} ${i}`
+"#;
+    let (_temp, mut request) = regressions_tests::fixture(&source);
+    request.development = false;
+    let site = prepare(&request).unwrap();
+    assert!(site.files.iter().any(|(name, bytes)| {
+        name.starts_with("regions/")
+            && std::str::from_utf8(bytes)
+                .is_ok_and(|script| script.contains("(s0?[kept('n3',k,[items],j"))
+    }));
+}

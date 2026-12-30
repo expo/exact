@@ -705,9 +705,14 @@ pub(super) fn fields(
     scope: &Scope,
     id: usize,
     level: Option<usize>,
+    own_site: bool,
     attrs: &[String],
 ) -> String {
-    let key = level.map_or_else(|| format!("'n{id}'+k"), |i| format!("'n'+s[{i}]+k"));
+    let key = match level {
+        Some(i) => format!("'n'+s[{i}]+k"),
+        None if own_site => "_+k".to_owned(),
+        None => format!("'n{id}'+k"),
+    };
     let attrs = attrs.join(",");
     if scope.shared_press && attrs.is_empty() {
         let empty = census.view_functions.constant("Object.freeze({})", None);
