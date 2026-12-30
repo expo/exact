@@ -35,6 +35,33 @@ pub struct RenderedWorld {
     record_seq: u64,
 }
 
+#[cfg(feature = "models")]
+impl Sides {
+    /// Publish the session's reserved places to this Apple mount before wrapping the world.
+    pub fn install_models(
+        &self,
+        world: &mut GameHostedWorld,
+        uploads: exact_game_session::Uploads,
+    ) -> Result<(), Refusal> {
+        let models = world.models(uploads, self.draw.clone())?;
+        self.status
+            .models
+            .set(Box::new(models))
+            .map_err(|_| Refusal("install model places once per mount".into()))
+    }
+}
+
+#[cfg(feature = "models")]
+impl crate::WorldSession {
+    /// A worker handle for this mount. Closing the world disconnects outstanding replies.
+    pub fn models(&self) -> Option<exact_game_hosted::Models> {
+        if !self.ready() || self.ended() {
+            return None;
+        }
+        self.status.models.get().map(|models| (**models).clone())
+    }
+}
+
 impl RenderedWorld {
     /// Wrap a real rendered [`exact_game_hosted::HostedWorld`] and return a
     /// [`Made<AppleDeviceEvent>`] ready for `apple/world`'s frame thread.

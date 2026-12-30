@@ -142,6 +142,8 @@ fn report_write(
 /// (A14). The session owns it, so a save outlives the frame thread that wrote it.
 #[derive(Default)]
 pub(crate) struct Status {
+    #[cfg(feature = "models")]
+    pub(crate) models: std::sync::OnceLock<Box<exact_game_hosted::Models>>,
     pub(crate) ready: AtomicBool,
     /// Odd while Shake is bound. Rebinding invalidates queued callbacks.
     pub(crate) shake_generation: AtomicU32,

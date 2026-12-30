@@ -373,6 +373,11 @@ impl Kept {
 impl Status {
     fn mark_ready(&self, wake: &dyn Fn()) {
         self.ready.store(true, Ordering::SeqCst);
+        #[cfg(feature = "models")]
+        if self.models.get().is_some() {
+            wake();
+            return;
+        }
         // The view may already have drained construction wakes, before input was ready.
         if self.wants_gamepad.load(Ordering::SeqCst)
             || self.shake_generation.load(Ordering::SeqCst) % 2 == 1

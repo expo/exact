@@ -22,6 +22,28 @@ pub struct Models {
 }
 
 impl Models {
+    /// Read a converted bundle on a worker, stopping one byte past the app's limit.
+    /// A failed read leaves the current model and the frame inbox untouched.
+    pub fn read_model(
+        &self,
+        place: &str,
+        reader: impl std::io::Read,
+        limit: usize,
+    ) -> Result<Receiver<Result<bool, String>>, Refusal> {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        reader
+            .take((limit as u64).saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(|why| Refusal(format!("could not read the model: {why}")))?;
+        if bytes.len() > limit {
+            return Err(Refusal(format!(
+                "the model exceeds {limit} bytes; load a smaller bundle"
+            )));
+        }
+        self.load_model(place, bytes)
+    }
+
     /// Move one converted bundle to the frame thread. The receiver gives true
     /// after encoding the picture, or the session's refusal in words.
     pub fn load_model(
