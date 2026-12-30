@@ -87,6 +87,16 @@ impl Session {
         {
             wire_flags = crate::material::tab_flags(&self.engine, &self.snapshot, id, wire_flags);
         }
+        // The bare-field bit carries the axis on groups and release-only on their members.
+        #[cfg(exact_focus_groups)]
+        if (ax & state::VERTICAL != 0 || n.flags & flag::KEYCAPTURE != 0)
+            && match self.snapshot.role(id) {
+                Some(Role::Toolbar | Role::Tablist) => ax & state::VERTICAL != 0,
+                _ => n.flags & flag::KEYCAPTURE != 0,
+            }
+        {
+            wire_flags |= FLAG_FIELD_BARE;
+        }
         for &(src_bit, dst_bit) in &[
             (state::SELECTED, FLAG_AX_SELECTED),
             (state::CHECKED, FLAG_AX_CHECKED),

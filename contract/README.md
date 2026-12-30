@@ -29,3 +29,28 @@ cargo run --locked -p contract -- build apps/caltrain/app.contract -o target/cal
 Both apps use Rust data sources. The ambient TypeScript checker, package-specific
 integration suites, editor grammar checks and host drives return with their
 feature inputs. Self-contained compiler and design-tool tests remain runnable.
+
+## Measuring compile work
+
+On macOS, run the cost check from the repository root.
+
+```sh
+cargo test --locked -p contract --test compile_cost -- --test-threads=1 --nocapture
+```
+
+For each app, compare the lowest of the five warm instruction counts on
+the `seed=false` line with its ceiling in
+[`compile-cost.toml`](cli/tests/compile-cost.toml). The `seed=true` run
+compiles twice and must exceed the ceiling for every app.
+
+To profile Duo Lab, sample the test process during the eight seconds it
+spends compiling the app.
+
+```sh
+cargo test --locked -p contract --test compile_cost -- --ignored profile_duo
+```
+
+To separate app growth from compiler work, measure both versions of the
+app with one compiler that accepts both. Then hold the app fixed and
+compare compilers on the same machine. Compare the emitted plans byte
+for byte after an optimization.

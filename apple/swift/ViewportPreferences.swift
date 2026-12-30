@@ -15,8 +15,10 @@ func viewportPreferences(_ view: SessionView) -> UInt32 {
   if UIAccessibility.isVoiceOverRunning { bits |= 1 << 18 }
   if colorDifferentiation(view)?.isOn == true { bits |= 1 << 19 }
   if visibleBorders(view)?.isOn == true { bits |= 1 << 20 }
-  return bits
+  return previewPreferences(view, bits)
 }
+
+@inline(__always) private func previewPreferences(_: some UIView, _ bits: UInt32) -> UInt32 { bits }
 
 /// A setting that an app links only when it reads the field.
 struct LinkedSetting {
