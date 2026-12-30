@@ -815,6 +815,15 @@ const CONTROL_REPAIR: &str = "use a styled pressable toggle/control or target `m
 fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     let mut refusals = Vec::new();
     refusals.extend(keyboard_context_refusal(plan));
+    if has_world {
+        if let Some((key, message)) = classify::unlinked_template(plan) {
+            refusals.push(IosAdmissionRefusal {
+                key: Some(key.into()),
+                message: message.into(),
+                ..Default::default()
+            });
+        }
+    }
     // Keep the more specific guidance for controls refused by the scene catalogue.
     let mut catalogued = BTreeSet::new();
     for r in selection::kind_refusals(plan, canvas || has_world) {

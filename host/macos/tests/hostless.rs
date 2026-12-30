@@ -708,10 +708,10 @@ fn macos_video_origin_image_schema_back_and_dialog_regressions_hold() {
         sel_img.archive_plan.images,
         sel_img.archive_plan.tier2,
     );
-    let build_rs = include_str!("../src/build.rs");
+    let job = include_str!("../src/swift_job.rs");
     assert!(
-        build_rs.contains("selected.typography || selected.archive_plan.images"),
-        "build.rs must pass effective typography flag matching core_product.rs"
+        job.contains("selected.typography || selected.archive_plan.images"),
+        "the scene header must use the same typography flag as core_product.rs"
     );
     assert!(
         rust_match_h.contains("ExactSceneTextStyle"),

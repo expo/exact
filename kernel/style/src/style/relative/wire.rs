@@ -40,6 +40,7 @@ pub fn decode(style: &mut StyleProps, r: &mut Reader<'_>) -> Result<(), DecodeEr
             8 => Unit::System,
             9 => Unit::Concentric,
             10 => Unit::LineGap,
+            11 => Unit::ScaledFont(r.u8()?),
             4 => Unit::Ramp(r.u8()?),
             5 => Unit::TextStyleAtMost(r.u8()?),
             6 => Unit::Viewport(
@@ -59,12 +60,14 @@ pub fn decode(style: &mut StyleProps, r: &mut Reader<'_>) -> Result<(), DecodeEr
             Unit::System if n == 1.0 => crate::spacing::NAME.into(),
             Unit::Concentric => format!("max({num}px, -exact-concentric)"),
             Unit::LineGap => format!("-exact-gap({num}px)"),
-            Unit::TextStyle(i) | Unit::TextStyleAtMost(i) => {
+            Unit::TextStyle(i) | Unit::TextStyleAtMost(i) | Unit::ScaledFont(i) => {
                 let name = crate::TEXT_STYLES
                     .get(usize::from(i))
                     .ok_or(DecodeError::InvalidRelativeLength)?
                     .name;
-                if matches!(unit, Unit::TextStyleAtMost(_)) {
+                if matches!(unit, Unit::ScaledFont(_)) {
+                    format!("-exact-scaled({num}px, -exact-{name})")
+                } else if matches!(unit, Unit::TextStyleAtMost(_)) {
                     format!("min(-exact-{name}, {num}px)")
                 } else {
                     format!("-exact-{name}")
@@ -98,6 +101,7 @@ pub(super) mod tests {
             "2em",
             "-exact-title1",
             "min(-exact-body, 20px)",
+            "-exact-scaled(20.5px, -exact-title2)",
             "3vmin",
             "15cqw",
             "clamp(28px, 15cqw, 96px)",

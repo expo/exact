@@ -461,6 +461,20 @@ A platform's file can also `use` a package that the other files do not. List the
 
 To test a platform's own file, [run the tests as that platform](testing.md#run-the-tests-as-another-platform).
 
+**Share a glass background between two buttons.** On iOS 26 and macOS 26 or later, put the glass on the row around Previous and Next. Give More its own glass outside that row. Both gaps can then be the same size.
+
+```text
+row flex-direction=direction gap=space:
+  row flex-direction=direction gap=space backgroundMaterial="glass" border-radius=999 glassInteractive=true:
+    button "Previous" buttonStyle="plain" press=prev disabled=(at == 0) width="5.5rem" height=44
+    button "Next" buttonStyle="plain" press=next width="5.5rem" height=44
+  button "More" buttonStyle="glass" press=more width="5.5rem" height=44
+```
+
+Set `direction` to `"row"` or `"column"` and `space` to a gap in points, such as `8` or `12`. The two plain buttons keep separate actions. Disabling Previous leaves the background in place. Giving each button `buttonStyle="glass"` would draw another surface under each label.
+
+On a container, `glassGroup=12` asks the system to blend nearby glass surfaces with a spacing of 12 points. It cannot select a pair by name. A native glass button can stay separate even within that spacing. On iOS 26.5, More stayed separate at both gaps when we added `glassGroup=12` to the outer row. Other hosts and earlier system versions do not provide this native glass effect.
+
 ## Publish a value to a web stylesheet
 
 Declare a [CSS custom property](https://www.w3.org/TR/css-variables-1/) on a built-in element that takes styles. On an SVG, put it on `svg` itself. Shapes inside it cannot declare one. On an app-owned native view such as `map-view`, `--accent` is a module prop.
@@ -532,9 +546,22 @@ component App:
       text "Cut"
 ```
 
-All five hosts draw the button's `light-dark()` background under a pointer. A tap on a touchscreen leaves the resting colour in place. You don't need a [`hover` action](interactions.md#gestures-and-pointer-events). Only the web draws the outline in this `:focus-visible` block. Linux draws a `:focus-visible` look of the rows in the table below, and shows GTK's own focus ring too.
+All five hosts draw the button's `light-dark()` background under a pointer. A tap on a touchscreen leaves the resting colour in place. You don't need a [`hover` action](interactions.md#gestures-and-pointer-events). Only the web draws the outline in this `:focus-visible` block. macOS and Linux keep the system focus ring when you change the background.
 
 On Android and Linux, `:hover` shows while a pointer is over the element or anything inside it, and none of your app's code runs for it. On Android the pointer is a mouse, a trackpad or a stylus, so a tap never leaves the look on. The look follows the content: when a list scrolls under a still pointer, the row that arrives takes it. A disabled element doesn't show one. While the element is pressed, its `:active` rows go over its `:hover` rows. On Linux, `:focus-visible` rows go between the two.
+
+On macOS, press Tab or Shift-Tab to move to a custom button or focusable tile. Each property in the box’s `:focus-visible` block overrides the same property in `:hover`. Enable Keyboard Navigation in System Settings or set `host.macos.keyboardNavigation` to `true` to include ordinary buttons. The focus style disappears while another window has the keyboard. Pressing any mouse button in the window clears the look even when the control keeps focus. While you hold the button down, `:active` overrides `:hover`. The background takes the same colours as `:hover`. This button turns blue under the pointer and gold on keyboard focus.
+
+```contract
+button appearance="none" press=openCard padding=12:
+  background-color="light-dark(#e5e7eb, #1c1f24)"
+  :hover:
+    background-color="light-dark(#9ac6ff, #264160)"
+  :focus-visible:
+    background-color="light-dark(#facc15, #854d0e)"
+    scale=1.02
+  text "Open card"
+```
 
 On Linux, `:focus-visible` shows on an element that took the focus after a key, such as Tab, and not after a click. A text field shows it for any focus, as on the web.
 
@@ -549,7 +576,8 @@ On the web, Android and Linux it changes at once unless the element has a [`tran
 | `:hover` with `color` or `border-color` | Yes | Not yet | Not yet | Yes | Yes |
 | `:hover` with `box-shadow` or `outline` | Yes | Not yet | Not yet | Not yet | Not yet |
 | `:hover` with `#name:`, a child's rows | Yes | Not yet | Not yet | Yes | Yes |
-| `:focus-visible` with `background-color`, `color`, `border-color`, `opacity` or `scale`, or with `#name:` | Yes | Not yet | Not yet | Not yet | Yes |
+| `:focus-visible` with `background-color`, `opacity` or `scale` | Yes | Not yet | Yes, with the same colour limits as `:hover` | Not yet | Yes |
+| `:focus-visible` with `color`, `border-color` or `#name:` | Yes | Not yet | Not yet | Not yet | Yes |
 | `:focus-visible` with `box-shadow` or `outline` | Yes | Not yet | Not yet | Not yet | Not yet |
 | `:active` with `background-color` | Yes | Yes | Yes | Yes | Yes |
 | `:active` with `opacity` or `scale` | Yes | Yes | Yes | Yes | Yes |
@@ -811,6 +839,18 @@ On iOS, macOS and Linux, `exact check` refuses any other image there, and a marg
 ## Font sizes
 
 A plain number, such as `font-size=14`, is the same size on every host and ignores the reader's text size. A size in `rem` follows it, where the host has one. `1rem` is the platform's body size: 16 on the web and Android, 17 on iOS and 13 on macOS, before the reader changes it. The same `rem` text is therefore smaller on a Mac, like the text of other Mac apps. To set a floor, write `font-size="max(14px, 0.875rem)"`. That is never smaller than 14 and grows with the reader's text size. On iOS it starts at 14.9.
+
+To give a face a base size and a reference text style on iOS and macOS, write a positive `px` length and the style name in `-exact-scaled()`.
+
+```contract
+component App:
+  view:
+    column:
+      text "東京駅" font-family="HiraginoSans-W3, serif" lang="ja" font-size="-exact-scaled(20px, -exact-title2)"
+      text "駅前" font-family="HiraginoSans-W3, serif" lang="ja" font-size="-exact-scaled(21px, -exact-headline)"
+```
+
+On iOS these labels measure 20 and 21 points at Large and 29 and 32 points at the first accessibility size. Changing the text size remeasures both labels. The reference style supplies only the scaling curve. The face keeps its weight and line metrics, and a fallback face gets the same point size. On macOS the labels keep their base sizes. For other targets use a fixed size or a named style such as `font-size="-exact-title2"`.
 
 `exact check` for the web, iOS or Android warns once when most of an app's text sizes, and at least 10, are plain numbers (`lower-fixed-text`). It names the first one. A size that has to stay, as in a badge of a fixed width, can say so with `font-size="14px"`.
 
@@ -1128,7 +1168,7 @@ SwiftUI measures from the letters, so these points do not include the space that
 
 Exact has these numbers in a table, read from iOS 27.0 and macOS 27.2. They change with a release of Exact, not with the user's system.
 
-- Text without a text style, or with a `line-height` of its own, stands 0 points below other text. A SwiftUI `Text` without a font has the body style, so write `font="-exact-body"` for the same distance.
+- On iOS, text without a font declaration uses the spacing of `-exact-body` and keeps its font’s natural line height. On macOS, it stands 0 points below other text. Write `font="-exact-body"` for body spacing on both platforms. A numeric `font-size` or an explicit `line-height` gives a distance of 0 points below other text.
 - Text with a height counts as a box that is not text. Text with padding or a border counts as one on the side that has it.
 - A nested `column` or `row` shows its neighbors what it contains, as SwiftUI's stacks do. A `column` shows its first box above and its last box below. A `row` of only text counts as its largest text. A `row` with text beside another box stands from a box as its text does, and from text as a box does. A stack counts as a box too when it has a height, wraps, grows in its column or has nothing in it. With padding or a border it counts as one on that side.
 - The distance adds to the margins of the two boxes. A box with `display="none"` or `position="absolute"` takes none.

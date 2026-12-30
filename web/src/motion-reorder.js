@@ -9,6 +9,8 @@ function bindReorder(w, root) {
   const ids = new Map(), values = [null], preview = new Map();
   const steps = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
   let drag, frame = 0, dirty, last;
+  // Rows can move under a held one without a scroll.
+  const changes = new MutationObserver(()=>{dirty=true;});
 
   function intern(value) {
     if (!ids.has(value)) ids.set(value, values.push(value)-1);
@@ -32,6 +34,7 @@ function bindReorder(w, root) {
     if (!drag) return;
     cancelAnimationFrame(frame);
     frame = 0;
+    changes.disconnect();
     clear();
     if (drag.pressed !== undefined) {
       if (drag.pressed === null) drag.grip.removeAttribute('aria-pressed');
@@ -159,9 +162,10 @@ function bindReorder(w, root) {
     const lists = group ? root.querySelectorAll('[data-reordergroup]') : [from];
     for (const n of lists) {
       if (!n.$reorderdrop || (n.dataset.reordergroup || '') !== group || !n.id || n.closest('[inert]')) continue;
+      const rail = [...n.children].find(el=>el._windowRail);
+      changes.observe(/*sections{*/drag.card || /*}else{*//*}sections*/rail || n, {childList:true});
       /*tiles{*/if (drag.grid) return drag.grid.measure(n, [...n.children]/*exits{*/.filter(el=>!('exactLeaving' in el.dataset))/*}else{*//*}exits*/);
-      /*}else{*//*}tiles*/const rail = [...n.children].find(el=>el._windowRail);
-      if (!n.getClientRects().length) continue;
+      /*}else{*//*}tiles*/if (!n.getClientRects().length) continue;
       const box = n.getBoundingClientRect(), rows = /*sections{*/drag.card ? [...drag.card.children].filter(row=>row.firstElementChild?.dataset.reorderfor===named(n)) : /*}else{*//*}sections*/[...(rail || n).children];
       const top = box.y + n.clientTop;
       w.m_order_list(intern(n), group ? 1 : 0, rail ? /*widgets{*/rail._windowSize ?? /*}else{*//*}widgets*/rows[0]?.getAttribute('aria-setsize') ?? 0 : rows.length,
@@ -184,6 +188,21 @@ function bindReorder(w, root) {
       preview.set(el,animation);
     }
   }
+  const scrolls = (el, overflow) => overflow==='auto' || overflow==='scroll' || el===document.scrollingElement && overflow==='visible';
+  // A key can move the row past an edge. Scroll the innermost viewport
+  // that hides it just far enough to show it.
+  function follow(to) {
+    const row=drag.row.getBoundingClientRect();
+    const past=(start,end,size)=>Math.min(start,Math.max(0,end-size));
+    for (let el=to; el; el=el.parentElement) {
+      const box=el===document.scrollingElement ? {left:0,top:0} : el.getBoundingClientRect();
+      const style=getComputedStyle(el), {scrollLeft,scrollTop}=el;
+      const x=box.left+el.clientLeft, y=box.top+el.clientTop;
+      el.scrollBy({left:scrolls(el,style.overflowX) ? past(row.left-x,row.right-x,el.clientWidth) : 0,
+        top:scrolls(el,style.overflowY) ? past(row.top-y,row.bottom-y,el.clientHeight) : 0,behavior:'instant'});
+      if (scrollLeft!==el.scrollLeft || scrollTop!==el.scrollTop) return drag.moved=dirty=true;
+    }
+  }
   // Scroll the innermost viewport with room in each direction. Moving
   // away from an edge stops it, even if the pointer stays in its band.
   function edgeScroll(to, dt) {
@@ -201,9 +220,8 @@ function bindReorder(w, root) {
         /*}else{*//*}tiles*/drag.y-(page ? 0 : box.top+el.clientTop);
       if (x<0 || x>width || y<0 || y>height) continue;
       const style=getComputedStyle(el);
-      const allowed=overflow=>overflow==='auto' || overflow==='scroll' || page && overflow==='visible';
-      let dx=scrollX && allowed(style.overflowX) ? w.m_order_scroll(x,width,dt) : 0;
-      let dy=scrollY && allowed(style.overflowY) ? w.m_order_scroll(y,height,dt) : 0;
+      let dx=scrollX && scrolls(el,style.overflowX) ? w.m_order_scroll(x,width,dt) : 0;
+      let dy=scrollY && scrolls(el,style.overflowY) ? w.m_order_scroll(y,height,dt) : 0;
       if (dx*drag.directionX<0) dx=0;
       if (dy*drag.directionY<0) dy=0;
       if (!dx && !dy) continue;
@@ -237,7 +255,7 @@ function bindReorder(w, root) {
     /*}else{*//*}sections*/if (!root.contains(grip) || key(row)!==item || grip.dataset.reorderfor!==named(from) ||
         (from.dataset.reordergroup||'')!==group || grip.closest('[inert],:disabled:not(fieldset),[aria-disabled="true"]')) return stop();
     /*tiles{*/if (drag.grid && kind===0 && drag.pointer!=null) edgeScroll(from,performance.now()/1000-last);
-    /*}else{*//*}tiles*/if ((dirty || kind===3 || kind===9) && !measure()) return stop();
+    /*}else{*//*}tiles*/if ((dirty || kind>2) && !measure()) return stop();
     const now = performance.now()/1000;
     const count = /*tiles{*/drag.grid ? drag.grid.step(kind,now,e) : /*}else{*//*}tiles*/w.m_order_sample(kind,intern(row),e?.clientX??0,e?.clientY??0,now);
     if (count===0) return stop();
@@ -255,6 +273,8 @@ function bindReorder(w, root) {
     if (drag.pressed === undefined) {
       drag.pressed = grip.getAttribute('aria-pressed');
       grip.setAttribute('aria-pressed','true');
+      // A windowed list keeps the row that has focus, also when it scrolls away.
+      grip.focus({preventScroll:true});
     }
     /*tiles{*/if (drag.grid) drag.grid.draw(data);
     else {
@@ -269,7 +289,19 @@ function bindReorder(w, root) {
       /*tiles{*/if (!drag.grid) /*}else{*//*}tiles*/edgeScroll(to,now-last);
       last=now;
     }
-    if (!frame) frame=requestAnimationFrame(()=>{frame=0;if (drag) sample(0);});
+    if (!frame) frame=requestAnimationFrame(()=>{
+      frame=0;
+      const next=!drag.moved && drag.keys.shift() || 0;
+      drag.moved=false;
+      sample(next);
+    });
+    // Viewports nest, and one that snaps might never settle.
+    for (let i=0; kind>4 && i<4 && drag && follow(to); i++) sample(0);
+  }
+  // After a scroll a windowed list mounts its rows in the next frame. A key waits for them.
+  function press(kind) {
+    if (drag.moved || drag.keys.length) drag.keys.push(kind);
+    else sample(kind);
   }
   function begin(e, kind) {
     const grip=e.target.closest('[data-reorderfor]');
@@ -292,7 +324,7 @@ function bindReorder(w, root) {
     e.stopPropagation();
     e.preventDefault();
     w.m_order_reset(matchMedia('(prefers-reduced-motion:reduce)').matches);
-    drag={grip,row,from,/*sections{*/section,card,/*}else{*//*}sections*/item:key(row),group:from.dataset.reordergroup||'',width:row.getBoundingClientRect().width,pointer:e.pointerId};
+    drag={grip,row,from,/*sections{*/section,card,/*}else{*//*}sections*/item:key(row),group:from.dataset.reordergroup||'',width:row.getBoundingClientRect().width,pointer:e.pointerId,keys:[]};
     /*tiles{*/if (!drag.card && from.dataset.exactList!=='true') drag.grid = tileGrid(drag,e);
     /*}else{*//*}tiles*/last=performance.now()/1000;
     dirty=true;
@@ -319,8 +351,8 @@ function bindReorder(w, root) {
     e.stopPropagation();
     e.preventDefault();
     if (e.key==='Escape') stop();
-    else if (steps.includes(e.key)) sample(5+steps.indexOf(e.key));
-    else if (!e.repeat && (e.key===' ' || e.key==='Enter')) sample(9);
+    else if (steps.includes(e.key)) press(5+steps.indexOf(e.key));
+    else if (!e.repeat && (e.key===' ' || e.key==='Enter')) press(9);
   });
   on(root,'focusout',e=>{if (e.target===drag?.grip && drag.pointer==null) stop();});
   on(root,'scroll',()=>{dirty=true;});

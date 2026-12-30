@@ -270,19 +270,26 @@ On iOS 16 and later, `button "Done" toolbarPlacement="pinned-trailing" press=don
 
 On iOS 27.1 or later, give a header or bottom toolbar button `-exact-bar-axis="horizontal-only"` to hide it when no horizontal bar is available, or `"vertical-preferred"` to favor the side bar. `"automatic"` restores the default.
 
-To let iOS collapse related header buttons into one menu when space is short, put them in a named group. The menu takes its title from the `aria-label`:
+In a route’s native header on iOS and macOS, put related buttons in a named row. When space is short, the system can replace the buttons with one menu named by the row’s `aria-label`.
 
 ```text
 header:
   h2 "Article"
   row role="group" aria-label="Text size":
-    button "Smaller" press=smaller
+    button "Smaller" disabled=(size <= 12) press=smaller
+    button "Reset" press=resetSize
     button "Larger" press=larger
 ```
 
+On macOS the buttons share a segmented control. Each press runs one action and leaves no segment selected. Smaller stays disabled at the minimum size, even in the toolbar’s overflow menu. AppKit uses the highest visibility priority among the buttons for the whole group.
+
 Add `toolbarPlacement="menu"` to the `row` to show the menu at every width. Write this value and the `aria-label` as literals. Put only action buttons directly in the group, without an `if` or `for` around them.
 
-The other hosts refuse `toolbarPlacement="menu"`. On macOS, Android, Linux and the web, use a button with a `popovertarget` that opens a menu. Windows refuses that menu too, so keep the buttons in the group without `toolbarPlacement` there.
+On macOS, the buttons stay separate if the row contains a link, a button with `contextPopover` or a button showing a `progress` spinner. To keep the group compact, move those items outside the row. Put a Return-default button directly in the header.
+
+Inside a native `role="menu"`, use the same named row without `toolbarPlacement` to [make a submenu](interactions.md#open-a-submenu).
+
+The other hosts refuse `toolbarPlacement="menu"`. On Android, Linux and the web, use a button with a `popovertarget` that opens a menu. Windows refuses that menu too, so keep the buttons in the group without `toolbarPlacement` there.
 
 On iOS, the buttons of a toolbar row at the end of the route become the platform's bottom toolbar. Put an `input type="search"` between them to choose where search goes:
 

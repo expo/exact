@@ -205,7 +205,7 @@ fn only_copy_sources_use_the_clipboard_limits() {
 }
 
 #[test]
-#[ignore = "builds two generated Windows programs with Cargo"]
+#[ignore = "builds generated Windows programs with Cargo"]
 fn generated_clipboard_programs_compile_with_and_without_a_surface() {
     let source = contract::root::checkout();
     let root = source.join("modules/packages/clipboard/tests/image");
@@ -216,18 +216,19 @@ fn generated_clipboard_programs_compile_with_and_without_a_surface() {
     for file in ["Cargo.lock", "rust-toolchain.toml"] {
         fs::copy(source.join(file), dir.join(file)).unwrap();
     }
-    for surface in [None, Some([1; 32])] {
+    for (surface, capture) in [(None, false), (Some([1; 32]), false), (Some([1; 32]), true)] {
         let (files, manifest) = super::program(
             (&stage, false),
             &source,
             package.runner,
             "picture",
             &[],
-            surface,
+            surface.map(|digest| (digest, capture)),
         )
         .unwrap();
         assert!(manifest.contains("clipboard-image"));
         assert_eq!(manifest.contains("surfaces"), surface.is_some());
+        assert_eq!(manifest.contains("canvas-capture"), capture);
         fs::write(dir.join("Cargo.toml"), manifest).unwrap();
         for (path, bytes) in files.files {
             let file = dir.join(path);
@@ -260,6 +261,60 @@ fn app_icon_uses_the_desktop_provider() {
     let main = String::from_utf8_lossy(&files.files["src/main.rs"]);
     assert!(main.contains("fixed_icon::package("));
     assert!(files.files.contains_key("src/fixed_icon.rs"));
+}
+
+#[test]
+fn login_item_links_on_windows() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"name":"Tray","id":"org.exact.tray"},"packages":["@exact/login-item"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.contract"),
+        r#"use loginItem, LoginItem, setLoginItem from "@exact/login-item"
+component App:
+  resource login = loginItem() as shape LoginItem
+  mutation saved as shape LoginItem
+  action toggle:
+    send saved = setLoginItem(enabled=!login.enabled)
+  view:
+    column:
+      button -exact-menu="status" aria-label="Utility" popovertarget="tools":
+        image "symbol:star"
+      column id="tools" popover="auto" role="menu":
+        if current(login):
+          button press=toggle popovertarget="tools" popovertargetaction="hide" aria-checked=login.enabled:
+            text "Start at login"
+      if current(login) && !login.launchedAtLogin:
+        text "Opened by hand"
+"#,
+    )
+    .unwrap();
+    let package = super::super::compile(root, true).unwrap();
+    let (stage, _) = package.modules.unwrap();
+    let (files, manifest) = super::program(
+        (&stage, false),
+        contract::root::sdk_root(),
+        package.runner,
+        "login",
+        &[],
+        None,
+    )
+    .unwrap();
+    let main = String::from_utf8_lossy(&files.files["src/main.rs"]);
+    assert!(main.contains("login_item::package("));
+    let schema: exact_module_schema::ModuleSchema =
+        serde_json::from_slice(&files.files["src/login_item/schema.json"]).unwrap();
+    assert_eq!(schema.streams.len(), 1);
+    assert_eq!(schema.operations.len(), 2);
+    assert!(schema
+        .operations
+        .iter()
+        .all(|op| op.requires_user_activation && !op.requires_foreground));
+    assert!(manifest.contains("login-item"));
 }
 
 fn screenshot_program(read: &str) -> super::super::Package {
