@@ -193,7 +193,7 @@ impl Dialog {
                         copy_folder(&paths[0], &accept, count, bytes, &window)
                     } else {
                         named(paths)
-                            .and_then(|files| copy(files, false, bytes, &window))
+                            .and_then(|files| copy(files, false, (count, bytes), &window))
                             .map_err(|_| Refused::Unreadable)
                     };
                     deliver(batch.map(Some));
@@ -224,10 +224,7 @@ fn copy_folder(
     window: &Weak<Mutex<Option<Pending>>>,
 ) -> Result<Batch, Refused> {
     let files = folder::files(root, filter::matcher(accept), || window.strong_count() == 0)?;
-    if files.len() > count {
-        return Err(Refused::Unreadable);
-    }
-    let mut batch = copy(files, true, bytes, window).map_err(|_| Refused::Unreadable)?;
+    let mut batch = copy(files, true, (count, bytes), window).map_err(|_| Refused::Unreadable)?;
     if let Some(name) = root.file_name().and_then(|s| s.to_str()) {
         batch.title = name.into();
     }
@@ -264,11 +261,12 @@ fn append(path: &Path, copy: &mut File, room: u64) -> io::Result<u64> {
 }
 
 /// One unnamed file per selection. The page can name each slice only by its opaque path.
+/// `room` is what the window can still hold, in files and in bytes.
 /// `skips` leaves out each file that [`left_out`] names. Any other failure ends the import.
 fn copy(
     files: Vec<(PathBuf, String)>,
     skips: bool,
-    limit: u64,
+    room: (usize, u64),
     window: &Weak<Mutex<Option<Pending>>>,
 ) -> io::Result<Batch> {
     let mut copy = tempfile::tempfile()?;
@@ -280,7 +278,7 @@ fn copy(
         if window.strong_count() == 0 {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        let size = match append(&path, &mut copy, limit - offset) {
+        let size = match append(&path, &mut copy, room.1 - offset) {
             Err(why) if skips && left_out(&why) => {
                 eprintln!("A file input leaves out `{name}`: {why}");
                 // A lock can end the read after some bytes.
@@ -290,6 +288,9 @@ fn copy(
             }
             size => size?,
         };
+        if entries.len() == room.0 {
+            return Err(io::ErrorKind::QuotaExceeded.into());
+        }
         let id = format!("app:/tmp/picked/{key:016x}/{}", entries.len());
         let mime = filter::mime(name.rsplit('/').next().unwrap());
         fields.extend([id.clone(), name, mime, size.to_string()]);
@@ -323,11 +324,14 @@ fn each_file_counts_towards_the_remaining_window_budget() {
     let file = root.path().join("part");
     std::fs::write(&file, b"abc").unwrap();
     let files = named(vec![file.clone(), file]).unwrap();
-    assert!(copy(files.clone(), false, 5, &window).is_err());
-    let batch = copy(files.clone(), false, 6, &window).unwrap();
+    assert!(copy(files.clone(), false, (2, 5), &window).is_err());
+    let batch = copy(files.clone(), false, (2, 6), &window).unwrap();
     assert_eq!(batch.entries[1].1, 3..6);
     drop(slot);
-    assert!(copy(files, false, 6, &window).is_err(), "the window closed");
+    assert!(
+        copy(files, false, (2, 6), &window).is_err(),
+        "the window closed"
+    );
 }
 
 #[test]
@@ -390,6 +394,22 @@ fn a_full_window_still_takes_a_folder_without_a_match() {
     assert_eq!(choose(), Some(Refused::Unreadable));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_file_that_a_folder_leaves_out_takes_no_place_in_the_window() {
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+    let slot = Slot::default();
+    let window = Arc::downgrade(&slot);
+    let root = tempfile::tempdir().unwrap();
+    for name in ["a", "b", "c"] {
+        std::fs::write(root.path().join(name), name).unwrap();
+    }
+    std::fs::set_permissions(root.path().join("b"), Permissions::from_mode(0)).unwrap();
+    let batch = copy_folder(root.path(), "", 2, 9, &window).unwrap();
+    assert_eq!(batch.entries.len(), 2);
+    assert!(copy_folder(root.path(), "", 1, 9, &window).is_err());
+}
+
 /// Windows locks bytes, so another program's lock shows when the file is read.
 #[cfg(windows)]
 #[test]
@@ -404,8 +424,8 @@ fn a_folder_leaves_out_a_file_with_locked_bytes() {
     locked.lock().unwrap();
     let files = named(paths.into()).unwrap();
     let window = Arc::downgrade(&slot);
-    assert!(copy(files.clone(), false, 9, &window).is_err());
-    let batch = copy(files, true, 9, &window).unwrap();
+    assert!(copy(files.clone(), false, (3, 9), &window).is_err());
+    let batch = copy(files, true, (3, 9), &window).unwrap();
     let spans: Vec<_> = batch.entries.iter().map(|(_, span)| span.clone()).collect();
     assert_eq!(spans, [0..1, 1..2]);
     assert_eq!(batch.copy.metadata().unwrap().len(), 2);
