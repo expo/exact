@@ -151,9 +151,8 @@ impl<'a> Startup<'a> {
     }
 
     pub fn open(&self, engine: &mut Collecting, wall: &WallPoll) -> Result<bool, String> {
-        let launch = wall.posix_launch(engine.engine().plan().locale.is_some(), |key| {
-            std::env::var(key).ok()
-        });
+        let localized = engine.engine().plan().locale.is_some();
+        let launch = language::launch(wall, localized, self.seen.system.hours);
         engine.resize(viewport(self.size));
         self.seen.facts().tell(engine);
         launching_with(launch, || engine.open(self.channels.entry.url()))

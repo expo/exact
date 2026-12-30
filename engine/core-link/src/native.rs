@@ -671,7 +671,8 @@ pub fn app_clipboard_writer(plan: &Plan, manifest: &std::path::Path) -> Result<b
     clipboard_writer(plan, &app_manifest(manifest)?)
 }
 
-pub(super) fn app_manifest(path: &std::path::Path) -> Result<serde_json::Value, String> {
+/// The app's `app.json`, or null for an app without one.
+pub fn app_manifest(path: &std::path::Path) -> Result<serde_json::Value, String> {
     match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Value::Null),

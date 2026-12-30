@@ -75,7 +75,10 @@ fn seeded_scroll_ports_keep_their_own_extents() {
     h.press(h.find("jump").unwrap()).unwrap();
     assert_eq!(
         h.take_native_aim(),
-        vec![(h.find("book-1").unwrap(), exact_linux::host::Aimed::Reveal)]
+        vec![(
+            h.find("book-1").unwrap(),
+            exact_linux::host::Aimed::Reveal(exact_linux::host::reveal::Align::FRAGMENT)
+        )]
     );
     assert!(h.take_native_aim().is_empty());
 }

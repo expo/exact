@@ -438,6 +438,12 @@ impl View {
             surface.layers.hear(&mut surface.tiles, done);
             is_drawing |= surface.layers.is_drawing();
         }
+        if !is_drawing {
+            for surface in self.surfaces.values_mut() {
+                self.gpu.submit(surface.tiles.forget().commands);
+                self.gpu.take_back(surface.tiles.returned());
+            }
+        }
         let waits = self.gpu.tidy(is_drawing) || !self.closing.is_empty();
         if !waits {
             for surface in self.surfaces.values_mut() {
@@ -672,4 +678,82 @@ fn keyboard_paint_is_separate_from_the_pointer_on_the_same_box() {
             expected(State::Keyed, Other::Opacity(0.75)),
         ]
     );
+}
+
+#[cfg(all(test, target_os = "macos", exact_canvas_images))]
+#[test]
+fn a_page_that_rests_lends_its_pictures_to_the_system() {
+    use exact_scene::{
+        ClipRect, ImageSource, Item, Kind, Node, Producer, ScrollExtent, Side, Tables,
+    };
+    use objc2_core_graphics::*;
+    const SIDE: usize = 200;
+    const VIEW: [f32; 2] = [200., 640.];
+    // A scroller with a photo that is past the tiles drawn ahead, and less than a screen away.
+    let node = |node, kind: Kind, y, height, children| Item {
+        node: Node {
+            node,
+            generation: 1,
+            kind: kind as u32,
+            y,
+            width: SIDE as f32,
+            height,
+            ..Default::default()
+        },
+        children,
+    };
+    let mut scene = Tables::default();
+    scene.roots.push(1);
+    let photo = node(2, Kind::Image, 1100., SIDE as f32, vec![]);
+    let scroller = node(1, Kind::Scroll, 0., VIEW[1], vec![2]);
+    scene.items.extend([scroller, photo]);
+    let clip = ClipRect {
+        node: 1,
+        x: 0.,
+        y: 0.,
+        width: VIEW[0],
+        height: VIEW[1],
+    };
+    ClipRect::of_mut(&mut scene.sides).insert(1, (clip, String::new()));
+    let extent = ScrollExtent::new(1, VIEW[0], 2000., 0, 0);
+    ScrollExtent::of_mut(&mut scene.sides).insert(1, (extent, String::new()));
+    let source = ImageSource {
+        node: 2,
+        ..Default::default()
+    };
+    ImageSource::of_mut(&mut scene.sides).insert(2, (source, "photo".into()));
+    let mut pixels = vec![255; SIDE * SIDE * 4];
+    // SAFETY: `pixels` has the rows and outlives the context.
+    let photo = unsafe {
+        let context = CGBitmapContextCreate(
+            pixels.as_mut_ptr().cast(),
+            SIDE,
+            SIDE,
+            8,
+            SIDE * 4,
+            Some(&crate::display::srgb()),
+            CGImageAlphaInfo::NoneSkipLast.0,
+        );
+        CGBitmapContextCreateImage(context.as_deref()).unwrap()
+    };
+    let mut view = View::open(CALayer::new()).unwrap();
+    let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
+    view.apply(&scene).unwrap();
+    view.picture("photo", Encoded::new(photo).unwrap());
+    let refresh = |view: &mut View| {
+        let [width, height] = VIEW.map(|side| side as u32);
+        let (size, space) = (Size { width, height }, crate::display::srgb());
+        let again = view.refresh(PAGE, size, 1., Scheme::Light, Some([0; 3]), &space);
+        view.draw();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        again
+    };
+    refresh(&mut view);
+    view.scroll(1, [0., 10.]);
+    while refresh(&mut view) == Again::Next {}
+    assert_eq!(view.gpu.lent.len(), 1);
+    while view.tidy() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(!view.gpu.waits());
 }
