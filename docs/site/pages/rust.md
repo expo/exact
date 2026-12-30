@@ -60,7 +60,7 @@ component App:
 ```
 
 ```rust app.rs
-use exact_app::{Error, State, Table, TableBuilder};
+use exact_app::{Error, State, Table};
 use exact_types::{Saved, Summary, Trip};
 
 exact_app::export!(App: trips, summarize, addTrip);
@@ -72,11 +72,8 @@ struct App {
 
 impl App {
     async fn trips(&self) -> Result<Table<Trip>, Error> {
-        let mut out = TableBuilder::new();
-        out.push(trip("Harbor", 4.0, 14.0))?;
-        out.push(trip("Forest", 18.0, 52.0))?;
-        out.extend(self.added.get())?;
-        Ok(out.finish())
+        let trips = [trip("Harbor", 4.0, 14.0), trip("Forest", 18.0, 52.0)];
+        Ok(trips.into_iter().chain(self.added.get()).collect())
     }
 
     async fn summarize(&self, trips: Table<Trip>, least: f64) -> Result<Summary, Error> {
@@ -161,7 +158,9 @@ A test answers the requests of `app.rs` as it does those of `app.ts`. See [Answe
 | `enum Size = Small \| Large` | `enum Size { Small, Large }` |
 | `T[]` | `Table<T>` if `T` is a flat record of numbers, booleans and strings, otherwise `Vec<T>` |
 
-A `Table<T>` is a reference-counted, thread-safe (`Send + Sync + Clone`) table of flat records shared without copying rows on native hosts (and copied once out of WebAssembly on the web). Read rows in place with `trips.iter()`, `trips.get(i)` or `trips.to_vec()`. Keep a received `Table<T>` across `.await` points, across turns in `State<Table<T>>`, or on another thread; Exact holds the backing memory until the last clone drops. Build a `Table<T>` on any thread with `TableBuilder<T>`, `Table::from(vec)`, `iter.collect()`, or `table.edit()` (which edits in place without copying when holding the sole reference). Returning an incoming `Table<T>` passes the handle through with no copy. On native hosts a table is bounded only by IBSL v1's 32-bit offsets (4 GiB) and host memory; on the web WebAssembly caps one batch at 16 MiB and kept tables at 256 MiB.
+A `Table` is a list that Exact and your code share without a copy. Read it with `trips.iter()`, `trips.get(0)` or `trips.to_vec()`. Make one from any iterator with `.collect()`, from a `Vec` with `Table::from(rows)`, or row by row with `TableBuilder`. `trips.edit()` gives you a table to change, and copies the rows only if someone else still holds them.
+
+You can keep a `Table` across an `.await`, in a `State`, or on another thread. A clone shares the same rows. A table holds up to 4 GiB in an installed app. On the web, one call passes at most 16 MiB of tables, and `app.rs` keeps at most 256 MiB.
 
 ## Keep values between calls
 

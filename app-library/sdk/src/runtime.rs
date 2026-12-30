@@ -2,7 +2,7 @@ use crate::{
     __private::{Answer, Answering, App},
     abi,
     http::Reply,
-    table::{bytes, drop_view, into_raw_view, AnswerTable, ExactHold, RawTable, SlabBuf},
+    table::{bytes, drop_view, AnswerTable, ExactHold, RawTable, SlabBuf},
     timeout::Timeout,
     value::Value,
     Error,
@@ -1029,7 +1029,7 @@ impl<A: App> Open<A> {
                 WorkPayload::AnswerOwned(buf) => {
                     #[cfg(not(target_arch = "wasm32"))]
                     {
-                        out.views.push(into_raw_view(buf));
+                        out.views.push(crate::table::into_raw_view(buf));
                     }
                     #[cfg(target_arch = "wasm32")]
                     {
