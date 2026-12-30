@@ -433,6 +433,9 @@ pub struct Host<
     /// Whether the app last asked to show its window or to hide it.
     #[cfg(feature = "kept-window")]
     asked_window: Option<bool>,
+    /// The page that replaces one which a reminder names and the app no longer has.
+    #[cfg(feature = "reminder-clicks")]
+    start: Box<str>,
     /// Whether the app last asked to fill the display or to leave it.
     #[cfg(feature = "full-screen")]
     asked_screen: Option<bool>,
@@ -798,7 +801,7 @@ impl<
                 // A completion in the next turn cannot reuse the initiating press.
                 self.ask(call, press && turn == 0);
             }
-            #[cfg(feature = "notifications")]
+            #[cfg(feature = "reminders")]
             self.calls.flush_reminders();
             #[cfg(feature = "app-code")]
             self.calls.poll();
@@ -840,6 +843,8 @@ impl<
                     Mail::Reread => {
                         self.engine.refresh_app_sources();
                     }
+                    #[cfg(feature = "reminder-clicks")]
+                    Mail::Reminder(path) => self.open_reminder(path),
                     Mail::Typed(text) => {
                         self.typing = self.typing.take().zip(text).map(|(mut asked, text)| {
                             asked.reply = Some(text);
