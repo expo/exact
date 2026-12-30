@@ -257,7 +257,12 @@ import UIKit
     precondition(!history.canUndo && !history.canRedo)
 
     // A form assigns only the width. Apply each reported height as the parent would.
+    field.frame.size.height = 44
+    field.layoutIfNeeded()
+    field.contentOffset.y = 24
+    precondition(field.contentOffset.y > 0)
     try widget.setProps(props(expression, key: "next"))
+    precondition(field.contentOffset == .zero)
     field.traitOverrides.preferredContentSizeCategory = .large
     field.updateTraitsIfNeeded()
     func fit(_ width: CGFloat) -> CGFloat {
@@ -307,21 +312,26 @@ import UIKit
     precondition(edits.count == prior + 1)
 
     // A keyboard can also propose Return through the text view delegate.
-    func pressReturn() {
-      let accepted = field.delegate?.textView?(
-        field, shouldChangeTextIn: field.selectedRange, replacementText: "\r")
-      precondition(accepted == false)
+    func propose(_ text: String, in range: NSRange) -> Bool {
+      field.delegate!.textView!(field, shouldChangeTextIn: range, replacementText: text)
     }
     field.selectedRange = NSRange(7..<8)
+    field.setMarkedText("せい", selectedRange: NSRange(2..<2))
+    precondition(propose("\r", in: field.selectedRange))
+    precondition(field.isFirstResponder && field.markedTextRange != nil)
+    precondition(submissions == [committed] && edits.count == prior + 1)
     field.setMarkedText("生", selectedRange: NSRange(1..<1))
-    pressReturn()
-    precondition(field.isFirstResponder && field.markedTextRange == nil)
+    field.unmarkText()
     precondition(submissions == [committed] && edits.count == prior + 2)
     let restored = edits.last!
     precondition(restored.text == inserted.text && restored.readings == [first])
     try widget.setProps(props(restored, key: "next"))
-    pressReturn()
+    field.returnKeyType = .default
+    precondition(!propose("\r", in: field.selectedRange))
     precondition(submissions == [committed, restored] && edits.count == prior + 2)
+
+    try widget.setProps(props(restored, key: "next"))
+    precondition(field.returnKeyType == .next)
 
     func pasteText(_ text: String) {
       _ = field.pasteDelegate?.textPasteConfigurationSupporting?(
@@ -329,7 +339,7 @@ import UIKit
     }
     field.selectedRange = NSRange(0..<0)
     pasteText("\n")
-    pasteText("朝\r\n夜")
+    pasteText("朝\r\n\u{2028}夜\u{2029}")
     precondition(edits.count == prior + 3 && edits.last!.text == "朝夜" + inserted.text)
     field.selectedRange = NSRange(0..<2)
     pasteText("\n")
@@ -337,17 +347,33 @@ import UIKit
     precondition(edits.last!.readings == restored.readings)
 
     field.selectedRange = NSRange(4..<6)
-    field.insertText("昼\n夜", alternatives: ["夜"], style: .lowConfidence)
+    field.insertText("昼\n\u{2029}夜", alternatives: ["夜"], style: .lowConfidence)
     precondition(edits.count == prior + 5 && edits.last!.text == "🌱今生昼夜を生かす")
 
     // A replacement can target text away from the caret.
     field.selectedRange = NSRange(0..<0)
     for (text, expected) in [("朝\n夜", "🌱今生朝夜を生かす"), ("\r\n", "🌱今生を生かす")] {
       let count = edits.count
-      let accepted = field.delegate?.textView?(
-        field, shouldChangeTextIn: NSRange(4..<6), replacementText: text)
-      precondition(accepted == false && edits.count == count + 1 && edits.last!.text == expected)
+      precondition(!propose(text, in: NSRange(4..<6)))
+      precondition(edits.count == count + 1 && edits.last!.text == expected)
       precondition(edits.last!.readings == [first] && annotated(3))
+    }
+
+    // A break over a selection replaces that selection with the empty string.
+    for text in ["\n", "\r"] {
+      for useDelegate in [true, false] {
+        let count = edits.count
+        field.selectedRange = NSRange(3..<4)
+        if useDelegate {
+          precondition(!propose(text, in: field.selectedRange))
+        } else {
+          field.insertText(text)
+        }
+        precondition(edits.count == count + 1 && edits.last!.text == "🌱今を生かす")
+        precondition(edits.last!.readings.isEmpty && submissions.count == 2)
+        history.undo()
+        precondition(annotated(3))
+      }
     }
     precondition(submissions.count == 2)
     try widget.setProps(props(edits.last!))

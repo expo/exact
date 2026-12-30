@@ -1796,9 +1796,11 @@ these declarations and the new `view`.
 ```
 
 During conversion, Return commits the candidate and leaves focus in the
-editor. The next Return sends the committed document to `submitted`.
-Pasting drops line breaks. With the default `returnKey="newline"`,
-Return inserts a line break and the editor scrolls within its height.
+editor. With the caret in the editor, the next Return sends the
+committed document to `submitted`. With text selected, Return deletes
+the selection without submitting. Pasting drops line breaks.
+With the default `returnKey="newline"`, Return inserts a line break
+and the editor scrolls within its height.
 
 To correct an existing reading, save its range and the document revision
 when the prompt opens. Send those values with the new reading. For example,

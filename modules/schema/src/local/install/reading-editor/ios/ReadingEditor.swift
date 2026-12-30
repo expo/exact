@@ -44,6 +44,7 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
   UITextPasteDelegate
 {
   weak var owner: Editor?
+  private var returnKey: ReadingReturnKey = .newline
   private var reported = CGSize.zero
   private var needsFit = false
   private var document: ReadingDocument?
@@ -68,11 +69,13 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
 
   func setReturnKey(_ key: ReadingReturnKey) {
     let type: UIReturnKeyType = key == .next ? .next : .default
-    guard returnKeyType != type else { return }
+    guard returnKey != key || returnKeyType != type else { return }
+    returnKey = key
     returnKeyType = type
     isScrollEnabled = key == .newline
+    if !isScrollEnabled { contentOffset = .zero }
     pasteDelegate = key == .next ? self : nil
-    if reported != .zero {
+    if key == .newline, reported != .zero {
       reported = .zero
       owner?.events.intrinsicSize(.zero)
     }
@@ -81,7 +84,7 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
   }
 
   private func invalidateFit() {
-    guard returnKeyType == .next else { return }
+    guard returnKey == .next else { return }
     needsFit = true
     setNeedsLayout()
   }
@@ -89,7 +92,7 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
   override func layoutSubviews() {
     super.layoutSubviews()
     let width = bounds.width
-    guard returnKeyType == .next, width > 0, needsFit || width != reported.width else { return }
+    guard returnKey == .next, width > 0, needsFit || width != reported.width else { return }
     needsFit = false
     let fit = sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
     let size = CGSize(width: width, height: ceil(fit.height))
@@ -98,26 +101,17 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
     owner?.events.intrinsicSize(size)
   }
 
-  // UIKit can deliver Return through either UIKeyInput or the delegate.
-  private func handleReturn(_ value: String) -> Bool {
-    guard returnKeyType == .next, value == "\n" || value == "\r" else { return false }
-    if markedTextRange != nil {
-      unmarkText()
-    } else {
-      commit()
-      if let document { try? owner?.emitSubmitted(document) }
-    }
-    return true
-  }
-
   override func insertText(_ text: String) {
-    if handleReturn(text) { return }
-    super.insertText(returnKeyType == .next ? singleValue(text) : text)
+    // A raw Return reached the view without the input method consuming it.
+    if returnKey == .next, markedTextRange != nil, text == "\n" || text == "\r" {
+      return unmarkText()
+    }
+    if shouldInsert(text, in: selectedRange) { super.insertText(text) }
   }
 
   // UIKit can insert a dictated phrase without consulting the delegate.
   override func insertText(_ text: String, alternatives: [String], style: UITextAlternativeStyle) {
-    guard returnKeyType == .next else {
+    guard returnKey == .next else {
       return super.insertText(text, alternatives: alternatives, style: style)
     }
     super.insertText(singleValue(text), alternatives: alternatives.map(singleValue), style: style)
@@ -126,8 +120,19 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
   func textView(
     _ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String
   ) -> Bool {
-    guard returnKeyType == .next else { return true }
-    if handleReturn(text) { return false }
+    shouldInsert(text, in: range)
+  }
+
+  private func shouldInsert(_ text: String, in range: NSRange) -> Bool {
+    guard returnKey == .next else { return true }
+    if text == "\n" || text == "\r" {
+      guard markedTextRange == nil else { return true }
+      if range.length == 0 {
+        commit()
+        if let document { try? owner?.emitSubmitted(document) }
+        return false
+      }
+    }
     let value = singleValue(text)
     guard value != text else { return true }
     if let start = position(from: beginningOfDocument, offset: range.location),
@@ -140,7 +145,7 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
   }
 
   private func singleValue(_ text: String) -> String {
-    text.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
+    text.filter { !$0.isNewline }
   }
 
   // A pasted line break never submits the form, even on its own.
