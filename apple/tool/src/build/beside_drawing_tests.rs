@@ -224,13 +224,15 @@ component App:
     write(&manifest);
     let (plan, _) = contract::compile_path_source_mapped(&entry, source).unwrap();
     crate::admit_ios_plan(&plan, app, false).unwrap();
-    let build = super::super::prebuilt_reader_tests::Linked::of(
-        BuildAction::LinkOwn(Own::Core),
-        Options::release(true),
-        &entry,
-        &Default::default(),
-    )
-    .unwrap();
+    let link = || {
+        super::super::prebuilt_reader_tests::Linked::of(
+            BuildAction::LinkOwn(Own::Core),
+            Options::release(true),
+            &entry,
+            &Default::default(),
+        )
+    };
+    let build = link().unwrap();
     let links = fs::read_to_string(build.out.path().join("Links.swift")).unwrap();
     for symbol in [
         "SurfaceView.self",
@@ -244,6 +246,7 @@ component App:
     write(&manifest);
     let errors = crate::admit_ios_plan(&plan, app, false).unwrap_err();
     for key in [
+        "command.copyImage",
         "command.showFile",
         "handlers.event.resize",
         "handlers.player-unlinked",
@@ -254,4 +257,6 @@ component App:
             "{errors:?}"
         );
     }
+    let error = link().err().expect("a game world must refuse the build");
+    assert!(error.to_string().contains("share_target"), "{error}");
 }
