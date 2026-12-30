@@ -33,7 +33,12 @@ extension Snapshot {
     var at = Int64(id)
     while at >= 0 {
       let cur = UInt32(at)
-      if hiddenRoots.contains(cur) { return true }
+      if hiddenRoots.contains(cur) {
+        // An image hides its descendants. Only aria-hidden hides the image itself.
+        if !macosHasImageRole || cur != id { return true }
+        let authored: ExactSceneAuthored? = row(id, .authored)
+        if (authored?.state ?? 0) & sceneHidden != 0 { return true }
+      }
       at = exact_snapshot_parent(raw, cur)
     }
     return false
@@ -96,7 +101,13 @@ extension Snapshot {
     }
     try applyRows(revision)
     let hidden = sceneApplyHiddenRoots(
-      revision, exact_revision_header(revision.raw)!, into: &hiddenRoots)
+      revision, exact_revision_header(revision.raw)!, into: &hiddenRoots
+    ) { row in
+      guard macosHasImageRole, row.role == SceneRole.image.rawValue,
+        let kind = self.node(row.node)?.kind
+      else { return false }
+      return kind == SceneKind.box.rawValue || kind == SceneKind.pressable.rawValue
+    }
     return displayChanges.isEmpty ? hidden : hidden + displayChanges
   }
 }

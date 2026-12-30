@@ -346,6 +346,9 @@ pub(super) fn add_sources(
             refusal_reason: refusal.or_else(|| {
                 (!supported).then(|| {
                     let slug = &schema.package_id[6..];
+                    if slug == "face-tracking" && schema.operations.iter().any(|op| op.name == "startFaceTracking") {
+                        return "local/face-tracking requires iOS. Import the component that calls startFaceTracking by platform and provide manual controls here.".into();
+                    }
                     if slug == "global-pointer" && schema.streams.iter().any(|s| s.name == "presses") {
                         let why = match target {
                             Target::Linux => "Wayland does not let an app observe clicks outside its windows.",
@@ -379,6 +382,9 @@ pub(super) fn add_sources(
                         target.as_str(),
                         target.as_str()
                     );
+                    if slug == "fit-actions" && schema.views.iter().any(|view| view.name == "fit-actions") {
+                        reason += ". The installed row works on iOS and macOS. Use ordinary buttons with fixed titles here.";
+                    }
                     if slug == "fit-caption" && schema.views.iter().any(|view| view.name == "fit-caption") {
                         reason += r#". For a fixed caption, use `text "24" aria-hidden=true` and keep the full name on the column."#;
                     }

@@ -110,7 +110,16 @@ pub fn resolve(
                 .map_err(|e| format!("share.ts: {e}"))?;
         }
         let reserved = reserved()?;
-        let bytes = calls::compile_app_keeping_secrets(
+        let direct_surface = if super::app_code::file(dir).is_some() {
+            let inspected = super::app_code::direct::inspect(dir)?;
+            Some(exact_js_ts_build::direct::DirectSurface {
+                tables: inspected.tables,
+                functions: inspected.functions,
+            })
+        } else {
+            None
+        };
+        let bytes = calls::compile_app_with_direct(
             dir,
             &declarations.text,
             &expected,
@@ -118,6 +127,7 @@ pub fn resolve(
             &env,
             &actor,
             &reserved,
+            direct_surface.as_ref(),
         )?;
         admit_kept(store, &bytes, &reserved, &actor).map_err(|why| format!("app.ts: {why}"))?;
         return Ok(Some(bytes));

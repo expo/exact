@@ -135,7 +135,7 @@ pub(crate) fn wire(
             ));
         }
     }
-    let mut rows = Vec::new();
+    let mut callbacks = Vec::new();
     let mut keys = Vec::new();
     // Keep every timer visible to dependency and command analysis. Only root
     // rows are installed here. A component factory supplies its own closures.
@@ -160,20 +160,8 @@ pub(crate) fn wire(
         scope.timer_clock = timer_clock;
         scope.action = Some(t.action);
         scope.shares_fns = true;
-        rows.push(format!(
-            "{{d:{},{}k:null,at:Infinity,f:({})=>{{{}{}}}}}",
-            if t.frame {
-                "Infinity".into()
-            } else {
-                t.interval_ms.to_string()
-            },
-            if t.frame {
-                "frame:true,epoch:0,"
-            } else if t.once || t.change {
-                ""
-            } else {
-                "repeat:true,"
-            },
+        callbacks.push(format!(
+            "({})=>{{{}{}}}",
             crate::window_mode::argument(plan),
             action_sample(plan, timer_clock, t.frame),
             crate::expr::lower(plan, body, &scope)?
@@ -342,10 +330,44 @@ pub(crate) fn wire(
         )
     });
     let bridge = optional(handoff, || format!("const clockKeys=()=>{keys};"));
-    Ok(format!(
-        "const T=[{}];{helper}{origin}{bridge}{runtime}",
-        rows.join(",")
-    ))
+    let rows = timer_rows(plan, &callbacks);
+    Ok(format!("{rows}{helper}{origin}{bridge}{runtime}"))
+}
+
+fn timer_rows(plan: &Plan, callbacks: &[String]) -> String {
+    let (declarations, names) =
+        crate::shapes::shared_constants(callbacks.iter().map(String::as_str), "$tf", 0);
+    let mut js = declarations.concat();
+    let mut rows = String::from("const T=[");
+    let mut factories = std::collections::BTreeSet::new();
+    for (i, (t, callback)) in plan.timers.iter().zip(callbacks).enumerate() {
+        rows.push_if(i != 0, ",");
+        let f = names.get(callback).unwrap_or(callback);
+        let delay = if t.frame {
+            "Infinity".into()
+        } else {
+            t.interval_ms.to_string()
+        };
+        let (factory, fields) = if t.frame {
+            ("$trF", "frame:true,epoch:0,")
+        } else if t.once || t.change {
+            ("$tr", "")
+        } else {
+            ("$trR", "repeat:true,")
+        };
+        // Eight rows pay for all three factories. Each builds only the fields its timer uses.
+        if callbacks.len() >= 8 {
+            if factories.insert(factory) {
+                js.push_str(&format!(
+                    "const {factory}=(d,f)=>({{d,{fields}k:null,at:Infinity,f}});"
+                ));
+            }
+            rows.push_str(&format!("{factory}({delay},{f})"));
+        } else {
+            rows.push_str(&format!("{{d:{delay},{fields}k:null,at:Infinity,f:{f}}}"));
+        }
+    }
+    js + &rows + "];"
 }
 
 fn elapsed_runtime(plan: &Plan, mut runtime: String) -> Result<String, String> {

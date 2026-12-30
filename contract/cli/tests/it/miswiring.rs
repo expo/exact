@@ -326,9 +326,10 @@ fn an_outlets_root_is_keyed_by_the_visit_on_top() {
 }
 
 /// A screen's own key matches no root that names a visit, so an `outlet` keys that screen by its
-/// visit too, unless every screen has a key and the root names them.
+/// visit too. Keys on every screen change nothing: a root that names the tab, say, would keep a
+/// pushed page out of sight.
 #[test]
-fn an_outlet_keys_a_page_by_its_visit_unless_every_page_has_a_key() {
+fn an_outlet_keys_a_page_by_its_visit_whatever_the_author_writes() {
     let app = |root: &str, home: &str, far: &str| {
         format!("routes nav\n  home \"/\" Home\n    far \"/far\" Far\ncomponent App\n  view\n    main{root}\n      outlet\ncomponent Home\n  view\n    column{home}\n      text \"Home\"\ncomponent Far\n  view\n    column{far}\n      text \"Far\"\n")
     };
@@ -347,11 +348,17 @@ fn an_outlet_keys_a_page_by_its_visit_unless_every_page_has_a_key() {
         (url, "", far),
         (id, home, far),
         (home, home, ""),
+        (url, home, far),
+        (" navigationKey=nav.tab", home, far),
+        (
+            " navigationKey=nav.tab",
+            " navigationKey=nav.tab",
+            " navigationKey=nav.tab",
+        ),
     ] {
         assert_eq!(warned(&app(root, home, far)), [], "{root}{home}{far}");
         assert_eq!(plan(root, home, far), by_visit, "{root}{home}{far}");
     }
-    assert_ne!(plan(url, home, far), by_visit);
     let refused = contract::compile(&app(url, " navigationKey=true", ""));
     let refused = refused.map(|_| ()).unwrap_err().to_string();
     assert!(refused.contains("this expression is `bool`"), "{refused}");
