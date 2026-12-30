@@ -77,6 +77,16 @@ struct TabKeyboardMain {
       }
       let page = nav.topViewController!.view!
       if inner {
+        session.layoutTabBarHost()
+        for top in [floor - 300, nil] as [CGFloat?] {
+          UIView.animate(withDuration: 0.2) {
+            settle(top)
+            expect(nav.view.frame.height, session.bounds.height, "before the mount the page is")
+            mount.frame = session.bounds
+            session.layoutTabBarHost()
+            expect(bottom(of: tabs.view), rest.maxY, "after the mount the tabs end at")
+          }
+        }
         // Tabs inside another view keep the size that the scene gives that view.
         for keyboard in [floor - 300, toolbar, nil] {
           settle(keyboard)
@@ -197,7 +207,11 @@ struct TabKeyboardMain {
       slot.addChild(hidden)
       slot.view.addSubview(hidden.view)
       hidden.view.frame = slot.view.bounds
+      var moves = 0
+      let tabWatch = tabs.view.layer.observe(\.bounds) { _, _ in moves += 1 }
       UIView.animate(withDuration: 0.2) { settle(floor - 300) }
+      tabWatch.invalidate()
+      expect(CGFloat(moves), 0, "times the keyboard resized the tabs")
       func animations(_ view: UIView) -> CGFloat { CGFloat(view.layer.animationKeys()?.count ?? 0) }
       expect(min(animations(nav.view), 1), 1, "animations that move the shown page")
       expect(animations(hidden.view), 0, "animations that move a hidden tab")

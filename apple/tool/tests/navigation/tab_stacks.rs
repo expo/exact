@@ -577,9 +577,21 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
         ),
         (
             "moves-inner-tabs",
-            "target === session ? keyboardCover(session) : 0",
-            "keyboardCover(session)",
+            "fills ? cover : 0",
+            "cover",
             "the inner tabs end at",
+        ),
+        (
+            "resizes-with-session",
+            "tbc.view.autoresizingMask = []",
+            "",
+            "times the keyboard resized the tabs",
+        ),
+        (
+            "waits-for-mount",
+            "frame.height == filledHeight",
+            "false",
+            "before the mount the page is",
         ),
         (
             "stretches-on-sync",

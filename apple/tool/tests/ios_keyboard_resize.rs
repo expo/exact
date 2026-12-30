@@ -192,6 +192,12 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     );
     for (name, from, to, failure) in [
         (
+            "composer_leaves_early",
+            "alignComposer(rows, in: window)",
+            "_ = rows",
+            "missed keyboard edge",
+        ),
+        (
             "swipe_stale_top",
             "y: guide.minY, width: bounds.width",
             "y: local.minY, width: bounds.width",

@@ -138,6 +138,7 @@ final class SessionView: UIView {
   var rested: [Float] = []
   var animatedHeights: [CGFloat] = []
   #if VIEWPORT
+    weak var composer: UIView?
     var publications = 0
     func publishLayout() {
       publications += 1
@@ -159,6 +160,9 @@ final class SessionView: UIView {
     resizeCount += 1
     lastResize = frame
     self.frame = frame
+    #if VIEWPORT
+      composer?.frame.origin.y = min(761, bounds.height) - 44
+    #endif
     return true
   }
   func scheduleViewportUpdate() {}
@@ -709,19 +713,58 @@ struct KeyboardResizeMain {
     CATransaction.flush()
     clock.timeOffset = clock.convertTime(CACurrentMediaTime(), from: nil)
     clock.speed = 0
+    #if VIEWPORT
+      let row = UIView(frame: CGRect(x: 0, y: 717, width: 390, height: 44))
+      session.mockFocus = false
+      session.composer = row
+      session.addSubview(row)
+      row.addSubview(editor)
+      editor.mockEditing = true
+      session.views[7] = editor
+    #endif
     // UIKit can send the notification from inside its own animation.
     UIView.animate(withDuration: 1) {
       postKeyboard(
         UIResponder.keyboardWillChangeFrameNotification, screenRect: openRect, duration: 1, curve: 7)
     }
     CATransaction.flush()
-    clock.timeOffset += 0.5
+    #if VIEWPORT
+      func checkRow() {
+        CATransaction.flush()
+        let edge = min(761, session.layer.presentation()?.bounds.height ?? 0)
+        let bottom = row.layer.presentation()?.frame.maxY ?? 0
+        check(abs(edge - bottom) < 1, "composer bottom \(bottom) missed keyboard edge \(edge)")
+      }
+      for _ in 0..<5 {
+        clock.timeOffset += 0.1
+        checkRow()
+      }
+    #else
+      clock.timeOffset += 0.5
+    #endif
     CATransaction.flush()
     let halfway = session.layer.presentation()?.bounds.height ?? 0
     check(halfway > 509 && halfway < 843, "the keyboard must still be opening")
     postKeyboard(UIResponder.keyboardWillHideNotification, screenRect: nil)
     CATransaction.flush()
     check(session.layer.presentation()?.bounds.height == 844, "interrupted resize overshot the screen")
+    #if VIEWPORT
+      checkRow()
+      postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: openRect)
+      editor.mockEditing = false
+      postKeyboard(UIResponder.keyboardWillHideNotification, screenRect: nil, duration: 1, curve: 7)
+      CATransaction.flush()
+      for _ in 0..<5 {
+        clock.timeOffset += 0.1
+        checkRow()
+      }
+      clock.timeOffset += 0.6
+      CATransaction.flush()
+      session.composer = nil
+      editor.removeFromSuperview()
+      row.removeFromSuperview()
+      session.mockFocus = true
+    #endif
     clock.speed = 1
     clock.timeOffset = 0
     session.animatedHeights.removeAll()

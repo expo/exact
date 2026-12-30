@@ -21,6 +21,7 @@ final class KeyboardHost: NSObject {
   #if !VIEWPORT
     fileprivate var fitting = false
   #endif
+  private weak var composer: UIView?
   private weak var resize: UIViewPropertyAnimator?
   #if FIELD && SCROLL
     private struct Lead {
@@ -337,7 +338,11 @@ final class KeyboardHost: NSObject {
           #endif
         }
         resize = animator
+        let rows =
+          raw > UIView.AnimationCurve.linear.rawValue
+          ? composerRows(in: window, opening: minY != nil) : []
         animator.startAnimation()
+        alignComposer(rows, in: window)
       } else {
         root.layoutIfNeeded()
         #if FIELD && SCROLL
@@ -358,6 +363,8 @@ final class KeyboardHost: NSObject {
       // The space a shorter keyboard leaves must not move the form.
       if (minY ?? .infinity) > (laidOutMinY ?? .infinity) { lead = nil }
     #endif
+    composer?.layer.removeAnimation(forKey: "keyboardEdge")
+    composer = nil
     // A layout without a duration would add the unfinished motion to its frames.
     guard let resize, resize.state == .active else { return }
     resize.stopAnimation(true)
@@ -387,6 +394,54 @@ final class KeyboardHost: NSObject {
       defer { fitting = previous }
       controller.view.layoutIfNeeded()
     #endif
+  }
+
+  // Capture the editor's ancestors before UIKit commits their destination frames.
+  private func composerRows(in window: UIWindow, opening: Bool) -> [(UIView, CGRect)] {
+    var rows: [(UIView, CGRect)] = []
+    let held = editor.flatMap { $0.window === window ? $0 : nil }
+    var next = opening ? activeEditor(in: window) : held ?? activeEditor(in: window)
+    while let view = next {
+      rows.append((view, view.convert(view.bounds, to: window)))
+      if view is SessionView { return rows }
+      next = view.superview
+    }
+    return []
+  }
+
+  // The row rests above the bar. Until the keyboard reaches it, cancel its spring motion.
+  // Beyond that point, add the distance still separating the row from the keyboard.
+  private func alignComposer(_ rows: [(UIView, CGRect)], in window: UIWindow) {
+    guard let (session, start) = rows.last else { return }
+    let end = session.convert(session.bounds, to: window)
+    let travel = start.maxY - end.maxY
+    let opening = travel > 0
+    for (row, before) in rows.dropLast().reversed() {
+      guard row.window === window else { return }
+      let after = row.convert(row.bounds, to: window)
+      let move = opening ? before.maxY - after.maxY : after.maxY - before.maxY
+      let gap = abs(travel) - move
+      let edge = opening ? end.maxY - after.maxY : start.maxY - before.maxY
+      guard abs(after.height - before.height) < 1, abs(edge) < 1, move > 1, gap > 1,
+        let spring = row.layer.animation(forKey: "position") as? CASpringAnimation
+      else { continue }
+      let correction = CAKeyframeAnimation(keyPath: "position.y")
+      let rate = (spring.stiffness / spring.mass).squareRoot()
+      let steps = 96
+      correction.values = (0...steps).map { step -> CGFloat in
+        if step == 0 || step == steps { return 0 }
+        let t = rate * spring.duration * CGFloat(step) / CGFloat(steps)
+        let remaining = (1 + t) * exp(-t)
+        let raised = opening ? 1 - remaining : remaining
+        return min(move * raised, gap * (1 - raised))
+      }
+      correction.isAdditive = true
+      correction.duration = spring.duration
+      correction.beginTime = spring.beginTime
+      row.layer.add(correction, forKey: "keyboardEdge")
+      composer = row
+      return
+    }
   }
 
   // An editor in a sheet or search bar can sit outside its session’s view hierarchy.
