@@ -7,9 +7,9 @@
 
 use crate::{
     bytes::{from_utf8, Reader},
-    PlanError,
+    Opcode, Operand, Plan, PlanError,
 };
-use alloc::{borrow::ToOwned, boxed::Box, string::String, vec::Vec};
+use alloc::{borrow::ToOwned, boxed::Box, collections::BTreeMap, string::String, vec, vec::Vec};
 
 /// A group of at most 65,536 strings needs at most that many spans.
 /// Even a pool of long strings can keep a four-byte entry per id.
@@ -283,6 +283,89 @@ impl Strings {
     #[doc(hidden)]
     pub fn is_lent(&self) -> bool {
         matches!(self.pool, Pool::Static(_))
+    }
+}
+
+impl Plan {
+    /// Remove the strings that no table row or instruction names, and keep one copy of equal
+    /// strings. The rest keep their order, so design values stay after the strings of the
+    /// bytecode. A plan with an invalid string id or code range is left as it is.
+    pub fn compact_strings(&mut self) {
+        let mut live = vec![false; self.strings.len()];
+        let mut valid = true;
+        self.each_table_string(&mut |id| match live.get_mut(id.0 as usize) {
+            Some(used) => *used = true,
+            None => valid = false,
+        });
+        let mut code = self.code.to_vec();
+        let Some(operands) = self.code_strings(&code).filter(|_| valid) else {
+            return;
+        };
+        for &(_, id) in &operands {
+            live[id] = true;
+        }
+        let mut ids = vec![0u32; live.len()];
+        let mut first = BTreeMap::new();
+        let mut kept = Strings::default();
+        for (id, text) in self.strings.iter().enumerate().filter(|(id, _)| live[*id]) {
+            ids[id] = *first.entry(text).or_insert_with(|| {
+                kept.push(text);
+                kept.len() as u32 - 1
+            });
+        }
+        if kept.len() == live.len() {
+            return;
+        }
+        self.each_table_string_mut(&mut |id| *id = ids[*id as usize]);
+        for &(at, id) in &operands {
+            code[at..at + 4].copy_from_slice(&ids[id].to_le_bytes());
+        }
+        if !operands.is_empty() {
+            self.replace_code(code);
+        }
+        self.strings = kept;
+    }
+
+    /// The offset and string id of every string operand in `code`, this plan's whole pool.
+    /// `None` if it does not decode, names a string that is not there, or a body starts inside
+    /// an instruction and so could read a string that this scan does not see.
+    pub(crate) fn code_strings(&self, code: &[u8]) -> Option<Vec<(usize, usize)>> {
+        let mut r = Reader::new(code);
+        let mut starts = vec![false; code.len()];
+        let mut found = Vec::new();
+        while !r.is_empty() {
+            starts[r.position()] = true;
+            for operand in Opcode::from_wire(r.u8().ok()?)?.operands() {
+                let at = r.position();
+                match operand {
+                    Operand::U8 | Operand::Enum(_) => {
+                        r.u8().ok()?;
+                    }
+                    Operand::U16 => {
+                        r.u16().ok()?;
+                    }
+                    Operand::U32 | Operand::Idx(_) => {
+                        r.u32().ok()?;
+                    }
+                    Operand::F64 => {
+                        r.f64().ok()?;
+                    }
+                    Operand::Str => {
+                        let id = r.u32().ok()? as usize;
+                        self.strings.get(id)?;
+                        found.push((at, id));
+                    }
+                }
+            }
+        }
+        // Table-only comparisons omit the code pool but retain body offsets.
+        let mut whole = true;
+        if !code.is_empty() {
+            self.each_code(&mut |c| {
+                whole &= c.len == 0 || starts.get(c.offset as usize) == Some(&true);
+            });
+        }
+        whole.then_some(found)
     }
 }
 

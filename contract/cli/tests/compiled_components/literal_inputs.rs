@@ -1,6 +1,7 @@
 use crate::compiled_components::{
     boot, compare, compile_both_source, find_by_test_id, snap_tree, NodeSnap, Outcome, Plan, PropId,
 };
+use crate::folder::Folder;
 
 #[test]
 fn prop_fed_literal_attributes_match_inline() {
@@ -153,9 +154,7 @@ component Toggle(id: string, toggle: bool, selected: bool):
     compare("valid aria-pressed ternary", pair, &[]).unwrap();
 
     // Warm session edit from valid -> invalid `aria-pressed` word must refuse with `lower-attr-value`.
-    let dir = std::env::temp_dir().join(format!("exact-aria-warm-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let entry = dir.join("app.contract");
     std::fs::write(&entry, valid_ternary).unwrap();
     let mut session = contract::CompileSession::new();
@@ -178,7 +177,6 @@ component Toggle(id: string, toggle: bool, selected: bool):
         .err()
         .expect("warm invalid aria-pressed must refuse");
     assert_eq!(err.id, "lower-attr-value");
-    let _ = std::fs::remove_dir_all(&dir);
 
     // Mixed literal + dynamic + shadowed-local inputs: valid ButtonCore-shaped ternaries
     // (`aria-pressed`, `aria-haspopup`, `backgroundMaterial`, `decoding`) stay shared,
@@ -902,8 +900,7 @@ fn a_replaced_condition_leaves_the_others_as_they_are() {
 /// `exact verify` compares the bytes of a compile without caller locations with the app's plan.
 #[test]
 fn a_replaced_condition_compiles_alike_without_caller_locations() {
-    let path = std::env::temp_dir().join(format!("replaced-condition-{}", std::process::id()));
-    std::fs::create_dir(&path).unwrap();
+    let path = Folder::new();
     let entry = path.join("app.contract");
     for condition in ["true", "false"] {
         let source = format!(
@@ -920,5 +917,4 @@ fn a_replaced_condition_compiles_alike_without_caller_locations() {
         let (verified, _) = contract::compile_path_for_verification(&entry).unwrap();
         assert_eq!(verified.encode(), plan.encode(), "{condition}");
     }
-    std::fs::remove_dir_all(&path).unwrap();
 }

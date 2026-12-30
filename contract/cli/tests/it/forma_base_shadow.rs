@@ -7,30 +7,19 @@
 //! A literal shadow row stays px: a word in one that names a length or no
 //! token says so.
 
+use crate::folder::Folder;
 use exact_kernel_style::style::scale;
-use std::path::PathBuf;
-
-fn app(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("exact3-base-shadow-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    for (file, text) in files {
-        std::fs::write(dir.join(file), text).unwrap();
-    }
-    dir.join("app.contract")
-}
 
 /// A view whose one column's `box-shadow` names `card.shadow`.
 const VIEW: &str =
     "component App\n  view\n    column box-shadow=\"card.shadow\"\n      text \"a\"\n";
 
-fn compiled(name: &str, theme: &str, view: &str) -> Result<exact_plan::Plan, (String, String)> {
+fn compiled(theme: &str, view: &str) -> Result<exact_plan::Plan, (String, String)> {
     let design = format!("forma t\n\ntheme\n{theme}");
-    contract::compile_path(&app(
-        name,
-        &[("app.forma", &design), ("app.contract", view)],
-    ))
+    contract::compile_path(&Folder::app(&[
+        ("app.forma", &design),
+        ("app.contract", view),
+    ]))
     .map_err(|e| (e.id.to_string(), e.message))
 }
 
@@ -94,7 +83,7 @@ fn a_shadow_over_base_names_is_kept_and_each_column_folds_it() {
             "min(space.lg, 20px)",
         ),
     ] {
-        let plan = compiled(name, theme, VIEW).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let plan = compiled(theme, VIEW).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         let text = value(&plan, "card.shadow");
         let colour = text
             .strip_prefix(&format!("0px {kept} 4px "))
@@ -118,7 +107,7 @@ fn a_shadow_over_base_names_is_kept_and_each_column_folds_it() {
     // A list, `inset` and a text shadow keep theirs too.
     let theme = "  card.shadow: box-shadow = inset 0 1px space.sm #000, 0 space.md calc(space.lg / 2) 0 #000\n  glow: text-shadow = 0 space.xs space.sm #ff0000\n";
     let view = "component App\n  view\n    column box-shadow=\"card.shadow\"\n      text \"a\" text-shadow=\"glow\"\n";
-    let plan = compiled("list", theme, view).unwrap_or_else(|e| panic!("{e:?}"));
+    let plan = compiled(theme, view).unwrap_or_else(|e| panic!("{e:?}"));
     let text = value(&plan, "card.shadow");
     assert!(
         text.starts_with("inset 0px 1px space.sm ")
@@ -153,7 +142,6 @@ fn a_shadows_bases_and_a_base_the_design_sets() {
     );
     // The design's own space.md is its token: px, as before.
     let plan = compiled(
-        "set",
         "  space.md = 10px\n  card.shadow: box-shadow = 0 space.md 4px black\n",
         VIEW,
     )
@@ -172,10 +160,9 @@ fn a_shadows_bases_and_a_base_the_design_sets() {
 fn a_shadows_function_folds_as_a_lengths_whatever_it_names() {
     const SHADOW: &str = "  card.shadow: box-shadow = 0 calc(space.md * 2) 4px black
 ";
-    let unset = compiled("fn-unset", SHADOW, VIEW).unwrap_or_else(|e| panic!("{e:?}"));
+    let unset = compiled(SHADOW, VIEW).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(value(&unset, "card.shadow").starts_with("0px calc(space.md * 2) 4px "));
     let set = compiled(
-        "fn-set",
         &format!(
             "  space.md = 10px
 {SHADOW}"
@@ -210,7 +197,7 @@ fn a_shadows_function_folds_as_a_lengths_whatever_it_names() {
             "0px min(space.lg, 12px) 4px ",
         ),
     ] {
-        let plan = compiled(name, theme, VIEW).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let plan = compiled(theme, VIEW).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         assert!(
             value(&plan, "card.shadow").starts_with(want),
             "{name}: {}",
@@ -227,7 +214,7 @@ fn a_platform_colour_named_for_a_base_is_kept_whole() {
     const COLOUR: &str = "-exact-platform-color(ios named:space.md, #000000)";
     let theme = format!("  card.shadow: box-shadow = 0 1px 2px {COLOUR}\n  glow: text-shadow = 0 1px 2px {COLOUR}\n");
     let view = "component App\n  view\n    column box-shadow=\"card.shadow\"\n      text \"a\" text-shadow=\"glow\"\n";
-    let plan = compiled("platform-colour", &theme, view).unwrap_or_else(|e| panic!("{e:?}"));
+    let plan = compiled(&theme, view).unwrap_or_else(|e| panic!("{e:?}"));
     for name in ["card.shadow", "glow"] {
         let text = value(&plan, name);
         assert!(
@@ -249,7 +236,7 @@ fn an_unkinded_shadow_of_functions_asks_for_its_kind() {
         ("unkinded-a", "0 max(1px, 2px) calc(2px * 3) black"),
         ("unkinded-b", "min(1px, 2px) max(3px, 4px) calc(5px) #000"),
     ] {
-        let (id, message) = compiled(name, &format!("  card.shadow = {v}\n"), VIEW).unwrap_err();
+        let (id, message) = compiled(&format!("  card.shadow = {v}\n"), VIEW).unwrap_err();
         assert_eq!(id, "forma-kind", "{name}: {message}");
         assert!(
             message.contains("reads as a shadow: write its kind"),
@@ -259,14 +246,12 @@ fn an_unkinded_shadow_of_functions_asks_for_its_kind() {
     // Functions over unset base names count too; over plain numbers they are a number's,
     // never a shadow's.
     let (_, message) = compiled(
-        "unkinded-base",
         "  card.shadow = calc(space.md * 2) calc(space.sm) black\n",
         VIEW,
     )
     .unwrap_err();
     assert!(message.contains("reads as a shadow"), "{message}");
     let (_, message) = compiled(
-        "unkinded-numbers",
         "  n = min(1, 2) max(3, 4) calc(5)\n",
         "component App\n  view\n    column\n      text \"a\"\n",
     )
@@ -305,16 +290,12 @@ fn b2s_refusals_hold_inside_a_shadow() {
         ),
     ] {
         let theme = format!("  card.shadow: box-shadow = 0 {length} 4px black\n");
-        let (got, message) = compiled(name, &theme, VIEW).unwrap_err();
+        let (got, message) = compiled(&theme, VIEW).unwrap_err();
         assert_eq!((got.as_str(), name), (id, name), "{message}");
         assert!(message.contains(said), "{name}: {message}");
     }
-    let (id, message) = compiled(
-        "negative-literal",
-        "  card.shadow: box-shadow = space.md 0 -2px black\n",
-        VIEW,
-    )
-    .unwrap_err();
+    let (id, message) =
+        compiled("  card.shadow: box-shadow = space.md 0 -2px black\n", VIEW).unwrap_err();
     assert_eq!(id, "forma-kind", "{message}");
     assert!(
         message.contains("a blur radius is never negative"),
@@ -340,7 +321,6 @@ fn every_column_is_checked_and_a_refusal_names_its_column() {
         .collect();
     assert_eq!(negative, ["mac"], "{each:?}");
     let (id, message) = compiled(
-        "negative-blur",
         &format!("  card.shadow: box-shadow = 0 1px {blur} black\n"),
         VIEW,
     )
@@ -354,14 +334,12 @@ fn every_column_is_checked_and_a_refusal_names_its_column() {
     );
     // A spread may be negative: no column refuses it.
     compiled(
-        "negative-spread",
         &format!("  card.shadow: box-shadow = 0 1px 2px {blur} black\n"),
         VIEW,
     )
     .unwrap_or_else(|e| panic!("{e:?}"));
     // Past what a column folds: the first column, ios.
     let (id, message) = compiled(
-        "unfolded",
         "  card.shadow: box-shadow = 0 calc(space.md * 1e38 * 10) 4px black\n",
         VIEW,
     )
@@ -373,7 +351,6 @@ fn every_column_is_checked_and_a_refusal_names_its_column() {
     );
     // A text shadow too.
     let (id, message) = compiled(
-        "text-negative-blur",
         &format!("  glow: text-shadow = 0 1px {blur} #f00\n"),
         "component App\n  view\n    text \"a\" text-shadow=\"glow\"\n",
     )
@@ -483,17 +460,13 @@ fn a_word_in_a_literal_shadow_says_what_it_is() {
             "",
         ),
     ] {
-        let (got, message) = compiled(name, theme, &view(row)).unwrap_err();
+        let (got, message) = compiled(theme, &view(row)).unwrap_err();
         assert_eq!((got.as_str(), name), (id, name), "{message}");
         assert!(message.contains(said), "{name}: {message}");
     }
     // The shadow token's own unknown colour: forma's refusal.
-    let (id, message) = compiled(
-        "token-unknown",
-        "  card.shadow: box-shadow = 0 0 8px eu.nope\n",
-        VIEW,
-    )
-    .unwrap_err();
+    let (id, message) =
+        compiled("  card.shadow: box-shadow = 0 0 8px eu.nope\n", VIEW).unwrap_err();
     assert_eq!(id, "forma-unknown-token", "{message}");
 }
 
@@ -502,8 +475,7 @@ fn a_word_in_a_literal_shadow_says_what_it_is() {
 #[test]
 fn uses_of_a_length_a_shadow_inlines_lists_its_row() {
     let design = "forma t\n\ntheme\n  lift: length = calc(space.md * 2)\n  card.shadow: box-shadow = 0 lift 4px #000\n";
-    let path = app(
-        "uses",
+    let path = Folder::app(
         &[
             ("app.forma", design),
             ("app.contract", "component App\n  view\n    column padding-top=\"lift\" box-shadow=\"card.shadow\"\n      text \"a\"\n"),
