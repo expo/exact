@@ -23,7 +23,8 @@ extension Snapshot {
 // extents even when the container's own geometry did not change.
 func includeMacOwners(
   _ set: inout Set<UInt32>, _ placement: inout Set<UInt32>,
-  parent: (UInt32) -> Int64, node: (UInt32) -> ExactSceneNode?
+  parent: (UInt32) -> Int64, node: (UInt32) -> ExactSceneNode?,
+  refreshBoxName: (UInt32) -> Void = { _ in }
 ) {
   let shared = set.count > 1
   var (seekingButton, aboveButton) = (Set<UInt32>(), Set<UInt32>())
@@ -50,6 +51,7 @@ func includeMacOwners(
         {
           added.append(aid)
         }
+        if kind == SceneKind.box.rawValue && !set.contains(aid) { refreshBoxName(aid) }
         foundButton = foundButton || button
         if kind == SceneKind.scroll.rawValue || (pn.flags & SceneFlag.scrolls) != 0 {
           placement.insert(aid)
@@ -398,7 +400,13 @@ extension SessionView {
       addGlyphTextTouched(&set, revision)
       addMacEditorKeepers(&set, revision)
       addVectorTouched(&set, revision, snapshot)
-      includeMacOwners(&set, &placementSet, parent: snapshot.parent, node: snapshot.node)
+      includeMacOwners(&set, &placementSet, parent: snapshot.parent, node: snapshot.node) { id in
+        guard snapshot.hasTable(.authored), snapshot.role(id) != .none,
+          let box = views[id] as? SceneBoxView,
+          (snapshot.row(id, .label) as ExactSceneLabel?) == nil
+        else { return }
+        box.axLabel = snapshot.name(id)
+      }
       set.formUnion(unpaired)
       set.formUnion(macTokenFields(snapshot, set))
       // Even unchanged frames depend on the absolute pixel grid. A fractional
@@ -428,14 +436,18 @@ extension SessionView {
             direct
             ? (upInert || ((snapshot.node(id)?.flags ?? 0) & SceneFlag.authoredInert) != 0)
             : snapshot.inert(id)
-          let hidden = upHidden || (hasHidden && snapshot.hiddenRoots.contains(id))
+          let hidesChildren = upHidden || (hasHidden && snapshot.hiddenRoots.contains(id))
+          let hidden =
+            hidesChildren && (!macosHasImageRole || upHidden || snapshot.hiddenByAuthor(id))
           if !set.contains(id)
             && (placementSet.contains(id)
               || !applyInheritedState(id, snapshot, inert: inert, hidden: inert || hidden))
           {
             set.insert(id)
           }
-          snapshot.withChildren(id) { for child in $0 { stack.append((child, inert, hidden)) } }
+          snapshot.withChildren(id) {
+            for child in $0 { stack.append((child, inert, hidesChildren)) }
+          }
         }
         touched = set.union(seen)
       }
@@ -507,8 +519,12 @@ extension SessionView {
         continue
       }
       if previous == nil { newlyMountedIds.append(id) }
+      // Hiding an image can change a toolbar or grid stop while its children stay hidden.
+      let member = macosHasImageRole && MacKeyGroups.enabled ? view as? SceneControlView : nil
+      let wasHidden = member?.axHidden
       try configureView(
         view, id: id, node: node, snapshot: snapshot, fonts: &fonts, fresh: fresh)
+      if member?.axHidden != wasHidden { focusTopologyChanged = true }
       // A text edit or resize can reveal a link behind an ellipsis without
       // changing the link control's own empty frame.
       if MacInlineRuns.enabled, macosHasLinks,
@@ -679,6 +695,7 @@ extension SessionView {
     // Install the incoming keyframe before adding the transition to its scale.
     fades.apply(self, snapshot, updates)
     transitions.apply(self, snapshot)
+    syncMacListShadows(self, snapshot, placementIds)
     landLabels?()
     applyScrollZoom(self, revision, snapshot, touched, placementIds)
     refreshSliderLists(self, snapshot, touched, !removed.isEmpty || !inertRoots.isEmpty)
@@ -730,6 +747,7 @@ extension SessionView {
       if !title.isEmpty, window.title != title { window.title = title }
     }
     syncMacSubtitles(self, snapshot)
+    refreshMacSelectionGroup(self)
     if retiring.count >= 64 { compactSessionTables(floor: 128) }
     if idleTrim != nil || retiring.count >= 32 || !retiredViews.isEmpty { scheduleMacIdleTrim() }
   }
@@ -1347,6 +1365,7 @@ func macTextAlignment(_ style: ExactSceneTextStyle?) -> NSTextAlignment {
 /// The AX API mapping of https://www.w3.org/TR/core-aam-1.2/; an unnamed region is no landmark.
 func mapAppKitRole(_ role: SceneRole, pressable: Bool, named: () -> Bool = { true }) -> MacAXRole {
   if role == .region { return (.group, named() ? .init(rawValue: "AXLandmarkRegion") : nil) }
+  if macosHasImageRole && role == .image { return (.image, nil) }
   if let mapped = axRoles[role] { return mapped }
   return (pressable && role != .group && role != .dialog ? .button : .group, nil)
 }
@@ -1410,6 +1429,7 @@ struct MacUpdateFonts {
 // An app with a heading links the concrete overload.
 @inline(__always) private func headMacText<T>(_: T, _: Snapshot, _: UInt32) {}
 
+@inline(__always) private func refreshMacSelectionGroup<T>(_: T) {}
 @inline(__always) private func refreshSliderLists<T>(_: T, _: Snapshot, _: Set<UInt32>, _: Bool) {}
 @inline(__always) private func applyMacAccessSet<T>(_: T, _: Snapshot, _: UInt32) {}
 
@@ -1437,6 +1457,7 @@ private func applyBoxEdges(_: some NSView, _: UInt32) {}
 @inline(__always) private func bindMotionFill<T>(_: some NSView, _: UInt32, _: T) {}
 private func zoomChild<T>(_: T, _: UInt32) -> Bool { false }
 private func retirePhotoZoom(_: some NSView) {}
+@inline(__always) private func syncMacListShadows(_: some NSView, _: Snapshot, _: [UInt32]) {}
 private func rememberPhotoZoom(_: some NSView, _: [UInt32]) {}
 private func applyScrollZoom(_: some NSView, _: Revision, _: Snapshot, _: Set<UInt32>, _: [UInt32])
 {}

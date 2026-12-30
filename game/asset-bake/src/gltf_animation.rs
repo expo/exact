@@ -2,7 +2,8 @@
 
 use crate::gltf::model_fault;
 use crate::gltf_accessor::Accessor;
-use crate::gltf_json::Json;
+use crate::gltf_json::{Json, Within};
+use crate::gltf_morph::Row;
 use crate::gltf_motion::no;
 use crate::Fault;
 use exact_game_asset::animation::clip_id;
@@ -19,6 +20,8 @@ pub(crate) struct BakedAnimation {
     pub name: String,
     pub length: u32,
     pub curves: Vec<Vec<CurveKey>>,
+    /// A curve for each morph weight of the model.
+    pub weights: Vec<Vec<CurveKey>>,
     pub simulation: Clip,
 }
 
@@ -28,11 +31,13 @@ pub(crate) fn read(
     nodes: &[RigNode<'_>],
     hz: u32,
     common_root: u32,
+    morphs: &[Row],
     budget: &mut Budget,
 ) -> Result<Vec<BakedAnimation>> {
     let rows = json
         .get("animations")
         .optional_list()
+        .within("animations")
         .map_err(model_fault)?;
     if !rows.is_empty() && hz == 0 {
         return Err(no(
@@ -41,14 +46,14 @@ pub(crate) fn read(
             "tick rate must be positive",
         ));
     }
-    budget.preflight(json, bin, nodes.len())?;
+    budget.preflight(json, bin, nodes.len(), morphs.len())?;
     let mut out: Vec<BakedAnimation> = Vec::new();
     for (index, a) in rows.iter().enumerate() {
         let context = format!("animations[{index}]");
         let name = a
             .get("name")
             .text()
-            .map_err(|w| no("A-model-clip-name", &context, w))?;
+            .map_err(|w| no("A-model-clip-name", &format!("{context}.name"), w))?;
         if name.is_empty() || out.iter().any(|a| clip_id(&a.name) == clip_id(name)) {
             return Err(no(
                 "A-model-clip-name",
@@ -56,11 +61,17 @@ pub(crate) fn read(
                 "clip names must be nonempty with distinct name hashes",
             ));
         }
-        let samplers = a.get("samplers").list().map_err(model_fault)?;
+        let samplers = a
+            .get("samplers")
+            .list()
+            .within(format_args!("{context}.samplers"))
+            .map_err(model_fault)?;
         let mut curves = vec![Vec::new(); nodes.len() * 3];
+        let mut weights = vec![Vec::new(); morphs.len()];
         #[cfg(debug_assertions)]
         {
-            budget.allocated += curves.capacity() * std::mem::size_of::<Vec<CurveKey>>();
+            budget.allocated +=
+                (curves.capacity() + weights.capacity()) * std::mem::size_of::<Vec<CurveKey>>();
         }
         let mut length = 1u32;
         // Every sampler is checked, including one no channel uses.
@@ -71,14 +82,14 @@ pub(crate) fn read(
             let index = sampler
                 .get("output")
                 .index()
-                .map_err(|w| no("A-model-keys", &location, w))?;
+                .map_err(|w| no("A-model-keys", &format!("{location}.output"), w))?;
             let output = Accessor::read(json, bin, index)
-                .map_err(|w| no("A-model-keys", &format!("{location}.accessors[{index}]"), w))?;
-            if !output_kind(output) || ![3, 4].contains(&output.components) {
+                .map_err(|w| no("A-model-keys", &format!("{location}.output"), w))?;
+            if !output_kind(output) || ![1, 3, 4].contains(&output.components) {
                 return Err(no(
                     "A-model-keys",
                     &location,
-                    "sampler output must be float VEC3 or float or normalized integer VEC4",
+                    "sampler output must be float VEC3, or float or normalized integer SCALAR or VEC4",
                 ));
             }
             for k in 0..output.count {
@@ -94,6 +105,7 @@ pub(crate) fn read(
         for (c, channel) in a
             .get("channels")
             .list()
+            .within(format_args!("{context}.channels"))
             .map_err(model_fault)?
             .iter()
             .enumerate()
@@ -103,7 +115,7 @@ pub(crate) fn read(
             let source = target
                 .get("node")
                 .index()
-                .map_err(|w| no("A-model-target", &location, w))?;
+                .map_err(|w| no("A-model-target", &format!("{location}.target.node"), w))?;
             let node = nodes
                 .iter()
                 .position(|n| n.source as usize == source)
@@ -114,34 +126,51 @@ pub(crate) fn read(
                         "channel is outside the selected model",
                     )
                 })?;
-            let path = target.get("path").text().map_err(model_fault)?;
+            let path = target
+                .get("path")
+                .text()
+                .within(format_args!("{location}.target.path"))
+                .map_err(model_fault)?;
             let track = match path {
                 "translation" => 0,
                 "rotation" => 1,
                 "scale" => 2,
-                "weights" => {
-                    return Err(no(
-                        "A-model-morph",
-                        &location,
-                        "morph animation is unsupported",
-                    ))
-                }
+                "weights" => 3,
                 _ => {
                     return Err(no(
                         "A-model-target",
                         &location,
-                        "channel must target translation, rotation or scale",
+                        "channel must target translation, rotation, scale or weights",
                     ))
                 }
             };
-            if !curves[node * 3 + track].is_empty() {
+            // One curve for a node's track, or one for each of its weights.
+            let row = |r: &Row| r.node == node as u32;
+            let (rows, width) = if track == 3 {
+                let first = morphs.iter().position(row).ok_or_else(|| {
+                    no(
+                        "A-model-target",
+                        &location,
+                        "a weights channel needs a node whose mesh has morph targets",
+                    )
+                })?;
+                let width = morphs.iter().filter(|r| row(r)).count();
+                (&mut weights[first..first + width], width)
+            } else {
+                (&mut curves[node * 3 + track..][..1], 1)
+            };
+            if !rows[0].is_empty() {
                 return Err(no(
                     "A-model-channel",
                     &location,
                     "duplicate channel for one node and path",
                 ));
             }
-            let sampler = channel.get("sampler").index().map_err(model_fault)?;
+            let sampler = channel
+                .get("sampler")
+                .index()
+                .within(format_args!("{location}.sampler"))
+                .map_err(model_fault)?;
             let s = samplers.get(sampler).ok_or_else(|| {
                 no(
                     "A-model-sampler",
@@ -154,7 +183,10 @@ pub(crate) fn read(
             let interpolation = if s.get("interpolation").absent() {
                 "LINEAR"
             } else {
-                s.get("interpolation").text().map_err(model_fault)?
+                s.get("interpolation")
+                    .text()
+                    .within(format_args!("{location}.interpolation"))
+                    .map_err(model_fault)?
             };
             let interpolation = match interpolation {
                 "STEP" => 0,
@@ -162,18 +194,17 @@ pub(crate) fn read(
                 "CUBICSPLINE" => 2,
                 _ => return Err(no("A-model-sampler", &location, "unknown interpolation")),
             };
-            let output_index = s.get("output").index().map_err(model_fault)?;
-            let output = Accessor::read(json, bin, output_index).map_err(|w| {
-                no(
-                    "A-model-keys",
-                    &format!("{location}.accessors[{output_index}]"),
-                    w,
-                )
-            })?;
+            let output_index = s
+                .get("output")
+                .index()
+                .within(format_args!("{location}.output"))
+                .map_err(model_fault)?;
+            let output = Accessor::read(json, bin, output_index)
+                .map_err(|w| no("A-model-keys", &format!("{location}.output"), w))?;
             let factor = if interpolation == 2 { 3 } else { 1 };
-            if !(output.kind == 5126 || (track == 1 && output_kind(output)))
-                || output.components != if track == 1 { 4 } else { 3 }
-                || output.count != ticks.len() * factor
+            if !(output.kind == 5126 || (track % 2 == 1 && output_kind(output)))
+                || output.components != [3, 4, 3, 1][track]
+                || output.count != ticks.len() * factor * width
             {
                 return Err(no(
                     "A-model-keys",
@@ -181,7 +212,7 @@ pub(crate) fn read(
                     "output kind or count differs from its sampler",
                 ));
             }
-            let vector = |i| -> Result<[f32; 4]> {
+            let at = |i| -> Result<[f32; 4]> {
                 let mut v = output
                     .vector(i)
                     .map_err(|w| no("A-model-keys", &format!("{location}.keys[{i}]"), w))?;
@@ -199,67 +230,70 @@ pub(crate) fn read(
                 }
                 Ok(v)
             };
-            let mut keys = Vec::with_capacity(ticks.len());
-            #[cfg(debug_assertions)]
-            {
-                budget.allocated += keys.capacity() * std::mem::size_of::<CurveKey>();
-            }
-            for (k, tick) in ticks.iter().copied().enumerate() {
-                let value = vector(k * factor + usize::from(factor == 3))?;
-                if interpolation == 2 && track == 1 && k + 1 < ticks.len() {
-                    let next = vector((k + 1) * 3 + 1)?;
-                    if value.iter().zip(next).map(|(a, b)| a * b).sum::<f32>() < 0.0 {
-                        return Err(no(
-                            "A-model-cubic-sign",
-                            &format!("{location}.keys[{k}] to keys[{}]", k + 1),
-                            "export with continuous quaternion signs, or add a key between",
-                        ));
-                    }
+            for (w, row) in rows.iter_mut().enumerate() {
+                let vector = |k: usize, element: usize| at((k * factor + element) * width + w);
+                let mut keys = Vec::with_capacity(ticks.len());
+                #[cfg(debug_assertions)]
+                {
+                    budget.allocated += keys.capacity() * std::mem::size_of::<CurveKey>();
                 }
-                let (out_t, into) = if factor == 3 && k + 1 < ticks.len() {
-                    // Preserve glTF's segment after quantization: tangents multiplied
-                    // by source seconds / quantized ticks, not simply divided by Hz.
-                    let input =
-                        Accessor::read(json, bin, s.get("input").index().map_err(model_fault)?)
-                            .map_err(model_fault)?;
-                    let seconds = f64::from(input.component(k + 1, 0).map_err(model_fault)?)
-                        - f64::from(input.component(k, 0).map_err(model_fault)?);
-                    let ratio = seconds / f64::from(ticks[k + 1] - tick);
-                    (
-                        vector(k * 3 + 2)?.map(|v| (f64::from(v) * ratio) as f32),
-                        vector((k + 1) * 3)?.map(|v| (f64::from(v) * ratio) as f32),
-                    )
-                } else {
-                    ([0.0; 4], [0.0; 4])
-                };
-                keys.push(CurveKey {
-                    tick,
-                    interpolation,
-                    value,
-                    out: out_t,
-                    into,
-                });
+                for (k, tick) in ticks.iter().copied().enumerate() {
+                    let value = vector(k, usize::from(factor == 3))?;
+                    if interpolation == 2 && track == 1 && k + 1 < ticks.len() {
+                        let next = vector(k + 1, 1)?;
+                        if value.iter().zip(next).map(|(a, b)| a * b).sum::<f32>() < 0.0 {
+                            return Err(no(
+                                "A-model-cubic-sign",
+                                &format!("{location}.keys[{k}] to keys[{}]", k + 1),
+                                "export with continuous quaternion signs, or add a key between",
+                            ));
+                        }
+                    }
+                    let (out_t, into) = if factor == 3 && k + 1 < ticks.len() {
+                        // Preserve glTF's segment after quantization: tangents multiplied
+                        // by source seconds / quantized ticks, not simply divided by Hz.
+                        let input =
+                            Accessor::read(json, bin, s.get("input").index().map_err(model_fault)?)
+                                .map_err(model_fault)?;
+                        let seconds = f64::from(input.component(k + 1, 0).map_err(model_fault)?)
+                            - f64::from(input.component(k, 0).map_err(model_fault)?);
+                        let ratio = seconds / f64::from(ticks[k + 1] - tick);
+                        (
+                            vector(k, 2)?.map(|v| (f64::from(v) * ratio) as f32),
+                            vector(k + 1, 0)?.map(|v| (f64::from(v) * ratio) as f32),
+                        )
+                    } else {
+                        ([0.0; 4], [0.0; 4])
+                    };
+                    keys.push(CurveKey {
+                        tick,
+                        interpolation,
+                        value,
+                        out: out_t,
+                        into,
+                    });
+                }
+                let kind = [Kind::Vec3, Kind::Rotation, Kind::Vec3, Kind::Number][track];
+                // The same validator bounds every cubic that the shared evaluator reads.
+                Clip::build(name,length).channel(path,kind,keys.iter().copied().map(named).collect()).finish().map_err(|_| no("A-model-keys",&location,"keys fail the clips validator; use finite, unit rotations and representable cubics"))?;
+                *row = keys;
             }
-            let kind = if track == 1 {
-                Kind::Rotation
-            } else {
-                Kind::Vec3
-            };
-            // The same validator bounds every cubic that the shared evaluator reads.
-            Clip::build(name,length).channel(path,kind,keys.iter().copied().map(named).collect()).finish().map_err(|_| no("A-model-keys",&location,"keys fail the clips validator; use finite, unit rotations and representable cubics"))?;
-            curves[node * 3 + track] = keys;
         }
         let extras = a.get("extras").get("exact");
         let mut sim = Clip::build(name, length);
         if !extras.get("rootMotion").absent() {
-            let source = extras.get("rootMotion").index().map_err(model_fault)?;
+            let source = extras
+                .get("rootMotion")
+                .index()
+                .within(format_args!("{context}.extras.exact.rootMotion"))
+                .map_err(model_fault)?;
             let node = nodes
                 .iter()
                 .position(|n| n.source as usize == source)
                 .ok_or_else(|| {
                     no(
                         "A-model-root",
-                        &format!("{context}.rootMotion nodes[{source}]"),
+                        &format!("{context}.extras.exact.rootMotion nodes[{source}]"),
                         "root is outside the selected model",
                     )
                 })?;
@@ -274,14 +308,14 @@ pub(crate) fn read(
             if root.parent != NONE || keys.first().is_none_or(|k| k.tick != 0 || k.value != rest) {
                 return Err(no(
                     "A-model-root",
-                    &format!("{context}.rootMotion nodes[{source}]"),
+                    &format!("{context}.extras.exact.rootMotion nodes[{source}]"),
                     "root motion needs a scene root translation starting at rest at tick zero",
                 ));
             }
             if node as u32 != common_root {
                 return Err(no(
                     "A-model-root-scope",
-                    &format!("{context}.rootMotion nodes[{source}]"),
+                    &format!("{context}.extras.exact.rootMotion nodes[{source}]"),
                     "place every drawable node and influencing joint under one common root before extracting motion",
                 ));
             }
@@ -301,15 +335,16 @@ pub(crate) fn read(
         for (m, marker) in extras
             .get("markers")
             .optional_list()
+            .within(format_args!("{context}.extras.exact.markers"))
             .map_err(model_fault)?
             .iter()
             .enumerate()
         {
-            let location = format!("{context}.markers[{m}]");
+            let location = format!("{context}.extras.exact.markers[{m}]");
             let time = marker
                 .get("time")
                 .float()
-                .map_err(|w| no("A-model-marker", &location, w))?;
+                .map_err(|w| no("A-model-marker", &format!("{location}.time"), w))?;
             let tick = quantize(time, hz).ok_or_else(|| {
                 no(
                     "A-model-marker",
@@ -320,7 +355,7 @@ pub(crate) fn read(
             let name = marker
                 .get("name")
                 .text()
-                .map_err(|w| no("A-model-marker", &location, w))?;
+                .map_err(|w| no("A-model-marker", &format!("{location}.name"), w))?;
             if tick > length || name.is_empty() {
                 return Err(no(
                     "A-model-marker",
@@ -345,6 +380,7 @@ pub(crate) fn read(
             name: name.into(),
             length,
             curves,
+            weights,
             simulation,
         });
     }
@@ -361,9 +397,10 @@ fn times(
     let index = sampler
         .get("input")
         .index()
-        .map_err(|w| no("A-model-keys", location, w))?;
+        .map_err(|w| no("A-model-keys", &format!("{location}.input"), w))?;
+    let input = Accessor::read(json, bin, index)
+        .map_err(|w| no("A-model-keys", &format!("{location}.input"), w))?;
     let location = format!("{location}.accessors[{index}]");
-    let input = Accessor::read(json, bin, index).map_err(|w| no("A-model-keys", &location, w))?;
     if input.kind != 5126 || input.components != 1 {
         return Err(no("A-model-keys", &location, "times must be float SCALAR"));
     }
@@ -435,7 +472,8 @@ fn named(k: CurveKey) -> Key {
 }
 
 fn output_kind(a: Accessor<'_>) -> bool {
-    a.kind == 5126 || (a.components == 4 && a.normalized && (5120..=5123).contains(&a.kind))
+    a.kind == 5126
+        || ([1, 4].contains(&a.components) && a.normalized && (5120..=5123).contains(&a.kind))
 }
 
 #[cfg(all(test, debug_assertions))]

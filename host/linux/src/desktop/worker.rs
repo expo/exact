@@ -28,6 +28,16 @@ impl Control {
     }
 }
 
+impl Control {
+    /// Where the content of a box at `left` starts. Leftward content starts at its right end.
+    pub fn content_left(&self, left: i32) -> i32 {
+        match &self.port {
+            Some(port) if port.leftward => left - (port.extent.0 - self.rect.w).max(0),
+            _ => left,
+        }
+    }
+}
+
 /// The elements that a fixed box is written in and that hear of the pointer over it. GTK tells only
 /// those whose widgets hold the box.
 pub(super) struct Around {
@@ -110,6 +120,10 @@ pub(super) struct Control {
     pub link: Option<std::sync::Arc<origin::links::Link>>,
     pub handle: Option<Box<height::Handle>>,
     pub role: Role,
+    /// The role that the author wrote. A link keeps it for the keys of the grid around it.
+    pub written: Role,
+    /// The keys that Exact supplies in a toolbar or a grid.
+    pub keys: Option<exact_core_engine::recovery::GroupKeys>,
     pub state: u32,
     pub value: u32,
     pub symbol: Option<&'static str>,
@@ -226,6 +240,8 @@ pub(super) struct Frame {
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     pub projections: Vec<canvas::Layer>,
     pub controls: Vec<Control>,
+    /// The app can have a toolbar or a grid.
+    pub groups: bool,
     pub layers: layers::Stack,
     pub lifted: Vec<motion::Lifted>,
     pub dialog: Option<Modal>,
@@ -289,6 +305,9 @@ pub(super) use start::work_session;
 #[cfg(feature = "signed-live")]
 use updates::live::{Control as DeliveryControl, Event as Update, Step};
 
+/// A frame reads the whole page, so pictures that come within so many milliseconds share one.
+const TOGETHER: f64 = 100.;
+
 pub(super) fn drive<const MOTION: bool, B: Backend>(
     mut host: B,
     mut interactions: Interactions,
@@ -335,6 +354,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     );
     let mut detailed = None;
     let mut grouped = None;
+    let mut keyed = None;
     let symbols = vector::symbols(&images.inputs)?;
     let ends = input.clone();
     let mut cache = raster::Cache::new(images, input);
@@ -388,6 +408,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut previous = None;
         let mut activated = false;
         let mut changed = false;
+        // Whether pictures came that no frame shows, and when the next frame for some of them is due.
+        let mut pictures = (false, 0.);
         #[cfg(feature = "commands")]
         let mut epoch = ticket.epoch();
         let mut draining = false;
@@ -557,6 +579,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     #[cfg(feature = "tray")]
                     icons.retire();
                     detailed = None;
+                    keyed = None;
                     grouped = None;
                     shown = None;
                     watch = Default::default();
@@ -569,6 +592,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
             }
             let palette = appearance::resolve(host.surface().engine.app_scheme(), seen.system);
+            if can_stage && pictures.0 && (!cache.loads() || clock() >= pictures.1) {
+                changed = true;
+            }
             let ground = if can_stage {
                 changed |= palette != displayed;
                 host.appearance(palette.dark, palette.system_accent)?;
@@ -641,6 +667,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             {
                 last_positions = positions;
                 changed = false;
+                pictures = (false, clock() + TOGETHER);
                 let scene = surface.view.snapshot;
                 let (rows, vectors) = surface
                     .media
@@ -868,6 +895,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
                     projections: host.projections(&controls)?,
                     controls,
+                    groups: *keyed.get_or_insert_with(|| exact_core_plan::key_groups(plan)),
                     back: (dialog.is_some() || surface.nav.back).then_some(active),
                     dialog,
                     palette,
@@ -909,7 +937,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 action
             } else if draining {
                 break;
-            } else if let Some(deadline) = host.deadline() {
+            } else if let Some(deadline) = {
+                let shows = (pictures.0 && pending.is_none()).then_some(pictures.1);
+                host.deadline().into_iter().chain(shows).reduce(f64::min)
+            } {
                 match events.recv_timeout(Duration::from_secs_f64(
                     ((deadline - clock()) / 1000.).max(0.),
                 )) {
@@ -1055,7 +1086,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 Action::Image(url, serial, image) => {
                     cache.finish(url, serial, image);
-                    changed = true;
+                    let surface = host.surface();
+                    if let Some(media) = surface.media {
+                        cache.load(host.provider(), surface.view.snapshot, &media.images);
+                    }
+                    pictures.0 = true;
                     continue;
                 }
                 _ if pending.is_some() && !draining && !flushing => {

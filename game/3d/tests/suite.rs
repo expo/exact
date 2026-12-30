@@ -117,6 +117,8 @@ mod model_lifecycle;
 mod model_measure;
 #[path = "model_setup.rs"]
 mod model_setup;
+#[path = "morphs.rs"]
+mod morphs;
 #[path = "overrides.rs"]
 mod overrides;
 #[path = "palette_timing.rs"]

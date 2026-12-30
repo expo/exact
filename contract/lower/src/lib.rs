@@ -42,11 +42,14 @@ mod class;
 mod collection;
 mod components;
 mod components_admit;
+mod components_admit_sites;
 mod components_census;
 pub use components_admit::preview_types;
 pub use components_census::{ComponentCensus, FramingCensus, FramingStage};
 mod components_drawings;
+mod components_empty;
 mod components_frames;
+mod components_frames_exprs;
 mod components_inputs;
 mod components_styles;
 mod components_svg_tint;
@@ -1068,6 +1071,7 @@ fn lower_body<'a>(
             &prep.site_contexts,
             &ex.body_instances,
             &ex.owners,
+            &prep.keyed,
         )?;
     }
     let view = l.scene_view(view);

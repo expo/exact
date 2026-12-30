@@ -164,8 +164,12 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             && !p.ends_with("world/ExactSurfaceHost.kt")
             && !p.ends_with("world/SurfaceNative.kt")
     });
-    // A release has no AppCodeDev.kt, an app without inline atoms no MarkdownLabels.kt.
-    let left_out = ["appcode/AppCodeDev.kt", "atoms/MarkdownLabels.kt"];
+    // A release uses AppCode.kt, an app without inline atoms no MarkdownLabels.kt.
+    let left_out = [
+        "appcode/AppCodeDev.kt",
+        "appcode/AppCodeKotlinDev.kt",
+        "atoms/MarkdownLabels.kt",
+    ];
     full_kt.retain(|p| !left_out.iter().any(|name| p.ends_with(name)));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/RustSourcesStub.kt"));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/DeliveryStub.kt"));
@@ -217,6 +221,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageDiskCacheTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageLoadTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/ImageRoomTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SourcePicturesTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FontWeightAxisTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FrameDocumentTest.kt"));
@@ -587,6 +592,8 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                                 // They stand in for parts of SelectMenu.kt.
                                 | "OptionGroupsStub.kt"
                                 | "OptionLinesStub.kt"
+                                // It needs the code that an app wrote.
+                                | "AppCodeKotlinStub.kt"
                         )
                 })
             }));

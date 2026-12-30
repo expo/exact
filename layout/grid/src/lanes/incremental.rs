@@ -214,7 +214,7 @@ fn solve_lanes_child(
         (cid, run, ctx.arena.read_child(cid, cs)?)
     } else {
         let solved = solve_childless_item(tree, ch, cs, &mut item_geom, is_leaf, cold.leaf_memos)?;
-        publish_childless(ctx.arena, cold, (ch, &cinfo), &item_geom.space, solved)
+        publish_childless(ctx, cold, (ch, &cinfo), &item_geom.space, solved)
     };
     let axis = p.grid_axis;
     let extent = [child.size.width, child.size.height];

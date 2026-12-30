@@ -709,7 +709,7 @@ fn keep_content_layout(
     if (solved.1, solved.4) == laid_out {
         return Some(false);
     }
-    let (child, padding) = childless_summary(info, solved);
+    let (mut child, padding) = childless_summary(info, solved);
     let id = arena.insert_childless(
         (ch, info),
         &space,
@@ -719,6 +719,7 @@ fn keep_content_layout(
         child.bfc_block_offset,
         child.proof,
     );
+    cold.show_lines(ctx, (ch, info), id, &mut child.overflow);
     cold.keep_layout(ch, obs.child_solver, id);
     arena.release(id);
     Some(true)
@@ -735,14 +736,14 @@ pub(crate) type ChildlessSolved = (
 /// Publishes a leaf or an empty item, and returns its run.
 #[inline(always)]
 pub(crate) fn publish_childless(
-    arena: &FragmentArena,
+    ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     (node, info): (NodeKey, &NodeInfo<'_>),
     space: &ConstraintSpace,
     solved: ChildlessSolved,
 ) -> (FragmentId, u64, ChildSummary) {
-    let (child, padding) = childless_summary(info, solved);
-    let id = arena.insert_childless(
+    let (mut child, padding) = childless_summary(info, solved);
+    let id = ctx.arena.insert_childless(
         (node, info),
         space,
         child.size,
@@ -751,6 +752,7 @@ pub(crate) fn publish_childless(
         child.bfc_block_offset,
         child.proof,
     );
+    cold.show_lines(ctx, (node, info), id, &mut child.overflow);
     (id, cold.alloc_serial(), child)
 }
 
@@ -779,17 +781,19 @@ fn childless_summary(
 /// its run, 0 when reused, and whether it was.
 #[inline(always)]
 pub(super) fn insert_or_reuse_childless(
-    arena: &FragmentArena,
+    ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     slot: Option<(FragmentId, usize)>,
     (node, info): (NodeKey, &NodeInfo<'_>),
     space: &ConstraintSpace,
     solved: ChildlessSolved,
 ) -> (FragmentId, u64, bool, ChildSummary) {
-    if let Some(id) = cold.reuse_slot(arena, slot, (node, info), space) {
-        return (id, 0, true, childless_summary(info, solved).0);
+    if let Some(id) = cold.reuse_slot(ctx.arena, slot, (node, info), space) {
+        let mut child = childless_summary(info, solved).0;
+        cold.show_lines(ctx, (node, info), id, &mut child.overflow);
+        return (id, 0, true, child);
     }
-    let (id, run, child) = publish_childless(arena, cold, (node, info), space, solved);
+    let (id, run, child) = publish_childless(ctx, cold, (node, info), space, solved);
     (id, run, false, child)
 }
 

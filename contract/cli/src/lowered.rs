@@ -614,6 +614,8 @@ fn compile_file_as_shared<'a>(
         all
     };
     contract_analyze::check_routes_root(file, true).map_err(CompileError::from)?;
+    let web_mounted_references =
+        host == Some("web") && manifest.is_some_and(|m| m["web_mounted_references"] == true);
     let held = strings.clone();
     let verification = capture == CaptureSites::Verification;
     // Only ordinary plans can skip lowering. Other calls collect additional outputs
@@ -633,6 +635,7 @@ fn compile_file_as_shared<'a>(
         tier,
         host: host.map(str::to_owned),
         web_target,
+        web_mounted_references,
         declared_views: declared_views.clone(),
     });
     if let Some(key) = &cache_key {
@@ -725,6 +728,7 @@ fn compile_file_as_shared<'a>(
         android_target: host == Some("android"),
         ios_target: host == Some("ios"),
         web_target,
+        web_mounted_references,
         reserved_routes: None,
         declared_views: declared_views.clone(),
         stop: cx.retention.as_ref().map(|r| r.stop),

@@ -1,21 +1,57 @@
 component App:
+  state cards: string[4] = ["A", "B", "C", "D"]
   state selected: string[] = ["C", "A", "B"]
+  state pending: string[4] = []
+  state requests = 0
+  state concealed = false
+  action conceal:
+    concealed = !concealed
   state locked = false
   action toggleLock():
     locked = !locked
+  action clear:
+    selected = []
   state saved = "-"
+  action mark:
+    saved = "*"
   action archive(e: ListActionEvent):
     saved = e.keys.slice(0, 4).join(",")
+  action ask(e: ListActionEvent):
+    pending = e.keys.slice(0, 4)
+    requests = requests + 1
+    showModal("confirm")
+  action remove:
+    cards = cards.filter(card => !pending.includes(card))
   view:
     column padding=24:
-      text `Archived [${saved}]`
-      button "Lock" press=toggleLock
+      text `Archived [${saved}]` testId="saved"
+      button "Lock" press=toggleLock testId="lock"
+      row:
+        button "Conceal" press=conceal testId="conceal"
+        button "Mark" press=mark testId="mark"
+      button "Clear" press=clear testId="clear"
       column id="actions" role="menu" popover="auto":
         button id="archive" disabled=locked press=archive -exact-menu="edit" popovertarget="actions" popovertargetaction="hide":
           image "symbol:sf/archivebox" alt=""
           text "Archive"
-      list virtualized=true bind=selected contextPopover="actions" height=240 estimated-item-height=56:
-        for card in ["A", "B", "C", "D"] key=card:
-          scroll width="100%" height=56 swipeContent="body" swipeTrailing=SwipeActions(ids=["archive"]):
+        button "Delete" id="delete" destructive=true disabled=locked press=ask popovertarget="actions" popovertargetaction="hide"
+        button "Save" disabled=locked press=archive popovertarget="actions" popovertargetaction="hide"
+        button "Hidden" aria-hidden=true press=archive popovertarget="actions" popovertargetaction="hide"
+        button "Clear all" press=clear popovertarget="actions" popovertargetaction="hide"
+        button "Details" press=archive disabled=locked commandfor="info" command="show-modal"
+        button "More" popovertarget="more"
+      column id="more" role="menu" popover="auto":
+        button "Reset" press=clear popovertarget="more" popovertargetaction="hide"
+      list aria-hidden=concealed virtualized=true bind=selected contextPopover="actions" height=240 estimated-item-height=56:
+        for card in cards key=card:
+          scroll width="100%" height=56 swipeContent="body" swipeLeading=SwipeActions(ids=["delete", "pin"]) swipeTrailing=SwipeActions(ids=["archive"]):
+            button "Pin" id="pin" disabled=locked press=archive width="5rem" flex-shrink=0
             row id="body" width="100%" height=56 flex-shrink=0 scroll-snap-align="start" testId=card:
-              text card
+              text card testId=`label-${card}`
+      dialog id="info" role="alertdialog" aria-label="Details" testId="info":
+        text "Download details"
+        button "Done" commandfor="info" command="close" testId="done"
+      dialog id="confirm" role="alertdialog" aria-label=`Delete ${pending.join(",")}?` testId="confirm":
+        text `Request ${requests}`
+        button "Delete" press=remove destructive=true commandfor="confirm" command="close" testId="accept"
+        button "Cancel" commandfor="confirm" command="close" testId="cancel"

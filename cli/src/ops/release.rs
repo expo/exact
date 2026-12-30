@@ -581,7 +581,14 @@ pub fn build(request: &Request) -> Outcome {
         let default = format!(".exact/build/{}", request.host.unwrap_or("web"));
         request.cwd.join(request.string("out").unwrap_or(&default))
     };
-    let built = |p: &PathBuf| matches!(p.extension(), Some(e) if e == "apk" || e == "app");
+    // The Apple build writes its property list last: a bundle without one was never finished.
+    let built = |p: &PathBuf| match p.extension() {
+        Some(e) if e == "app" => {
+            p.join("Info.plist").is_file() || p.join("Contents/Info.plist").is_file()
+        }
+        Some(e) => e == "apk",
+        None => false,
+    };
     let files = std::fs::read_dir(out).into_iter().flatten().flatten();
     let old = files.map(|f| f.path()).find(built);
     let note = |p: PathBuf| format!("{} is from an earlier build.", p.display());
@@ -707,7 +714,11 @@ fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
                     .as_ref()
                     .is_ok_and(|m| links_queries(request, m) || links_drawing(request, m)));
     // A fallback link and the earlier-build warning must keep the original SDK.
-    if host_str == "ios" && request.string("sdk").is_none() {
+    // A store export takes no SDK.
+    if host_str == "ios"
+        && request.string("sdk").is_none()
+        && request.string("store-input").is_none()
+    {
         let sdk = if standalone { "simulator" } else { "device" };
         input
             .to_mut()

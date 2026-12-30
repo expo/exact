@@ -2,20 +2,22 @@
 
 use crate::gltf::{geometry, model_fault, nodes, BakedModel};
 use crate::gltf_accessor::Accessor;
-use crate::gltf_json::Json;
+use crate::gltf_json::{Json, Why, Within};
+use crate::gltf_primitive::attribute;
 use crate::Fault;
 use exact_game_asset::animation::{self, Binding, Joint, Motion, RigNode, Weights};
 use exact_game_asset::model::{ModelRecord, NONE};
+use exact_game_asset::morph::{self, Targets};
 use exact_game_asset::skeleton::Matrix;
 use exact_game_core::math::{Pose, Quat, Vec3};
 
 type Result<T> = std::result::Result<T, Fault>;
 
-pub(crate) fn no(code: &'static str, location: &str, why: &str) -> Fault {
+pub(crate) fn no(code: &'static str, location: &str, why: impl Into<Why>) -> Fault {
     Fault::new(
         code,
-        format!("{location}: {why}"),
-        "correct the indexed glTF item and bake again",
+        why.into().under(location).to_string(),
+        "correct the named glTF item and bake again",
     )
 }
 
@@ -29,7 +31,7 @@ pub(crate) fn build(json: &Json, bin: &[u8], path: &str, hz: u32) -> Result<Bake
 fn build_inner(json: &Json, bin: &[u8], path: &str, hz: u32) -> Result<BakedModel> {
     preflight(json)?;
     let (base_nodes, _, sources) = nodes(json, true).map_err(model_fault)?;
-    let source_nodes = json.get("nodes").list().map_err(model_fault)?;
+    let source_nodes = (json.get("nodes").list().within("nodes")).map_err(model_fault)?;
     let mut rig = Vec::new();
     for (i, n) in base_nodes.iter().enumerate() {
         let source = sources[i];
@@ -37,7 +39,9 @@ fn build_inner(json: &Json, bin: &[u8], path: &str, hz: u32) -> Result<BakedMode
         let name = if item.get("name").absent() {
             ""
         } else {
-            item.get("name").text().map_err(model_fault)?
+            (item.get("name").text())
+                .within(format_args!("nodes[{source}].name"))
+                .map_err(model_fault)?
         };
         let rest = rest(item, n.matrix)
             .map_err(|why| no("A-model-pose", &format!("nodes[{source}]"), why))?;
@@ -48,7 +52,7 @@ fn build_inner(json: &Json, bin: &[u8], path: &str, hz: u32) -> Result<BakedMode
             rest,
         });
     }
-    let skins = json.get("skins").optional_list().map_err(model_fault)?;
+    let skins = (json.get("skins").optional_list().within("skins")).map_err(model_fault)?;
     let mut skin_nodes = Vec::new();
     let mut all = Vec::<(u32, Matrix)>::new();
     for (s, skin) in skins.iter().enumerate() {
@@ -56,7 +60,7 @@ fn build_inner(json: &Json, bin: &[u8], path: &str, hz: u32) -> Result<BakedMode
         let list = skin
             .get("joints")
             .list()
-            .map_err(|w| no("A-model-skin", &context, w))?;
+            .map_err(|w| no("A-model-skin", &format!("{context}.joints"), w))?;
         if list.is_empty() || list.len() > 256 {
             return Err(no(
                 "A-model-joint-limit",
@@ -70,14 +74,10 @@ fn build_inner(json: &Json, bin: &[u8], path: &str, hz: u32) -> Result<BakedMode
             let index = skin
                 .get("inverseBindMatrices")
                 .index()
+                .within(format_args!("{context}.inverseBindMatrices"))
                 .map_err(model_fault)?;
-            let a = Accessor::read(json, bin, index).map_err(|w| {
-                no(
-                    "A-model-bind",
-                    &format!("{context}.inverseBindMatrices accessors[{index}]"),
-                    w,
-                )
-            })?;
+            let a = Accessor::read(json, bin, index)
+                .map_err(|w| no("A-model-bind", &format!("{context}.inverseBindMatrices"), w))?;
             if a.kind != 5126 || a.components != 16 || a.count < list.len() {
                 return Err(no(
                     "A-model-bind",
@@ -89,7 +89,9 @@ fn build_inner(json: &Json, bin: &[u8], path: &str, hz: u32) -> Result<BakedMode
         };
         let mut mapped = Vec::<(u32, Matrix)>::new();
         for (j, item) in list.iter().enumerate() {
-            let index = item.index().map_err(model_fault)?;
+            let index = (item.index())
+                .within(format_args!("{context}.joints[{j}]"))
+                .map_err(model_fault)?;
             let node = sources.iter().position(|n| *n == index).ok_or_else(|| {
                 no(
                     "A-model-joint",
@@ -152,14 +154,16 @@ fn build_inner(json: &Json, bin: &[u8], path: &str, hz: u32) -> Result<BakedMode
             inverse_bind: *inverse_bind,
         });
     }
-    let meshes = json.get("meshes").list().map_err(model_fault)?;
+    let meshes = (json.get("meshes").list().within("meshes")).map_err(model_fault)?;
     let mut mesh_skin = vec![None; meshes.len()];
     for source in &sources {
         let n = &source_nodes[*source];
         if n.get("mesh").absent() {
             continue;
         }
-        let mesh = n.get("mesh").index().map_err(model_fault)?;
+        let mesh = (n.get("mesh").index())
+            .within(format_args!("nodes[{source}].mesh"))
+            .map_err(model_fault)?;
         let slot = mesh_skin.get_mut(mesh).ok_or_else(|| {
             no(
                 "A-model-mesh",
@@ -167,7 +171,9 @@ fn build_inner(json: &Json, bin: &[u8], path: &str, hz: u32) -> Result<BakedMode
                 "missing mesh",
             )
         })?;
-        let skin = n.get("skin").index_or(NONE as usize).map_err(model_fault)?;
+        let skin = (n.get("skin").index_or(NONE as usize))
+            .within(format_args!("nodes[{source}].skin"))
+            .map_err(model_fault)?;
         if skin != NONE as usize && skin >= skins.len() {
             return Err(no(
                 "A-model-skin",
@@ -184,18 +190,20 @@ fn build_inner(json: &Json, bin: &[u8], path: &str, hz: u32) -> Result<BakedMode
         }
         *slot = Some(skin);
     }
-    let (mut baked, part_nodes) = geometry(json, bin, path, true).map_err(model_fault)?;
-    let g = ModelRecord::read(&baked.record).map_err(|_| model_fault("invalid geometry"))?;
+    let (mut baked, part_nodes, shapes) = geometry(json, bin, path, true).map_err(model_fault)?;
     let (mut bindings, mut weights, mut part) = (Vec::new(), Vec::new(), 0);
     for (node_index, source) in sources.iter().enumerate() {
         let n = &source_nodes[*source];
         if n.get("mesh").absent() {
             continue;
         }
-        let mesh = n.get("mesh").index().map_err(model_fault)?;
+        let mesh = (n.get("mesh").index())
+            .within(format_args!("nodes[{source}].mesh"))
+            .map_err(model_fault)?;
         for (primitive, p) in meshes[mesh]
             .get("primitives")
             .list()
+            .within(format_args!("meshes[{mesh}].primitives"))
             .map_err(model_fault)?
             .iter()
             .enumerate()
@@ -213,41 +221,29 @@ fn build_inner(json: &Json, bin: &[u8], path: &str, hz: u32) -> Result<BakedMode
                 }
                 NONE
             } else {
-                let accessor = |name| -> Result<Accessor<'_>> {
-                    let index = attrs
-                        .get(name)
-                        .index()
-                        .map_err(|w| no("A-model-influences", &context, w))?;
-                    Accessor::read(json, bin, index).map_err(|w| {
-                        no(
-                            "A-model-influences",
-                            &format!("{context} accessors[{index}]"),
-                            w,
-                        )
-                    })
+                let accessor = |name| {
+                    attribute(json, bin, p, name).map_err(|w| no("A-model-influences", &context, w))
                 };
                 let ja = accessor("JOINTS_0")?;
                 let wa = accessor("WEIGHTS_0")?;
-                let vertices = g
-                    .part(part)
-                    .ok_or_else(|| model_fault("missing part"))?
-                    .vertices[1] as usize;
+                let shape = &shapes[mesh][primitive];
+                let rows = shape.rows();
                 if ![5121, 5123].contains(&ja.kind)
                     || ja.normalized
                     || ja.components != 4
-                    || ja.count != vertices
+                    || ja.count != rows
                     || wa.components != 4
-                    || wa.count != vertices
+                    || wa.count != rows
                     || !(wa.kind == 5126 || ([5121, 5123].contains(&wa.kind) && wa.normalized))
                 {
                     return Err(no(
                         "A-model-influences",
                         &context,
-                        "use matching VEC4 joint and weight accessors",
+                        "JOINTS_0 and WEIGHTS_0 must be VEC4 accessors that match POSITION",
                     ));
                 }
                 let first = weights.len() as u32;
-                for v in 0..vertices {
+                for v in (0..shape.vertices()).map(|v| shape.source(v)) {
                     let location = format!("{context}.vertices[{v}]");
                     let indices = ja
                         .vector(v)
@@ -315,6 +311,7 @@ fn build_inner(json: &Json, bin: &[u8], path: &str, hz: u32) -> Result<BakedMode
         .map(|n| roots[n as usize])
         .reduce(|a, b| if a == b { a } else { NONE })
         .unwrap_or(NONE);
+    let model = ModelRecord::read(&baked.record).map_err(|e| model_fault(e.code()))?;
     let base_bytes = 40
         + baked.record.len()
         + rig.len() * 56
@@ -322,8 +319,10 @@ fn build_inner(json: &Json, bin: &[u8], path: &str, hz: u32) -> Result<BakedMode
         + bindings.len() * 8
         + weights.len() * 20
         + rig.iter().map(|n| n.name.len()).sum::<usize>();
-    let mut budget = crate::gltf_animation::Budget::new(base_bytes);
-    let animations = crate::gltf_animation::read(json, bin, &rig, hz, common_root, &mut budget)?;
+    let morphs = crate::gltf_morph::read(json, bin, &rig, (model, &shapes), base_bytes)?;
+    let mut budget = crate::gltf_animation::Budget::new(morphs.bytes);
+    let animations =
+        crate::gltf_animation::read(json, bin, &rig, hz, common_root, &morphs.rows, &mut budget)?;
     let views: Vec<_> = animations
         .iter()
         .map(|a| animation::Animation {
@@ -343,6 +342,18 @@ fn build_inner(json: &Json, bin: &[u8], path: &str, hz: u32) -> Result<BakedMode
         },
     )
     .map_err(|e| no("A-model-record", "model", e.code()))?;
+    if !morphs.rows.is_empty() {
+        let curves: Vec<_> = animations.iter().flat_map(|a| a.weights.clone()).collect();
+        baked.record = morph::write(
+            &baked.record,
+            Targets {
+                weights: &morphs.weights(),
+                vertices: &morphs.vertices,
+                curves: &curves,
+            },
+        )
+        .map_err(|e| no("A-model-morph-limit", "model", e.code()))?;
+    }
     baked.clips = animations.into_iter().map(|a| a.simulation).collect();
     Ok(baked)
 }
@@ -351,59 +362,32 @@ fn preflight(json: &Json) -> Result<()> {
     for (m, mesh) in json
         .get("meshes")
         .list()
+        .within("meshes")
         .map_err(model_fault)?
         .iter()
         .enumerate()
     {
-        if !mesh.get("weights").absent() {
-            return Err(no(
-                "A-model-morph",
-                &format!("meshes[{m}]"),
-                "morph targets are unsupported",
-            ));
-        }
         for (p, prim) in mesh
             .get("primitives")
             .list()
+            .within(format_args!("meshes[{m}].primitives"))
             .map_err(model_fault)?
             .iter()
             .enumerate()
         {
             let context = format!("meshes[{m}].primitives[{p}]");
-            if !prim.get("targets").absent() {
-                return Err(no(
-                    "A-model-morph",
-                    &context,
-                    "morph targets are unsupported",
-                ));
-            }
             if let Json::Object(attrs) = prim.get("attributes") {
-                if attrs.iter().any(|(k, _)| {
+                if let Some((name, _)) = attrs.iter().find(|(k, _)| {
                     (k.starts_with("JOINTS_") && k != "JOINTS_0")
                         || (k.starts_with("WEIGHTS_") && k != "WEIGHTS_0")
                 }) {
                     return Err(no(
                         "A-model-influences",
-                        &context,
+                        &format!("{context}.attributes.{name}"),
                         "at most four influences per vertex",
                     ));
                 }
             }
-        }
-    }
-    for (i, n) in json
-        .get("nodes")
-        .list()
-        .map_err(model_fault)?
-        .iter()
-        .enumerate()
-    {
-        if !n.get("weights").absent() {
-            return Err(no(
-                "A-model-morph",
-                &format!("nodes[{i}]"),
-                "morph weights are unsupported",
-            ));
         }
     }
     Ok(())

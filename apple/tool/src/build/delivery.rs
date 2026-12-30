@@ -827,6 +827,7 @@ pub(super) struct AccountArchive<'a> {
     pub popover_anchor: bool,
     pub popover_rect: bool,
     pub box_transforms: bool,
+    pub list_transitions: bool,
     pub background_layers: bool,
     pub live_options: bool,
     pub search_tokens: bool,
@@ -902,6 +903,10 @@ fn archive_variant(
         (account.is_some_and(|a| a.popover_rect), "-popover-rect"),
         (account.is_some_and(|a| a.search_tokens), "-tokens"),
         (account.is_some_and(|a| a.box_transforms), "-box-transforms"),
+        (
+            account.is_some_and(|a| a.list_transitions),
+            "-list-transitions",
+        ),
         (
             account.is_some_and(|a| a.background_layers),
             "-background-layers",
@@ -996,7 +1001,14 @@ fn archive_variant(
     let colours = account
         .map(|a| a.archive.colour_suffix())
         .unwrap_or_default();
-    let name = format!("{catalogue}-{unit}{suffix}{streams}{colours}");
+    let mut name = format!("{catalogue}-{unit}{suffix}{streams}{colours}");
+    let actor = account
+        .filter(|a| !a.origin.account_actor.is_empty())
+        .map(|a| a.origin.account_actor.join("\n"));
+    if let Some(sources) = &actor {
+        let key = exact_apple_stamp::host_manifest::sha256_hex(sources.as_bytes());
+        name.push_str(&format!("-actor-{}", &key[..12]));
+    }
     let target_dir = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET")
         .map(|target| PathBuf::from(target).join(&name))
         .or_else(|| {
@@ -1013,6 +1025,14 @@ fn archive_variant(
     if let Some(account) = account {
         let app = account.origin;
         super::streams::archive(&app.account_streams, &mut args, &mut flags);
+        if let Some(sources) = actor {
+            args.extend([
+                "--config".into(),
+                format!("env.EXACT_DATA_ACTOR.value={sources:?}"),
+                "--config".into(),
+                "env.EXACT_DATA_ACTOR.force=true".into(),
+            ]);
+        }
         catalogue_flags(&mut flags, catalogue, app.account_images);
         flags.extend(cfgs([
             (
@@ -1040,6 +1060,7 @@ fn archive_variant(
             (account.popover_anchor, "exact_popover_anchor"),
             (account.popover_rect, "exact_popover_rect"),
             (account.box_transforms, "exact_box_transforms"),
+            (account.list_transitions, "exact_list_transitions"),
             (account.background_layers, "exact_background_layers"),
             (account.live_options, "exact_live_options"),
             (account.search_tokens, "exact_search_tokens"),
@@ -1085,6 +1106,7 @@ fn archive_variant(
         for feature in selected([
             (clipboard, "exact-apple-session/clipboard-writer"),
             (app.account_gestures, "exact-apple-session/gestures"),
+            (!app.account_actor.is_empty(), "account-actor"),
             (app.account_files, "account-files"),
             (app.account_windows, "windows"),
             (app.account_sources && !app.account_files, "app-sources"),

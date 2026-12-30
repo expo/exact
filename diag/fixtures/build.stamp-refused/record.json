@@ -11,22 +11,16 @@
   "host_fact": null,
   "fixes": [
     {
-      "title": "If `exact check ios` passes, link the app whole on a Mac with Xcode, from the root of the Exact checkout",
+      "title": "If `exact check ios` passes, link the app whole on a Mac with Xcode, from the app's directory and without a host pack",
       "applicability": "none",
       "action": {
         "kind": "command",
         "argv": [
-          "python3",
-          "-B",
-          "toolchain/mobile_worker.py",
-          "ios-payload",
-          "/app",
-          "--version",
-          "1.0.0",
-          "--build-number",
-          "1",
-          "--out",
-          "/app-ipa"
+          "exact",
+          "build",
+          "ios",
+          "--sdk",
+          "simulator"
         ]
       }
     }

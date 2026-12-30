@@ -303,6 +303,7 @@ pub struct Simulated {
     pub holding: Arc<Mutex<Vec<Duration>>>,
     /// Absolute times a nonzero wait is forced to overrun to, in order.
     pub overruns: VecDeque<Duration>,
+    pub late: Duration,
 }
 
 impl Simulated {
@@ -317,6 +318,7 @@ impl Simulated {
             drawable: None,
             holding: Arc::default(),
             overruns: VecDeque::new(),
+            late: Duration::ZERO,
         }
     }
 }
@@ -346,6 +348,7 @@ impl Time for Simulated {
         let mut now = self.now.lock().unwrap();
         let mut until = now.saturating_add(wait);
         if !wait.is_zero() {
+            until = until.saturating_add(self.late);
             if let Some(overrun) = self.overruns.pop_front() {
                 until = until.max(overrun);
             }

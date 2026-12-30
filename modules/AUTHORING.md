@@ -178,6 +178,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | --- | --- | --- | --- |
 | [`audio`](#schedule-short-sounds) | Standalone iOS, macOS, Android, web | None | None |
 | `camera` | iOS, macOS, Android, web | `media.camera` | `NSCameraUsageDescription` |
+| `face-tracking` | Standalone iOS | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | `desktop-accessibility` | macOS | `device.desktop-accessibility`, `device.global-shortcuts` | None |
 | [`desktop-window`](#move-the-window-and-hold-its-shape) | macOS, Windows | None | None |
@@ -214,6 +215,41 @@ Import the members you use, for example
 Start permission requests from a button press. Show a fallback when the
 call fails or the user declines.
 
+- Run `exact module install face-tracking` to animate one avatar on iOS.
+  Add `media.camera` to `grants`. Set `apple.permissions.NSCameraUsageDescription`
+  to a sentence such as “Use your expressions to animate your avatar on this device.”
+  Explain how you use face data in your privacy policy. The installed provider
+  keeps only the latest sample in memory. The generated `PrivacyInfo.xcprivacy`
+  declares no collection or tracking for this use. Review those disclosures
+  before adding recording or transmission.
+- Import `use { startFaceTracking, stopFaceTracking } from "local/face-tracking"`.
+  Release any camera preview first. From a button action, use
+  `send started = startFaceTracking()` with `mutation started as shape bool`.
+  Starts that overlap a permission request wait for the same result.
+  Starting again during capture returns true. Offer manual controls on
+  unsupported devices or after denial.
+  Call `stopFaceTracking()` when leaving the avatar.
+  After an interruption or failure, start again from a press.
+- Edit the installed file `modules/face-tracking/ios/Provider.swift`. Give
+  `FaceTrackingModule` a reference to your renderer and replace the body of
+  `receive(_:at:)` with these lines, adapting the method names to your renderer.
+
+  ```swift
+  latest = values.map { (time, $0) }
+  guard let values else { return renderer.reset() }
+  renderer.update(values, at: time)
+  ```
+
+  Keep this callback short. It runs on the main queue at up to 60 frames per
+  second. Reset the avatar when the face leaves view or capture ends. Ignore
+  the timestamp on reset. For a binary input queue, copy the bytes of the
+  unwrapped `values` with `withUnsafeBytes(of:)`
+  before returning. Use `time` for the frame timestamp in seconds.
+  The 256 bytes are 64 little-endian floats. Slots 0–51 are weights in
+  `FaceReader.locations` order, each from zero to one. Slots 52–55 give the
+  head rotation in ARKit world space. Slots 56–59 and 60–63 give the left
+  and right eye rotations relative to the head. Each quaternion is x, y, z, w.
+  No sample passes through Contract.
 - Mount `camera-preview(width="100%", height=160, unavailable=onError)`
   after `requestCamera()` returns true. The error action takes a string.
   On Android, approve `android.permission.CAMERA` in `android.permissions`.
@@ -276,7 +312,7 @@ call fails or the user declines.
   `android.permission.RECORD_AUDIO` in `android.permissions`. On Apple
   hosts explain both permissions from the table in `apple.permissions`.
 
-  In the [commands example](schema/src/local/install/speech/commands.contract),
+  In the [commands example](https://github.com/expo/exact/blob/main/modules/schema/src/local/install/speech/commands.contract),
   press **Listen**, say “play again” and press **Stop**. Call
   `startListening(locale="en-US")` from a press. A refusal of microphone
   access returns `false`. Apple requires on-device recognition for the
@@ -1743,6 +1779,10 @@ component App:
   `activated`. On the web, Enter and Space do too. A drag selects text and
   sends nothing. On iOS and macOS, a double tap or double click selects
   a word. Selecting text or dismissing a selection sends no action.
+  With VoiceOver, focus the sentence and choose a span from Actions.
+  Each action gives the span’s text and its position among all spans.
+  For 東京に東京 with a span on each 東 and 京, choose 京 4 to send the
+  second 京’s ID to `activated`.
 
 Keep each character in one run, including any combining marks.
 Split a word where its reading ends. For 食べる, put 食 with the reading
@@ -6525,10 +6565,14 @@ private final class Note: LocalNote_InlineNote {
     page.show(props.html, events: events)
   }
 
+  #if os(macOS)
+    override func snapshot(_ reply: @escaping @MainActor (NSImage?) -> Void) {
+      page.picture(reply)
+    }
+  #endif
+
   override func destroy() {
-    page.events = nil
-    page.navigationDelegate = nil
-    page.stopLoading()
+    page.close()
   }
 }
 
@@ -6539,10 +6583,50 @@ private final class NotePage: WKWebView, WKNavigationDelegate {
   private var lastWidth: CGFloat = 0
   private var request = 0
 
+  #if os(macOS)
+    private var waiting: [@MainActor (NSImage?) -> Void] = []
+
+    func picture(_ reply: @escaping @MainActor (NSImage?) -> Void) {
+      guard let navigation else { return reply(nil) }
+      guard ready else { return waiting.append(reply) }
+      takeSnapshot(with: nil) { [weak self] image, _ in
+        reply(self?.navigation === navigation ? image : nil)
+      }
+    }
+  #endif
+
+  func close() {
+    events = nil
+    navigationDelegate = nil
+    stopLoading()
+    reset()
+  }
+
+  private func reset() {
+    navigation = nil
+    ready = false
+    #if os(macOS)
+      let replies = waiting
+      waiting.removeAll()
+      for reply in replies { reply(nil) }
+    #endif
+  }
+
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    if let navigation, navigation === self.navigation { reset() }
+  }
+
+  func webView(
+    _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+    withError error: Error
+  ) {
+    if let navigation, navigation === self.navigation { reset() }
+  }
+
   func show(_ html: String, events: ExactNativeEvents) {
+    reset()
     self.events = events
     request += 1
-    ready = false
     navigationDelegate = self
     #if os(iOS)
       isUserInteractionEnabled = false
@@ -6559,6 +6643,13 @@ private final class NotePage: WKWebView, WKNavigationDelegate {
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     guard let navigation, navigation === self.navigation else { return }
     ready = true
+    #if os(macOS)
+      let replies = waiting
+      waiting.removeAll()
+      for reply in replies {
+        if navigation === self.navigation { picture(reply) } else { reply(nil) }
+      }
+    #endif
     lastWidth = 0
     measure()
   }
@@ -6628,6 +6719,19 @@ late measurements even if the pane returns to the same width. Clearing
 Press **Change width** twice. The lower button should move down and
 then back up. Press **Shorten note** at the original width. The button
 should move up again as the new document fits on one line.
+
+On macOS, override `ExactNativeInstance.snapshot` when AppKit cannot draw
+the view's contents. Here the note waits for its document to load and asks
+WebKit for the visible page. Reply once on the main actor with an image
+that replaces the view's drawing or with `nil` to keep AppKit's drawing.
+The note replies with `nil` if its document changes during capture. All
+views share a two-second deadline. The host ignores late replies.
+
+To capture a hidden page, launch the app with
+`--exact-background --exact-probe report.json --exact-snapshot-png page.png`.
+The launch probe waits for deferred native views to mount. The control
+socket's `snapshot` asks only the views already mounted when the request
+arrives. A capture with `"scope":"window"` uses the window server.
 
 ### Show a sentence on the outer display of iPhone Duo
 
