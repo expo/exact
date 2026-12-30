@@ -408,14 +408,11 @@ fn converted_models_join_the_games_own_catalogue() {
 #[test]
 fn named_rectangles_of_the_games_catalogue_keep_their_places() {
     let model = converted("m.glb", &files::pictured(&[files::painted(8, 8)]));
-    let handles = |c: &Catalogue| -> Vec<_> {
-        let rows = (0..c.len()).filter_map(|i| c.entry(i));
-        rows.map(|e| e.handle).collect()
-    };
     let alone = catalogue(None, std::slice::from_ref(&model)).unwrap();
-    let added = handles(&Catalogue::read(&alone).unwrap());
+    let c = Catalogue::read(&alone).unwrap();
+    let added = (0..c.len()).filter_map(|i| c.entry(i));
     // Sheets on each side of every converted row.
-    let mut around: Vec<_> = added.iter().flat_map(|h| [h - 1, h + 1]).collect();
+    let mut around: Vec<_> = added.flat_map(|e| [e.handle - 1, e.handle + 1]).collect();
     around.sort();
     let sheets: Vec<_> = (around.iter().zip(0..))
         .map(|(handle, i)| Entry {
@@ -450,7 +447,7 @@ fn named_rectangles_of_the_games_catalogue_keep_their_places() {
     let base = catalogue::write(1024, [1, 0], &sheets, &rects);
     let joined = catalogue(Some(&base), &[model]).unwrap();
     let c = Catalogue::read(&joined).unwrap();
-    assert_eq!(c.len(), sheets.len() + added.len());
+    assert_eq!(c.len(), sheets.len() * 3 / 2);
     for (sheet, own) in sheets.iter().zip(rects.chunks(2)) {
         let row = c.find(sheet.handle).unwrap();
         assert_eq!(
