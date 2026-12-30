@@ -8,10 +8,22 @@ fn is_gap(name: &str) -> bool {
     matches!(name, "gap" | "row-gap" | "column-gap")
 }
 
-/// Every literal that `value` can be is one of `words`.
-fn only(value: &Expr, words: &[&str]) -> bool {
-    super::shorthands::literals(value)
-        .is_some_and(|all| all.iter().all(|(text, _)| words.contains(&text.trim())))
+/// An absent arm uses the element's default for this property.
+fn only(value: &Expr, words: &[&str], default_ok: bool) -> bool {
+    let accepts = |arm| only(arm, words, default_ok);
+    match crate::values::style_input(value) {
+        Expr::None(_) => default_ok,
+        Expr::Str(text, _) => words.contains(&text.trim()),
+        Expr::Ternary(_, yes, no, _)
+        | Expr::Match {
+            some: yes,
+            none: no,
+            ..
+        } => accepts(yes) && accepts(no),
+        Expr::Let { body, .. } | Expr::Some(body, _) => accepts(body),
+        Expr::EnumMatch { arms, .. } => arms.iter().all(|arm| accepts(&arm.body)),
+        _ => false,
+    }
 }
 
 /// The system's padding is the same on every Apple host and at every text size, so the plan
@@ -39,19 +51,37 @@ pub(crate) fn lower(
         site.get_or_insert(first);
     }
     if let Some(gap) = gap {
-        let last = |name: &str| attrs.iter().rfind(|a| a.name == name).map(|a| &a.value);
-        let flex = last("display").map_or(matches!(tag, "column" | "row"), |value| {
-            only(value, &["flex", "inline-flex", "none"])
-        });
-        // A row uses the box gap on both axes. A column needs the edges of
-        // adjacent children, which are only known here for a single line.
-        let row = last("flex-direction")
-            .map_or(tag == "row", |value| only(value, &["row", "row-reverse"]));
-        let one_line = last("flex-wrap").is_none_or(|value| only(value, &["nowrap"]));
-        if !flex || last("flex-flow").is_some() || !(row || one_line) {
+        let allows = |name: &str, words: &[&str], default_ok| {
+            attrs
+                .iter()
+                .rfind(|a| a.name == name)
+                .map_or(default_ok, |a| only(&a.value, words, default_ok))
+        };
+        let flex = allows(
+            "display",
+            &["flex", "inline-flex", "none"],
+            matches!(tag, "column" | "row"),
+        );
+        if !flex {
             return err(
                 "lower-attr-value",
-                format!("Use `{}=\"{NAME}\"` on a row or a single-line column. Set `flex-direction` and `flex-wrap` separately, or write a numeric gap.", gap.name),
+                format!(
+                    r#"`{}="{NAME}"` needs a flex container. Set `display="flex"` or write a numeric gap."#,
+                    gap.name
+                ),
+                gap.span,
+            );
+        }
+        // A wrapping column has no single sequence of adjacent text edges.
+        if !allows("flex-direction", &["row", "row-reverse"], tag != "column")
+            && !allows("flex-wrap", &["nowrap"], true)
+        {
+            return err(
+                "lower-attr-value",
+                format!(
+                    r#"`{}="{NAME}"` cannot space a wrapping column. Set `flex-wrap="nowrap"` or write a numeric gap."#,
+                    gap.name
+                ),
                 gap.span,
             );
         }

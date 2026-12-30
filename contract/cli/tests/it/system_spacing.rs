@@ -42,6 +42,8 @@ fn system_gaps_allow_wrapping_rows_and_single_line_columns() {
         r#"column gap="-exact-system""#,
         r#"row gap="-exact-system""#,
         r#"row flex-wrap="wrap" gap="-exact-system""#,
+        r#"view display="flex" flex-wrap="wrap" gap="-exact-system""#,
+        r#"column flex-wrap=(wide ? "nowrap" : none) gap="-exact-system""#,
         r#"view display="flex" flex-direction="row-reverse" flex-wrap="wrap-reverse" gap="-exact-system""#,
         r#"column gap="-exact-system 4px""#,
         r#"column gap=(wide ? "-exact-system" : 4)"#,
@@ -63,10 +65,6 @@ fn system_gaps_allow_wrapping_rows_and_single_line_columns() {
         assert!(!exact_core_plan::needs_system_spacing(&plan), "{boxes}");
     }
     for boxes in [
-        r#"view gap="-exact-system""#,
-        r#"view display="grid" gap="-exact-system""#,
-        r#"column flex-wrap="wrap" gap="-exact-system""#,
-        r#"row flex-direction="column" flex-wrap="wrap" gap="-exact-system""#,
         r#"row flex-wrap="wrap" gap=`-exact-system ${size}px`"#,
         r#"column padding=`-exact-system ${size}px`"#,
         r#"view margin="-exact-system""#,
@@ -142,4 +140,37 @@ fn only_apple_hosts_have_the_systems_distances() {
     let boxes = r#"column gap=(picked == "-exact-system" ? 8 : 4)"#;
     let path = files.write("compared.contract", &app(boxes));
     compile_path_ported_for_target(&path, "web").unwrap_or_else(|e| panic!("{e:?}"));
+}
+
+#[test]
+fn system_gap_refusals_name_the_property_to_change() {
+    for (boxes, remedy) in [
+        ("view", r#"display="flex""#),
+        (
+            r#"view display=(wide ? "flex" : none)"#,
+            r#"display="flex""#,
+        ),
+        (
+            r#"column flex-direction=(wide ? "row" : none) flex-wrap="wrap""#,
+            r#"flex-wrap="nowrap""#,
+        ),
+        (r#"view display="grid""#, r#"display="flex""#),
+        (r#"column flex-wrap="wrap""#, r#"flex-wrap="nowrap""#),
+        (
+            r#"row flex-direction="column" flex-wrap="wrap""#,
+            r#"flex-wrap="nowrap""#,
+        ),
+        (
+            r#"column flex-wrap=(wide ? "wrap" : none)"#,
+            r#"flex-wrap="nowrap""#,
+        ),
+    ] {
+        let refused = compile(&app(&format!(r#"{boxes} gap="-exact-system""#)))
+            .err()
+            .unwrap();
+        assert!(
+            refused.message.contains("-exact-system") && refused.message.contains(remedy),
+            "{boxes}: {refused}"
+        );
+    }
 }
