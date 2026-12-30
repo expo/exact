@@ -47,7 +47,7 @@ fn seeded_app_compile_error_is_located_once_and_leaves_tests_unknown() {
     Clock()
 
 component Clock:
-  resource time = exactTime()
+  resource time = exactDelivery() as shape string
   view:
     text "Time" testId="clock"
 "#;
