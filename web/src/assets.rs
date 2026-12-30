@@ -738,10 +738,7 @@ impl SourceIndex {
             }
             let code = plan.code(action.body);
             let implicit = action.writes.is_empty();
-            if !implicit
-                && (plan.component_use_actions.is_empty()
-                    || !code.contains(&(Opcode::CallActionProp as u8)))
-            {
+            if !implicit && !code.contains(&(Opcode::CallActionProp as u8)) {
                 continue;
             }
             for ins in instructions(code).flatten() {
