@@ -38,6 +38,10 @@ const TYPES: &[(&str, &str)] = &[
 ];
 
 pub(super) fn mime(name: &str) -> String {
+    mime_with(name, registered)
+}
+
+fn mime_with(name: &str, lookup: impl Fn(&str, &str) -> Option<String>) -> String {
     if let Some((_, ext)) = name.rsplit_once('.') {
         if let Some(&(kind, _)) = TYPES.iter().rev().find(|(_, exts)| {
             exts.split_ascii_whitespace()
@@ -45,10 +49,9 @@ pub(super) fn mime(name: &str) -> String {
         }) {
             return kind.into();
         }
-        #[cfg(windows)]
-        if let Some(kind) = registered(&format!(".{ext}"), "Content Type") {
+        if let Some(kind) = lookup(&format!(".{ext}"), "Content Type") {
             if kind.contains('/') && file_filter(&kind) && !kind.contains('*') {
-                return kind;
+                return kind.to_lowercase();
             }
         }
     }
@@ -66,6 +69,60 @@ pub(super) fn pattern(accept: &str) -> String {
     pattern_with(accept, registered)
 }
 
+/// The files of a folder that `accept` takes, by name. A list with no readable entry takes all.
+pub(super) fn matcher(accept: &str) -> impl Fn(&str) -> bool {
+    let mut kinds = Vec::new();
+    for token in accept.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if file_filter(token) {
+            kinds.push(token.to_lowercase());
+        } else {
+            ignored(token);
+        }
+    }
+    let all = kinds.is_empty() || kinds.iter().any(|kind| kind == "*/*");
+    let typed = kinds.iter().any(|kind| !kind.starts_with('.'));
+    let ends: Vec<_> = kinds
+        .iter()
+        .flat_map(|kind| endings(kind, registered))
+        .collect();
+    move |name| {
+        let name = name.to_lowercase();
+        all || ends.iter().any(|end| name.ends_with(end))
+            // The registry can know more extensions of a type than `endings` gives.
+            || typed && {
+                let mime = mime(&name);
+                kinds.iter().any(|kind| match kind.strip_suffix('*') {
+                    Some(family) => mime.starts_with(family),
+                    None => mime == *kind,
+                })
+            }
+    }
+}
+
+/// How the names of a lowercase `kind` end. Empty for a media type that nothing here knows.
+fn endings(kind: &str, lookup: impl Fn(&str, &str) -> Option<String>) -> Vec<String> {
+    if kind.starts_with('.') {
+        return vec![kind.into()];
+    }
+    let family = kind.strip_suffix('*');
+    let known = TYPES
+        .iter()
+        .filter(|(mime, _)| kind == *mime || family.is_some_and(|family| mime.starts_with(family)));
+    let mut ends: Vec<_> = known
+        .flat_map(|(_, extensions)| extensions.split_ascii_whitespace())
+        .map(|ext| format!(".{ext}"))
+        .collect();
+    if ends.is_empty() {
+        let ext = lookup(&format!(r"MIME\Database\Content Type\{kind}"), "Extension");
+        ends.extend(ext.filter(|ext| suffix(ext)).map(|ext| ext.to_lowercase()));
+    }
+    ends
+}
+
+fn ignored(token: &str) {
+    eprintln!("A file input ignores `{token}` in `accept`.");
+}
+
 fn pattern_with(accept: &str, lookup: impl Fn(&str, &str) -> Option<String>) -> String {
     let mut patterns = std::collections::BTreeSet::new();
     for token in accept.split(',').map(str::trim).filter(|s| !s.is_empty()) {
@@ -73,34 +130,15 @@ fn pattern_with(accept: &str, lookup: impl Fn(&str, &str) -> Option<String>) -> 
         if kind == "*/*" {
             return String::new();
         }
-        if suffix(&kind) {
-            patterns.insert(format!("*{kind}"));
-            continue;
+        let mut ends = Vec::new();
+        if file_filter(&kind) {
+            ends = endings(&kind, &lookup);
+            ends.retain(|end| suffix(end));
         }
-        if file_filter(&kind) && !kind.starts_with('.') {
-            let wildcard = kind.strip_suffix('*');
-            let mut found = false;
-            for &(mime, extensions) in TYPES {
-                if kind == mime || wildcard.is_some_and(|prefix| mime.starts_with(prefix)) {
-                    found = true;
-                    patterns.extend(
-                        extensions
-                            .split_ascii_whitespace()
-                            .map(|ext| format!("*.{ext}")),
-                    );
-                }
-            }
-            if found {
-                continue;
-            }
-            if let Some(ext) = lookup(&format!(r"MIME\Database\Content Type\{kind}"), "Extension")
-                .filter(|ext| suffix(ext))
-            {
-                patterns.insert(format!("*{}", ext.to_lowercase()));
-                continue;
-            }
+        if ends.is_empty() {
+            ignored(token);
         }
-        eprintln!("A file input ignores `{token}` in `accept`.");
+        patterns.extend(ends.iter().map(|end| format!("*{end}")));
     }
     patterns.into_iter().collect::<Vec<_>>().join(";")
 }
@@ -145,11 +183,37 @@ fn the_shell_gets_one_pattern_for_the_union_and_no_injected_wildcards() {
 }
 
 #[test]
-fn a_registered_extension_and_its_literal_share_one_pattern() {
+fn a_folder_takes_names_by_extension_type_and_family() {
+    let takes = |accept: &str, names: [&str; 4]| names.map(matcher(accept));
+    let names = ["a.JPG", "b.tar.gz", "c.csv", "jpg"];
+    assert_eq!(
+        takes("image/*, nonsense", names),
+        [true, false, false, false]
+    );
+    assert_eq!(takes(".tar.gz,text/csv", names), [false, true, true, false]);
+    // Only the pattern of the system's dialog has to do without a `;`.
+    assert_eq!(
+        takes(".a;b", ["x.a;b", "x.a", "b", "x.csv"]),
+        [true, false, false, false]
+    );
+    // The type is unknown here, so no name has it.
+    assert_eq!(takes("application/x-unknown", names), [false; 4]);
+    for all in ["", "nonsense", ".csv,*/*"] {
+        assert_eq!(takes(all, names), [true; 4]);
+    }
+}
+
+#[test]
+fn the_registry_gives_a_type_its_extension_and_an_extension_its_type() {
     let pattern = pattern_with(".jxl, image/jxl", |key, value| {
         assert_eq!(key, r"MIME\Database\Content Type\image/jxl");
         assert_eq!(value, "Extension");
         Some(".JXL".into())
     });
     assert_eq!(pattern, "*.jxl");
+    let mime = mime_with("a.jxl", |key, value| {
+        assert_eq!((key, value), (".jxl", "Content Type"));
+        Some("Image/JXL".into())
+    });
+    assert_eq!(mime, "image/jxl");
 }

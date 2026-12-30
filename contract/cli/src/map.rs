@@ -745,6 +745,15 @@ impl SourceMap {
         out.push(b'}');
     }
 
+    pub(crate) fn motion_game(&self, action: exact_plan::ActionsId, pc: usize) -> bool {
+        let Some(canvas) = self.sites.motion_canvases.get(&(action, pc)) else {
+            return false;
+        };
+        self.admitted_manifest()
+            .and_then(|(manifest, _)| manifest.json["worlds"][canvas].as_str())
+            .is_some_and(|package| !package.trim().is_empty())
+    }
+
     /// The authored command or send source at an offset in this action's bytecode.
     pub fn command(
         &self,

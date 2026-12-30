@@ -14,6 +14,10 @@ const APPLE_WEB_LINUX: Hosts = (
     &["ios", "macos", "web", "linux"],
     "an iOS, macOS, Linux or web",
 );
+const ALL_BUT_ANDROID: Hosts = (
+    &["ios", "macos", "web", "linux", "windows"],
+    "an iOS, macOS, Linux, Windows or web",
+);
 const APPLE_AND_ANDROID: Hosts = (&["ios", "macos", "android"], "an iOS, macOS or Android");
 
 const APP_HOSTS: Hosts = (
@@ -58,7 +62,7 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot select several dates in one calendar. Remove `multiple` and bind each date input to one string",
     },
     AppleOnly {
-        hosts: APPLE_WEB_LINUX,
+        hosts: ALL_BUT_ANDROID,
         used: exact_core_plan::folder_input,
         site: |sites| sites.folder_input,
         message: "cannot choose a folder in a file input. Replace `webkitdirectory` with `multiple` to choose individual files",

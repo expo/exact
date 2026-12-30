@@ -309,6 +309,7 @@ const STANDARD: &[&str] = &[
     "scrollMetrics",
     "headers on a page GET",
     "the turn of the display",
+    "a folder in a file input",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -621,11 +622,6 @@ impl Report<'_> {
                 || binding.is_prop(PropId::Webkitdirectory))
                 && exact_core_plan::file_input(self.plan, node)
             {
-                if binding.is_prop(PropId::Webkitdirectory)
-                    && exact_core_plan::takes_folder(self.plan, node)
-                {
-                    self.refuse("Windows cannot choose a folder in a file input. Replace `webkitdirectory` with `multiple` to choose individual files.".into(), Some(site));
-                }
                 continue;
             }
             if binding.is_prop(PropId::Name)
