@@ -6,7 +6,7 @@ By default, Exact builds an Android app as an APK for 64-bit Arm phones and emul
 
 On a Mac or Linux computer, follow [Install Exact](../start.md#install-exact), then install:
 
-- JDK 17 or later. Set `JAVA_HOME` if the build cannot find it.
+- JDK 17 or later. On a Mac the build finds one from Homebrew, an installer or Android Studio. Set `JAVA_HOME` to choose another.
 - The `zip` command on your `PATH`.
 - The Android SDK with platform 36 or later, platform-tools for `adb`, build-tools 37.0.0 and NDK 27.1.12297006 or later. The build uses the newest NDK in the SDK. Set `ANDROID_HOME` to the SDK directory. Without it, the build looks in `$HOME/Library/Android/sdk` on macOS and `$HOME/Android/Sdk` on Linux.
 - A Kotlin compiler. On macOS the build uses the one in Android Studio. Otherwise put `kotlinc` on your `PATH` or set `KOTLINC` to it.
@@ -120,11 +120,13 @@ adb shell dumpsys activity com.example.app | grep '^ *element '
 adb shell input tap 540 1200
 ```
 
-The first command prints a line for each element that the page and its open sheets, dialogs and popovers show, also while something keeps changing:
+In a development build, the first command prints a line for each element that the page and its open sheets, dialogs and popovers show, also while something keeps changing:
 
 ```
   element [63,373][1017,499] testId="save" text="Save"
 ```
+
+An APK from `--profile app-drop` or a release prints no elements. There, `adb shell uiautomator dump` lists the elements once the page has been still for a second, with each `testId` as the `resource-id`.
 
 The numbers are the left, top, right and bottom edges in pixels of the screen. The text is the element's text or its `aria-label`, and it is empty for a password field. The page behind an open modal dialog is left out, as are the contents of a web view. This script taps the middle of the element with a `testId`:
 
@@ -137,7 +139,7 @@ tap() {
 tap save
 ```
 
-`adb exec-out screencap -p > page.png` takes a screenshot. An APK from `--profile app-drop` or a release prints no elements. There, `adb shell uiautomator dump` lists them once the page has been still for a second.
+`adb exec-out screencap -p > page.png` takes a screenshot.
 
 ## Diagnose a style refusal
 

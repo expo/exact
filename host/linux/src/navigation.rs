@@ -4,6 +4,24 @@ use exact_core_engine::TerminalCompanion;
 use exact_scene::{fixed::Fixed, PaintOrder, Snapshot};
 use std::collections::BTreeSet;
 
+/// Whether `path` is a page of the app.
+#[cfg(any(feature = "desktop", feature = "reminders"))]
+pub(crate) fn check_path(plan: &exact_plan::Plan, path: &str) -> Result<(), String> {
+    if plan.router.is_none() {
+        return if path == "/" {
+            Ok(())
+        } else {
+            Err("Use / for an application without routes.".into())
+        };
+    }
+    let (routes, _) = (exact_core_plan::ROUTES.launch)(plan, path)?;
+    // The launch table records some refusals alongside a fallback root.
+    if routes.launch_refusal().is_some() || routes.canonical_url(path).is_err() {
+        return Err("Use a path and query declared by this application.".into());
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub(crate) struct Navigation {
     pub hidden: BTreeSet<u32>,

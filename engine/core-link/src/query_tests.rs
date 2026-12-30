@@ -140,7 +140,11 @@ fn each_plan_flag_has_one_searchable_name() {
 
 #[test]
 fn android_refuses_a_field_command_without_its_presenter() {
-    for command in ["blur()", r#"format("note", "bold")"#] {
+    for command in [
+        "blur()",
+        r#"format("note", "bold")"#,
+        r#"setRangeText("note", "…")"#,
+    ] {
         let source = format!(
             r#"component App:
   state note = ""
@@ -153,9 +157,15 @@ fn android_refuses_a_field_command_without_its_presenter() {
 "#
         );
         let plan = contract::compile(&source).unwrap();
-        let check = |fields| crate::check_android_commands(&plan, fields, false, false);
-        assert_eq!(check(true), Ok(()), "{command}");
-        let error = check(false).expect_err(command);
+        let check = |fields, replacements| {
+            crate::check_android_commands(&plan, fields, replacements, false, false)
+        };
+        assert_eq!(check(true, true), Ok(()), "{command}");
+        assert_eq!(
+            check(true, false).is_err(),
+            command.starts_with("setRangeText")
+        );
+        let error = check(false, false).expect_err(command);
         assert!(error.contains("exact_field_commands"), "{command}: {error}");
     }
 }

@@ -64,11 +64,15 @@ impl ContractValue for Hud {
     fn from_value(value: &::exact_plan::Value) -> ::core::option::Option<Self> {
         let ::exact_plan::Value::Record(fields) = value else { return None };
         if fields.len() != 4 { return None; }
+        let field0 = ContractValue::from_value(&fields[0])?;
+        let field1 = ContractValue::from_value(&fields[1])?;
+        let field2 = ContractValue::from_value(&fields[2])?;
+        let field3 = ContractValue::from_value(&fields[3])?;
         Some(Self {
-            score: ContractValue::from_value(&fields[0])?,
-            label: ContractValue::from_value(&fields[1])?,
-            note: ContractValue::from_value(&fields[2])?,
-            tags: ContractValue::from_value(&fields[3])?,
+            score: field0,
+            label: field1,
+            note: field2,
+            tags: field3,
         })
     }
 }
