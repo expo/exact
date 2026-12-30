@@ -204,7 +204,12 @@ fn a_macos_account_app_that_can_open_another_window_shares_its_origin() {
 fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
     use super::{compile_presented_app, emit_links, MacosAppConfig};
     let asks = "draftText = (match scrollMetrics(\"list\") { case some(m) => `${m.scrollTop}`, case none => \"\" })";
-    for line in [asks, "scrollBy(0, 120)", "draftText = \"\""] {
+    for (line, reveal) in [
+        (asks, false),
+        (r#"scrollIntoView("list")"#, true),
+        ("scrollBy(0, 120)", true),
+        ("draftText = \"\"", false),
+    ] {
         let app = tempfile::tempdir().unwrap();
         let path = editor_with(app.path(), line);
         let compiled = contract::compile_path_collection_mapped(&path).unwrap();
@@ -219,8 +224,8 @@ fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
             let (header, swift) = emit_links(&selected);
             for entry in ["take_host_commands", "acknowledge_host_commands"] {
                 let symbol = format!("exact_{owner}_view_{entry}(");
-                assert_eq!(header.contains(&symbol), line == "scrollBy(0, 120)");
-                assert_eq!(swift.contains(&symbol), line == "scrollBy(0, 120)");
+                assert_eq!(header.contains(&symbol), reveal);
+                assert_eq!(swift.contains(&symbol), reveal);
             }
             assert_eq!(swift.contains("func macControlMetrics("), owner == "origin");
             for entry in ["next_scroll_sample", "update_scroll_geometry"] {
@@ -235,6 +240,18 @@ fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
             }
         }
     }
+}
+
+#[test]
+fn a_macos_account_collection_refuses_focus_even_when_it_scrolls() {
+    let app = tempfile::tempdir().unwrap();
+    let path = editor_with(app.path(), "scrollBy(0, 120)\n    focus(\"editor\")");
+    let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+    let error = crate::admit::admit_collection(&compiled).unwrap_err();
+    assert!(
+        error.contains("host commands other than scrolling"),
+        "{error}"
+    );
 }
 
 #[test]
