@@ -27,6 +27,37 @@ fn pair_modal_blurs(commands: &mut [(String, Vec<Value>)]) {
     }
 }
 
+// Mount and each commit checked the previous value against this type.
+// In a list of records an insertion can shift a whole unchanged suffix.
+fn reuses_check(plan: &Plan, ty: exact_plan::TypesId, held: &Value, value: &Value) -> bool {
+    use exact_core_eval::same;
+    let (Value::List(old), Value::List(new)) = (held, value) else {
+        return matches!(value, Value::Record(_) | Value::Option(Some(_))) && same(held, value);
+    };
+    if exact_plan::Items::ptr_eq(old, new) {
+        return true;
+    }
+    let Some(elem) = plan.type_(ty).elem else {
+        return false;
+    };
+    if plan.type_(elem).kind != exact_plan::TypeKind::Record
+        || plan.list_length_violation(ty, new.len()).is_some()
+    {
+        return false;
+    }
+    let prefix = old.iter().zip(new).take_while(|(a, b)| same(a, b)).count();
+    let tail = &new[prefix..];
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(tail.iter().rev())
+        .take_while(|(a, b)| same(a, b))
+        .count();
+    let changed = &tail[..tail.len() - suffix];
+    // For larger edits, the bulk check shares field lookups across rows.
+    changed.len() <= new.len() / 8 && changed.iter().all(|item| item.conforms(plan, elem))
+}
+
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Observe the selected visit without issuing work or waiting for covered visits.
     pub fn restoration_lookup(&self, resource: usize) -> Option<(u64, crate::VisitLookup)> {
@@ -284,6 +315,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             for (id, value) in &writes {
                 let row = self.plan.slot(*id);
+                let held = &state.graph.slots[id.0 as usize].value;
+                if row.owner.is_none() && reuses_check(&self.plan, row.ty, held, value) {
+                    continue;
+                }
                 let name = self.plan.str(row.name);
                 check_value(&self.plan, row.ty, value, false)
                     .map_err(|e| refuse(ActionError::write(e, name), CoreFault::TypeMismatch))?;
@@ -670,7 +705,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         }
                         Destination::Derive(slot, ty, id) => {
                             let v = value.ok_or(CoreFault::TypeMismatch)?;
-                            check_derive(&self.plan, ty, id, &v, pc)
+                            let held = &state.graph.slots[slot.0 as usize].value;
+                            check_derive(&self.plan, ty, id, held, &v, pc)
                                 .map_err(|cause| refuse(cause, CoreFault::TypeMismatch))?;
                             staging.stage(turn, slot.0 as usize, v)?;
                         }

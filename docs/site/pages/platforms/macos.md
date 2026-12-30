@@ -356,6 +356,7 @@ component App:
 
 - Give the row a literal `id` and each button its own. AppKit saves the arrangement under them, so keep them the same in later versions.
 - Put only buttons with a `press` directly in the row, without an `if` or `for` around them. To hide a button for a while, set its `display`, as in `display=(last == "Archived" ? "none" : "flex")`.
+- The default set in **Customize Toolbar** shows the toolbar that dragging it leaves on the current page, with its Back button, header actions and search. Those stay in place. A person can move or remove only the buttons of this row.
 - Windows that show this row share the arrangement. Each window supplies its own titles, disabled buttons and actions.
 
 The other hosts refuse `"window"`, and iOS also refuses `role="toolbar"` on this row. With the two choices above, every other host draws the row in the page.
@@ -397,7 +398,7 @@ component App:
                 text `Message ${i}`
 ```
 
-Try **View > Show Inspector**, then close the section with its disclosure arrow. The toolbar button and the menu checkmark follow the section. If you remove Show Inspector from the toolbar, the View command still works. Put search in the page header so it stays in place when you restore the toolbar's default set.
+Try **View > Show Inspector**, then close the section with its disclosure arrow. The toolbar button and the menu checkmark follow the section. If you remove Show Inspector from the toolbar, the View command still works. Put search in the page header so it keeps its text and caret when you restore the toolbar's default set.
 
 ## Lay out a window with panes and a table
 
