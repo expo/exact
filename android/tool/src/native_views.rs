@@ -427,7 +427,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         language_model::shared_lock(&root, plan)?;
         libraries.check_package_removals(language_model::MANIFEST);
     }
-    if vision::provider(plan).is_some() {
+    if vision::faces(plan) {
         libraries.check_package_removals(vision::MANIFEST);
     }
     libraries.check(&crate::hybrid_verify::hybrid_package(&config)?)
@@ -786,7 +786,7 @@ pub(crate) fn stage_or_check_with_cleartext(
         } else if local::provider_interface(id) == vision::ID {
             let (mut schema, _) = granted(plan, id, &root)?;
             retain_reached(&mut schema);
-            for (name, source) in vision::sources(&root)? {
+            for (name, source) in vision::sources(&root, plan)? {
                 write(dir, name, &source)?;
                 sources += 1;
             }
@@ -1019,7 +1019,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     // Link after the app's modules so none can use a standard package's approvals.
     let shared =
         language_model::link_shared(&mut libraries, &root, plan, credentials, dir, min_sdk)?;
-    if !shared && vision::provider(plan).is_some() {
+    if !shared && vision::faces(plan) {
         libraries.link_package(
             vision::ID,
             &vision::PROJECT,

@@ -409,3 +409,22 @@ fn decimal_prefix_ends_before_a_separator_or_incomplete_exponent() {
         assert_eq!(super::scan_decimal(bad.as_bytes()), None);
     }
 }
+
+#[test]
+fn a_number_list_is_separated_by_space_one_comma_a_sign_or_a_point() {
+    for (text, list) in [
+        ("1 2 3", [1., 2., 3.]),
+        (" 1,2 , 3\n", [1., 2., 3.]),
+        ("-1-2+3", [-1., -2., 3.]),
+        (".5.5.25", [0.5, 0.5, 0.25]),
+        ("1e1-2e-1,-3", [10., -0.2, -3.]),
+    ] {
+        assert_eq!(super::number_list(text), Some(list), "{text}");
+    }
+    for bad in [
+        "", "1 2", "1 2 3 4", "1-2-3-4", "1,,2 3", ",1 2 3", "1 2 3,", "1--2 3", "1 2 3px",
+        "1px-2 3",
+    ] {
+        assert_eq!(super::number_list::<3>(bad), None, "{bad}");
+    }
+}

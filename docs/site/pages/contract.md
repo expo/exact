@@ -758,6 +758,30 @@ component Section(title: string):
       children
 ```
 
+A layout can also scroll what it shows. Each use has its own rows and its own scroll position:
+
+```contract
+component App:
+  state messages = ["Hello", "Lunch?", "See you at two", "Running late"]
+  view:
+    column(gap=16):
+      Panel(title="Inbox"):
+        for message in messages key=message:
+          text(message, height=44)
+      Panel(title="Sent"):
+        text("On my way", height=44)
+
+component Panel(title: string):
+  slot
+  view:
+    column(gap=8):
+      text(title, font-weight=700)
+      list(height=120):
+        children
+```
+
+A web page holds the body of `Panel` once for both uses. A use gets a copy of its own when its content has a row with `delete=`, a `section`, a `list virtualized=true`, or a component that has state and is copied itself. A component directly in a `list` is copied unless the list has `listStyle="none"`. In iOS, macOS, Android, Linux and Windows builds, every use of a component that scrolls its `children` is a copy.
+
 ### Let a disclosure decide when to show its body
 
 An exported component in a private package with a design must place its unnamed `children` once, outside branches and other component calls. For content that opens and closes, declare a named view. The caller supplies the content once. The disclosure owns the condition.
@@ -1496,7 +1520,7 @@ component App:
 
 When `date` moves to a neighbour, `selected` takes the answer that `near` holds for that day, in the same update. `current(selected)` is true at once. `pending(selected)` is also true, because `selected` still asks, and the new answer replaces the one it took. The day that was selected passes to `near` the same way.
 
-A resource takes an answer only from another resource of its component that calls the same function with equal arguments and has not failed. The answer must be on hand when the arguments change: Exact keeps no answers that no resource holds. Pass the account as an argument, as here, so that one account never shows the answer of another.
+A resource takes an answer only from another resource of its component that calls the same function with equal arguments and has not failed. The answer must be on hand when the arguments change: Exact keeps no answers that no resource holds. While a source in `dataActor` still sends values to a resource, no other resource starts from them. Pass the account as an argument, as here, so that one account never shows the answer of another.
 
 ### Load more pages
 
