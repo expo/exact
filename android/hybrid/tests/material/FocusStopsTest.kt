@@ -605,6 +605,22 @@ abstract class FocusStopCases {
         assertEquals(6, focused())
     }
 
+    @Test fun hidingTheFocusedButtonMovesFocusToItsNeighbour() {
+        toolbar()
+        assertEquals(3, move(View.FOCUS_FORWARD))
+        fun hide(id: Int) {
+            val node = scene.nodes.getValue(id)
+            node.flags = node.flags or FLAG_COVERED
+            node.inert = true
+            update()
+        }
+        hide(3)
+        assertEquals(null, canvas.buttons!!.faceFor(scene.nodes.getValue(3)))
+        assertEquals(4, focused())
+        hide(11)
+        assertEquals(null, focused())
+    }
+
     @Test fun aHiddenButtonUsesThePreviousOrderEvenIfTheOthersMove() {
         toolbar()
         move(View.FOCUS_FORWARD)
@@ -862,6 +878,7 @@ class GroupOrder {
                 return if (center <= 200f) intArrayOf(0, 2, 3) else intArrayOf(0, 3, 2)
             }
             return when (cells.size / 16 to focused) {
+                4 to 0 -> intArrayOf(1, 2, 3)
                 4 to 3 -> intArrayOf(2, 1, 0)
                 4 to 2 -> intArrayOf(3, 1, 0)
                 2 to 0 -> intArrayOf(1)
