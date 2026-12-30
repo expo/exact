@@ -1237,6 +1237,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Autocapitalize
                         | Autocomplete
                         | Maxlength
+                        | Decorations
+                        | DecorationStyles
                         | InputMode
                         | EnterKeyHint
                         | HidesNavigationBar

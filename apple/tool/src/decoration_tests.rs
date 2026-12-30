@@ -141,9 +141,7 @@ component App:
     for (host, name) in [(AndroidCanvas, "Android"), (Gtk, "Linux")] {
         let error = link::check_decorations(&plan, host).unwrap_err();
         assert!(
-            error.starts_with(name)
-                && error.contains("`decorations`")
-                && error.contains("`text`"),
+            error.starts_with(name) && error.contains("`decorations`") && error.contains("`text`"),
             "{error}"
         );
     }
