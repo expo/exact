@@ -132,6 +132,22 @@ pub(crate) fn prefers_intrinsic_endpoint(size: LengthValue) -> bool {
     )
 }
 
+/// The widths that the keywords of a box's width and limits stand for, where its ratio makes
+/// `sizes` of its `content`. Those of a table without a definite height are the widths of its
+/// cells, as in browsers.
+fn keyword_widths(
+    style: &BoxStyle,
+    definite_height: bool,
+    content: MinMaxSizes,
+    sizes: MinMaxSizes,
+) -> MinMaxSizes {
+    if style.display == Display::Table && !definite_height {
+        content
+    } else {
+        sizes
+    }
+}
+
 /// Use a definite row maximum for the first transfer and the allocated
 /// row for review. Both passes defer the column percentage basis.
 pub(super) fn ratio_column_sizes(
@@ -160,8 +176,9 @@ pub(super) fn ratio_column_sizes(
     }
     // A `fit-content` minimum is the content width that is asked. As a maximum it is the widest,
     // as in browsers.
-    let [widest, max] = sizes.inline_limits(style, bounds, None, false);
-    let [least, _] = sizes.inline_limits(style, bounds, Some(sizes.min_content), false);
+    let keywords = keyword_widths(style, fit.size.is_some(), content, sizes);
+    let [widest, max] = keywords.inline_limits(style, bounds, None, false);
+    let [least, _] = keywords.inline_limits(style, bounds, Some(keywords.min_content), false);
     let within = |min| sizes.constrained([min, max], style.size[0].intrinsic_keyword(), preferred);
     Ok(MinMaxSizes {
         min_content: within(least).min_content,
@@ -481,6 +498,7 @@ impl ItemGeometry {
         };
         let edges = box_edges(style, space.padding_basis(), calc)?;
         let ratio = AspectRatio::preferred(style.aspect_ratio)?;
+        let (content, mut definite_height) = (sizes, false);
         let axis = usize::from(parent.mode.is_vertical() != style.writing.mode.is_vertical());
         let aligned = !self.margin[axis].contains(&None);
         let mut automatic = (aligned
@@ -503,13 +521,23 @@ impl ItemGeometry {
                 let [lower, upper] = fit.limits;
                 automatic = Some(offer.min(upper).max(lower));
             }
+            definite_height = fit.size.is_some();
         }
         let Some(sizes) = sizes else {
             return Ok(());
         };
         let fallback =
             automatic.unwrap_or_else(|| sizes.max_content.min(offer).max(sizes.min_content));
-        let width = fitted_inline_size(space, style, edges[0], sizes, Some(offer), fallback, calc)?;
+        let keywords = keyword_widths(style, definite_height, content.unwrap_or(sizes), sizes);
+        let width = fitted_inline_size(
+            space,
+            style,
+            edges[0],
+            keywords,
+            Some(offer),
+            fallback,
+            calc,
+        )?;
         // Incremental placement recovers the column from the original
         // offer. Only the fixed size describes the fitted item.
         self.space.fixed[0] = Some((width, Definite(true)));
@@ -751,7 +779,10 @@ impl GridFrame {
                 || !style.size[0].is_intrinsic_keyword()
                 || fit.size.is_some()
         });
-        let (sizes, mut fallback) = space.fit_intrinsic_inline(style, sizes, transfer);
+        let definite_height = transfer.as_ref().is_some_and(|fit| fit.size.is_some());
+        let content = sizes;
+        let (sizes, mut fallback) = space.fit_intrinsic_inline(style, content, transfer);
+        let keywords = keyword_widths(style, definite_height, content, sizes);
         if geom.ratio_minimum[0] {
             fallback = fallback.max(sizes.min_content);
         }
@@ -759,7 +790,7 @@ impl GridFrame {
             space,
             style,
             geom.box_edges[0],
-            sizes,
+            keywords,
             offer,
             fallback,
             calc,

@@ -916,6 +916,8 @@ impl Item {
         if let Some(inline) = fitted_inline {
             space.fixed[0] = Some((inline, Definite(true)));
             space.available[0] = Available::Definite(inline);
+            // A numeric maximum cannot undo the fitted intrinsic minimum.
+            space.ignore_own_bounds[0] |= s.min_size[0].is_intrinsic_keyword();
         }
         let kind = if self.axis == 0 {
             space.ignore_own_size[0] = space.orthogonal_flow
@@ -1098,7 +1100,12 @@ impl Item {
                 } else {
                     size
                 }
-            } else if auto_height && intrinsic_min && !stretch_max && m.max[1].is_some() {
+            } else if (auto_height && intrinsic_min
+                || !self.unresolved_height && s.display == Display::Table)
+                && !stretch_max
+                && m.max[1].is_some()
+            {
+                // The rows of a table can be higher than its own maximum.
                 transfer(m.clamp(1, main))?
             } else if !s.max_size[0].is_intrinsic_keyword() {
                 return None;
