@@ -29,7 +29,6 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -219,12 +218,17 @@ pub fn run(request: &Request) -> Outcome {
         print_keybar(phone.is_some());
     }
 
+    let idle = (!interactive).then(|| watch::idle(&app));
     let mut stdin = io::stdin();
     let mut byte = [0u8; 1];
 
     loop {
         let mut manual = false;
-        if interactive {
+        let mut saved = false;
+        if let Some(wait) = &idle {
+            let left = interval.saturating_sub(last_poll.elapsed());
+            saved = !left.is_zero() && wait(left.min(Duration::from_millis(200)));
+        } else {
             match stdin.read(&mut byte) {
                 Ok(0) => {
                     // Timeout from `stty min 0 time 1`; not EOF.
@@ -288,14 +292,9 @@ pub fn run(request: &Request) -> Outcome {
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => break,
                 Err(_) => break,
             }
-        } else {
-            let wait = interval.saturating_sub(last_poll.elapsed());
-            if !wait.is_zero() {
-                thread::sleep(wait.min(Duration::from_millis(200)));
-            }
         }
 
-        if manual || last_poll.elapsed() >= interval {
+        if saved || manual || last_poll.elapsed() >= interval {
             last_poll = Instant::now();
             let mut scan = last_poll;
             inputs.rebuild(manual, |inputs| {

@@ -418,14 +418,8 @@ impl HostlessLibraries {
             return false;
         }
         for (call, reply) in answers {
-            if let Some(faults) = faults {
-                match &reply {
-                    Reply::Called(result) => faults.lock().called(call.issued.target, result),
-                    Reply::CalledTable(_) => {
-                        faults.lock().called(call.issued.target, &Ok(Vec::new()));
-                    }
-                    _ => {}
-                }
+            if let (Reply::Called(result), Some(faults)) = (&reply, faults) {
+                faults.lock().called(call.issued.target, result);
             }
             (self.hear)(Heard::Answered(Answered {
                 key: call.key,
