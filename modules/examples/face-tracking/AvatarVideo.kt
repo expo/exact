@@ -24,8 +24,7 @@ class AvatarVideo(context: Context, receive: (Double, FloatArray?) -> Unit) : Au
     /** Takes ownership of the bitmap, including after stop. */
     fun accept(bitmap: Bitmap, timestampMs: Long) {
         BitmapImageBuilder(bitmap).build().use {
-            if (closed) return
-            frames.accept(tracker.detectForVideo(it, timestampMs))
+            frames.accept(timestampMs) { tracker.detectForVideo(it, timestampMs) }
         }
     }
 

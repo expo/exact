@@ -22,14 +22,15 @@ private val slots = listOf(
 /** One instance per capture. The renderer borrows the array until it returns. */
 class AvatarFrames(private val receive: (Double, FloatArray?) -> Unit) : AutoCloseable {
     private val values = FloatArray(64)
+    private val rotation = FloatArray(12)
     private var closed = false
     private var tracked = false
     private var last = Long.MIN_VALUE
 
     @Synchronized
-    fun accept(frame: FaceLandmarkerResult) {
-        val time = frame.timestampMs()
+    fun accept(time: Long, detect: () -> FaceLandmarkerResult) {
         if (closed || time <= last) return
+        val frame = detect()
         last = time
         val weights = frame.faceBlendshapes().orElse(emptyList()).firstOrNull()
         if (weights.isNullOrEmpty()) {
@@ -52,27 +53,35 @@ class AvatarFrames(private val receive: (Double, FloatArray?) -> Unit) : AutoClo
     }
 
     // The Android task packs the canonical-to-camera matrix by column.
-    // Choose the largest quaternion component to avoid division near zero.
-    private fun head(m: FloatArray) {
-        if (m.size != 16) return
-        val trace = m[0] + m[5] + m[10]
-        val i = when {
-            m[0] >= m[5] && m[0] >= m[10] -> 0
-            m[5] >= m[10] -> 1
-            else -> 2
+    private fun head(matrix: FloatArray) {
+        if (matrix.size != 16) return
+        val m = rotation
+        for (offset in 0..8 step 4) {
+            val x = matrix[offset]
+            val y = matrix[offset + 1]
+            val z = matrix[offset + 2]
+            val length = sqrt(x * x + y * y + z * z)
+            if (!length.isFinite() || length == 0f) return
+            m[offset] = x / length
+            m[offset + 1] = y / length
+            m[offset + 2] = z / length
         }
-        val j = (i + 1) % 3
-        val k = (i + 2) % 3
-        val scale = sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2])
-        if (!scale.isFinite() || scale == 0f) return
-        fun at(row: Int, col: Int) = m[col * 4 + row]
+        val trace = m[0] + m[5] + m[10]
         if (trace > 0f) {
             values[52] = m[6] - m[9]
             values[53] = m[8] - m[2]
             values[54] = m[1] - m[4]
-            values[55] = scale + trace
+            values[55] = 1f + trace
         } else {
-            values[52 + i] = scale + at(i, i) - at(j, j) - at(k, k)
+            val i = when {
+                m[0] >= m[5] && m[0] >= m[10] -> 0
+                m[5] >= m[10] -> 1
+                else -> 2
+            }
+            val j = (i + 1) % 3
+            val k = (i + 2) % 3
+            fun at(row: Int, col: Int) = m[col * 4 + row]
+            values[52 + i] = 1f + at(i, i) - at(j, j) - at(k, k)
             values[52 + j] = at(i, j) + at(j, i)
             values[52 + k] = at(i, k) + at(k, i)
             values[55] = at(k, j) - at(j, k)

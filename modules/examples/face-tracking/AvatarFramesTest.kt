@@ -19,12 +19,45 @@ private class Frame(val time: Long, val weights: List<Category>, val pose: Float
     override fun facialTransformationMatrixes() = Optional.of(listOf(pose))
 }
 
+private fun AvatarFrames.accept(frame: Frame) = accept(frame.time) { frame }
+
+private fun checkTurns(scores: List<Category>) {
+    var head = FloatArray(4)
+    val frames = AvatarFrames { _, v -> if (v != null) head = v.copyOfRange(52, 56) }
+    var time = 0L
+    for (scale in listOf(floatArrayOf(1f, 1f, 1f), floatArrayOf(1f, 1.1f, 0.9f))) {
+        for (axis in 0..2) for (sign in listOf(-1f, 1f)) {
+            val q = floatArrayOf(0f, 0f, 0f, 0.28f)
+            q[axis] = sign * 0.96f
+            val (x, y, z, w) = q
+            val pose = floatArrayOf(
+                1 - 2*(y*y + z*z), 2*(x*y + z*w), 2*(x*z - y*w), 0f,
+                2*(x*y - z*w), 1 - 2*(x*x + z*z), 2*(y*z + x*w), 0f,
+                2*(x*z + y*w), 2*(y*z - x*w), 1 - 2*(x*x + y*y), 0f,
+                0f, 0f, 0f, 1f,
+            )
+            for (n in 0..11) pose[n] *= scale[n / 4]
+            frames.accept(Frame(++time, scores, pose))
+            // q and -q encode the same turn.
+            val direction = if (head[3] < 0f) -1 else 1
+            check(q.indices.all { abs(head[it] * direction - q[it]) < 0.00001f }) {
+                "Expected ${q.contentToString()} up to sign, got ${head.contentToString()}"
+            }
+            pose[4] = Float.NaN
+            frames.accept(Frame(++time, scores, pose))
+            check(head.contentEquals(floatArrayOf(0f, 0f, 0f, 1f)))
+        }
+    }
+    frames.close()
+}
+
 fun main(args: Array<String>) {
     val swift = File(args.single()).readText()
         .substringAfter("locations:").substringAfter("= [").substringBefore("]")
     val names = Regex("""\.(\w+)""").findAll(swift).map { it.groupValues[1] }.toList()
     check(names.size == 52 && names.last() == "tongueOut")
     val scores = names.dropLast(1).mapIndexed { i, name -> Category.create(i / 64f, i, name, "") }
+    checkTurns(scores)
     val neutral = Category.create(1f, 0, "_neutral", "")
     val yaw = floatArrayOf(
         0f, 0f, -1f, 0f,
@@ -49,7 +82,8 @@ fun main(args: Array<String>) {
         Category.create(1f, 2, "jawOpen", ""),
     )
     frames.accept(Frame(2100, blink, FloatArray(16) { Float.NaN }))
-    frames.accept(Frame(2000, scores, yaw))
+    frames.accept(2100) { error("duplicate timestamp reached the detector") }
+    frames.accept(2000) { error("older timestamp reached the detector") }
     val v = samples.last().second!!
     check(v[8] == 1f && v[9] == 0f && v[24] == 1f && v[55] == 1f)
     repeat(2) { frames.accept(Frame(2200L + it, emptyList(), yaw)) }
@@ -61,6 +95,6 @@ fun main(args: Array<String>) {
     frames.accept(Frame(2300, scores, halfTurn))
     check(samples.last().second!![53] == 1f)
     frames.close()
-    frames.accept(Frame(2400, scores, yaw))
+    frames.accept(2400) { error("detector ran after close") }
     check(samples.size == 64 && samples.last().second == null)
 }

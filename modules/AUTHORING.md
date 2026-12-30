@@ -252,7 +252,7 @@ call fails or the user declines.
   and right eye rotations relative to the head. Each quaternion is x, y, z, w.
   No sample passes through Contract.
 - For an Android app that already supplies camera frames, use the
-  [Kotlin avatar example](examples/face-tracking/README.md) on your camera
+  [Kotlin avatar example](https://github.com/expo/exact/blob/main/modules/examples/face-tracking/README.md) on your camera
   worker. It fills the same buffer from unmirrored images. The head turns
   relative to the camera. The eyes stay at identity and tongue weight stays
   zero. The installed `face-tracking` provider still requires iOS.
