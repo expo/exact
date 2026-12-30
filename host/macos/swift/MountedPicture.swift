@@ -10,14 +10,9 @@ extension SessionView {
   }
 
   func clipboardPictureView(_ id: UInt32) -> NSView? {
-    guard let owner = macInputWindow(self), let view = mountedPictureView(id, in: owner) else {
-      return nil
-    }
-    var parent: NSView? = view
-    while let next = parent {
-      if next.alphaValue <= 0 { return nil }
-      parent = next.superview
-    }
+    guard let owner = macInputWindow(self), let view = mountedPictureView(id, in: owner),
+      !isTransparent(view)
+    else { return nil }
     return view
   }
 
@@ -25,6 +20,11 @@ extension SessionView {
     guard let view = clipboardPictureView(id) else { return nil }
     return picturePixels(view)?.representation(using: .png, properties: [:])
   }
+}
+
+/// Whether the opacity of the view or of an ancestor hides it.
+@MainActor func isTransparent(_ view: NSView) -> Bool {
+  sequence(first: view, next: \.superview).contains { $0.alphaValue <= 0 }
 }
 
 @MainActor func picturePixels(_ view: NSView) -> NSBitmapImageRep? {

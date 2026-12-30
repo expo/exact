@@ -2,6 +2,45 @@ use super::*;
 use exact_engine_api::InsetViewport;
 
 #[test]
+fn window_turns_update_the_pair_even_at_a_fixed_size() {
+    let plan = compile(
+        r#"type Screen = { orientationType: string, orientationAngle: number, width: number }
+component App:
+  resource v = exactViewport() as shape Screen
+  view:
+    text `${v.orientationType} ${v.orientationAngle} ${v.width}` testId="screen"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(800., 600.).viewport())).unwrap();
+    let mut scene = Snapshot::default();
+    for (turn, width, expected) in [
+        (0, 800., "landscape-primary 0 800"),
+        (2, 800., "landscape-secondary 180 800"),
+        (1, 600., "portrait-secondary 90 600"),
+        (3, 600., "portrait-primary 270 600"),
+    ] {
+        let window = exact_engine_api::WindowInsets {
+            display: Some(exact_plan::orientation::screen(turn, true)),
+            ..Default::default()
+        };
+        let viewport = sample_at(width, 1400. - width).viewport();
+        assert_eq!(
+            engine.resize_with_window_insets(viewport, Default::default(), window),
+            Verdict::Accepted
+        );
+        if turn == 0 {
+            engine.open("/").unwrap();
+        }
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_text(&mut engine, &scene, "screen"), expected);
+        assert_eq!(
+            engine.resize_with_window_insets(viewport, Default::default(), window),
+            Verdict::Idle
+        );
+    }
+}
+
+#[test]
 fn viewport_edges_follow_the_plain_inset_report_at_a_fixed_size() {
     let plan = compile(
         r#"type Viewport = { safeAreaTop: number, safeAreaRight: number, safeAreaBottom: number, safeAreaLeft: number }
@@ -317,6 +356,8 @@ component App:
     }
 }
 
+// AppKit does not report this preference.
+#[cfg(not(exact_host_appkit))]
 #[test]
 fn prefetch_uses_the_current_resource_preference_at_a_fixed_size() {
     let plan = compile(
@@ -378,5 +419,64 @@ component App:
         assert_eq!(node_frame(&mut engine, &scene, "cover"), frame);
         assert_eq!(engine.probe_window_position(pages).unwrap().offset, 700.);
         assert_eq!(node_text(&mut engine, &scene, "facts"), expected);
+    }
+}
+
+#[test]
+fn glass_availability_selects_both_symbols_and_footers_before_first_layout() {
+    let plan = compile(
+        r#"
+type Screen = { liquidGlassAvailable: bool }
+component App:
+  resource screen = exactViewport() as shape Screen
+  derive symbol = screen.liquidGlassAvailable ? "symbol:add" : "symbol:sf/plus.circle.fill"
+  view:
+    column:
+      image symbol alt="Add" testId="toolbar"
+      image symbol alt="Add" testId="tip"
+      if screen.liquidGlassAvailable:
+        text "First" testId="first"
+      if screen.liquidGlassAvailable:
+        text "Second" testId="second"
+"#,
+    );
+    use exact_core_plan::StyleColumn;
+    for column in [StyleColumn::Ios, StyleColumn::Mac] {
+        for (bits, symbol) in [(0, "plus.circle.fill"), (1 << 28, "plus")] {
+            let mut inputs = host(sample_at(390., 844.).viewport());
+            inputs.column = column;
+            let links = exact_core_link::dynamic_images(column);
+            let mut engine = CoreEngine::selected(&plan, 1, inputs, links).unwrap();
+            let report = |engine: &mut CoreEngine, width| {
+                let mut sample = sample_at(width, 844.);
+                if column == StyleColumn::Mac {
+                    let window = exact_engine_api::WindowInsets {
+                        display: Some(bits),
+                        ..Default::default()
+                    };
+                    engine.resize_with_window_insets(sample.viewport(), Default::default(), window)
+                } else {
+                    sample.preferences = bits;
+                    engine.resize_with_sample(sample)
+                }
+            };
+            let _ = report(&mut engine, 390.);
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            for width in [390., 430.] {
+                if width != 390. {
+                    assert_eq!(report(&mut engine, width), Verdict::Accepted);
+                }
+                sync_snapshot(&mut engine, &mut scene);
+                let (images, _) = engine.image_and_vector_rows().unwrap();
+                assert_eq!(images.len(), 2);
+                assert!(images.iter().all(|image| image.source == symbol));
+                for id in ["first", "second"] {
+                    let found = engine.sync(Question::Find { test_id: id.into() }).unwrap();
+                    assert_eq!(matches!(found, Answered::Node(Some(_))), bits != 0);
+                }
+                assert_eq!(report(&mut engine, width), Verdict::Idle);
+            }
+        }
     }
 }

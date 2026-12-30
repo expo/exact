@@ -44,10 +44,6 @@ pub(super) struct Stack {
 }
 
 impl Stack {
-    pub fn menu_open(&self) -> bool {
-        !self.bindings.is_empty()
-    }
-
     pub fn hint_open(&self) -> bool {
         self.hint.is_some()
     }
@@ -89,6 +85,17 @@ impl Stack {
 pub(super) fn hears_pointer(meta: &exact_core_engine::TerminalNodeMeta) -> bool {
     #[cfg(feature = "commands")]
     return meta.pointer.any();
+    #[cfg(not(feature = "commands"))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+/// Whether the `hover` action of an element takes a `PointerEvent`.
+pub(super) fn crosses(meta: &exact_core_engine::TerminalNodeMeta) -> bool {
+    #[cfg(feature = "commands")]
+    return meta.pointer.crosses;
     #[cfg(not(feature = "commands"))]
     {
         let _ = meta;
@@ -239,15 +246,27 @@ struct Shown {
 }
 
 impl Shown {
+    /// The menu in front, unless a box around it hides it.
+    fn seen(&self) -> Option<&Layer> {
+        self.layers.last().filter(|l| l.root.is_child_visible())
+    }
+
     fn dismiss(&self, tx: &Sender<Action>, depth: usize) {
         let _ = tx.send(Action::Dismiss(self.stack.active, self.stack.serial, depth));
     }
 
     fn key(&self, tx: &Sender<Action>, key: gdk::Key) -> bool {
-        let Some(top) = self.layers.last() else {
+        let Some(depth) = self.layers.len().checked_sub(1) else {
             return false;
         };
-        let depth = self.layers.len() - 1;
+        // Escape also closes a menu that a box around it hides.
+        let Some(top) = self.seen() else {
+            let closes = key == gdk::Key::Escape;
+            if closes {
+                self.dismiss(tx, depth);
+            }
+            return closes;
+        };
         let at = top.items.iter().position(|(w, _)| w.has_focus());
         let len = top.items.len();
         use gdk::Key as K;
@@ -374,6 +393,50 @@ impl Display {
         }
     }
 
+    /// Tell the worker where the window shows the dialog and the menus, after each frame that
+    /// moves, opens or closes one.
+    pub fn follow(&self, card: &Rc<native::DialogSlot>, tx: &Sender<Action>) {
+        let Some(clock) = self.root.frame_clock() else {
+            return;
+        };
+        let (root, card) = (self.root.downgrade(), Rc::downgrade(card));
+        let (menus, tx) = (Rc::downgrade(&self.shown), tx.clone());
+        let last = RefCell::new(Vec::new());
+        clock.connect_after_paint(move |_| {
+            let Some(((root, card), menus)) =
+                root.upgrade().zip(card.upgrade()).zip(menus.upgrade())
+            else {
+                return;
+            };
+            let layer = |node, generation, widget: &Widget| {
+                let corner = widget.compute_bounds(&root)?;
+                let at = [corner.x(), corner.y()];
+                Some(exact_core_engine::ShownLayer {
+                    node,
+                    generation,
+                    at,
+                })
+            };
+            let menus = menus.borrow();
+            let dialog = card.shown.get();
+            let dialog =
+                dialog.and_then(|t| layer(t.node, t.generation, card.popup().upcast_ref()));
+            let menus = menus.layers.iter().zip(&menus.stack.bindings);
+            let menus = menus.filter_map(|(l, b)| layer(b.root.node, b.root.generation, &l.root));
+            let layers: Vec<_> = dialog.into_iter().chain(menus).collect();
+            if *last.borrow() != layers {
+                let _ = tx.send(Action::Layers(layers.clone()));
+                last.replace(layers);
+            }
+        });
+    }
+
+    /// Whether a menu takes the keys now.
+    pub fn menu_seen(&self) -> impl Fn() -> bool + Clone {
+        let shown = self.shown.clone();
+        move || shown.borrow().seen().is_some()
+    }
+
     /// The first button with a hint sets up what a window needs to show one.
     pub fn watch_hint(&self, button: &Widget, target: Target) {
         self.hints
@@ -391,12 +454,16 @@ impl Display {
     pub fn update(&self, stack: Stack, widgets: &HashMap<Target, Native>) -> Option<Widget> {
         if let Some(hints) = self.hints.get() {
             let opener = stack.hint.as_ref().and_then(|hint| {
-                let target = Target {
+                let target = |o: exact_core_engine::terminal_menus::Occurrence| Target {
                     visit: stack.active,
-                    node: hint.opener.node,
-                    generation: hint.opener.generation,
+                    node: o.node,
+                    generation: o.generation,
                 };
-                Some((target, &widgets.get(&target)?.widget))
+                // A box around the hint can hide it.
+                let root = widgets.get(&target(hint.root));
+                root.filter(|n| n.widget.is_child_visible())?;
+                let opener = target(hint.opener);
+                Some((opener, &widgets.get(&opener)?.widget))
             });
             hints.present(stack.hint.as_ref(), opener);
         }
@@ -405,15 +472,12 @@ impl Display {
             return None;
         }
         let mut layers = Vec::new();
-        let lookup = |o: exact_core_engine::terminal_menus::Occurrence| {
-            widgets
-                .get(&Target {
-                    visit: stack.active,
-                    node: o.node,
-                    generation: o.generation,
-                })
-                .map(|n| n.widget.clone())
+        let target = |o: exact_core_engine::terminal_menus::Occurrence| Target {
+            visit: stack.active,
+            node: o.node,
+            generation: o.generation,
         };
+        let lookup = |o| widgets.get(&target(o)).map(|n| n.widget.clone());
         for (b, anchor) in stack.bindings.iter().zip(&stack.anchors) {
             let opener = lookup(b.opener).filter(|_| b.anchor.is_none());
             let Some(root) = lookup(b.root).filter(|_| opener.is_some() || b.anchor.is_some())
@@ -426,7 +490,9 @@ impl Display {
             // Measure unellipsized labels before the engine chooses a side.
             let mut width = root.width_request();
             let mut buttons = Vec::new();
-            let mut child = root.first_child();
+            // The rows of a menu that scrolls are inside its scroller.
+            let menu = widgets.get(&target(b.root));
+            let mut child = menu.and_then(|n| n.container().first_child());
             while let Some(w) = child {
                 child = w.next_sibling();
                 let Some(button) = w.downcast_ref::<Button>() else {

@@ -6,6 +6,7 @@ public final class AccessibilityEvent {
     public static final int TYPE_VIEW_HOVER_ENTER = 128;
     public static final int TYPE_VIEW_HOVER_EXIT = 256;
     public static final int TYPE_WINDOW_CONTENT_CHANGED = 2048;
+    public static final int TYPE_VIEW_SCROLLED = 4096;
     public static final int TYPE_VIEW_ACCESSIBILITY_FOCUSED = 32768;
     public static final int TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED = 65536;
     public static final int CONTENT_CHANGE_TYPE_SUBTREE = 1;
@@ -52,7 +53,9 @@ public final class AccessibilityEvent {
     public void setMovementGranularity(int step) { granularity = step; }
     public int getAction() { return action; }
     public void setAction(int id) { action = id; }
-    public void setScrollX(int x) {}
+    private int scrollX;
+    public int getScrollX() { return scrollX; }
+    public void setScrollX(int x) { scrollX = x; }
     public void setScrollY(int y) {}
     public void setMaxScrollX(int x) {}
     public void setMaxScrollY(int y) {}

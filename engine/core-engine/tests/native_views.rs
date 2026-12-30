@@ -275,26 +275,37 @@ fn native_view_projects_payload_updates_props_and_dispatches_events() {
 
 #[test]
 fn captured_shown_image_load_event_dispatches_action_and_rejects_stale_generation() {
-    image_result(NativeEvent::Load, "loaded");
-    image_result(NativeEvent::ImageError, "error");
+    image_result(NativeEvent::Load, "", "loaded");
+    image_result(NativeEvent::Load, "3024.0,4032.0", "3024 × 4032");
+    image_result(
+        NativeEvent::ImageError,
+        "internal transport detail",
+        "error",
+    );
 }
 
-fn image_result(kind: NativeEvent, expected: &str) {
+fn image_result(kind: NativeEvent, value: &str, expected: &str) {
     use exact_engine_api::{ShownInput, ShownInputs};
 
     let manifest = r#"{"name":"ImgLoad","app":{"id":"dev.exact.imgload","name":"ImgLoad"}}"#;
-    let source = r#"component App
+    let loaded = if kind == NativeEvent::Load && !value.is_empty() {
+        "action onLoaded(e: ImageLoadEvent)\n    status = `${e.naturalWidth} × ${e.naturalHeight}`"
+    } else {
+        "action onLoaded\n    status = \"loaded\""
+    };
+    let source = format!(
+        r#"component App
   state status = "pending"
-  action onLoaded
-    status = "loaded"
+  {loaded}
   action onFailure(message: string)
     status = message
   view
     column
-      image "symbol:star" load=onLoaded error=onFailure testId="pic"
+      image "assets/photo.jpg" width=100 height=100 load=onLoaded error=onFailure testId="pic"
       text status testId="status"
-"#;
-    let plan = compile_app(manifest, source).expect("image load plan compiles");
+"#
+    );
+    let plan = compile_app(manifest, &source).expect("image load plan compiles");
     let host = HostInputs {
         viewport: Viewport {
             width: 390.0,
@@ -340,7 +351,7 @@ fn image_result(kind: NativeEvent, expected: &str) {
             target: stale_target,
             kind,
             request: 0,
-            value: "internal transport detail".into(),
+            value: value.into(),
         }),
     );
     let _ = engine.run();
@@ -361,7 +372,7 @@ fn image_result(kind: NativeEvent, expected: &str) {
                 target,
                 kind,
                 request: 0,
-                value: "internal transport detail".into(),
+                value: value.into(),
             }),
         ),
         Verdict::Queued

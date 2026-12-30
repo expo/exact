@@ -74,6 +74,9 @@ pub enum AndroidEvent {
         at: HostTime,
         device: i32,
     },
+    Shake {
+        at: HostTime,
+    },
     PadButton {
         at: HostTime,
         device: i32,
@@ -100,6 +103,7 @@ impl From<AndroidEvent> for Posted<AndroidEvent> {
             AndroidEvent::Pointer { at, .. }
             | AndroidEvent::Key { at, .. }
             | AndroidEvent::PadRemoved { at, .. }
+            | AndroidEvent::Shake { at }
             | AndroidEvent::PadButton { at, .. }
             | AndroidEvent::PadAxis { at, .. } => Self::Device { at, event },
             #[cfg(exact_game_multi_touch)]
@@ -340,6 +344,14 @@ impl AndroidInputAdapter {
                     self.pending.push(AndroidEvent::PadRemoved {
                         at: HostTime(at_ns),
                         device,
+                    });
+                }
+                return;
+            }
+            ShellInput::Shake { at_ns } => {
+                if self.admits_downs() && self.spare() >= 1 {
+                    self.pending.push(AndroidEvent::Shake {
+                        at: HostTime(at_ns),
                     });
                 }
                 return;

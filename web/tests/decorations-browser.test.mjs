@@ -191,12 +191,11 @@ test('a check names what a host cannot paint',()=>{
       ['background-color="currentcolor" color="#0000ff"','background-color="currentcolor"',/explicit `color`/],
     ])expect(check(host,input.replace(from,to))).toMatch(why);
     expect(check('web',input.replace(' aria-label',' type="password" aria-label'))).toMatch(/`text`, `search`/);
-    const italic=code(SOURCE);
-    expect(check('web',italic)).toBe('');
-    for(const host of ['ios','macos','android'])
-      expect(check(host,italic)).toMatch(/cannot draw the `font-style` of `decoration comment`.*Remove `font-style` from the declaration to keep its colours, or target web/);
+    const italic=area.replace('decoration mention','decoration comment font-style="italic"')
+      .replace('name="mention"','name="comment"');
+    for(const host of ['web','ios','macos','android'])expect(check(host,italic)).toBe('');
     for(const host of ['linux','windows'])expect(check(host,italic)).toMatch(/cannot draw the `font-style` of `decoration comment`/);
-    expect(check('web',italic.replace('textarea id','input id'))).toMatch(/An `input` has one font/);
+    expect(check('web',italic.replace('textarea value','input value'))).toMatch(/An `input` has one font/);
     const unset=code(SOURCE,{style:'font-style="unset"'});
     for(const [host,contract] of [['web',unset.replace('textarea id','input id')],['ios',unset]])
       expect(check(host,contract)).toBe('');
@@ -289,6 +288,20 @@ const state=field=>field.evaluate(n=>[n.value,n.selectionStart,n.selectionEnd]);
 /** The text of each run that a font changes. */
 const slanted=field=>field.evaluate(n=>[...n.querySelectorAll('span')]
   .filter(span=>getComputedStyle(span).fontStyle==='italic').map(span=>span.textContent));
+
+test('a highlight finds both ends without copying later runs',()=>open(code('a // 🌊\nb'),async(page,field)=>{
+  expect(await field.evaluate(n=>{
+    const slice=Array.prototype.slice;
+    let copied=0;
+    Array.prototype.slice=function(...args){
+      const part=slice.apply(this,args);
+      copied+=part.length;
+      return part;
+    };
+    try{return [String(n.createValueRange(2,7)),copied];}
+    finally{Array.prototype.slice=slice;}
+  })).toEqual(['// 🌊',0]);
+}),30000);
 
 test('italic ranges edit as the plain field does',()=>open(code(SOURCE,{field:'font-family="monospace"'}),async(page,field)=>{
   const plain=page.getByLabel('Plain');

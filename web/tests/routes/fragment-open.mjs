@@ -137,8 +137,8 @@ function publish(root, variant, profile) {
   mkdirSync(app, {recursive:true});
   copyFileSync(new URL('history-app.json', import.meta.url), join(app, 'app.json'));
   writeFileSync(join(app, 'app.contract'), source(variant));
-  const result = Bun.spawnSync(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test',
-    'cold-entries', 'route_loading_publication', '--', '--ignored', '--exact'], {
+  const result = Bun.spawnSync(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+    'cold_entries::route_loading_publication', '--', '--ignored', '--exact'], {
     env:{...Bun.env, CARGO_INCREMENTAL:'0',
       EXACT_ROUTE_LOADING_BUILD:JSON.stringify([app, dir, profile === 'development', false])},
   });

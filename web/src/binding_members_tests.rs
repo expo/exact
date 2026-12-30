@@ -9,16 +9,22 @@ fn covered_rows_without_locals_share_one_set_of_removed_paths() {
     let runtime = scope_runtime(&Plan::new(&compiled), "", None);
     let checks = r#"
 const gone='[[1,2]]',nested='[[1,2],[3,4]]',sibling='[[1,20]]';
-const scope={entries:new Set(['b|n0|'+nested,'r|1|'+sibling]),
+const scope={entries:new Set(['b|n0|'+nested,'r|1|'+sibling,'d|2|'+nested]),
              children:new Map([['n1|'+gone,{}],['n2|'+sibling,{}]])};
 sets=0;
 const kept=scopePrune(scope,['p|'+gone]);
+if(reads!==1)throw Error('nested row checked '+reads+' times');
 if(sets!==2)throw Error('expected one path set and one retained entry set, got '+sets);
 if(kept.entries.size!==1||!kept.entries.has('r|1|'+sibling))throw Error('wrong entries');
 if(kept.children.size!==1||!kept.children.has('n2|'+sibling))throw Error('wrong children');
 "#;
     crate::tests::run_js(&format!(
-        "let sets=0;class Set extends globalThis.Set {{constructor(...a){{super(...a);sets++;}}}}{runtime}{checks}"
+        "let sets=0,reads=0;
+class Set extends globalThis.Set {{
+  constructor(...a){{super(...a);sets++;}}
+  has(k){{if(k===nested)reads++;return super.has(k);}}
+}}
+{runtime}{checks}"
     ));
 }
 
@@ -166,4 +172,47 @@ fn cache_turn_hooks_are_selected_and_each_has_one_anchor() {
             }
         }
     }
+}
+
+#[test]
+fn covered_text_guards_keep_refusals_without_building_frames() {
+    let compiled = contract::compile(
+        r#"component App:
+  state visible = true
+  state limit = 1
+  state note: string? = none
+  view:
+    column:
+      if visible:
+        text "Title"
+      match note:
+        some(_value):
+          text "Note"
+        none:
+          text "Empty"
+      if range(limit).length > 0:
+        text "Details"
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    let mut membership = members::Membership::default();
+    let rows = members::tree(&plan, None, None, &Scope::default(), &mut membership).unwrap();
+    let code = rows.join(",");
+    assert!(!code.contains("items") && !code.contains("s0"), "{code}");
+    assert_eq!(code.matches("$range(").count(), 1, "{code}");
+    assert_eq!(membership.codes.len(), 1, "{code}");
+}
+
+#[test]
+fn covered_rows_extend_the_encoded_owner_path() {
+    let html =
+        crate::expr_tests::build(include_str!("../tests/fixtures/turn-covered.contract")).unwrap();
+    let reader = html
+        .split("function ")
+        .find(|f| f.contains("'p|'+k"))
+        .unwrap();
+    assert!(!reader.contains("JSON.parse("), "{reader}");
+    assert!(!reader.contains("...[]"), "{reader}");
 }

@@ -17,6 +17,10 @@ class NotificationChannel(val id: String, var name: CharSequence, var importance
     fun setSound(sound: Uri?, use: Any?) { this.sound = sound }
 }
 
+class KeyguardManager {
+    var isDeviceLocked = false
+}
+
 class StatusBarNotification(val tag: String, val id: Int, val notification: Notification)
 
 /**
@@ -68,6 +72,18 @@ class Notification {
     var group: String? = null
     var isSummary = false
     var alerts = GROUP_ALERT_ALL
+    var alertsOnce = false
+    val actions = mutableListOf<Action>()
+
+    class Action(val title: CharSequence?, val press: PendingIntent) {
+        var needsUnlock = false
+
+        class Builder(icon: Any?, title: CharSequence?, press: PendingIntent) {
+            private val made = Action(title, press)
+            fun setAuthenticationRequired(needs: Boolean) = apply { made.needsUnlock = needs }
+            fun build() = made
+        }
+    }
 
     class BigTextStyle {
         var text: CharSequence? = null
@@ -85,6 +101,8 @@ class Notification {
         fun setGroup(key: String?) = apply { made.group = key }
         fun setGroupSummary(stands: Boolean) = apply { made.isSummary = stands }
         fun setGroupAlertBehavior(alerts: Int) = apply { made.alerts = alerts }
+        fun setOnlyAlertOnce(once: Boolean) = apply { made.alertsOnce = once }
+        fun addAction(action: Action) = apply { made.actions.add(action) }
         fun build() = made
     }
 }
@@ -108,7 +126,10 @@ class AlarmManager {
 }
 
 class PendingIntent private constructor(val intent: Intent, val flags: Int) {
+    fun send() { sent.add(intent) }
+
     companion object {
+        val sent = mutableListOf<Intent>()
         const val FLAG_IMMUTABLE = 1
         const val FLAG_UPDATE_CURRENT = 2
         fun getActivity(context: Context, code: Int, intent: Intent, flags: Int) = PendingIntent(intent, flags)

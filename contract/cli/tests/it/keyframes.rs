@@ -91,6 +91,39 @@ fn what_cannot_animate_or_resolve_is_refused_at_compile_time() {
             "lower-animation-name",
             "no `keyframes pulse` is declared",
         ),
+        // A `fn` or a template names the keyframes.
+        (
+            app(
+                "keyframes breathe\n  from opacity=0\nfn pick(on: bool) -> string = on ? \"breathe 1s\" : \"pulse 1s\"\n",
+                "animation=pick(on)",
+            ),
+            "lower-animation-name",
+            "no `keyframes pulse` is declared",
+        ),
+        (
+            app(
+                "keyframes breathe\n  from opacity=0\nfn timed(name: string) -> string = `${name} 1s`\n",
+                "animation=timed(\"pulse\")",
+            ),
+            "lower-animation-name",
+            "no `keyframes pulse` is declared",
+        ),
+        (
+            app(
+                "keyframes breathe\n  from opacity=0\n",
+                "animation=`${on ? \"breathe\" : \"pulse\"} 1s`",
+            ),
+            "lower-animation-name",
+            "no `keyframes pulse` is declared",
+        ),
+        (
+            app(
+                "keyframes breathe\n  from opacity=0\nfn end(on: bool) -> string = on ? \"none\" : \"breathe 1s infinite\"\n",
+                "-exact-exit-animation=end(on)",
+            ),
+            "lower-exit-endless",
+            "must end",
+        ),
         (
             app("keyframes k\n  from height=10\n", ""),
             "lower-keyframe-property",
@@ -176,6 +209,47 @@ fn what_cannot_animate_or_resolve_is_refused_at_compile_time() {
         "animation=(on ? \"breathe 1s infinite\" : \"none\")",
     ))
     .unwrap();
+}
+
+/// An animation that a call gives to a shared body is checked as one that the body writes.
+#[test]
+fn an_animation_that_a_call_gives_is_checked_in_a_shared_body() {
+    let compile = |attr: &str, middle: &str, value: &str| {
+        contract::compile(&format!(
+            "keyframes breathe
+  from opacity=0
+fn pick(on: bool) -> string = on ? \"breathe 1s\" : \"pulse 1s\"
+fn timed(name: string) -> string = `${{name}} 1s`
+fn end(on: bool) -> string = on ? \"none\" : \"breathe 1s infinite\"
+component App
+  state on = true
+  view
+    column
+      {middle}(v={value}) key=\"a\"
+      {middle}(v=\"none\") key=\"b\"
+component Outer(v: string)
+  view
+    column
+      Card(v=v) key=\"in\"
+component Card(v: string)
+  view
+    text \"a\" {attr}=v
+"
+        ))
+    };
+    for component in ["Card", "Outer"] {
+        for (attr, value, id) in [
+            ("animation", "\"pulse 1s\"", "lower-animation-name"),
+            ("animation", "pick(on)", "lower-animation-name"),
+            ("animation", "timed(\"pulse\")", "lower-animation-name"),
+            ("-exact-exit-animation", "end(on)", "lower-exit-endless"),
+        ] {
+            let error = compile(attr, component, value).expect_err(value);
+            assert_eq!(error.id, id, "{component} {value}: {error}");
+        }
+        compile("animation", component, "timed(\"breathe\")").unwrap();
+        compile("animation", component, "end(on)").unwrap();
+    }
 }
 
 #[test]
@@ -604,7 +678,7 @@ fn translate_takes_percentages_of_the_box_everywhere_it_takes_lengths() {
         exact_motion::animation::value_css(Property::Translate, Value::four(-4.0, 0.0, -50.0, 0.0)),
         "calc(-4px + -50%) 0px"
     );
-    for refused in ["-50%%", "calc(10px + 5%)", "50% 50% 10%"] {
+    for refused in ["-50%%", "calc(10px + 1rem)", "50% 50% 10%"] {
         let error = contract::compile(&format!(
             "component App\n  view\n    box translate=\"{refused}\"\n"
         ))

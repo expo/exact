@@ -90,12 +90,19 @@ pub(super) fn build(
     module: &Path,
     types: &str,
     secret_headers: std::collections::BTreeSet<String>,
+    excluding: &[String],
 ) -> Result<BuiltTs, CompileError> {
+    let manifest = map.admitted_manifest().map(|(manifest, _)| manifest);
+    if let Some(manifest) = manifest {
+        manifest
+            .admit_data_actor(true, options.dev || options.target == Some("web"))
+            .map_err(|why| error("contract-module-target-unsupported", why, module.to_str()))?;
+    }
     let driver = crate::ts_driver()
         .map_err(|missing| error(&missing.id, missing.message, module.to_str()))?;
-    let actor = map
-        .admitted_manifest()
-        .is_some_and(|(m, _)| !m.data_actor().is_empty());
+    let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
+    let actor_native =
+        actor && matches!(options.target, Some("ios" | "macos")) && options.map.is_none();
     let stateless_native = matches!(options.target, Some("ios" | "android" | "macos"))
         && options.map.is_none()
         && !actor;
@@ -115,12 +122,14 @@ pub(super) fn build(
     let request = json!({
         "stateless_native": stateless_native,
         "actor": actor,
+        "actor_native": actor_native,
         "app_dir": parent(module),
         "contract_dts": types,
         "settings": map.app_settings().map_err(|message| error("contract-ts-public-env", message, module.to_str()))?,
         "contract_reads": map.api_bases().keys().collect::<Vec<_>>(),
         "sources": plan.sources.iter().map(|row| plan.str(row.name)).filter(|name|
             !exact_plan::host_owned_source(name)
+            && !excluding.iter().any(|own| own == name)
             && plan.module_named(name).is_none() && plan.fetch_named(name).is_none()
         ).collect::<Vec<_>>(),
         "dep_root": options.dep_root,
@@ -181,9 +190,13 @@ pub(super) fn build(
             let bytes = decode_hex(&hex).map_err(io_error)?;
             // Null means bytecode only. An empty string is a valid ESM module. A module that
             // keeps secrets is confined even beside its ESM.
-            let profiled = bytes.starts_with(CompiledModule::STATELESS_PROFILE);
-            let ibc = if bundle.is_none() || profiled {
-                if !stateless_native || !profiled {
+            let ibc = if bundle.is_none() || CompiledModule::has_profile(&bytes) {
+                if bytes.starts_with(CompiledModule::ACTOR_PROFILE) {
+                    if !actor_native || bundle.is_some() {
+                        return Err(io_error("A confined dataActor needs bytecode alone for iOS or macOS. Rebuild without --map.".into()));
+                    }
+                } else if !stateless_native || !bytes.starts_with(CompiledModule::STATELESS_PROFILE)
+                {
                     return Err(io_error(
                         "expected a stateless native bytecode profile".into(),
                     ));

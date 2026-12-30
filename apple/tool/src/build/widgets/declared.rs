@@ -1,9 +1,14 @@
 //! The extension that draws the `widgets` and `live_activities` of app.json (LLP 1126.000).
 use super::*;
-use contract::snapshot::{compile_drawn, row_lists, timelines, Declaration, Entry};
+use contract::snapshot::{
+    compile_drawn, row_lists, timelines, Declaration, Entry, RowList, Timeline,
+};
 use exact_apple_stamp::plist::{Entitlements, PlistOptions};
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
+
+#[path = "mac.rs"]
+pub mod mac;
 
 /// The first iOS whose widgets have a container background. An older iPhone runs the app alone.
 const MINIMUM_OS: &str = "17.0";
@@ -137,6 +142,58 @@ fn plan(entry: &Entry) -> Vec<u8> {
     plan.snapshot_refresh = None;
     plan.activity_slots.clear();
     plan.encode()
+}
+
+fn write_plans(resources: &Path, entries: &Entries) -> Result<()> {
+    fs::create_dir_all(resources)?;
+    for (kind, entry) in entries {
+        fs::write(resources.join(format!("{kind}.plan")), plan(entry))?;
+    }
+    Ok(())
+}
+
+/// The files the app saves in its App Group, the widgets that read them and the values to save.
+pub(in crate::build) fn app_swift(
+    entries: &Entries,
+    manifest: &contract::Manifest,
+    widgets: &[contract::Widget],
+    plan: &exact_plan::Plan,
+) -> Result<String> {
+    let (rows, offered) = saved_values(entries, manifest, plan)?;
+    Ok(values_swift(widgets, rows, offered))
+}
+
+fn saved_values(
+    entries: &Entries,
+    manifest: &contract::Manifest,
+    plan: &exact_plan::Plan,
+) -> Result<(Vec<Timeline>, Vec<RowList>)> {
+    let refused = |errors: Vec<_>| Failure::check(contract::format_compile_errors(&errors));
+    let rows = timelines(entries, plan).map_err(refused)?;
+    let offered = row_lists(manifest, plan).map_err(refused)?;
+    Ok((rows, offered))
+}
+
+fn values_swift(
+    widgets: &[contract::Widget],
+    rows: Vec<Timeline>,
+    offered: Vec<RowList>,
+) -> String {
+    let mut swift =
+        String::from("let widgetValues: [(file: String, kinds: [String], names: String)] = [\n");
+    for row in rows {
+        let names = [vec![row.value], row.resources].concat().join("\0");
+        let kind = row.kind;
+        let _ = writeln!(swift, "  (\"{kind}.values\", [{kind:?}], {names:?}),");
+    }
+    for row in offered {
+        let names = [vec![row.value], row.resources].concat().join("\0");
+        let kinds = widgets.iter().filter(|widget| widget.offers(&row.kind));
+        let kinds: Vec<_> = kinds.map(|widget| &widget.kind).collect();
+        let _ = writeln!(swift, "  (\"{}.rows\", {kinds:?}, {names:?}),", row.kind);
+    }
+    swift += "]\n";
+    swift
 }
 
 /// The name of each widget and Live Activity in the list that an update is compared with (LLP 1126.000 D13). The digest
@@ -289,9 +346,7 @@ pub(super) fn package(
     };
     let info = extension_info(&opts, ctx.options.simulator);
     publication::prepare_extension(&extension, &info)?;
-    for (kind, entry) in &entries {
-        fs::write(extension.join(format!("{kind}.plan")), plan(entry))?;
-    }
+    write_plans(&extension, &entries)?;
 
     let work = ctx.out.join("widgets");
     let triple = ctx.triple.replace(ctx.minimum_os, minimum_os);

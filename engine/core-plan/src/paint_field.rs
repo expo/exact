@@ -59,6 +59,7 @@ paint_fields! {
     "symbol_value" => SymbolValue(open),
     "symbol_effect" => SymbolEffect(closed),
     "symbol_rendering" => SymbolRendering(closed),
+    "symbol_scale" => SymbolScale(closed),
     "symbol_palette" => SymbolPalette(closed),
     "tint_color" => Tint(open),
     "box_shadow" | "text_shadow" => Shadows(open),
@@ -95,6 +96,9 @@ paint_fields! {
     "timeline_scope" => TimelineScope(closed),
     "scroll_timeline_name" => ScrollTimelineName(closed),
     "scroll_timeline_axis" => ScrollTimelineAxis(closed),
+    "view_timeline_name" => ViewTimelineName(closed),
+    "view_timeline_axis" => ViewTimelineAxis(closed),
+    "view_timeline_inset" => ViewTimelineInset(closed),
     "drag_timeline" => DragTimeline(closed),
     "scroll_edge_effect_hidden" => ScrollEdgeHidden(open),
     "cursor" => Cursor(open),
@@ -108,6 +112,9 @@ impl PaintField {
                 | Self::AnimationRange
                 | Self::ScrollTimelineName
                 | Self::ScrollTimelineAxis
+                | Self::ViewTimelineName
+                | Self::ViewTimelineAxis
+                | Self::ViewTimelineInset
                 | Self::DragTimeline
                 | Self::TimelineScope
         )

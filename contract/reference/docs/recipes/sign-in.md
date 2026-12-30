@@ -21,5 +21,12 @@ and sign with a profile that allows Sign in with Apple. The system sheet
 returns a single-use `authorizationCode` alongside the token. Send both
 to your server and clear the mutation after the exchange.
 
-On **Android**, use the web flow for Apple. For the built-in account
-flow, see [OAuth sign-in](oauth.md).
+On **Android** 14 or later, use the same Google operation, grant and
+client ID. The system shows the accounts on the device, and the app loads
+no SDK. Also [register the app's signing certificate](../../../../modules/PACKAGES.md#exactsign-in)
+with Google. Use the web flow for Apple. For the built-in account flow, see
+[OAuth sign-in](oauth.md).
+
+On **iOS and macOS**, use `signInWithGoogle` in a standalone app without
+collections. Keep the web client ID and add `google.iosClientId` for the
+signed bundle. Check the iOS client ID as the token audience on your server.

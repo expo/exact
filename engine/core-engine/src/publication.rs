@@ -6,9 +6,12 @@ use exact_scene::{Font, Item, Kind, Node, Tables, Text, TextColour, TextStyle};
 
 #[cfg(exact_accent_roles)]
 pub(crate) mod accents;
+#[cfg(exact_translate_math)]
+pub(crate) mod offsets;
 mod project;
 mod sites;
 mod structure;
+mod typeset;
 mod update;
 pub(super) use sites::Sites;
 
@@ -74,6 +77,19 @@ impl<const SELECT: u32> Sites<SELECT> {
             .then(|| row.properties.carried())
             .flatten();
         let carried_ref = carried.as_deref();
+        #[cfg(all(exact_native, exact_route_motion))]
+        if let Some(data) = carried_ref.and_then(|set| carried::column_text(set, PropId::Dataset)) {
+            let texts = data.with_str(exact_core_plan::page_motion::page_motion);
+            if texts.iter().any(Option::is_some) {
+                let [enter, exit] = crate::page_motion::resolve(&self.plan, node, texts)
+                    .map(|part| part.unwrap_or_default().1);
+                insert(
+                    sides,
+                    exact_scene::RouteMotion::new(node),
+                    format!("{enter}\n{exit}"),
+                );
+            }
+        }
         #[cfg(all(exact_native, exact_list_rotors))]
         if let Some(name) = carried_ref.and_then(|set| carried::column_text(set, PropId::ListRotor))
         {
@@ -146,6 +162,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some(paint) = &mut paint {
             self.round(core, row, paint);
         }
+        #[cfg(exact_translate_math)]
+        self.know_offset(row.id, paint.as_ref().and_then(|paint| paint.offset));
         #[cfg(exact_accent_roles)]
         let accented = self.accent(core, row, paint.as_mut());
         #[cfg(exact_accent_roles)]
@@ -266,7 +284,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     .is_some()
             {
                 helpers::route_insets(node, sides, insets.unwrap_or_default(), ignores);
-            } else if let Some([top, right, bottom, left]) = insets {
+            } else if let Some([top, right, bottom, left]) = insets.filter(|e| *e != [0.; 4]) {
                 side(
                     sides,
                     exact_scene::FieldInsets::new(node, top, right, bottom, left),
@@ -487,11 +505,16 @@ impl<const SELECT: u32> Sites<SELECT> {
         // A menu stacks the two texts of a row unless its author wrote a horizontal direction.
         // The image placement cannot say so: a block with a trailing symbol has one too.
         #[cfg(exact_native)]
-        if self.dialogs
+        if self.has_dialogs()
             && (crate::native::UIKIT_BAR_MENUS || cfg!(exact_host_appkit))
             && matches!(kind, Kind::Button | Kind::Pressable)
             && computed_style.as_deref().is_some_and(helpers::written_row)
-            && helpers::in_popover(core, row.id)
+            && core.any_parent(row, |parent| {
+                parent
+                    .properties
+                    .carried()
+                    .is_some_and(|c| c.get(PropId::Popover as u16).is_some())
+            })
         {
             let (face, _) = sides.button_faces.entry(u64::from(node)).or_default();
             face.node = node;
@@ -705,7 +728,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             || cfg!(any(exact_mac_focus, exact_key_routes))
                 && flags & exact_scene::flag::FOCUSABLE != 0
         {
-            crate::submit::focus_flags(self, core, row.id, flags)
+            crate::submit::focus_flags(self, core, row, site, flags)
         } else {
             flags
         };
@@ -755,16 +778,27 @@ impl<const SELECT: u32> Sites<SELECT> {
                     &self.plan.node(exact_plan::NodesId(site.declaration)),
                     exact_plan::EventKind::Error,
                 );
-            let switch_press = cfg!(any(not(exact_core_product), exact_switch_control))
-                && kind == Kind::Switch
-                && site.press;
-            if SELECT & exact_core_plan::CARRIED != 0 || cancel || file_error || switch_press {
+            let toggle_press = site.press
+                && (cfg!(any(not(exact_core_product), exact_switch_control))
+                    && kind == Kind::Switch
+                    || cfg!(any(not(exact_core_product), exact_checkbox_control))
+                        && kind == Kind::Checkbox);
+            if SELECT & exact_core_plan::CARRIED != 0 || cancel || file_error || toggle_press {
                 if let Some(mut fc) =
                     crate::carried::form_control_row(node, kind, &row.properties, &mut state)
                 {
                     fc.flags |= (u32::from(cancel) << 6)
-                        | (u32::from(switch_press) << 7)
+                        | (u32::from(toggle_press) << 7)
                         | (u32::from(file_error) << 8);
+                    #[cfg(any(not(exact_core_product), exact_file_photos))]
+                    if kind == Kind::File
+                        && exact_core_plan::photo_input(
+                            &self.plan,
+                            &self.plan.node(exact_plan::NodesId(site.declaration)),
+                        )
+                    {
+                        fc.flags |= 1 << 10;
+                    }
                     #[cfg(exact_slider_limits)]
                     if kind == Kind::Range {
                         if let Some((low, high)) = crate::carried::slider_limits(&row.properties) {
@@ -826,6 +860,28 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some(looks) = self.hovers.as_ref().and_then(|looks| looks.hover.as_ref()) {
             if let Some(hover) = self.look_row(looks, core, row, site, node, paint.as_ref()) {
                 side(sides, hover);
+            }
+        }
+        #[cfg(exact_focus_look)]
+        if let Some(looks) = self.hovers.as_ref().and_then(|looks| looks.focus.as_ref()) {
+            if let Some(look) = self.look_row(looks, core, row, site, node, paint.as_ref()) {
+                use exact_scene::motion::hover_flag::{HAS_BG, HAS_OPACITY, HAS_SCALE};
+                let background = if look.roles & 255 == 0 { HAS_BG } else { 0 };
+                let flags = look.flags & (HAS_OPACITY | HAS_SCALE | background);
+                if look.up == 0 && flags != 0 {
+                    side(
+                        sides,
+                        exact_scene::FocusFeedback {
+                            node,
+                            flags,
+                            opacity: look.opacity,
+                            scale_x: look.scale_x,
+                            scale_y: look.scale_y,
+                            bg_light: look.bg_light,
+                            bg_dark: look.bg_dark,
+                        },
+                    );
+                }
             }
         }
         let item = record(flags);
@@ -1246,7 +1302,15 @@ impl<const SELECT: u32> Sites<SELECT> {
                     let displayed = pieces.into_iter().map(|piece| piece.text).collect();
                     text = displayed;
                 }
-                #[cfg(exact_typography)]
+                #[cfg(any(
+                    exact_typography,
+                    not(any(
+                        target_os = "android",
+                        target_os = "ios",
+                        exact_no_scene_colours,
+                        exact_core_no_std
+                    ))
+                ))]
                 if let Some(row) = extended {
                     let hyphens = crate::viewport::paragraph_hyphens(row.typography.hyphens);
                     text = hyphens.shown(text.into()).into_owned();
@@ -1260,148 +1324,35 @@ impl<const SELECT: u32> Sites<SELECT> {
                 insert(sides, exact_scene::GlyphLines::new(node, 0), wire);
             }
         }
-        #[cfg(any(
-            exact_text_language,
-            not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
-        ))]
-        {
-            // UIKit and AppKit keep the text of an editor in the system's language.
-            let typeset = fields.typography.is_some()
-                && (kind != Kind::Field || cfg!(not(any(target_os = "ios", exact_host_appkit))));
-            // A screen reader also reads the name, and on Android the description, of an element
-            // that shows no text of its own.
-            let named = cfg!(any(
-                target_os = "ios",
-                exact_host_appkit,
-                exact_android_canvas
-            )) && labelled
-                || cfg!(exact_android_canvas)
-                    && carried_ref.is_some_and(|set| {
-                        carried::column_text(set, PropId::AccessibilityHint).is_some()
-                    });
-            if let Some(row) = extended.filter(|_| typeset || named || picker) {
-                let language = exact_schema::Language::from_bytes(row.typography.language.bytes());
-                if !language.tag().is_empty() {
-                    let row = exact_scene::TextLanguage::new(node);
-                    insert(sides, row, language.tag().into());
-                }
-            }
-        }
-        #[cfg(any(
-            exact_text_size_limit,
-            not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
-        ))]
-        if kind.drawn_by_role() || kind == Kind::NativeView {
-            let limit = row.layout.map_or(0, |l| l.text_limit());
-            if limit != 0 {
-                side(sides, exact_scene::TextSizeLimit::new(node, limit.into()));
-            }
-        }
-        if let Some(text) = fields.typography {
-            // Android draws text and sets up its editors with the size layout measured.
-            // Native headings keep their own size, even with an app-defined root.
-            let resolved = cfg!(exact_android_canvas)
-                || (SELECT & exact_core_plan::ROOT_FONT != 0 && self.root_font);
-            #[cfg(exact_host_appkit)]
-            let resolved = resolved
-                && (core.body_font().app_selected()
-                    || match kind {
-                        Kind::Field | Kind::Select => computed_style
-                            .as_deref()
-                            .is_none_or(|style| style.button_configuration()[1] == 0),
-                        Kind::Text => row
-                            .layout
-                            .and_then(|layout| layout.parent)
-                            .and_then(|parent| core.computed_style(parent))
-                            .is_none_or(|style| style.button_configuration()[1] == 0),
-                        _ => true,
-                    });
-            let size = text.font.or_else(|| {
-                row.layout
-                    .filter(|_| resolved && fields.heading.is_none())
-                    .map(|layout| layout.text.size(layout.font_size))
-            });
-            if let Some(font) = size {
-                side(sides, Font::new(node, font));
-            }
-            if let Some([l, d]) = text.color {
-                #[cfg(exact_host_appkit)]
-                let [l, d] = if kind == Kind::Text && !run && !cfg!(feature = "uniform") {
-                    crate::border::appkit_colour(selection_ink, [l, d])
-                } else {
-                    [l, d]
-                };
-                side(sides, TextColour::new(node, l, d));
-            }
-            #[cfg(any(
-                exact_text_line_ink,
-                not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
-            ))]
-            if kind == Kind::Text {
-                let [underline, through] =
-                    (computed_style.as_deref()).map_or([None; 2], |s| s.line_inks());
-                let lines = u32::from(underline.is_some()) | u32::from(through.is_some()) << 1;
-                if lines != 0 {
-                    let [underline_light, underline_dark] = underline.unwrap_or_default();
-                    let [through_light, through_dark] = through.unwrap_or_default();
-                    side(
-                        sides,
-                        exact_scene::TextLineInk {
-                            node,
-                            lines,
-                            underline_light,
-                            underline_dark,
-                            through_light,
-                            through_dark,
-                        },
-                    );
-                }
-            }
-            if text.weight != 0 || text.alignment != 0 || is_markdown || cfg!(exact_typography) {
-                let style = TextStyle {
-                    node,
-                    alignment: text.alignment,
-                    weight: text.weight,
-                    own_weight: text.own_weight,
-                    ..Default::default()
-                };
+        self.typeset(
+            core,
+            sides,
+            node,
+            typeset::Typeset {
+                kind,
                 #[cfg(exact_typography)]
-                let style = {
-                    let t = extended.map_or_else(Default::default, |r| r.typography);
-                    let ws = exact_schema::WhiteSpace::from_wire(t.whitespace)
-                        .ok_or("publish a valid white-space operand")?;
-                    TextStyle {
-                        direction: text.direction,
-                        clamp: t.clamp,
-                        hyphens: crate::viewport::paragraph_hyphens(t.hyphens) as u32,
-                        trim: t.text_box_trim().into(),
-                        edge: t.text_box_edge().into(),
-                        overflow: t.overflow.into(),
-                        spacing: f32::from_bits(t.spacing),
-                        decoration: extended.map_or(0, |r| u32::from(r.decoration))
-                            | crate::vertical_text_bit(t.writing_mode()),
-                        slant: text.face.slant.into(),
-                        numeric: {
-                            let bits = u32::from(text.face.numeric);
-                            #[cfg(exact_numerals)]
-                            let bits = bits | (u32::from(t.content_transition()) << 6);
-                            bits
-                        },
-                        family: text.face.family.into(),
-                        whitespace: crate::viewport::text_white_space(
-                            site.node_type == NodeType::TextInput as u8,
-                            is_markdown,
-                            ws,
-                        ) as u32,
-                        baseline: text.baseline,
-                        line_height_set: text.has_line_height.into(),
-                        line_height: text.line_height,
-                        ..style
-                    }
-                };
-                side(sides, style);
-            }
-        }
+                site,
+                row,
+                carried_ref,
+                extended,
+                computed_style: computed_style.as_deref(),
+                typography: fields.typography,
+                headed: fields.heading.is_some(),
+                is_markdown,
+                #[cfg(any(
+                    exact_text_language,
+                    not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+                ))]
+                labelled,
+                #[cfg(any(
+                    exact_text_language,
+                    not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+                ))]
+                picker,
+                #[cfg(exact_host_appkit)]
+                ink: (selection_ink, run),
+            },
+        )?;
         finish(item, host.children)
     }
 }
@@ -1410,6 +1361,7 @@ impl<const SELECT: u32> Sites<SELECT> {
 pub(crate) mod helpers;
 #[cfg(any(
     exact_hover_look,
+    exact_focus_look,
     not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
 ))]
 #[path = "publication/hover.rs"]

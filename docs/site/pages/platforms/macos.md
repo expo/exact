@@ -38,7 +38,18 @@ To open one component with sample data, pass the exact name of a Contract `previ
 
 The Mac window uses its own size and system settings. To check the example at its declared size, appearance and text scale, run `contract previews app.contract --verify --json`. The `w` and `i` shortcuts still open the full app.
 
-The development copy keeps its data where the built app does, in `$HOME/Library/Application Support/<app.id>`.
+By default the development copy shares `$HOME/Library/Application Support/<app.id>` with the built app.
+
+To try a migration, put a copy of the database in a separate folder. From the app directory, run `exact dev macos --data-dir "data copy"`. Before opening the database, have the Swift provider choose its folder in `init(context:)`.
+
+```swift
+let folder = context.developmentDataDirectory ?? installedFolder
+let file = folder.appendingPathComponent("words.sqlite")
+```
+
+Writes to the copy don’t trigger a rebuild. Keep the folder separate from the app’s sources. Quit and run the same command to reopen the migrated copy. Exact checks that the folder exists and can be read and written before launching. A failed check stops the launch. If opening the copy fails, report the error and leave the installed database closed.
+
+Only providers that use this URL change where they store files. The flag leaves settings, Origin and other providers alone. It requires a Mac launch, so omit `--once`. The property is `nil` without the flag and in release builds.
 
 ## Window and system version
 
@@ -61,13 +72,31 @@ Put an `Info.plist` key that a native SDK asks for in `host.macos.infoPlist`, as
 }
 ```
 
+### Ignore the click that activates the window
+
+By default, a click on an enabled button in an inactive window activates the window and presses the button. To only activate the window, set `-exact-accepts-first-click=false` on the button. A click in the active window still presses it.
+
+```contract
+component App:
+  state count = 0
+  action grade:
+    count = count + 1
+  view:
+    button "Good" press=grade -exact-accepts-first-click=false
+```
+
+- Put the button in the window's content. Native toolbar and alert buttons refuse the attribute.
+- `exact check` refuses the attribute for any other host, whether you name it (as in `exact check ios`) or configure it under `host` in `app.json`. In an app that also ships there, put the Mac button under `if page.platform == "macos":`, with `page` from `exactPage()`, or in a [component file for macOS](../contract.md#use-another-file-on-one-platform).
+
 ### What a relaunch opens
 
-A relaunch opens the main window and no other. It does so whether or not **Close windows when quitting an application** is on in System Settings.
+Relaunching the app without a file or link opens only the main window. It does so whether or not **Close windows when quitting an application** is on in System Settings.
 
 - A window opened with `openWindow` or `window="new"` does not return, and its place is not saved.
 - A [named window](../windows.md#window-size-and-relaunch), such as Settings, does not return by itself. When the app opens it again, it has its last position and size.
 - The main window opens centered at `width` by `height`. With [`host.macos.workspace`](#lay-out-a-window-with-panes-and-a-table), it has its last position and size.
+
+Opening files from Finder starts a standalone Mac app with one window per file. To use the same reader as your library, set the [`file_handlers` action](../../../@main/contract/reference/APP-JSON.md#macos-document-type) to the reader route, set `launch_handler.client_mode` to `navigate-new` and grant `fs.read doc:/`. A Swift provider with `requires fs.read` can call `try await self.context.readLaunchFile(context, offset: 0, count: 4096)` for the first 4 KiB of a read-only snapshot. A window opened from the library gets `nil`.
 
 ### Tell a quit from a closed window
 
@@ -166,7 +195,9 @@ component App:
       text moved
 ```
 
-The `separator` on Move to draws the line in Message. Inside the submenu, use `hr` for a line and `role="group"` with `aria-label` for a section heading on macOS 14 and later. Press ⌘R to reply or ⌘K to move the message to Trash.
+The `separator` on Move to draws the line in Message. Inside the submenu, use `hr` for a line and `column role="group"` with `aria-label` for a section heading on macOS 14 and later. Press ⌘R to reply or ⌘K to move the message to Trash.
+
+To put independent actions in a [submenu](../interactions.md#open-a-submenu), group their buttons in a named row, such as `row role="group" aria-label="Text size"`. In a route’s native header, the same row shows the buttons side by side until the window gets too narrow. Add `toolbarPlacement="menu"` to the header row to keep the menu at every width.
 
 With `only`, the item takes the button's place. The window has no button, no gap for it and no Tab stop. To dim the item, set `disabled`. To remove it, put the button inside `if`. iOS, Android and the web draw the button, and Linux and Windows refuse the word. To write the button for the Mac alone, put it inside `if page.platform == "macos":`, with `page` from `exactPage()`.
 
@@ -174,7 +205,28 @@ With `alternate`, Option reveals the item in the place of the one above it. Writ
 
 The standard menus are in the language of your app's [translated text](../contract.md#translated-text). With `strings/en.json` and `strings/ja.json`, the Edit menu reads 編集 for a person whose Mac is in Japanese, and System Settings lists both languages for your app. A choice with `setLocale` changes the menus at the next launch. Without strings tables, set `"lang": "ja"` in `app.json` for Japanese menus. Languages without a table in `host/macos/src/menu_titles.rs` use English menu titles.
 
-**Open at login.** On macOS 13 and later, run `exact module install login-item` in the app directory. Use the setting in a menu bar app without a helper. If macOS needs approval, offer a button to open Login Items in System Settings.
+### Choose when the app is in the Dock
+
+For an app that lives in the menu bar, put `-exact-menu="status"` on a button and set `host.macos.activationPolicy` in `app.json`:
+
+```json app.json
+{
+  "host": { "macos": { "activationPolicy": "automatic" } }
+}
+```
+
+- `regular` is the default. The app has a Dock icon and the standard menus.
+- `accessory` gives the app no Dock icon and no standard menus. `exact check macos` refuses it when `launch_handler.client_mode` selects `navigate-new`. Use `automatic` for an app that opens each document in a new window.
+- `automatic` starts the app as an accessory. It becomes a regular app while an ordinary window is open, and an accessory again when no such window is left.
+- An app whose collection has [`partition account`](../sign-in.md#keep-records-per-account) takes only `regular`. `exact check macos` refuses the other two.
+
+With `accessory` or `automatic`, the main window starts hidden if the first page has an enabled status button. Call `focus()` in an action to show it. Without such a button, the window opens at launch. With `automatic`, a file opened from Finder always gets a visible reader window. Closing it ends that reader’s session.
+
+With `automatic`, minimized windows, tabs and document windows count as open. Panels, popovers, sheets and a main window that is hidden behind its status item do not.
+
+### Open at login
+
+On macOS 13 and later, run `exact module install login-item` in the app directory. Use the setting in a menu bar app without a helper. If macOS needs approval, offer a button to open Login Items in System Settings.
 
 ```contract
 use loginItem, setLoginItem, openLoginItemSettings, LoginItem from "@exact/login-item"
@@ -197,6 +249,34 @@ component App:
 ```
 
 When the app becomes active again, `login` reflects the person's choice in System Settings. Use `login.launchedAtLogin` to decide whether to show your usual startup content. A person can open the app by hand even when `login.enabled` is true.
+
+### Let people arrange the window's toolbar
+
+Put one `row` with `role="toolbar"` and `toolbarPlacement="window"` directly under the root element of the app's view. A person can then rearrange, remove and add back its buttons. AppKit saves the order, the visible buttons and the display mode.
+
+```contract
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  state last = "Nothing yet"
+  action archive:
+    last = "Archived"
+  action share:
+    last = "Shared"
+  view:
+    main:
+      row id="mail" role=(page.platform == "macos" ? "toolbar" : "group") toolbarPlacement=(page.platform == "macos" ? "window" : "") aria-label="Message":
+        button "Archive" id="archive" press=archive
+        button "Share" id="share" press=share
+      text last
+```
+
+- Give the row a literal `id` and each button its own. AppKit saves the arrangement under them, so keep them the same in later versions.
+- Put only buttons with a `press` directly in the row, without an `if` or `for` around them. To hide a button for a while, set its `display`, as in `display=(last == "Archived" ? "none" : "flex")`.
+- Windows that show this row share the arrangement. Each window supplies its own titles, disabled buttons and actions.
+
+The other hosts refuse `"window"`, and iOS also refuses `role="toolbar"` on this row. With the two choices above, every other host draws the row in the page.
 
 ## Lay out a window with panes and a table
 
@@ -276,19 +356,75 @@ exact build macos --release --profile direct --dmg \
   --notary-profile example-notary
 ```
 
-`--release` adds a zip of the debug symbols. `--dmg` also writes a disk image. `--notary-profile` names a profile that `xcrun notarytool store-credentials` saved in your Keychain: the build submits the app to Apple, waits and staples the ticket. `--dmg`, `--sign-identity` and `--notary-profile` need `--release`.
+`--release` adds a zip of the debug symbols. `--dmg` also writes a disk image. `--notary-profile` names a profile that `xcrun notarytool store-credentials` saved in your Keychain: the build submits the app to Apple, waits and staples the ticket. `--dmg`, `--sign-identity` and the notarization options need `--release`.
+
+To notarize without a saved Keychain profile, for example in CI, replace `--notary-profile` with an App Store Connect API key. The signing certificate must still be in the Keychain.
+
+```sh
+exact build macos --release --profile direct --dmg \
+  --sign-identity "Developer ID Application: Example (TEAMID)" \
+  --notary-key AuthKey.p8 --notary-key-id KEY_ID --notary-issuer ISSUER_UUID
+```
+
+- Pass `--notary-issuer` for a team key. Omit it for an individual key.
+- You can set `EXACT_NOTARY_KEY`, `EXACT_NOTARY_KEY_ID` and `EXACT_NOTARY_ISSUER` in place of the three options. A direct release signed with a Developer ID Application certificate then notarizes without any notarization option.
+- Use either a saved profile or a key. Exact refuses `--notary-profile` in a signed direct release while any of these variables has a value.
+- Notarization needs the `direct` profile, which is the default, and a Developer ID Application certificate in `--sign-identity`. With another certificate, Exact refuses the notarization options and skips the variables with a notice.
 
 To send a zip in place of the disk image, make it with `ditto -c -k --norsrc --noextattr --keepParent MyApp.app MyApp.zip`. Without `--norsrc --noextattr`, the zip can hold extended attributes as `._` files, and `unzip` leaves them in the app, which breaks its signature.
 
+For the Mac App Store, set `categories` in `app.json`, for example `"categories": ["productivity"]`. Exact writes the first category it recognizes for Apple platforms to `LSApplicationCategoryType`. Use a Mac App Store profile and the two signing identities for the same team.
+
+```sh
+exact build macos --release --profile app-store \
+  --sign-identity "Apple Distribution: Example (TEAMID)" \
+  --installer-identity "3rd Party Mac Developer Installer: Example (TEAMID)" \
+  --provisioning-profile Notes.provisionprofile
+```
+
+Find the installer identity with `security find-identity -v -p basic`. The build embeds the checked profile, verifies that the installer and app signatures belong to the same team and writes a signed `.pkg` beside the app (`result.pkg` with `--json`). Check it with `pkgutil --check-signature Notes.pkg`. Omit notarization flags and `--dmg`. Submit the package yourself with [Transporter](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution). We have not verified Apple’s validation or App Review with a team’s store profile.
+
+With `--release --profile app-store`, Exact turns on [App Sandbox](https://developer.apple.com/documentation/security/app-sandbox). macOS keeps the app's database and other private files in its container. A direct build's existing data stays outside that container. Plan how to transfer it before switching distribution.
+
+Exact derives outgoing and incoming network access from requests and listeners, camera and microphone access from the grants of selected providers, and access to user-selected files from file inputs, document grants and workspaces. The Apple transport for `exact:http` listens on loopback to connect to the approved address. Apps that link it need both network entitlements. The store build omits the MCP relay. A store that declares `host.macos.mcpHttp` gets incoming access for its own loopback listener.
+
+Remove helper mappings, `process.run` and `delivery.json` or use `--profile direct`. A widget extension needs its own store profile. Remove `host.macos.widgetBundle` for a store build or sign the app and widget separately outside Exact.
+
 Exact refuses `host.macos.entitlements`, even without an `infoPlist` entry. Declare the capabilities your module requires and approve them in `app.json` under `grants`.
 
-For [CloudKit or iCloud Documents](../../../@main/modules/AUTHORING.md#ask-for-access), add `requires device.cloudkit` or `requires device.icloud-documents` to the Swift module's `module.contract`, and add the same name to `grants` in `app.json`. The container is `iCloud.` and the bundle ID unless the grant names another, as in `device.cloudkit iCloud.org.example.shared`. Inspect `entitlements` with `exact build macos --unsigned --plan --json`. Build with `--unsigned` and have your signer embed a matching profile and sign with the plist at `entitlements_path`. Add `--release` to both commands for the production environment.
+For [CloudKit or iCloud Documents](../../../@main/modules/AUTHORING.md#ask-for-access), add `requires device.cloudkit` or `requires device.icloud-documents` to the Swift module's `module.contract`, and add the same name to `grants` in `app.json`. The container is `iCloud.` and the bundle ID unless the grant names another, as in `device.cloudkit iCloud.org.example.shared`.
+
+For a direct release, pass a Mac provisioning profile that includes the signing certificate and allows the app ID, the container, the service and the `Production` environment. Exact checks the profile, embeds it and signs the app:
+
+```sh
+exact build macos --release --profile direct \
+  --sign-identity "Developer ID Application: Example (TEAMID)" \
+  --provisioning-profile Notes.provisionprofile
+```
+
+Exact checks a Mac App Store profile in the same way.
+
+To sign externally, inspect `entitlements` with `exact build macos --unsigned --plan --json`. Build with `--unsigned` and have your signer embed a matching profile and sign with the plist at `entitlements_path`. Add `--release` to both commands for the production environment.
+
+### Add a desktop widget
+
+Declare [a widget in app.json](../../../@main/contract/reference/APP-JSON.md#mac-widgets) and write its component in Contract. The Mac build generates a WidgetKit extension for the desktop and Notification Center. Include at least one system family, such as `systemSmall`.
+
+Set `refresh` to a root value to publish changes from the running app. The app and extension need a shared App Group. To calculate a timeline independently of the app, export a function of the same name from a grant-free `app.ts`. A signed-in refresh needs `requiresSecrets` and profiles for both the app and the extension. Run `exact check macos` to check the component and the timeline.
 
 ### Keep a secret on the Mac
 
 An app whose `app.ts` imports [`exact:secrets`](../typescript.md#keep-a-secret) keeps each value in the data protection Keychain, in the app's own group, readable after first unlock on this Mac only. `app.json` must name the app with an `app.id`, because macOS keeps each value under it. `exact build macos` and `exact dev macos` link the store only for such an app, and `exact dev macos` builds the whole app for it in place of the shared development host.
 
-macOS lets an app use that Keychain only when its signature names an identifier that a provisioning profile authorizes. An ad hoc build, such as the default `exact build macos` or `exact dev macos`, runs, but each call fails with `SecretUnavailable`. To keep values, run `exact build macos --unsigned`, embed a Mac provisioning profile for the app's identifier in `Contents/embedded.provisionprofile`, and sign the app with the `com.apple.application-identifier` that the profile authorizes. Leave `keychain-access-groups` absent or name only that identifier. [Sign-in on macOS](../sign-in.md#try-sign-in-on-macos) needs the same signature.
+macOS lets an app use that Keychain only when its signature names an identifier that a provisioning profile authorizes. An ad hoc build, such as the default `exact build macos` or `exact dev macos`, runs, but each call fails with `SecretUnavailable`. To keep values, build a direct release with a Mac provisioning profile that authorizes the app's identifier and includes the signing certificate:
+
+```sh
+exact build macos --release --profile direct \
+  --sign-identity "Developer ID Application: Example (TEAMID)" \
+  --provisioning-profile Notes.provisionprofile
+```
+
+Exact embeds the profile in `Contents/embedded.provisionprofile` and signs the app with the `com.apple.application-identifier` that the profile authorizes. To sign externally, run `exact build macos --unsigned`, embed the profile at the same path and sign the app with that identifier. In an external signature, leave `keychain-access-groups` absent or name only that identifier. [Sign-in on macOS](../sign-in.md#try-sign-in-on-macos) needs the same signature.
 
 ### Include a signed helper
 
@@ -653,7 +789,29 @@ component App:
 3. Close A. Only B’s observation remains. Press **Elm** in B, then **Open**. Both windows show **oak elm**, with one observation each.
 4. Press **Sign out**. Both show **Signed out** and the observation count falls to zero. An old window can no longer write.
 
-In a real app, call `WordStore.signIn()` after successful authentication. On sign-out, call `signOut()` on that store, clear any private state in the UI and close the old account’s windows before the next login. Finishing a stream alone can leave its last value on screen.
+To keep the current window open on macOS or iOS, add `login "/login"` to the routes. Show the login form there and start the words resource only on signed-in routes. Keep the Swift provider bound to the store it captured. After authentication, open a separate database for that account and start a fresh session on the signed-in route.
+
+For sign-out, let `endLogin()` revoke the store first. Close the account’s other windows in the app and cancel queued writes. Check cancellation inside the database queue before starting each edit. A write already sent to an outside service can still finish.
+
+```swift
+try await db.write { db in
+  try Task.checkCancellation()
+  try Word.insert { Word.Draft(text: word) }.execute(db)
+}
+```
+
+Wait for the successful reply before replacing the session. Keep the existing `signOut` action and add the following to the component.
+
+```text
+  task signedOut when ended == some(true):
+    after(1, showLogin)
+  action showLogin:
+    restartSession(path("login"))
+```
+
+If you already call an action, action prop or injected action named `restartSession`, rename it and its bindings first. As with `close()`, the compiler refuses a call that could also name a host command. A direct binding such as `press=restartSession` still refers to your action.
+
+`restartSession` ends the action. The initiating window drops its route history, undo actions, providers, pending calls and resource values. A late reply for row 7 from the first account cannot update row 7 in the second. The app still owns any data it saved outside the session.
 
 ### Open a persistent store while windows load
 
@@ -771,7 +929,7 @@ let account = try Account.signIn(UUID(uuidString: "00000000-0000-4000-8000-00000
 return { account.signOut() }
 ```
 
-Import Foundation in that file. On iOS call `Account.signIn(id)` once from the app's sign-in flow before mounting the signed-in screen. A window that closes cancels its own wait in `open()`. Only sign-out cancels the shared task. A migration already inside SQLite can finish, but its cancelled task cannot install the result. Close the account's windows and clear their private state on sign-out.
+Import Foundation in that file. On iOS call `Account.signIn(id)` once from the app's sign-in flow before mounting the signed-in screen. A window that closes cancels its own wait in `open()`. Only sign-out cancels the shared task. A migration already inside SQLite can finish, but its cancelled task cannot install the result. On sign-out, close the account’s other windows and [restart the current session](#check-the-window-lifetimes).
 
 ### Observe an existing fetch
 
@@ -1119,7 +1277,11 @@ Return `false` on `.cancel`. If the destination is missing or the write fails, t
 
 ## Preview a document
 
-On macOS, Space in a list can open [Quick Look](https://developer.apple.com/documentation/quicklookui/qlpreviewpanel), with the preview following the selection. On iOS, a button can show the selected document. A module of your app keeps the files and Contract passes their IDs.
+For files under `app:/data/`, `app:/cache/` or `app:/tmp/`, call [`showFile("app:/data/plan.pdf", title="Plan")`](../../../@main/modules/BUILTINS.md#show-a-file) in a standalone app. Add a read grant for the file's folder, such as `"fs.read app:/data"`, to the `grants` of `app.json`. `exact check macos` refuses `showFile` in an app with a collection, `surfaces` or `worlds`. Offer a web link there.
+
+Quick Look sends the arrow keys to the control that had focus. Call `showFile` for the next row to replace the document and title without moving the window. Space and Escape close it and return focus to the control.
+
+If Swift keeps the files, Space in a list can open [Quick Look](https://developer.apple.com/documentation/quicklookui/qlpreviewpanel), with the preview following the selection. On iOS, a button can show the selected document. A module of your app keeps the files and Contract passes their IDs.
 
 ```json app.json
 {
@@ -1601,5 +1763,6 @@ Opening a package from Finder is not supported.
 
 - Only Macs with Apple silicon. There is no Intel build.
 - Keyframe animations support `opacity`, `translate`, `scale` and rotation about the z axis (`rotate`) with fixed timing choices. `exact check macos` refuses other tracks, such as `background-color`.
-- `:hover` and `:focus-visible` looks pass `exact check macos`, but the Mac shows the resting style. [Styles](../styles.md#states) shows how to draw a hover look.
+- A `:hover` look draws `opacity`, `scale` and a `background-color` that is a literal colour, a `light-dark()` pair or a colour role that your design sets. Other roles pass `exact check macos` but leave the resting background in place. If the app sets `accent-color`, even a design override of `AccentColor` leaves the resting background in place. So do the look's other rows, such as `color`, `border-color`, `box-shadow`, `outline` and the rows of a `#name:` child: they pass the check and change nothing. [Styles](../styles.md#states) has an example and a table of hosts.
+- Tab and Shift-Tab show the focused box’s own `:focus-visible` look. It draws the same properties as `:hover`, with the same colour limits. Each focus property overrides its hover value. The look disappears while another window has the keyboard. Moving focus, disabling the box or pressing any mouse button in its window clears the look. A press then shows the control’s `:active` style. AppKit still draws its focus ring unless you turn it off.
 - Unsupported `input` types, AppKit roles outside the presented set and non-planar (x/y) rotations are also refused by `exact check macos`.

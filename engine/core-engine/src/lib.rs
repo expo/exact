@@ -30,10 +30,14 @@ mod covered;
 mod data;
 #[cfg(all(exact_native, any(exact_page_keyframes, not(target_os = "android"))))]
 mod page_motion;
+#[cfg(any(not(exact_core_product), exact_mac_key_groups, target_os = "linux"))]
+pub mod recovery;
 pub mod sounds;
 #[cfg(not(exact_core_no_std))]
 pub use data::stream;
 pub use data::Capability;
+#[cfg(feature = "clipboard-order")]
+pub use data::ClipboardWrite;
 pub use exact_core_plan::Picture;
 
 /// The source declared by the live owner of a one-shot HTTP capability.
@@ -89,13 +93,13 @@ pub mod ibex_carrier;
 mod image_sizes;
 #[cfg(not(exact_core_no_std))]
 pub use image_sizes::{CaptionAxis, ImageNodeRow, VectorNodeRow};
-#[cfg(exact_canvas_capture)]
+#[cfg(any(not(exact_core_product), exact_canvas_capture))]
 mod canvas_capture;
 #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
 pub mod drag;
 #[cfg(any(exact_native, all(feature = "form-controls", not(exact_core_no_std))))]
 pub mod forms;
-#[cfg(exact_canvas_capture)]
+#[cfg(any(not(exact_core_product), exact_canvas_capture))]
 pub use canvas_capture::CanvasCapture;
 #[cfg(not(exact_core_no_std))]
 mod host_commands;
@@ -144,6 +148,11 @@ mod origin_hooks;
     any(exact_point_reads, not(exact_core_product))
 ))]
 mod point_reads;
+#[cfg(all(
+    not(exact_core_no_std),
+    any(exact_point_reads, not(exact_core_product))
+))]
+pub use state::ShownLayer;
 mod publication;
 mod publish;
 #[cfg(all(
@@ -189,6 +198,7 @@ pub use reorder::{ListAnchor, ListDestination, ReorderPart};
     exact_orientationlock,
     exact_wakelock,
     exact_window_requests,
+    exact_point_reads,
     feature = "development"
 ))]
 mod screen;
@@ -866,6 +876,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         #[cfg(exact_core_no_std)]
         {
+            exact_engine_api::retire_waiting_edit(&mut self.queue, &event, |held| &held.event);
             if self.queue.len() == QUEUE_BOUND {
                 return Verdict::QueueFull;
             }
@@ -1074,6 +1085,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         url: &str,
         kept_seed: Option<&exact_core_plan::kept::KeptImage>,
     ) -> Result<String, Refusal> {
+        #[cfg(any(not(exact_core_product), exact_restart_session))]
+        if self.retired {
+            return Err(Refusal {
+                reason: Reason::Table,
+                detail: "session retired".into(),
+                fix: "open the route in a fresh session",
+            });
+        }
         // Boot refuses a router the product does not link (`ROUTES` false), so such a
         // product opens no route and links no route code.
         let routed = ROUTES && self.plan.router.is_some();

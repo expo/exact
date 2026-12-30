@@ -23,7 +23,7 @@ api_level=$(sed -n 's/^min_sdk=//p' "$stage/providers.meta")
 surface_features=""
 if [ -n "$drawn" ]; then
     shell_dir="$root/android/shell/java/dev/exact/shell"
-    printf '%s\0' "$shell_dir/ExactWorldSurface.java" "$shell_dir/ExactWorldGlyphs.java" > "$stage/java-sources.list"
+    printf '%s\0' "$shell_dir/ExactWorldSurface.java" "$shell_dir/ExactWorldGlyphs.java" "$shell_dir/ExactShake.java" > "$stage/java-sources.list"
     if [ "$has_surfaces" = 1 ]; then
         tap_positions=1
         printf '%s\0' "$shell_dir/ExactAppSurface.java" >> "$stage/java-sources.list"

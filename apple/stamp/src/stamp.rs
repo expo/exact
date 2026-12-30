@@ -6,6 +6,7 @@ use crate::fs_confined::{
 };
 use crate::host_manifest::{HostPackManifest, HostPartPin};
 use crate::plist::{render_info_plist, sanitize_bundle_stem, BundleOverrides};
+pub use crate::publication::Staged;
 use crate::{SdkTarget, StampError, StepEvent};
 use exact_session_host::{BuildPublication, BuildRecord, BuildStatus, BuildStep};
 use exact_toolchain_api::{HostEnvironment, Target};
@@ -150,7 +151,10 @@ pub fn nested_code(bundle: &Path) -> Result<Vec<PathBuf>, StampError> {
                 .file_name()
                 .to_str()
                 .is_some_and(|name| name.starts_with("libswift") && name.ends_with(".dylib"));
-        if path.is_symlink() || !(framework || runtime) {
+        let widget_reload = bundle.ends_with("Contents")
+            && entry.file_name() == "ExactWidgetReload.dylib"
+            && path.is_file();
+        if path.is_symlink() || !(framework || runtime || widget_reload) {
             return Err(StampError::new(
                 "stamp.unexpected-code",
                 "expected only frameworks and Swift runtime libraries in Frameworks",
@@ -277,8 +281,7 @@ pub fn assemble(
     };
 
     let finish = start_step(&mut steps, &mut on_step, "bundle-assembly");
-    let private = signer.is_some() && req.sdk == SdkTarget::Device;
-    let output = crate::publication::Staged::new(req.out_dir, private)?;
+    let output = Staged::new(req.out_dir, req.sdk, signer.is_some())?;
     let stem = sanitize_bundle_stem(&compiled.manifest.name);
     let bundle_name = format!("{stem}.app");
     let bundle_path = output.path().join(&bundle_name);
@@ -353,7 +356,7 @@ pub fn assemble(
         compiled.classification.privacy_manifest.as_bytes(),
     )?;
     write("hello.plan", &compiled.plan_bytes)?;
-    crate::drag_files::stage_file_reads(&bundle_path, &compiled.plan, &compiled.map, None)
+    crate::drag_files::stage_ios_file_reads(&bundle_path, &compiled.plan, &compiled.map)
         .map_err(|e| StampError::new("stamp.drag-files", e))?;
     if let Some(stacks_json) = crate::plist::serialize_custom_font_stacks(&compiled.plan) {
         write("font-stacks.json", &stacks_json)?;
@@ -379,7 +382,7 @@ pub fn assemble(
         let manifest = &compiled.manifest;
         (manifest.omit_assets(req.app_dir, "ios", &bundle_path, &compiled.plan))
             .map_err(|e| StampError::new("stamp.assets-failed", e))?;
-        bake_svg_images(&bundle_path, &compiled.map)?;
+        bake_svg_images(&bundle_path, &compiled.plan, &compiled.map)?;
     }
     copy_ios_resources(req.app_dir, &compiled.manifest, &bundle_path)?;
 
@@ -506,7 +509,7 @@ pub fn assemble(
     };
     let build_record_path = req.out_dir.join("build-record.json");
     write_json(&output.path().join("build-record.json"), &build_record)?;
-    output.publish(req.out_dir, &product)?;
+    output.publish()?;
     let cohort_path = req.out_dir.join("exact-cohort.json");
     let entitlements_path = req.out_dir.join("entitlements.plist");
 
@@ -545,7 +548,12 @@ fn svg_failure(path: &Path, reason: impl std::fmt::Display) -> StampError {
 }
 
 /// The drawing to bake for an image source, or nothing where the app loads the file itself.
-fn svg_drawing(path: &Path, data: &[u8], direct: bool) -> Result<Option<Drawing>, StampError> {
+fn svg_drawing(
+    path: &Path,
+    data: &[u8],
+    direct: bool,
+    load_sizes: bool,
+) -> Result<Option<Drawing>, StampError> {
     use resvg::usvg;
     // The compiler also accepts raster files with an SVG extension.
     let xml = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
@@ -563,7 +571,15 @@ fn svg_drawing(path: &Path, data: &[u8], direct: bool) -> Result<Option<Drawing>
         Err(_) if !direct => return Ok(None),
         Err(e) => return Err(svg_failure(path, e)),
     };
-    let size = tree.size().to_int_size();
+    // Without a viewport the renderer crops to the paint bounds. The image owns
+    // the default viewport even when its contents fill only a corner of it.
+    let size = if load_sizes && exact_svg_file::natural(xml) == Some(Default::default()) {
+        let (width, height) = exact_svg_file::DEFAULT_SIZE;
+        usvg::Size::from_wh(width, height).unwrap()
+    } else {
+        tree.size()
+    }
+    .to_int_size();
     // Larger drawings already cover the loader's largest thumbnail.
     let (scale, suffix) = match size.width().max(size.height()) {
         0..768 => (3, "3x.png"),
@@ -588,10 +604,11 @@ pub fn picture_refusals(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
 ) -> Vec<String> {
+    let load_sizes = exact_core_plan::load_sizes(plan);
     let images = svg_images(map).filter_map(|path| {
         // A missing or linked file is left to the build, whose copy decides what the app gets.
         let data = read_no_follow(&join_confined(app, path).ok()?).ok()?;
-        svg_drawing(path, &data, map.is_direct_svg_image(path)).err()
+        svg_drawing(path, &data, map.is_direct_svg_image(path), load_sizes).err()
     });
     let mut refusals: Vec<_> = images.map(|error| error.message).collect();
     refusals.extend(crate::vectors::check_templates(plan).err());
@@ -599,15 +616,21 @@ pub fn picture_refusals(
 }
 
 /// Use only staged files so every builder observes its own asset copy policy.
-pub fn bake_svg_images(bundle: &Path, map: &contract::SourceMap) -> Result<(), StampError> {
+pub fn bake_svg_images(
+    bundle: &Path,
+    plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
+) -> Result<(), StampError> {
     use resvg::tiny_skia;
+    let load_sizes = exact_core_plan::load_sizes(plan);
     for path in svg_images(map) {
         let source = join_confined(bundle, path)?;
         if !source.is_file() {
             continue;
         }
         let data = read_no_follow(&source)?;
-        let Some(drawing) = svg_drawing(path, &data, map.is_direct_svg_image(path))? else {
+        let Some(drawing) = svg_drawing(path, &data, map.is_direct_svg_image(path), load_sizes)?
+        else {
             continue;
         };
         let Drawing { size, scale, .. } = drawing;

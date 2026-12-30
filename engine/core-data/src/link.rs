@@ -277,7 +277,7 @@ fn lower<
                 .transpose()?
             },
             binding: 0,
-            sample,
+            sample: sample.into(),
             fetch: fetch_by_source
                 .get(&row.source.0)
                 .map(|&i| {

@@ -7,10 +7,13 @@
 
 use crate::ast::vnext::{AssertStep, MatchPattern};
 use crate::ast::{Attr, BinOp, Component, Expr, File, Node, Stmt, UnOp, STYLE_LIST_ATTR};
+use crate::scope::{Kind, Scope};
 use crate::walk::Binds;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod const_eval;
+pub use const_eval::{constant_call, eval_const_bool};
 mod undecided;
 pub use undecided::{undecided_platform, UndecidedPlatform};
 
@@ -31,9 +34,63 @@ enum Fact {
 /// The names in scope that hold a fact.
 type Facts = BTreeMap<String, Fact>;
 
+#[derive(Clone, Copy)]
+enum Names<'a> {
+    Merged,
+    Local,
+    Scoped(&'a [Scope]),
+}
+
+impl Names<'_> {
+    fn key<'a>(&'a self, name: &'a str, span: crate::Span) -> Option<Cow<'a, str>> {
+        match self {
+            Self::Merged => Some(Cow::Borrowed(name)),
+            Self::Local => Some(Cow::Owned(format!("{}:{name}", span.source_id))),
+            Self::Scoped(scopes) => {
+                let scope = scopes.get(span.source_id as usize)?;
+                let key = scope.names.get(&(Kind::Call, name.to_owned()))?;
+                Some(Cow::Borrowed(key))
+            }
+        }
+    }
+}
+
 struct Platform<'a> {
     name: &'a str,
     known: &'a [&'a str],
+    names: Names<'a>,
+    helpers: BTreeMap<String, Option<Cow<'a, crate::FnDecl>>>,
+}
+
+impl<'a> Platform<'a> {
+    fn function(&self, name: &str, span: crate::Span) -> Option<&crate::FnDecl> {
+        let key = self.names.key(name, span)?;
+        self.helpers.get(key.as_ref())?.as_deref()
+    }
+
+    fn new(
+        name: &'a str,
+        known: &'a [&'a str],
+        names: Names<'a>,
+        fns: impl Iterator<Item = Cow<'a, crate::FnDecl>>,
+    ) -> Self {
+        let mut helpers = BTreeMap::new();
+        for f in fns {
+            let Some(key) = names.key(&f.name, f.span) else {
+                continue;
+            };
+            helpers
+                .entry(key.into_owned())
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(f));
+        }
+        Self {
+            name,
+            known,
+            names,
+            helpers,
+        }
+    }
 }
 
 /// A merged program before normalization, with only what `platform` shows. `None` if it compares
@@ -60,10 +117,7 @@ pub fn select_platform(
 /// Whether the program that `files` hold compares the device's platform with one of the `known`
 /// names, `platform` being one.
 pub fn compares_platform(files: &[&File], platform: &str, known: &[&str]) -> bool {
-    let target = Platform {
-        name: platform,
-        known,
-    };
+    let target = Platform::new(platform, known, Names::Merged, std::iter::empty());
     known.contains(&platform) && !files.iter().any(|file| answered(file)) && target.compared(files)
 }
 
@@ -75,10 +129,27 @@ pub fn select_platform_files(
     known: &[&str],
     started: &[&str],
 ) -> bool {
-    let target = Platform {
-        name: platform,
-        known,
+    select_platform_scoped(files, platform, known, started, &[])
+}
+
+/// Select before merging, using the loader's declarations and imports for each source.
+/// Without import scopes, a call in an unmerged program sees only local helpers.
+pub fn select_platform_scoped(
+    files: &mut [File],
+    platform: &str,
+    known: &[&str],
+    started: &[&str],
+    scopes: &[Scope],
+) -> bool {
+    let names = match (scopes, files.len()) {
+        ([], 1) => Names::Merged,
+        ([], _) => Names::Local,
+        _ => Names::Scoped(scopes),
     };
+    let declarations = files
+        .iter()
+        .flat_map(|file| file.fns.iter().cloned().map(Cow::Owned));
+    let target = Platform::new(platform, known, names, declarations);
     // The whole program is normalized too, and reports a fragment that cannot expand.
     let mut expanded = files.iter_mut();
     expanded.all(|file| crate::normalize_vnext::expand_local_fragments(file).is_ok())
@@ -87,10 +158,12 @@ pub fn select_platform_files(
 
 /// The view of `root`, an expanded root of `file`, with only what `platform` shows.
 pub fn platform_view(file: &File, root: &Component, platform: &str, known: &[&str]) -> Vec<Node> {
-    let target = Platform {
-        name: platform,
+    let target = Platform::new(
+        platform,
         known,
-    };
+        Names::Merged,
+        file.fns.iter().map(Cow::Borrowed),
+    );
     let mut view = root.view.clone();
     if known.contains(&platform) && !answered(file) {
         let components: Vec<_> = file.components.iter().map(|c| (file, c)).collect();
@@ -102,24 +175,29 @@ pub fn platform_view(file: &File, root: &Component, platform: &str, known: &[&st
     view
 }
 
-/// Whether `gate`, a condition of `root` in `file`, never holds on `platform`.
+/// Whether `gate`, a condition of `component` in `file`, never holds on `platform`.
 pub fn platform_closes(
     file: &File,
-    root: &Component,
+    component: &Component,
     gate: &Expr,
     platform: &str,
     known: &[&str],
 ) -> bool {
-    let target = Platform {
-        name: platform,
+    let target = Platform::new(
+        platform,
         known,
-    };
+        Names::Merged,
+        file.fns.iter().map(Cow::Borrowed),
+    );
     if !known.contains(&platform) || answered(file) {
         return false;
     }
     let components: Vec<_> = file.components.iter().map(|c| (file, c)).collect();
-    let facts = target.known_to((file, root), &components, &Facts::new());
-    target.settles(gate, &facts) == Some(false)
+    let facts = target.facts(&components);
+    let mut known = components.iter().zip(&facts);
+    known
+        .find(|((_, c), _)| c.name == component.name)
+        .is_some_and(|(_, facts)| target.settles(gate, facts) == Some(false))
 }
 
 /// Whether a module or an app source of [`PAGE`]'s name answers instead of the device.
@@ -229,6 +307,10 @@ impl Platform<'_> {
             matches || node.exprs().any(|expr| self.compares(expr))
         }) || bindings.any(|binding| self.compares(&binding.expr))
             || actions.any(|action| self.compares_in(&action.body))
+            || files
+                .iter()
+                .flat_map(|file| &file.fns)
+                .any(|f| self.compares(&f.body))
     }
 
     fn compares(&self, expr: &Expr) -> bool {
@@ -404,6 +486,10 @@ impl Platform<'_> {
     fn fact(&self, expr: &Expr, facts: &Facts) -> Option<Fact> {
         match expr {
             Expr::Ident(name, _) => facts.get(name).copied(),
+            Expr::Call(name, args, span) => match self.helper(name, args, facts, *span)? {
+                Expr::Bool(b, _) => Some(Fact::Is(b)),
+                _ => None,
+            },
             Expr::Member(page, field, _) if field == "platform" => {
                 (self.fact(page, facts)? == Fact::Page).then_some(Fact::Platform)
             }
@@ -617,6 +703,14 @@ impl Platform<'_> {
             }
             *expr = std::mem::replace(&mut **value, Expr::None(*span));
             changed = true;
+        }
+        if !style {
+            if let Expr::Call(name, args, span) = expr {
+                if let Some(value) = self.helper(name, args, facts, *span) {
+                    *expr = value;
+                    return true;
+                }
+            }
         }
         for (operand, bound) in expr.scoped_operands_mut() {
             changed |= self.choose(operand, &visible(facts, bound), false);
@@ -930,6 +1024,161 @@ component Count:
     }
 
     #[test]
+    fn passing_the_page_is_not_a_platform_comparison() {
+        for arg in ["page", "page.platform"] {
+            let ty = if arg == "page" { "Page" } else { "string" };
+            let source = format!(
+                r#"type Page = {{ platform: string }}
+fn tag(p: {ty}) -> bool = true
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.platform == "web":
+        text "web"
+      if tag({arg}):
+        text "tag"
+"#
+            );
+            assert_eq!(
+                shown(&crate::parse(&source).unwrap(), "web").as_deref(),
+                Some("web if tag")
+            );
+        }
+    }
+
+    #[test]
+    fn without_import_scopes_each_file_sees_its_own_helpers() {
+        let app = crate::parse_source(
+            r#"type Page = { platform: string }
+fn local(p: Page) -> bool = p.platform == "web"
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    if local(page):
+      text "web"
+"#,
+            4,
+        )
+        .unwrap();
+        let library = crate::parse_source(
+            r#"fn local(p: Page) -> bool = p.platform == "ios"
+"#,
+            6,
+        )
+        .unwrap();
+        let mut files = [app, library];
+        assert!(select_platform_files(&mut files, "web", &KNOWN, &[]));
+        assert!(matches!(
+            files[0].components[0].view.as_slice(),
+            [Node::Element { .. }]
+        ));
+    }
+
+    #[test]
+    fn helper_names_belong_to_the_calling_file() {
+        let library = crate::parse_source(
+            r#"fn web(p: Page) -> bool = p.platform == "web"
+fn onWeb(p: Page) -> bool = web(p)
+"#,
+            1,
+        )
+        .unwrap();
+        let mut results = Vec::new();
+        for name in ["isWeb", "onWeb"] {
+            let app = crate::parse(&format!(
+                r#"use onWeb as isWeb from "./helpers.contract"
+type Page = {{ platform: string }}
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    if {name}(page):
+      text "web"
+"#
+            ))
+            .unwrap();
+            let mut files = [app, library.clone()];
+            let mut scopes = [Scope::default(), Scope::default()];
+            for (unit, local, unique) in [
+                (0, "isWeb", "onWeb"),
+                (1, "onWeb", "onWeb"),
+                (1, "web", "web"),
+            ] {
+                scopes[unit]
+                    .names
+                    .insert((Kind::Call, local.into()), unique.into());
+            }
+            results.push(select_platform_scoped(
+                &mut files,
+                "web",
+                &KNOWN,
+                &[],
+                &scopes,
+            ));
+        }
+        assert_eq!(results, [true, false]);
+    }
+
+    #[test]
+    fn page_arguments_alone_do_not_explain_a_platform_condition() {
+        let file = crate::parse(
+            r#"type Page = { platform: string, path: string }
+fn isHome(p: Page) -> bool = p.path == "/"
+fn home(q: Page) -> bool = isHome(q)
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if isHome(page):
+        text "direct"
+      if home(page):
+        text "indirect"
+"#,
+        )
+        .unwrap();
+        assert_eq!(undecided_platform(&file, "web", &KNOWN), []);
+    }
+
+    #[test]
+    fn helpers_share_device_facts_but_keep_runtime_arguments() {
+        let source = r#"type Page = { platform: string }
+fn web(p: Page) -> bool = p.platform == "web"
+fn label(p: Page) -> string = web(p) ? "browser" : "native"
+fn ignore(p: Page, n: number, flag: bool, busy: bool) -> bool = web(p)
+component App:
+  resource page = exactPage() as shape Page
+  state busy = false
+  action run:
+    if web(page):
+      show()
+  view:
+    column class=(web(page) ? Big : none):
+      text label(page)
+      if ignore(page, -1, !false, busy):
+        text "runtime"
+"#;
+        let file = crate::parse(source).unwrap();
+        for (platform, words, action) in [
+            ("web", "browser if runtime", "run: show"),
+            ("ios", "native if runtime", "run:"),
+        ] {
+            assert_eq!(shown(&file, platform).as_deref(), Some(words));
+            assert_eq!(actions(&file, platform).as_deref(), Some(action));
+            let selected = select_platform(&file, platform, &KNOWN, &[]).unwrap();
+            let open = undecided_platform(&selected, platform, &KNOWN);
+            assert_eq!(open.len(), 1);
+            assert!(open[0].reason.contains("`busy`"));
+            let mut exprs = selected.components[0].view[0].exprs();
+            assert!(!exprs.any(|e| matches!(e, Expr::Ternary(..))));
+        }
+        let gated = source.replace(
+            "exactPage() as shape Page",
+            "exactPage() when busy as shape Page else empty()",
+        );
+        assert_eq!(shown(&crate::parse(&gated).unwrap(), "web"), None);
+    }
+
+    #[test]
     fn an_if_on_the_platform_becomes_its_arm() {
         let file = parse(&format!(
             "{DEVICE}  view:
@@ -951,6 +1200,28 @@ component Count:
             assert_eq!(shown(&file, platform).as_deref(), Some(texts));
         }
         assert_eq!(shown(&file, "watch"), None);
+    }
+
+    #[test]
+    fn a_page_predicate_reads_only_its_argument() {
+        let file = crate::parse(
+            r#"type Page = { platform: string }
+fn onWeb(p: Page) -> bool = p.platform == "web"
+component App:
+  resource page = exactPage() as shape Page
+  state rows: Page[] = [Page(platform="ios")]
+  view:
+    column:
+      if onWeb(page):
+        text "device"
+      for page in rows key=page.platform:
+        if onWeb(page):
+          text "row"
+"#,
+        )
+        .unwrap();
+        assert_eq!(shown(&file, "web").as_deref(), Some("device if row"));
+        assert_eq!(shown(&file, "ios").as_deref(), Some("if row"));
     }
 
     #[test]

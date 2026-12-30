@@ -2,8 +2,8 @@
 use exact_apple_world::{surface, AppleWindow, Sides, WorldRow, WorldSession};
 use exact_game_host::ViewFacts;
 use exact_gpu_surface::{
-    Arg, Args, Cx, Font, Glyphs, Gpu, Input, Next, Phase, Pipeline, Pointer, Refusal, Rows,
-    Surface, View, Wheel,
+    Arg, Args, Cx, Font, Glyphs, Gpu, Input, Modifiers, Next, Phase, Pipeline, Pointer, Refusal,
+    Rows, Surface, View, Wheel,
 };
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -168,6 +168,7 @@ fn roll(session: &WorldSession, y: f32) {
         precise: true,
         phase: None,
         momentum: false,
+        modifiers: Modifiers::default(),
     }));
 }
 fn wait<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {

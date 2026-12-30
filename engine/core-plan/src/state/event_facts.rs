@@ -59,7 +59,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 Some(2) => "pen",
                 Some(_) => "mouse",
             }),
-            // Only the nearest `press` runs, so no action comes before it.
+            "defaultPrevented" => Value::Bool(self.default_prevented()),
             field => locked(field, flags.unwrap_or(0)),
         })
     }
@@ -70,7 +70,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 let id = focused.and_then(|slot| self.authored_id(slot));
                 Value::str(id.as_deref().unwrap_or(""))
             }
-            "defaultPrevented" => Value::Bool(self.key_prevented()),
+            "defaultPrevented" => Value::Bool(self.default_prevented()),
             field => locked(field, locks),
         })
     }
@@ -111,7 +111,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
 
-    fn key_prevented(&self) -> bool {
+    pub fn default_prevented(&self) -> bool {
         self.commands()
             .iter()
             .any(|(name, _)| name == "preventDefault")
@@ -119,7 +119,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
     /// Tells the next action that hears a key whether an earlier one called `preventDefault()`.
     pub fn mark_prevented(&self, record: Value) -> Value {
-        let (Value::Record(fields), true) = (&record, self.key_prevented()) else {
+        let (Value::Record(fields), true) = (&record, self.default_prevented()) else {
             return record;
         };
         let mut names = self.plan.optional_fields("KeyboardEvent");

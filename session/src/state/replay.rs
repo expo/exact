@@ -121,6 +121,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         // Mounts are cited by the rebuilt plan's sites and uses, which a source change renumbers.
         self.mounts = mounts;
         self.shown = Self::scene_of(&self.engine);
+        if let Some(queue) = &mut self.reminders {
+            queue.reopen(n);
+        }
         self.journal.truncate(n);
         self.between.truncate(cursor);
         self.between_cache.set(None);
@@ -179,8 +182,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             while b_idx < cursor && self.between[b_idx].0 == i {
                 let record = &self.between[b_idx].1;
                 b_idx += 1;
-                if matches!(record, Between::Reread) {
-                    engine.reread();
+                if matches!(record, Between::Reread | Between::RereadAccount) {
+                    match record {
+                        Between::Reread => engine.reread(),
+                        _ => engine.reread_account(),
+                    };
                     books.take(&mut engine, None, None);
                     continue;
                 }

@@ -8,6 +8,8 @@ mod shared;
 const LEADING_TITLES: bool = cfg!(any(not(exact_core_product), exact_leading_titles))
     && !cfg!(any(exact_host_appkit, exact_android_canvas));
 
+const TITLE_BUTTON: u32 = 1 << 26;
+
 const TITLE_SEGMENTS: bool =
     cfg!(any(not(exact_core_product), exact_title_segments)) && !cfg!(exact_android_canvas);
 
@@ -101,6 +103,7 @@ fn node_in_subtree(
 
 struct RouteTree<'a>(&'a BTreeMap<u32, NavNode>, Option<&'a str>);
 impl Tree for RouteTree<'_> {
+    const TITLE_GROUPS: bool = crate::bar::TITLE_GROUPS;
     type Node = u32;
     fn facts(&self, id: u32) -> u32 {
         let node = &self.0[&id];
@@ -144,7 +147,7 @@ impl crate::publication::Projection {
         } else {
             Vec::new()
         };
-        if dialogs {
+        if exact_core_plan::DIALOG_ROWS && dialogs {
             self.dialogs
                 .publish(&mut self.tables, links, numbers, &self.rows, &reader, core)?;
         }
@@ -488,6 +491,7 @@ impl Navigation {
             } else if LEADING_TITLES
                 // The segments take the title's place.
                 && !(TITLE_SEGMENTS && shape.as_ref().is_some_and(|s| s.segments.is_some()))
+                && shape.as_ref().is_none_or(|s| s.title_group.is_none())
                 && heading.is_some_and(|h| self.nodes[&h].props.leading_title)
             {
                 2
@@ -551,8 +555,24 @@ impl Navigation {
                     if let Some(list) = shape.segments.filter(|_| TITLE_SEGMENTS) {
                         self.publish_segments(sides, list, r.node, header);
                     }
-                    for (ids, flags) in [(&shape.leading, 0), (&shape.trailing, 1)] {
+                    let title = shape
+                        .title_group
+                        .filter(|_| crate::bar::TITLE_GROUPS)
+                        .map(|group| (self.nodes[&group].children.as_slice(), TITLE_BUTTON));
+                    for (ids, flags) in [
+                        (shape.leading.as_slice(), 0),
+                        (shape.trailing.as_slice(), 1),
+                    ]
+                    .into_iter()
+                    .chain(title)
+                    {
                         for (ordinal, &id) in ids.iter().enumerate() {
+                            if crate::bar::TITLE_GROUPS
+                                && flags == TITLE_BUTTON
+                                && !shape.items.contains(&id)
+                            {
+                                continue;
+                            }
                             if let Some((mut item, spec)) =
                                 self.bar_item(sides, id, r.node, header, ordinal, flags)
                             {
@@ -569,6 +589,10 @@ impl Navigation {
                         }
                     }
                 }
+            }
+            #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_bar_placement)))]
+            if !self.drawn_bars {
+                self.publish_window_commands(reader, numbers, sides, r.node);
             }
             if page && !self.drawn_bars {
                 let search =
@@ -713,11 +737,16 @@ impl Navigation {
         let is =
             |id: PropId, word| matches!(props.get(id as u16), Some(Value::Str(s)) if *s == word);
         let stacked = u32::from(is(PropId::SearchBarPlacement, "stacked")) << 16;
+        let keep_bar = matches!(
+            props.get(PropId::HidesNavigationBar as u16),
+            Some(Value::Bool(false))
+        );
         // The resolved field hints alone cannot distinguish inputmode="search"
         // from the implicit keyboard of an ordinary search input.
         let authored = |id: PropId| u32::from(matches!(props.get(id as u16), Some(Value::Str(_))));
         let flags = sticky
             | stacked
+            | (u32::from(keep_bar) << 27)
             | (authored(PropId::InputMode) << 3)
             | (authored(PropId::Autocorrect) << 4);
         if !is(PropId::SearchResultsPlacement, "detail") {

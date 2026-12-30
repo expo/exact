@@ -1,0 +1,668 @@
+//! A session whose sources a library answers, through the calls that the host makes.
+use crate::{mac_calls::*, Session};
+use exact_app::{abi, http, Answering, App, Error, Table, Value};
+use std::{
+    cell::{Cell, RefCell},
+    future::poll_fn,
+    rc::Rc,
+    sync::{mpsc::channel, Condvar, Mutex},
+    task::{Poll, Waker},
+    time::Duration,
+};
+
+#[derive(Default)]
+struct Probe {
+    asked: Cell<u32>,
+    open: Cell<bool>,
+    waiting: RefCell<Vec<Waker>>,
+}
+
+impl App for Probe {
+    fn open(_: bool) -> Self {
+        Self::default()
+    }
+
+    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {
+        let source = source.to_owned();
+        Box::pin(async move {
+            match (source.as_str(), &args[..]) {
+                ("count", [_]) => {
+                    self.asked.set(self.asked.get() + 1);
+                    Ok(Value::Number(self.asked.get().into()))
+                }
+                ("held", [gate]) => {
+                    let turn = |context: &mut std::task::Context<'_>| {
+                        if self.open.get() || *gate != Value::Number(1.) {
+                            return Poll::Ready(());
+                        }
+                        self.waiting.borrow_mut().push(context.waker().clone());
+                        Poll::Pending
+                    };
+                    poll_fn(turn).await;
+                    Ok(gate.clone())
+                }
+                ("release", []) => {
+                    self.open.set(true);
+                    self.waiting.take().into_iter().for_each(Waker::wake);
+                    Ok(Value::Bool(true))
+                }
+                ("add", [Value::Text(url)]) => {
+                    match http::post(url.as_str(), "x").send().await?.status {
+                        201 => Ok(Value::Text("added".into())),
+                        other => Err(Error::code("E_STATUS", other.to_string())),
+                    }
+                }
+                ("boom", []) => panic!("boom"),
+                ("spin", []) => {
+                    let _ = exact_app::thread(spin_wait).await;
+                    Ok(Value::Text("done".into()))
+                }
+                ("put", [Value::Text(url), Value::Text(name), Value::Text(value)]) => {
+                    let reply = http::request("PUT", url.as_str())
+                        .header(name.as_str(), value.as_str())
+                        .header("X-Extra", "ok")
+                        .body("payload")
+                        .send()
+                        .await?;
+                    let etag = reply.header("etag").unwrap_or("").to_owned();
+                    let body = String::from_utf8_lossy(&reply.body).into_owned();
+                    Ok(Value::Text(format!("{}|{}|{}", reply.status, etag, body)))
+                }
+                #[cfg(exact_app_http)]
+                ("blocks", [Value::Text(url)]) => {
+                    let _ended = network::Ended;
+                    network::BLOCKED.see(0);
+                    network::MAY_GO_ON.until(0, 1);
+                    let sent = http::post(url.as_str(), "late").send().await;
+                    sent.map(|_| Value::Number(0.))
+                }
+                _ => Err(Error::code("E_ARGUMENTS", source)),
+            }
+        })
+    }
+}
+
+exact_app::export!(Probe: count, held, release, add, put, blocks, boom, spin);
+
+pub struct Seen(Mutex<[usize; 2]>, Condvar);
+
+impl Seen {
+    const NONE: Self = Self(Mutex::new([0; 2]), Condvar::new());
+
+    pub fn see(&self, event: usize) {
+        self.0.lock().unwrap()[event] += 1;
+        self.1.notify_all();
+    }
+
+    pub fn until(&self, event: usize, count: usize) {
+        let seen = self.0.lock().unwrap();
+        let limit = Duration::from_secs(10);
+        let less = |seen: &mut [usize; 2]| seen[event] < count;
+        let waited = self.1.wait_timeout_while(seen, limit, less);
+        assert_eq!(waited.unwrap().0[event], count);
+    }
+}
+
+/// How many threads of the library started, and how many ended.
+static SPUN: Seen = Seen::NONE;
+static MAY_END: Seen = Seen::NONE;
+
+fn spin_wait() {
+    SPUN.see(0);
+    MAY_END.until(0, 1);
+    SPUN.see(1);
+}
+
+unsafe extern "C" fn notify(context: *mut c_void, _refused: bool) {
+    let _ = (*context.cast::<mpsc::Sender<()>>()).send(());
+}
+
+unsafe extern "C" fn release(context: *mut c_void) {
+    drop(Box::from_raw(context.cast::<mpsc::Sender<()>>()));
+}
+
+struct Window {
+    session: Session,
+    worker: *mut c_void,
+    wakes: mpsc::Receiver<()>,
+}
+
+impl Window {
+    fn open(source: &str) -> Self {
+        Self::granted(source, "")
+    }
+
+    fn granted(source: &str, grants: &str) -> Self {
+        Self::start(source, grants, true)
+    }
+
+    fn start(source: &str, grants: &str, pass_plan: bool) -> Self {
+        let plan = contract::compile(source).unwrap().encode();
+        let measure = Box::new(crate::tests::Measured);
+        let session = Session::boot::<true>(&plan, 1, 180., 200., 17., measure).unwrap();
+        let (send, wakes) = channel::<()>();
+        let context = Box::into_raw(Box::new(send)).cast();
+        let none = std::ptr::null;
+        let (plan_ptr, plan_len) = if pass_plan {
+            (plan.as_ptr(), plan.len())
+        } else {
+            (none(), 0)
+        };
+        // SAFETY: the callbacks and the libraries live as long as the test.
+        let worker = unsafe {
+            let worker = exact_mac_calls_start(
+                plan_ptr,
+                plan_len,
+                none(),
+                0,
+                std::ptr::null(),
+                context,
+                notify,
+                release,
+            );
+            assert!(!worker.is_null());
+            let entries: &'static [_] = &[exact_library_app as abi::Entry];
+            let app = library::AppLibraries::linked(entries, grants);
+            assert!(exact_app_libraries_install(worker, &app));
+            worker
+        };
+        Self {
+            session,
+            worker,
+            wakes,
+        }
+    }
+
+    fn pump(&mut self) {
+        // SAFETY: the test owns both.
+        assert!(unsafe { exact_mac_calls_pump(self.worker, (&raw mut self.session).cast()) });
+    }
+
+    fn value(&mut self, name: &str) -> Option<exact_plan::Value> {
+        let engine = &self.session.engine().unwrap().engine;
+        engine.answered_value(name).map(|(_, value)| value.clone())
+    }
+
+    fn until(&mut self, name: &str, value: &exact_plan::Value) {
+        loop {
+            self.pump();
+            if self.value(name).as_ref() == Some(value) {
+                return;
+            }
+            let woken = self.wakes.recv_timeout(Duration::from_secs(10));
+            woken.unwrap_or_else(|_| panic!("`{name}` never was {value:?}"));
+        }
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        // SAFETY: the test owns the worker, and this is its one close.
+        unsafe { exact_mac_calls_close(self.worker) };
+        // The session's callback goes although the library's thread can still run.
+        while self.wakes.recv_timeout(Duration::from_secs(10)).is_ok() {}
+        assert_eq!(self.wakes.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    }
+}
+
+const NUMBER: fn(f64) -> exact_plan::Value = exact_plan::Value::Number;
+
+#[test]
+fn a_source_that_waits_holds_no_other_source() {
+    let mut window = Window::open(
+        r#"component App:
+  state open = false
+  resource first = held(1) as shape number
+  resource second = count(1) as shape number
+  resource opened = release() when open as shape bool
+  action go:
+    open = true
+  view:
+    column:
+      button "Go" press=go testId="go"
+      text `${first} ${second} ${opened}`
+"#,
+    );
+    window.until("second", &NUMBER(1.));
+    assert_ne!(window.value("first"), Some(NUMBER(1.)));
+    // SAFETY: the test owns the worker.
+    assert!(!unsafe { exact_mac_calls_idle(window.worker) });
+    crate::tests::pressed(&mut window.session, "go");
+    window.until("first", &NUMBER(1.));
+    // SAFETY: as above.
+    assert!(unsafe { exact_mac_calls_idle(window.worker) });
+}
+
+#[test]
+fn two_sessions_of_one_library_share_no_state() {
+    let app =
+        "component App:\n  resource n = count(1) as shape number\n  view:\n    text n.toString()\n";
+    let (mut one, mut other) = (Window::open(app), Window::open(app));
+    one.until("n", &NUMBER(1.));
+    other.until("n", &NUMBER(1.));
+}
+
+#[test]
+fn a_call_that_the_session_dropped_is_no_longer_waited_for() {
+    let mut window = Window::open(
+        r#"component App:
+  state n = 1
+  resource held = held(n) as shape number
+  action next:
+    n = 7
+  view:
+    column:
+      button "Next" press=next testId="next"
+      text held.toString()
+"#,
+    );
+    window.pump();
+    crate::tests::pressed(&mut window.session, "next");
+    window.until("held", &NUMBER(7.));
+    // SAFETY: the test owns the worker.
+    assert!(unsafe { exact_mac_calls_idle(window.worker) });
+}
+
+#[cfg(not(feature = "ibex-carrier"))]
+#[test]
+fn i_os_query_worker_starts_app_code_without_plan_or_javascript() {
+    let app =
+        "component App:\n  resource n = count(1) as shape number\n  view:\n    text n.toString()\n";
+    let mut window = Window::start(app, "", false);
+    window.until("n", &NUMBER(1.));
+}
+
+#[test]
+fn closing_a_session_while_a_library_works_neither_hangs_nor_crashes() {
+    let app = "component App:\n  resource work = spin() as shape string\n  view:\n    text work\n";
+    let mut window = Window::open(app);
+    window.pump();
+    SPUN.until(0, 1);
+    // SAFETY: the test owns the worker.
+    assert!(!unsafe { exact_mac_calls_idle(window.worker) });
+    drop(window);
+    assert_eq!(*SPUN.0.lock().unwrap(), [1, 0]);
+    MAY_END.see(0);
+    SPUN.until(1, 1);
+}
+
+#[cfg(exact_app_http)]
+mod network {
+    //! The sender of these tests answers without connecting, so the relay is never used.
+    use super::*;
+
+    type Event = unsafe extern "C" fn(*const c_void, u8, u16, *const u8, usize) -> bool;
+
+    const ADD: &str = r#"component App:
+  state shown = true
+  resource added = add("http://127.0.0.1:9/notes") when shown as shape string
+  action hide:
+    shown = false
+  view:
+    column:
+      button "Hide" press=hide testId="hide"
+      text added
+"#;
+
+    unsafe extern "C" fn answer(
+        _: *const u8,
+        _: usize,
+        body: *const u8,
+        length: usize,
+        out: *const c_void,
+        event: Event,
+    ) -> *mut c_void {
+        assert_eq!(std::slice::from_raw_parts(body, length), b"x");
+        let out = out as usize;
+        std::thread::spawn(move || {
+            let out = out as *const c_void;
+            event(out, 0, 201, std::ptr::null(), 0) && event(out, 2, 0, std::ptr::null(), 0)
+        });
+        std::ptr::null_mut()
+    }
+
+    unsafe extern "C" fn control(_: *mut c_void, _: bool) {}
+
+    #[test]
+    fn a_source_sends_a_write_and_waits_for_the_reply() {
+        let grants = "net.listen.loopback\nnet.fetch\thttp://127.0.0.1:9";
+        let mut window = Window::granted(ADD, grants);
+        // SAFETY: the callbacks live as long as the process.
+        assert!(unsafe { exact_http_sender_install(window.worker, answer, control) });
+        window.until("added", &exact_plan::Value::str("added"));
+    }
+
+    /// How many requests started, and how many were cancelled.
+    static SEEN: Seen = Seen::NONE;
+    pub static BLOCKED: Seen = Seen::NONE;
+    pub static MAY_GO_ON: Seen = Seen::NONE;
+    static ENDED: Seen = Seen::NONE;
+
+    /// Tells that a library dropped its call.
+    pub struct Ended;
+
+    impl Drop for Ended {
+        fn drop(&mut self) {
+            ENDED.see(0);
+        }
+    }
+
+    unsafe extern "C" fn never(
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        out: *const c_void,
+        event: Event,
+    ) -> *mut c_void {
+        Box::into_raw(Box::new((out, event))).cast()
+    }
+
+    /// As the host's sender does, it reports the end of a cancelled request.
+    unsafe fn end(task: *mut c_void, resume: bool) {
+        if !resume {
+            let (out, event) = *Box::from_raw(task.cast::<(*const c_void, Event)>());
+            event(out, 3, 0, std::ptr::null(), 0);
+        }
+    }
+
+    unsafe extern "C" fn cancel(task: *mut c_void, resume: bool) {
+        end(task, resume);
+        SEEN.see(usize::from(!resume));
+    }
+
+    #[test]
+    fn a_dropped_call_and_a_closed_window_cancel_their_requests() {
+        let grants = "net.fetch http://127.0.0.1:9";
+        let mut windows = [Window::granted(ADD, grants), Window::granted(ADD, grants)];
+        for window in &mut windows {
+            // SAFETY: the callbacks live as long as the process.
+            assert!(unsafe { exact_http_sender_install(window.worker, never, cancel) });
+            window.pump();
+        }
+        SEEN.until(0, 2);
+        let [mut hides, closes] = windows;
+        crate::tests::pressed(&mut hides.session, "hide");
+        hides.pump();
+        SEEN.until(1, 1);
+        drop(closes);
+        SEEN.until(1, 2);
+        a_closed_window_waits_for_no_library();
+    }
+
+    /// The library's thread is in a turn as the window closes, and asks for one more request.
+    fn a_closed_window_waits_for_no_library() {
+        let app = ADD.replace("shown = false", "asks = true").replace(
+            "  action",
+            "  state asks = false\n  resource late = blocks(\"http://127.0.0.1:9/late\") when asks as shape number\n  action",
+        );
+        let mut window = Window::granted(&app, "net.fetch http://127.0.0.1:9");
+        // SAFETY: the callbacks live as long as the process.
+        assert!(unsafe { exact_http_sender_install(window.worker, never, cancel) });
+        window.pump();
+        SEEN.until(0, 3);
+        crate::tests::pressed(&mut window.session, "hide");
+        window.pump();
+        BLOCKED.until(0, 1);
+        drop(window);
+        SEEN.until(1, 3);
+        MAY_GO_ON.see(0);
+        ENDED.until(0, 1);
+    }
+
+    #[test]
+    fn a_request_outside_the_grants_is_not_sent() {
+        let app = r#"component App:
+  resource added = add("http://127.0.0.1:9/notes") as shape string
+  derive code = match failure(added) { case some(f) => f.code, case none => "" }
+  view:
+    text code
+"#;
+        let mut window = Window::granted(app, "net.fetch https://example.com");
+        // SAFETY: the callbacks live as long as the process.
+        assert!(unsafe { exact_http_sender_install(window.worker, answer, control) });
+        window.until("code", &exact_plan::Value::str("E_NETWORK"));
+    }
+
+    /// As `SEEN`, for the test that runs beside.
+    static PANIC_SEEN: Seen = Seen::NONE;
+
+    unsafe extern "C" fn cancel_after_panic(task: *mut c_void, resume: bool) {
+        end(task, resume);
+        PANIC_SEEN.see(usize::from(!resume));
+    }
+
+    #[test]
+    fn a_panic_between_write_and_reply_gives_e_unknown_one_write_and_a_working_next_call() {
+        let app = r#"component App:
+  state crash = false
+  state after = false
+  resource added = add("http://127.0.0.1:9/notes") as shape string
+  resource crashed = boom() when crash as shape string
+  resource next = count(1) when after as shape number
+  derive code = match failure(added) { case some(f) => f.code, case none => "" }
+  action triggerCrash:
+    crash = true
+  action triggerNext:
+    after = true
+  view:
+    column:
+      button "Crash" press=triggerCrash testId="crash"
+      button "Next" press=triggerNext testId="next"
+      text `${code} ${next}`
+"#;
+        let mut window = Window::granted(app, "net.fetch http://127.0.0.1:9");
+        // SAFETY: the callbacks live as long as the process.
+        assert!(unsafe { exact_http_sender_install(window.worker, never, cancel_after_panic) });
+        window.pump();
+        PANIC_SEEN.until(0, 1);
+        crate::tests::pressed(&mut window.session, "crash");
+        window.until("code", &exact_plan::Value::str("E_UNKNOWN"));
+        PANIC_SEEN.until(1, 1);
+        assert_eq!(PANIC_SEEN.0.lock().unwrap()[0], 1);
+        crate::tests::pressed(&mut window.session, "next");
+        window.until("next", &NUMBER(1.));
+        assert_eq!(PANIC_SEEN.0.lock().unwrap()[0], 1);
+    }
+
+    unsafe extern "C" fn loopback_http(
+        head: *const u8,
+        head_len: usize,
+        body: *const u8,
+        body_len: usize,
+        out: *const c_void,
+        event: Event,
+    ) -> *mut c_void {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpStream;
+        let head = std::str::from_utf8(std::slice::from_raw_parts(head, head_len))
+            .unwrap()
+            .to_owned();
+        let body = if body.is_null() || body_len == 0 {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(body, body_len).to_vec()
+        };
+        let out = out as usize;
+        std::thread::spawn(move || {
+            let lines: Vec<&str> = head.split('\n').collect();
+            let rest = lines[0].strip_prefix("http://").unwrap();
+            let (addr, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+            let path = if path.is_empty() { "/" } else { path };
+            let mut stream = TcpStream::connect(addr).unwrap();
+            let mut req = format!("{} {path} HTTP/1.1\r\n", lines[1]);
+            for pair in lines[3..].chunks_exact(2) {
+                req.push_str(&format!("{}: {}\r\n", pair[0], pair[1]));
+            }
+            req.push_str(&format!(
+                "Content-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            ));
+            stream.write_all(req.as_bytes()).unwrap();
+            stream.write_all(&body).unwrap();
+
+            let mut reader = BufReader::new(stream);
+            let mut status_line = String::new();
+            reader.read_line(&mut status_line).unwrap();
+            let status: u16 = status_line
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse()
+                .unwrap();
+            let mut reply_headers = String::new();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let line = line.trim_end_matches(['\r', '\n']);
+                if line.is_empty() {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':') {
+                    if !reply_headers.is_empty() {
+                        reply_headers.push('\n');
+                    }
+                    reply_headers.push_str(name.trim());
+                    reply_headers.push('\n');
+                    reply_headers.push_str(value.trim());
+                }
+            }
+            let mut reply_body = Vec::new();
+            reader.read_to_end(&mut reply_body).unwrap();
+            let out = out as *const c_void;
+            if event(out, 0, status, reply_headers.as_ptr(), reply_headers.len())
+                && (reply_body.is_empty()
+                    || event(out, 1, 0, reply_body.as_ptr(), reply_body.len()))
+            {
+                event(out, 2, 0, std::ptr::null(), 0);
+            }
+        });
+        std::ptr::null_mut()
+    }
+
+    #[test]
+    fn a_source_sends_headers_over_loopback_and_reads_reply_headers() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::{Ipv4Addr, TcpListener};
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(socket.try_clone().unwrap());
+            let mut request_line = String::new();
+            reader.read_line(&mut request_line).unwrap();
+            assert!(
+                request_line.starts_with("PUT /item HTTP/1.1"),
+                "{request_line}"
+            );
+            let mut auth = None;
+            let mut extra = None;
+            let mut length = 0usize;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let line = line.trim_end_matches(['\r', '\n']);
+                if line.is_empty() {
+                    break;
+                }
+                let (name, value) = line.split_once(':').unwrap();
+                let value = value.trim().to_owned();
+                if name.eq_ignore_ascii_case("authorization") {
+                    auth = Some(value);
+                } else if name.eq_ignore_ascii_case("x-extra") {
+                    extra = Some(value);
+                } else if name.eq_ignore_ascii_case("content-length") {
+                    length = value.parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            assert_eq!(auth.as_deref(), Some("Bearer secret"));
+            assert_eq!(extra.as_deref(), Some("ok"));
+            assert_eq!(body, b"payload");
+            let reply = "HTTP/1.1 200 OK\r\nETag: \"rev-7\"\r\nX-Echo: ok\r\nContent-Length: 5\r\n\r\nsaved";
+            socket.write_all(reply.as_bytes()).unwrap();
+        });
+
+        let app = format!(
+            r#"component App:
+  resource saved = put("http://127.0.0.1:{port}/item", "Authorization", "Bearer secret") as shape string
+  view:
+    text saved
+"#
+        );
+        let grants = format!("net.fetch http://127.0.0.1:{port}");
+        let mut window = Window::granted(&app, &grants);
+        // SAFETY: the callbacks live as long as the process.
+        assert!(unsafe { exact_http_sender_install(window.worker, loopback_http, control) });
+        window.until("saved", &exact_plan::Value::str("200|\"rev-7\"|saved"));
+        server.join().unwrap();
+    }
+
+    static REFUSED_HITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    unsafe extern "C" fn count_hits(
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        out: *const c_void,
+        event: Event,
+    ) -> *mut c_void {
+        REFUSED_HITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        event(out, 3, 0, b"unexpected".as_ptr(), 10);
+        std::ptr::null_mut()
+    }
+
+    #[test]
+    fn a_refused_header_fails_naming_it_and_sends_nothing() {
+        REFUSED_HITS.store(0, std::sync::atomic::Ordering::SeqCst);
+        let cases = [
+            ("Host", "other.example", "host"),
+            ("Content-Length", "7", "content-length"),
+            ("Transfer-Encoding", "chunked", "transfer-encoding"),
+            ("Bad Name", "v", "Bad Name"),
+            ("X-Line", r"a\u000d\nb", "X-Line"),
+        ];
+        for (name, value, needle) in cases {
+            let app = format!(
+                r#"component App:
+  resource saved = put("http://127.0.0.1:9/item", "{name}", "{value}") as shape string
+  derive failed = match failure(saved) {{ case some(f) => `${{f.code}}:${{f.message}}`, case none => "" }}
+  view:
+    text failed
+"#
+            );
+            let mut window = Window::granted(&app, "net.fetch http://127.0.0.1:9");
+            // SAFETY: the callbacks live as long as the process.
+            assert!(unsafe { exact_http_sender_install(window.worker, count_hits, control) });
+            loop {
+                window.pump();
+                if let Some(text) = window
+                    .value("failed")
+                    .and_then(|value| value.as_str().map(str::to_owned))
+                {
+                    if !text.is_empty() {
+                        assert!(
+                            text.starts_with("E_NETWORK:")
+                                && text
+                                    .to_ascii_lowercase()
+                                    .contains(&needle.to_ascii_lowercase()),
+                            "header {name:?} got {text:?}"
+                        );
+                        break;
+                    }
+                }
+                window
+                    .wakes
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("a failure");
+            }
+        }
+        assert_eq!(REFUSED_HITS.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+}

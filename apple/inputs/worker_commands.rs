@@ -157,7 +157,7 @@ pub unsafe extern "C" fn exact_worker_take_delivery_check(raw: *mut c_void) -> b
 #[no_mangle]
 pub unsafe extern "C" fn exact_worker_delivery_checked(
     raw: *mut c_void,
-    status: u8,
+    status: exact_apple_session::DeliveryStatus,
     seq: u64,
     staged: bool,
 ) -> bool {

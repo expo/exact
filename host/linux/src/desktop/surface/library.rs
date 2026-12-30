@@ -6,6 +6,9 @@ use std::{ffi::c_void, path::Path, ptr, sync::Arc};
 
 type Handle = *mut c_void;
 
+#[cfg(windows)]
+use files::Host;
+#[cfg(not(windows))]
 #[repr(C)]
 struct Host {
     context: *mut c_void,
@@ -37,7 +40,7 @@ fn found(address: *mut c_void) -> Result<*mut c_void, String> {
 }
 
 macro_rules! library {
-    ($($name:ident = $symbol:literal($($arg:ty),*) $(-> $ret:ty)?;)*) => {
+    ($($name:ident = $symbol:tt($($arg:ty),*) $(-> $ret:ty)?;)*) => {
         /// The library stays loaded because threads the app started can still run its code.
         struct Library {
             $($name: unsafe extern "C" fn($($arg),*) $(-> $ret)?,)*
@@ -83,8 +86,13 @@ macro_rules! library {
         }
     };
 }
+#[cfg(windows)]
+const OPEN: &std::ffi::CStr = c"exact_windows_surface_open_v2";
+#[cfg(not(windows))]
+const OPEN: &CStr = c"exact_linux_surface_open_v1";
+
 library! {
-    open = c"exact_linux_surface_open_v1"(*const u8, usize, Host) -> Handle;
+    open = OPEN(*const u8, usize, Host) -> Handle;
     pass = c"exact_linux_surface_pass_v1"(Handle, u64, u8, *const u8, usize);
     point = c"exact_linux_surface_point_v1"(Handle, u64, u8, u8, u8, u8, u8, f32, f32, f32, f32);
     state = c"exact_linux_surface_state_v1"(Handle, u64, u8);
@@ -133,10 +141,17 @@ extern "C" fn signal(context: *mut c_void) {
     // SAFETY: `Session::open` made the context, and the library has not released it.
     unsafe { &*context.cast::<Inbox>() }.wake();
 }
+
 extern "C" fn release(context: *mut c_void) {
     // SAFETY: `Session::open` made it with `Arc::into_raw`. The library releases it once.
     drop(unsafe { Arc::from_raw(context.cast::<Inbox>()) });
 }
+
+#[cfg(windows)]
+use super::FileError;
+#[cfg(windows)]
+#[path = "files.rs"]
+mod files;
 
 /// An open surface. The thread that opened it makes every call.
 pub(super) struct Session {
@@ -148,6 +163,9 @@ pub(super) struct Session {
 impl Session {
     pub fn open(file: &Path, name: &str, inbox: Arc<Inbox>) -> Result<Self, String> {
         let library = Library::open(file)?;
+        #[cfg(windows)]
+        let host = Host::new(inbox);
+        #[cfg(not(windows))]
         let host = Host {
             context: Arc::into_raw(inbox).cast_mut().cast(),
             signal,

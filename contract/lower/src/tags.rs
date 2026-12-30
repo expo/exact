@@ -86,7 +86,7 @@ pub fn tag(name: &str) -> Option<Tag> {
             ],
             &[(PropId::SemanticTag, "widget-surface")],
         ),
-        "column" => view(COLUMN, &[]),
+        "column" | "template" => view(COLUMN, &[]),
         "row" => view(
             &[(StyleId::Display, "flex"), (StyleId::FlexDirection, "row")],
             &[],
@@ -612,6 +612,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "loop" => Prop(Loop),
         "muted" => Prop(Muted),
         "preload" => Prop(Preload),
+        "-exact-video-start" => Prop(VideoStart),
         "playsinline" => Prop(Playsinline),
         "crossorigin" => Prop(Crossorigin),
         "controlslist" => Prop(Controlslist),
@@ -676,6 +677,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // @ref LLP 1075.003 §3.5 — the route's content scroll view, by HTML id.
         "navigationScroll" => Prop(NavigationScroll),
         "searchResultsPlacement" => Prop(SearchResultsPlacement),
+        "hidesNavigationBar" => Prop(HidesNavigationBar),
         "searchScopeActivation" => Prop(SearchScopeActivation),
         "searchBarPlacement" => Prop(SearchBarPlacement),
         // @ref LLP 1116.004 D1.2 — a wide window's split: "none", or the list column's width.
@@ -1117,6 +1119,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "-exact-press-scale" | "press-scale" => ":active scale",
         "symbol-rendering" => "-exact-symbol-rendering",
         "symbol-palette" => "-exact-symbol-palette",
+        "symbol-scale" | "imageScale" => "-exact-symbol-scale",
         "symbol-variant" => "-exact-symbol-variant",
         "symbol-value" => "-exact-symbol-value",
         "symbol-effect" => "-exact-symbol-effect",

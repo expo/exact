@@ -125,7 +125,7 @@ pub enum CoordinatorPolicy {
     RefuseSecond,
 }
 
-/// Three explicit stream delivery contracts over the session clock (LLP 1172.008 E4).
+/// The stream delivery contracts over the session clock (LLP 1172.008 E4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum StreamContract {
@@ -139,6 +139,11 @@ pub enum StreamContract {
     LossTolerant {
         capacity: u32,
     },
+    /// An event that the root component hears with `name=action` (LLP 1133.004 D6). `hold` is how
+    /// many deliveries can wait until the page can run the action.
+    Event {
+        hold: u32,
+    },
 }
 
 impl StreamContract {
@@ -149,6 +154,7 @@ impl StreamContract {
             Self::LatestValue { .. } => (1, false),
             Self::Lossless { capacity } => (capacity, true),
             Self::LossTolerant { capacity } => (capacity, false),
+            Self::Event { hold } => (hold, false),
         }
     }
 }
@@ -447,6 +453,9 @@ pub struct ViewEventDecl {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ViewDecl {
+    /// The provider places the direct Contract children in one unnamed slot.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub slot: bool,
     pub name: String,
     pub slice: String,
     #[serde(default)]
@@ -1176,7 +1185,8 @@ impl ModuleSchema {
                     });
                 }
                 StreamContract::Lossless { capacity: 0 }
-                | StreamContract::LossTolerant { capacity: 0 } => {
+                | StreamContract::LossTolerant { capacity: 0 }
+                | StreamContract::Event { hold: 0 } => {
                     errors.push(SchemaError {
                         code: "module.schema.stream-capacity",
                         path: format!("streams.{}.contract", st.name),

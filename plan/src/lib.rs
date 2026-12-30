@@ -221,12 +221,86 @@ pub mod generated {
     use alloc::{string::String, vec, vec::Vec};
     include!(concat!(env!("OUT_DIR"), "/format.rs"));
 
+    // Once all targets are known to be forward, reversing a pair marks a
+    // callback. This lets both sweeps reuse the list of callback positions
+    // as a stack. Report the earliest body, then its earliest crossing.
+    fn check_callbacks(jumps: &mut [(u32, u32)], bodies: &mut [usize]) -> Result<(), CodeError> {
+        if bodies.is_empty() {
+            return Ok(());
+        }
+        // Check exits. Only nested bodies can stay open. Once a jump
+        // escapes one, only its enclosing bodies can give an earlier error.
+        let mut bad = None;
+        let mut depth = 0;
+        let last = bodies[bodies.len() - 1];
+        for k in 0..bodies.len() {
+            let at = bodies[k] - 1;
+            let (start, end) = jumps[at];
+            jumps[at] = (end, start);
+            if bad.is_none() {
+                bodies[depth] = at;
+                depth += 1;
+            }
+            // Include the next callback's own jump to check nesting.
+            let next = bodies.get(k + 1).copied().unwrap_or(jumps.len());
+            for &(pc, target) in &jumps[at + 1..next] {
+                while depth != 0 {
+                    let (end, start) = jumps[bodies[depth - 1]];
+                    if pc < end {
+                        if target <= end {
+                            break;
+                        }
+                        bad = Some((start, pc, target));
+                    }
+                    depth -= 1;
+                }
+                if depth == 0 {
+                    break;
+                }
+            }
+        }
+        // Check entries. A body hidden by one that starts earlier and
+        // ends at least as late cannot be the first one entered. Keep the
+        // others in order of both start and end.
+        let mut first = bodies.len();
+        for i in (0..last).rev() {
+            let (pc, target) = jumps[i];
+            if pc > target {
+                // A crossing between two bodies is already an escape
+                // from the earlier body.
+                while first < bodies.len() && jumps[bodies[first]].0 <= pc {
+                    first += 1;
+                }
+                first -= 1;
+                bodies[first] = i;
+            } else if first < bodies.len() && jumps[bodies[first]].1 < target {
+                let later = &bodies[first..];
+                let j = later.partition_point(|&b| jumps[b].0 <= target);
+                if let Some(&b) = later.get(j) {
+                    let start = jumps[b].1;
+                    if start < target && bad.is_none_or(|(prior, _, _)| start <= prior) {
+                        bad = Some((start, pc, target));
+                    }
+                }
+            }
+        }
+        match bad {
+            None => Ok(()),
+            Some((_, pc, target)) => Err(CodeError::BadJump {
+                pc: pc as usize,
+                target,
+            }),
+        }
+    }
+
     // Reused across a validation pass. Each bit marks an instruction
     // end in the current body, including a jump to its end.
     struct JumpChecks {
         boundaries: Vec<u64>,
-        jumps: Vec<(usize, u32)>,
-        bodies: Vec<(usize, usize)>,
+        // Both offsets fit the body's u32 byte length. A callback stores the
+        // count through its own jump, before any jumps inside the callback.
+        jumps: Vec<(u32, u32)>,
+        bodies: Vec<usize>,
         validated: [u64; 512],
     }
 
@@ -757,7 +831,8 @@ impl Plan {
                 coordinates.push(coordinate);
             }
         }
-        if self.stacks.len() > u16::MAX as usize + 1 {
+        // The last three family ids select the system title, section header and section footer.
+        if self.stacks.len() > usize::from(u16::MAX) - 2 {
             return Err(PlanError::TooManyStacks(self.stacks.len()));
         }
         for (i, stack) in self.stacks.iter().enumerate() {

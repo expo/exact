@@ -35,6 +35,9 @@ let macosHasMaterial = false
 let macosHasNavChrome = false
 let macosHasSceneAdmission = false
 let macosHasVisualEffects = false
+func sampleMacScrollTimeline(_: NSView?) {}
+func macTimelineCreditChange(_: NSView, _: NSEdgeInsets) -> (() -> Void)? { nil }
+let macosHasListStrip = true
 let macosHasSnap = false
 let macCoreOffMain = false
 func macEditsSettled(_ host: SessionView, includingModules: Bool = true) -> Bool { true }
@@ -175,7 +178,8 @@ final class SceneTextView: SceneIdentifiedView, MacAccessibilityLeaf {
     alignment: NSTextAlignment, decoration: UInt32, spacing: Float, lineHeight: CGFloat?,
     clamp: Int, ellipsis: Bool, keepsEnd: Bool, tightening: Bool?, whitespace: UInt32,
     paint: ExactScenePaint?,
-    runs: MacInlineRuns, insets: NSEdgeInsets, smoothing: MacSmoothing, language: TextLanguage
+    runs: MacInlineRuns, insets: NSEdgeInsets, smoothing: MacSmoothing, lineInk: TextLineInk,
+    language: TextLanguage
   ) {
     configurations += 1
   }
@@ -293,6 +297,13 @@ func bindSpringLink(_ view: SceneControlView, _ node: ExactSceneNode, _ snapshot
 func syncMacChoice(_ view: SceneControlView, _ snapshot: Snapshot) {}
 final class TestBackdrop: NSView {}
 func isAppBackdropSubview(_ v: NSView) -> Bool { v is TestBackdrop }
+func isMacSidebarBacking(_: NSView) -> Bool { false }
+struct MacSidebarLists {
+  func sync(_: SessionView, _: Snapshot, _: Revision, _: Set<UInt32>) {}
+}
+extension SessionView {
+  var sidebarLists: MacSidebarLists { MacSidebarLists() }
+}
 func isFormControlSceneKind(_ kind: UInt32) -> Bool { false }
 func macHeaderCovered(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func macInStatusBar(_ s: Snapshot, _ id: UInt32) -> Bool { false }
@@ -322,6 +333,11 @@ func appRowRecycleContainsOld(_ plan: Int, _ id: UInt32) -> Bool { false }
 @MainActor func retireAppBoxShadow(_ h: SessionView, _ id: UInt32) { h.shadows.retire(id) }
 func addGlyphTextTouched(_ set: inout Set<UInt32>, _ r: Revision) {}
 func addVectorTouched(_ set: inout Set<UInt32>, _ r: Revision, _ s: Snapshot) {}
+struct TextLineInk: Hashable {
+  init() {}
+  init<T>(_: T, _: UInt32) {}
+  func mark(_: inout [NSAttributedString.Key: Any], dark: Bool) {}
+}
 struct TextLanguage: Hashable {}
 func textLanguage(_ s: Snapshot, _ id: UInt32) -> TextLanguage { TextLanguage() }
 func withLanguages(_ nodes: [UInt32], _ r: Revision) -> [UInt32] { nodes }
@@ -403,7 +419,11 @@ func makeMacGlyphTextView() -> NSView { NSView() }
 func resetRecycledMacGlyphText(_ v: NSView, _ s: Snapshot?, _ id: UInt32) {}
 func snapshotFieldHints(_ s: Snapshot, _ id: UInt32) -> Int? { nil }
 func macFieldInsets(_ s: Snapshot, _ id: UInt32) -> NSEdgeInsets { NSEdgeInsets() }
-func matchesMacFieldView(_ v: NSView, multiline: Bool, hints: Int?) -> Bool { false }
+func projectsSearchTokens(_: Snapshot, _: UInt32) -> Bool { false }
+func macTokenFields(_: Snapshot, _: some Sequence<UInt32>) -> [UInt32] { [] }
+func matchesMacFieldView(
+  _ v: NSView, _ node: ExactSceneNode, _ scene: Snapshot, multiline: Bool, hints: Int?
+) -> Bool { false }
 private final class ReluctantField: NSTextField {
   var attempts = 0
   override func becomeFirstResponder() -> Bool {
@@ -1262,6 +1282,7 @@ MainActor.assumeIsolated {
   checkHoverPath()
   checkDisplayNoneOwnership()
   checkHiddenContainer()
+  checkHiddenScroll()
   checkRouteVisibility()
   checkBoxLayerPixelParity()
   checkKeyListenersFocusPlacementAndScrollExtent()

@@ -47,6 +47,7 @@ pub fn summary(file: &File) -> FileRefSummary {
         for row in &routes.rows {
             for field in &row.fields {
                 match (&*field.name, &field.value) {
+                    ("default", _) => {}
                     ("pages", Expr::Call(source, args, _))
                         if !file.fns.iter().any(|f| f.name == *source)
                             && !file.shapes.iter().any(|s| s.name == *source)

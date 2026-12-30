@@ -66,6 +66,15 @@ component Note(id: string):
 - A guard can read states and resources of the root, also through a `derive`. A resource that it reads takes no arguments, `when`, `for` or `pages` (`route-guard-resource-shape`). A row that belongs to the signed-in person usually has the first two. [Guard on an answer that needs a token](#guard-on-an-answer-that-needs-a-token) shows what to do then.
 - The query `next` of the login route receives the address that the guard refused. A person who opens a link to `/note/groceries` while signed out signs in and arrives at that note. Without `?next`, the address is lost.
 - A link can carry any `next`. An action that calls `reset` with an address outside the app is refused and its changes are undone, so such a link opens no other site and signs nobody in.
+- When a login expires, pass the current address on, so that the person returns to it after signing in. A sign-out by the person needs no `next`.
+
+  ```text
+  action expired:
+    let at = top(nav).url
+    me = ""
+    nav = reset(nav, path("login", next=at))
+  ```
+- A link or a [tap on a push](../../@main/modules/PACKAGES.md#register-for-push) that arrives while nobody is signed in also reaches `next`. A `go` works before any `outlet` is drawn. A sign-in that ends in `reset(nav, "/")` loses the address.
 - A sign-out clears what the root holds about the person and calls `reset` in the same action. The browser's Back then opens none of the last person's screens. In an app without `partition account`, `reset` also deletes every answer that `keep` stored, and public content is stored again when it next loads. On iOS, macOS and Android it does so from any window, also without a connection.
 - Give every resource of the root that is asked with the person's token or ID a `when` that is false while nobody is signed in, as in `resource orders = getOrders(token) when token != ""`. Signing out then removes its answer at once. Without the `when`, the next person sees the last one's answer until a new one arrives. `exact check` names such resources (`lower-signed-out-answer`).
 - An action that switches from one person to another, with no moment signed out between them, shows the first one's answer until the new one arrives. If the request has the token or ID as an argument, `current(orders)` is false meanwhile.
@@ -272,7 +281,7 @@ derive signInWhy = match signInAttempt { case some(r) => r.ok ? "" : r.message, 
 
 ### Cover the screens until someone signs in
 
-Use a cover for a lock that opens again on the same screen. For a sign-in, [a guard](#show-screens-only-to-signed-in-people) is shorter. A cover drawn over the `outlet` hides the screens from the eye only. Tab and a screen reader still reach the buttons behind it. An `if` or an element with `inert` cannot hold the `outlet`, so provide the value and write `inert` on the outermost element of every screen:
+Use a cover for a lock that opens again on the same screen. For a sign-in, [a guard](#show-screens-only-to-signed-in-people) is shorter. A cover drawn over the `outlet` hides the screens from the eye only. Tab and a screen reader still reach the buttons behind it. An `if` around the `outlet` takes the screens away, and each starts with new state when they return. An element with `inert` cannot hold the `outlet`. So provide the value and write `inert` on the outermost element of every screen:
 
 ```contract
 routes nav:
@@ -333,7 +342,7 @@ source me() -> Profile:
 - Use the name from `auth.secret` in `app.json` for the access token. It needs no separate grant.
 - A placeholder works only in a header, never in the URL.
 - On iOS and macOS the host fills the placeholder from the Keychain as the request leaves. With no token stored, as when no one is signed in, the request is refused before anything is sent. The Keychain item stays on the device and can be read only after the device is first unlocked.
-- When a request gets a 401, or the token has expired, the host refreshes the token once and sends the request again. A refusal of the refresh token (`invalid_grant`) signs the person out.
+- On iOS and macOS, when a request gets a 401, or the token has expired, the host refreshes the token once and sends the request again. A refusal of the refresh token (`invalid_grant`) signs the person out.
 - The web refuses a `{secret:…}` header with `web.static-required`. A public client sends the token to the configured API origin. With a cookie session the server adds it (see [Sign in on the web](#sign-in-on-the-web)).
 
 ### Sign in to two APIs on Apple hosts
@@ -521,11 +530,23 @@ the subject in memory. `exactAccount()` updates after sign-in and sign-out.
 If sign-in returns `invalid_userinfo`, check the bearer and the returned
 subject. For `userinfo_unavailable`, retry when the service recovers.
 
-This supports displaying the current identity. The host discards the
-access token after UserInfo. It cannot fill secret headers, open account
-collections or restore a login after activity recreation. Use
-`exactSignOut()` to clear the local identity. The browser may still
-have a provider session.
+To [send the token with a request](#send-the-token-with-a-request), set
+`auth.resource` to an HTTPS URL on your API. Use one `Authorization` header
+with `Bearer {secret:auth.access_token}`, where the name matches `auth.secret`.
+Use the same HTTPS origin in both URLs. Write international domain names
+in Punycode and IP addresses in canonical form, such as `[2001:db8::1]`.
+Android refuses redirects and checks the host and port after any development
+URL rewrite. A source with this header skips launch preloading. Give an
+event stream a separate source without a secret header, even when it reads
+the same URL.
+
+The activity keeps the token in memory after UserInfo confirms the subject.
+Start the resource when `account.state == "signed-in"`. Sign out before
+switching accounts. `exactSignOut()` clears the local identity and token.
+A `send` already on the wire can still finish after sign-out. The browser
+may still have a provider session. After activity recreation, sign in again.
+On expiry or a 401, sign out and sign in again. Android has no automatic
+refresh or account collections.
 
 ```json app.json
 {
@@ -538,6 +559,7 @@ have a provider session.
     "tokenEndpoint": "https://id.example.com/oauth/token",
     "userInfoEndpoint": "https://id.example.com/userinfo",
     "clientId": "books-android",
+    "resource": "https://api.example.com/books",
     "scopes": ["openid", "profile"],
     "callback": "com.example.books:/oauth",
     "secret": "auth.access_token"
@@ -579,7 +601,7 @@ Run `exact check macos` in the app directory. Use plain fields with one `input` 
 
 Run one copy of the app. A second process launched with `open -n` shares the login and the account directory. Each account has a single writer. If the first copy has the collection open, the second cannot open it. Quit the first copy before reopening the app.
 
-`exact dev macos --once` builds the app. Launching an ad hoc build shows **Sign-in unavailable** before any sheet opens. The builder refuses `--sign-identity` for account apps because it cannot embed the required profile. To test with a signing identity, run `exact build macos --release --unsigned`. Embed the matching provisioning profile in `Contents/embedded.provisionprofile` and sign the app with its authorized `com.apple.application-identifier`. Leave `keychain-access-groups` absent or specify only that identifier. See [Apple’s Keychain access groups](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps) and [macOS keychains](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains).
+`exact dev macos --once` builds the app. Launching an ad hoc build shows **Sign-in unavailable** before any sheet opens. To test a signed account app, run `exact build macos --release --profile direct --sign-identity "$IDENTITY" --provisioning-profile Notes.provisionprofile`. Exact embeds the matching Mac profile in `Contents/embedded.provisionprofile` and signs the app with its authorized `com.apple.application-identifier`. If you sign externally, start with `exact build macos --release --unsigned`. Leave `keychain-access-groups` absent or specify only that identifier. See [Apple’s Keychain access groups](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps) and [macOS keychains](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains).
 
 We tested Notes against the loopback provider with stand-ins for the system sheet and Keychain. Sign-in remains **unverified for distribution**. Before shipping, test a hardened, notarized Developer ID build on a second Mac.
 
@@ -752,6 +774,6 @@ secrets out of URLs. Never send an ID token hint to the app page. See
 Built-in sign-in needs no [standard package](../../@main/modules/PACKAGES.md).
 
 - On the web, `@exact/auth-session` opens a sign-in page in a popup. Native hosts refuse the package.
-- On the web, [`@exact/sign-in`](../../@main/modules/PACKAGES.md#exactsign-in) passes each configured client ID to the corresponding provider. Load the provider's browser SDK before calling `signInWithApple` or `signInWithGoogle`. On iOS and macOS, standalone apps without collections can call `signInWithApple` and `getAppleCredentialState`. Set `apple.clientId` to the signed app’s bundle identifier and sign with a profile that allows Sign in with Apple. The mutation holds the credential until you clear it.
+- On the web, [`@exact/sign-in`](../../@main/modules/PACKAGES.md#exactsign-in) passes each configured client ID to the corresponding provider. Load the provider's browser SDK before calling `signInWithApple` or `signInWithGoogle`. On iOS and macOS, standalone apps without collections can call `signInWithApple` and `getAppleCredentialState`. Set `apple.clientId` to the signed app’s bundle identifier and sign with a profile that allows Sign in with Apple. The mutation holds the credential until you clear it. On Android 14 or later, `signInWithGoogle` shows the accounts on the device without an SDK. On iOS and macOS, add `google.iosClientId` alongside `google.serverClientId` for the system sign-in sheet. Verify the iOS client ID as the token audience.
 - Every host refuses `@exact/oauth` (`manifest-grant-scope-owed`).
 - On iOS, Android and macOS, [`@exact/local-auth`](../../@main/modules/PACKAGES.md#exactlocal-auth) asks for biometry or the device passcode. It shows that someone can unlock the device. It does not sign them in.

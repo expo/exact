@@ -7,7 +7,7 @@ const BROWSER: &str =
     "AbortController AbortSignal Array ArrayBuffer BigInt BigUint64Array Blob Boolean \
     BroadcastChannel CSS CustomEvent DOMException DataView Date DecompressionStream Element Error \
     ErrorEvent Event File Float32Array Float64Array FontFace Function HTMLAnchorElement HTMLDialogElement HTMLElement \
-    HTMLImageElement HTMLVideoElement Headers Image Infinity InputEvent Int32Array Int8Array \
+    HTMLImageElement HTMLVideoElement Headers IDBKeyRange Image Infinity InputEvent Int32Array Int8Array \
     IntersectionObserver Intl JSON Map Math MediaMetadata \
     MessageChannel MessageEvent MouseEvent MutationObserver NaN Node Number Object \
     OffscreenCanvas Promise RangeError ReadableStream Reflect RegExp Request ResizeObserver \
@@ -16,7 +16,7 @@ const BROWSER: &str =
     WheelEvent Worker WritableStream \
     addEventListener arguments atob btoa caches cancelAnimationFrame clearInterval clearTimeout \
     clients console crypto customElements decodeURIComponent devicePixelRatio document \
-    encodeURIComponent eval fetch getComputedStyle getSelection globalThis history innerHeight \
+    encodeURIComponent eval fetch getComputedStyle getSelection globalThis history indexedDB innerHeight \
     innerWidth isFinite isNaN localStorage location matchMedia navigation navigator onmessage \
     parseFloat parseInt performance postMessage queueMicrotask registration removeEventListener \
     requestAnimationFrame screen scrollTo scrollX scrollY self sessionStorage setInterval \

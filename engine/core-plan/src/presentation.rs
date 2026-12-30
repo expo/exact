@@ -4,11 +4,13 @@ pub use crate::paint::rotates;
 pub use crate::swipes::*;
 pub use crate::translate::UIKIT_GROUPED_ROW_INSET;
 
+mod css_transitions;
 mod gestures;
 pub mod literals;
 pub use crate::code::VIEWPORT_GUARD;
 use crate::sites::{enclosing, literal_prop, node_bindings, BindingKey};
 use crate::{code::scalar_choice, AdmissionHost, Declaration, StyleLink, BOUND_STYLE, GUARD_CALLS};
+pub use css_transitions::*;
 use exact_motion::{Property, Transition, TransitionProperty, Transitions};
 use exact_plan::{
     BindingKind, BindingsId, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId, Value,
@@ -33,7 +35,7 @@ pub struct Presentation {
     pub selection: Option<bool>,
     /// Low two bits select auto, none, pan-x or pan-y. Bits 2 and 3
     /// request incremental pan deltas and the matching release velocity.
-    /// On Android, bits 8 and 9 turn those four into any set of directions ([`pan_policy`]).
+    /// Bits 8 and 9 turn those four into any set of directions ([`pan_policy`]).
     pub touch: u32,
     /// Bits 0..3 select scale, opacity, translate and height respectively.
     /// Bit 5 binds translation to a scale pivot instead of a separate transition.
@@ -256,118 +258,10 @@ pub fn planar_degrees(([x, y, z], angle): ([f32; 3], f32)) -> Option<f32> {
     (x == 0. && y == 0.).then_some(if z < 0. { -angle } else { angle })
 }
 
-/// Sorted by property after applying the last declaration for each property.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CssList(pub Cow<'static, [(u32, TransitionTiming)]>);
-
-// The literal parser rejects non-finite timing components.
-impl Eq for CssList {}
-
-impl CssList {
-    fn compatible(&self, other: &Self) -> bool {
-        let delays = |&(bit, timing): &(u32, TransitionTiming)| (bit, timing.delay);
-        self.0.iter().map(delays).eq(other.0.iter().map(delays))
-    }
-
-    pub fn apply(&self, policy: &mut Presentation) {
-        for &(bit, timing) in self.0.iter() {
-            match bit {
-                64 => policy.background = timing,
-                128 => policy.rotate = timing,
-                _ => policy.timing[bit.trailing_zeros() as usize] = timing,
-            }
-            policy.transitions |= bit;
-        }
-    }
-}
-
-pub(crate) fn transitions(text: &str) -> Option<Transitions> {
-    if !cfg!(exact_transitions) {
-        return None;
-    }
-    Transitions::parse(text).ok()
-}
-
-/// The flag of a property that a box can transition.
-fn box_transition(property: TransitionProperty) -> Option<u32> {
-    use TransitionProperty::Property as Named;
-    Some(match property {
-        Named(Property::Scale) => 1,
-        Named(Property::Opacity) => 2,
-        Named(Property::Translate) => 4,
-        Named(Property::Height) => 8,
-        Named(Property::BackgroundColor) => 64,
-        Named(Property::Rotate) => 128,
-        _ => return None,
-    })
-}
-
-fn is_svg_transition(property: TransitionProperty) -> bool {
-    matches!(property, TransitionProperty::Property(p) if p.is_svg())
-}
-
-pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Declaration> {
-    let mut timings = BTreeMap::new();
-    for row in transitions(transition_text(value)?)?.0 {
-        // The box of an `svg` leaves these to its drawing. `names_svg` finds them on other boxes.
-        if is_svg_transition(row.property) {
-            continue;
-        }
-        let bit = box_transition(row.property)?;
-        timings.insert(bit, Presentation::timing(&row)?);
-    }
-    Some(Declaration::Transition(CssList(Cow::Owned(
-        timings.into_iter().collect(),
-    ))))
-}
-
-/// The CSS names in a refused transition that a box cannot transition. An `svg` can own the
-/// drawing properties, so they are named only when nothing else explains the refusal.
-pub fn refused_transitions(plan: &Plan, binding: &BindingsRow) -> Vec<&'static str> {
-    let (mut refused, mut drawing, mut timed) = (Vec::new(), Vec::new(), true);
-    crate::binding_closed_values(plan, binding, |value| {
-        for row in transitions(transition_text(&value)?)?.0 {
-            timed &= Presentation::timing(&row).is_some();
-            let names = match row.property {
-                p if is_svg_transition(p) => &mut drawing,
-                p if box_transition(p).is_none() => &mut refused,
-                _ => continue,
-            };
-            if !names.contains(&row.property.css_name()) {
-                names.push(row.property.css_name());
-            }
-        }
-        Some(())
-    });
-    if refused.is_empty() && timed {
-        return drawing;
-    }
-    refused
-}
-
-/// Whether a list that the binding can choose names a value of a drawing.
-pub(crate) fn names_svg(plan: &Plan, binding: &BindingsRow) -> bool {
-    names(plan, binding, Property::is_svg)
-}
-
-/// Whether a box animates its `height`.
-pub fn uses_height_transition(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
-        b.is_style(StyleId::Transition) && names(plan, &b, |p| matches!(p, Property::Height))
-    })
-}
-
-fn names(plan: &Plan, binding: &BindingsRow, wanted: impl Fn(Property) -> bool) -> bool {
-    let mut named = false;
-    crate::binding_closed_values(plan, binding, |value| {
-        let list = transitions(transition_text(&value)?)?;
-        named |= list
-            .0
-            .iter()
-            .any(|t| matches!(t.property, TransitionProperty::Property(p) if wanted(p)));
-        Some(())
-    });
-    named
+/// The matrix of a `transform` list.
+#[cfg(not(exact_core_product))]
+pub fn list_matrix(text: &str) -> Option<[f32; 6]> {
+    exact_motion::transform::TransformList::parse(text).map(|list| list.matrix())
 }
 
 impl Presentation {
@@ -506,11 +400,9 @@ impl Presentation {
                 self.touch = match text {
                     "auto" => 0,
                     "none" => 1,
-                    "pan-x" => 2,
-                    "pan-y" => 3,
-                    // Pans take the bits in between.
                     "manipulation" => 32,
-                    _ => return None,
+                    _ if text.ends_with("pinch-zoom") => return None,
+                    _ => pan_policy(open_pans(text)?),
                 }
             }
             StyleId::CornerShape => {
@@ -764,6 +656,8 @@ pub fn has_grouped_counts(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| grouped_count(&b))
 }
 
+pub use crate::translate::grouped_margin;
+
 pub fn has_grouped_rows(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| grouped_row(&b))
 }
@@ -826,6 +720,20 @@ pub const GROUPED_TITLE: u32 = 1 << 31;
 /// whether the author has the edge. The scene never carries these bits.
 pub const GROUPED_ASKED: u32 = 28;
 
+fn grouped_background(plan: &Plan, binding: &BindingsRow) -> Option<u32> {
+    let role = binding.direct_text(plan)?;
+    let flag = match role {
+        "-exact-grouped-background" => 32,
+        "-exact-secondary-grouped-background" => 64,
+        _ => return None,
+    };
+    let overridden = plan
+        .theme
+        .iter()
+        .any(|row| plan.str(row.role).eq_ignore_ascii_case(role));
+    (!overridden).then_some(flag)
+}
+
 fn grouped_edges(plan: &Plan, node: &NodesRow, uikit: bool) -> u32 {
     use exact_schema::StyleId::*;
     let (mut edges, mut asked) = (1, 0);
@@ -870,11 +778,17 @@ pub(crate) fn resolve_with(plan: &Plan, parse: Option<StyleLink>) -> Policies {
     resolve_for(plan, parse, AdmissionHost::CURRENT)
 }
 
+/// The literal raster resolution of an offscreen report (LLP 1069.003).
+pub fn template_scale(plan: &Plan, node: &NodesRow) -> Option<u32> {
+    crate::sites::report_scale(crate::literal_text(plan, node, PropId::SemanticTag)?)
+}
+
 pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -> Policies {
     use exact_schema::StyleId::{BackgroundColor, BorderWidthTop, CornerShape};
     let uikit = matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable);
     let mut rows = BTreeMap::<u32, Presentation>::new();
     let selection = crate::uses_selection_group(plan, uikit);
+    let grouped = host == AdmissionHost::UIKit && has_grouped_rows(plan);
     let canvas = host.presenter() == AdmissionHost::AndroidCanvas;
     let mut photos = Vec::new();
     for (i, node) in plan.nodes.iter().enumerate() {
@@ -884,10 +798,22 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
         }
         let mut row = Presentation::default();
         let mut transition = None;
+        if uikit {
+            if let Some(scale) = template_scale(plan, &node) {
+                row.grouped_edges = scale << 14;
+            }
+        }
         if uikit && list_symbol(plan, &node) {
             row.grouped_edges = 8;
         }
         for b in node_bindings(plan, &node) {
+            if (uikit || host == AdmissionHost::AppKit)
+                && b.is_prop(PropId::ListStyle)
+                && (b.direct_text(plan) == Some("sidebar")
+                    || uikit && !plan.route_inspectors.is_empty() && !plan.route_splits.is_empty())
+            {
+                row.grouped_edges |= 1 << 13;
+            }
             if uikit && readable(plan, &b) {
                 // The scroll owns the line. Its cell can be inside a wrapper or disclosure.
                 let cell = NodesId(i as u32);
@@ -924,6 +850,8 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
                 } else {
                     grouped_edges(plan, &node, uikit)
                 };
+            } else if grouped && b.written && b.is_style(BackgroundColor) {
+                row.grouped_edges |= grouped_background(plan, &b).unwrap_or_default();
             } else if host == AdmissionHost::UIKit
                 && !b.written
                 && matches!(b.style_id(), Some(BackgroundColor | BorderWidthTop))
@@ -941,10 +869,14 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             } else if !resolves_policy(&b) {
                 continue;
             } else if b.kind == BindingKind::Style {
-                row.style(plan, &b, parse);
-                if ANDROID && canvas && b.is_style(StyleId::TouchAction) {
+                if row.style(plan, &b, parse).is_none()
+                    && ANDROID
+                    && canvas
+                    && b.is_style(StyleId::TouchAction)
+                {
                     if let Some(open) = b.direct_text(plan).and_then(open_pans) {
-                        row.touch = pan_policy(open);
+                        // Bit 5 tells `pinch-zoom` from `none` for a `scroll` that zooms.
+                        row.touch = pan_policy(open) | u32::from(open == 0) << 5;
                     }
                 }
                 if canvas && b.is_style(StyleId::Transition) {
@@ -1020,17 +952,37 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
     rows.into_iter().collect()
 }
 
+// The list presenter carries the pivot even when the resting list is identity.
+// Every choice must select it, or the scale correction could replace a translation.
+fn list_pivot(plan: &Plan, node: &NodesRow) -> bool {
+    node_bindings(plan, node).any(|b| {
+        b.is_style(StyleId::Transform)
+            || (b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation))
+                && crate::binding_closed_values(plan, &b, |v| {
+                    let animations = crate::paint::named_animations(plan, v.as_str()?.trim())?;
+                    animations
+                        .0
+                        .iter()
+                        .any(|a| a.keyframes.transforms().next().is_some())
+                        .then_some(())
+                })
+                .is_some()
+    })
+}
+
 /// A scale uses the translation channel to keep its pivot still. A separately
 /// authored translation or gesture must retain its own timing and position.
 pub fn scale_origin(plan: &Plan, node: &NodesRow, b: &BindingsRow) -> bool {
     b.is_style(StyleId::TransformOrigin)
         && crate::direct(&plan.code_at(b.expr), Opcode::Str).is_some()
         && !may_have_gesture(plan, node)
-        && !node_bindings(plan, node).any(|b| {
-            rotates(&b)
-                || b.is_style(StyleId::LayoutTransition)
-                || (b.kind == BindingKind::Style && crate::paint::translate_kind(b.id).is_some())
-        })
+        && (list_pivot(plan, node)
+            || !node_bindings(plan, node).any(|b| {
+                rotates(&b)
+                    || b.is_style(StyleId::LayoutTransition)
+                    || (b.kind == BindingKind::Style
+                        && crate::paint::translate_kind(b.id).is_some())
+            }))
 }
 
 pub fn has_gesture(plan: &Plan, node: &NodesRow) -> bool {
@@ -1235,7 +1187,8 @@ const ANDROID: bool = cfg!(any(not(exact_core_product), exact_android_canvas));
 
 /// The directions in which the page may scroll from an element with this `touch-action`: 1 for
 /// left, 2 for right, 4 for up and 8 for down. They name the way the page goes, so `pan-right` is
-/// a finger that moves left. None when the value names no direction. `pinch-zoom` narrows nothing.
+/// a finger that moves left. `pinch-zoom` alone leaves none. None when the value has no `pan-` word
+/// or `pinch-zoom`.
 pub fn open_pans(touch_action: &str) -> Option<u32> {
     let mut open = 0;
     for word in touch_action.split(' ') {
@@ -1249,7 +1202,7 @@ pub fn open_pans(touch_action: &str) -> Option<u32> {
             _ => 0,
         };
     }
-    (open != 0).then_some(open)
+    (open != 0 || touch_action == "pinch-zoom").then_some(open)
 }
 
 /// The bits of [`Presentation::touch`] for a set of [`open_pans`]. Bit 0 closes right, and bit 1
@@ -1481,9 +1434,8 @@ fn pan_start_leaves_room_for_the_directions_of_touch_action() {
             false,
         );
         assert_eq!(start & 0x3ff, 1 << 6, "{px}");
-        // Apple hosts read the length from bit 8 and Android from bit 10.
-        assert_eq!((start >> 8) << 7, (start >> 10) << 9);
-        let read = f32::from_bits((start >> 8) << 7);
+        let touch = start | pan_policy(open_pans("pan-left pan-up").unwrap());
+        let read = f32::from_bits((touch >> 10) << 9);
         assert!((read - px).abs() <= px / 32768., "{px} became {read}");
     }
 }

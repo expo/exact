@@ -1,0 +1,74 @@
+routes nav:
+  home "/":
+    detail "/detail"
+    plain "/plain"
+    turn "/turn"
+    camera "/camera":
+      preview "/camera/preview"
+    sheet "/sheet":
+      inside "/sheet/inside"
+keyframes appear:
+  from opacity=0
+keyframes leave:
+  to opacity=0
+style Fade:
+  ::view-transition-new:
+    animation="appear 1200ms linear both"
+  ::view-transition-old:
+    animation="leave 1200ms linear both"
+keyframes turn:
+  0%, 55% translate="20% 0px" scale=0.3 rotate=90
+  to translate="0px 0px" scale=1 rotate=0
+style Turn:
+  ::view-transition-new:
+    animation="turn 1200ms linear both"
+style Cut:
+  ::view-transition-old:
+    animation="none"
+component App:
+  state mode = "normal"
+  action change(value: string):
+    mode = value
+  action show(url: string):
+    mode = "normal"
+    nav = push(nav, url)
+  action dismiss:
+    nav = reset(nav, "/")
+  action close:
+    nav = back(nav)
+  view:
+    main navigationBack="back" navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0 padding-top=120 background-color="#0000ff":
+            button "Detail" press=show("/detail") height=60
+            button "Plain" press=show("/plain") height=60
+            button "Camera" press=show("/camera") height=60
+            button "Turn" press=show("/turn") height=60
+            button "Sheet" press=show("/sheet") height=60
+            box sharedElement="mark" position="absolute" left="10%" top="50%" width=40 height=40 background-color="#ffff00"
+            box position="absolute" bottom=0 left=0 width="50%" height="40%" background-color="#00ff00"
+        elif e.name == "sheet":
+          column navigationKey=`${e.id}` class=Fade navigationPresentation=(mode == "normal" ? "modal" : "fullscreen") position="absolute" inset=0 padding-top=120 background-color="#0000ff":
+            button "Inside" press=show("/sheet/inside") height=60
+            button "Done" press=close height=60
+        elif e.name == "preview":
+          column navigationKey=`${e.id}` class=Cut position="absolute" inset=0 padding-top=120 background-color="#ff0000":
+            button "Dismiss" press=dismiss height=60
+        elif e.name == "turn":
+          column navigationKey=`${e.id}` class=Turn position="absolute" inset=0 padding-top=120 background-color="#ff0000":
+            button "Close" press=close height=60
+        else:
+          column navigationKey=`${e.id}` class=(e.name == "plain" || mode == "plain" ? none : (mode == "cut" ? Cut : Fade)) navigationPresentation=(e.name == "camera" ? "fullscreen" : "push") position="absolute" inset=0 padding-top=120 background-color="#ff0000":
+            button "Close" press=close height=60
+            if e.name == "camera":
+              button "Preview" press=show("/camera/preview") height=60
+            if e.name == "detail":
+              box sharedElement="mark" position="absolute" left="70%" top="50%" width=40 height=40 background-color="#ffff00"
+              if mode == "locked":
+                header:
+                  button "Locked" id="back" press=close disabled=true
+                  h2 "Locked page"
+            button "Lock" press=change("locked") height=60
+            button "Cut" press=change("cut") height=60
+            button "Remove" press=change("plain") height=60

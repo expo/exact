@@ -31,7 +31,6 @@ enum Kept {
 #[derive(Default)]
 struct Store {
     kept: Mutex<BTreeMap<String, Kept>>,
-    forgotten: Mutex<BTreeMap<String, String>>,
     saves: AtomicUsize,
 }
 
@@ -59,9 +58,6 @@ impl Store {
 impl RootSettings for Store {
     fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value> {
         let name = plan.str(plan.slot(id).name);
-        if let Some(initial) = self.forgotten.lock().unwrap().get(name) {
-            return Some(Value::str(initial));
-        }
         match self.get(name)? {
             Kept::Text(text) => Some(Value::str(&text)),
             Kept::Number(n) => Some(Value::Number(n)),
@@ -76,14 +72,11 @@ impl RootSettings for Store {
             text => Kept::Text(text.as_str().expect("a string or number slot").into()),
         };
         let name = plan.str(plan.slot(id).name);
-        self.forgotten.lock().unwrap().remove(name);
         self.put(name, Some(kept));
     }
 
-    fn forget(&self, plan: &Plan, id: SlotsId, initial: &Value) {
+    fn forget(&self, plan: &Plan, id: SlotsId, _: &Value) {
         let name = plan.str(plan.slot(id).name);
-        let initial = initial.as_str().expect("a string slot").to_owned();
-        self.forgotten.lock().unwrap().insert(name.into(), initial);
         self.put(name, None);
     }
 }
@@ -296,8 +289,6 @@ fn windows_converge_on_the_last_save_and_keep_what_the_store_cannot_give() {
     }
 }
 
-// AppKit refuses `forget` by name.
-#[cfg(not(exact_host_appkit))]
 #[test]
 fn a_forgotten_value_is_the_initial_one_in_every_window_and_stays_out_of_the_store() {
     let source = APP.replace("    draft = \"\"\n", "    forget draft\n");

@@ -119,7 +119,8 @@ final class WindowEncoder: WindowFrameConsumer {
 
   private final class Session {
     let encoder: VTCompressionSession
-    lazy var converter = MTLCreateSystemDefaultDevice().flatMap(FullFrameConverter.init)
+    // Unset until a frame can use Metal, then empty until the pass is ready.
+    var converter: OSAllocatedUnfairLock<FullFrameConverter?>?
     lazy var context = CIContext(options: [
       .workingColorSpace: NSNull(), .cacheIntermediates: false,
     ])
@@ -181,12 +182,11 @@ final class WindowEncoder: WindowFrameConsumer {
       let width = CGFloat(CVPixelBufferGetWidth(image))
       let height = CGFloat(CVPixelBufferGetHeight(image))
       let texture = frame.texture
-      if texture.pixelFormat == .bgra8Unorm,
-        texture.width == Int(width), texture.height == Int(height),
-        rect == CGRect(x: 0, y: 0, width: width, height: height),
-        converter?.render(texture, into: image) == true
-      {
-        return image
+      if FullFrameConverter.supports(texture, rect: rect) {
+        if converter == nil { converter = FullFrameConverter.prepare() }
+        if let ready = converter?.withLock({ $0 }), ready.render(texture, into: image) {
+          return image
+        }
       }
       guard let source = CIImage(mtlTexture: texture) else {
         throw Failure(status: kCVReturnInvalidArgument)
@@ -215,24 +215,50 @@ final class WindowEncoder: WindowFrameConsumer {
 }
 
 // Each chroma sample shares the four premultiplied RGB values composited over black.
-private struct FullFrameConverter {
+private struct FullFrameConverter: Sendable {
   private let queue: any MTLCommandQueue
   private let pipeline: any MTLComputePipelineState
+
+  // An app's first shader compile can take longer than many frames, so the capture worker
+  // does not wait for it.
+  static func prepare() -> OSAllocatedUnfairLock<Self?> {
+    let result = OSAllocatedUnfairLock<Self?>(initialState: nil)
+    DispatchQueue.global(qos: .userInitiated).async {
+      let converter = MTLCreateSystemDefaultDevice().flatMap(Self.init)
+      result.withLock { $0 = converter }
+    }
+    return result
+  }
+
+  // At other sizes bilinear rounding can differ from Core Image by more than one code value.
+  static func supports(_ texture: any MTLTexture, rect: CGRect) -> Bool {
+    guard texture.pixelFormat == .bgra8Unorm,
+      rect == CGRect(x: 0, y: 0, width: texture.width, height: texture.height)
+    else { return false }
+    switch (texture.width, texture.height) {
+    case (1280, 720), (1920, 1080), (2560, 1440), (3840, 2160): return true
+    default: return false
+    }
+  }
 
   init?(_ device: any MTLDevice) {
     let source = """
       #include <metal_stdlib>
       using namespace metal;
 
-      kernel void convert(texture2d<float, access::read> input [[texture(0)]],
+      kernel void convert(texture2d<float, access::sample> input [[texture(0)]],
                           texture2d<float, access::write> luma [[texture(1)]],
                           texture2d<float, access::write> chroma [[texture(2)]],
                           uint2 block [[thread_position_in_grid]]) {
         constexpr float3 weights(0.2126, 0.7152, 0.0722);
+        constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear);
+        float2 size(luma.get_width(), luma.get_height());
         float3 sum = 0;
         for (uint i = 0; i < 4; ++i) {
           uint2 p = block * 2 + uint2(i % 2, i / 2);
-          float3 rgb = input.read(p).rgb;
+          float3 rgb = input.get_width() == luma.get_width()
+            ? input.read(p).rgb
+            : input.sample(linear, (float2(p) + 0.5) / size).rgb;
           sum += rgb;
           luma.write(float4((16 + 219 * dot(rgb, weights)) / 255), p);
         }

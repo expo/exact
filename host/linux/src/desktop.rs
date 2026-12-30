@@ -50,6 +50,9 @@ mod close_tests;
 mod gesture;
 mod ground;
 mod heif;
+mod recovery;
+#[cfg(feature = "reads")]
+pub(crate) use heif::decoded_size as heif_size;
 mod height;
 mod hint;
 mod inline;
@@ -74,6 +77,8 @@ mod scroll;
 mod text;
 #[cfg(feature = "tray")]
 mod tray;
+#[cfg(feature = "uniform")]
+mod uniform;
 #[cfg(feature = "signed-updates")]
 pub mod updates;
 mod vector;
@@ -100,6 +105,8 @@ use crate::{settings, Http};
 use announce::announce;
 use exact_linux_api as api;
 use exact_scene::Kind;
+#[cfg(all(feature = "reads", feature = "picture-cache"))]
+pub use folders::cached_reads;
 pub(crate) use folders::*;
 use futures_channel::mpsc::{unbounded, UnboundedSender};
 use futures_util::{
@@ -177,6 +184,8 @@ struct WindowState {
     url: String,
     window: Window,
     ground: Ground,
+    #[cfg(feature = "uniform")]
+    stages: uniform::Stages,
     #[cfg(feature = "world-trial")]
     game_output: Option<world::Output>,
     fixed: Fixed,
@@ -186,7 +195,7 @@ struct WindowState {
     body: gtk4::ScrolledWindow,
     card: Rc<native::DialogSlot>,
     card_background: native::Background,
-    veil: native::veil::Veil,
+    veil: native::Background,
     mounts: native::Mounts,
     return_to: Option<glib::WeakRef<Widget>>,
     back: Option<Button>,
@@ -278,7 +287,7 @@ impl WindowState {
         }
     }
 
-    fn present(&mut self, frame: Frame) -> Result<(), String> {
+    fn present(&mut self, mut frame: Frame) -> Result<(), String> {
         self.mounts.finish_edit();
         #[cfg(feature = "origin")]
         if !self.mount_collection(&frame) {
@@ -296,6 +305,7 @@ impl WindowState {
             self.url = frame.url;
         }
         match frame.background {
+            _ if cfg!(feature = "uniform") => (),
             Some(Background::Fills(fills)) => {
                 let node = self.ground.fills(&fills, frame.size);
                 ground.node.replace(Some(node));
@@ -313,7 +323,10 @@ impl WindowState {
         }
         if frame.observed && !self.ground.imp().follows.replace(true) {
             scroll::follow_page(&self.body, &self.input);
+            self.layers.follow(&self.card, &self.input);
         }
+        self.card.shown.set(frame.dialog.as_ref().map(|d| d.target));
+        let stops = frame.dialog.as_mut().and_then(|d| d.stops.take());
         self.visit.set(frame.back);
         if let Some(back) = &self.back {
             back.set_visible(frame.back.is_some());
@@ -348,13 +361,18 @@ impl WindowState {
             );
             card.update_property(&[Property::Modal(true), Property::Label(&modal.title)]);
             dialog.content.set_size_request(modal.rect.w, modal.rect.h);
+            let veil = modal
+                .veil
+                .map(|colour| format!("background: #{colour:08x};"));
+            self.veil.apply(&dialog.backdrop, veil.unwrap_or_default());
+            // It takes the focus and the keys when nothing in it does.
+            native::name_node(card.upcast_ref(), modal.target);
+            dialog.listen(modal, &self.input);
             match &self.motion {
                 Some(player) if modal.motion.is_some() => player.fade(modal, card.upcast_ref()),
                 _ => card.set_opacity(modal.opacity.clamp(0., 1.).into()),
             }
         }
-        let veil = frame.dialog.as_ref().and_then(|modal| modal.veil);
-        self.veil.set(&self.layers.root, &self.body, veil);
         let mut extent = (320, 360);
         let mut mounts = Vec::new();
         let mut order = Vec::new();
@@ -401,6 +419,10 @@ impl WindowState {
         } else {
             controls
         };
+        let recover = recovery::allowed(self.window.is_active(), &frame.aim, &controls);
+        let replacements = focused
+            .filter(|_| recover && !modal_changed)
+            .and_then(|t| recovery::replacements(&old, t, &controls));
         let aim = native::aim::bind(frame.aim, &controls, frame.dialog.is_some(), &self.input);
         let mut pending: Option<scroll::NewRow> = None;
         let mut controls = controls.into_iter();
@@ -485,6 +507,7 @@ impl WindowState {
                     }
                     self.editors.keep(&native);
                     home.put(&native.widget, 0., 0.);
+                    native.parent = c.parent;
                     // The controls in a box that moves into a button need their clicks too.
                     for n in old.values() {
                         if n.widget.is_ancestor(&native.widget) {
@@ -494,6 +517,8 @@ impl WindowState {
                     joins = true;
                 }
             }
+            let motion = self.motion.as_ref().filter(|_| c.motion.is_some());
+            native.unseen = motion.is_some_and(|m| m.hides(target, &native.widget));
             native.apply(&c, frame.edit, &mut self.sources);
             // GTK exposes buttons, including pickers, when they acquire a parent.
             if attach_button {
@@ -600,6 +625,7 @@ impl WindowState {
                 && c.modal == frame.dialog.is_some()
                 && c.kind == Kind::Field
                 && c.meta.preferences.as_ref().is_some_and(|p| p.autofocus)
+                && !native::concealed(&native.widget)
             {
                 autofocus = Some(
                     native::editor(&native.widget)
@@ -611,18 +637,11 @@ impl WindowState {
             // Restore the keyboard target when the authored node survives.
             if !modal_changed
                 && c.enabled
+                && (!c.hidden || replacements.is_none())
                 && !reuse
                 && focused.is_some_and(|old| {
                     old.node == target.node && old.generation == target.generation
                 })
-            {
-                focus = Some(native.widget.clone());
-            }
-            if modal_changed
-                && c.enabled
-                && focus.is_none()
-                && c.modal
-                && native.widget.is_focusable()
             {
                 focus = Some(native.widget.clone());
             }
@@ -633,7 +652,7 @@ impl WindowState {
             .present(&self.window, frame.projections, &self.widgets)?;
         #[cfg(feature = "commands")]
         if let Some(menus) = self.commands.as_mut() {
-            menus.update(frame.commands, &self.widgets, frame.dialog.is_some());
+            menus.update(frame.commands, &self.widgets);
         }
         #[cfg(feature = "commands")]
         self.unshown
@@ -647,6 +666,26 @@ impl WindowState {
                     }
                 }
             }
+        }
+        #[cfg(feature = "uniform")]
+        {
+            let shown = self.widgets.iter();
+            let ports = shown.filter_map(|(t, n)| Some((t.node, &n.scroll.as_ref()?.window)));
+            let modal = frame.dialog.as_ref().map(|modal| modal.target.node);
+            let around = |node: u32| match modal == Some(node) {
+                true => Some(self.card.popup().clone()),
+                false => {
+                    let mut shown = self.widgets.iter();
+                    let (_, native) = shown.find(|(target, _)| target.node == node)?;
+                    native.widget.clone().downcast().ok()
+                }
+            };
+            let widget = |node: u32| {
+                let mut shown = self.widgets.iter();
+                let (_, native) = shown.find(|(target, _)| target.node == node)?;
+                Some(native.widget.clone())
+            };
+            self.stages.present(frame.sheets, widget, around, ports);
         }
         details::relate(&mut self.details, frame.details, &self.widgets);
         let folded = frame.folded;
@@ -679,7 +718,8 @@ impl WindowState {
         }
         self.mounts.retire(&old, &self.widgets);
         if let Some(motion) = &self.motion {
-            motion.commit();
+            motion.lift(frame.lifted, &self.widgets);
+            motion.commit(frame.receipt.revision);
         }
         self.spare = recycle(old, self.widgets.len());
         self.sources.retire();
@@ -692,10 +732,27 @@ impl WindowState {
             gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
             held = None;
         }
+        // A new dialog gives the focus to its first control that can take it, or takes it itself.
+        let first = stops.filter(|_| focus.is_none()).map(|stops| {
+            let mut stops = stops.iter().filter_map(|target| {
+                let widget = &self.widgets.get(target)?.widget;
+                // `can-focus` does not tell of a label that is hidden.
+                let motion = self.motion.as_ref();
+                let hides = motion.is_some_and(|m| m.hides(*target, widget));
+                native::stop(widget).filter(|_| !hides)
+            });
+            stops.next()
+        });
         let menu_focus = self.layers.update(frame.layers, &self.widgets);
+        // A menu whose item opens the dialog would give the focus back to the page behind it.
+        let menu_focus = menu_focus.filter(|_| first.is_none());
         if let Some(widget) = menu_focus {
             layers::refocus(&widget);
-        } else if let Some(widget) = autofocus.or(focus).or(opener).or(held) {
+        } else if let Some(None) = first {
+            // Tab does not come to the dialog, so its card is not focusable.
+            let card = self.card.popup().ancestor(gtk4::Frame::static_type());
+            gtk4::prelude::RootExt::set_focus(&self.window, card.as_ref());
+        } else if let Some(widget) = first.flatten().or(autofocus).or(focus).or(opener).or(held) {
             layers::refocus(&widget);
         } else if modal_changed && frame.dialog.is_none() {
             if let Some(widget) = self
@@ -706,11 +763,19 @@ impl WindowState {
             {
                 layers::refocus(&widget);
             }
-        } else if frame.dialog.is_none()
-            && focused.is_some_and(|old| !self.widgets.contains_key(&old))
-        {
-            if let Some(back) = self.back.as_ref().filter(|b| b.is_visible()) {
-                back.grab_focus();
+        } else {
+            let recovered = replacements.into_iter().flatten().any(|target| {
+                self.widgets.get(&target).is_some_and(|n| {
+                    !n.hidden() && n.widget.is_sensitive() && n.widget.grab_focus()
+                })
+            });
+            if !recovered
+                && frame.dialog.is_none()
+                && focused.is_some_and(|old| !self.widgets.contains_key(&old))
+            {
+                if let Some(back) = self.back.as_ref().filter(|b| b.is_visible()) {
+                    back.grab_focus();
+                }
             }
         }
         #[cfg(feature = "reader")]
@@ -832,7 +897,16 @@ async fn session(
     overlay.add_overlay(&fixed);
     let scroll = gtk4::ScrolledWindow::builder().child(&overlay).build();
     let root = gtk4::Overlay::new();
+    #[cfg(not(feature = "uniform"))]
     root.set_child(Some(&scroll));
+    #[cfg(feature = "uniform")]
+    let stage = uniform::Stage::new(&name, &scroll);
+    #[cfg(feature = "uniform")]
+    {
+        root.set_child(Some(&stage));
+        root.add_overlay(&scroll);
+        root.set_measure_overlay(&scroll, true);
+    }
     #[cfg(feature = "origin")]
     ground
         .imp()
@@ -852,6 +926,7 @@ async fn session(
         .map(|spec| workspace::Workspace::new(&window, &fixed, input.clone(), spec));
     #[cfg(feature = "commands")]
     let page = options.commands.as_ref().is_some_and(|p| p.page);
+    inline::copy_keys(&window, &editors);
     #[cfg(feature = "commands")]
     let commands = options.commands.map(|policy| {
         commands::Menus::attach(
@@ -1058,7 +1133,10 @@ async fn session(
         #[cfg(feature = "commands")]
         commands,
         gesture: options.gesture,
-        motion: options.motion.map(|install| install(&window)),
+        motion: options.motion.map(|install| {
+            let ends = options.motion_ends.then(|| input.clone());
+            install(&window, ends)
+        }),
         reorder: options
             .reorder
             .then(|| reorder::install(&root, input.clone())),
@@ -1067,6 +1145,8 @@ async fn session(
         name,
         window: window.clone(),
         ground,
+        #[cfg(feature = "uniform")]
+        stages: uniform::Stages::new(stage),
         #[cfg(feature = "world-trial")]
         game_output,
         fixed,
@@ -1225,6 +1305,15 @@ async fn session(
                 _,
             )) => {
                 change.run();
+                continue;
+            }
+            event => event,
+        };
+        let event = match event {
+            Either::Right((Some(Ok(Frame { motions, .. })), _)) if !motions.is_empty() => {
+                if let Some(motion) = &state.motion {
+                    motion.follow(motions);
+                }
                 continue;
             }
             event => event,

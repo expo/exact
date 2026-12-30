@@ -8,8 +8,11 @@ final class UniformTests: XCTestCase {
     let text = app.staticTexts[label]
     XCTAssertTrue(text.waitForExistence(timeout: 10), "\(label): \(app.debugDescription)")
     let screen = XCUIScreen.main.screenshot().image
+    return try colour(at: CGPoint(x: text.frame.maxX + 12, y: text.frame.midY), of: screen)
+  }
+
+  func colour(at: CGPoint, of screen: UIImage) throws -> String {
     let image = try XCTUnwrap(screen.cgImage)
-    let at = CGPoint(x: text.frame.maxX + 12, y: text.frame.midY)
     var pixel = [UInt8](repeating: 0, count: 4)
     let context = try XCTUnwrap(
       CGContext(
@@ -33,6 +36,41 @@ final class UniformTests: XCTestCase {
     XCTFail("beside \(label) \(when) is \(seen), not \(wanted)")
   }
 
+  /// The screen while a button is pressed.
+  func screen(pressing label: String) throws -> UIImage {
+    let taken = expectation(description: "a picture of the press")
+    nonisolated(unsafe) var pressed: UIImage?
+    DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
+      pressed = XCUIScreen.main.screenshot().image
+      taken.fulfill()
+    }
+    app.staticTexts[label].press(forDuration: 3)
+    wait(for: [taken], timeout: 10)
+    return try XCTUnwrap(pressed)
+  }
+
+  /// A pressed button has its colour for that under what it holds, and its size for that.
+  func holds() throws {
+    try expect("Hold", "ffa500", "at rest")
+    let label = app.staticTexts["Hold"].frame
+    let screen = try screen(pressing: "Hold")
+    XCTAssertEqual(
+      try colour(at: CGPoint(x: label.maxX + 12, y: label.midY), of: screen), "008080")
+    XCTAssertEqual(
+      try colour(at: CGPoint(x: label.minX - 10, y: label.midY), of: screen), "ff00ff")
+    try expect("Hold", "ffa500", "after the press")
+
+    let button = app.buttons["shrink"].frame
+    let edge = CGPoint(x: button.midX, y: button.minY + 5)
+    XCTAssertEqual(try colour(at: edge, of: XCUIScreen.main.screenshot().image), "a52a2a")
+    let small = try self.screen(pressing: "Shrink")
+    XCTAssertEqual(try colour(at: edge, of: small), "ffffff")
+    let inside = CGPoint(x: button.midX - 40, y: button.midY)
+    XCTAssertEqual(try colour(at: inside, of: small), "a52a2a")
+    Thread.sleep(forTimeInterval: 2)
+    XCTAssertEqual(try colour(at: edge, of: XCUIScreen.main.screenshot().image), "a52a2a")
+  }
+
   func testDrawing() throws {
     app.launch()
     try expect("Red", "ff0000", "at first")
@@ -45,6 +83,7 @@ final class UniformTests: XCTestCase {
     from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.3)
     try expect("Green", "00ff00", "after a scroll")
     try expect("Yellow", "ffff00", "after a scroll")
+    try holds()
     app.buttons["ask-button"].tap()
     try expect("Cyan", "00ffff", "in the dialog")
     app.buttons["done"].tap()
@@ -54,5 +93,12 @@ final class UniformTests: XCTestCase {
     try expect("Purple", "800080", "over a pushed page")
     app.buttons["back"].tap()
     try expect("Green", "00ff00", "after going back")
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
+    // The memory is given back after a second.
+    Thread.sleep(forTimeInterval: 2)
+    app.activate()
+    try expect("Green", "00ff00", "after the background")
+    try expect("Purple", "800080", "after the background")
   }
 }

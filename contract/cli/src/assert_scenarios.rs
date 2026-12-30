@@ -150,7 +150,8 @@ impl PureScenario {
         self.cached_derives.fill(None);
         for i in 0..self.plan.derives.len() {
             let d = &self.plan.derives[i];
-            if d.owner.is_some() {
+            // An unsettled derive runs where something reads it.
+            if d.unsettled {
                 continue;
             }
             let Some(steps) = self.derives[i].clone() else {

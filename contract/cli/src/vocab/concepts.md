@@ -79,8 +79,9 @@ component App
 - `"x mandatory"`, `"y mandatory"` and `"both mandatory"` always rest on an element. `"x"`,
   `"y"` and `"both"` do so only near one.
 - `scroll-snap-align` is `"start"`, `"center"` or `"end"`. `scroll-padding` moves the edges.
-  On macOS, `scroll-padding-bottom=80` keeps the end of an `iframe` document clear of a bar
-  over it. It works with both `sandbox=""` and `sandbox="allow-scripts"`.
+  In standalone iOS apps and on macOS, `scroll-padding-bottom=80` keeps the end of an
+  `iframe` document clear of a bar over it. Use `sandbox=""` on iOS. macOS also supports
+  `sandbox="allow-scripts"`.
 - `scroll-snap-stop="always"` stops a flick at the next element on the web, iOS, macOS and Android.
   `exact check` refuses it for Linux and Windows, which take the other two.
 - `scrollsnapchange=settled` tells an action which element the scroll came to rest on:
@@ -215,8 +216,8 @@ component App
   and all; `appearance="none"` on the `radiogroup` says so whatever the radios write. Six or more options, or labels that do not fit side by side at the largest text size (verify reads it): a `select` (`contract vocab select`). A setting on or off: `input
   type="checkbox" switch`.
 - An item checked off (a to-do, a shopping list) is a `button role="checkbox"` that draws its
-  own circle, as below, never a switch. iOS refuses a plain `input type="checkbox"`; the other
-  hosts draw their own checkbox for it. Several of a fixed set (a recipe's tags) is a list row each, a `button role="checkbox" aria-checked=…` that ends, when
+  own circle, as below, never a switch. For a plain `input type="checkbox"` every host draws
+  its own checkbox. Several of a fixed set (a recipe's tags) is a list row each, a `button role="checkbox" aria-checked=…` that ends, when
   chosen, in `image "symbol:checkmark"` under an `if`: UIKit's checkmark. A state is the
   control's, never its label's (`✓ Dinner`).
 - `state tip = 18 persist` keeps the choice across launches.
@@ -589,11 +590,11 @@ component App
 
 - A number, string, bool or record of these, or an option or list of one. Changing a kept
   record's fields starts it from its declared value. JSON over 256 KiB (web: 64 KiB) is not
-  saved; only the log says so. Keep data that must survive in a source
-  (`contract vocab files-and-grants`). Only the root persists. A test's `reload` keeps
-  it; so does a drive with `--storage s1` (web: and `--keep-storage`).
-- `forget units` in an action removes it (web, Linux).
-- `state open = false restore` keeps it with its window or tab instead.
+  saved (the log says so). Keep data that must survive in a source
+  (`contract vocab files-and-grants`). Only the root persists. A `reload` keeps
+  it; so does a drive with `--storage s1` (web: `--keep-storage` too).
+- `forget units` in an action clears it.
+- `state open = false restore` keeps it with its window or tab; `forget` works there.
 
 More: `contract vocab persisted-setting`
 
@@ -714,7 +715,8 @@ component App
   `section`, or on a card in a `column` or `scroll` (warning `lower-delete-row` in a `row`
   or a grid). Use `listStyle` to choose their style
   (`"inset-grouped"`, `"grouped"`, or `"plain"`), as in the example; `listStyle="none"` keeps
-  rows of your own drawing, which are no cells.
+  rows of your own drawing, which are no cells. On iOS and macOS `"sidebar"` is the list that a
+  split's first page names in `navigationScroll`.
 - `swipeleft=action` and `swiperight=action` are not swipe actions: the node follows the
   finger and the one action runs when it lifts past 64 points, with no button revealed
   (a message's swipe to reply; `contract vocab swipeleft`). A row that shows Delete is
@@ -778,13 +780,12 @@ component App
     text `${seconds}s` testId="n"
 ```
 
-- Store `performanceNow()` in state. A derive does not update as time passes.
+- Store `performanceNow()` in state. A derive ignores passing time.
   Missed ticks fire once on resume. In tests, advance time with `clock +N`.
-- A new key in `Card() key=x` restarts state and timers. A keyed row keeps its
-  timers as it moves. An unkeyed child hidden by `if` or view `match` stops its
-  timer, not its state.
-- A route's screen, tab panel or option arm cannot own a task. Put task and
-  state in the root. A screen reads them by `inject`.
+- A new key in `Card() key=x` restarts state and timers. A keyed row keeps them
+  as it moves. A child hidden by `if` or `match` stops its timer, not its state.
+- A screen with state can own a timer. `when visitVisible()` pauses it while
+  another page covers the screen.
 
 More: `contract vocab timers timer-in-a-component`
 
@@ -1346,7 +1347,7 @@ A test opens one with `tap "sort"`, a long-press one with `tap "row-1" contextme
 taps the item. A row whose `popovertarget` names another menu is its submenu.
 
 ## search: the bar's search field, filtering a list or querying a server, and a search tab
-names: searchable, searchbar, search-bar, UISearchBar, UISearchController, search bar, search field, hidesSearchBarWhenScrolling, hideWhenScrolling, sticky search, search tab, UISearchTab, Tab(role: .search), automaticallyActivatesSearch, searchTabSelection
+names: searchable, searchbar, search-bar, UISearchBar, UISearchController, search bar, search field, hidesSearchBarWhenScrolling, hideWhenScrolling, hidesNavigationBarDuringPresentation, sticky search, search tab, UISearchTab, Tab(role: .search), automaticallyActivatesSearch, searchTabSelection
 
 An `input type="search"` in a route's `header` is the bar's search field: on iOS UIKit's
 search controller (a magnifier, a clear button, Cancel), on the web a field under the title.
@@ -1383,10 +1384,10 @@ component App
   setting when it integrates search into a bar.
 - `flex-wrap` and `width="100%"` give the field its own line on the web; iOS places it
   itself. A field in the content with a Search button beside it is a web form's, a tell.
-- While the person searches, iOS hides the bar and its buttons
-  (`hidesNavigationBarDuringPresentation`). In a sheet whose bar holds Save or Send, put the
-  field in the content, above the list, so the bar stays; in a half-height sheet on iOS 26
-  the bar's field also sits at the sheet's bottom edge.
+- To keep the title, Back and bar buttons such as Save visible during search on iOS,
+  put `hidesNavigationBar=false` on the `input type="search"` directly inside the `header`.
+  This leaves the field where iOS puts it. A change during a search applies to the next
+  search. Omit it for the system default. Other hosts already keep the bar visible.
 - A test types the query: `type "search" "gro"`, and `type "search" ""` to clear it.
 
 The same field queries a server when a `resource` takes the query as its argument: each
@@ -2086,7 +2087,7 @@ component App
 names: show-file, open-file, openFile, preview-file, previewFile, view-file, open-pdf, pdf, pdf-viewer, quicklook, quick-look, QLPreviewController, ACTION_VIEW, file-viewer
 
 `showFile("app:/data/plan.pdf", title="Plan.pdf")` shows one file of the app over the page,
-on Android and the web. The viewer gets a copy, and the app hears nothing when it closes.
+on iOS, macOS, Android, Windows and the web. The viewer gets a copy, and the app hears nothing when it closes.
 `title=` is optional.
 
 ```contract
@@ -2104,16 +2105,22 @@ On the web, enable `app-sources` and export `shareFiles(paths)` from `app.ts`, w
 `File` for each path. A PDF, plain text, a picture, audio or video opens in a new tab. HTML, SVG,
 XML and other types are saved as a download.
 
-On iOS and macOS, a module of the app can open Quick Look.
+On macOS, add the same grant. Quick Look passes arrows to the focused control. Call `showFile`
+again with the new selection to update the same window. Space and Escape close it.
 
-## share: share text, a link or a picture of an element
+On iOS, the same grant lets Quick Look show a private copy over the page or sheet.
+Use a standalone Apple app without a Rust world or surface. Windows needs a press
+and a granted file under `app:/data/`. It can open PDF, plain text, raster pictures,
+audio and video. The limit on iOS and Windows is 16 MiB.
+
+## share: share text, a link, a file or a picture of an element
 names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker, navigator.share, Share.share, Sharing.shareAsync, shareAsync, share-card, share-image, share-png
 
 `share(title=, text=, html=, url=, files=, preview=)` opens the system share sheet. Pass
 `text=` for a message or `url=` for a link. On iOS, macOS and Android, each
 `"#id"` in `files=` shares a picture of that element as it appears on
-screen. The element needs something of its own to draw, such as a
-`background-color`: a box that only arranges its children is refused. The web rejects a picture outside
+screen. iOS and macOS can also draw a column that only arranges its
+children. The web rejects a picture outside
 `if page.canSharePictures`, where `page` is an `exactPage()` resource.
 On the web, `files=` takes the `app:/` paths of files that the app holds:
 enable `app-sources` in `app.json` and export `shareFiles(paths)` from
@@ -2140,6 +2147,49 @@ component App:
       button "Share Link" press=shareLink
 ```
 
+In a standalone iOS app, use a `template` to share a report without
+displaying it. Put the report component inside the template and style
+the component itself.
+
+```contract
+component Results:
+  state count = 12
+  action send:
+    share(title="Today", files=["#report"])
+  view:
+    column width=240:
+      template id="report" width=360 scale=2:
+        Report(count=count)
+      button "Share" press=send
+
+component Report(count: number):
+  view:
+    column background-color="white":
+      text `${count} completed`
+      text "Last row"
+```
+
+The report follows the current data and takes its height from its children.
+It stays out of the window and the accessibility tree and takes no space
+in a scroller. You can share it even when a parent is hidden.
+
+Give the template a literal ID and width in points (1 to 8192).
+Set `scale` to 1 (the default), 2 or 3 pixels per point. Here the picture
+is 720 pixels wide. The width times the scale must fit in 16,384 pixels.
+The share fails if the report is empty, an image is still loading, or the
+picture exceeds 16,384 pixels in height or 16,777,216 pixels in total.
+Use `preview="#report"` to show the report while sharing text or a link.
+
+On iOS 17 and later the report inherits the app’s appearance and text
+size. On iOS 16, use explicit colours and font sizes if they must match
+the screen.
+
+Build from source without a collection, Canvas or world. To introduce a
+template in an update, first ship a binary that includes one. Prebuilt
+hosts and other platforms refuse `template`. In a shared view, guard it
+with `if page.platform == "ios":`. On macOS and Android, share a visible
+element instead.
+
 With `mutation outcome as shape string`, use `send outcome = share(url=link)` to
 learn how the share ended. iOS and macOS give `"completed"` or `"cancelled"`.
 The web gives `"handoff"` or `"cancelled"`. A refusal or error sets `failed(outcome)`.
@@ -2150,10 +2200,12 @@ of `exactPage()` is true, and a `copyText` button elsewhere. When a host
 refuses a share, nothing opens and its log says why. Closing the sheet is
 not an error.
 
-On iOS, macOS and Android, `exactPage().canShareFiles` is false even with
-an `fs.read` grant. The host check rejects a literal `app:/` path in
-`files=` outside `if page.canShareFiles`. If a computed entry is a path,
-all three refuse the whole request at run time.
+In standalone iOS and macOS apps, `share(files=["app:/data/words.csv"])` sends a copy named
+`words.csv`. Grant `fs.read app:/data/words.csv` in app.json and write the file
+before sharing. You can share up to 20 regular files under `app:/data/`,
+`app:/cache/` or `app:/tmp/`, up to 16 MiB in all. A missing or ungranted file
+keeps the sheet closed. Android shares pictures only in `files=`. Use
+`if page.canShareFiles` to offer text elsewhere.
 
 ## use: an app in several `.contract` files
 names: import, imports, export, exports, require, include, multiple files, several files, split, by platform, platform-specific file

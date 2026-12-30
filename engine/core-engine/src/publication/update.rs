@@ -65,16 +65,17 @@ impl<const SELECT: u32> Sites<SELECT> {
                 exact_scene::Table::Node as u32,
             ));
             let host = HostRow::update(node, row, children).map_err(fault)?;
+            let site = self.row_site(core, &host)?;
             if let Some(nav) = crate::native::with_bar::<SELECT, _>(next.nav.as_mut()) {
-                let site = self.site(core, host.row.id).ok_or("missing mounted site")?;
                 let update =
                     crate::native::Navigation::extract(node, &host.row, site.1, &self.plan, None)?;
                 nav.apply(node, update);
             }
-            if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-                next.dialogs.apply(node, self.dialog_entry(core, &host)?);
+            if self.has_dialogs() {
+                next.dialogs
+                    .apply(node, self.dialog_entry(core, &host, site.1)?);
             }
-            tables.items[at] = self.row(core, host, &mut tables.sides)?;
+            tables.items[at] = self.row_with_site(core, host, site, &mut tables.sides)?;
             self.keep_paint_order(node, &last.tables.sides, &mut tables.sides);
             core.table_work().count(|c| c.sites_projected += 1);
         }
@@ -175,12 +176,13 @@ impl<const SELECT: u32> Sites<SELECT> {
                 stand_in.extend(held.children.first().copied());
                 let host = HostRow::update(node, row.clone(), core::mem::take(&mut stand_in))
                     .map_err(fault)?;
+                let site = self.row_site(core, &host)?;
                 #[cfg(exact_native)]
                 let dialog = self
-                    .dialogs
-                    .then(|| self.dialog_entry(core, &host))
+                    .has_dialogs()
+                    .then(|| self.dialog_entry(core, &host, site.1))
                     .transpose()?;
-                let built = self.row(core, host, &mut fresh)?;
+                let built = self.row_with_site(core, host, site, &mut fresh)?;
                 stand_in = built.children;
                 let record = built.node;
                 #[cfg(exact_native)]
@@ -234,6 +236,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                     return Err("seeded: refused after the first rebuilt row".into());
                 }
             }
+            #[cfg(all(exact_native, exact_translate_math))]
+            self.settle_offsets(core, numbers, last, &mut fresh);
             let compared = last.tables.sides.diff_nodes(
                 &keys[..batch.len()],
                 self.stacking,

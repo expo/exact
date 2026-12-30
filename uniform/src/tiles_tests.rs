@@ -87,6 +87,16 @@ impl Window {
         }
     }
 
+    fn hide(&mut self) {
+        self.tiles.hide(&mut Textures {
+            next: &mut self.next,
+            aside: &mut self.aside,
+            takes: self.takes,
+            made: vec![],
+            sides: vec![],
+        });
+    }
+
     /// One refresh with node 5's content moved down. Gives the height of each tile drawn, and the
     /// frame if there was one.
     fn plan(&mut self, scrolled: i32) -> (Vec<u32>, Option<Frame>) {
@@ -207,6 +217,10 @@ fn clipper(node: u32, clip: (f32, f32, f32, f32), content: f32) -> Clipper {
 /// Boxes 40 high with 10 between them, in node 5, which scrolls and is as large as the screen,
 /// and `over` it.
 fn rows(count: usize, over: &[Drawing]) -> Page {
+    rows_in(640., count, over)
+}
+
+fn rows_in(height: f32, count: usize, over: &[Drawing]) -> Page {
     let row = |at| Drawing {
         rectangle: (8., at as f32 * 50., 200., 40.),
         within: Some(5),
@@ -214,7 +228,7 @@ fn rows(count: usize, over: &[Drawing]) -> Page {
     };
     let mut drawings: Vec<_> = (0..count).map(row).collect();
     drawings.extend_from_slice(over);
-    let list = clipper(5, (0., 0., 256., 640.), count as f32 * 50.);
+    let list = clipper(5, (0., 0., 256., height), count as f32 * 50.);
     lower(
         &drawings,
         &[list],
@@ -309,6 +323,35 @@ fn a_scroller_with_edges_between_two_pixels_is_a_layer() {
     assert_eq!(still.tiles.iter().find(off), None);
 }
 
+/// The layout rounds to a 64th of a point, here to 256.014 pixels on a screen of 256.
+#[test]
+fn a_row_a_hair_wider_than_the_screen_is_in_one_column_of_tiles() {
+    let (scale, width) = (2.4375, 105.03125);
+    let row = |at| Drawing {
+        rectangle: (0., at as f32 * 50., width, 40.),
+        within: Some(5),
+        ..boxed(filled())
+    };
+    let page = lower(
+        &(0..40).map(row).collect::<Vec<_>>(),
+        &[clipper(5, (0., 0., width, 640. / scale), 2000.)],
+        &Pictures::default(),
+        &Vectors::default(),
+        Scheme::Light,
+        scale,
+    );
+    let mut window = Window::new(&page.unwrap());
+    assert_eq!(window.plan(0).0, [TILE as u32; 4]);
+    window.done();
+    window.rest(-10);
+    let tiles = &window.layers[0].tiles;
+    assert!(
+        tiles
+            .iter()
+            .all(|tile| (tile.edges[0], tile.edges[2]) == (0, 256))
+    );
+}
+
 #[test]
 fn a_host_is_told_which_layers_show_a_scroller() {
     let row = |at: f32, within| Drawing {
@@ -377,6 +420,29 @@ fn a_steady_scroll_draws_one_tile_at_a_time_before_it_shows() {
 }
 
 #[test]
+fn a_packed_renderer_writes_the_places_of_all_tiles_before_the_first_pass() {
+    let page = rows(100, &[]);
+    let mut window = Window::new(&page);
+    let renderer = Renderer::new(ShaderKey([0; 32]), Format::Rgba8Unorm, 1);
+    window.tiles = Tiles::new(renderer.packed());
+    window.tiles.show(&page).unwrap();
+    let (drawn, frame) = window.plan(0);
+    let commands = frame.expect("a frame").commands;
+    let is_pass = |command: &Command| matches!(command, Command::BeginRenderPass(_));
+    let passes = commands
+        .split_at(commands.iter().position(is_pass).unwrap())
+        .1;
+    let writes = |command: &Command| matches!(command, Command::WriteBuffer { .. });
+    assert!(!passes.iter().any(writes));
+    let places = passes.iter().filter_map(|command| match command {
+        Command::SetBindGroupOffsets(0, _, from) => Some(from[0]),
+        _ => None,
+    });
+    assert!(drawn.len() > 2);
+    assert_eq!(places.collect::<HashSet<_>>().len(), drawn.len());
+}
+
+#[test]
 fn a_page_shown_again_draws_the_tiles_that_differ() {
     let mut page = rows(100, &[]);
     let mut window = Window::new(&page);
@@ -405,6 +471,30 @@ fn a_page_shown_again_draws_the_tiles_that_differ() {
 }
 
 #[test]
+fn a_list_that_the_keyboard_shortens_keeps_its_tiles() {
+    let mut window = Window::new(&rows(100, &[]));
+    window.rest(0);
+    let drawn = |window: &mut Window, height| {
+        window.tiles.show(&rows_in(height, 100, &[])).unwrap();
+        window.rest(0)
+    };
+    for step in 1..=30 {
+        assert_eq!(drawn(&mut window, 640. - step as f32 * 10.), 0, "{step}");
+    }
+    for step in 1..=30 {
+        drawn(&mut window, 340. + step as f32 * 10.);
+    }
+    let long = |window: &Window| {
+        let [_, top, _, bottom] = window.layers[0].tiles[0].edges;
+        bottom - top
+    };
+    assert_eq!(long(&window), TILE);
+    // Less than half as long as a tile.
+    drawn(&mut window, 70.);
+    assert_eq!(long(&window), 70);
+}
+
+#[test]
 fn a_tile_that_the_system_took_is_drawn_again() {
     for takes in [false, true] {
         let mut window = Window::new(&rows(100, &[]));
@@ -423,6 +513,25 @@ fn a_tile_that_the_system_took_is_drawn_again() {
             .sum();
         assert_eq!(drawn > 0, takes);
         assert!(window.textures - window.aside.len() <= 5);
+    }
+}
+
+#[test]
+fn a_page_that_is_hidden_holds_no_memory_and_shows_the_same_afterwards() {
+    for takes in [false, true] {
+        let mut window = Window::new(&rows(100, &[]));
+        window.takes = takes;
+        window.rest(0);
+        let tiles = |window: &Window| {
+            let tiles = window.layers[0].tiles.iter();
+            tiles.map(|tile| (tile.at, tile.edges)).collect::<Vec<_>>()
+        };
+        let before = tiles(&window);
+        window.hide();
+        window.hide();
+        assert_eq!(window.aside.len(), window.textures);
+        assert_eq!(window.rest(0) > 0, takes);
+        assert_eq!(tiles(&window), before);
     }
 }
 
@@ -678,6 +787,42 @@ fn a_picture_is_kept_until_the_tiles_near_the_screen_show_it() {
     assert!(!window.busy);
     window.rest(-TILE);
     assert!(window.pictures <= 2);
+}
+
+#[test]
+fn a_page_at_rest_lets_go_of_the_pictures_in_its_tiles() {
+    let mut window = Window::new(&album(40));
+    window.plan(0);
+    // Not while a tile waits for one.
+    assert!(window.tiles.forget().commands.is_empty());
+    window.rest(0);
+    window.tiles.show(&album(40)).unwrap();
+    window.rest(0);
+
+    let kept = window.pictures;
+    let frame = window.tiles.forget();
+    let [made, ended] = pictures::made(&frame);
+    assert_eq!((made, ended), (0, kept));
+    window.submit(&frame);
+    window.pictures = 0;
+    // What shows is drawn already.
+    let (drawn, _) = window.plan(0);
+    assert!(drawn.is_empty() && window.wanted.is_empty());
+    assert!(window.tiles.forget().commands.is_empty());
+}
+
+#[test]
+fn a_page_that_is_cleared_lets_go_of_its_pictures() {
+    let mut window = Window::new(&album(40));
+    window.plan(0);
+    for key in &window.wanted {
+        window.tiles.give(*key, key.resample(&halves(4, 2)));
+    }
+    window.plan(0);
+    assert!(window.pictures > 0);
+    window.tiles.clear();
+    let frame = window.tiles.forget();
+    assert_eq!(pictures::made(&frame), [0, window.pictures]);
 }
 
 /// Such a host keeps no tile that is scrolled away, and a scroll back draws it without making its

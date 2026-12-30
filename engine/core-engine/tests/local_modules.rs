@@ -11,7 +11,9 @@ use exact_plan::{Plan, Value};
 use exact_scene::{Acknowledgement, NativeEvent, NativeViewData, Snapshot, Target};
 use std::fs;
 
+mod restart;
 mod shared_reads;
+mod slots;
 
 struct Fixed;
 impl StyledPlatform for Fixed {
@@ -49,6 +51,16 @@ component App:
 }
 
 fn boot_with_source(contract: &str) -> (Plan, CoreEngine, Snapshot) {
+    let plan = module_plan(contract);
+    let (engine, snapshot) = boot_plan(&plan);
+    (plan, engine, snapshot)
+}
+
+fn module_plan(contract: &str) -> Plan {
+    module_plan_with_view(contract, "")
+}
+
+fn module_plan_with_view(contract: &str, members: &str) -> Plan {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
     let module = root.join("modules/meter");
@@ -82,15 +94,15 @@ module:
     event changed(sample: Sample)
     event cleared()
     command flash(times: number) once
-"#,
+"#
+        .to_owned()
+            + members,
     )
     .unwrap();
     let source = root.join("app.contract");
     fs::write(&source, contract).unwrap();
     let plan = contract::compile_path(&source).unwrap();
-    let plan = Plan::decode(&plan.encode()).unwrap();
-    let (engine, snapshot) = boot_plan(&plan);
-    (plan, engine, snapshot)
+    Plan::decode(&plan.encode()).unwrap()
 }
 
 fn boot_plan(plan: &Plan) -> (CoreEngine, Snapshot) {

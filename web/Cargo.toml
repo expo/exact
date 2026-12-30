@@ -3,9 +3,11 @@ name = "exact-static-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+autotests = false
 description = "Static Contract routes as documents and scoped fragments"
 
 [features]
+worker-counts = []
 packed-toolchain = ["dep:exact-toolchain"]
 
 [dependencies]
@@ -27,6 +29,7 @@ contract-lower = { path = "../contract/lower" }
 contract-syntax = { path = "../contract/syntax" }
 contract-types = { path = "../contract/types" }
 exact-forma = { path = "../forma" }
+exact-grants = { path = "../grants" }
 exact-diag = { path = "../diag" }
 exact-op = { path = "../cli/op" }
 exact-core-engine = { path = "../engine/core-engine", features = ["ssr"] }
@@ -40,6 +43,7 @@ exact-kernel-style = { path = "../kernel/style" }
 exact-motion = { path = "../motion" }
 exact-module-schema = { path = "../modules/schema" }
 exact-js-ts-build = { path = "../js/ts-build" }
+exact-library-build = { path = "../app-library/build" }
 exact-pkg-clipboard = { path = "../modules/packages/clipboard" }
 exact-plan = { path = "../plan" }
 exact-plan-analysis = { path = "../plan/analysis" }
@@ -57,32 +61,24 @@ oxc_parser.workspace = true
 oxc_semantic.workspace = true
 oxc_span.workspace = true
 brotlic = "0.8.4"
+# The same release as the one `skera` trims with.
+read-fonts = { version = "0.47", default-features = false, features = ["std"] }
+skera = { version = "0.10", default-features = false }
 cssparser = { version = "0.37.0", default-features = false }
 exact-session-host = { path = "../session/host" }
 exact-delivery = { path = "../delivery" }
 tempfile = "3"
 wasmparser = { version = "=0.228.0", default-features = false, features = ["std", "validate"] }
 
-# These suites also run in the library tests with their shared record reader.
+# One program, so one link and one copy of the engine on disk. `events` stays apart
+# because it compiles product files whose `crate::` paths name their own root.
 [[test]]
-name = "routed_items"
-path = "tests/support/routed_items-test.rs"
+name = "all"
+path = "tests/all.rs"
 
 [[test]]
-name = "sources-requests"
-path = "tests/support/sources-requests-test.rs"
-
-[[test]]
-name = "source_state"
-path = "tests/support/source_state-test.rs"
-
-[[test]]
-name = "state_inputs"
-path = "tests/support/state_inputs-test.rs"
-
-[[test]]
-name = "wprops"
-path = "tests/support/wprops-test.rs"
+name = "events"
+path = "tests/events.rs"
 
 [dev-dependencies]
 brotli = "9"

@@ -1,8 +1,8 @@
-check = "cargo test -p exact-apple-tool --test product_paths device_products_reuse_checkout_catalogue -- --ignored --exact --nocapture"
+check = "cargo test -p exact-apple-tool --lib --test product_paths -- --ignored --exact --nocapture --test-threads=1 build::catalogue::publication_tests::catalogue_keeps_an_unkeyed_compiler_environment_read_private build::catalogue::tests::capture_reuse_catalogue device_products_reuse_checkout_catalogue"
 
 builds = "Isolated checkouts restore the publisher’s device catalogue and build six edited base archives in a private clone of the machine store."
 
-exclusive = ["build:apple-catalogue"]
+exclusive = ["build:apple-catalogue", "cache:apple-catalogue-fixtures"]
 
 prebuilt = ["cache:apple-device"]
 
@@ -17,4 +17,4 @@ paths = ["apple", "engine", "scene", "kernel", "plan", "contract", "apps/hello",
 
 requires = ["xcrun --sdk iphoneos --show-sdk-path"]
 
-reason = "The publisher’s device catalogue restores all 42 archives without compiling one. After a carrier edit, six of seven base archives compile and all seven restore byte for byte in another checkout. The hostless input-key check covers all 42 invalidation decisions. Missing seed keys make this check unavailable."
+reason = "An undeclared compiler environment read keeps an archive private. The base archives restore byte for byte. The publisher’s device catalogue restores all 50 archives without compiling one. After a carrier edit, six of seven base archives compile and all seven restore byte for byte in another checkout. The hostless input-key check covers all 50 invalidation decisions. Missing seed keys make this check unavailable."

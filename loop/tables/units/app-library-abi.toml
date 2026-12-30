@@ -1,0 +1,7 @@
+check = "cargo test -p exact-library-abi"
+measured_ms = 183
+budget_ms = 400
+readings_ms = [159, 183, 170, 156, 168]
+gate = true
+package = "exact-library-abi"
+reason = "The Rust types of the C header compile. The tests of app-library compare their layout."

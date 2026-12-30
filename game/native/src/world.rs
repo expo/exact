@@ -495,6 +495,9 @@ impl World {
                 session.devices(bindings)?;
             }
         }
+        if session.device_bindings().is_some() {
+            session.host_shake(false)?;
+        }
         let summary = Summary {
             display: display.describe(),
             ..Summary::default()

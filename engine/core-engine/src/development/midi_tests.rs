@@ -59,6 +59,8 @@ component App:
     clock = ""
   action send:
     out = "synth"
+  action other:
+    clock = "alt"
   sequence click when playing:
     play([Track(beats={beats}, loops=0, offset=0, output="synth", steps=steps)], bpm=tempo, from=from, clock=clock, clockOut=out)
   view:
@@ -76,6 +78,7 @@ component App:
       button "g" press=send testId="send"
       button "h" press=hold testId="hold"
       button "i" press=add testId="add"
+      button "j" press=other testId="other"
 "#
     );
     write("app.contract", source.as_bytes());
@@ -193,6 +196,29 @@ fn a_clock_continues_where_it_stopped_or_at_a_song_position() {
     assert!(engine
         .sent_midi("synth", &ON, Some(played(&engine)[2]))
         .unwrap());
+}
+
+/// A sequence that changes `clock=` waits for the new input, and hears the old one no more.
+#[test]
+fn another_clock_takes_the_sequence_over() {
+    let (_dir, app) = compile(1., 0., BEAT);
+    for start in [false, true] {
+        let mut engine = open(&app, &["toggle"]);
+        let inputs = ["clk".to_string(), "alt".to_string()];
+        engine.prefer_midi(None, Some(&inputs), None).unwrap();
+        if start {
+            hear(&mut engine, &[0xfa]);
+            assert_eq!(shows(&engine), "playing ");
+        }
+        advance(&mut engine, 100.);
+        assert_eq!(press(&mut engine, "other"), Verdict::Accepted);
+        assert_eq!(shows(&engine), "waiting ");
+        let mut hear = |input| engine.deliver_midi(input, &[(0., vec![0xfa])]);
+        assert!(hear("clk").unwrap_err().contains("No sequence follows"));
+        hear("alt").unwrap();
+        assert_eq!(shows(&engine), "playing ");
+        assert_eq!(starts(&engine).last(), Some(&100.));
+    }
 }
 
 /// Start is stamped before its delivery, and the beat on it still plays.

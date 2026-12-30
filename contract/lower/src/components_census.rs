@@ -136,14 +136,11 @@ impl FramingCensus {
         c.context_counts.clear();
         for &(_, ctx, bad_kind) in entries {
             let label = match (ctx, bad_kind) {
-                (Some(ctx), _) => match ctx.suffix() {
-                    "" => "default",
-                    suffix => suffix,
-                },
-                (None, Some(kind)) => kind,
-                (None, None) => "tainted",
+                (Some(ctx), _) if ctx == ContextKey::default() => "default".to_owned(),
+                (Some(ctx), _) => ctx.def_name(""),
+                (None, kind) => kind.unwrap_or("tainted").to_owned(),
             };
-            *c.context_counts.entry(label.to_owned()).or_default() += 1;
+            *c.context_counts.entry(label).or_default() += 1;
         }
     }
 

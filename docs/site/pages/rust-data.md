@@ -8,7 +8,7 @@ There are two forms, and an app uses one of them:
 | --- | --- | --- |
 | Rust runs | Once, before you build | Each time the app asks |
 | Arguments | Known when you build | Any value, such as a page number |
-| Web | Yes | No |
+| Web | Yes | Beside `app.ts`, in [trusted browser sources](../../@main/web/DATA.md#send-the-parts-from-rust) |
 | iOS | Yes, from a clone | Yes, from a clone |
 | Linux | Yes | Yes |
 | macOS | No | Yes, from a clone |
@@ -136,7 +136,7 @@ Commit `rust/answers.json`. Run the tool again after you change the crate, its n
 
 - The crate is one file, `rust/src/lib.rs`, that uses only the standard library and the two Exact crates. It cannot read a file, the clock or the network.
 - Every `resource` that Rust answers needs arguments that are known when you build.
-- The app has no `app.ts`: a crate in `rust/` cannot share the app with one.
+- The app has no `app.ts`: a crate in `rust/` with saved answers cannot share the app with one.
 - A saved file holds up to 1,024 answers and 16 MiB.
 
 ## Live queries
@@ -244,9 +244,19 @@ test "the next page brings new titles":
 
 `exact test` compiles the crate first, so the first run is slow. On a Mac with Xcode, use the CLI built from the same checkout as your crates. Run `exact build macos` or `exact build ios --sdk simulator`. For an iOS device, build with `exact build ios --sdk device --unsigned` and sign the bundle separately. Rebuild after editing Rust. Each window runs the queries on its own worker and keeps the same data source as the page changes.
 
-For Android, run `exact build android` from a checkout on macOS or Linux. Use that same checkout for the two Exact dependencies. Rebuild the APK after editing Rust. You can declare `surfaces` in `app.json` and call a local module from a resource or mutation in the same app.
+For Android, run `exact build android` from a checkout on macOS or Linux. Use that same checkout for the two Exact dependencies. Rebuild the APK after editing Rust. You can declare `surfaces` in `app.json`.
 
-Use this path for resource queries in an app without a collection or signed updates. On iOS and macOS, leave out local module calls. Leave out `app.ts`, `app.ibc` and `host.macos.store`. A prebuilt host cannot link the crate, so `exact dev ios` builds a standalone app from the checkout. You can use HTTP resources and mutations alongside live queries. A mutation cannot call the Rust data source.
+Use this path for resource queries in an app without a collection or signed updates. Leave out `app.ts`, `app.ibc` and `host.macos.store`. A prebuilt host cannot link the crate, so `exact dev ios` builds a standalone app from the checkout. You can use HTTP resources and mutations alongside live queries. A mutation cannot call the Rust data source.
+
+On iOS, macOS and Android, a resource or mutation can also call [a local module](../../@main/modules/AUTHORING.md). For example, run `exact module new meter`, add `use read from "local/meter"` above `type Article`, and add `mutation answer as shape string` inside `App`. Replace the reader’s `next` action to ask the module for a reading and Rust for the next page.
+
+```text
+  action next:
+    send answer = read()
+    page = page + 1
+```
+
+On Linux, leave out local modules when using live queries. Windows needs an `app.ts` export or a local module in place of the live Rust query.
 
 To build for Linux, point both crates at the same Linux SDK, as [Caltrain](caltrain.md#build-for-linux) does.
 
@@ -256,11 +266,13 @@ To build for Linux, point both crates at the same Linux SDK, as [Caltrain](caltr
 
 - **iOS and Linux** show the drawing. On iOS, an app that draws a canvas cannot send HTTP requests yet.
 - **Android** shows only the elements inside the `canvas`. Put there what a person must be able to read.
-- **macOS** cannot show a canvas, so `exact check macos` refuses the app.
+- **macOS** cannot show a canvas drawn by `data/`, so `exact check macos` refuses an app with `export_draw!`.
 
 On iOS, the type in `export_draw!` must match the type in `export!`. Exact links the crate once and makes a separate `DataSource` for each worker. Pass what the drawing needs as arguments of its surface because the drawing worker and the query worker share no fields.
 
-On iOS, a canvas that a shader draws shows only the elements inside it. The app then builds only if `draw_2d` draws another of its canvases.
+On iOS, a canvas whose surface is missing from `canvas_surfaces` shows only the elements inside it. The app then builds only if `draw_2d` draws another of its canvases.
+
+A [shader canvas](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader` needs no entry in `canvas_surfaces` and no `export_draw!`. Android draws it, and iOS and macOS draw it as a still picture. On all three, `exact check` refuses the app if it also has a canvas for `draw_2d`.
 
 ### Use other crates
 
@@ -311,7 +323,7 @@ For `exact test`, Exact looks in `data/src/lib.rs` for one line that starts with
 data-source = "feeds::Reader"
 ```
 
-The standalone iOS and Android builds take the type from `logic/src/lib.rs`. If you also name it in `Cargo.toml`, the two paths must agree. For a source with state, use `default()` in the export.
+The standalone iOS, macOS and Android builds take the type from `logic/src/lib.rs`. If you also name it in `Cargo.toml`, the two paths must agree. For a source with state, use `default()` in the export.
 
 ```rust
 exact_logic_abi::export!(reader_data::feeds::Reader, reader_data::feeds::Reader::default());
@@ -465,7 +477,7 @@ impl DataSource for Notes {
 
 ## What a query can do
 
-- **Exact calls `answer`, which calls `query` unless you implement it,** `grants` for [secrets](#keep-a-secret), and `native` once for [wakes](#show-values-as-they-arrive). The `DataSource` trait has other methods, and Exact calls only `parse` among them, after a [storage request](#read-and-write-files). Any other request in `Answer::Later` fails the query.
+- **Exact calls `answer`, which calls `query` unless you implement it,** `grants` for [secrets](#keep-a-secret), and `native` once for [wakes](#show-values-as-they-arrive). The `DataSource` trait has other methods, and Exact calls only `parse` among them, after a [storage request](#read-and-write-files). Any other request in `Answer::Later` fails the query. The web differs: a source beside `app.ts` [can make HTTP requests and send app files](../../@main/web/DATA.md#send-the-parts-from-rust), and has no wakes, secrets or storage requests.
 - **A query returns when it is done.** There is no `async` form. A slow one delays the queries after it, and the screen stays responsive.
 - **An error becomes the resource's `Failed` case.** Return `DataError::BadArguments` for a wrong argument. Avoid panics in a query.
 

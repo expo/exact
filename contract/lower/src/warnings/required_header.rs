@@ -343,6 +343,12 @@ fn bar(
     if suppressed(attrs, styles) {
         return refuse("it can be hidden, or it draws itself with `appearance`");
     }
+    if let Some(span) = header_bar::page_select(children, styles) {
+        return Err((
+            span,
+            "a select with `optgroup` or `multiple` belongs below the header".into(),
+        ));
+    }
     match routeless_header::headings(children, styles) {
         Some(1) => Ok(()),
         Some(0) if header_bar::untitled(header, styles) => Ok(()),

@@ -376,6 +376,46 @@ fn seeded_links_dispatch_only_current_web_activations_to_the_window() {
     links_dispatch(reader::Documents::default());
 }
 
+#[cfg(feature = "reader")]
+#[test]
+fn seeded_an_action_opens_the_browser_even_as_it_closes_the_window() {
+    let plan = contract::compile(
+        r#"component App:
+  action help:
+    openURL("https://help.example/")
+    close()
+  view:
+    column:
+      button "Help" press=help testId="help"
+      iframe "data:text/html,Mail" sandbox="" height=60
+"#,
+    )
+    .unwrap();
+    let links = api::window_links(&plan);
+    let host = Host::boot_product(plan, "/", (), (), (320, 180), links).unwrap();
+    let press = Action::Press(target(&host, "help"));
+    let (send, opened) = mpsc::channel();
+    let actions = [Action::Presented(1), press, Action::End];
+    let frames = worker_frames(Options::default(), actions, |mut channels| {
+        channels.open_web = Box::new(move |url| send.send(url).unwrap());
+        drive::<false, _>(
+            host,
+            Interactions::default(),
+            HashMap::new(),
+            api::Images::default(),
+            16.,
+            Instant::now(),
+            channels,
+            #[cfg(feature = "signed-live")]
+            None,
+        )
+    })
+    .unwrap();
+    assert!(frames.iter().any(|frame| frame.closes));
+    let opened: Vec<_> = opened.try_iter().collect();
+    assert_eq!(opened, ["https://help.example/"]);
+}
+
 fn links_dispatch(pages: impl crate::Http + 'static) {
     let plan = contract::compile(
         r#"routes nav:
@@ -1128,6 +1168,8 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
     let fixed = Fixed::new();
     root.set_child(Some(&fixed));
     WindowState {
+        #[cfg(feature = "uniform")]
+        stages: uniform::Stages::new(uniform::Stage::new("test", &gtk4::ScrolledWindow::new())),
         #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
         projected: canvas::Display::new(unbounded().0, false),
         #[cfg(feature = "transfers")]

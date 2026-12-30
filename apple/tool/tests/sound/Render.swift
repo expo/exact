@@ -3,8 +3,9 @@ import AVFAudio
 import Foundation
 
 #if os(iOS)
+  import AVFoundation
   import UIKit
-  let soundSession = (playback: true, mixes: true)
+  let soundSession = (playback: true, mixes: !CommandLine.arguments.contains("exclusive"))
 #endif
 
 final class Clock: @unchecked Sendable {
@@ -68,16 +69,26 @@ struct Render {
     device.slice = { _ in 5 }
     // Without a device a node's time is where the next slice begins.
     device.heard = { _ in clock.now + clock.latency }
-    device.start = { engine in
-      clock.starts += 1
-      if clock.refuses { throw CocoaError(.featureUnsupported) }
+    @Sendable func startOffline(_ engine: AVAudioEngine) throws {
       let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
       if !engine.isInManualRenderingMode {
         try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: frames)
       }
       try engine.start()
     }
-    let player = SoundPlayer(device: device) { dir.appendingPathComponent($0) }
+    device.start = { engine in
+      clock.starts += 1
+      if clock.refuses { throw CocoaError(.featureUnsupported) }
+      try startOffline(engine)
+    }
+    let decode = DispatchSemaphore(value: 0)
+    let player = SoundPlayer(device: device) { name in
+      if name == "waiting.wav" {
+        guard decode.wait(timeout: .now() + 10) == .success else { return nil }
+        return dir.appendingPathComponent("click.wav")
+      }
+      return dir.appendingPathComponent(name)
+    }
 
     var left: [Float] = []
     var right: [Float] = []
@@ -279,8 +290,177 @@ struct Render {
       }
       let session = AVAudioSession.sharedInstance()
       check(
-        session.category == .playback && session.categoryOptions.contains(.mixWithOthers),
+        session.category == .playback
+          && session.categoryOptions.contains(.mixWithOthers) == soundSession.mixes,
         "the session follows app.json, not \(session.category.rawValue)")
+      func chime(_ id: UInt64) throws -> Int {
+        let start = left.count
+        player.send([.play(id: id, src: "click.wav", at: clock.now, values: even, ambient: true)])
+        try render(100)
+        return onsets(from: start).count
+      }
+      let first = try chime(60)
+      check(first == 1 && session.category == .ambient, "an idle player mixes the chime")
+      player.send([.play(id: 61, src: "loop.wav", at: clock.now, values: even, looped: true)])
+      try render(100)
+      check(sounds() && session.category == .playback, "a warm engine raises playback")
+      let peak = left.count
+      _ = try chime(62)
+      check(
+        sounds() && session.category == .playback && left[peak...].max()! < 0.4,
+        "the chime cannot join or silence an instrument")
+      player.send([.end(id: 61, at: clock.now)])
+      try render(100)
+      let warm = clock.starts
+      let last = try chime(63)
+      check(
+        clock.starts - warm == (soundSession.mixes ? 0 : 1),
+        "only an exclusive session stops its engine for deactivation")
+      check(last == 1 && session.category == .ambient, "the next chime follows the switch")
+      player.send([
+        .play(id: 64, src: "loop.wav", at: clock.now, values: even, looped: true, ambient: true)
+      ])
+      try render(100)
+      check(sounds(), "an ambient loop sounds before an instrument starts")
+      player.send([.play(id: 65, src: "click.wav", at: clock.now, values: even)])
+      try render(100)
+      check(!sounds() && session.category == .playback, "the chime ends before playback")
+      func hit(_ id: UInt64, _ delay: Double, ambient: Bool = false) -> SoundOperation {
+        .play(id: id, src: "click.wav", at: clock.now + delay, values: even, ambient: ambient)
+      }
+      // Preparation can already have put the second hit on a node.
+      for earlierFirst in [false, true] {
+        start = left.count
+        let early = hit(70, 200, ambient: true)
+        let later = hit(71, 400)
+        player.send([earlierFirst ? early : later])
+        try render(50)
+        player.send([earlierFirst ? later : early])
+        try render(160)
+        let earlyHits = onsets(from: start)
+        check(
+          earlyHits.count == 1 && abs(earlyHits[0] - 200) < 3 && session.category == .ambient,
+          "a chime finishes before the instrument starts: \(earlyHits)")
+        try render(290)
+        let both = onsets(from: start)
+        check(
+          both.count == 2 && abs(both[1] - 400) < 3 && session.category == .playback,
+          "the instrument keeps its start: \(both)")
+      }
+
+      for chimeFirst in [true, false] {
+        let delay = chimeFirst ? 0.0 : 100.0
+        let pair = [hit(72, delay, ambient: true), hit(73, delay)]
+        let before = clock.starts
+        start = left.count
+        player.send(chimeFirst ? pair : pair.reversed())
+        try render(200)
+        check(
+          clock.starts == before && onsets(from: start).count == 1 && left[start...].max()! < 0.4
+            && session.category == .playback, "only the instrument plays at a tie")
+      }
+
+      // A chime loses a tie even when only its file has loaded.
+      start = left.count
+      player.send([
+        hit(84, 0, ambient: true),
+        .play(id: 85, src: "waiting.wav", at: clock.now, values: even),
+      ])
+      try render(40)
+      check(onsets(from: start).isEmpty, "an instrument waiting for its file wins a tie")
+      player.send([.end(id: 85, at: clock.now)])
+
+      // Both chimes wait for the same file. Only the first falls inside the instrument.
+      start = left.count
+      func waiting(_ id: UInt64, _ delay: Double) -> SoundOperation {
+        .play(id: id, src: "waiting.wav", at: clock.now + delay, values: even, ambient: true)
+      }
+      player.send([
+        waiting(74, 10), waiting(75, 200), hit(76, 0), .end(id: 76, at: clock.now + 40),
+      ])
+      try render(60)
+      decode.signal()
+      func waitForFile(_ src: String, in player: SoundPlayer) {
+        let limit = Date() + 10
+        while player.queue.sync(execute: { !player.readyToPlay(src) }) && Date() < limit {
+          usleep(1000)
+        }
+        check(player.queue.sync { player.readyToPlay(src) }, "decoded \(src)")
+      }
+      waitForFile("waiting.wav", in: player)
+      try render(240)
+      let delayed = onsets(from: start)
+      check(
+        delayed.count == 2 && abs(delayed[1] - 200) < 3,
+        "only the later chime survives a late decode: \(delayed)")
+
+      player.send([hit(83, 0)])
+      try render(100)
+      var peerDevice = device
+      let peerTime = clock.now
+      peerDevice.now = { peerTime }
+      peerDevice.start = startOffline
+      let peer = SoundPlayer(device: peerDevice) { dir.appendingPathComponent($0) }
+      peer.send([.play(id: 1, src: "loop.wav", at: clock.now, values: even, looped: true)])
+      waitForFile("loop.wav", in: peer)
+      check(peer.queue.sync { peer.engine?.isRunning == true }, "another player opened")
+      let together = try chime(81)
+      check(together == 0 && session.category == .playback, "another player holds playback")
+      peer.close()
+      peer.queue.sync {}
+      let alone = try chime(82)
+      check(alone == 1 && session.category == .ambient, "the other player released playback")
+
+      try wav("chapter.wav", 2, in: dir) { _ in 0 }
+      // A playing video or chapter can take the exact settings of a short sound.
+      for file in ["clip.mp4", "chapter.wav"] {
+        player.send([hit(79, 0)])
+        try render(100)
+        let item = AVPlayerItem(url: dir.appendingPathComponent(file))
+        let medium = AVQueuePlayer()
+        let repeated = AVPlayerLooper(player: medium, templateItem: item)
+        if file == "clip.mp4" {
+          try session.setCategory(.playback, options: soundSession.mixes ? .mixWithOthers : [])
+          try session.setActive(true)
+        } else {
+          try activateSoundSession(longForm: true)
+        }
+        medium.play()
+        let until = Date() + 10
+        while medium.timeControlStatus != .playing && Date() < until {
+          _ = RunLoop.main.run(mode: .default, before: Date() + 0.05)
+        }
+        check(medium.timeControlStatus == .playing, "\(file) starts")
+        let during = try chime(80)
+        check(during == 0 && session.category == .playback, "a chime leaves \(file) playing")
+        if file == "clip.mp4" {
+          let second = SoundPlayer(device: peerDevice) { dir.appendingPathComponent($0) }
+          second.send([.play(id: 1, src: "click.wav", at: peerTime, values: even, ambient: true)])
+          waitForFile("click.wav", in: second)
+          check(session.category == .playback, "a new player leaves existing video on playback")
+          second.close()
+        }
+        medium.pause()
+        repeated.disableLooping()
+      }
+
+      try session.setCategory(.ambient, mode: .moviePlayback, options: [])
+      let reset = try chime(77)
+      check(reset == 1 && session.mode == .default, "a chime uses the default mode")
+      for reason: AVAudioSession.RouteChangeReason in [.categoryChange, .newDeviceAvailable] {
+        try session.setCategory(.ambient, mode: .default)
+        player.send([hit(78, 0)])
+        try render(100)
+        check(session.category == .playback, "the instrument raised playback")
+        center.post(
+          name: AVAudioSession.routeChangeNotification, object: session,
+          userInfo: [AVAudioSessionRouteChangeReasonKey: reason.rawValue])
+        let afterChange = try chime(79)
+        check(
+          afterChange == 0 && session.category == .playback,
+          "a chime leaves an external change alone: \(reason)")
+      }
+      try render(5500)
       for (lose, regain) in [
         ({ interrupt(.began) }, { interrupt(.ended) }),
         (

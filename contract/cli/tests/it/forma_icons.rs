@@ -52,7 +52,17 @@ fn a_literal_icon_is_written_as_its_source_form() {
         "literal",
         "\"ios\": {}, \"web\": {}",
         "  icon.reply = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n  icon.unused = icon(sf \"star\", svg \"icons/reply.svg\")\n",
-        &view("symbol:icon.reply"),
+        r#"component App:
+  view:
+    column:
+      image "symbol:icon.reply"
+      Photo(src="/a.png")
+      Photo(src="/b.png")
+component Photo(src: string):
+  view:
+    row:
+      image src
+"#,
     );
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     let form = "symbol:icon|bubble.left|0 -960 960 960|M760-200v-160H200Z|icons/reply.svg";
@@ -588,6 +598,26 @@ fn a_computed_source_keeps_every_icon_and_the_runner_resolves_it() {
         source("symbol:back"),
         exact_kernel_style::PropValue::Str("symbol:back".into())
     );
+}
+
+/// A `match` of literals keeps the icons its arms name, and warns of an SF Symbol in an arm.
+#[test]
+fn a_match_of_literals_keeps_only_the_icons_it_names() {
+    let design = "  icon.reply = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n  icon.unused = icon(sf \"star\", svg \"icons/two.svg\")\n";
+    let view = "component App\n  state name = some(\"x\")\n  view\n    image (match name { case some(_) => \"symbol:icon.reply\", case none => \"symbol:sf/flag.checkered\" }) alt=\"\"\n";
+    let path = app("match", "\"ios\": {}", design, view);
+    let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(plan.icons.len(), 1);
+    let path = app(
+        "match-web",
+        "\"ios\": {}, \"web\": {}",
+        "",
+        &view.replace("icon.reply", "add"),
+    );
+    let (plan, warnings) = contract::compile_path_all_warned(&path, false);
+    plan.unwrap_or_else(|e| panic!("{e:?}"));
+    let said: Vec<_> = warnings.iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(said, ["lower-symbol-platform"]);
 }
 
 /// a native button takes an icon token; a template that starts with other text keeps no icon;

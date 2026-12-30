@@ -356,6 +356,20 @@ pub extern "C" fn m_gp_register_dsl(node: f64, len: u32) -> u32 {
         .unwrap_or(0)
 }
 
+/// Update a declaration on the same node. The two UTF-8 texts share the input buffer.
+#[cfg(feature = "retune")]
+#[no_mangle]
+pub extern "C" fn m_gp_retune(node: f64, len: u32) -> u32 {
+    let Some(node) = codec::node_from_f64(node) else {
+        return 0;
+    };
+    let text = unsafe { IO.get(..len as usize) }.and_then(|bytes| std::str::from_utf8(bytes).ok());
+    let Some((from, to)) = text.and_then(|s| s.split_once('\0')) else {
+        return 0;
+    };
+    state().gestures.retune(node, from, to) as u32
+}
+
 /// Registers a horizontal swipe Gesture Program on `node`; returns `ProgramId` (`0` on refusal).
 #[no_mangle]
 pub extern "C" fn m_gp_register_swipe(
@@ -716,8 +730,8 @@ pub extern "C" fn m_order_sample(kind: u32, row: u32, x: f64, y: f64, now: f64) 
     }
     let out = unsafe { &mut OPS };
     out.clear();
-    if let Some([x, y]) = session.key_position() {
-        out.extend([0., 0., x, y, 1., 0.]);
+    if let Some((list, [x, y])) = session.key_position() {
+        out.extend([list as f64, 0., x, y, 1., 0.]);
     } else if let Some(v) = session.lifted_visual(engine) {
         out.extend([
             v.target_list_node as f64,

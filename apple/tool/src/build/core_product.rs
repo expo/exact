@@ -42,6 +42,7 @@ impl Own {
 #[derive(Default)]
 pub(super) struct Selected {
     pub(super) module_host: bool,
+    pub(super) embedded: bool,
     /// The module host stays on this machine ([`push_quick`]).
     pub(super) quick: bool,
     pub(super) account_files: bool,
@@ -195,9 +196,9 @@ impl Selected {
     pub(super) fn of(action: &BuildAction<'_>) -> Self {
         let (own, observed) = match action {
             BuildAction::ModuleHost(..) => (Some(Own::DynamicCore), false),
-            BuildAction::LinkPath { core: true, .. } | BuildAction::LinkSimulatorApp => {
-                (Some(Own::Core), false)
-            }
+            BuildAction::LinkPath { core: true, .. }
+            | BuildAction::SignPath { .. }
+            | BuildAction::LinkSimulatorApp => (Some(Own::Core), false),
             BuildAction::LinkOwn(own) => (Some(*own), false),
             BuildAction::LinkObserved(own) => (Some(*own), true),
             #[cfg(test)]
@@ -207,6 +208,7 @@ impl Selected {
         Self {
             own,
             module_host: matches!(action, BuildAction::ModuleHost(..)),
+            embedded: matches!(action, BuildAction::Embed { .. }),
             observed,
             stress_lab: own == Some(Own::Tier2),
             quick: matches!(action, BuildAction::ModuleHost(_, true)),
@@ -225,7 +227,7 @@ impl Selected {
 
     /// Whether the product builds on the incremental core.
     pub(super) fn is_core(&self) -> bool {
-        self.module_host || matches!(self.own, Some(Own::Core | Own::Tier2))
+        self.embedded || self.module_host || matches!(self.own, Some(Own::Core | Own::Tier2))
     }
 
     /// Whether the product links only its plan's record.
@@ -263,34 +265,39 @@ impl Selected {
         standalone: bool,
     ) -> std::result::Result<(), String> {
         self.select_vector_features(plan);
+        self.config.module_emissions = exact_core_plan::host_facts::foreground_events(plan);
         self.config.timer_delays = crate::selection::timer_delays(plan, self.config.any_expression);
         self.config.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
         self.config.button_hints = selection::control_hints(plan);
+        self.config.uikit.pointer_titles = selection::pointer_titles(plan);
         self.config.access_options = exact_core_plan::access_options(plan);
-        self.config.uikit.list_rotors = exact_core_plan::list_rotors(plan);
+        self.config.list_rotors = exact_core_plan::list_rotors(plan);
         self.config.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
+        self.config.focus_pairs = plan.reads_focus_pairs();
         self.config.uikit.access_disabled = selection::access_disabled(plan);
         self.config.show_picker = super::sharing::uses_show_picker(plan);
-        self.config.uikit.url_results = exact_apple_stamp::classify::url_results(plan);
-        reject_if!(standalone && self.own == Some(Own::Seed) && self.config.uikit.url_results =>
+        self.config.url_results = exact_apple_stamp::classify::url_results(plan);
+        reject_if!(standalone && self.own == Some(Own::Seed) && self.config.url_results =>
             "canOpenURL and openURL(url, id) require a UIKit archive with URL results. Build with core.".into());
         reject_if!(standalone && self.own == Some(Own::Seed) && self.config.show_picker =>
             "showPicker requires a per-app UIKit archive. Build with core instead of core-seed.".into());
         self.config.uikit.shared_elements = exact_core_plan::shared_elements(plan);
+        self.config.uikit.route_motion = exact_core_plan::page_motion::has_page_motion(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.uikit.date_metrics = per_app && exact_apple_stamp::kinds::date_button(plan);
-        self.config.uikit.button_metrics =
-            self.config.uikit.date_metrics || per_app && super::button_metrics::sized(plan);
+        self.config.uikit.checkbox = exact_core_plan::needs_checkbox(plan);
+        self.config.uikit.button_metrics = per_app
+            && (self.config.uikit.date_metrics
+                || self.config.uikit.checkbox
+                || exact_core_plan::needs_popup(plan)
+                || super::button_metrics::sized(plan));
         self.config.uikit.remote_tab_icons =
             per_app && exact_core_link::native_tabs(plan, true).remote_icons;
         self.config.playback =
             crate::admit::playback(plan, manifest, per_app).map_err(|(_, message)| message)?;
         self.config.clipboard_writer = super::clipboard::select(plan, manifest, standalone)?;
-        use exact_module_schema::local::{clipboard, sanitizes_clipboard};
-        self.config.clipboard_html = [clipboard::WRITE_HTML, clipboard::WRITE_PNG]
-            .into_iter()
-            .any(|call| sanitizes_clipboard(plan, call));
+        self.config.clipboard_html = native_views::local::needs_clipboard_sanitizer(plan);
         let tasks = manifest["background_tasks"].as_array();
         self.background_tasks =
             self.activity_presses || tasks.is_some_and(|entries| !entries.is_empty());
@@ -302,6 +309,14 @@ impl Selected {
             reject_if!(!standalone => message.into());
             self.config.wakelock = true;
         }
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_scene_capture(plan) {
+            reject_if!(!per_app => message.into());
+            self.config.uikit.scene_capture = true;
+        }
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_brightness(plan) {
+            reject_if!(!per_app => message.into());
+            self.config.uikit.brightness = true;
+        }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_sounds(plan) {
             reject_if!(!per_app => message.into());
             self.config.sounds = true;
@@ -309,6 +324,8 @@ impl Selected {
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_reader(plan) {
             reject_if!(!per_app => message.into());
             self.config.reader = true;
+            self.config.reader_fetch = !reader::illustrations(plan).is_empty();
+            self.config.reader_edges = exact_core_link::reader::covered(plan);
             self.config.reader_selection = exact_core_link::reader::selection(plan);
             self.config.reader_links = !reader::listeners(plan, EventKind::Navigate).is_empty();
             self.config.reader_place = !reader::listeners(plan, EventKind::Scroll).is_empty()
@@ -335,7 +352,7 @@ impl Selected {
         self.config.uikit.hatches = hatches;
         reject_if!(hatches && !per_app =>
             "UIKit element hatches require a per-app standalone UIKit archive".into());
-        let screen = self.config.wakelock || self.config.uikit.orientationlock;
+        let screen = self.config.screen_requests();
         if (!standalone || self.config.queries.is_none())
             && !self.config.uikit.remote_tab_icons
             && !self.config.playback.needs_own_app()
@@ -346,10 +363,12 @@ impl Selected {
             && !self.config.inline_atoms
             && !hatches
             && !(standalone && self.config.clipboard_writer)
-            && !(per_app && (self.config.show_picker || self.config.uikit.url_results))
+            && !(per_app && (self.config.show_picker || self.config.url_results))
             && !(standalone && self.config.geometry_observers)
-            && !(standalone && (self.config.list_selection || self.config.list_pins))
+            && !(standalone
+                && (self.config.list_selection || self.config.list_pins || self.config.list_strip))
             && !screen
+            && !self.config.uikit.scene_capture
             && !self.background_tasks
             && !self.config.sounds
             && !self.config.reader
@@ -359,6 +378,7 @@ impl Selected {
             && !(per_app && exact_core_plan::text_language(plan))
             && !(per_app && exact_core_plan::inset::inset_clip(plan))
             && !(per_app && exact_core_plan::text_size_limit(plan))
+            && !(per_app && exact_core_plan::decoration_ink(plan))
         {
             return Ok(());
         }
@@ -401,16 +421,27 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::popover_rect(plan);
         self.config.shared_labels =
             resident || self.is_dynamic_core() || selection::shared_labels(plan);
+        self.config.hover_look =
+            resident || self.is_dynamic_core() || exact_core_plan::hover_looks(plan);
         self.config.scroll_zoom =
             resident || self.is_dynamic_core() || exact_core_plan::max_zoom(plan);
         self.config.scroll_clip =
             resident || self.is_dynamic_core() || exact_core_plan::scroll_clip_margin(plan);
+        self.config.load_sizes =
+            self.links_every_reader(resident) || exact_core_plan::load_sizes(plan);
         self.config.box_edges = resident || self.is_dynamic_core() || selection::box_edges(plan);
+        self.config.box_transforms = !has_canvas
+            && (resident || self.is_dynamic_core() || exact_core_link::plan_uses_box_lists(plan));
+        self.config.image_fade =
+            resident || self.is_dynamic_core() || exact_core_plan::image_fade(plan);
         self.config.background_layers =
             resident || self.is_dynamic_core() || selection::background_layers(plan);
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
         self.config.pane_choice = resident || self.is_dynamic_core() || choice.is_some();
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);
+        self.config.glass_availability =
+            self.links_every_reader(resident) || selection::glass_availability(plan);
+        self.config.screen_turn = self.links_every_reader(resident) || selection::screen_turn(plan);
         self.config.uikit.resource_usage =
             self.links_every_reader(resident) || selection::resource_usage(plan);
         if has_canvas || origin {
@@ -422,6 +453,13 @@ impl Selected {
         reject_if!(!app_host && self.uses_local_provider(plan) =>
             "Local Swift providers require a standalone UIKit app".into());
         let standalone = app_host && !self.config.worlds;
+        self.config.list_strip = exact_core_plan::lists::uses_strip(plan);
+        if !app_host {
+            list_placement::check_unlinked(plan)?;
+        } else {
+            reject_if!(self.config.list_strip && (!standalone || matches!(self.own, Some(Own::Seed | Own::DynamicCore))) =>
+                exact_apple_stamp::classify::STRIP_REMEDY.into());
+        }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_pins(plan) {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.list_pins = true;
@@ -434,7 +472,9 @@ impl Selected {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.geometry_observers = true;
         }
-        if let Some((_, message)) = choice {
+        if let Some((_, message)) =
+            choice.or_else(|| exact_apple_stamp::classify::unlinked_sidebar(plan))
+        {
             reject_if!(!standalone => message.into());
         }
         self.select_app_providers(plan, manifest, standalone)
@@ -469,9 +509,14 @@ impl Selected {
         development_app: Option<&Path>,
     ) -> (bool, Option<SessionArchive>) {
         let dedicated = self.is_some() || dedicated_base;
-        let archive = plan
-            .filter(|_| !dedicated)
-            .and_then(|plan| SessionArchive::for_plan(plan, ibex_carrier, development_app));
+        let archive = plan.filter(|_| !dedicated).and_then(|plan| {
+            SessionArchive::for_plan_with_code(
+                plan,
+                ibex_carrier,
+                self.config.app_code,
+                development_app,
+            )
+        });
         (dedicated, archive)
     }
 
@@ -658,17 +703,25 @@ impl Selected {
         self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
         self.config.lossless_changes = exact_core_plan::lossless_changes(plan);
         self.config.shared_streams = exact_core_plan::shares_streams(plan);
+        self.config.frame_counts = exact_core_plan::host_facts::reads_frames(plan);
         self.config.uikit.scroll_drag_end = crate::selection::scroll_drag_end(plan);
         self.config.snap_changes = exact_core_plan::snap_changes(plan);
         self.config.swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
         self.config.uikit.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
+        self.config.uikit.grouped_labels = crate::selection::grouped_labels(plan);
         self.config.uikit.tile_reorder = exact_core_plan::lists::uses_tile_reorder(plan);
         self.config.uikit.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
         self.config.uikit.section_rows = exact_core_plan::lists::windows_sections(plan);
-        if !self.text_root && !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
+        if !self.text_root && !self.is_core() && !self.is_dynamic_core() {
             return Ok(());
         }
         self.config.images = images;
+        let image_shims = if images { CORE_IMAGE_SHIMS } else { "" };
+        if self.embedded {
+            // The host supplies its own session. Its images live in the primary scene.
+            *registry += image_shims;
+            return Ok(());
+        }
         // The shared text session holds the links of a fixed text.
         if matches!(self.own, Some(Own::Core | Own::Tier2)) && !self.text_root {
             self.config.markdown_runs = crate::selection::markdown_labels(plan);
@@ -685,6 +738,7 @@ impl Selected {
             self.config.wall_clock = crate::selection::reads_wall_clock(plan);
             self.config.uikit.page = exact_core_plan::host_facts::reads_window_visibility(plan);
             self.config.uikit.activities = exact_core_plan::uses_activities(plan);
+            self.config.forget = exact_core_plan::calls_command(plan, exact_plan::FORGET);
             self.config.root_settings = plan.root_settings_required();
             self.config.shared_settings =
                 self.config.root_settings && publication::supports_multiple_scenes(plan);
@@ -723,7 +777,6 @@ impl Selected {
         } else {
             "extension SessionView { func presentEntries() throws {} }\n"
         };
-        let image_shims = if images { CORE_IMAGE_SHIMS } else { "" };
         *registry = format!("import UIKit\n{OPENS}\n{entries}{image_shims}");
         // A fixed label has no commands, callbacks or changing links.
         if self.text_root {

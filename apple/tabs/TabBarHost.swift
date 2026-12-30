@@ -79,6 +79,11 @@ private func placeAtList(
 // Apps with `inert` link InertTabs.swift.
 @inline(__always) private func hideInertTabs(_: some NSObject) {}
 
+@inline(__always) private func observeSidebarContent(_: some UIView, _: UITabBarController) {}
+
+@inline(__always) private func syncSidebarContent(_: some UIView, _: UITabBarController?, _: UInt32)
+{}
+
 // Apps with a menu on a tab link TabMenus.swift.
 @inline(__always) private func bindTabMenus(_: some NSObject) {}
 
@@ -322,7 +327,10 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       tabController = tbc
       ensureTabController(tbc: tbc, outlet: bar.outlet, on: session)
       selectTab(tbc: tbc, index: selectedTabIndex)
-      if #available(iOS 18.0, *) { observeCompactTabs(self, tbc) }
+      if #available(iOS 18.0, *) {
+        observeCompactTabs(self, tbc)
+        observeSidebarContent(session, tbc)
+      }
     }
     bindTabMenus(self)
     #if os(iOS)
@@ -399,6 +407,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         tbc.tabBar.isHidden = hidden
       }
     }
+    syncSidebarContent(session, tbc, bar.node)
     syncAccessory(accessoryId: bar.accessory, tbc: tbc, on: session)
     layout(on: session)
     if !wasActive || wasHidden != hidden || previousAccessory != accessoryNode {
@@ -550,7 +559,11 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       (multiColumn ? tbc.view : (activeView?.window != nil ? activeView : nil)) ?? tbc.view!
     let safe = target.safeAreaLayoutGuide.layoutFrame
     var whole = target.bounds
-    if target === tbc.view { whole.size.height -= underKeyboard }
+    if target === tbc.view {
+      whole.size.height -= underKeyboard
+    } else if let nav = adoptedNav, !nav.isToolbarHidden, let slot = nav.view.superview {
+      whole.size.height += max(0, slot.bounds.maxY - underKeyboard - nav.view.frame.maxY)
+    }
     guard whole.width > 0, whole.height > 0 else { return nil }
     var topInset = max(0, safe.minY - whole.minY)
     #if NAVIGATION && NAV_CHROME
@@ -579,6 +592,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       iconSlot = nil
       for id in iconLoads.keys { cancelIcon(id, restoring: session) }
     #endif
+    if let sessionView { syncSidebarContent(sessionView, nil, 0) }
     let releasedAccessory = accessoryNode
     releaseAccessory()
     if let session, releasedAccessory != 0, session.views[releasedAccessory] != nil {
@@ -586,16 +600,12 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     }
     let restoreNav: (UINavigationController) -> Void = { nav in
       Self.detachController(nav)
-      guard let session else { return }
-      if let owner = session.hostViewController() {
-        owner.addChild(nav)
-        session.addSubview(nav.view)
-        nav.view.frame = session.bounds
-        nav.didMove(toParent: owner)
-      } else {
-        session.addSubview(nav.view)
-        nav.view.frame = session.bounds
-      }
+      guard let session, !session.isDescendant(of: nav.view) else { return }
+      let owner = session.hostViewController()
+      owner?.addChild(nav)
+      session.addSubview(nav.view)
+      nav.view.frame = session.bounds
+      if let owner { nav.didMove(toParent: owner) }
     }
     for sec in adoptedSecondaryNavs {
       restoreNav(sec)
@@ -897,10 +907,12 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       } else {
         mountTarget = outletParent
       }
+      guard !mountTarget.isDescendant(of: tbc.view) else { return }
       // A painted route sets the stacking order. The outlet still sets the bounds.
       mountParent = routeSibling == nil ? mountTarget : outletParent
     #else
       let _ = outlet
+      guard !session.isDescendant(of: tbc.view) else { return }
       mountTarget = session
       mountParent = session
     #endif
@@ -1282,6 +1294,9 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         ? session.splitColumnNavs().filter { session.splitColumnOwner($0)?.outlet == outlet }
         : []
       let activeNavs = [nav] + secondaryNavs
+      guard !activeNavs.contains(where: { container.view.isDescendant(of: $0.view) }) else {
+        return false
+      }
       for child in container.children {
         guard let existing = child as? UINavigationController,
           !activeNavs.contains(where: { $0 === existing })

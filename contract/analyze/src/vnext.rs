@@ -41,6 +41,8 @@ fn command_capability(name: &str) -> Option<&'static str> {
         "share" | contract_types::SHARE_SEND => Some("share"),
         "openWindow"
         | "setWindowOpacity"
+        | "setWindowAlwaysOnTop"
+        | "setWindowIgnoreMouseEvents"
         | "hideWindow"
         | "requestFullscreen"
         | "exitFullscreen"

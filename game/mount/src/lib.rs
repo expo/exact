@@ -223,20 +223,34 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
 
     /// Drive the executor wait until the mount retires.
     pub fn run(&mut self, bound: Duration) -> Result<(), Failed> {
-        while !matches!(self.advance(bound, true)?, Turn::Ended) {}
+        self.run_with_draw_cancellation(bound, || {})
+    }
+
+    /// Release work waiting on a requested draw if the display supplies no frame.
+    pub fn run_with_draw_cancellation(
+        &mut self,
+        bound: Duration,
+        cancel_draw: impl Fn(),
+    ) -> Result<(), Failed> {
+        while !matches!(self.advance(bound, true, &cancel_draw)?, Turn::Ended) {}
         Ok(())
     }
     /// A dispatcher's turn returns its next absolute idle deadline. The continuous
     /// driver parks through the executor with exactly that schedule.
     pub fn turn(&mut self, bound: Duration) -> Result<Turn, Failed> {
-        self.advance(bound, false)
+        self.advance(bound, false, || {})
     }
 
-    fn advance(&mut self, bound: Duration, park: bool) -> Result<Turn, Failed> {
+    fn advance(
+        &mut self,
+        bound: Duration,
+        park: bool,
+        cancel_draw: impl FnOnce(),
+    ) -> Result<Turn, Failed> {
         if self.world.is_none() {
             return Ok(Turn::Ended);
         }
-        let result = self.step(bound, park);
+        let result = self.step(bound, park, cancel_draw);
         if let Err(failure) = &result {
             self.host.output(Output::Refused(failure.why.clone()));
             let at = self.host.wall();
@@ -308,7 +322,12 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
         };
         (idle, deadline)
     }
-    fn step(&mut self, bound: Duration, park: bool) -> Result<Turn, Failed> {
+    fn step(
+        &mut self,
+        bound: Duration,
+        park: bool,
+        cancel_draw: impl FnOnce(),
+    ) -> Result<Turn, Failed> {
         let wake = self.notices.wake();
         self.drain()?;
         if self.world.is_none() {
@@ -338,10 +357,13 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
         let began = self.host.monotonic();
         // A silent display rests a window that has its picture. A new window is still owed one,
         // and nothing else would wake the mount to draw it.
-        if matches!(result, Wait::Rest) && asking && self.drawn {
-            self.notices.take_draw();
-            self.next = Next::Rest;
-            self.updates(false)?;
+        if matches!(result, Wait::Rest) && asking {
+            if self.drawn {
+                self.notices.take_draw();
+                self.next = Next::Rest;
+                self.updates(false)?;
+            }
+            cancel_draw();
         }
         // This check takes the frame. An end published afterwards waits for submit.
         // Release an unused drawable before draining an end that can acknowledge it.

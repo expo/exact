@@ -736,7 +736,7 @@ fn video_needs_both_inputs_and_a_writer_on_the_target() {
     }
     for target in &s.providers[0].targets {
         let refusal = target.refusal_for_slice("video");
-        let serves = matches!(target.target, Target::Ios | Target::Android);
+        let serves = matches!(target.target, Target::Ios | Target::Macos | Target::Android);
         assert_eq!(refusal.is_none(), serves);
         if let Some(reason) = refusal {
             assert!(reason.contains("iOS"));

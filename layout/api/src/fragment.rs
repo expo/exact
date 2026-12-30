@@ -566,7 +566,8 @@ impl Storage {
         deps: &SubtreeDeps,
         hints: SubtreeHints,
     ) -> SpaceId {
-        self.pack_normalized(&space.normalize_for(deps, hints))
+        SpaceId::of_held(space, deps, hints)
+            .unwrap_or_else(|| self.pack_normalized(&space.normalize_for(deps, hints)))
     }
     #[inline(always)]
     fn pack_normalized(&mut self, space: &ConstraintSpace) -> SpaceId {
@@ -728,6 +729,10 @@ impl Default for FragmentArena {
     }
 }
 impl FragmentArena {
+    /// Before a layout of a tree of so many boxes.
+    pub(crate) fn expect(&self, boxes: usize) {
+        self.store.borrow_mut().fragments.expect(boxes);
+    }
     pub fn insert(&self, mut f: Fragment) -> FragmentId {
         f.children.take_into(self);
         let mut s = self.store.borrow_mut();
@@ -1259,20 +1264,29 @@ impl FragmentArena {
     /// Reads a cached natural-size predicate bit for `node` at tree generation `gen`.
     #[inline]
     pub fn natural_flag(&self, node: NodeKey, gen: u64, slot: u8) -> Option<bool> {
+        let bits = self.natural_bits(node, gen);
+        let known = 1u32 << (slot * 2);
+        ((bits & known) != 0).then_some((bits & (known << 1)) != 0)
+    }
+    /// Every kept predicate of `node`: of each slot whether it is known, and above that its value.
+    #[inline(always)]
+    pub(crate) fn natural_bits(&self, node: NodeKey, gen: u64) -> u32 {
         let store = self.store.borrow();
         let kept = store
             .natural_flags
             .get(&node)
             .filter(|entry| entry.0 == gen);
-        let bits = kept.map_or(0, |entry| entry.1);
-        let known = 1u32 << (slot * 2);
-        ((bits & known) != 0).then_some((bits & (known << 1)) != 0)
+        kept.map_or(0, |entry| entry.1)
     }
     /// Stores a cached natural-size predicate bit for `node` at tree generation `gen`.
     #[inline]
     pub fn set_natural_flag(&self, node: NodeKey, gen: u64, slot: u8, value: bool) {
+        self.set_natural_bits(node, gen, 1u32 << (slot * 2), value);
+    }
+    /// Stores `value` for each slot whose lower bit is in `known`.
+    #[inline(always)]
+    pub(crate) fn set_natural_bits(&self, node: NodeKey, gen: u64, known: u32, value: bool) {
         let mut store = self.store.borrow_mut();
-        let known = 1u32 << (slot * 2);
         let val = if value { known << 1 } else { 0 };
         let entry = store.natural_flags.get_or_insert_with(node, || (gen, 0));
         if entry.0 != gen {

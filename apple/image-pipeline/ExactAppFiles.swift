@@ -7,6 +7,11 @@ struct ExactAppFiles {
   let home: String
   let mac: (id: String, temporary: String)?
 
+  // Unbundled Mac tools need the same temporary root in the host and its loaded modules.
+  static func macImageID() -> String {
+    Bundle.main.bundleIdentifier ?? "exact-\(ProcessInfo.processInfo.processIdentifier)"
+  }
+
   func root(_ name: String) -> (base: String, under: String)? {
     if let mac {
       let id = mac.id
@@ -25,8 +30,7 @@ struct ExactAppFiles {
     }
   }
 
-  /// Opens the regular file `name` means, and answers its path and what `fstat` says of it.
-  func open(_ name: String) throws -> (file: FileHandle, path: String, info: stat) {
+  func location(_ name: String) throws -> (base: String, under: String, file: [String]) {
     // Split literal bytes so a combining mark cannot hide a separator.
     let parts = name.utf8.split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: false)
       .map { String(decoding: $0, as: UTF8.self) }
@@ -37,13 +41,19 @@ struct ExactAppFiles {
       let root = root(parts[1])
     else { throw CocoaError(.fileReadInvalidFileName) }
 
+    return (root.base, root.under, Array(parts.dropFirst(2)))
+  }
+
+  /// Opens the regular file `name` means, and answers its path and what `fstat` says of it.
+  func open(_ name: String) throws -> (file: FileHandle, path: String, info: stat) {
+    let root = try location(name)
     // Resolve system aliases such as /var only in the base directory.
     guard let base = realpath(root.base, nil) else {
       throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
     }
     let dir = String(cString: base) + root.under
     free(base)
-    let path = dir + parts.dropFirst(2).joined(separator: "/")
+    let path = dir + root.file.joined(separator: "/")
     guard let resolved = realpath(path, nil) else {
       throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
     }

@@ -2,10 +2,11 @@ use crate::list_window::Selection;
 use crate::plan::Plan;
 
 #[test]
-fn page_windows_select_only_complete_projections_with_local_keys() {
+fn windows_reuse_only_local_keys_and_complete_page_projections() {
     let source = r#"type Page = { items: number[64], after: number? }
 component App:
   state offset = 0
+  state stable = [3, 4]
   resource feed = read(cursor)
     pages cursor: number
     next page => page.after
@@ -47,14 +48,20 @@ component App:
         }
     }
     let (declarations, _) = source.split_once("  view:").unwrap();
-    for key in ["(item + outer)", "outerIndex"] {
+    for (subject, key) in [
+        ("rows", "(item + outer)"),
+        ("rows", "outerIndex"),
+        ("stable", "(item + outer)"),
+        ("stable", "outerIndex"),
+    ] {
         let nested = format!(
             r#"{declarations}  view:
     column:
       for outer, outerIndex in [1, 2] key=outer:
         list listStyle="none" virtualized=true height=96 width=120:
-          for item in rows key={key}:
-            view height=24
+          for item in {subject} key={key}:
+            column height=24:
+              text item.toString()
 "#
         );
         let compiled = contract::compile(&nested).unwrap();
@@ -62,6 +69,83 @@ component App:
         let window = crate::list_window::windows(&plan).values().next().unwrap();
         assert!(!window.item_only_key, "{nested}");
     }
+}
+
+#[test]
+fn a_key_that_chooses_by_its_own_row_is_reused() {
+    for (key, own) in [
+        ("item", true),
+        ("(item > 3 ? item : i)", true),
+        ("(item > 3 && i > 2)", true),
+        ("([\"a\"].at(i) ?? \"none\")", true),
+        ("(words.at(i) ?? \"none\")", false),
+        ("tag(item)", true),
+        ("(item > 3 ? item : offset)", false),
+        ("(outer > 3 ? item : i)", false),
+        ("(item > 3 ? item : outerIndex)", false),
+    ] {
+        let source = format!(
+            r#"fn tag(n: number) -> string = `t${{n}}`
+component App:
+  state offset = 0
+  state words = ["a"]
+  state rows = [3, 4]
+  view:
+    column:
+      for outer, outerIndex in [1, 2] key=outer:
+        list listStyle="none" virtualized=true height=96 width=120:
+          for item, i in rows key={key}:
+            column height=24:
+              text item.toString() id=`t${{item}}`
+"#
+        );
+        let compiled = contract::compile(&source).unwrap_or_else(|e| panic!("{key}: {e:?}"));
+        let plan = Plan::new(&compiled);
+        let window = crate::list_window::windows(&plan).values().next().unwrap();
+        assert!(window.fragments);
+        // Rows with ids wait for their key, so they are built on demand only when it is reused.
+        assert_eq!((window.item_only_key, window.lazy), (own, own), "{key}");
+    }
+}
+
+#[test]
+fn lazy_rows_restore_the_parent_id_suffix_on_return_and_throw() {
+    let runtime = super::super::runtime(
+        false,
+        (false, false),
+        false,
+        Selection {
+            element: true,
+            proven: true,
+            lazy: true,
+            ..Selection::default()
+        },
+        false,
+        Default::default(),
+        false,
+        (false, false),
+        (false, false, true, true),
+    )
+    .unwrap();
+    let check = r#"
+const $ids=['outer'];
+$ids.suffix='parent';
+const rows=windowEach([1,2],v=>v,(v,key)=>{
+  if($ids.suffix!=null||$ids.join('/')!=='outer/'+key)throw Error('wrong row scope');
+  $ids.suffix='child';
+  if(v===2)throw 'stop';
+  return [v];
+},[''],'n1',0,false);
+for(const [i,expected] of [1,'stop'].entries()){
+  let value;
+  try{value=windowResolve(null,rows[i])}catch(error){value=error}
+  if(value!==expected)throw Error('unexpected result '+value);
+  if($ids.suffix!=='parent'||$ids.join('/')!=='outer')throw Error('lost parent');
+}
+"#;
+    crate::tests::run_js(&format!(
+        "const r={{addEventListener(){{}}}};{runtime}{check}"
+    ));
 }
 
 #[test]
@@ -82,7 +166,7 @@ fn page_windows_key_and_discover_only_the_appended_rows() {
         Default::default(),
         false,
         (false, false),
-        (false, false, false),
+        (false, false, false, false),
     )
     .unwrap();
     let check = r#"
@@ -213,11 +297,19 @@ component Row:
             .expect("window admitted")
     };
     let targets = routed.replace("text item.title", "text item.title id=item.id");
-    for (source, fragments) in [(routed, false), (targets.as_str(), true)] {
+    let native = routed.replace(" appearance=\"none\"", "");
+    for (source, fragments) in [
+        (routed, false),
+        (native.as_str(), false),
+        (targets.as_str(), true),
+    ] {
         let w = window(source);
         assert_eq!(w.fragments, fragments);
         assert!(w.lazy, "stateless rows must be lazy");
-        assert!(w.recycle, "control-free rows must admit slot recycling");
+        assert!(
+            w.recycle,
+            "rows of boxes, text and buttons must admit slot recycling"
+        );
         assert!(w.item_only_key, "item.id key must be item-only");
     }
 

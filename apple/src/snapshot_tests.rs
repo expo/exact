@@ -88,6 +88,8 @@ fn node_zero_parent_is_distinct_from_no_parent() {
     unsafe {
         let h = exact_snapshot_create();
         assert!(exact_snapshot_apply(h, (&r as *const Revision).cast()));
+        assert!(!exact_snapshot_inert(h, 1));
+        assert!(!(*h.cast::<Held>()).has_inert_cache());
         assert_eq!(exact_snapshot_parent(h, 1), 0);
         assert_eq!(exact_snapshot_parent(h, 0), -1);
         exact_snapshot_free(h);
@@ -988,10 +990,9 @@ fn snapshot_delta_entries_dfs_all_and_post_burst_trim_hold() {
         assert_eq!(burst_entries.len(), 90);
 
         // 2. Delta without Entry additions or removals keeps entries identical.
-        let delta_no_entries = producer
-            .next(make_tables(150, 90, 1024, 4.))
-            .unwrap()
-            .unwrap();
+        let mut moved = make_tables(150, 90, 1024, 4.);
+        moved.items[1].node.flags |= flag::AUTHOREDINERT;
+        let delta_no_entries = producer.next(moved).unwrap().unwrap();
         assert_eq!(delta_no_entries.header.whole, 0);
         assert!(delta_no_entries.entries.is_empty());
         assert!(exact_snapshot_apply(
@@ -1008,12 +1009,17 @@ fn snapshot_delta_entries_dfs_all_and_post_burst_trim_hold() {
         let ent_ptr2 = exact_snapshot_entries(snap, &mut ent_len);
         let delta_entries = core::slice::from_raw_parts(ent_ptr2, ent_len);
         assert_eq!(delta_entries, burst_entries.as_slice());
+        assert!(exact_snapshot_inert(snap, 3));
+        assert!((*snap.cast::<Held>()).has_inert_cache());
+        // Parents 2 and 10 share a slot but disagree about input.
+        assert!(!exact_snapshot_inert(snap, 11));
+        assert!(exact_snapshot_inert(snap, 3));
+        assert!(!exact_snapshot_inert(snap, 5));
 
-        // 3. Delta removing entries updates cached entries immediately.
-        let mut delta_fewer_entries = producer
-            .next(make_tables(150, 2, 1024, 8.))
-            .unwrap()
-            .unwrap();
+        // 3. Keep both leaves but move the inert flag to the other parent.
+        let mut fewer = make_tables(150, 2, 1024, 8.);
+        fewer.items[3].node.flags |= flag::AUTHOREDINERT;
+        let mut delta_fewer_entries = producer.next(fewer).unwrap().unwrap();
         assert_eq!(delta_fewer_entries.header.whole, 0);
         // The scene accepts removals with an incomplete table hint.
         delta_fewer_entries.header.tables = 0;
@@ -1030,6 +1036,8 @@ fn snapshot_delta_entries_dfs_all_and_post_burst_trim_hold() {
             .unwrap();
         let _ = exact_snapshot_entries(snap, &mut ent_len);
         assert_eq!(ent_len, 2);
+        assert!(!exact_snapshot_inert(snap, 3));
+        assert!(exact_snapshot_inert(snap, 5));
 
         // A shrinking delta releases the traversal buffers before the next read.
         let shrink = producer.next(make_tables(2, 1, 8, 0.)).unwrap().unwrap();
@@ -1231,4 +1239,47 @@ fn grouped_reorder_reads_the_current_card_in_list_coordinates() {
         send(&mut session, list, r#"["a:/é","c","items","items"]"#),
         Verdict::Accepted
     );
+}
+
+#[test]
+fn the_tables_of_a_node_follow_each_revision() {
+    use exact_scene::{Font, Header, Item, Kind, Node, Producer, Table, Tables, Text};
+    let mut tables = Tables {
+        roots: vec![1],
+        items: vec![
+            Item {
+                node: Node::new(1, 1, Kind::Box as u32, 0, 0., 0., 100., 40.),
+                children: vec![2],
+            },
+            Item {
+                node: Node::new(2, 1, Kind::Text as u32, 0, 0., 0., 50., 20.),
+                children: vec![],
+            },
+        ],
+        ..Default::default()
+    };
+    let (text, font) = [Table::Text, Table::Font]
+        .map(|table| Header::table_bit(table as u32))
+        .into();
+    let mut producer = Producer::new(1, 1).unwrap();
+    let held = unsafe { exact_snapshot_create() };
+    let mut shows = |tables: &Tables| unsafe {
+        let revision = producer.next(tables.clone()).unwrap().unwrap();
+        assert!(exact_snapshot_apply(
+            held,
+            (&revision as *const exact_scene::Revision).cast()
+        ));
+        let taken = Acknowledgement::new(1, revision.header.revision, 1);
+        producer.acknowledge(&taken).unwrap();
+        [(2, !0), (2, text), (2, !text), (1, !0)]
+            .map(|(node, within)| exact_snapshot_node_table_mask(held, node, within))
+    };
+    tables.sides.texts.insert(2, (Text::new(2), "hi".into()));
+    assert_eq!(shows(&tables), [text, text, 0, 0]);
+    let font_row = (Font::new(2, 14.), String::new());
+    tables.sides.fonts.insert(2, font_row);
+    assert_eq!(shows(&tables), [text | font, text, font, 0]);
+    tables.sides.fonts.clear();
+    assert_eq!(shows(&tables), [text, text, 0, 0]);
+    unsafe { exact_snapshot_free(held) };
 }

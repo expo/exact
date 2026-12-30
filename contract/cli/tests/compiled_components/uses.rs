@@ -570,3 +570,48 @@ fn a_title_names_its_control_through_calls() {
         }
     }
 }
+
+#[test]
+fn repeated_calls_check_each_variant_once() {
+    let mut source = String::from("component App:\n  view:\n    column:\n");
+    for i in 0..8 {
+        source += &format!("      Card(kind=\"{i}\")\n");
+    }
+    source += "component Card(kind: string):\n  view:\n    column:\n";
+    for i in 0..64 {
+        source += &format!("      if kind == \"{i}\":\n        Variant{i}()\n");
+    }
+    for i in 0..64 {
+        source += &format!("component Variant{i}:\n  view:\n    text \"{i}\"\n");
+    }
+    // No call selects the last arm. Its body still has to pass lowering.
+    let invalid = source.replace("text \"63\"", "text \"63\" \"extra\"");
+    assert_both_refused(compile_both_source(&invalid).unwrap(), "lower-positional");
+
+    let file = contract_syntax::parse(&source).unwrap();
+    let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
+    assert_eq!(checked.expanded.instances.len(), 1 + 8 + 64);
+    let (shared, inline) = accepted(&source);
+    assert_eq!(shared.component_defs.len(), 1);
+    explore("variants", shared, inline).unwrap();
+}
+
+#[test]
+fn a_copy_in_a_shared_body_needs_no_frame_or_slot() {
+    let calls = "      Card()\n".repeat(8);
+    let plain = "  view:\n    column:\n      Label()";
+    let slot = "  slot\n  view:\n    column:\n      children";
+    let wrapper = "  slot\n  view:\n    column:\n      Label()\n      children";
+    for (parent, child) in [
+        (plain, "  state n = 1\n  view:\n    text `${n}`"),
+        (plain, slot),
+        (wrapper, "  view:\n    text \"label\""),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    column:\n{calls}component Card:\n{parent}\ncomponent Label:\n{child}\n"
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
+        assert!(checked.expanded.unexpanded.is_empty(), "{source}");
+    }
+}

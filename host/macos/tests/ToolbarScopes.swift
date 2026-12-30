@@ -1,5 +1,10 @@
 import AppKit
 
+typealias MacToolbarState = NSObject
+struct MacToolbarGroup: Equatable {
+  func item(_: MacToolbarHost, _: MacToolbarHost.ItemSpec) -> NSToolbarItem? { nil }
+}
+
 let macPriorityMask: UInt32 = 0
 func macApplyPriority(_: NSToolbarItem, _: UInt32) {}
 let macHeaderDefaultFlag: UInt32 = 0

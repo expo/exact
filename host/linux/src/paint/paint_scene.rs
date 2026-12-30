@@ -1,5 +1,18 @@
 use super::*;
 
+/// Tells a delegate that shows the boxes itself which come next.
+fn lift<const HARDWARE: bool>(
+    frame: &mut Frame,
+    boxes: &[(u32, (f32, f32))],
+    batch: &mut Option<&mut Vec<Quad>>,
+    native: &mut impl Native,
+) {
+    if native.composes() {
+        finish::<HARDWARE>(frame, batch, native);
+        native.lift(frame, boxes);
+    }
+}
+
 pub(crate) fn paint_with<const HARDWARE: bool>(
     view: &View<'_>,
     sampling: crate::frame::Sampling,
@@ -97,6 +110,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             .or_else(|| scene.row::<Paint>(id));
         (effect(id), paint.map(|r| &r.0))
     };
+    lift::<HARDWARE>(&mut out.frame, &[], &mut batch, native);
     for &root in scene.roots() {
         node::<HARDWARE>(
             view, &mut out, root, whole, false, navigation, native, &mut batch, sample, previous,
@@ -149,7 +163,9 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             out.places.clear();
             finish::<HARDWARE>(&mut out.frame, &mut batch, native);
             let own = palette.at(scene, view.companion, Some(id));
-            let veil = veil(view, id, own);
+            let veil = veil(view, id, own, |radius| {
+                native.blur_backdrop(&mut out.frame, radius);
+            });
             if veil.is_none() || !native.veils() {
                 let wash = veil.unwrap_or(SCRIM);
                 out.frame.fill(surface, SQUARE, Clip::to(surface), wash);
@@ -164,6 +180,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             {
                 let parts =
                     card::draw::<HARDWARE>(view, &mut out, &record, own, &mut batch, native);
+                lift::<HARDWARE>(&mut out.frame, &parts, &mut batch, native);
                 for (id, (x, y)) in parts {
                     let at = scene.item(id).map_or((0., 0.), |i| (i.node.x, i.node.y));
                     let from = Inherited {
@@ -188,6 +205,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
                 )
             }
         };
+        lift::<HARDWARE>(&mut out.frame, &[(id, (x, y))], &mut batch, native);
         let from = Inherited {
             palette: palette.at(scene, view.companion, scene.parent(id)),
             origin: (x - record.x, y - record.y),

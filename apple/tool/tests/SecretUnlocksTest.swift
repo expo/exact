@@ -5,6 +5,8 @@ import UIKit
 
 func installIbexHTTP(_ raw: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? { raw }
 func installIbexSockets(_ raw: UnsafeMutableRawPointer) {}
+let hasAppCode = false
+func installAppCode(_: UnsafeMutableRawPointer) -> Bool { true }
 
 final class SessionView: UIView {
   func transferIbexImports(_: UnsafeMutableRawPointer?) -> Bool { false }

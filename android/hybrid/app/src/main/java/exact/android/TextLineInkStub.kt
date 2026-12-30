@@ -16,9 +16,10 @@ internal typealias LineInks = IntRange
 internal inline val SceneNode.lineInks: LineInks? get() = null
 internal inline val LineInks?.plain get() = 3
 internal inline fun SceneNode.readLineInks(buf: ByteBuffer) {}
-internal inline fun SceneNode.inked(text: CharSequence): CharSequence = text
+internal inline fun LineInks?.underlineAt(font: Float, density: Float) = font
+internal inline fun SceneNode.inked(text: CharSequence, density: Float): CharSequence = text
 internal inline val CharSequence.styled get() = this is Spanned
-internal inline fun SpannableStringBuilder.inkLines(run: SceneNode, start: Int, background: Int) {}
+internal inline fun SpannableStringBuilder.inkLines(run: SceneNode, start: Int, background: Int, density: Float) {}
 internal inline fun SceneState.runLineInks(node: SceneNode): TreeMap<Int, LineInks?>? = null
 internal inline fun Layout.drawInked(canvas: Canvas) = draw(canvas)
 internal inline fun Canvas.drawInkedLines(
@@ -26,5 +27,5 @@ internal inline fun Canvas.drawInkedLines(
     draw: () -> Unit,
 ) = draw()
 internal inline fun Canvas.drawInkedLine(
-    node: SceneNode, x: Float, baseline: Float, width: Float, paint: Paint, draw: () -> Unit,
+    node: SceneNode, x: Float, baseline: Float, width: Float, paint: Paint, density: Float, draw: () -> Unit,
 ) = draw()

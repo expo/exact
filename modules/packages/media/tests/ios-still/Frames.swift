@@ -1,6 +1,7 @@
 import AVFoundation
-import ExactAppModules
+@_spi(Camera) import ExactAppModules
 import ExactModules
+import ExactVision
 import UIKit
 import os
 
@@ -57,6 +58,7 @@ protocol AVCaptureVideoDataOutputSampleBufferDelegate: AnyObject {
 class AVCaptureOutput {}
 
 final class AVCaptureVideoDataOutput: AVCaptureOutput {
+  static let frameSize = OSAllocatedUnfairLock(initialState: (width: 640, height: 480))
   var alwaysDiscardsLateVideoFrames = false
   private let video = AVCaptureConnection()
   func connection(with type: AVMediaType) -> AVCaptureConnection? { video }
@@ -67,7 +69,14 @@ final class AVCaptureVideoDataOutput: AVCaptureOutput {
     precondition(video.videoOrientation == .landscapeRight && !video.isVideoMirrored)
     precondition(!video.automaticallyAdjustsVideoMirroring)
     var frame: CVPixelBuffer?
-    CVPixelBufferCreate(nil, 640, 480, kCVPixelFormatType_32BGRA, nil, &frame)
+    let size = Self.frameSize.withLock { $0 }
+    CVPixelBufferCreate(nil, size.width, size.height, kCVPixelFormatType_32BGRA, nil, &frame)
+    // The front camera mirrors this label back before the detector reads it.
+    let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appendingPathComponent("../../../vision/tests/qr.png").standardizedFileURL
+    let label = CIImage(contentsOf: fixture)!.oriented(.upMirrored)
+      .transformed(by: .init(translationX: 40, y: 40))
+    CoreImage.CIContext().render(label, to: frame!)
     delegate.captureOutput(
       self, didOutput: CMSampleBuffer(imageBuffer: frame), from: video)
   }
@@ -104,7 +113,8 @@ final class CIContext: Sendable {
   private let context = CoreImage.CIContext()
   init() { NotificationCenter.default.post(name: Self.created, object: nil) }
   func createCGImage(_ image: CIImage, from frame: CGRect) -> CGImage? {
-    context.createCGImage(image, from: frame)
+    precondition(!Thread.isMainThread)
+    return context.createCGImage(image, from: frame)
   }
 }
 
@@ -134,6 +144,16 @@ final class CIContext: Sendable {
     let call = CallContext(
       sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: .app,
       userActivation: true, foreground: true)
+    let host = ExactSDKHost()
+    host.begin(call) { true }
+    host.bind(module.context, call, grants: ["media.camera"])
+    defer { host.close() }
+    let vision = ExactVisionProvider().init(context: ExactModuleContext())
+    let read = CallContext(
+      sessionId: 1, generation: 1, owner: 1, requestId: 2, origin: .app,
+      userActivation: false, foreground: true)
+    host.begin(read) { true }
+    host.bind(vision.context, read, grants: [])
     func preview(_ view: UIView = picture) -> AVCaptureVideoPreviewLayer? {
       view.layer.sublayers?.compactMap { $0 as? AVCaptureVideoPreviewLayer }.first
     }
@@ -214,6 +234,22 @@ final class CIContext: Sendable {
       check(preview() == nil && !live.session.isRunning, "review kept camera")
       check((try? source?.1()) == nil, "a stale recording start can still use the camera")
       check(picture.contentMode == .scaleAspectFill && picture.clipsToBounds, "still crop")
+      if expected == .up {
+        let shot = try await vision.context.shot(id, for: read)
+        check(shot != nil && shot === picture.image?.cgImage, "upright frame was redrawn")
+      }
+      if expected == .leftMirrored {
+        let input = try JSONEncoder().encode(["image": id])
+        let result = try await ExactVisionInvoke(vision, "detectBarcodes", read, input)
+        let page = try JSONDecoder().decode(DetectedBarcodes.self, from: result)
+        check(page.width == 480 && page.height == 640 && page.barcodes.count == 1, "turned page")
+        if let code = page.barcodes.first {
+          let box = code.boundingBox
+          check(
+            code.rawValue == "EXACT-42" && abs(box.x - 110) < 4 && abs(box.y - 320) < 4,
+            "mirrored label at \(box)")
+        }
+      }
       check(picture.image?.imageOrientation == expected, "orientation or mirror")
       check(picture.image?.cgImage?.width == 640 && picture.image?.cgImage?.height == 480, "frame")
       if facing == "user" {
@@ -223,6 +259,8 @@ final class CIContext: Sendable {
       }
       try finder.setProps(["active": "false"])
       check(picture.image == nil && preview() == nil, "discard")
+      let expired = try await vision.context.shot(id, for: read)
+      check(expired == nil, "the detector retained a discarded shot")
       try finder.setProps(["src": id])
       check(events == ["expired"], "reused token")
       events.removeAll()
@@ -278,6 +316,28 @@ final class CIContext: Sendable {
         events == ["failed"] && !live.isRunning && preview()?.session.isRunning == true,
         "handoff on failure")
     }
+    let left = try await module.takePhoto(context: call, args: .init())
+    try finder.setProps(["src": left])
+    try other.setProps([:])
+    try await until { preview(other.view)?.session.isRunning == true }
+    let right = try await module.takePhoto(context: call, args: .init())
+    try other.setProps(["src": right])
+    check(try await vision.context.shot(left, for: read) != nil, "lost first shot")
+    check(try await vision.context.shot(right, for: read) != nil, "lost second shot")
+    try finder.setProps(["active": "false"])
+    check(try await vision.context.shot(left, for: read) == nil, "retained first shot")
+    check(try await vision.context.shot(right, for: read) != nil, "discarded both shots")
+
+    AVCaptureVideoDataOutput.frameSize.withLock { $0 = (5003, 3001) }
+    try finder.setProps([:])
+    try other.setProps(["active": "false"])
+    try await until { preview()?.session.isRunning == true }
+    let large = try await module.takePhoto(context: call, args: .init())
+    try finder.setProps(["src": large])
+    let reduced = try await vision.context.shot(large, for: read)
+    check(
+      reduced?.height == 4096 && reduced?.width == 2457,
+      "large shot: \(String(describing: reduced))")
     print(failures.isEmpty ? "passed" : failures.joined(separator: ", "))
   }
 }

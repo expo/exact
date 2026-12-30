@@ -1,6 +1,7 @@
 //! The icon that a person chooses for the app (LLP 1163).
 use super::*;
 
+pub const DESKTOP: &str = include_str!("desktop.rs");
 pub const PACKAGE_ID: &str = "@exact/app-icon";
 pub const CORE: &str = "core";
 pub const READ: &str = "appIcon";
@@ -18,14 +19,18 @@ pub fn schema() -> ModuleSchema {
     schema.version = env!("CARGO_PKG_VERSION").into();
     schema.doc = "Read and change the app's icon.".into();
     let provider = &mut schema.providers[0];
-    provider.default_for_targets = vec![Target::Ios, Target::Android];
+    provider.default_for_targets = Target::ALL
+        .into_iter()
+        .filter(|t| *t != Target::Tvos)
+        .collect();
     provider.targets = Target::ALL
         .into_iter()
         .map(|target| {
             let binding = match target {
                 Target::Android => Some("PackageManager.setComponentEnabledSetting"),
                 Target::Ios => Some("UIApplication.setAlternateIconName"),
-                _ => None,
+                Target::Tvos => None,
+                _ => Some("Fixed app icon"),
             };
             TargetSupport {
                 target,
@@ -51,6 +56,23 @@ pub fn schema() -> ModuleSchema {
             target: Target::Ios,
             paths: vec!["swift/AppIcon.swift".into()],
         },
+        BundleContribution::AdapterSources {
+            target: Target::Macos,
+            paths: vec!["swift/FixedIcon.swift".into()],
+        },
+        BundleContribution::AdapterSources {
+            target: Target::Web,
+            paths: vec!["web/app-icon.mjs".into()],
+        },
     ];
     schema
+}
+
+pub fn desktop_provider(plan: &exact_plan::Plan, id: &str) -> Result<ModuleSchema, String> {
+    let mut schema = app_icon_provider(plan, id)?;
+    // No window opens. The module still checks that a press authorized the change.
+    for op in &mut schema.operations {
+        op.affinity = ExecutionAffinity::Pool;
+    }
+    Ok(schema)
 }

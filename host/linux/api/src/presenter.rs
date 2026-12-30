@@ -24,7 +24,12 @@ pub(super) const KEYDOWN_REFUSAL: &str = "This Linux window does not send `keydo
 
 pub(super) const BEFORE_UNLOAD_REFUSAL: &str = "This Linux window does not send `beforeunload`. An app has none with a collection, an account, reminders, live activities, live updates, server regions or a game. Remove the handler from its Linux entry.";
 
-pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with Rust queries, live activities, signed updates, server regions or a game, or with `app.ts` or `openWindow` beside native modules or the clipboard. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry. Use `press` for a tap.";
+pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with Rust queries, live activities, signed updates, server regions or a game, or with `openWindow` beside native modules or the clipboard. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry, and `e: PointerEvent` from an action of `hover`. Use `press` for a tap.";
+
+/// Whether an app hears a pointer event, or takes its record on `hover`.
+pub(super) fn takes_pointers(plan: &Plan) -> bool {
+    exact_core_plan::pointer_events(plan) || plan.handlers.iter().any(|h| plan.hover_pointer(h))
+}
 
 /// Whether an element handles a pointer event.
 pub(super) fn hears_pointer(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
@@ -33,7 +38,7 @@ pub(super) fn hears_pointer(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     events.any(|e| matches!(e, Pointerdown | Pointermove | Pointerup | Pointercancel))
 }
 
-pub(super) const SELECTION_REFUSAL: &str = "This Linux window reports no selection and cannot clear one. An app cannot do either with Rust modules or queries, live activities, signed updates, server regions or a game. The clipboard package counts as a Rust module, except in an app with a collection. Remove `selectionchange` and `removeAllRanges` from its Linux entry. The person can still select and copy the text.";
+pub(super) const SELECTION_REFUSAL: &str = "This Linux window reports no selection and cannot clear one. An app cannot do either with Rust queries, live activities, signed updates, server regions or a game. Without a collection, it also cannot with reminders, or with `openWindow` beside native modules or the clipboard. Remove `selectionchange` and `removeAllRanges` from its Linux entry. The person can still select and copy the text.";
 
 /// Whether an action hears what is selected in a paragraph, or clears it.
 pub(super) fn text_selection(plan: &Plan) -> bool {
@@ -49,7 +54,7 @@ pub const TRAY: &str = "+tray";
 
 pub(super) const ANSWERS_REFUSAL: &str = "A Linux window that shows a collection cannot say what a field has selected or where it draws its text. Remove `then=` from `setSelectionRange`, and `rangeFrame`, in this entry.";
 
-pub(super) const SCROLL_BY_REFUSAL: &str = "A Linux window that shows a collection cannot run `scrollBy` yet. Remove it from this entry. Its scrollers still answer `scrollMetrics` and send `scroll`.";
+pub const OPEN_REPAIR: &str = "On Linux only an app with an `iframe` runs `openURL`. In an app without one, use a link with the address in `href`, which opens in the browser.";
 
 pub const TRAY_REPAIR: &str = "This presenter was built without status items. Install it again with the `tray` Cargo feature.";
 
@@ -94,9 +99,9 @@ pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
     for hint in missing.keys().filter_map(|key| match key.as_str() {
         "handlers.event.compositionend" => Some("Use submit instead."),
         "command.hideWindow" => Some(HIDE_REPAIR),
+        "command.openURL" => Some(OPEN_REPAIR),
         "value.prop.dropAccept" => Some(DROP_REPAIR),
         "command.motion" => Some(exact_core_link::MOTION_REPAIR),
-        "command.motion.then" => Some(exact_core_link::MOTION_THEN_REPAIR),
         _ => None,
     }) {
         advice.push_str(". ");
@@ -184,13 +189,16 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if super::remote::asks_by_post(plan) {
         protocol.push_str("-posts");
     }
+    if plan.has_pictures() {
+        protocol.push_str("-pictures");
+    }
     if context_menus(plan) {
         protocol.push_str("-context");
     }
     if super::motion::used(plan) {
         protocol.push_str("-moves");
     }
-    if exact_core_plan::pointer_events(plan) {
+    if takes_pointers(plan) {
         protocol.push_str("-pointers");
     }
     if text_selection(plan) {
@@ -198,6 +206,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     }
     if shows_picker(plan) {
         protocol.push_str("-picker");
+    }
+    if exact_core_plan::uses_motion_results(plan) {
+        protocol.push_str("-ends");
     }
     if clock(app, plan) {
         protocol.push_str("-clock");
@@ -212,13 +223,12 @@ pub fn reads_formats(plan: &Plan) -> bool {
 }
 
 /// Whether the presenter that an app builds for its modules or the clipboard links the window's
-/// commands and facts. One with app.ts, a collection or reminders has rules of its own.
+/// commands and facts. One with a collection or reminders has rules of its own.
 pub fn module_commands(app: &App, plan: &Plan) -> bool {
     #[cfg(feature = "providers")]
     if let Some(Payload::Providers(data)) = &app.payload {
         let mut sources = plan.sources.iter().map(|s| plan.str(s.name));
         return data.collection.is_none()
-            && data.module.is_none()
             && !super::providers::reminders(plan)
             && !commands(plan).open_window
             && (interactions(plan, false).collection_commands
@@ -454,6 +464,8 @@ impl Provider {
             Self::TimedCommands => Self::TimedFacts,
             #[cfg(feature = "script")]
             Self::ScriptHttp => Self::Script,
+            #[cfg(feature = "picture-cache")]
+            Self::CachedReads => Self::Reads,
             Self::Transfer => Self::Commands,
             Self::DataTransfer(window) => window.identity().0.presenter(false).base(),
             Self::MotionWindow(window) => window.identity().0.base(),
@@ -617,6 +629,8 @@ impl Provider {
             Self::Plain => "plain-v2",
             Self::Commands => "commands-v8",
             Self::Local => "local-v1",
+            #[cfg(feature = "picture-cache")]
+            Self::CachedReads => "picture-cache-v1",
             Self::Reads => "reads-v1",
             Self::Sends => "sends-v1",
             Self::LocalCommands => "local-commands-v5",
@@ -680,6 +694,8 @@ impl Provider {
             Self::Plain => "exact-linux-desktop",
             Self::Commands => "exact-linux-commands",
             Self::Local => "exact-linux-local",
+            #[cfg(feature = "picture-cache")]
+            Self::CachedReads => "exact-linux-picture-cache",
             Self::Reads => "exact-linux-reads",
             Self::Sends => "exact-linux-sends",
             Self::LocalCommands => "exact-linux-local-commands",
@@ -700,6 +716,8 @@ impl App {
         match &self.payload {
             #[cfg(feature = "providers")]
             Some(Payload::Providers(_)) => return Provider::Providers,
+            #[cfg(all(feature = "providers", feature = "account"))]
+            Some(Payload::Account(a)) if a.linked.is_some() => return Provider::Providers,
             #[cfg(feature = "activities")]
             Some(Payload::Activities(_)) => return Provider::Activities,
             #[cfg(feature = "drawing-activities")]
@@ -774,6 +792,7 @@ impl App {
         for source in plan.sources.iter() {
             match plan.str(source.name) {
                 "exactViewport" => viewport = true,
+                exact_plan::FRAMES => window = true,
                 "exactGeometry" if list_geometry(plan) => window = true,
                 "exactPage" => {}
                 "exactSurface" if self.surfaces.is_some() => {}
@@ -809,7 +828,12 @@ impl App {
         {
             select(Provider::Sends, DataWindow::Sends)
         } else {
-            select(Provider::Reads, DataWindow::Reads)
+            let reads = select(Provider::Reads, DataWindow::Reads);
+            #[cfg(feature = "picture-cache")]
+            if self.images.cache.is_some() && reads == Provider::Reads {
+                return Provider::CachedReads;
+            }
+            reads
         }
     }
 }
@@ -866,6 +890,32 @@ fn a_command_that_opens_a_picker_selects_the_window_that_runs_it() {
     let [(runs, protocol), (without, plain)] = windows;
     assert!(runs && protocol.contains("-picker"), "{protocol}");
     assert!(!without && !plain.contains("-picker"), "{plain}");
+}
+
+#[test]
+fn an_action_that_awaits_a_motion_requires_a_presenter_that_reports_its_end() {
+    let root = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"id":"org.example.deck","name":"Deck"}}"#;
+    std::fs::write(root.path().join("app.json"), manifest).unwrap();
+    let [awaits, plain] = ["motion(\"card\", then=next)", "away = false"].map(|command| {
+        let source = format!(
+            r#"component App:
+  state away = false
+  action next:
+    away = false
+  action grade:
+    away = true
+    {command}
+  view:
+    button "Grade" id="card" press=grade opacity=(away ? 0 : 1) transition="opacity 200ms"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let app = crate::describe(root.path(), &plan, false).unwrap();
+        package_protocol(&app, &plan)
+    });
+    assert!(awaits.contains("-ends"), "{awaits}");
+    assert!(!plain.contains("-ends"), "{plain}");
 }
 
 #[test]

@@ -131,21 +131,34 @@ pub(crate) fn control_args(
     })
 }
 
-/// The only import failure a handler receives. Keep provider URLs and system errors private.
+/// Keep provider URLs and system errors private.
 #[cfg(any(
     not(exact_core_product),
     exact_file_error,
     all(exact_host_appkit, exact_mac_file_drops),
     all(feature = "form-controls", not(exact_core_no_std))
 ))]
+#[cfg_attr(not(feature = "form-controls"), allow(dead_code))]
 pub(crate) const COPY_FAILED: &str = "copy-failed";
 
-/// A desktop host turned a folder away for its number of files.
-#[cfg(all(feature = "form-controls", not(exact_core_no_std)))]
+/// A folder holds too many matching files.
+#[cfg(any(
+    all(feature = "form-controls", not(exact_core_no_std)),
+    all(
+        exact_native,
+        any(not(exact_core_product), all(exact_file_folders, exact_file_error))
+    )
+))]
 pub const TOO_MANY_FILES: &str = "too-many-files";
 
 /// The failure that a host reports in place of files, whose list has a NUL.
-#[cfg(all(feature = "form-controls", not(exact_core_no_std)))]
+#[cfg(any(
+    all(feature = "form-controls", not(exact_core_no_std)),
+    all(
+        exact_native,
+        any(not(exact_core_product), all(exact_file_folders, exact_file_error))
+    )
+))]
 pub(crate) fn import_failure(wire: &str) -> Option<&'static str> {
     match wire {
         "" => Some(COPY_FAILED),
@@ -623,7 +636,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 return self.deliver_action_args(id, kind, &[record], writes);
             }
             #[cfg(feature = "form-controls")]
-            Hover(bounds) => {
+            Hover(bounds, crossing) => {
                 let kind = exact_plan::EventKind::Hover;
                 if session.handler(id, kind).is_none()
                     || session
@@ -633,7 +646,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 {
                     return Verdict::Dropped;
                 }
-                return self.deliver_action_args(id, kind, &mouse_hover(*bounds), writes);
+                let args = self.hover_args(node, *bounds, crossing.as_deref());
+                return self.deliver_action_args(id, kind, &args, writes);
             }
             #[cfg(feature = "context-input")]
             ContextMenu => {
@@ -765,7 +779,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let verdict = match (event, input.release) {
                 #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
                 (Press, Some(release)) if release.valid() => {
-                    self.deliver_mouse(target, release, writes)
+                    self.deliver_press(target, target, Some(release), writes)
                 }
                 (Press, Some(_)) => Verdict::AppRefused,
                 _ => self.deliver_action(target, event, None, writes),

@@ -28,7 +28,9 @@ pub(crate) use entry::try_answer_simple_flex;
 use exact_layout::*;
 use grower::{holds_zero_basis, lay_out_grower, lays_out_once, zero_is_content};
 use height_readers::{reads_incoming_percent, reads_main};
-use leaf_cross::{column_baseline, cut_leaf_baseline, measure_leaf_cross, share_baselines};
+use leaf_cross::{
+    column_baseline, cut_leaf_baseline, measure_leaf_cross, share_baselines, unwrap_leaf,
+};
 use patch::{resolve_flex_child_container, try_patch_prev_flex};
 use record::record_flex_child_obs;
 use support::{
@@ -467,6 +469,7 @@ fn solve_simple_flex_items(
                     }
                     let child_id = resolve_flex_child_container(
                         it,
+                        &cinfo,
                         n,
                         &probe_space,
                         prev,
@@ -787,6 +790,7 @@ fn solve_simple_flex_items(
                     let held = cold.hold_general(interim.is_some());
                     let child_id = resolve_flex_child_container(
                         it,
+                        &tree.node_info(it.node),
                         idx,
                         &child_space,
                         prev,
@@ -876,6 +880,11 @@ fn solve_simple_flex_items(
                 line.offset += line_packing.before(li, num_lines, free_lines);
             }
             cross_cursor += i64::from(line.cross.raw()) + i64::from(c_gap[b].raw());
+            if a == 1 {
+                for it in &mut items[line.start..line.end] {
+                    unwrap_leaf(it, line.cross, tree, space.env, cold.leaf_memos)?;
+                }
+            }
         }
     }
 
@@ -922,6 +931,7 @@ fn solve_simple_flex_items(
                 child_layout_space(space.env, m, it, !content_height, Some(final_cross));
             let child_id = resolve_flex_child_container(
                 it,
+                &tree.node_info(it.node),
                 idx,
                 &child_space,
                 prev,

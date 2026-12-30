@@ -122,15 +122,51 @@ func lasting(_ checks: Checks) async {
   let prior = PriorDelegate()
   center.delegate = prior
   let a = open(1, center)
+  var shows: [[String: String]] = []
+  a.listen { data in
+    shows.append(try! JSONDecoder().decode([String: String].self, from: data))
+  }
   let soon = (Date().timeIntervalSince1970 + 16 * 3600).rounded(.down)
   try? await schedule(a, 1, at: soon * 1000 + 250)
   checks.that(
     center.next("exact.app.fast") == Date(timeIntervalSince1970: soon + 1),
     "a reminder at a set time shows at \(String(describing: center.next("exact.app.fast")))")
-  await a.destroy().value
+  let posted = center.lock.withLock { center.pending["exact.app.fast"]! }
+  let presenter = center.delegate as! ExactNotificationsCenterRouter
+  checks.that(
+    presenter.show(posted, remote: true, options: .banner) == nil,
+    "a push raised a local show")
+  for options: UNNotificationPresentationOptions in [[], .sound] {
+    checks.that(
+      presenter.show(posted, remote: false, options: options) == nil,
+      "a silent presentation raised a show")
+  }
+  let send = presenter.show(posted, remote: false, options: .list)
+  send?()
+  checks.that(
+    shows == [["id": "fast", "title": "t", "body": "", "action": "", "reply": "", "data": "{}"]],
+    "a timed reminder lost its owner or payload")
+  let ending = a.destroy()
+  send?()
+  checks.that(shows.count == 1, "a show reached a session during teardown")
+  await ending.value
+  send?()
+  checks.that(shows.count == 1, "a closed session heard its reminder")
   checks.that(center.delegate === prior, "a window without a tap handler kept the delegate")
   checks.that(
     center.pendingIds == ["exact.app.fast"], "a reminder with a time left with its session")
+
+  let replacement = open(1, center)
+  var heard = false
+  replacement.listen { _ in heard = true }
+  let next = center.delegate as! ExactNotificationsCenterRouter
+  next.show(posted, remote: false, options: .banner)?()
+  checks.that(!heard, "a reused session number inherited the previous reminder")
+  try? await schedule(replacement, 1, at: soon * 1000)
+  let own = center.lock.withLock { center.pending["exact.app.fast"]! }
+  next.show(own, remote: false, options: .banner)?()
+  checks.that(heard, "the replacement session missed its own reminder")
+  await replacement.destroy().value
 
   let b = open(2, center)
   try? await schedule(b, 2, daily: "08:30")

@@ -31,6 +31,7 @@ macro_rules! boundary {
                 "activity handle, motion samples in pixels and monotonic nanoseconds", event(post_motion, motion);
             nativeKey, "(JLandroid/view/KeyEvent;)Z", "long handle, KeyEvent event",
                 "activity handle, physical key, repeat count and monotonic nanoseconds", event(input, key);
+            nativeShake, "(J)V", "long handle", "activity handle", post(input, Shake);
         }
     };
 }

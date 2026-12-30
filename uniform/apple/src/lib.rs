@@ -10,9 +10,10 @@ pub mod layers;
 mod view;
 
 use encoded::Encoded;
+pub use encoded::Lease;
 use exact_gpu_device::Size;
 use exact_scene::{Array, Fill, Header, Revision};
-use exact_uniform::Scheme;
+use exact_uniform::{Scheme, State};
 use fonts::{Fonts, Lend};
 use objc2::rc::Retained;
 use objc2_core_foundation::CFRetained;
@@ -147,10 +148,13 @@ pub unsafe extern "C" fn exact_uniform_carry(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn exact_uniform_part(view: *mut c_void, top: u32, layer: *mut c_void) {
-    if let Err(why) = unsafe { held(view).part(top, given(layer)) } {
-        eprintln!("The uniform renderer cannot draw here: {why}");
-    }
+pub unsafe extern "C" fn exact_uniform_part(
+    view: *mut c_void,
+    top: u32,
+    layer: *mut c_void,
+    moves: bool,
+) {
+    unsafe { held(view).part(top, given(layer), moves) };
 }
 
 #[unsafe(no_mangle)]
@@ -172,8 +176,33 @@ pub unsafe extern "C" fn exact_uniform_place(view: *mut c_void, top: u32, x: f32
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_state(
+    view: *mut c_void,
+    state: u32,
+    node: u32,
+    on: bool,
+) -> bool {
+    let state = match state {
+        0 => State::Over,
+        1 => State::Keyed,
+        _ => State::Held,
+    };
+    unsafe { held(view) }.state(state, node, on)
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_tidy(view: *mut c_void) -> bool {
     unsafe { held(view) }.tidy()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_hide(view: *mut c_void) {
+    unsafe { held(view) }.hide()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_draw(view: *mut c_void) {
+    unsafe { held(view) }.draw()
 }
 
 #[unsafe(no_mangle)]

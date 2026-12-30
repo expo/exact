@@ -37,9 +37,12 @@ path = "page/main.rs"
 [target.'cfg(target_os = "android")'.dev-dependencies]
 exact-uniform-android = { path = "../android" }
 
+[target.'cfg(any(target_os = "android", target_os = "linux"))'.dev-dependencies]
+exact-gpu-vulkan = { path = "../../gpu/vulkan" }
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 exact-gpu-bake = { path = "../../gpu/bake", features = ["vulkan"] }
-exact-gpu-vulkan = { path = "../../gpu/vulkan" }
+exact-uniform-linux = { path = "../linux" }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 exact-uniform-apple = { path = "../apple" }
@@ -52,6 +55,11 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSDictionary", "NSRunLoop", "NSString", "std"] }
 objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLAllocation", "MTLCommandBuffer", "MTLCommandQueue", "MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture", "MTLTypes"] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CADisplayLink", "CAFrameRateRange", "CALayer", "CAMediaTimingFunction", "CAMetalLayer", "CARenderer", "CATransaction", "CATransform3D", "CABase", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-video", "objc2-metal"] }
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+exact-gpu-bake = { path = "../../gpu/bake" }
+exact-gpu-d3d11 = { path = "../../gpu/d3d11" }
+exact-uniform-windows = { path = "../windows" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(exact_canvas_images)", "cfg(exact_native)", "cfg(exact_tier2_text)", "cfg(exact_typography)", "cfg(exact_vectors)"] }

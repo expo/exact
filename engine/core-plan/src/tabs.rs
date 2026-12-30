@@ -7,7 +7,7 @@
 //! site. The selection reads the tabs' carried `aria-selected` and `aria-controls`, so the
 //! link goes with the carried columns' ([`crate::TAB_COLUMNS`]); without it admission
 //! refuses a panel by `navigation.tab-panel`, and with it a panel whose contents the
-//! expansion gave no arm, by `navigation.tab-panel-role` ([`unwrapped_panels`]).
+//! expansion gave no arm, by `navigation.tab-panel-role` ([`panel_counts`]).
 //!
 //! Kept rows keep, for each occurrence, what the selection reads of it, and so for each
 //! occurrence of a keyed region kept inside one, which stands in its occurrence's facts as
@@ -35,7 +35,7 @@ use exact_core::{SlotId, Turn};
 use exact_core_eval::{Scope, Step, Trap};
 use exact_core_regions::template::gated::{self, Gate, Stand};
 use exact_core_regions::template::{address, Forest, Hook, Occurrence, Rendered, Sole, SoleSite};
-use exact_plan::{BindingKind, NodesId, Opcode, Plan, StrId, Value};
+use exact_plan::{BindingKind, NodesId, Plan, Value};
 
 /// Only a literal opt-in can supply a stable scope for system customization.
 pub fn customizable_tabs(plan: &Plan) -> bool {
@@ -157,78 +157,63 @@ pub(crate) fn forest(program: &dyn Any) -> Result<&Forest, Trap> {
     forest.ok_or(Trap::Malformed { pc: 0 })
 }
 
-/// The plan's tab panels, by declaration, in order: each node whose role is the literal
-/// `tabpanel` and whose nearest ancestor with a navigation key is a navigation root, which
-/// binds the back action too.
 #[inline]
 pub(crate) fn panel_sites(p: &Plan) -> Vec<u32> {
-    let bound =
-        |n: NodesId, prop: PropId| node_bindings(p, &p.node(n)).filter(move |b| b.is_prop(prop));
-    let enclosing = |n| crate::sites::enclosing(p, n);
-    let panel = |n: NodesId| {
-        let role = bound(n, PropId::AccessibilityRole).last();
-        let role = role.and_then(|b| {
-            let code = p.code_at(b.expr);
-            crate::direct(&code, Opcode::Str).or_else(|| {
-                let id = crate::direct(&code, Opcode::LoadDerive)?;
-                let derive = p.derives.get(id as usize)?;
-                crate::direct(&p.code_at(derive.body), Opcode::Str)
-            })
-        });
-        if role.map(|id| p.str(StrId(id))) != Some("tabpanel") {
-            return false;
-        }
-        let mut at = enclosing(n);
-        while let Some(a) = at {
-            if bound(a, PropId::NavigationKey).next().is_some() {
-                return bound(a, PropId::NavigationBack).next().is_some();
-            }
-            at = enclosing(a);
-        }
-        false
-    };
-    (0..p.nodes.len() as u32)
-        .filter(|&n| panel(NodesId(n)))
-        .collect()
+    crate::panels::sites::<true>(p).map(|(n, _)| n.0).collect()
 }
 
 /// How many tab panels the plan has, for emission.
 #[inline]
 pub fn tab_panels(p: &Plan) -> usize {
-    panel_sites(p).len()
+    crate::panels::sites::<true>(p).count()
 }
 
-/// How many of the plan's panels hold contents the expansion gave no arm of their own. Where
-/// a panel's role is written as the literal `tabpanel` the expansion makes its contents one
-/// arm, a conditional on the constant `true`, unless the panel is a virtualized list. A role
-/// that only lowers to that literal, as a template of constants does, gets none: the current
-/// engine then takes a sole conditional child for that arm and makes its first branch
-/// whatever its condition says, and contents declared outside the regions are mounted at
-/// boot. Admission refuses such a plan by `navigation.tab-panel-role`
-/// ([`crate::TAB_COLUMNS`]).
+/// The direct literal count and the number of panels without a content arm.
+/// A virtualized list needs no arm. Every other panel must be empty or
+/// contain only the single constant-true region that expansion supplies.
 #[inline]
-pub(crate) fn unwrapped_panels(p: &Plan) -> usize {
-    let unwrapped = |n: u32| {
-        let at = Some(NodesId(n));
-        let listed = node_bindings(p, &p.node(NodesId(n)))
+pub(crate) fn panel_counts(p: &Plan) -> (usize, usize) {
+    let mut literals = 0;
+    let mut panels = Vec::new();
+    for (n, literal) in crate::panels::sites::<true>(p) {
+        literals += usize::from(literal);
+        let listed = node_bindings(p, &p.node(n))
             .filter(|b| b.is_prop(PropId::Virtualized))
             .any(|b| crate::literal_value(p, &b) != Some(Value::Bool(false)));
-        let nodes = p.nodes.iter().filter(|c| c.parent == at).count();
-        let mut regions = p.regions.iter().filter(|r| r.parent == at);
-        let arm = match (nodes, regions.next(), regions.next()) {
-            (0, None, _) => true,
-            (0, Some(r), None) => {
-                let subject = crate::code::Scan::default().literal(&p.code_at(r.subject));
-                r.kind == exact_plan::RegionKind::When
-                    && matches!(subject, Ok(crate::code::Value::Bool(true)))
-            }
-            _ => false,
-        };
-        !listed && !arm
+        if !listed {
+            panels.push(n);
+        }
+    }
+    let Some(&first) = panels.first() else {
+        return (literals, 0);
     };
-    (panel_sites(p).into_iter())
-        .filter(|&n| unwrapped(n))
-        .count()
+    let last = panels[panels.len() - 1];
+    let index = |id| {
+        if id < first || id > last {
+            return None;
+        }
+        panels.binary_search(&id).ok()
+    };
+    // Each panel starts empty. A direct child or a second region rules out
+    // the single content arm, regardless of the order of the rows.
+    let mut arms = vec![None; panels.len()];
+    for i in p.nodes.iter().filter_map(|n| n.parent.and_then(index)) {
+        arms[i] = Some(false);
+    }
+    for r in &p.regions {
+        let Some(i) = r.parent.and_then(index) else {
+            continue;
+        };
+        arms[i] = Some(
+            arms[i].is_none()
+                && r.kind == exact_plan::RegionKind::When
+                && matches!(
+                    crate::code::Scan::default().literal(&p.code_at(r.subject)),
+                    Ok(crate::code::Value::Bool(true))
+                ),
+        );
+    }
+    (literals, arms.iter().filter(|a| **a == Some(false)).count())
 }
 
 /// The properties the selection reads, as the current engine's selection reads them.
@@ -296,7 +281,7 @@ struct Fact {
     /// parent. `direct` when that ancestor is its parent.
     up: Option<u32>,
     direct: bool,
-    strings: [Option<String>; 5],
+    strings: [Option<Value>; 5],
     selected: bool,
     /// The site of a panel.
     site: Option<String>,
@@ -419,18 +404,19 @@ fn lower<const ROWS: u32, const WINDOWS: bool>(
     }))
 }
 
-// An id affects selection only on a panel. A dynamic role can become a panel on any turn.
+// Selection reads an id only on a panel, a back action only with a navigation
+// key, and aria-controls only on a tab or an aria-selected node.
 fn informs_tabs(p: &Plan, id: exact_plan::BindingsId) -> bool {
     let b = p.binding(id);
-    if b.kind != BindingKind::Prop {
-        return false;
+    if !b.is_prop(PropId::AccessibilityRole) {
+        return b.is_prop(PropId::NavigationKey) || b.is_prop(PropId::AccessibilitySelected);
     }
-    match READ.iter().position(|r| *r as u16 == b.id) {
-        Some(ROLE) => crate::direct(&p.code_at(b.expr), Opcode::Str)
-            .is_none_or(|s| matches!(p.str(StrId(s)), "tab" | "tablist" | "tabpanel")),
-        Some(ID) | None => false,
-        Some(_) => true,
+    let relevant = |role: &str| matches!(role, "tab" | "tablist" | "tabpanel");
+    if let Some(role) = b.direct_text(p) {
+        return relevant(role);
     }
+    crate::result_literals(p, b.expr)
+        .is_none_or(|values| values.iter().any(|v| v.as_str().is_some_and(relevant)))
 }
 
 /// Holds an unmade panel's children back; a panel made or asked for at its site is made.
@@ -491,7 +477,7 @@ impl Gate for Waiting<'_> {
             return Stand::Free;
         }
         if previous.made(path) || writes.contains_key(path) {
-            live.make(path.to_owned());
+            live.make(path);
             return Stand::Open;
         }
         self.sites.push(path.to_owned());
@@ -562,7 +548,7 @@ fn render(
                 gated::render(forest, p, scope, previous, &now, &mut gate, hook)?
             };
             if tabbed.root {
-                live.make(ROOT.to_owned());
+                live.make(ROOT);
             }
             (rows, live)
         };
@@ -572,7 +558,7 @@ fn render(
                 .siblings()
                 .is_some_and(|(parts, _)| !parts.is_empty() && (selects || !parts.is_partial()))
             {
-                live.make(ALL_MADE.to_owned());
+                live.make(ALL_MADE);
             }
             return Ok((rows, live));
         }
@@ -1027,7 +1013,7 @@ fn facts_of(
 struct Entry {
     /// A panel set back to waiting, whose contents the selection does not read.
     reset: bool,
-    strings: [Option<String>; 5],
+    strings: [Option<Value>; 5],
     selected: bool,
     /// The nodes it reads below it, whose nearest such ancestor it is; `direct` where it is
     /// a node's parent.
@@ -1041,14 +1027,14 @@ struct Entry {
 impl Entry {
     #[inline]
     fn str(&self, i: usize) -> Option<&str> {
-        self.strings[i].as_deref()
+        self.strings[i].as_ref().and_then(Value::as_str)
     }
     #[inline]
     fn read(&mut self, i: usize, value: Option<&Value>) {
         if i == READ.len() - 1 {
             self.selected = matches!(value, Some(Value::Bool(true)));
         } else {
-            self.strings[i] = value.and_then(Value::as_str).map(str::to_owned);
+            self.strings[i] = value.filter(|v| v.is_str()).cloned();
         }
     }
 }

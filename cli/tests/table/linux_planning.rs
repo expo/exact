@@ -310,6 +310,45 @@ fn seeded_linux_theme_icons_require_the_svg_loader() {
     }
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn a_uniform_linux_app_has_its_own_program_and_asks_for_a_vulkan_driver() {
+    let source = b"component App:\n  view:\n    text \"Ready\"\n";
+    for (renderer, mode) in [("platform", "local-stamp"), ("uniform", "local-cargo")] {
+        let manifest = format!(
+            r#"{{"app":{{"id":"org.example.alike","name":"Alike"}},"renderer":"{renderer}"}}"#
+        );
+        let files: Files = &[("app.contract", source), ("app.json", manifest.as_bytes())];
+        let (answer, _) = run("exact build linux --plan", files);
+        assert_eq!(answer.result["build_mode"], mode, "{:?}", answer.findings);
+        let depends = answer.result["host"]["debian_depends"].as_str().unwrap();
+        let drivers = "libvulkan1, mesa-vulkan-drivers | vulkan-icd";
+        assert_eq!(depends.contains(drivers), renderer == "uniform");
+    }
+
+    // What the host does not draw this way yet is refused by name.
+    let app = include_bytes!("../../../host/linux/trials/gtk/departure/app.contract");
+    let placement = include_bytes!("../../../host/linux/trials/gtk/departure/activities.contract");
+    let json = include_str!("../../../host/linux/trials/gtk/departure/app.json");
+    let uniform = json.replacen('{', r#"{"renderer":"uniform","#, 1);
+    for command in ["exact check linux", "exact build linux --plan"] {
+        for (manifest, refused) in [(json, false), (&uniform, true)] {
+            let files: Files = &[
+                ("app.contract", app),
+                ("activities.contract", placement),
+                ("app.json", manifest.as_bytes()),
+            ];
+            let findings = run(command, files).0.findings;
+            let mut named = findings.iter().map(|finding| &finding.message);
+            assert_eq!(
+                named.any(|message| message.contains("uniform renderer draws no")),
+                refused,
+                "{findings:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn seeded_linux_checks_a_shared_rust_provider_without_running_rust() {
     let check = |declaration: &str, lock: bool| {
@@ -586,6 +625,29 @@ component Notes:
         "{message}"
     );
     assert!(!message.contains("http"), "{message}");
+}
+
+#[test]
+fn linux_names_a_link_for_an_open_url_without_an_iframe() {
+    let source = r#"component App:
+  action help:
+    openURL("https://help.example/")
+  view:
+    button "Help" press=help
+"#;
+    let app = br#"{"app":{"id":"org.example.help","name":"Help"}}"#;
+    let files: Files = &[("app.contract", source.as_bytes()), ("app.json", app)];
+    let (out, _) = run("exact check linux", files);
+    let [found] = &out.findings[..] else {
+        panic!("{:?}", out.findings)
+    };
+    let range = found.range.as_ref().expect("a place in the source");
+    assert!(
+        source[range.start..range.end].contains("openURL"),
+        "{range:?}"
+    );
+    let repair = found.expected.as_deref().unwrap_or_default();
+    assert!(repair.contains("in `href`"), "{repair}");
 }
 
 #[test]

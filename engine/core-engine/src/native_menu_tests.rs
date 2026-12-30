@@ -774,6 +774,13 @@ component App:
     let row = source.replace("            h2 \"Page\"\n", "");
     for (source, legal) in [
         (source.to_owned(), true),
+        (
+            source.replace("main:", "main navigationKey=`${top(nav).id}`:").replace(
+                "            h2 \"Page\"\n            button",
+                "            row role=\"group\":\n              h2 \"Page\"\n              button",
+            ),
+            true,
+        ),
         // A page's buttons share the menu that is in none of their boxes.
         (row.replace("header:", "column:"), true),
         (
@@ -807,6 +814,10 @@ component App:
             continue;
         }
         let back = h.node("home-back");
+        if source.contains("row role=") {
+            let item = h.scene.row::<exact_scene::ChromeItem>(back).unwrap().0;
+            assert_eq!(item.flags & ((1 << 26) | 1), 1);
+        }
         let menu = h.node("home-menu");
         assert_eq!(h.scene.row::<ContextMenu>(back).unwrap().0.target, menu);
         assert!(h.scene.row::<Invocation>(back).is_none());

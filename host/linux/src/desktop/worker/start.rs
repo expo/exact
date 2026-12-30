@@ -74,6 +74,8 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
     );
     let (id, url, attach) = start;
     let start = (id, url, |engine: &mut exact_core_engine::CoreEngine| {
+        #[cfg(feature = "uniform")]
+        uniform::measure(engine);
         // Attach after installing the store so the engine can share it across windows.
         if let Some(store) = &channels.settings {
             engine.set_root_settings(store.clone());
@@ -87,18 +89,22 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
     });
     #[cfg(feature = "wall-clock")]
     let wall = wall::Clock::new(&plan)?;
-    #[cfg(feature = "facts")]
     let start = (
         start.0,
         start.1,
         |engine: &mut exact_core_engine::CoreEngine| {
             (start.2)(engine);
+            #[cfg(feature = "facts")]
             if let Some(facts) = installed {
                 engine.set_delivery(facts);
             }
             #[cfg(feature = "wall-clock")]
             if let Some(clock) = &wall {
                 clock.boot(engine);
+            }
+            let hours = channels.seen.system.hours;
+            if hours.is_some() {
+                language::follow(engine, hours);
             }
             #[cfg(feature = "activities")]
             if activities.is_some() {
@@ -177,6 +183,7 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
     #[cfg(feature = "activities")]
     if let Some(service) = host.activities.as_mut() {
         service.origin = origin;
+        service.hours = channels.seen.system.hours;
     }
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
     host.lend_clock(Box::new(clock))?;

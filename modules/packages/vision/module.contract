@@ -1,0 +1,16 @@
+enum FaceLandmarkType = "eye" | "mouth" | "nose"
+type VisionBox = { x: number, y: number, width: number, height: number }
+type VisionPoint = { x: number, y: number }
+type DetectedBarcode = { rawValue: string, format: string, boundingBox: VisionBox }
+type DetectedBarcodes = { barcodes: DetectedBarcode[], width: number, height: number }
+type FaceLandmark = { type: FaceLandmarkType, locations: VisionPoint[] }
+type FacePose = { yaw: number, pitch: number, roll: number }
+type DetectedFace = { boundingBox: VisionBox, landmarks: FaceLandmark[], pose: FacePose, faceCaptureQuality: number? }
+type DetectedFaces = { faces: DetectedFace[], width: number, height: number }
+type TextLine = { rawValue: string, boundingBox: VisionBox }
+type DetectedText = { lines: TextLine[], width: number, height: number }
+
+module:
+  async detectBarcodes(image: string, formats: string[]?) -> DetectedBarcodes
+  async detectFaces(image: string, maxDetectedFaces: int?) -> DetectedFaces
+  async detectText(image: string) -> DetectedText

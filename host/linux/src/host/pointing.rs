@@ -1,7 +1,7 @@
 //! A mouse over a window: scroll bars, hover, the cursor and sideways travel (LLP 1271.005).
 use super::*;
 use crate::bars::{bars, Axis};
-use crate::snap::stops;
+use crate::snap::{stops, Stops};
 
 /// One notch of a wheel, which a snapping scroller takes as one step.
 const NOTCH: f32 = 48.;
@@ -72,7 +72,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         }
         let before = std::mem::replace(&mut self.pointing.over, over.clone());
         for &node in before.iter().rev().filter(|n| !over.contains(n)) {
-            self.hover(node, None)?;
+            self.hover(node, None, None)?;
         }
         for &node in over.iter().filter(|n| !before.contains(n)) {
             if let Some(control) = self
@@ -80,10 +80,23 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
                 .and_then(|f| f.hovers.iter().find(|c| c.node == node))
             {
                 let r = control.rect;
-                self.hover(node, Some([r.x, r.y, r.w, r.h].map(|n| n as f32)))?;
+                self.hover(node, Some([r.x, r.y, r.w, r.h].map(|n| n as f32)), None)?;
             }
         }
         Ok(())
+    }
+
+    /// The nodes under the pointer that the app or the painter asks about.
+    #[cfg(feature = "drawn-elsewhere")]
+    pub fn hovered(&self) -> &[u32] {
+        &self.pointing.over
+    }
+
+    /// The control that is pressed and the nodes around it, as CSS's `:active` has them.
+    #[cfg(feature = "drawn-elsewhere")]
+    pub fn active(&self) -> impl Iterator<Item = u32> + '_ {
+        let pressed = self.pressed.filter(|_| !self.click_canceled);
+        std::iter::successors(pressed, |&node| self.snapshot.parent(node))
     }
 
     pub fn cursor(&self) -> Cursor {
@@ -240,6 +253,16 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
 
     /// Where `by` takes a scroller on one axis, if it moves that way.
     pub(super) fn destination(&self, node: u32, axis: Axis, by: f32) -> Option<f32> {
+        self.rests(node, axis, by, Stops::step)
+    }
+
+    fn rests(
+        &self,
+        node: u32,
+        axis: Axis,
+        by: f32,
+        rest: impl Fn(&Stops, f32, f32, f64, f64) -> Option<f32>,
+    ) -> Option<f32> {
         let (from, most, page) = self.extent(node, axis)?;
         let wanted = (from + by).clamp(0., most);
         if wanted == from {
@@ -249,7 +272,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         if stops.is_empty() {
             return Some(wanted);
         }
-        let next = stops.step(from, wanted, page.into(), (most + page).into());
+        let next = rest(stops, from, wanted, page.into(), (most + page).into());
         // A list that holds only the rows near its port may not know the next stop.
         next.or_else(|| self.engine.holds_window(node).then_some(wanted))
     }
@@ -257,6 +280,13 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     /// Move one pane by a distance, respecting its snap positions.
     pub fn travel(&mut self, node: u32, axis: Axis, by: f32) {
         if let Some(wanted) = self.destination(node, axis, by) {
+            self.place(node, axis, wanted);
+        }
+    }
+
+    /// Move one pane by the distance that an action asked for.
+    pub(super) fn move_by(&mut self, node: u32, axis: Axis, by: f32) {
+        if let Some(wanted) = self.rests(node, axis, by, Stops::moved) {
             self.place(node, axis, wanted);
         }
     }

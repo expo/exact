@@ -96,6 +96,11 @@ fn seeded_capture_keys_select_editor_commands_in_order() {
         command_sources(&plan),
         expected.map(|file| crate::root().join(file))
     );
+    let [replacement, door, rest @ ..] = &expected;
+    let format = [
+        "apple/selection/WaitingFormats.swift",
+        "apple/swift/FormatMarkdown.swift",
+    ];
     // A resident host can receive these with any later plan.
     let answers = [
         "apple/selection/SelectionResult.swift",
@@ -106,7 +111,10 @@ fn seeded_capture_keys_select_editor_commands_in_order() {
     for plan in [&plan, &plain] {
         let commands = super::select(plan, false, false, true).unwrap();
         assert!(commands.field && commands.field_drain);
-        assert_eq!(commands.editor_sources, [&expected[..], &answers].concat());
+        assert_eq!(
+            commands.editor_sources,
+            [&[*replacement, *door], &format[..], rest, &answers].concat()
+        );
         let mut sources = Vec::new();
         assert!(!commands.link_modal_blur(false, &mut sources));
         assert!(sources.is_empty());
@@ -205,7 +213,12 @@ fn formatting_takes_the_replacement_door_of_the_captured_session() {
     check_editor(
         &plan,
         "command.format",
-        &["TextReplacement.swift", "ReplaceText.swift"],
+        &[
+            "TextReplacement.swift",
+            "ReplaceText.swift",
+            "WaitingFormats.swift",
+            "FormatMarkdown.swift",
+        ],
     );
 }
 
@@ -346,6 +359,60 @@ fn only_a_selection_that_names_an_action_links_its_answer() {
 }
 
 #[test]
+fn only_an_app_file_selects_the_share_reader() {
+    for (call, files) in [
+        (r#"share(text="Words")"#, false),
+        (r##"share(files=["#card"])"##, false),
+        (r#"share(files=["app:/data/words.csv"])"#, true),
+        (r#"send outcome = share(files=[path])"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"type Page = {{ canShareFiles: bool }}
+component App:
+  resource page = exactPage() as shape Page
+  state path = "app:/data/words.csv"
+  mutation outcome as shape string
+  action send:
+    if page.canShareFiles:
+      {call}
+  view:
+    button "Share" id="card" press=send
+"#
+        ))
+        .unwrap();
+        let commands = select(&plan, false, false, false).unwrap();
+        let mut archive = super::super::CoreArchivePlan::default();
+        commands.configure_archive(&mut archive);
+        assert_eq!(archive.share_files, files, "{call}");
+        assert_eq!(
+            super::super::delivery::ios_needs(&plan).contains("host.ios.v1.share_files"),
+            files,
+            "{call}"
+        );
+        let mut sources = Vec::new();
+        emit(
+            None,
+            commands,
+            &mut sources,
+            &mut String::new(),
+            &mut String::new(),
+        );
+        for name in [
+            "ShareCopies.swift",
+            "ShareFiles.swift",
+            "ActivityFile.swift",
+            "Sheet.swift",
+        ] {
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with(name)),
+                files,
+                "{call}: {name}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
     let plan = contract::compile(
         r#"component App:
@@ -381,6 +448,7 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
         &[
             "FieldCommands.swift",
             "MountedPicture.swift",
+            "NoFiles.swift",
             "ShareRequest.swift",
             "Share.swift",
             "Excerpt.swift",
@@ -421,6 +489,7 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
             &[
                 "FieldCommands.swift",
                 "MountedPicture.swift",
+                "NoFiles.swift",
                 "ShareRequest.swift",
                 "Share.swift",
                 "Plain.swift",
@@ -428,6 +497,7 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
                 "Reveal.swift",
                 "RevealOffset.swift",
                 "OpenURL.swift",
+                "URLPolicy.swift",
             ],
         );
         for name in ["take_host_commands", "acknowledge_host_commands"] {
@@ -839,4 +909,253 @@ fn only_motion_with_an_action_links_completion_even_without_fields() {
             assert!(sources.is_empty());
         }
     }
+}
+
+#[test]
+fn quick_look_selects_its_own_drain_without_a_share_sheet() {
+    let plan = contract::compile(include_str!(
+        "../../../../contract/corpus/show-file.contract"
+    ))
+    .unwrap();
+    exact_core_link::admit_ios(&plan, false).unwrap();
+    let commands = select(&plan, false, false, false).unwrap();
+    let mut archive = crate::build::CoreArchivePlan::default();
+    commands.configure_archive(&mut archive);
+    assert!(archive.uikit.show_file);
+    let mut sources = Vec::new();
+    emit(
+        None,
+        commands,
+        &mut sources,
+        &mut String::new(),
+        &mut String::new(),
+    );
+    assert_sources(
+        &sources,
+        &[
+            "FieldCommands.swift",
+            "ShareCopies.swift",
+            "ShownFile.swift",
+            "ShowFile.swift",
+        ],
+    );
+}
+
+#[test]
+fn only_a_canvas_capture_links_the_png_writer() {
+    for save in [false, true] {
+        let command = if save {
+            r#"    captureScreenshot("ink", "app:/tmp/picture.png")"#
+        } else {
+            ""
+        };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state level = 0
+  action draw:
+    level = 1
+{command}
+  task launch mount:
+    after(500, draw)
+  view:
+    canvas surface=board(level=level) id="ink" width=40 height=20
+"#
+        ))
+        .unwrap();
+        let commands = select(&plan, false, false, false).unwrap();
+        let mut archive = crate::build::CoreArchivePlan::default();
+        commands.configure_archive(&mut archive);
+        assert_eq!(archive.canvas_capture, save);
+        let hooks = crate::build::swift_hooks::SwiftHooks {
+            canvas_capture: commands.canvas_capture,
+            ..Default::default()
+        };
+        let inputs =
+            CapturedInputs::for_plan(&plan, true, false, false, hooks.needs_shown_input(false))
+                .unwrap();
+        assert_eq!(inputs.shown, save);
+        let mut sources = Vec::new();
+        emit(
+            None,
+            commands,
+            &mut sources,
+            &mut String::new(),
+            &mut String::new(),
+        );
+        if save {
+            assert_sources(&sources, &["FieldCommands.swift", "CanvasCapture.swift"]);
+            for (canvas, origin) in [(true, false), (false, true)] {
+                assert_eq!(
+                    command_refusal(&plan, canvas, origin).unwrap().0,
+                    "command.captureScreenshot"
+                );
+            }
+        } else {
+            assert!(sources.is_empty());
+        }
+    }
+}
+
+#[test]
+fn page_scroll_requires_a_session_that_delivers_reveals() {
+    let plan = contract::compile(
+        r#"component App:
+  action down:
+    scrollBy(0, 120)
+  view:
+    button "Down" press=down
+"#,
+    )
+    .unwrap();
+    assert_eq!(command_refusal(&plan, false, false), None);
+    for (canvas, origin) in [(true, false), (false, true)] {
+        let refusal = command_refusal(&plan, canvas, origin).unwrap();
+        assert_eq!(refusal.0, "command.scrollBy.page");
+        assert!(refusal.1.contains("scrollBy(x, y)"));
+        assert_eq!(select(&plan, canvas, origin, true).err(), Some(refusal));
+    }
+}
+
+#[test]
+fn share_templates_require_a_standalone_app() {
+    let app = tempfile::tempdir().unwrap();
+    let club = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/simulator/share/club");
+    let source = std::fs::read_to_string(club.join("app.contract")).unwrap()
+        .replace("  view:", "  action shareReport:\n    share(files=[\"#report\"])\n  view:")
+        .replace("    main:", "    main:\n      template id=\"report\" width=360:\n        text \"Today\"\n      button \"Share\" press=shareReport");
+    std::fs::copy(club.join("app.json"), app.path().join("app.json")).unwrap();
+    let file = app.path().join("app.contract");
+    std::fs::write(&file, source).unwrap();
+    let contract::PortCompiled::Collection(compiled) =
+        contract::compile_path_ported(&file).unwrap()
+    else {
+        panic!()
+    };
+    let plan = compiled.plan.plan();
+    let errors = crate::admit::check_ios_product(plan, &club, true, true, true, false)
+        .err()
+        .unwrap_or_default();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("template") && e.message.contains("column")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn only_a_share_template_links_detached_views() {
+    use exact_core_plan::{native_tables, presentation};
+    for (tag, scale) in [
+        ("column", 0),
+        ("template", 1),
+        ("template scale=2", 2),
+        ("template scale=3", 3),
+    ] {
+        let source = REPORT.replace("template scale=2", tag);
+        let plan = contract::compile(&source).unwrap();
+        exact_core_link::admit_ios(&plan, false).unwrap();
+        let commands = select(&plan, false, false, false).unwrap();
+        let mut sources = Vec::new();
+        emit(
+            None,
+            commands,
+            &mut sources,
+            &mut String::new(),
+            &mut String::new(),
+        );
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("share/Template.swift")),
+            scale != 0
+        );
+        if scale != 0 {
+            for (canvas, origin) in [(true, false), (false, true)] {
+                let refusal = command_refusal(&plan, canvas, origin);
+                assert!(
+                    refusal
+                        .is_some_and(|(_, msg)| msg.contains("template") && msg.contains("column")),
+                    "{refusal:?}"
+                );
+            }
+        }
+        assert_eq!(crate::selection::native_hints(&plan), scale != 0);
+        let mask = native_tables::selection_for_native(&plan, true);
+        assert_eq!(mask & native_tables::PRESENTATION != 0, scale != 0);
+        let rows = presentation::resolve_for(&plan, None, AdmissionHost::UIKit);
+        let scales: Vec<_> = rows
+            .iter()
+            .map(|(_, p)| p.grouped_edges >> 14 & 3)
+            .filter(|&n| n != 0)
+            .collect();
+        assert_eq!(scales, if scale == 0 { vec![] } else { vec![scale] });
+    }
+}
+
+const REPORT: &str = r##"component Report:
+  action send:
+    share(files=["#report"])
+  view:
+    column:
+      template scale=2 id="report" width=360:
+        text "Today"
+      button "Share" press=send
+"##;
+
+#[test]
+fn a_world_refuses_a_share_template_at_check_and_build() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.json"), r#"{"app":{"id":"dev.exact.rows","name":"Rows"},"worlds":{"world":"exact-game-vector-swarm"}}"#).unwrap();
+    let compiled =
+        contract::compile_path_source_mapped(&app.path().join("app.contract"), REPORT).unwrap();
+    let errors = crate::admit::admit_ios_plan(&compiled.0, app.path(), false).unwrap_err();
+    let refusal = errors
+        .iter()
+        .find(|e| e.key.as_deref() == Some("node.template"))
+        .unwrap();
+    let failure = crate::admit::check_product(
+        &compiled,
+        app.path(),
+        false,
+        true,
+        None,
+        Vec::new(),
+        &["exact", "check", "ios"],
+    )
+    .err()
+    .expect("world build accepted a template");
+    assert!(failure.to_string().contains(&refusal.message), "{failure}");
+}
+
+#[test]
+fn prebuilt_sessions_refuse_a_share_template() {
+    use super::super::resident::{InteractiveHost, Resident};
+    let app = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        crate::root().join("apps/hello/app.json"),
+        app.path().join("app.json"),
+    )
+    .unwrap();
+    std::fs::write(app.path().join("app.contract"), REPORT).unwrap();
+    let why = match Resident::preflight_interactive("report", app.path()) {
+        Ok(preview) => match preview.host {
+            InteractiveHost::Standalone(why) => why,
+            other => panic!("unexpected host {other:?}"),
+        },
+        Err(error) => error.to_string(),
+    };
+    assert!(why.contains("template"), "{why}");
+    let error = Resident::preflight("report", app.path()).unwrap_err();
+    assert!(error.to_string().contains("template"), "{error}");
+}
+
+#[test]
+fn a_reloadable_host_without_a_share_template_omits_the_renderer() {
+    let plan = contract::compile(&REPORT.replace("template scale=2", "column")).unwrap();
+    let commands = select(&plan, false, false, true).unwrap();
+    assert!(!commands.templates);
+    let report = contract::compile(REPORT).unwrap();
+    assert_eq!(
+        select(&report, false, false, true).err().unwrap().0,
+        "node.template"
+    );
 }

@@ -1,0 +1,53 @@
+routes nav:
+  home "/":
+component App:
+  state count = 3
+  state far = 0
+  state log = ""
+  state draft = ""
+  state editing = false
+  action adjust(key: string):
+    count = count + 1
+  action reset:
+    count = 1
+    log = `${log}R`
+  action fail:
+    far = 1e308 * (count * 10)
+  action remove:
+    log = `${log}D`
+  action bump:
+    log = `${log}B`
+  action edit:
+    editing = true
+  action leave:
+    editing = false
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            header:
+              text "Items" role="heading" aria-level=1
+              text "Total" role="status" testId="total" aria-actions="add"
+            column gap=8 padding=16:
+              input testId="field" aria-label="Draft" bind=draft focus=edit blur=leave
+              text `${count}:${log}:${editing ? "editing" : "idle"}` testId="status"
+              column role="spinbutton" tabindex=0 keydown=adjust aria-label="Quantity" aria-valuenow=count aria-actions="reset broken" testId="qty":
+                text `${count}`
+              button "Zero" id="reset" aria-label="Reset\nquantity" press=reset disabled=(count == 1) height=44
+              button "Break" id="broken" press=fail height=44
+              button "Add" id="add" press=bump height=44
+              text "Hidden" aria-hidden=true testId="hidden"
+              row delete=remove height=40:
+                text "Card" testId="card" aria-actions="reset"
+              button "Dialog" commandfor="dialog" command="show-modal" testId="open" height=44
+              button "Menu" popovertarget="menu" testId="menu-open" height=44
+            column popover="manual" id="menu" width="12rem" height=120:
+              text "Subtotal" testId="total" aria-actions="extra"
+              button "Extra" id="extra" press=bump height=44
+              button "Close menu" popovertarget="menu" popovertargetaction="hide" testId="menu-close" height=44
+            dialog id="dialog" aria-label="Dialog" width="16rem" height=200:
+              column:
+                text "Sheet" testId="title" aria-actions="more"
+                button "It's \"more\"" id="more" press=bump height=44
+                button "Close" commandfor="dialog" command="close" testId="close" height=44

@@ -1,4 +1,6 @@
 class PageApplication: NSApplication {
+  weak var keyForTest: NSWindow?
+  override var keyWindow: NSWindow? { keyForTest ?? super.keyWindow }
   var hiddenForTest = false
   override var isHidden: Bool { hiddenForTest }
 }
@@ -58,6 +60,40 @@ extension ExactMacAppDelegate {
     }
 
     until("inbox") { find("open-0", in: host) != nil }
+    guard let bar = window.toolbar, bar.allowsUserCustomization, bar.autosavesConfiguration else {
+      fatalError("missing customizable window toolbar")
+    }
+    let archive = NSToolbarItem.Identifier("exact.command.archive")
+    let refresh = NSToolbarItem.Identifier("exact.command.refresh")
+    func checkLayout(_ window: NSWindow, edited: Bool = true) {
+      window.layoutIfNeeded()
+      let toolbar = window.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityProtocol }
+        .first { $0.accessibilityRole() == .toolbar }
+      let names = toolbar?.accessibilityChildren()?.compactMap {
+        ($0 as? NSAccessibilityProtocol)?.accessibilityLabel()
+      }
+      guard let bar = window.toolbar, bar.displayMode == (edited ? .iconAndLabel : .iconOnly),
+        bar.items.filter({ $0.itemIdentifier.rawValue.hasPrefix("exact.command.") }).map(\.label)
+          == (edited ? ["Refresh", "Archive"] : ["Archive", "Refresh"]),
+        let item = bar.items.first(where: { $0.itemIdentifier == archive }),
+        item.paletteLabel == "Archive", item.image?.accessibilityDescription == "Archive",
+        item.menuFormRepresentation?.title == "Archive", names?.contains("Archive") == true
+      else {
+        fatalError("lost window commands or display mode \(window.toolbar!.items.map(\.label))")
+      }
+    }
+    if CommandLine.arguments.contains("--restored") {
+      checkLayout(window)
+      return
+    }
+    guard bar.items.map(\.label) == ["Archive", "Share", "Refresh"] else {
+      fatalError("unexpected default items \(bar.items.map(\.label))")
+    }
+    bar.displayMode = .iconOnly
+    guard let item = bar.items.first(where: { $0.itemIdentifier == refresh }),
+      let button = item.view as? NSButton, button.title == "Refresh",
+      item.menuFormRepresentation?.title == "Refresh", item.paletteLabel == "Refresh"
+    else { fatalError("missing text button in icon mode") }
     let rows = find("rows", in: host)!
     guard let list = host.views[rows] as? SceneScrollView, scriptAppScroll(host, rows, 1200),
       scriptAppScrollSettle(host, rows)
@@ -146,8 +182,12 @@ extension ExactMacAppDelegate {
     parent.addSubview(selected)
     let target = "exact:entity:note:/note"
     guard findAppWindowByTarget(appHandle, target) == 2 else { fatalError("unregistered note") }
+    checkLayout(detail.window!, edited: false)
     press("star", in: detail)
     until("local edit") { label("title", in: detail) == "Starred" }
+    let share = NSToolbarItem.Identifier("exact.command.share")
+    guard detail.window!.toolbar!.items.map(\.itemIdentifier) == [archive, share, refresh]
+    else { fatalError("Share did not appear in its declared position") }
     let inboxSize = host.frame.size
     press("again", in: host)
     until("reuse request") { label("requests", in: host) == "Reuse 1" }
@@ -273,6 +313,37 @@ extension ExactMacAppDelegate {
       label("title", in: detail) == "Starred", host.session == original
     else { fatalError("Dock reopen lost the scrolled inbox or its sibling") }
     page("visible live 3 idle")
+    guard let sibling = detail.window as? ExactWindow else { fatalError("missing sibling") }
+    app.keyForTest = sibling
+    // AppKit suspends animation ticks while the display sleeps.
+    var asleep: Bool { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+    let start = window.alphaValue
+    let other = sibling.overlayState
+    press("peek", in: host)
+    until("floating and fading") {
+      let state = window.overlayState
+      return state.floating && state.clickThrough && (asleep || state.opacity < start)
+    }
+    let midway = window.alphaValue
+    if !asleep && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      precondition(midway > 0.25, "fade jumped to its destination")
+    }
+    press("restore", in: host)
+    until("replacement fade") {
+      let state = window.overlayState
+      return !state.floating && !state.clickThrough && (asleep || state.opacity == 1)
+    }
+    press("peek", in: host)
+    until("second fade") {
+      window.overlayState.floating && (asleep || window.alphaValue < 1)
+    }
+    press("cancelFade", in: host)
+    until("immediate restore") { !window.overlayState.floating }
+    precondition(window.alphaValue == 1 && !window.ignoresMouseEvents)
+    precondition(sibling.overlayState == other)
+    app.keyForTest = nil
+    // The next page hides Share itself. Moving another command past it must
+    // leave its place in the inbox alone.
     press("leave", in: detail)
     until("new destination") {
       label("other", in: detail) == "Other" && findAppWindowByTarget(appHandle, target) == 0
@@ -280,8 +351,81 @@ extension ExactMacAppDelegate {
     guard windows.findWindow(sessionId: 0, targetId: target) == nil else {
       fatalError("reusing a window that left the destination")
     }
+    let owner = MacToolbarHost.of(detail)
+    let active = detail.window!.toolbar!
+    let done = find("done", in: detail)!
+    let doneID = NSToolbarItem.Identifier("exact.chrome.\(done)")
+    guard let pageSearch = active.items.last as? NSSearchToolbarItem,
+      active.items.first?.itemIdentifier == MacToolbarHost.backId,
+      !active.items.contains(where: { $0.itemIdentifier == share }),
+      owner.toolbarAllowedItemIdentifiers(active) == [archive, refresh],
+      owner.toolbarImmovableItemIdentifiers(active) == [
+        MacToolbarHost.backId, doneID, pageSearch.itemIdentifier,
+      ],
+      let index = active.items.firstIndex(where: { $0.itemIdentifier == archive })
+    else { fatalError("missing page controls \(active.items.map(\.itemIdentifier))") }
+    // A page replaces its action with a default while AppKit is still finishing the move.
+    let priorItems = owner.items.filter { $0.nodeId != done }
+    let pageAction = MacToolbarHost.ItemSpec(
+      identifier: "exact.chrome.test", title: "Done", toolTip: nil, symbolName: nil,
+      nodeId: 0, enabled: true, leading: false)
+    owner.sync(items: priorItems + [pageAction], showBack: true, search: pageSearch)
+    owner.projectPage(detail.window!)
+    precondition(active.items.contains { $0.itemIdentifier.rawValue == pageAction.identifier })
+    active.removeItem(at: index)
+    active.insertItem(withItemIdentifier: archive, at: index + 1)
+    active.displayMode = .iconAndLabel
+    refreshDialogToolbar(detail)
+    until("customization in inbox") {
+      bar.items.map(\.itemIdentifier) == [refresh, share, archive]
+        && bar.displayMode == .iconAndLabel
+    }
+    guard active.items.last === pageSearch,
+      active.items.map(\.itemIdentifier) == [
+        MacToolbarHost.backId, refresh, archive, doneID, pageSearch.itemIdentifier,
+      ]
+    else { fatalError("lost a page update during customization") }
+    guard
+      let doneButton = active.items.first(where: { $0.itemIdentifier == doneID })?.view
+        as? NSButton,
+      detail.window!.defaultButtonCell === doneButton.cell
+    else { fatalError("Return lost the new page default during the move") }
+    bar.removeItem(at: 1)
+    checkLayout(detail.window!)
+    checkLayout(window)
+    guard let command = active.items.first(where: { $0.itemIdentifier == archive }) else {
+      fatalError("missing Archive")
+    }
+    press("second", in: detail)
+    until("renamed Archive") { command.label == "Archive 2" }
+    guard active.items.first(where: { $0.itemIdentifier == archive }) === command,
+      active.items.map(\.itemIdentifier) == [
+        MacToolbarHost.backId, refresh, archive, doneID, pageSearch.itemIdentifier,
+      ],
+      command.paletteLabel == "Archive 2", command.menuFormRepresentation?.title == "Archive 2",
+      command.target === owner
+    else { fatalError("renaming Archive changed its position, label or target") }
+    func archiveMessage(_ item: NSToolbarItem) {
+      guard let action = item.action, item.isEnabled,
+        NSApp.sendAction(action, to: item.target, from: item)
+      else { fatalError("Archive unavailable after leaving the message") }
+    }
     press("again", in: host)
     let replacement = message(4)
+    checkLayout(replacement.window!)
+    precondition(detail.performNavigationBack())
+    until("back to the message") { active.items.map(\.itemIdentifier) == [refresh, archive] }
+    precondition(active.items.last === command && command.label == "Archive 2")
+    archiveMessage(command)
+    until("archive message 2") { label("folders", in: detail) == "inbox archived" }
+    for toolbar in [active, owner.savedToolbar] {
+      guard toolbar.items.first(where: { $0.itemIdentifier == refresh })?.isEnabled == false
+      else { fatalError("stale command state in \(toolbar.identifier)") }
+    }
+    precondition(label("folders", in: host) == "inbox inbox" && button.isEnabled)
+    archiveMessage(bar.items.first { $0.itemIdentifier == archive }!)
+    until("archive message 1") { label("folders", in: host) == "archived inbox" }
+    precondition(label("folders", in: detail) == "inbox archived")
     guard label("window-name", in: host) == "Window main.",
       label("window-name", in: replacement) == "Window ."
     else { fatalError("wrong primary or unnamed window identity") }
@@ -299,6 +443,12 @@ extension ExactMacAppDelegate {
       label("login", in: host) == "Signed out" && windows.liveCount == 1
         && detail.session == nil && replacement.session == nil && compose.session == nil
     }
+    guard
+      window.toolbar?.items.contains(where: {
+        $0.itemIdentifier.rawValue.hasPrefix("exact.command.")
+      }) != true,
+      bar.items.map(\.itemIdentifier) == [refresh, archive]
+    else { fatalError("hiding the command row left commands visible or erased the arrangement") }
     guard findAppWindowByTarget(appHandle, target) == 0 else { fatalError("stale target") }
     let late = windows.openAuxiliaryWindow(
       planData: planData, url: "/note", title: "Late", size: host.bounds.size, targetId: target,

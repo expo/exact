@@ -64,8 +64,7 @@ private class HeldKey(
  */
 open class KeyOwner : ExitOwner() {
     private val heldKeys = HashMap<Int, HeldKey>()
-    /** The accent of a dead key, for the next character. */
-    internal var accent = 0
+    internal val reader = KeyReader()
     /** The new elements with `autofocus`, until a canvas that shows one gives it the keys. */
     internal val newKeys = ArrayList<Int>()
 
@@ -76,7 +75,7 @@ open class KeyOwner : ExitOwner() {
 
     /** Sends a press to [node]. Returns false for a key that Android can turn into another one. */
     internal fun pressKey(canvas: ExactCanvasView, node: SceneNode, event: KeyEvent, composing: Boolean = false): Boolean {
-        val name = keyOf(event) ?: return false
+        val name = reader.keyOf(event) ?: return false
         val old = heldKeys[event.keyCode]
         if (old != null && (event.repeatCount == 0 || old.node != node.id || old.generation != node.generation)) {
             release(event.keyCode, event.modifiers())
@@ -259,7 +258,7 @@ internal class KeyFocus(private val view: KeyCanvas) {
         }
         this.id = id
         generation = node.generation
-        scene.accent = 0
+        scene.reader.accent = 0
         typing = node.flags and OPENS_KEYBOARD != 0
         tell(arrives)
         if (SURFACE_KEYBOARD) canvas.blurSurface(0)
@@ -384,7 +383,7 @@ internal class KeyFocus(private val view: KeyCanvas) {
         val node = current() ?: return false
         if (event.isAndroids) return false
         if (event.action == KeyEvent.ACTION_DOWN) {
-            if (soft) type(event.modifiers() + (scene.keyOf(event) ?: return false), event.repeatCount > 0)
+            if (soft) type(event.modifiers() + (scene.reader.keyOf(event) ?: return false), event.repeatCount > 0)
             else if (!scene.pressKey(canvas, node, event)) return false
         }
         // Chords with Meta are Android's too.
@@ -459,36 +458,6 @@ private fun ExactCanvasView.sendKey(
 /** Android keeps the volume keys, Back and the like for itself. */
 private val KeyEvent.isAndroids get() = isSystem || keyCode == KeyEvent.KEYCODE_BACK
 
-/** The key's name in a `KeyboardEvent`, or null for a key that Android can turn into another one. */
-private fun KeyOwner.keyOf(event: KeyEvent): String? = when (event.keyCode) {
-    KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> "Enter"
-    KeyEvent.KEYCODE_SPACE -> " "
-    KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT -> "Shift"
-    KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT -> "Control"
-    KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_ALT_RIGHT -> "Alt"
-    KeyEvent.KEYCODE_META_LEFT, KeyEvent.KEYCODE_META_RIGHT -> "Meta"
-    else -> named(event.keyCode) ?: characterOf(event)
-}
-
-private fun KeyOwner.characterOf(event: KeyEvent): String? {
-    val chord = event.isCtrlPressed || event.isMetaPressed
-    var character = if (chord) 0 else event.unicodeChar
-    // With Alt, many layouts have no character. The key then has its own.
-    if (character == 0) {
-        character = event.getUnicodeChar(
-            event.metaState and (KeyEvent.META_SHIFT_MASK or KeyEvent.META_CAPS_LOCK_ON or KeyEvent.META_NUM_LOCK_ON),
-        )
-    }
-    if (character == 0) return null
-    if (character and KeyCharacterMap.COMBINING_ACCENT != 0) {
-        accent = character and KeyCharacterMap.COMBINING_ACCENT_MASK
-        return "Dead"
-    }
-    val joined = if (accent == 0) 0 else KeyEvent.getDeadChar(accent, character)
-    accent = 0
-    return String(Character.toChars(if (joined != 0) joined else character))
-}
-
 @Suppress("DEPRECATION")
 private fun WindowInsets.showKeyboard() =
     if (Build.VERSION.SDK_INT >= 30) isVisible(WindowInsets.Type.ime()) else systemWindowInsetBottom > stableInsetBottom
@@ -499,39 +468,4 @@ private fun KeyEvent.modifiers() = buildString {
     if (isCtrlPressed) append("Control+")
     if (isAltPressed) append("Alt+")
     if (isMetaPressed) append("Meta+")
-}
-
-/** The key's place on the keyboard, as [UI Events](https://www.w3.org/TR/uievents-code/) names it. */
-private fun codeOf(key: Int): String = named(key) ?: when (key) {
-    in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> "Key${'A' + (key - KeyEvent.KEYCODE_A)}"
-    in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> "Digit${key - KeyEvent.KEYCODE_0}"
-    in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> "Numpad${key - KeyEvent.KEYCODE_NUMPAD_0}"
-    KeyEvent.KEYCODE_ENTER -> "Enter"
-    KeyEvent.KEYCODE_SPACE -> "Space"
-    KeyEvent.KEYCODE_MINUS -> "Minus"
-    KeyEvent.KEYCODE_EQUALS -> "Equal"
-    KeyEvent.KEYCODE_LEFT_BRACKET -> "BracketLeft"
-    KeyEvent.KEYCODE_RIGHT_BRACKET -> "BracketRight"
-    KeyEvent.KEYCODE_BACKSLASH -> "Backslash"
-    KeyEvent.KEYCODE_SEMICOLON -> "Semicolon"
-    KeyEvent.KEYCODE_APOSTROPHE -> "Quote"
-    KeyEvent.KEYCODE_GRAVE -> "Backquote"
-    KeyEvent.KEYCODE_COMMA -> "Comma"
-    KeyEvent.KEYCODE_PERIOD -> "Period"
-    KeyEvent.KEYCODE_SLASH -> "Slash"
-    KeyEvent.KEYCODE_NUMPAD_ENTER -> "NumpadEnter"
-    KeyEvent.KEYCODE_NUMPAD_ADD -> "NumpadAdd"
-    KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> "NumpadSubtract"
-    KeyEvent.KEYCODE_NUMPAD_MULTIPLY -> "NumpadMultiply"
-    KeyEvent.KEYCODE_NUMPAD_DIVIDE -> "NumpadDivide"
-    KeyEvent.KEYCODE_NUMPAD_DOT -> "NumpadDecimal"
-    KeyEvent.KEYCODE_SHIFT_LEFT -> "ShiftLeft"
-    KeyEvent.KEYCODE_SHIFT_RIGHT -> "ShiftRight"
-    KeyEvent.KEYCODE_CTRL_LEFT -> "ControlLeft"
-    KeyEvent.KEYCODE_CTRL_RIGHT -> "ControlRight"
-    KeyEvent.KEYCODE_ALT_LEFT -> "AltLeft"
-    KeyEvent.KEYCODE_ALT_RIGHT -> "AltRight"
-    KeyEvent.KEYCODE_META_LEFT -> "MetaLeft"
-    KeyEvent.KEYCODE_META_RIGHT -> "MetaRight"
-    else -> ""
 }

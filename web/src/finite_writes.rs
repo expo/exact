@@ -232,6 +232,12 @@ pub(crate) fn finish_derive(plan: &Plan, id: u32, body: &mut String, cached: boo
         && !row.unsettled
         && !name.starts_with('@')
         && arrives(plan, row.ty, Site::Derive(id));
+    // A string or boolean cannot fail the scalar number check.
+    let cached = cached
+        && !matches!(
+            plan.type_(row.ty).kind,
+            exact_plan::TypeKind::String | exact_plan::TypeKind::Bool
+        );
     let checked = guarded && (cached || crate::active::numeric(plan, row.ty) || parts);
     if checked {
         let check = if parts {

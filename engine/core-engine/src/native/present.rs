@@ -53,6 +53,23 @@ pub(in super::super) fn field(
     if let Some(read) = linked.and_then(|rows| rows.field) {
         read(&source.properties, ty, &mut row)?;
     }
+    #[cfg(all(target_os = "ios", any(not(exact_core_product), exact_number_field)))]
+    if ty == "number" {
+        let props = source.properties.carried();
+        let set = props.as_deref();
+        if set
+            .and_then(|s| crate::carried::column_text(s, PropId::InputMode))
+            .is_none()
+        {
+            row.keyboard = field_keyboard("decimal")?;
+            if set
+                .and_then(|s| crate::carried::range_number(s, PropId::Min))
+                .is_none_or(|min| min < 0.)
+            {
+                row.editor_events |= 64;
+            }
+        }
+    }
     let placeholder = source
         .properties
         .owned(StringProperty::Placeholder)
@@ -153,7 +170,7 @@ pub(in super::super) fn present<const SELECT: u32>(
         side(sides, exact_scene::TextSelection::new(node, selection));
     }
     // AppKit shares a gesture bridge for swipes and pans.
-    if (!cfg!(exact_host_appkit) || cfg!(exact_mac_swipes))
+    if (!cfg!(exact_host_appkit) || cfg!(any(exact_mac_swipes, exact_pinch)))
         && (SELECT & exact_core_plan::CARRIED != 0 || presentation.depth != 0)
     {
         record_gesture(sides, node, row, style, paint, presentation);
@@ -197,7 +214,7 @@ pub(in super::super) fn present<const SELECT: u32>(
         insert(sides, shadow, wire);
     }
     // An AppKit swipe moves the box from the place that its transform gives it.
-    if cfg!(exact_mac_swipes)
+    if cfg!(any(exact_mac_swipes, all(exact_host_appkit, exact_pinch)))
         || presentation.depth != 0
         || !sides.gestures.contains_key(&u64::from(node))
     {

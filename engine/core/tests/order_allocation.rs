@@ -5,6 +5,8 @@ use std::cell::Cell;
 
 #[path = "keyed/support.rs"]
 mod common;
+#[path = "order_allocation/directories.rs"]
+mod directories;
 #[path = "order_allocation/refused_box.rs"]
 mod refused_box;
 
@@ -69,10 +71,11 @@ fn a_shrinking_reallocation_is_refused_as_any_request_is() {
 
 #[test]
 fn a_refused_order_reservation_preserves_the_turn() {
-    // A shared leaf's first growth doubles its copied buffer. A full block
-    // splits 33 entries into 16 and 17. Each entry has a tagged u64 and two counts.
+    // A shared leaf's first growth doubles its copied buffer, and the turn that fills
+    // that copy doubles it again. A full block splits 33 entries into 16 and 17. Each
+    // entry has a tagged u64 and two counts.
     // The receipt may reserve the same number of bytes before the order does.
-    for (n, entries) in [(7, 14), (32, 17)] {
+    for (n, added, entries) in [(7, 1, 14), (7, 8, 28), (32, 1, 17)] {
         for at in 0.. {
             let (mut s, p) = common::mount(false);
             common::apply(&mut s, p, (0..n).map(|i| common::insert(i, i)).collect());
@@ -89,7 +92,7 @@ fn a_refused_order_reservation_preserves_the_turn() {
                         dest_after_removal: 0,
                     });
                 }
-                edits.push(common::insert(n, n));
+                edits.extend((n..n + added).map(|i| common::insert(i, i)));
                 exact_core::keyed::KeyedReceipt {
                     base: before,
                     edits,
@@ -123,7 +126,7 @@ fn a_refused_order_reservation_preserves_the_turn() {
             assert!(s.take_revision().is_none());
             s.turn(|t| t.apply_keyed(receipt())).unwrap();
             let collection = s.collection(p).unwrap();
-            assert_eq!(collection.order().len(), n + 1);
+            assert_eq!(collection.order().len(), n + added);
             let mut prefix = expected;
             if n == 32 {
                 prefix.swap(0, 1);
@@ -329,39 +332,43 @@ fn row_storage_borrows_plain_labels_from_the_receipt() {
 fn a_position_label_reservation_can_refuse_after_an_insertion() {
     use exact_core::keyed::RowBinding;
     const BYTES: usize = 4109;
-    let (mut s, p) = common::mount_with_binding(RowBinding::positioned(1, |text, _, rank| {
-        let mut label = String::new();
-        label.try_reserve_exact(if rank == 1 { BYTES } else { text.len() })?;
-        label.push_str(text);
-        Ok(label)
-    }));
-    common::apply(&mut s, p, vec![common::insert(0, 0)]);
-    common::settle(&mut s);
-    let base = s.collection(p).unwrap().base();
-    let first = s.collection(p).unwrap().order().select_logical(0).unwrap();
-    let before = s.reader();
-    let insert = || exact_core::keyed::KeyedReceipt {
-        base,
-        edits: vec![common::insert(0, 1)],
-    };
-    let receipt = insert();
-    let (result, reached) = refuse(BYTES, 0, || s.turn(|t| t.apply_keyed(receipt)));
-    assert!(reached);
-    assert_eq!(
-        result,
-        Err(CoreVerdict::Refused(RefusalCause::Fault(
-            CoreFault::AllocationRefused
-        )))
-    );
-    assert_eq!(s.collection(p).unwrap().base(), base);
-    assert_eq!(s.reader().epoch(), before.epoch());
-    assert_eq!(s.reader().get(first), before.get(first));
-    assert!(s.take_revision().is_none());
-    s.turn(|t| t.apply_keyed(insert())).unwrap();
-    assert_eq!(
-        s.collection(p).unwrap().order().select_logical(1),
-        Ok(first)
-    );
+    // Inserted first, the new row moves the held one to the refused position. Inserted
+    // second, it takes that position itself.
+    for at in [0, 1] {
+        let (mut s, p) = common::mount_with_binding(RowBinding::positioned(1, |text, _, rank| {
+            let mut label = String::new();
+            label.try_reserve_exact(if rank == 1 { BYTES } else { text.len() })?;
+            label.push_str(text);
+            Ok(label)
+        }));
+        common::apply(&mut s, p, vec![common::insert(0, 0)]);
+        common::settle(&mut s);
+        let base = s.collection(p).unwrap().base();
+        let first = s.collection(p).unwrap().order().select_logical(0).unwrap();
+        let before = s.reader();
+        let insert = || exact_core::keyed::KeyedReceipt {
+            base,
+            edits: vec![common::insert(at, 1)],
+        };
+        let receipt = insert();
+        let (result, reached) = refuse(BYTES, 0, || s.turn(|t| t.apply_keyed(receipt)));
+        assert!(reached);
+        assert_eq!(
+            result,
+            Err(CoreVerdict::Refused(RefusalCause::Fault(
+                CoreFault::AllocationRefused
+            )))
+        );
+        assert_eq!(s.collection(p).unwrap().base(), base);
+        assert_eq!(s.reader().epoch(), before.epoch());
+        assert_eq!(s.reader().get(first), before.get(first));
+        assert!(s.take_revision().is_none());
+        s.turn(|t| t.apply_keyed(insert())).unwrap();
+        assert_eq!(
+            s.collection(p).unwrap().order().select_logical(1 - at),
+            Ok(first)
+        );
+    }
 }
 
 #[cfg(debug_assertions)]
@@ -1272,10 +1279,14 @@ fn reordering_rows_borrows_their_keys() {
 }
 
 #[test]
-fn removing_a_single_site_needs_no_traversal_buffer() {
+fn binding_and_removing_a_site_need_no_temporary_buffers() {
     use exact_core::keyed::instances::{Context, Instances};
     let mut live = Instances::<u32>::default();
-    live.bind("/0/0".into(), 1, &Context::default());
+    let path = "/0/0";
+    REQUEST.set(Some((path.len(), usize::MAX)));
+    live.bind(path, 1, &Context::default());
+    let (_, left) = REQUEST.replace(None).unwrap();
+    assert_eq!(usize::MAX - left, 0, "copied the path before sharing it");
     let replaced = ["/0".into()];
     REQUEST.set(Some((0, usize::MAX)));
     live.patch(&replaced, &[], Instances::default());
@@ -1452,48 +1463,4 @@ fn nested_update_visits_can_release_a_revision_without_allocating() {
     assert_eq!(result, Some(true));
     assert!(first.is_none());
     assert_eq!(usize::MAX - left, 0);
-}
-
-#[test]
-fn dense_directories_pack_entries_and_iterate_without_allocating() {
-    fn requests<T: Clone>(value: impl Fn(u32) -> T) -> (usize, usize) {
-        let mut dir = exact_core::Directory::default();
-        REQUEST.set(Some((0, usize::MAX)));
-        for i in 0..1024 {
-            dir.put(u64::from(i), value(i));
-        }
-        let (_, left) = REQUEST.replace(Some((0, usize::MAX))).unwrap();
-        let ordered = dir.iter().map(|(key, _)| key).eq(0..1024);
-        let (_, remaining) = REQUEST.replace(None).unwrap();
-        assert!(ordered);
-        (usize::MAX - left, usize::MAX - remaining)
-    }
-
-    let bits = requests(|_| ());
-    let slots = requests(SlotId::initial);
-    assert!(bits.0 <= 32 && slots.0 <= 512, "{bits:?} {slots:?}");
-    assert_eq!((bits.1, slots.1), (0, 0));
-}
-
-#[test]
-fn zero_sized_values_with_destructors_live_until_their_key_is_removed() {
-    thread_local! {
-        static DROPS: Cell<usize> = const { Cell::new(0) };
-    }
-    #[derive(Clone)]
-    struct Token;
-    impl Drop for Token {
-        fn drop(&mut self) {
-            DROPS.set(DROPS.get() + 1);
-        }
-    }
-    let mut dir = exact_core::Directory::default();
-    DROPS.set(0);
-    dir.put(0, Token);
-    dir.put(1, Token);
-    assert_eq!(DROPS.get(), 0);
-    dir.remove(1);
-    assert_eq!(DROPS.get(), 1);
-    drop(dir);
-    assert_eq!(DROPS.get(), 2);
 }

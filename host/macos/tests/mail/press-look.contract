@@ -5,8 +5,11 @@ keyframes pulse:
 component App:
   state presses = 0
   state steps = 0
+  state muted = false
   state off = false
   state shown = true
+  action toggle:
+    muted = !muted
   action press:
     presses = presses + 1
   action step:
@@ -21,18 +24,31 @@ component App:
     haptic("impact-heavy")
   view:
     column width="100%" height="100%":
-      text `${presses} ${steps}` testId="count"
-      button appearance="none" press=press testId="card" width=200 height=40 border-radius=8:
+      text `${presses} ${steps}` testId="count":
+        :hover:
+          opacity=0.4
+      button appearance="none" press=press testId="card" disabled=muted width=200 height=40 border-radius=8:
         opacity=0.8
         scale=0.5
         rotate=90
         background-color="#336699"
         box-shadow="0 2px 6px #000000"
+        :hover:
+          background-color="#9ac6ff"
+          opacity=0.45
+          scale=1
+        :focus-visible:
+          background-color="light-dark(#facc15, #854d0e)"
+          scale=1
         :active:
           scale=0.4
           opacity=0.6
           background-color="light-dark(#ff0000, #00ff00)"
         text "Card"
+      view tabindex=0 testId="tile" inert=muted width=100 height=20:
+        :focus-visible:
+          opacity=0.5
+        text "Tile"
       button appearance="none" press=press pointerdown=step testId="kept" width=(100 + steps * 20) height=40:
         opacity=0.5
         -exact-press-opacity=0.5
@@ -40,6 +56,8 @@ component App:
           scale=0.9
         text "Kept"
       button appearance="none" press=press pointerdown=step testId="round" width=100 height=40 border-radius=(steps > 1 ? 8 : 0) background-color="#336699":
+        :hover:
+          background-color="#9ac6ff"
         :active:
           scale=0.9
           background-color="#ff0000"
@@ -61,7 +79,9 @@ component App:
       else:
         button appearance="none" press=press testId="next" width=100 height=40:
           text "Next"
-      row press=press role="link" -exact-press-haptic="impact-rigid" testId="row" width=300 height=60:
+      row press=press tabindex=0 role="link" -exact-press-haptic="impact-rigid" testId="row" width=300 height=60:
+        :focus-visible:
+          opacity=0.35
         text "Row" width=100 height=30 testId="words"
         button "Plain" press=press testId="plain" width=80 height=30
       button "Tick" press=press -exact-press-haptic="selection" testId="tick" width=100 height=30
@@ -72,3 +92,23 @@ component App:
         for i in range(40) key=i:
           row height=30:
             text `Line ${i}`
+      column testId="half" width=100 height=20 scale=0.5 background-color="#336699":
+        :hover:
+          background-color="AccentColor"
+          scale=1
+      column testId="edges" width=100 height=20 -exact-safe-area-extend="start end" background-color="#336699":
+        :hover:
+          background-color="#9ac6ff"
+          opacity=0.6
+      button "Toggle" testId="toggle" press=toggle
+      button "Panel" popovertarget="panel" testId="panelButton"
+      dialog id="panel" aria-label="Panel" popover="manual" width=200 height=100:
+        view tabindex=0 testId="start" width=100 height=30:
+          :focus-visible:
+            opacity=0.6
+          text "Start"
+        view tabindex=0 testId="end" width=100 height=30:
+          :focus-visible:
+            opacity=0.7
+          text "End"
+        button "Done" testId="done" popovertarget="panel" popovertargetaction="hide"

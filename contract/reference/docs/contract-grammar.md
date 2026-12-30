@@ -161,6 +161,12 @@ columns, only the first can hide. The commands `showPane("split")` and
 names and places are those of `splitCollapsed`. The other targets refuse all
 three.
 
+In the `when` of a `task` or a `resource`, `visitVisible()` returns whether the
+page of its component is on screen. It is false while another page covers it, its
+split pane is hidden or another tab is selected. A sheet does not cover the page.
+The component must be one that an `outlet` shows, or one used on such a page.
+tvOS refuses it, and Android refuses it in an app with a `split` route.
+
 For a 500-scalar limit, write `Array.from(text).length <= 500`. It counts
 Unicode scalars without normalizing the string or building a list. `𠮷` counts
 as one, `か` followed by U+3099 as two and `が` as one. Both `text.length` and
@@ -443,12 +449,20 @@ A child that also owns a data resource or a task has fewer places:
 - With a data resource, do not use a component `key=` or a `some` or `none`
   arm. In a row, use one `for` that is not virtualized, and put no `if`,
   `match` or second `for` around the loop or around the child in its row.
-- With a task, keep the child outside route screens. Use it only at a fixed
-  place, under an `if`, in a `match` arm other than `some` and `none`, or in a
-  tab panel as described below.
+- With a task, use the child at a fixed place, under an `if`, in a
+  `match` arm other than `some` and `none`, or in a tab panel as described
+  below.
+- On a page that an `outlet` shows, the route's own component can own a task if
+  it declares a `state` and the task has no scheduling option, such as `wait=`.
+  Outside a tab panel, a child on that page can do the same if it has its own
+  state and no mutation or data resource.
+- The web and tvOS refuse a task on a page. There, keep the task and its state
+  in the root, share the state with `provide` and read it on the page with
+  `inject`.
 - A tab panel can hold a child with a data resource or a task when the panel is
   outside every other tab panel, no `for`, `if` or `match` surrounds the panel
   or the child, and neither the child nor a component around it has a `key=`.
+  For a task, the panel must also be outside any route screen.
 
 If the child unmounts during a send, the session keeps the accepted write
 until it finishes or the session ends. Unmounting clears the mutation's
@@ -502,8 +516,8 @@ Exact 3 runtimes do not yet execute all of them:
 
 - **Native core evaluator (`engine/core-eval/` and `engine/core-plan/`):**
   `querySelectorAll` and `sharedFiles` are not yet wired into the core evaluator.
-  `elementFromPoint` and `elementsFromPoint` answer on Android and Linux. `rangeFrame` answers on iOS, macOS and Linux, and `scrollMetrics` on iOS, macOS, Android and Linux.
-  `frame`, `measure` and `langOf` answer on the web, iOS, macOS, Android, Linux and
+  `elementFromPoint` and `elementsFromPoint` answer on Android and Linux. `rangeFrame` answers on iOS, macOS and Linux.
+  `frame`, `measure`, `scrollMetrics` and `langOf` answer on the web, iOS, macOS, Android, Linux and
   Windows. There, `langOf` reads the nearest
   [`lang`](../../../docs/site/pages/contract-grammar.md#the-language-of-a-text).
   `contract build --target tvos` refuses `lang`. Omit it in a
@@ -558,11 +572,11 @@ plan; a host carries none.
   `en-GB` prints `26 Sep 2026` and `13:02`, `de-CH` `1'234.5`. An app that wants a
   region's formats ships that region's table, which may be `{}` (it reads the base).
 - **The viewer's 12- or 24-hour choice applies**: `exactTime().formatLocale`'s
-  `-u-hc-h12` or `-u-hc-h23`. On iOS, macOS and Android the tag has it when the person's
-  setting differs from the hours of the locale: `en-US-u-hc-h23` on a phone in the
-  United States that is set to 24-hour time. Linux, Windows, the web and a macOS app
-  with an account collection leave it out. The viewer's region does not otherwise
-  change a format.
+  `-u-hc-h12` or `-u-hc-h23`. On iOS, macOS, Android and a GNOME desktop the tag has it
+  when the person's setting differs from the hours of the locale: `en-US-u-hc-h23` on a
+  phone in the United States that is set to 24-hour time. Other Linux desktops, Windows,
+  the web and a macOS app with an account collection leave it out. The viewer's region
+  does not otherwise change a format.
 - **Digits are the locale's own** (`ar-EG` and `fa` print their digits, `ar` Latin
   ones), as `Intl` and Apple choose them. **Dates are Gregorian** in every locale
   (`Intl`'s `-u-ca-gregory`): `th`, `fa` and `ar-SA` print Gregorian years where
@@ -670,7 +684,7 @@ tests marked `on web`. The browser applies a preference at launch only.
 
 Give each launch setting once per test. You can set one `stored` value per state and
 one `prefer` value per preference. Give one reply or failure per source or per URL
-prefix and method. You can change `answer`, `fail` and `prefer` between steps.
+prefix, method and `body`. You can change `answer`, `fail` and `prefer` between steps.
 
 | Form | Rule | Example |
 | --- | --- | --- |
@@ -678,14 +692,14 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | `at "<path>"`, `open "<path>"` | The URL the app opens at, starting with `/`, with its query and fragment. | `at "/item/7#moves"` |
 | `before data` | The first step runs before the app's first replies land. `exact test` and `exact test web` hold those from `answer fetch`, `fail fetch`, `answer source`, `answer call`, `fail call` and the app's own functions. | `before data` |
 | `stored secret "<name>" "<value>"` | Seed an in-memory `auth.secret` or `secret.keep` name before the opening path. | `stored secret "auth.token" "abc"` |
-| `stored NAME JSON` | The stored value of a root state declared with `persist`. | `stored draft "Soup"` |
+| `stored NAME JSON` | The stored value of a root state declared with `persist` or [`restore`](../../../docs/site/pages/data.md#keep-a-value-with-its-window). A `restore` state takes it once the window has opened, as on Android, after the other states have their first values. | `stored draft "Soup"` |
 | `epoch "<date>"`, `epoch MS`, `epoch now` | Sets the date at clock zero to an ISO date (optionally with a time and offset), whole Unix milliseconds or the current time. Use an instant on or after 1970-01-01 UTC. | `epoch "2026-09-21T12:00:00Z"` |
 | `time-zone "<zone>"` | An IANA time zone. | `time-zone "Asia/Tokyo"` |
 | `locale "<tag>"` | A BCP 47 language tag. The app chooses among the languages it ships as it does on a device. | `locale "fr-FR"` |
 | `prefer NAME VALUE` | `prefers-color-scheme` (`dark`, `light`), `prefers-reduced-motion` (`reduce`, `no-preference`), `pointer` (`coarse`, `fine`), `visibility-state` (`hidden`, `visible`), `root-font-size`, `safe-area`, `hinge` or `permission.notifications` (`granted`, `denied`). Quote a value that holds a number. | `prefer safe-area "47 0 34 0"` |
 | `answer events "<resource>" with [at MS JSON, …] [close at MS or error at MS]` | Supply an ordered list, optionally empty, for each subscription to a declared HTTP, local module or standard package stream. Resources that share a call share its list. Times are whole milliseconds since subscription. Omit the end to keep the stream open. | `answer events "message" with [at 99 {"text":"Hi"}, at 100 {"text":"!"}] close at 101` |
 | `answer socket "<prefix>" with [at MS MESSAGE, …] [close [CODE] at MS or error at MS]` | Accepts each `WebSocket` that a [session actor](../../../docs/site/pages/testing.md#answer-a-websocket-from-typescript) opens at an address with this prefix, and sends the messages. The longest matching prefix wins. A message is quoted text or JSON, up to 64 KiB. Times are whole milliseconds since opening. The code is from 1000 through 4999, or 1000 when omitted. | `answer socket "wss://feed.example.com/" with [at 0 "Hi"] close 4000 at 50` |
-| `answer fetch "<prefix>" [method METHOD] with STATUS [header "<name>" "<value>"]… [BODY]` | Answers matching requests. The longest matching prefix wins. At the same prefix, a rule for the method wins over one for all methods. The status is from 200 through 599, without the redirects 301, 302, 303, 307 and 308. The body is quoted text or JSON, up to 64 KiB, and empty for 204, 205 and 304. | `answer fetch "https://api.example.com/meals" method GET with 200 header "ETag" "1" [{"id": 1}]` |
+| `answer fetch "<prefix>" [method METHOD] [body JSON] with STATUS [header "<name>" "<value>"]… [BODY]` | Answers matching requests. The longest matching prefix wins. With `body`, the request’s JSON body must hold these values, and an object in it can have more fields. At the same prefix, a rule with a `body` wins over one without, and the longer JSON over the shorter. Then a rule for the method wins over one for all methods. The status is from 200 through 599, without the redirects 301, 302, 303, 307 and 308. `BODY`, the body of the reply, is quoted text or JSON, up to 64 KiB, and empty for 204, 205 and 304. | `answer fetch "https://api.example.com/meals" method GET with 200 header "ETag" "1" [{"id": 1}]` |
 | `answer call "<name>" with JSON`, `answer source "<name>" with JSON` | Supplies up to 64 KiB of JSON matching the return type of the named source or module operation. In a hostless test, `answer source "exactActivities"` gives [what the host knows of the app's Live Activities](../../../modules/BUILTINS.md#start-an-activity-by-push-on-ios). | `answer call "loadMeals" with "Soup"` |
 | `fail fetch "<prefix>" [times N]`, `fail fetch "<prefix>" as KIND times N` | Fails the next `N` matching requests, or all of them until `pass fetch`. With `times`, a line that no request matches fails the test. `N` must be positive. The kind is `timeout`, `refused`, `status` or `decode`. Without one, the connection is lost. | `fail fetch "https://api.example.com/" as timeout times 1` |
 | `fail call "<name>" as KIND times N` | Fails the next `N` calls, where `N` is a positive whole number. If the app makes none, the test fails. The kind is `unknown-source`, `bad-arguments` or `unavailable`. | `fail call "loadMeals" as unavailable times 1` |
@@ -715,7 +729,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | Form | Rule | Example |
 | --- | --- | --- |
 | `tap "<id>" [contextmenu] [expect refusal]` | Presses the control, or opens its context menu. In a hostless test, a press on a control without a `press` handler toggles a checkbox or switch that has `bind`, `input` or `change`, or selects a radio that has `input` or `change`. With no such `testId`, a press takes the one control with that accessible name. A disabled control, one with `aria-disabled` on it or around it, or a refused action fails the step, or passes it with `expect refusal`. | `tap "save" expect refusal` |
-| `tap "<id>" drag DX DY [from X Y] [press MS] [over MS] [hold MS]` | One finger's drag, from the node's middle or a point from its top left, for a node with its own `pointerdown`, `pointermove` or `pointerup` action. The elements around the node hear the touch too, until a handler calls `stopPropagation()`. Without such an action, a `scroll`, a `list` or a box that scrolls by its `overflow` scrolls by a drag that names no point and no time, if a finger in its middle would scroll it and do nothing else. Each axis moves by its part of the drag and stops at its end, and an axis that does not scroll stays in place. The box would not scroll if its overflow on the axis of the drag is `hidden`, `clip` or `visible`, if another element covers the box or takes the drag inside it, or if the box or an element under the finger has a drag, pan or pointer action, `refresh`, `scrollsnapchange`, `scroll-snap-type`, `touch-action` or `keyboardDismissMode`. The clock moves by `press` and `over` before the move and by `hold` before the release. Any other drag makes the test `unknown`. | `tap "talk" drag 0 -80 press 1500 hold 100` |
+| `tap "<id>" drag DX DY [from X Y] [press MS] [over MS] [hold MS] [release X Y]` | One finger's drag, from the node's middle or a point from its top left, for a node with its own `pointerdown`, `pointermove` or `pointerup` action. The elements around the node hear the touch too, until a handler calls `stopPropagation()`. Without such an action, a `scroll`, a `list` or a box that scrolls by its `overflow` scrolls by a drag that names no point and no time, if a finger in its middle would scroll it and do nothing else. Each axis moves by its part of the drag and stops at its end, and an axis that does not scroll stays in place. The box would not scroll if its overflow on the axis of the drag is `hidden`, `clip` or `visible`, if another element covers the box or takes the drag inside it, or if the box or an element under the finger has a drag, pan or pointer action, `refresh`, `scrollsnapchange`, `scroll-snap-type`, `touch-action` or `keyboardDismissMode`. With `release X Y`, the finger lifts at that offset from the node’s top left without another move. Otherwise it lifts where the move ended. The clock moves by `press` and `over` before the move and by `hold` before the release. Any other drag makes the test `unknown`. | `tap "talk" drag 0 -80 press 1500 hold 100` |
 | `tap "<id>" action "<name>" [expect refusal]` | Runs an action that the element offers to a screen reader, by the name that it speaks. These are the buttons of `aria-actions` and, in a hostless test, the buttons of the swipe row around the element. The focus stays where it was, and nothing has to be in view. A name that the element does not offer fails the step, also with `expect refusal`, and the message lists the names that it does. The action of a disabled button or one that the app refuses fails the step, or passes it with `expect refusal`. | `tap "qty" action "Reset quantity"` |
 | `tap "@browser" dismissed` | Answers the one `openBrowser` call that is waiting with the action `"dismissed"`. In a test with this step, such a call waits if the source takes one string and returns `type BrowserResult = { action: string }`. | `tap "@browser" dismissed` |
 | `scroll "<id>"` | Scrolls the views around the node until it shows, without pressing it. A missing or hidden node fails the step. | `scroll "older"` |
@@ -766,7 +780,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `expect layout "<id>" MEASURE == POINTS [within POINTS]`, `expect layout "<id>" MEASURE == layout "<id>" MEASURE [+ POINTS] [within POINTS]` | Compares boxes in viewport points, also with `>=` or `<=`, and `-` for `+`. A measure is `width`, `height`, `left`, `right`, `top`, `bottom`, `x`, `y`, `centerX`, `centerY` or `baseline`. The step is `unknown` when the test ignores a style that can move the box. | `expect layout "row" top == layout "header" bottom + 8 within 0.5` |
 | `remember layout "<id>" as NAME` | Keeps the node’s box under a name for the rest of the test. In `expect layout`, `layout NAME` without quotes [reads that box](#compare-with-an-earlier-box). | `remember layout "guide" as safe` |
 | `expect drag "<id>" has "<type>" [== "<value>"]`, `expect drag "<id>" has "<type>" [name "<file>"]`, `expect drag "<id>" missing "<type>"`, `expect drag "<id>" none` | What a drag source offers. | `expect drag "card" has "text/plain" == "Soup"` |
-| `expect sound has "<path>" [CLAUSE]…`, `expect sound missing "<path>" [CLAUSE]…` | Whether one sound since launch or the last `reload` matches every clause: `at MS`, `ends MS`, `gain N`, `playbackRate N`, `pan N` or `by` and how it ended. That is `end` (it plays out), `group` or `cut` (a later sound of its group ends it after or before it starts), `stop` or `cancelled` (it is stopped after or before it starts), or `edit` (the sequence changed before it starts). Times are milliseconds on the test's clock. A loop has ended only once it is stopped or cut. `exact test` runs it in an app with a `sequence`, as does `exact verify` when the app reads neither `exactTransport()` nor `exactMIDI()`. Nothing is heard. | `expect sound has "assets/kick.wav" at 0 gain 0.8 by end` |
+| `expect sound has "<path>" [CLAUSE]…`, `expect sound missing "<path>" [CLAUSE]…` | Whether one sound since launch or the last `reload` matches every clause: `at MS`, `ends MS`, `gain N`, `playbackRate N`, `pan N` or `by` and how it ended. That is `end` (it plays out), `group` or `cut` (a later sound of its group ends it after or before it starts), `stop` or `cancelled` (it is stopped after or before it starts), `edit` (the sequence changed before it starts) or `clock` (the MIDI clock that the sequence follows moved it or started again). Times are milliseconds on the test's clock. A loop has ended only once it is stopped or cut. `exact test` runs it in an app with a `sequence`, as does `exact verify` when the app reads neither `exactTransport()` nor `exactMIDI()`. Nothing is heard. | `expect sound has "assets/kick.wav" at 0 gain 0.8 by end` |
 | `expect midi sent "<output>" BYTE… [at MS]`, `expect midi missing "<output>" BYTE… [at MS]` | Whether a `sequence` has queued this message since launch or the last `reload`, due at MS on the test's clock if given. | `expect midi sent "synth" 90 3c 64 at 500` |
 | `expect wakelock held`, `expect wakelock released` | Whether a displayed element asks to keep the screen on. | `expect wakelock held` |
 | `expect refusal "<mutation>"` | A send to this mutation failed since launch or the last such check. | `expect refusal "saved"` |

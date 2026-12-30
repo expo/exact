@@ -1,7 +1,7 @@
 //! Release Swift metadata, class registration and stripped iOS export tests (LLP 1258.002 D3).
 use super::*;
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(target_arch = "aarch64")]
 #[test]
 fn ios_release_provider_keeps_reflection_metadata_and_stripped_exports() {
     let temp = tempfile::tempdir().unwrap();
@@ -221,8 +221,9 @@ component App:
         ios_exe,
         "dev.exact.probe".into(),
         "<plist/>",
-        Some((entitlements, &Default::default(), false)),
+        publication::Signing::External((entitlements, &Default::default(), false)),
         &hooks,
+        None,
     )
     .unwrap();
     let dyld = run(
@@ -241,7 +242,6 @@ component App:
     );
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn macos_release_keeps_private_classes_registered_with_the_objective_c_runtime() {
     let temp = tempfile::tempdir().unwrap();
@@ -282,7 +282,6 @@ print(Bundle(for: type(of: view)) === Bundle.main)
     assert!(refused.contains("no class for metaclass"), "{refused}");
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn exls_preload_skips_later_plan_read_only_when_verified_and_complete() {
     let tmp = tempfile::tempdir().unwrap();
@@ -481,7 +480,7 @@ import Foundation
 
 /// A Swift program that ends in the crash its argument names, inside the Rust it calls. It is linked
 /// as a shipping app is, and its handler walks the stack as a crash reporter does.
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(target_arch = "aarch64")]
 fn crashing_program(extra: &[&str]) -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
@@ -591,7 +590,7 @@ print(callsRust(CommandLine.arguments[1].utf8.first!))
 
 /// The stack of one crash by the unwind tables and by the frame pointers, with the names and lines
 /// that the debug symbols give it.
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(target_arch = "aarch64")]
 fn stacks(program: &tempfile::TempDir, crash: &str) -> [String; 2] {
     let binary = program.path().join("crash").display().to_string();
     let walked = run(&binary, &[crash.into()]).unwrap();
@@ -612,7 +611,7 @@ fn stacks(program: &tempfile::TempDir, crash: &str) -> [String; 2] {
     })
 }
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(target_arch = "aarch64")]
 #[test]
 #[ignore = "compiles the standard library three times"]
 fn a_crash_report_names_the_callers_and_the_lines_of_std() {
@@ -657,7 +656,6 @@ fn a_crash_report_names_the_callers_and_the_lines_of_std() {
 
 /// Runs a Cargo command with the settings and the published compiler wrapper of a device build.
 /// The defects census reads the command from the call, so it stays one literal.
-#[cfg(target_os = "macos")]
 fn run_by_device_recipe(command: &str) {
     let target = std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into());
     let target = root().join(target);
@@ -673,7 +671,6 @@ fn run_by_device_recipe(command: &str) {
 }
 
 /// Runs `engine/core-cost`'s deciding readings on the engine that the device recipe compiles.
-#[cfg(target_os = "macos")]
 #[test]
 #[ignore = "compiles the engine by the device recipe and reads retired instructions; run alone"]
 fn the_shipping_engine_keeps_its_deciding_bounds() {

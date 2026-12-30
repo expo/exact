@@ -158,126 +158,8 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "SC_Info",
 ];
 
-const RESERVED_SWIFT_MODULES: &[&str] = &[
-    // Swift keywords rejected by `swiftc -module-name` or ambiguous in module qualification.
-    "Any",
-    "Self",
-    "as",
-    "associatedtype",
-    "break",
-    "case",
-    "catch",
-    "class",
-    "continue",
-    "default",
-    "defer",
-    "deinit",
-    "do",
-    "else",
-    "enum",
-    "extension",
-    "fallthrough",
-    "false",
-    "fileprivate",
-    "for",
-    "func",
-    "guard",
-    "if",
-    "import",
-    "in",
-    "init",
-    "inout",
-    "internal",
-    "is",
-    "let",
-    "nil",
-    "open",
-    "operator",
-    "precedencegroup",
-    "private",
-    "protocol",
-    "public",
-    "repeat",
-    "rethrows",
-    "return",
-    "self",
-    "static",
-    "struct",
-    "subscript",
-    "super",
-    "switch",
-    "throw",
-    "throws",
-    "true",
-    "try",
-    "typealias",
-    "var",
-    "where",
-    "while",
-    // Apple, Swift, and Exact modules imported by the Apple host sources.
-    "AVFAudio",
-    "AVFoundation",
-    "AVKit",
-    "Accelerate",
-    "Accessibility",
-    "ActivityKit",
-    "AppIntents",
-    "AppKit",
-    "AudioToolbox",
-    "AuthenticationServices",
-    "BackgroundTasks",
-    "Builtin",
-    "CoreFoundation",
-    "CoreGraphics",
-    "CoreHaptics",
-    "CoreImage",
-    "CoreMedia",
-    "CoreSpotlight",
-    "CoreText",
-    "CryptoKit",
-    "Darwin",
-    "Dispatch",
-    "ExactAppModules",
-    "ExactBackgroundAdapter",
-    "ExactClipboardAdapter",
-    "ExactClipboardFFI",
-    "ExactMedia",
-    "ExactModules",
-    "ExactRegistration",
-    "ExactTransport",
-    "ExactVectors",
-    "Foundation",
-    "GameController",
-    "ImageIO",
-    "LinkPresentation",
-    "LocalAuthentication",
-    "MapKit",
-    "MediaPlayer",
-    "MediaToolbox",
-    "Metal",
-    "MetalKit",
-    "Network",
-    "ObjectiveC",
-    "QuartzCore",
-    "SQLite3",
-    "SafariServices",
-    "Security",
-    "Swift",
-    "SwiftUI",
-    "UIKit",
-    "UniformTypeIdentifiers",
-    "WatchConnectivity",
-    "WatchKit",
-    "WebKit",
-    "WidgetKit",
-    "XCTest",
-    "_Concurrency",
-    "_StringProcessing",
-    "_SwiftConcurrencyShims",
-    "os",
-];
-
-fn apfs_fold(s: &str) -> String {
+/// Compare bundle paths under canonical decomposition and case folding.
+pub fn apfs_fold(s: &str) -> String {
     if s.is_ascii() {
         return s.to_ascii_lowercase();
     }
@@ -342,29 +224,9 @@ pub fn product_name(name: &str) -> String {
     cleaned.to_owned()
 }
 
-/// Derive an NFC-normalized Unicode XID Swift module identifier from `PRODUCT_NAME` for
-/// `swiftc -module-name` and `UISceneDelegateClassName`, replacing other scalars and invalid
-/// leading characters in place with `_`, and disambiguating all-underscore names, Swift
-/// keywords, and host-imported Swift modules.
-pub fn product_module_name(product_name: &str) -> String {
-    let normalized = icu_normalizer::ComposingNormalizer::new_nfc().normalize(product_name);
-    let mut out = String::with_capacity(normalized.len());
-    for (idx, c) in normalized.chars().enumerate() {
-        let ok = if idx == 0 {
-            c == '_' || unicode_ident::is_xid_start(c)
-        } else {
-            c == '_' || unicode_ident::is_xid_continue(c)
-        };
-        out.push(if ok { c } else { '_' });
-    }
-    if out.is_empty() || out.bytes().all(|b| b == b'_') {
-        return "ExactApp".into();
-    }
-    if RESERVED_SWIFT_MODULES.contains(&out.as_str()) {
-        out.push_str("App");
-    }
-    out
-}
+/// The executable and display names can match modules that the SDK imports indirectly.
+/// Use the same private module for Swift compilation and the scene delegate in the plist.
+pub const APP_MODULE: &str = "ExactHost";
 
 /// Return the manifest field path (`app.name` or top-level `name`) that supplied `manifest.name`.
 pub fn manifest_name_key(manifest: &contract::Manifest) -> &'static str {
@@ -1004,7 +866,7 @@ impl Entitlements {
     pub fn watch_app(&self, manifest: &contract::Manifest) -> Self {
         Self {
             keychain_access_groups: Vec::new(),
-            ..self.extension(manifest, "watchkitapp", Vec::new())
+            ..self.extension(manifest, manifest.watch_bundle_id_suffix(), Vec::new())
         }
     }
 
@@ -1190,10 +1052,25 @@ pub fn render_privacy_manifest(
     grants: &[&str],
     host_required_apis: &[RequiredPrivacyApi],
 ) -> String {
+    render_host_privacy_manifest(grants, host_required_apis, false)
+}
+
+pub(crate) fn render_host_privacy_manifest(
+    grants: &[&str],
+    host_required_apis: &[RequiredPrivacyApi],
+    images: bool,
+) -> String {
     let mut merged: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    if grants
-        .iter()
-        .any(|g| g.starts_with("storage.") || g.starts_with("fs."))
+    if images {
+        merged
+            .entry("NSPrivacyAccessedAPICategorySystemBootTime".into())
+            .or_default()
+            .insert("35F9.1".into());
+    }
+    if images
+        || grants
+            .iter()
+            .any(|g| g.starts_with("storage.") || g.starts_with("fs."))
     {
         merged
             .entry("NSPrivacyAccessedAPICategoryFileTimestamp".into())
@@ -1279,7 +1156,7 @@ pub(crate) fn options_from_manifest(
     validate_plist_xml_string("CFBundleExecutable", executable_name).map_err(invalid_manifest)?;
     let host_minimum = sdk.as_ref().map(|s| s.minimum_os_version.as_str());
 
-    let category = strings(&manifest.json["categories"]).find_map(apple_category);
+    let category = application_category(manifest);
     let game_mode = ios["gameMode"]
         .as_bool()
         .unwrap_or_else(|| category.as_deref().is_some_and(|c| c.contains("games")));
@@ -1304,6 +1181,11 @@ fn parse_ver(s: &str) -> [u32; 3] {
         out[i] = part.parse().unwrap_or(0);
     }
     out
+}
+
+/// The first category that has an Apple application type.
+pub fn application_category(manifest: &contract::Manifest) -> Option<String> {
+    strings(&manifest.json["categories"]).find_map(apple_category)
 }
 
 fn apple_category(raw: &str) -> Option<String> {

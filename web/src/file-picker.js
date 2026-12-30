@@ -42,7 +42,7 @@ for (const type of ['change', 'cancel']) r.addEventListener(type, ({target}) => 
     /*}else{*//*}folder*//*login{*/if (accountHold) return;
     const gen = accountGen, host = await $modReady;
     if (gen !== accountGen) return;
-    const app = await host.dataSources();/*}else{*/const app = pickerHost ??= await (await $modReady).dataSources();/*}login*/
+    const app = await host.dataSources();/*}else{*/const app = pickerHost ??= /*client{*/await $pageSources()/*}else{*/await (await $modReady).dataSources()/*}client*/;/*}login*/
     const gone = () => /*login{*/gen !== accountGen || /*}else{*//*}login*/!node.isConnected || node._retired || !r.contains(node) || (node._k ?? node.dataset.k) !== key;
     if (gone()) return;
     if (!app.pickFiles) throw Error('Provide pickFiles on app-sources');

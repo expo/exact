@@ -88,7 +88,7 @@ impl JniCallback {
     }
 }
 
-#[cfg(any(exact_rust_sources, exact_app_http))]
+#[cfg(any(exact_rust_sources, exact_app_http, exact_app_library))]
 pub(super) unsafe fn owner_wake(
     env: JNIEnv,
     obj: JObject,

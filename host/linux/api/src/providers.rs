@@ -58,6 +58,30 @@ impl Linked {
     }
 }
 
+/// The digest of the sources that the presenter of `app` links.
+pub fn input(app: &App) -> Option<[u8; 32]> {
+    match &app.payload {
+        Some(Payload::Providers(data)) => Some(data.input),
+        #[cfg(feature = "account")]
+        Some(Payload::Account(account)) => Some(account.linked.as_ref()?.input),
+        _ => None,
+    }
+}
+
+/// Bind `app` to the finished presenter.
+pub fn bind(app: &mut App, input: [u8; 32]) {
+    match &mut app.payload {
+        Some(Payload::Providers(data)) => data.input = input,
+        #[cfg(feature = "account")]
+        Some(Payload::Account(account)) => {
+            if let Some(linked) = &mut account.linked {
+                linked.input = input;
+            }
+        }
+        _ => {}
+    }
+}
+
 /// How a window with reminders or a collection links its services.
 pub struct WindowServices {
     pub features: &'static [&'static str],
@@ -99,12 +123,40 @@ impl WindowServices {
         }
     }
 
+    /// An account signs in with the client that also reads its profile.
+    #[cfg(feature = "account")]
+    fn account(script: bool) -> Self {
+        let (features, lock): (&[_], _) = match script {
+            false => (&["commands", "account"], "commands-account-Provider.lock"),
+            true => (
+                &["commands", "script", "account"],
+                "script-account-Provider.lock",
+            ),
+        };
+        Self {
+            features,
+            lock,
+            uses: "the clipboard in an app with an account",
+        }
+    }
+
     pub fn for_app(app: &App, plan: &Plan) -> Option<Self> {
-        let Some(Payload::Providers(data)) = &app.payload else {
-            return None;
+        let data = match &app.payload {
+            Some(Payload::Providers(data)) => data,
+            #[cfg(feature = "account")]
+            Some(Payload::Account(account)) => {
+                let linked = account.linked.as_ref()?;
+                return Some(Self::account(linked.script));
+            }
+            _ => return None,
         };
         let (reminds, collection) = (reminders(plan), data.collection.is_some());
         (reminds || collection).then(|| Self::select(reminds, collection, data.module.is_some()))
+    }
+
+    pub(super) fn collection(&self) -> bool {
+        let mut features = self.features.iter();
+        features.any(|f| matches!(*f, "origin" | "account"))
     }
 
     // The script feature compiles command support even for windows that never attach it.
@@ -117,11 +169,9 @@ impl WindowServices {
             let mut modules = plan.modules.iter();
             modules.any(|m| other(provider_interface(plan.str(m.package))))
         };
-        let omit = if reminders(plan) && exact_core_plan::clipboard_writer_required(plan) {
-            "copyText and clipboard writes"
-        } else if reads_page(plan) {
+        let omit = if reads_page(plan) {
             "exactPage"
-        } else if remote_images || !plan.fetches.is_empty() {
+        } else if remote_images || !self.features.contains(&"account") && !plan.fetches.is_empty() {
             "network requests and remote images"
         } else if !self.commands()
             && (presenter::commands(plan).open_window || origin::commands(plan))
@@ -141,13 +191,41 @@ impl WindowServices {
 }
 
 pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
-    let Some(Payload::Providers(data)) = &app.payload else {
-        return Err("Missing Linux module binding".into());
+    check_modules(app, plan)?;
+    let data = match &app.payload {
+        Some(Payload::Providers(data)) => data,
+        // `Account::plan` has checked its requests and app.ts.
+        #[cfg(feature = "account")]
+        Some(Payload::Account(_)) => return Ok(()),
+        _ => return Err("Missing Linux module binding".into()),
     };
+    if data.collection.is_some() || data.module.is_some() {
+        if data.collection.is_some() && !reminders(plan) && !clipboard(plan) {
+            return Err(
+                "Use only local reminders and the clipboard with Linux collections.".into(),
+            );
+        }
+        #[cfg(not(feature = "script"))]
+        if data.module.is_some() {
+            return Err("Use a Linux provider linked with app.ts.".into());
+        }
+        #[cfg(feature = "script")]
+        if let Some(module) = &data.module {
+            if data.collection.is_some() {
+                script::verify(plan, module, &[])?;
+            } else if app.images.remote() || !plan.fetches.is_empty() {
+                return Err("To use app.ts beside the clipboard or native modules on Linux, omit network requests and remote images.".into());
+            } else {
+                script::validate(app, plan, module, &[])?;
+            }
+        }
+        return Ok(());
+    }
+    network(app, plan)
+}
+
+fn check_modules(app: &App, plan: &Plan) -> Result<(), String> {
     if app.provider(plan) != Provider::Providers
-        || (plan.modules.is_empty()
-            && plan.views.is_empty()
-            && !exact_core_plan::clipboard_writer_required(plan))
         || plan
             .views
             .iter()
@@ -189,35 +267,10 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
             "Use Linux providers for the operations, streams and views of local modules, for local reminders and app badges, for the clipboard or for nearbyServices.".into(),
         );
     }
-    if data.collection.is_some() || data.module.is_some() {
-        if data.collection.is_some() && !reminders(plan) && !clipboard(plan) {
-            return Err(
-                "Use only local reminders and the clipboard with Linux collections.".into(),
-            );
-        }
-        #[cfg(not(feature = "script"))]
-        if data.module.is_some() {
-            return Err("Use a Linux provider linked with app.ts.".into());
-        }
-        #[cfg(feature = "script")]
-        if let Some(module) = &data.module {
-            if data.collection.is_some() {
-                script::verify(plan, module, &[])?;
-            } else if app.images.remote() || !plan.fetches.is_empty() {
-                return Err("To use app.ts beside the clipboard or native modules on Linux, omit network requests and remote images.".into());
-            } else {
-                script::validate(app, plan, module, &[])?;
-            }
-        }
-        return Ok(());
-    }
-    network(app, plan)
+    Ok(())
 }
 
 pub fn links(plan: &Plan) -> exact_core_plan::Links {
-    if reminders(plan) {
-        return window_links(plan);
-    }
     exact_core_plan::Links {
         clipboard: Some(exact_core_plan::admit_clipboard::<true>),
         ..window_links(plan)
@@ -242,10 +295,15 @@ pub fn transport(app: &App, plan: &Plan) -> Transport {
     }
 }
 
-pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {
+pub fn check_identity(bytes: &[u8], expected: [u8; 32]) -> Result<(), String> {
     if Sha256::digest(bytes)[..] != expected {
         return Err("Linux executable and application come from different builds".into());
     }
+    Ok(())
+}
+
+pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {
+    check_identity(bytes, expected)?;
     let (mut header, payload) = unpack(bytes)?;
     let (input, rest) = payload
         .split_first_chunk::<32>()

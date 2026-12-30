@@ -491,7 +491,7 @@ rustflags = [\"-Cpanic=abort\"]
         let library = library_with_streams(app, name, &source, name == "first");
         let (archive, libraries) = library.archive(module, app, target, "13.0").unwrap();
         let object = app.join(name).with_extension("o");
-        isolate(&archive, target, "13.0", module, &object, name == "first").unwrap();
+        isolate(&archive, target, "13.0", &library.calls(module), &object).unwrap();
         // The app's own Rust core brings a third standard library.
         let core = ["-u", UNWINDER, "-exported_symbol", UNWINDER];
         world::prelink(&archive, target, Some("13.0"), &core, &app.join("core.o")).unwrap();
@@ -1323,9 +1323,8 @@ static OPEN: extern \"C\" fn() = open;
         &archive,
         target,
         "13.0",
-        "LocalNotes",
+        &library.calls("LocalNotes"),
         &app.join("notes.o"),
-        false,
     )
     .unwrap();
     let mut args = strings(&["clang", "-Wl,-dead_strip", "-o", &path("host")]);

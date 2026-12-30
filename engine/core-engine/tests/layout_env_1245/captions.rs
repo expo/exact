@@ -1,6 +1,53 @@
 use super::*;
 
 #[test]
+fn a_symbol_takes_its_own_scale_and_a_box_cannot_set_one() {
+    let engine = |src: &str| {
+        let plan = compile(src);
+        let mut inputs = host(sample_at(402., 874.).viewport());
+        inputs.column = exact_core_plan::StyleColumn::Ios;
+        let mut links = exact_core_link::dynamic_images(inputs.column);
+        links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+        CoreEngine::selected(&plan, 1, inputs, links)
+    };
+    let mut app = engine(
+        r#"component App:
+  state big = false
+  action toggle:
+    big = !big
+  view:
+    column:
+      button appearance="auto" press=toggle aria-label="Toggle" testId="toggle":
+        image "symbol:star" testId="bound" -exact-symbol-scale=(big ? "large" : "small")
+      image "symbol:star" testId="medium" -exact-symbol-scale="medium"
+      image "symbol:star" testId="auto" -exact-symbol-scale="auto"
+      image "symbol:star" testId="omitted"
+"#,
+    )
+    .unwrap();
+    app.open("/").unwrap();
+    let toggle = node_id(&mut app, "toggle");
+    for bound in [1, 3, 1] {
+        let (images, _) = app.image_and_vector_rows().unwrap();
+        for (name, scale) in [("bound", bound), ("medium", 2), ("auto", 0), ("omitted", 0)] {
+            let id = node_id(&mut app, name);
+            let row = images.iter().find(|i| i.node == id).unwrap();
+            assert_eq!(row.symbol_rendering, scale << 3, "{name}");
+        }
+        app.post(exact_engine_api::Event::Press { node: toggle });
+        assert_eq!(app.run(), Verdict::Accepted);
+    }
+    let refused = engine(
+        r#"component App:
+  view:
+    column -exact-symbol-scale="large":
+      image "symbol:star"
+"#,
+    );
+    assert!(refused.err().unwrap().contains("value.style.symbol_scale"));
+}
+
+#[test]
 fn landmark_activity_updates_the_native_symbol_without_replacing_the_button() {
     let plan = compile(
         r##"component App:

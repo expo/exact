@@ -16,6 +16,15 @@ pub(crate) fn comma(items: impl IntoIterator<Item = impl std::fmt::Display>) -> 
 }
 
 pub(crate) fn quote(s: &str) -> String {
+    if s.bytes()
+        .all(|b| (0x20..0x7f).contains(&b) && !matches!(b, b'"' | b'\\' | b'<' | b'>' | b'&'))
+    {
+        let mut out = String::with_capacity(s.len() + 2);
+        out.push('"');
+        out.push_str(s);
+        out.push('"');
+        return out;
+    }
     crate::sanitize::escape_inline_script(&serde_json::to_string(s).unwrap())
 }
 
@@ -62,4 +71,16 @@ fn push_js_value<const PLACEHOLDER: bool>(v: &Value, out: &mut String) -> Checke
         }
     }
     Ok(())
+}
+
+#[test]
+fn quote_matches_inline_json() {
+    for byte in 0..=127u8 {
+        let text = format!("--{}end", char::from(byte));
+        assert_eq!(
+            quote(&text),
+            crate::sanitize::escape_inline_script(&serde_json::to_string(&text).unwrap()),
+            "{text:?}"
+        );
+    }
 }

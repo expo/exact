@@ -336,10 +336,6 @@ pub fn presses(command: &Command) -> bool {
 
 /// The shared laws also run a press schedule under a posted-press host, where
 /// the press queues. They replay it when that host takes every step.
-pub fn replayed(harness: &Harness, commands: &[Command]) -> bool {
-    replayed_on(&|mode| harness.subject(mode), commands)
-}
-
 pub fn replayed_on<'a, E: Boundary>(
     open: &impl Fn(PressMode) -> Subject<'a, E>,
     commands: &[Command],

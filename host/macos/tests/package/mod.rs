@@ -237,24 +237,28 @@ pub(super) struct Control {
 
 impl Control {
     pub(super) fn start(executable: &Path, args: &[&str]) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let child = Command::new(executable)
-            .args(["--exact-background", "--exact-control-socket"])
-            .arg(dir.path().join("control"))
-            .args(args)
-            .spawn()
-            .unwrap();
-        let control = Self {
-            child: Some(child),
-            executable: executable.to_owned(),
-            dir,
-        };
+        let control = Self::launch(executable, args, "--exact-control-socket");
         let ping = control.send(r#"{"op":"ping"}"#);
         assert_eq!(
             (&ping["ok"], &ping["host"]),
             (&true.into(), &"macos".into())
         );
         control
+    }
+
+    pub(super) fn launch(executable: &Path, args: &[&str], socket: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let child = Command::new(executable)
+            .args(["--exact-background", socket])
+            .arg(dir.path().join("control"))
+            .args(args)
+            .spawn()
+            .unwrap();
+        Self {
+            child: Some(child),
+            executable: executable.to_owned(),
+            dir,
+        }
     }
 
     pub(super) fn send(&self, request: &str) -> serde_json::Value {
@@ -697,7 +701,7 @@ fn localized_window(declarations: &str, list: &str) {
         let mut cmd = Command::new(&host.executable);
         cmd.args([
             "-AppleLanguages",
-            "(de-AT)",
+            "(ja, de-AT)",
             "-AppleLocale",
             "en_US@hours=h23",
             "--exact-background",

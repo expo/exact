@@ -1,5 +1,4 @@
 use super::run;
-use exact_op::Verdict;
 
 /// Every native host has one sample for each stream, and refuses such a plan at launch.
 #[test]

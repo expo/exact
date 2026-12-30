@@ -298,7 +298,9 @@ final class FoldHost {
       regions: regions,
       keyboard_height: kb,
       fold: fold,
-      preferences: viewportPreferences(view) | arrangementCapability(view) | splitPreference(view)
+      preferences: withGlassAvailability(screenOrientation(view)) | viewportPreferences(view)
+        | arrangementCapability(view)
+        | splitPreference(view) | groupedMargin(view)
     )
     // Compare and publish the same native observations, including changes at fixed size.
     let unchanged =
@@ -776,11 +778,13 @@ final class FoldHost {
 @inline(__always) private func refreshOwnerKeyboards<T: UIView>(_: T) {}
 
 // Products with no preference reads omit the observers and UIKit queries.
+@inline(__always) private func screenOrientation<T: UIView>(_: T) -> UInt32 { 0 }
 @inline(__always) private func viewportPreferences<T: UIView>(_: T) -> UInt32 { 0 }
 @inline(__always) private func watchDocumentEdge<T: UIView>(_: T) -> (() -> Void)? { nil }
 
 @inline(__always) private func observeViewportPreferences<T: UIView>(_: T, active: Bool) {}
 
+@inline(__always) private func groupedMargin<T: UIView>(_: T) -> UInt32 { 0 }
 @inline(__always) private func splitPreference<T: UIView>(_: T) -> UInt32 { 0 }
 
 @inline(__always) private func arrangementCapability<T: UIView>(_: T) -> UInt32 { 0 }
@@ -847,3 +851,5 @@ func withReserved(_ rows: [LocalRegion], _ send: (UnsafePointer<ExactReservedReg
     return send(&list)
   }
 }
+
+@inline(__always) private func withGlassAvailability<T>(_ bits: T) -> T { bits }

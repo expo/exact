@@ -23,7 +23,7 @@ fn a_bookmark_is_found_beside_one_of_the_same_box_number() {
     let [low, old, new, none] = [at(3, 0), at(200, 0), at(200, 1), at(9_000, 0)];
     for (first, second) in [(old, new), (new, old)] {
         let mut marks = Bookmarks::default();
-        for (node, serial) in [(old, 1), (low, 2), (new, 3)] {
+        for (node, serial) in [(low, 2), (old, 1), (new, 3)] {
             marks.keep(&arena, node, FragmentId(0), serial, None);
         }
         assert!(marks.get(&none).is_none() && marks.get(&at(67, 0)).is_none());

@@ -351,6 +351,39 @@ fn seeded_markdown_paints_the_line_breaks_it_measured() {
     assert!(lines == paint("normal"));
 }
 
+/// Where another renderer draws the page, the frame has the controls and their own boxes alone.
+#[cfg(feature = "drawn-elsewhere")]
+#[test]
+fn a_page_that_is_drawn_elsewhere_leaves_the_box_of_a_control() {
+    use exact_linux::{
+        frame::Frame,
+        paint::{paint_native, Native, Surface},
+    };
+    struct Elsewhere;
+    impl Native for Elsewhere {
+        fn composes(&self) -> bool {
+            true
+        }
+        fn lift(&mut self, frame: &mut Frame, _: &[(u32, (f32, f32))]) {
+            frame.pixels.fill(0);
+        }
+    }
+    let source = r##"component App:
+  state note = ""
+  action edit(next: string):
+    note = next
+  view:
+    column width=160 height=80 background-color="#0000ff":
+      column width=20 height=20 background-color="#00ff00"
+      input value=note input=edit aria-label="Note" width=100 height=40 background-color="#ff0000" border="4px solid #000000"
+"##;
+    let host = Host::boot(contract::compile(source).unwrap(), "/", (), (), (160, 80)).unwrap();
+    let frame = paint_native(&host.view(), Surface::default(), &mut Elsewhere).frame;
+    let pixel = |x, y| frame.pixel(x, y).unwrap();
+    assert_eq!((pixel(10, 10), pixel(150, 70)), (0, 0));
+    assert_eq!((pixel(2, 40), pixel(50, 40)), (0xff00_0000, 0xffff_0000));
+}
+
 #[cfg(feature = "glass")]
 mod glass {
     use super::Host;
@@ -611,6 +644,87 @@ fn a_framed_field_keeps_the_ink_of_its_own_ground_without_a_label_painter() {
     };
     let declined = paint_native(&view, Surface::default(), &mut |_, _, _| false);
     assert!(declined.frame == paint(&view).frame);
+}
+
+#[test]
+#[cfg(not(feature = "native-fields"))]
+fn seeded_a_plain_field_keeps_its_text_inside_its_padding() {
+    use exact_linux::frame::{Clip, SQUARE};
+    use exact_linux::paint::{paint, paint_native, Label, Native, Quad, Surface, View, INK};
+    use exact_linux::{font, Frame, Rect};
+    use std::collections::HashMap;
+
+    let rect = |x: i32, y: i32, w: i32, h: i32| Rect::snap(x as f32, y as f32, w as f32, h as f32);
+    struct Labels(Vec<Rect>);
+    impl Native for Labels {
+        fn label(
+            &mut self,
+            _: &View<'_>,
+            _: &mut Frame,
+            label: Label<'_>,
+            _: &mut Option<&mut Vec<Quad>>,
+        ) -> bool {
+            self.0.push(label.rect);
+            true
+        }
+    }
+    let bare = r#"appearance="none" background-color="transparent" border-width=0"#;
+    // The box of the text in a field of 120 by 40, without and with the frame that the
+    // painter draws. That frame takes a pixel on each side.
+    let plain = rect(4, 1, 112, 38);
+    for (styles, inside, framed) in [
+        ("", plain, plain),
+        ("padding=0", rect(0, 0, 120, 40), rect(1, 1, 118, 38)),
+        (
+            r#"padding="10px 30px 2px 20px""#,
+            rect(20, 10, 70, 28),
+            rect(20, 10, 70, 28),
+        ),
+        (
+            r##"padding=5 border="3px solid #000000""##,
+            rect(8, 8, 104, 24),
+            rect(8, 8, 104, 24),
+        ),
+    ] {
+        let own = if styles.contains("border") { "" } else { bare };
+        let source = format!(
+            r#"component App:
+  view:
+    column width=120 height=80:
+      input testId="field" aria-label="Field" width=120 height=40 box-sizing="border-box" {styles}
+      input testId="own" aria-label="Own" width=120 height=40 box-sizing="border-box" {styles} {own}
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let host = Host::boot(plan, "/", (), (), (120, 80)).unwrap();
+        let field = host.find("field").unwrap();
+        let empty = paint(&host.view()).frame;
+        for (text, caret) in [("Hi", None), ("Hi", Some(field)), ("Wide words here", None)] {
+            let mut expected = empty.clone();
+            let clip = Clip::to(framed);
+            let top = framed.y + (framed.h - font::LINE as i32) / 2;
+            expected.text(text, framed.x, top, 1, clip, INK);
+            if caret.is_some() {
+                let x = framed.x + font::width(text) as i32 + 1;
+                expected.fill(rect(x, top + 1, 1, 16), SQUARE, clip, INK);
+            }
+            let typed = HashMap::from([(field, text.to_string())]);
+            let view = View {
+                typed: &typed,
+                caret,
+                ..host.view()
+            };
+            assert!(
+                paint(&view).frame == expected,
+                "{styles}: {text}, {caret:?}"
+            );
+        }
+        let mut labels = Labels(Vec::new());
+        paint_native(&host.view(), Surface::default(), &mut labels);
+        let below = |r: Rect| rect(r.x, r.y + 40, r.w, r.h);
+        let own = if own.is_empty() { framed } else { inside };
+        assert_eq!(labels.0, [framed, below(own)], "{styles}");
+    }
 }
 
 #[test]

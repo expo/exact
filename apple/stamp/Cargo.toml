@@ -17,6 +17,7 @@ exact-op = { path = "../../cli/op" }
 contract = { path = "../../contract/cli" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-core-plan = { path = "../../engine/core-plan" }
+exact-svg-file = { path = "../../host/svg-file" }
 exact-schema = { path = "../../kernel/schema" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-plan = { path = "../../plan" }
@@ -33,7 +34,6 @@ crc32fast = "1"
 miniz_oxide = "0.9"
 icu_casemap = { version = "2.3", default-features = false, features = ["compiled_data"] }
 icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
-unicode-ident = "1"
 resvg = { version = "0.51.0", default-features = false }
 
 [target.'cfg(unix)'.dependencies]

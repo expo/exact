@@ -13,6 +13,7 @@ import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 import {literalSource} from './admission-fixtures.mjs';
 import {countDoors, pressModule, publicationCLI, seedPress} from './literal-browser.mjs';
 import {contract, countBookkeeping, sized} from './loader-law.mjs';
+import {registerGuide} from './server-driven-guide.mjs';
 import {registerSharedUrls} from './shared-urls.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
@@ -24,14 +25,15 @@ const engines = {
 };
 let work, site, publisher;
 
-function publishSite(name, text, record = false, relativeOut = false, deferred = true, settings = {}) {
+function publishSite(name, text, record = false, relativeOut = false, deferred = true, settings = {}, assets = {}) {
   const app = join(work, name);
-  mkdirSync(app);
+  mkdirSync(join(app, 'assets'), {recursive: true});
+  for (const [file, text] of Object.entries(assets)) writeFileSync(join(app, 'assets', file), text);
   writeFileSync(join(app, 'app.contract'), text);
   const manifest = JSON.parse(readFileSync(join(fixture, 'app.json')));
   writeFileSync(join(app, 'app.json'), JSON.stringify({...manifest, ...settings}));
   const out = join(work, name + '-site');
-  const run = Bun.spawnSync([publisher, 'route_loading_publication', '--ignored', '--exact', '--nocapture'], {
+  const run = Bun.spawnSync([publisher, 'cold_entries::route_loading_publication', '--ignored', '--exact', '--nocapture'], {
     cwd: relativeOut ? work : root, env: {...process.env,
       EXACT_ROUTE_LOADING_BUILD: JSON.stringify([app, relativeOut ? name + '-site' : out, false, deferred]),
       ...(record && {EXACT_ROUTE_LOADING_ENVELOPE: '1'})},
@@ -47,18 +49,19 @@ function publishSite(name, text, record = false, relativeOut = false, deferred =
 }
 
 beforeAll(async () => {
-  const build = Bun.spawn(['cargo', 'test', '-p', 'exact-static-web', '--test', 'cold-entries', '--no-run', '--message-format=json'], {
+  const build = Bun.spawn(['cargo', 'test', '-p', 'exact-static-web', '--test', 'all', '--no-run', '--message-format=json'], {
     cwd: root, env: {...process.env, CARGO_INCREMENTAL: '0'}, stdout: 'pipe', stderr: 'inherit',
   });
   const messages = (await new Response(build.stdout).text()).trim().split('\n').map(line => JSON.parse(line));
   assert.equal(await build.exited, 0);
-  publisher = messages.find(m => m.target?.name === 'cold-entries' && m.executable)?.executable;
+  publisher = messages.find(m => m.target?.name === 'all' && m.executable)?.executable;
   work = realpathSync(mkdtempSync(join(root, 'target/strict-policy-')));
   site = publishSite('app', contract, true);
 }, 300000);
 afterAll(() => { if (work) rmSync(work, {force: true, recursive: true}); });
 
 registerSharedUrls(engines, publishSite, follow);
+registerGuide();
 
 test('the static publication host sends the recorded policy on every cold route', () => withPublicationHost(site.out, async origin => {
   let browser;
@@ -1100,3 +1103,140 @@ for (const engine of ['chromium', 'firefox']) {
     }, 30000);
   }
 }
+
+const viewsContract = render => `routes nav
+  home "/" render=build
+  other "/other" render=${render}
+
+component App
+  state wide = false
+  action toggle
+    wide = !wide
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=\`\${top(nav).id}\` navigate=follow
+      if top(nav).name == "home"
+        column width=(wide ? 240 : 120) testId="pane"
+          text "Home"
+        button "Toggle" press=toggle testId="toggle"
+        remote-surface testId="slot"
+          text "Slot"
+        link href="/other" testId="open"
+          text "Open"
+      else
+        text "Other page" testId="other"
+`;
+const singleView = `component App
+  state wide = false
+  action toggle
+    wide = !wide
+  view
+    main
+      column width=(wide ? 240 : 120) testId="pane"
+        text (wide ? "*wide*" : "*narrow*")
+      button "Toggle" press=toggle testId="toggle"
+      remote-surface testId="slot"
+        text "Slot"
+`;
+const views = {
+  request: [viewsContract('request')],
+  build: [viewsContract('build')],
+  shell: [viewsContract('request').replace('render=build', 'render=request'), {web_routes: {client_shell: true}}],
+  single: [singleView],
+  gesture: [singleView.replace('      button', '      column gesture="swipe(right)" swiperight=toggle height=40\n        text "Swipe"\n$&')],
+  reader: [singleView.replace('"*narrow*")', '$& markup="markdown"'), {web_live_markdown: true}],
+};
+for (const [name, [source, settings]] of Object.entries(views)) {
+  let served;
+  for (const engine of ['chromium', 'firefox']) {
+    test(`${engine} loads a server-driven view of the ${name} app under the recorded policy`, async () => {
+      served ??= publishSite('views-' + name, source, true, false, null, settings);
+      const {policies} = JSON.parse(readFileSync(join(served.out, 'sdui-csp.json'), 'utf8'));
+      const browser = await suiteBrowser(engine, engines[engine]);
+      try {
+        await withPublicationHost(served.out, async origin => {
+          await checkResponsePolicy(origin, policies['index.html']);
+          const page = await browser.newPage(), errors = [];
+          page.on('console', message => message.type() === 'error' && errors.push(message.text()));
+          page.on('pageerror', error => errors.push(String(error)));
+          await page.goto(origin);
+          assert.equal(await page.locator('script[type=importmap]').count(), 1);
+          assert.equal(await page.evaluate(() => import('exact-sdui/surface-host').then(module => typeof module.mountRemoteSurface)), 'function');
+          const width = () => page.getByTestId('pane').evaluate(node => node.offsetWidth);
+          assert.equal(await width(), 120);
+          if (name === 'reader') await page.getByText('narrow', {exact: true}).waitFor({timeout: 5000});
+          await page.getByTestId('toggle').click();
+          assert.equal(await width(), 240);
+          if (name === 'reader') await page.getByText('wide', {exact: true}).waitFor({timeout: 5000});
+          if (source.includes('testId="open"')) {
+            await page.getByTestId('open').click();
+            await page.getByTestId('other').waitFor({timeout: 5000});
+            assert.equal(new URL(page.url()).pathname, '/other');
+          }
+          assert.deepEqual(errors.filter(text => !text.includes('favicon')), []);
+        });
+      } finally {
+        await browser.close();
+      }
+    }, 60000);
+  }
+}
+
+for (const engine of ['chromium', 'firefox']) {
+  test(`${engine} runs scripts of the app beside a server-driven view under the recorded policy`, async () => {
+    const head = [
+      {script: {src: 'assets/early.js'}},
+      {script: {src: 'assets/late.mjs', type: 'module'}},
+    ];
+    const {out} = publishSite('views-head-' + engine, singleView, true, false, null, {host: {web: {head}}}, {
+      'early.js': 'window.early = true',
+      'late.mjs': 'import {mountRemoteSurface} from "exact-sdui/surface-host"; window.late = typeof mountRemoteSurface',
+    });
+    const browser = await suiteBrowser(engine, engines[engine]);
+    try {
+      await withPublicationHost(out, async origin => {
+        for (const [path, status] of [['', 200], ['absent', 404]]) {
+          const page = await browser.newPage(), errors = [];
+          // Chrome also logs the 404 status of the absent page.
+          page.on('console', message => message.type() === 'error' && !message.text().includes('404') && errors.push(message.text()));
+          page.on('pageerror', error => errors.push(String(error)));
+          const response = await page.goto(origin + path);
+          assert.equal(response.status(), status);
+          assert.match(response.headers()['content-security-policy'], /; style-src 'self'/);
+          assert.deepEqual(await page.evaluate(() => [window.early, window.late]), [true, 'function'], path);
+          assert.deepEqual(errors, []);
+        }
+      });
+    } finally {
+      await browser.close();
+    }
+  }, 60000);
+}
+
+test('the static host refuses a defective policy of a server-driven view', () => {
+  const {out} = publishSite('views-defects', singleView, true, false, null);
+  const record = out + '.json', path = join(out, 'sdui-csp.json');
+  const envelope = JSON.parse(readFileSync(record, 'utf8')), original = JSON.parse(readFileSync(path, 'utf8'));
+  const artifact = envelope.artifacts.find(artifact => artifact.path.endsWith('/sdui-csp.json'));
+  const write = text => {
+    artifact.revision = createHash('sha256').update(text).digest('hex');
+    writeFileSync(path, text);
+    writeFileSync(record, JSON.stringify(envelope));
+    return staticPublication(out);
+  };
+  const seed = change => {
+    const policies = {...original.policies};
+    change(policies);
+    return write(JSON.stringify({...original, policies}));
+  };
+  seed(() => {});
+  for (const [change, reason] of [
+    [policies => delete policies['index.html'], /Missing recorded policy/],
+    [policies => policies['index.html'] = policies['index.html'].replace(/ 'sha256-[^']+'/, ''), /its inline hashes differ/],
+    [policies => policies['index.html'] = policies['index.html'].replace(';', ' blob:;'), /Invalid server-driven page policy/],
+    [policies => policies['index.html'] = policies['index.html'].replace("style-src 'self'", "$& 'unsafe-inline'"), /Invalid recorded policy/],
+    [policies => policies['index.html'] = policies['index.html'].replace(';', " 'wasm-unsafe-eval';"), /Invalid recorded policy/],
+  ]) assert.throws(() => seed(change), reason);
+  for (const text of ['{"policies": ', 'null', '{}']) assert.throws(() => write(text), /Malformed policies in sdui-csp\.json/);
+});

@@ -22,10 +22,12 @@ impl Voices {
         let midi = self.midi.as_deref_mut().unwrap();
         midi.check(clock, clock_out)?;
         let followed = midi.follow.as_ref().map_or("", |f| &f.input);
-        if self.transport.is_some() && followed != clock {
-            // Another clock is a restart, with what sounds playing on.
-            self.restart(now, Cut::Edit, ops);
-            self.transport = None;
+        if followed != clock {
+            if self.transport.take().is_some() {
+                // Another clock is a restart, with what sounds playing on.
+                self.restart(now, Cut::Edit, ops);
+            }
+            self.midi.as_deref_mut().unwrap().unfollow();
         }
         let midi = self.midi.as_deref_mut().unwrap();
         let beat = match &self.transport {
@@ -34,7 +36,6 @@ impl Voices {
         };
         midi.clock_to(clock_out, (beat * 24.).ceil(), now);
         if clock.is_empty() {
-            midi.unfollow();
             return Ok(false);
         }
         let new = || Follow::new(clock, pattern.bpm, pattern.start);

@@ -1,5 +1,12 @@
 import UIKit
 
+@MainActor func presentedRouteView(_ host: SessionView) -> UIView? {
+  guard let group = host.modals.order.last, let nav = host.modals.navigation[group],
+    !host.modals.isRetiring(nav)
+  else { return nil }
+  return nav.topViewController?.viewIfLoaded
+}
+
 @MainActor func detachStack(_ controller: UIViewController) {
   controller.willMove(toParent: nil)
   controller.view.removeFromSuperview()
@@ -276,6 +283,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   func modalEntryController(_ entry: ExactSceneEntry) -> UIViewController {
     if let existing = controllers[entry.visit] {
       existing.view.tag = Int(entry.node)
+      setRouteMotion(self, entry, existing)
       routeTransition(self, entry, existing)
       return existing
     }
@@ -291,6 +299,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       ? .clear
       : routeGround(self, entry.node) ?? (sheet ? groupedSheetGround(self, entry.node) : nil)
         ?? .systemBackground
+    setRouteMotion(self, entry, modalController)
     routeTransition(self, entry, modalController)
     return modalController
   }
@@ -448,6 +457,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           // UIKit removes the presenting view for fullScreen. The route paints
           // its own scrim, so the controller behind that paint must stay clear.
           let overlay = item.entries.first.map { needsFullscreenBackdrop(self, $0.node) } ?? false
+          configureFullscreenMotion(self, nav)
           nav.modalPresentationStyle = overlay ? .overFullScreen : .fullScreen
           if overlay, let content = stack.first?.view {
             content.backgroundColor = .clear
@@ -844,7 +854,12 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         nav.viewControllers.first !== controller
         && (entry.backGuarded
           || (nav.topViewController === controller && inspectorGuardsDetail(self, nav)))
-      guard (item.routeBackAction != nil) != guarded else { return }
+      let widget = guarded ? nil : widgetBackAction(self, entry, controller, nav)
+      if let widget {
+        guard item.routeBackAction?.identifier != widget.identifier else { return }
+      } else {
+        guard (item.routeBackAction != nil) != guarded || widgetOwnsBack(item) else { return }
+      }
       worked("back-guard-update", entry.node)
       // backAction preserves UIKit's button appearance and replaces its tap action.
       // https://developer.apple.com/documentation/uikit/uinavigationitem/backaction
@@ -856,7 +871,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
             nav.topViewController === controller
           else { return }
           self?.postBack(nav.outlet)
-        } : nil
+        } : widget
       if nav.topViewController === controller { nav.updatePopGuard() }
     }
   #endif
@@ -1187,6 +1202,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     guard navigationController.topViewController === viewController else { return }
     VoiceOverPlace.restore(viewController)
     let id = ObjectIdentifier(navigationController)
+    installRouteSwipe(self, navigationController)
     let posted = postedPops.removeValue(forKey: id) != nil
     let history = historyPops.removeValue(forKey: id)
     #if BACK_GUARDS
@@ -1389,3 +1405,13 @@ func searchDetailStack(_: some UINavigationController, _: [UIViewController]) ->
 @MainActor private func interruptPointer(_: some AnyObject) {}
 
 private func sheetMaterial(_: some UIView, _: UInt32) -> Bool { false }
+
+private func setRouteMotion(_: some UIView, _: ExactSceneEntry, _: UIViewController) {}
+private func configureFullscreenMotion(_: some UIView, _: UINavigationController) {}
+private func installRouteSwipe(_: some UIView, _: UINavigationController) {}
+
+@MainActor private func widgetBackAction(
+  _: some UIView, _: ExactSceneEntry, _: UIViewController, _: UINavigationController
+) -> UIAction? { nil }
+
+@MainActor private func widgetOwnsBack(_: some NSObject) -> Bool { false }

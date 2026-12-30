@@ -3,6 +3,15 @@ MainActor.assumeIsolated {
   let frame = NSMakeRect(100, 100, 600, 400)
   let window = NSWindow(
     contentRect: frame, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+  window.titleVisibility = .hidden
+  let player = SessionView(frame: frame)
+  window.contentView = player
+  player.ready = true
+  player.needsLayout = true
+  player.layoutSubtreeIfNeeded()
+  precondition(window.titlebarAppearsTransparent, "hidden buttons need a transparent title bar")
+  window.titleVisibility = .visible
+  window.styleMask.remove(.fullSizeContentView)
   let workerView = SessionView(frame: frame)
   window.contentView = workerView
   workerView.openingCover = true

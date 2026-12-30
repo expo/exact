@@ -232,7 +232,7 @@ impl BoxStyle {
     /// The yes answers of `is_simple_flex` and `is_plain_item` that one short look at a style
     /// proves, for `SubtreeHints::node_flags`. Every style write pays for it.
     #[inline]
-    pub(crate) fn cold_flex_flags(&self) -> u8 {
+    pub(crate) fn cold_flex_flags(&self) -> u32 {
         let keyword = |v: &LengthValue| matches!(v, LengthValue::Keyword(_));
         let keywords = keyword(&self.size[0])
             | keyword(&self.size[1])
@@ -251,8 +251,28 @@ impl BoxStyle {
             & (self.order == 0)
             & (self.float == FloatSide::None)
             & (self.flex_item_keywords == FlexItemKeywords::default());
-        (u8::from(flex) * SubtreeHints::NODE_SIMPLE_FLEX)
-            | (u8::from(item) * SubtreeHints::NODE_PLAIN_ITEM)
+        (u32::from(flex) * SubtreeHints::NODE_SIMPLE_FLEX)
+            | (u32::from(item) * SubtreeHints::NODE_PLAIN_ITEM)
+    }
+
+    /// [`SubtreeHints::held_width`] of a box with these flags. It fills the width offered to it,
+    /// takes all of it by a percentage, or fits its content to it, and the maximum comes last
+    /// (CSS 2 §10.4).
+    pub(super) fn held_width(&self, calc: &CalcTable, flags: u32) -> Option<LayoutUnit> {
+        let reads_no_other_basis = match self.size[0] {
+            LengthValue::Auto | LengthValue::Keyword(SizeKeyword::FitContent) => {
+                SubtreeHints::NODE_NO_OWN_INLINE_BASIS
+            }
+            LengthValue::Percent(1.) => SubtreeHints::NODE_ONLY_WIDTH_READS_BASIS,
+            _ => return None,
+        };
+        let follows_offer = matches!(self.min_size[0], LengthValue::Keyword(_));
+        if flags & reads_no_other_basis == 0 || follows_offer {
+            return None;
+        }
+        let max = resolve_length(self.max_size[0], None, calc).ok()??;
+        let edges = box_edges(self, None, calc).ok()?[0];
+        Some(self.specified_border_size(max, 0, edges))
     }
 }
 
@@ -549,10 +569,14 @@ impl crate::ConstraintSpace {
     ) -> (MinMaxSizes, LayoutUnit) {
         let fit_content = self.auto_inline == crate::AutoInline::FitContent
             || self.orthogonal_flow
-            || matches!(
-                style.display,
-                Display::InlineGrid | Display::InlineFlex | Display::InlineBlock | Display::Table
-            );
+            || self.auto_inline != crate::AutoInline::Stretch
+                && matches!(
+                    style.display,
+                    Display::InlineGrid
+                        | Display::InlineFlex
+                        | Display::InlineBlock
+                        | Display::Table
+                );
         let automatic = match self.available[0] {
             Available::Definite(width) if !fit_content => width,
             offer => sizes.fit(offer),

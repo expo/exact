@@ -3,6 +3,39 @@ use super::*;
 
 pub use exact_core_plan::ancestor_nodes;
 
+pub const SCROLLING_MATERIAL: &str =
+    "UIKit would scroll a box's own `backgroundMaterial` away with its content.";
+pub const MATERIAL_HINT: &str =
+    "Put the material on a box around the one that scrolls, or on one over it.";
+
+/// A runtime choice of material or overflow can start scrolling the backdrop.
+pub fn scrolling_material(plan: &Plan, node: &NodesRow) -> bool {
+    use crate::popovers::all_closed_words;
+    use exact_schema::{NodeType, PropId, MATERIALS};
+
+    // The editor pins its material to its visible bounds as the text scrolls.
+    if node.node_type == NodeType::TextInput as u8 {
+        return false;
+    }
+    let material = node_bindings(plan, node).any(|b| {
+        if !b.is_prop(PropId::BackgroundMaterial) {
+            return false;
+        }
+        let mut active = false;
+        let closed =
+            exact_core_plan::closed_words(plan, &b, |word| active |= MATERIALS.contains(&word));
+        active || !closed
+    });
+    material
+        && (NodeType::from_wire(node.node_type).is_some_and(NodeType::scrolls_by_default)
+            || node_bindings(plan, node).any(|b| {
+                (b.is_style(StyleId::OverflowX) || b.is_style(StyleId::OverflowY))
+                    && !all_closed_words(plan, &b, |word| {
+                        matches!(word, "visible" | "hidden" | "clip")
+                    })
+            }))
+}
+
 /// All plan node indices that are SVG roots lowered by `exact_vector` or descendants of one,
 /// crossing conditional arms, `component_uses`, and `component_slots`.
 pub fn vector_sites(plan: &Plan) -> BTreeSet<u32> {
@@ -58,6 +91,18 @@ pub fn node_props<'p>(plan: &'p Plan, node: &NodesRow) -> impl Iterator<Item = B
 
 pub fn node_styles<'p>(plan: &'p Plan, node: &NodesRow) -> impl Iterator<Item = BindingsRow> + 'p {
     node_bindings(plan, node).filter(|b| b.kind == BindingKind::Style)
+}
+
+/// Only the generated context handler captures the keys of a held row.
+pub(crate) fn list_menu(plan: &Plan, node: &NodesRow) -> bool {
+    node.node_type == exact_schema::NodeType::List as u8
+        && node.handlers.iter().any(|id| {
+            let handler = plan.handler(id);
+            handler.event == exact_plan::EventKind::Contextmenu
+                && plan
+                    .str(plan.action(handler.action).name)
+                    .starts_with("@listMenu/")
+        })
 }
 
 pub fn has_heading(plan: &Plan, node: &NodesRow) -> bool {
@@ -150,7 +195,7 @@ pub fn uikit_node_style<'p, 'plan>(
         } else {
             (binding.id != StyleId::LayoutTransition as u16
                 || !presentation::may_have_gesture(plan, &node))
-                && presentation::carries(plan, binding)
+                && uikit_carries(plan, &node, binding)
         };
         let carried = carried
             // Only an anchored panel can prefer a side. UIKit places menus itself.

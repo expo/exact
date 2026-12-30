@@ -257,7 +257,9 @@ pub(super) fn record_flex_child_obs(
     if asked && it.is_container() {
         // Only one item of a settled line grows.
         let settled = line.settled && ctx.tree.style(it.node).flex_grow > 0.;
-        if settled && records_heights_inside(ctx.tree, ctx.arena, child_id, cold) {
+        let recorded = || records_heights_inside(ctx.tree, ctx.arena, child_id, cold);
+        debug_assert!(!settled || line.reads_inside || recorded());
+        if settled && (!line.reads_inside || recorded()) {
             obs.content_height = ContentHeight::Shown;
         }
         cold.note_content_height();

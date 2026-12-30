@@ -90,6 +90,34 @@ pub struct DeliveryFacts {
     pub build_number: String,
 }
 
+/// The Apple check and its refusal arrive together, including across the worker queue.
+#[cfg(all(target_vendor = "apple", exact_update_refusals))]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DeliveryStatus {
+    sequence: u64,
+    code: u8,
+    reason: [u8; 12],
+}
+
+#[cfg(not(all(target_vendor = "apple", exact_update_refusals)))]
+pub type DeliveryStatus = u8;
+
+impl DeliveryFacts {
+    pub fn checked(&mut self, status: DeliveryStatus) {
+        #[cfg(all(target_vendor = "apple", exact_update_refusals))]
+        {
+            let name = core::str::from_utf8(&status.reason).unwrap_or_default();
+            self.refused = (name.trim_end_matches('\0').into(), status.sequence);
+            self.check_status = status.code;
+        }
+        #[cfg(not(all(target_vendor = "apple", exact_update_refusals)))]
+        {
+            self.check_status = status;
+        }
+    }
+}
+
 impl Default for DeliveryFacts {
     fn default() -> Self {
         Self {
@@ -114,7 +142,11 @@ impl Default for DeliveryFacts {
 }
 
 /// Whether this build can answer `exactFrames()`.
-pub(crate) const LINKS_FRAMES: bool = cfg!(any(not(exact_core_product), exact_frame_counts));
+pub(crate) const LINKS_FRAMES: bool = cfg!(any(
+    not(exact_core_product),
+    exact_frame_counts,
+    exact_zero_frames
+));
 
 /// Whether the app reads `exactFrames()`.
 pub fn reads_frames(plan: &Plan) -> bool {
@@ -133,6 +165,14 @@ pub struct FrameCounts(Option<alloc::sync::Arc<core::sync::atomic::AtomicU64>>);
 impl FrameCounts {
     pub fn open(&mut self) {
         self.0.get_or_insert_default();
+    }
+
+    /// UIKit can revise its verdict at a second commit of the same update.
+    pub fn set(&self, updates: u32, late: u32) {
+        let both = u64::from(updates) << 32 | u64::from(late);
+        if let Some(counts) = &self.0 {
+            counts.store(both, core::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     pub fn add(&self, updates: u32, late: u32) {
@@ -187,6 +227,8 @@ pub struct HostFacts {
     pub activities_linked: bool,
     /// Only a subscribed host supplies this field. A baked page has focus.
     pub window_page: Option<Page>,
+    #[cfg(any(not(exact_core_product), exact_scene_capture))]
+    pub screen_captured: bool,
     /// Fixed before opening the route, including the root's initial tasks.
     #[cfg(any(exact_host_appkit, not(exact_core_product)))]
     pub window_name: Option<String>,
@@ -218,6 +260,8 @@ impl Default for HostFacts {
             delivery: DeliveryFacts::default(),
             activities_linked: false,
             window_page: None,
+            #[cfg(any(not(exact_core_product), exact_scene_capture))]
+            screen_captured: false,
             #[cfg(any(exact_host_appkit, not(exact_core_product)))]
             window_name: None,
             activities_json: None,
@@ -227,6 +271,23 @@ impl Default for HostFacts {
             frames: FrameCounts::default(),
             surfaces: BTreeMap::new(),
         }
+    }
+}
+
+impl HostFacts {
+    /// The Apple scene samples both counts in the turn that changes page visibility.
+    pub fn samples_frames_on_visibility(&self) -> bool {
+        // Release windows on Linux and Windows are built without `exact_core_product`.
+        #[cfg(any(
+            all(target_vendor = "apple", not(exact_core_product)),
+            all(target_os = "ios", exact_frame_counts)
+        ))]
+        return self.frames.0.is_some();
+        #[cfg(not(any(
+            all(target_vendor = "apple", not(exact_core_product)),
+            all(target_os = "ios", exact_frame_counts)
+        )))]
+        false
     }
 }
 
@@ -391,6 +452,8 @@ pub fn project(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Val
         "exactActivities" if row.args.len == 0 => project_activities(plan, row.ty, facts),
         #[cfg(any(not(exact_core_product), exact_frame_counts))]
         exact_plan::FRAMES if row.args.len == 0 => facts.frames.project(plan, row.ty),
+        #[cfg(all(exact_core_product, exact_zero_frames, not(exact_frame_counts)))]
+        exact_plan::FRAMES if row.args.len == 0 => zero(plan, row.ty),
         "exactSurface" => {
             let name = surface_name(plan, row)?;
             project_surface(plan, row.ty, facts.surfaces.get(name).map(String::as_str))
@@ -432,10 +495,16 @@ fn project_time(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
     })
 }
 
-/// Select only what changes when a live window goes into the background: a subscription,
-/// or `live` sources, which stop asking there.
+/// A foreground event needs visibility even when the app never reads exactPage().
+pub fn foreground_events(plan: &Plan) -> bool {
+    plan.module_events
+        .iter()
+        .any(|event| plan.str(event.raised) == "emit")
+}
+
+/// Select the observer when a window changes what the app reads or receives.
 pub fn reads_window_visibility(plan: &Plan) -> bool {
-    if plan.has_live_sources() {
+    if plan.has_live_sources() || foreground_events(plan) {
         return true;
     }
     let visible = Page::default();
@@ -498,6 +567,8 @@ pub fn project_page(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Optio
             ))),
             #[cfg(exact_video_picture)]
             "pictureInPictureEnabled" => Value::Bool(facts.floats_video),
+            #[cfg(any(not(exact_core_product), exact_scene_capture))]
+            "screenCaptured" => Value::Bool(facts.screen_captured),
             "platform" => Value::str(
                 plan.page_platform()
                     .unwrap_or(exact_plan::page::HOST_PLATFORM),

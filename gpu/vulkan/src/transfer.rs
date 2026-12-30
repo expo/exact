@@ -218,7 +218,8 @@ impl Transfers {
         let chunk = &mut self.chunks[span.chunk];
         // Spans never overlap in one submission. Cover the previous submission
         // once, including spans reserved after this first copy.
-        if chunk.recycled && !chunk.prepared {
+        // A new buffer can have the memory of one that an earlier submission used.
+        if !chunk.prepared {
             let both = Scope(
                 Stage::ALL_TRANSFER,
                 Access::TRANSFER_READ | Access::TRANSFER_WRITE,

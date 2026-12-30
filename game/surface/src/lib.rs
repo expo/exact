@@ -17,14 +17,11 @@ pub trait HostEvent {
     fn input(&self) -> Option<surface::Input<'_>>;
 }
 
-/// Android passes physical keys here. Contacts in canvas points arrive through the surface link.
+/// On Android, contacts and keys arrive through the surface link.
 #[cfg(feature = "device")]
 impl HostEvent for exact_game_session::DeviceEvent {
     fn input(&self) -> Option<surface::Input<'_>> {
-        match self {
-            Self::Key(code, down) => Some(surface::Input::Key(surface::Key { code, down: *down })),
-            _ => None,
-        }
+        None
     }
 }
 
@@ -64,6 +61,10 @@ where
             sequence: 0,
             refused: None,
             lost: false,
+            #[cfg(feature = "capture")]
+            reading: Default::default(),
+            #[cfg(feature = "capture")]
+            next_read: 0,
         }),
         occupancy: Occupancy::default(),
     })
@@ -99,6 +100,10 @@ struct Hosted<S> {
     /// the device was lost.
     refused: Option<Refusal>,
     lost: bool,
+    #[cfg(feature = "capture")]
+    reading: std::collections::BTreeMap<u64, Vec<surface::Capture>>,
+    #[cfg(feature = "capture")]
+    next_read: u64,
 }
 
 impl<S: Surface> Hosted<S> {
@@ -109,9 +114,11 @@ impl<S: Surface> Hosted<S> {
         for step in self.link.take_steps() {
             self.runner.input(step);
         }
-        #[cfg(feature = "edits")]
-        for edit in self.link.take_edits() {
-            self.runner.input(surface::Input::Edit(&edit));
+        self.take_typed(self.runner.away());
+    }
+    fn take_typed(&mut self, away: bool) {
+        for typed in self.link.take_typed(away) {
+            self.runner.input(typed.input());
         }
     }
     fn take_args(&mut self) {
@@ -145,6 +152,8 @@ impl<S: Surface, E: HostEvent> World<E> for Hosted<S> {
         if let Some(bundle) = &bundle {
             register(bundle.manifest).map_err(Refusal)?;
         }
+        #[cfg(feature = "capture")]
+        self.reading.clear();
         self.generation = generation;
         self.runner.device(generation, format, bundle.as_ref());
         Ok(())
@@ -167,18 +176,36 @@ impl<S: Surface, E: HostEvent> World<E> for Hosted<S> {
                 self.origin = self.origin.min(origin);
                 self.runner.input(surface::Input::Message(text));
             }
-            Input::Focus { focused, .. } => self.runner.input(surface::Input::Focus(focused)),
+            Input::Focus { focused, .. } => {
+                if !focused {
+                    // A press that still waits belongs to the focus that ends here.
+                    self.take_typed(false);
+                }
+                self.runner.input(surface::Input::Focus(focused));
+            }
         }
         self.admitted += 1;
         Ok(())
     }
     fn frame(&mut self, clock: FrameClock, out: &mut Frame) -> Result<FrameAnswer, Failed> {
+        // Take requests before the arguments. A request arriving during a draw must
+        // never get that draw's older arguments.
+        #[cfg(feature = "capture")]
+        let captures = self.link.take_captures();
         self.take_passed();
         if let Some(why) = self.failed.take() {
             return Err(why.into());
         }
         let shown = Duration::from_nanos(clock.target.0);
         let answer = self.runner.frame(shown, out).map_err(refusal)?;
+        #[cfg(feature = "capture")]
+        if let Some(texture) = self.runner.texture().filter(|_| !captures.is_empty()) {
+            self.next_read += 1;
+            let into = self.next_read;
+            self.reading.insert(into, captures);
+            out.commands
+                .push(exact_gpu_device::Command::ReadTexture { texture, into });
+        }
         let (memory, thermal) = self.pressure;
         Ok(FrameAnswer {
             next: match answer.next {
@@ -240,7 +267,19 @@ impl<S: Surface, E: HostEvent> World<E> for Hosted<S> {
             }
             _ => return Ok(()),
         }
-        self.runner.hide(self.hidden || self.interrupted);
+        let paused = self.hidden || self.interrupted;
+        #[cfg(feature = "capture")]
+        {
+            self.link.pause_captures(paused);
+            if paused {
+                self.reading.clear();
+            }
+        }
+        if paused {
+            // What was typed before the surface hides must not come after its return.
+            self.take_typed(self.runner.away());
+        }
+        self.runner.hide(paused);
         Ok(())
     }
     fn pressure(&mut self, memory: Level, thermal: Level) {
@@ -248,6 +287,23 @@ impl<S: Surface, E: HostEvent> World<E> for Hosted<S> {
     }
     fn replies(&mut self, replies: &[Reply]) {
         for reply in replies.iter().filter(|r| r.generation == self.generation) {
+            #[cfg(feature = "capture")]
+            if let ReplyBody::Readback {
+                id,
+                width,
+                height,
+                bytes,
+                ..
+            } = &reply.body
+            {
+                if let Some(captures) = self.reading.remove(id) {
+                    for receive in captures {
+                        receive(*width, *height, bytes);
+                    }
+                }
+            } else if matches!(reply.body, ReplyBody::Fault { .. } | ReplyBody::Refused(_)) {
+                self.reading.clear();
+            }
             if let ReplyBody::Refused(why) = &reply.body {
                 let why = format!("command {}: {}", why.command_index, why.reason);
                 self.refused = Some(Refusal(why));

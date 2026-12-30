@@ -140,7 +140,6 @@ fn a_container_that_shows_the_field_is_quiet_and_a_page_is_not() {
         "column border=\"1px solid gray\"",
         "column box-shadow=\"0px 1px 2px black\" flex=1",
         "row class=Boxed",
-        "row toolbarPlacement=\"window\" role=\"toolbar\"",
         "row\n  view flex=1 background-color=\"white\"\n  ",
         "list listStyle=\"inset-grouped\"\n  section\n    row\n    ",
         "row backgroundMaterial=\"regular\"",

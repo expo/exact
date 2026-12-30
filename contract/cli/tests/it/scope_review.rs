@@ -1370,7 +1370,7 @@ fn resource_gate_respects_file_scope_aliases_and_isolation() {
     // not `app.contract`'s.
     dir.write(
         "panel.contract",
-        "fn ready(x: string) -> bool = x == \"panel-only\"\ncomponent Panel:\n  resource item = fetchItem() when ready(\"panel-only\") as shape string\n  view:\n    text item\n",
+        "fn ready(x: string) -> bool = x == \"panel-only\"\ncomponent Panel:\n  state name = \"\"\n  resource item = fetchItem() when ready(name) as shape string\n  view:\n    text item\n",
     );
     let root = dir.write(
         "app.contract",
@@ -1387,7 +1387,7 @@ fn resource_gate_respects_file_scope_aliases_and_isolation() {
     );
     dir.write(
         "panel.contract",
-        "use check as ok from \"./util.contract\"\ncomponent Panel\n  resource item = fetchItem() when ok(\"alias-ok\") as shape string\n  view\n    text item\n",
+        "use check as ok from \"./util.contract\"\ncomponent Panel\n  state name = \"\"\n  resource item = fetchItem() when ok(name) as shape string\n  view\n    text item\n",
     );
     let text = plan(&root);
     assert!(text.contains("\"alias-ok\""), "{text}");

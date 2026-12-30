@@ -28,7 +28,8 @@ pub struct SoundRecord {
     pub ramp: f64,
     pub text: *const u8,
     pub text_len: usize,
-    /// 0 plays, 1 changes, 2 ends, 3 reports a dropped hit and 4 plays a loop.
+    /// 0 plays, 1 changes, 2 ends and 3 reports a dropped hit.
+    /// Play flags 4 and 8 select looping and ambient audio.
     pub kind: u32,
 }
 
@@ -59,8 +60,10 @@ impl SoundRecord {
                 rate,
                 pan,
                 looped,
+                ambient,
             } => {
-                (record.kind, record.id, text) = (if *looped { 4 } else { 0 }, *id, src);
+                (record.kind, record.id, text) =
+                    (4 * u32::from(*looped) + 8 * u32::from(*ambient), *id, src);
                 record.at += at;
                 (record.gain, record.rate, record.pan) = (*gain, *rate, *pan);
             }

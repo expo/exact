@@ -1,3 +1,4 @@
+#[cfg(target_os = "macos")]
 use super::swift_hooks::{create_app_session, launch_hooks, SwiftHooks};
 use super::*;
 

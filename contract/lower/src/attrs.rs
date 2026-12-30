@@ -77,6 +77,8 @@ fn lift_geometry(a: &Attr) -> Option<(Expr, Expr)> {
     Some((inset, radius))
 }
 
+pub(crate) mod sizing;
+
 /// `-exact-control-size` with `regular` written as `medium`, which it means.
 pub(crate) fn control_size(a: &Attr) -> Result<Attr, LowerError> {
     let mut attr = a.clone();
@@ -92,7 +94,7 @@ pub(crate) fn control_size(a: &Attr) -> Result<Attr, LowerError> {
 }
 
 // A condition or match subject can use the same string for a different purpose.
-fn result_arms(
+pub(crate) fn result_arms(
     value: &mut Expr,
     strip_types: bool,
     rewrite: &mut impl FnMut(&mut Expr) -> Result<(), LowerError>,
@@ -131,7 +133,7 @@ use appearance::slider_thumbless;
 use appearance::supplied_appearance;
 use appearance::THUMBLESS;
 pub(super) use appearance::*;
-pub(super) use checks::{check_layout_pan, check_owner_clearance};
+pub(super) use checks::{check_gesture_offset, check_layout_pan, check_owner_clearance};
 
 // Inlining leaves a typed `none` where an optional prop was omitted. Emit
 // the literal fallback alone for `??` and for a match that clears the row.
@@ -421,9 +423,9 @@ impl Lowerer<'_> {
                 return Ok(());
             }
             "decorations" => return self.bind_decorations(tag, a, scope, locals, bindings),
+            // `none` is the default, so no host reads it.
             "markup"
-                if tag == "textarea"
-                    && siblings.iter().any(|a| a.name == "atoms")
+                if (tags::paragraph(tag) || tag == "textarea")
                     && matches!(&a.value, Expr::Str(m, _) if m == "none") =>
             {
                 return Ok(())
@@ -444,12 +446,13 @@ impl Lowerer<'_> {
                 return Ok(());
             }
             "toolbarPlacement"
-                if tag == "column"
-                    && self.cx.shortcut_platform == Some("ios")
-                    && !siblings.iter().any(|attr| attr.name == "position")
-                    && matches!(&a.value, Expr::Str(s, _) if s == "sidebar") =>
+                if (tag == "column"
+                    && matches!(self.cx.shortcut_platform, Some("ios" | "macos"))
+                    && matches!(&a.value, Expr::Str(s, _) if s == "sidebar")
+                    || tag == "row" && matches!(&a.value, Expr::Str(s, _) if s == "window"))
+                    && !siblings.iter().any(|attr| attr.name == "position") =>
             {
-                // The sidebar occupies no space in the tab outlet.
+                // A native bar occupies no space in the page.
                 let mut position = a.clone();
                 position.name = "position".into();
                 position.value = Expr::Str("absolute".into(), a.span);
@@ -787,11 +790,12 @@ impl Lowerer<'_> {
         match target {
             tags::AttrTarget::Shorthand => self.bind_shorthand(a, scope, locals, font, bindings)?,
             tags::AttrTarget::Flex => {
+                let whole = self.literal_derives(&a.value, scope);
                 for (index, row) in [StyleId::FlexGrow, StyleId::FlexShrink, StyleId::FlexBasis]
                     .into_iter()
                     .enumerate()
                 {
-                    let value = values::flex_component(&a.value, index)?;
+                    let value = values::flex_component(&whole, index)?;
                     let component = Attr { value, ..a.clone() };
                     let (code, ty) = self.typed_code(&component.value, scope, locals)?;
                     if index < 2 && ty.is_string() {
@@ -1066,9 +1070,7 @@ impl Lowerer<'_> {
                 if prop == PropId::AppRegion {
                     let boxed = tags::tag(tag)
                         .is_some_and(|t| t.node_type == exact_kernel_style::NodeType::View);
-                    // A label and a pressable box take every press on them.
-                    let pressed = tag == "label" || siblings.iter().any(|b| b.name == "press");
-                    if !boxed || pressed || tag == "dialog" {
+                    if (!boxed && tag != "button") || matches!(tag, "label" | "dialog") {
                         return err(
                             "lower-attr-tag",
                             format!("`app-region` moves the window by the empty space of a box, such as a `column`. Write it on the box around `{tag}`. A control and selectable text keep their own drag without it."),
@@ -1111,6 +1113,7 @@ impl Lowerer<'_> {
                         match action {
                             AccessibilityAction::MagicTap => &mut sites.magic_tap,
                             AccessibilityAction::Escape => &mut sites.escape_action,
+                            AccessibilityAction::PageNext => &mut sites.page_next,
                         }
                         .get_or_insert(a.span);
                     }

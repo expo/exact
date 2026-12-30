@@ -156,6 +156,19 @@ struct TabKeyboardMain {
       let bar = bottom(of: tabs.tabBar)
       let pageEnd = bottom(of: page)
       let clear = content()
+      if !cover && !open {
+        nav.topViewController!.toolbarItems = [UIBarButtonItem(systemItem: .add)]
+        nav.setToolbarHidden(false, animated: false)
+        for top in [nil, toolbar, floor - 300, nil] {
+          settle(top)
+          let safe = page.convert(page.safeAreaLayoutGuide.layoutFrame, to: root)
+          expect(content(), safe.maxY, "with a route toolbar the content ends at")
+          expect(bottom(of: tabs.tabBar), bar, "with a route toolbar the tabs end at")
+        }
+        nav.setToolbarHidden(true, animated: false)
+        settle(nil)
+        expect(content(), clear, "after hiding the route toolbar the content ends at")
+      }
       let hidden = UINavigationController(rootViewController: UIViewController())
       var slots = tabs.viewControllers ?? []
       if #available(iOS 18.0, *), slots.isEmpty { slots = tabs.tabs.compactMap(\.viewController) }

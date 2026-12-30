@@ -10,7 +10,12 @@ enum MacMarkdownPaste {
   static func read(_ board: NSPasteboard, type: NSPasteboard.PasteboardType) -> String? { nil }
 }
 
-struct MacMarkdownStyle {
+extension NSAttributedString.Key {
+  static let markdownCode = NSAttributedString.Key("ExactMarkdownCode")
+  static let markdownRule = NSAttributedString.Key("ExactMarkdownRule")
+}
+
+struct MarkdownStyle {
   let spans: [(NSRange, Int)]
   init?(_ text: String, _ other: Any?) {
     let matches = try! NSRegularExpression(pattern: #"!\[i\]\(image\)"#)

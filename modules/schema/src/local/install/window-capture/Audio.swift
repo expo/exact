@@ -19,6 +19,7 @@ final class WindowAudio: NSObject, SCStreamOutput, Sendable {
     var captureTime: CMTime { buffer.presentationTimeStamp }
   }
 
+  let delivery = DispatchQueue(label: "window-capture.audio")
   private let active: @Sendable () -> Bool
   private let receive: @Sendable (Sample) -> Void
 
@@ -33,8 +34,7 @@ final class WindowAudio: NSObject, SCStreamOutput, Sendable {
       filter.includedWindows.first?.owningApplication != nil
     else { return false }
     do {
-      try stream.addStreamOutput(
-        self, type: .audio, sampleHandlerQueue: DispatchQueue(label: "window-capture.audio"))
+      try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: delivery)
       return true
     } catch {
       return false

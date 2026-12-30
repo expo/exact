@@ -42,6 +42,8 @@ pub(super) fn admit(app: &App, presenter: Provider) -> Result<(), String> {
         Script | Documents => true,
         #[cfg(feature = "account")]
         Account => true,
+        #[cfg(all(feature = "account", feature = "providers"))]
+        Providers => matches!(app.payload, Some(super::Payload::Account(_))),
         _ => false,
     };
     if !reads {

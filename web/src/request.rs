@@ -98,6 +98,7 @@ pub struct Server {
     templates: Arc<BTreeMap<String, crate::projection::props::artwork::Symbol>>,
     data_symbols: bool,
     control_paint: BTreeMap<usize, String>,
+    control_aliases: BTreeMap<usize, usize>,
     mode_css: BTreeMap<(String, usize), String>,
     pointer: crate::viewport_pointer::Sheet,
     sides: projection::styles::Sides,
@@ -242,6 +243,7 @@ impl Server {
             templates: plan.facts.templates.clone(),
             data_symbols: plan.facts.data_symbols,
             control_paint: census.control_paint.clone(),
+            control_aliases: census.control_aliases.clone(),
             mode_css: shared.control_mode_css.clone(),
             pointer: census.pointer.clone(),
             sides: shared.control_sides,
@@ -336,6 +338,7 @@ impl Server {
         census.answered = true;
         census.edit_scheme = self.scheme;
         census.control_paint.clone_from(&self.control_paint);
+        census.control_aliases.clone_from(&self.control_aliases);
         census.mode_css.clone_from(&self.mode_css);
         census.pointer.clone_from(&self.pointer);
         let mut page = projection::project_plan(

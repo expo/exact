@@ -6,8 +6,6 @@ use exact_plan::Plan;
 
 #[cfg(not(any(exact_core_no_std, exact_core_product)))]
 impl crate::native_tables::NativeTables {
-    pub const SEQUENCE_OBSERVER: Self = Self::COMMAND_OBSERVER.silent();
-
     /// An authored test in a UIKit scene that has no device.
     #[cfg(any(not(exact_native), not(exact_core_product)))]
     pub const SILENT_UIKIT_TEST: Self = {

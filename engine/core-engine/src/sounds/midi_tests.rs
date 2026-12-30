@@ -131,6 +131,42 @@ fn a_new_tempo_goes_on_from_the_tick_it_takes_back() {
     assert_eq!(midi.sender.as_ref().unwrap().tick, 14);
 }
 
+/// Each output has its own last tick and its own Stop.
+#[test]
+fn an_output_waits_only_for_what_it_was_handed_itself() {
+    let mut midi = host();
+    midi.clock_to("synth", 0., 0.);
+    midi.ticks(segment(0., 0., 125.), 500.).unwrap();
+    midi.clock_to("", 0., 100.);
+    midi.clock_to("other", 5., 100.);
+    midi.ticks(segment(0., 0., 125.), 500.).unwrap();
+    let first = |midi: &Midi, port: &str, bytes: &[u8], from| {
+        let mut sent = midi.sent.iter();
+        let first = sent.find(|m| m.port == port && m.bytes == bytes && m.at >= from);
+        first.unwrap().at
+    };
+    assert_eq!(first(&midi, "other", &[0xfa], 0.), 100.);
+    // The first one still hears no Start before its Stop.
+    midi.clock_to("", 0., 110.);
+    midi.clock_to("synth", 6., 110.);
+    midi.ticks(segment(0., 0., 125.), 500.).unwrap();
+    assert_eq!(first(&midi, "synth", &[0xfc], 0.), 140.);
+    assert_eq!(first(&midi, "synth", &[0xfa], 1.), 140.);
+}
+
+/// A count-in that begins again has sent ticks and no Start.
+#[test]
+fn a_count_in_that_begins_again_repeats_no_tick() {
+    let mut midi = host();
+    midi.clock_to("synth", -24., 0.);
+    midi.ticks(segment(0., -1., 125.), 1000.).unwrap();
+    midi.retract(10., true);
+    midi.clock_to("synth", -24., 10.);
+    midi.ticks(segment(10., -1., 125.), 1000.).unwrap();
+    assert_eq!(times(&midi, &[0xf8])[..6], [0., 20., 40., 60., 70., 90.]);
+    assert_eq!(times(&midi, &[0xfa]), [490.]);
+}
+
 #[test]
 fn a_note_that_is_handed_ends() {
     let mut midi = host();

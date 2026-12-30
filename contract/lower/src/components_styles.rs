@@ -7,10 +7,10 @@
 
 use crate::components::{router_read, ContextKey, SiteContexts};
 use crate::tags::{self, AttrTarget};
-use crate::values::{check_style_value, reads_scheme, scheme_colour};
+use crate::values::{check_style_value, reads_scheme, scheme_colour, style_syntax, StyleSyntax};
 use crate::{err, LowerError, Lowerer, Ref, Ty};
 use contract_syntax::inline::{is_popover, resolved_derives, subst_values};
-use contract_syntax::{Attr, Component, Expr, Node, Owner, Span, VisitSpans};
+use contract_syntax::{Attr, BinOp, Component, Expr, Node, Owner, Span, TemplatePart, VisitSpans};
 use contract_types::Scope;
 use exact_plan::SlotsId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -76,9 +76,42 @@ fn same(a: &Attr, b: &Attr) -> bool {
 /// The strings that `value` can be, as far as the source gives them.
 fn strings(value: &Expr, out: &mut Vec<Expr>) {
     for result in crate::components_frames::style_results(value) {
+        out.extend(constant_string(result));
+    }
+}
+
+/// The strings that `value` can be, with each way that the choices inside a template can go.
+fn choices(value: &Expr, out: &mut Vec<Expr>) {
+    for result in crate::components_frames::style_results(value) {
+        match constant_string(result) {
+            Some(text) => out.push(text),
+            None => {
+                let texts = crate::shorthands::texts(result, &|_| None, &|_| false);
+                let texts = texts.into_iter().flatten();
+                out.extend(texts.map(|text| Expr::Str(text, result.span())));
+            }
+        }
+    }
+}
+
+/// The strings that `value` is composed of. Another part can be known only at run time.
+fn pieces(value: &Expr, out: &mut Vec<Expr>) {
+    for result in crate::components_frames::style_results(value) {
         match result {
-            Expr::Typed(inner, ..) => strings(inner, out),
-            _ => out.extend(constant_string(result)),
+            Expr::Str(..) => out.push(result.clone()),
+            Expr::Template(parts, span) => {
+                for part in parts {
+                    match part {
+                        TemplatePart::Text(text) => out.push(Expr::Str(text.clone(), *span)),
+                        TemplatePart::Expr(value) => pieces(value, out),
+                    }
+                }
+            }
+            Expr::Binary(BinOp::Add, left, right, _) => {
+                pieces(left, out);
+                pieces(right, out);
+            }
+            _ => {}
         }
     }
 }
@@ -104,6 +137,20 @@ fn derives(c: &Component) -> BTreeMap<String, Expr> {
 }
 
 impl<'a> Lowerer<'a> {
+    /// `value` with each derive that is a literal written in. Expansion does this for every
+    /// derive; a shared body still reads its own by name.
+    pub(crate) fn literal_derives(&self, value: &Expr, scope: &Scope) -> Expr {
+        let literals = free_names(value).into_iter().filter_map(|name| {
+            let Some((Ref::Derive(at), _)) = scope.lookup(&name) else {
+                return None;
+            };
+            let derive = self.root.derives.get(at as usize)?;
+            let literal = matches!(derive.expr, Expr::Str(..) | Expr::Number(..));
+            (literal && derive.name == name).then(|| (name, derive.expr.clone()))
+        });
+        subst_values(value, &literals.collect())
+    }
+
     /// The declarations that the calls need: one for each context in `defs` and set of rows
     /// around a call. `None` where no call loses a style.
     pub(crate) fn styled_defs(
@@ -111,9 +158,9 @@ impl<'a> Lowerer<'a> {
         components: &BTreeMap<&'a str, (usize, &'a Component)>,
         defs: &BTreeMap<(String, ContextKey), ()>,
         owners: &[Owner],
-    ) -> Option<BTreeMap<(String, ContextKey), ()>> {
+    ) -> Result<Option<BTreeMap<(String, ContextKey), ()>>, LowerError> {
         if !self.file.vnext().is_some_and(|v| v.keep_keyed_calls) {
-            return None;
+            return Ok(None);
         }
         let states = self.root.states.iter().zip(owners).zip(0..);
         self.components.styled = Styled {
@@ -132,7 +179,7 @@ impl<'a> Lowerer<'a> {
         while let Some((writer, rows)) = pending.pop() {
             let view = writer.map_or(&self.root.view, |c| &c.view);
             let mut calls = Vec::new();
-            self.styled_calls(view, writer, false, &mut vec![rows], &mut calls);
+            self.styled_calls(view, writer, false, &mut vec![rows], &mut calls)?;
             for (name, context) in calls {
                 let plain = ContextKey {
                     style: 0,
@@ -147,7 +194,7 @@ impl<'a> Lowerer<'a> {
                 }
             }
         }
-        Some(found)
+        Ok(Some(found))
     }
 
     /// Each call in `nodes` with its context, in the order written.
@@ -158,12 +205,15 @@ impl<'a> Lowerer<'a> {
         popover: bool,
         frames: &mut Vec<Rows>,
         calls: &mut Vec<(&'a str, ContextKey)>,
-    ) {
+    ) -> Result<(), LowerError> {
         for node in nodes {
             let depth = frames.len();
             let mut inner = popover;
             match node {
-                Node::Element { attrs, .. } => inner = is_popover(attrs),
+                Node::Element { tag, attrs, .. } => {
+                    inner = is_popover(attrs);
+                    self.size_context(writer.unwrap_or(self.root), tag, attrs, frames)?;
+                }
                 Node::WithStyle { attrs, .. } => frames.push(attrs.clone()),
                 Node::Use {
                     name, args, span, ..
@@ -173,15 +223,16 @@ impl<'a> Lowerer<'a> {
                         let style = self.style_around(writer, frames);
                         calls.push((name, ContextKey { style, ..context }));
                     }
-                    frames.push(self.rows_of_children(name, args));
+                    frames.push(self.rows_of_children(name, args)?);
                 }
                 _ => {}
             }
             for list in node.child_lists() {
-                self.styled_calls(list, writer, inner, frames, calls);
+                self.styled_calls(list, writer, inner, frames, calls)?;
             }
             frames.truncate(depth);
         }
+        Ok(())
     }
 
     /// The rows that the declaration for `context` starts under.
@@ -239,14 +290,18 @@ impl<'a> Lowerer<'a> {
 
     /// The rows that the component `name` writes around its `children`, as a call with `args`
     /// reads them.
-    pub(crate) fn rows_of_children(&mut self, name: &str, args: &[Attr]) -> Rows {
+    pub(crate) fn rows_of_children(
+        &mut self,
+        name: &str,
+        args: &[Attr],
+    ) -> Result<Rows, LowerError> {
         let Some((&name, &c)) = self.components.styled.called.get_key_value(name) else {
-            return Rows::new();
+            return Ok(Rows::new());
         };
         let mut rows = match self.components.styled.drawn.get(name) {
             Some(rows) => rows.clone(),
             None => {
-                let rows = self.drawn_rows(c);
+                let rows = self.drawn_rows(c)?;
                 self.components.styled.drawn.insert(name, rows.clone());
                 rows
             }
@@ -258,12 +313,12 @@ impl<'a> Lowerer<'a> {
                 row.value = carried(&row.value, &known);
             }
         }
-        rows
+        Ok(rows)
     }
 
-    fn drawn_rows(&mut self, c: &'a Component) -> Rows {
+    fn drawn_rows(&mut self, c: &'a Component) -> Result<Rows, LowerError> {
         let mut places = Vec::new();
-        self.around_children(&c.view, &mut Vec::new(), &mut places);
+        self.around_children(c, &c.view, &mut Vec::new(), &mut places)?;
         // Two places can write one value in two ways.
         let derives = derives(c);
         for row in places.iter_mut().flatten() {
@@ -271,7 +326,7 @@ impl<'a> Lowerer<'a> {
             row.value = subst_values(&value, &derives);
         }
         let Some(mut rows) = places.pop() else {
-            return Rows::new();
+            return Ok(Rows::new());
         };
         for other in places {
             // `children` lower once, so a value has to be the same at each place.
@@ -284,34 +339,39 @@ impl<'a> Lowerer<'a> {
             }
             rows = merged;
         }
-        rows
+        Ok(rows)
     }
 
     /// Add what `nodes` write around each `children`, with the rows of the calls that draw it.
     fn around_children(
         &mut self,
+        writer: &Component,
         nodes: &'a [Node],
         frames: &mut Vec<Rows>,
         places: &mut Vec<Rows>,
-    ) {
+    ) -> Result<(), LowerError> {
         for node in nodes {
             let depth = frames.len();
             match node {
                 Node::Children { .. } => places.push(flatten(frames)),
+                Node::Element { tag, attrs, .. } => {
+                    self.size_context(writer, tag, attrs, frames)?
+                }
                 Node::WithStyle { attrs, .. } => frames.push(attrs.clone()),
                 Node::Use {
                     name,
                     args,
                     children,
                     ..
-                } if !children.is_empty() => frames.push(self.rows_of_children(name, args)),
+                } if !children.is_empty() => frames.push(self.rows_of_children(name, args)?),
                 _ => {}
             }
             for list in node.child_lists() {
-                self.around_children(list, frames, places);
+                self.around_children(writer, list, frames, places)?;
             }
             frames.truncate(depth);
         }
+        Ok(())
     }
 
     /// Let the body that starts under `rows` read the states of the page that they name.
@@ -354,7 +414,7 @@ impl<'a> Lowerer<'a> {
             };
             return err(
                 "lower-component-style",
-                format!("{why}. A call with `key=` keeps a component frame, so this `with style` cannot reach the `{tag}` on its other side. Write `{attr}` in the component that draws the `{tag}`, from its own state or a prop."),
+                format!("{why}. A call with `key=` keeps a component frame, so this inherited style cannot reach the `{tag}` on its other side. Write `{attr}` in the component that draws the `{tag}`, from its own state or a prop."),
                 row.span,
             );
         }
@@ -396,8 +456,35 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// Check the styles in the body of `name`. Return the calls there that pass on a string or
-    /// a choice by the system's scheme.
+    /// Refuse a design token in a string that a shared body reads at run time: expansion writes
+    /// its value into the string, and the shared body has none to write.
+    fn check_tokens(&self, given: &Attr) -> Result<(), LowerError> {
+        let row = std::slice::from_ref(given);
+        let written = crate::motion::attrs(row, crate::theme::motion_tokens(&self.cx))
+            .and_then(|rows| rows.into_iter().next())
+            .or_else(|| {
+                let grid = given.name.starts_with("grid-template-");
+                grid.then(|| crate::values::grid_tokens(&self.cx, given))?
+            });
+        let Some(Expr::Str(text, _)) = written.map(|row| row.value) else {
+            return Ok(());
+        };
+        err(
+            "lower-attr-value",
+            format!("`{}` takes this string at run time, because a call with `key=` keeps a component frame, and a design token has no value there. Write \"{text}\", or name the token in the component", given.name),
+            given.value.span(),
+        )
+    }
+
+    /// Whether `value` calls a `fn` of the app, which can return a string.
+    fn calls_fn(&self, value: &Expr) -> bool {
+        value
+            .walk()
+            .any(|e| matches!(e, Expr::Call(name, ..) if self.fns.contains_key(name.as_str())))
+    }
+
+    /// Check the styles in the body of `name`. Return the calls there that pass on a string, a
+    /// `fn`'s result or a choice by the system's scheme.
     fn check_strings(
         &self,
         name: &str,
@@ -426,15 +513,18 @@ impl<'a> Lowerer<'a> {
             }
         };
         for node in Node::walk(&c.view) {
-            let attrs = match node {
-                Node::Element { attrs, .. } | Node::WithStyle { attrs, .. } => attrs,
+            let (tag, attrs) = match node {
+                Node::Element { tag, attrs, .. } => (tag.as_str(), attrs),
+                Node::WithStyle { attrs, .. } => ("", attrs),
                 Node::Use { name, args, .. } => {
                     let mut inner = named(args);
                     let mut supplied = false;
                     for value in inner.values_mut() {
                         let next = first(value);
-                        supplied |= !new_strings(value, &next).is_empty()
-                            || (reads_scheme(&next) && !reads_scheme(value));
+                        supplied |= !new_strings(value, &next, strings).is_empty()
+                            || !new_strings(value, &next, pieces).is_empty()
+                            || (reads_scheme(&next) && !reads_scheme(value))
+                            || (next != *value && self.calls_fn(&next));
                         *value = next;
                     }
                     if supplied {
@@ -448,7 +538,7 @@ impl<'a> Lowerer<'a> {
                 let folded = contract_syntax::state::state_of(&a.name)
                     .filter(|(state, _)| contract_syntax::state::folded(state));
                 let name = folded.map_or(a.name.as_str(), |(_, row)| row);
-                let Some(AttrTarget::Styles(rows)) = tags::attr(name) else {
+                let Some(target @ AttrTarget::Styles(rows)) = tags::attr(name) else {
                     continue;
                 };
                 let row = |value| Attr {
@@ -459,11 +549,30 @@ impl<'a> Lowerer<'a> {
                 if folded.is_none() {
                     scheme_colour(&row(given(&a.value)), rows)?;
                 }
-                for value in new_strings(&a.value, &first(&a.value)) {
+                let next = first(&a.value);
+                let motion = matches!(
+                    style_syntax(&target),
+                    StyleSyntax::Motion | StyleSyntax::Grid
+                );
+                if motion {
+                    for piece in new_strings(&a.value, &next, pieces) {
+                        self.check_tokens(&row(piece))?;
+                    }
+                }
+                let strings = if motion { choices } else { strings };
+                for value in new_strings(&a.value, &next, strings) {
                     let span = value.span();
                     let shapes = &self.types.shapes;
-                    check_style_value(&self.cx, &row(value), rows, &Ty::String, &[], scope, shapes)
+                    let given = row(value);
+                    self.check_tokens(&given)?;
+                    check_style_value(&self.cx, &given, rows, &Ty::String, &[], scope, shapes)
                         .map_err(|e| LowerError { span, ..e })?;
+                }
+                let animation = matches!(name, "animation" | "-exact-exit-animation");
+                if animation && next != a.value {
+                    let class = self.class_rows(attrs)?.map(|(_, rows)| rows);
+                    let attrs = [attrs, class.unwrap_or_default().as_slice()].concat();
+                    self.check_animation(tag, &row(next), &attrs)?;
                 }
             }
         }
@@ -471,11 +580,11 @@ impl<'a> Lowerer<'a> {
     }
 }
 
-/// The strings that `next` can be and `written`, from which it is substituted, cannot.
-fn new_strings(written: &Expr, next: &Expr) -> Vec<Expr> {
+/// The strings that `of` finds in `next` and not in `written`, from which it is substituted.
+fn new_strings(written: &Expr, next: &Expr, of: fn(&Expr, &mut Vec<Expr>)) -> Vec<Expr> {
     let (mut before, mut after) = (Vec::new(), Vec::new());
-    strings(written, &mut before);
-    strings(next, &mut after);
+    of(written, &mut before);
+    of(next, &mut after);
     after.retain(|value| !before.contains(value));
     after
 }

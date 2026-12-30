@@ -88,6 +88,41 @@ use own_simulator::{acquire_duo_or_ios_simulator, SimulatorLease};
 
 #[test]
 fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245() {
+    fold_host_probe(FOLD_HOST_HARNESS, None);
+}
+
+#[test]
+fn screen_turns_match_safari_on_phone_and_pad() {
+    let probe = concat!(
+        include_str!("../../glass/Availability.swift"),
+        include_str!("../../screen-turn/ScreenOrientation.swift"),
+        include_str!("../../screen-turn/SceneGeometry.swift"),
+        include_str!("navigation/ScreenTurnProbe.swift"),
+    );
+    let harness = FOLD_HOST_HARNESS.replacen("@main", probe, 1);
+    fold_host_probe(&harness, Some("Screen turns passed"));
+}
+
+#[test]
+fn glass_alone_reaches_the_session_before_open() {
+    let applier = include_str!("../../swift/Applier.swift");
+    let open = &applier[applier.find("  func open(_ location:").unwrap()
+        ..applier.find("  func refuse(_ message:").unwrap()];
+    let probe = concat!(
+        include_str!("../../glass/Availability.swift"),
+        include_str!("navigation/GlassOpening.swift"),
+    );
+    let harness = FOLD_HOST_HARNESS
+        .replace(
+            "  func open(_ location: String, launching: Bool = false) {}",
+            open,
+        )
+        .replace("  var takes = 0", "  var failure: String?\n  var takes = 0")
+        .replacen("@main", probe, 1);
+    fold_host_probe(&harness, Some("Glass opening passed"));
+}
+
+fn fold_host_probe(harness: &str, expected: Option<&str>) {
     let root = repo_root();
     let app_src = fs::read_to_string(root.join("apple/swift/App.swift"))
         .unwrap()
@@ -180,7 +215,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     };
     fs::write(
         &harness_path,
-        format!("{geometry}\n{FOLD_HOST_HARNESS}\n{search}\n{probe}\n{axis}\nclass MountedScroll: ViewportScroll {{{bounds}}}\n{STRIPS}\n{CLOCK}\n{fitted}\n{sheets}\n{title}\n{short}\n{chain}\n{sidebar}\n{anim}\nprivate let hasHingeSDK = {hinge}\n"),
+        format!("{geometry}\n{harness}\n{search}\n{probe}\n{axis}\nclass MountedScroll: ViewportScroll {{{bounds}}}\n{STRIPS}\n{CLOCK}\n{fitted}\n{sheets}\n{title}\n{short}\n{chain}\n{sidebar}\n{anim}\nprivate let hasHingeSDK = {hinge}\n"),
     )
     .unwrap();
     let visibility = exact_apple_tool::build::wakelock::visibility_sources();
@@ -210,6 +245,9 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         );
     };
     compile(&fold_path, &bin);
+    if let Some(marker) = expected {
+        return run_preference_probe(&bin, marker);
+    }
     let harness = fs::read_to_string(&harness_path).unwrap();
     fs::write(&harness_path, harness.replace(&axis, &backing)).unwrap();
     let backing_bin = tmp.path().join("backing_axis");
@@ -568,18 +606,25 @@ fn resource_preference_follows_trait_changes_at_fixed_size() {
         eprintln!("the resource usage trait requires the iOS 27 SDK");
         return;
     }
+    preference_probe(
+        &[
+            "swift/ViewportPreferences.swift",
+            "resource-usage/ResourceUsage.swift",
+            "tool/tests/navigation/ResourceUsageProbe.swift",
+        ],
+        "Reduced resource usage passed",
+    );
+}
+
+fn preference_probe(files: &[&str], expected: &str) {
     let tmp = tempfile::tempdir().unwrap();
-    let binary = tmp.path().join("ResourceUsageProbe");
+    let binary = tmp.path().join("PreferenceProbe");
     let compiled = Command::new("xcrun")
         .current_dir(repo_root().join("apple"))
         .args(["--sdk", "iphonesimulator", "swiftc", "-parse-as-library"])
         .args(["-swift-version", "5", "-target", &sim_target()])
-        .args([
-            "swift/ViewportPreferences.swift",
-            "resource-usage/ResourceUsage.swift",
-            "tool/tests/navigation/ResourceUsageProbe.swift",
-            "-o",
-        ])
+        .args(files)
+        .arg("-o")
         .arg(&binary)
         .output()
         .unwrap();
@@ -588,6 +633,10 @@ fn resource_preference_follows_trait_changes_at_fixed_size() {
         "{}",
         String::from_utf8_lossy(&compiled.stderr)
     );
+    run_preference_probe(&binary, expected);
+}
+
+fn run_preference_probe(binary: &Path, expected: &str) {
     let owned;
     let id = match std::env::var("EXACT_TEST_BOOTED_SIMULATOR") {
         Ok(id) => id,
@@ -607,7 +656,7 @@ fn resource_preference_follows_trait_changes_at_fixed_size() {
     .unwrap();
     let stdout = String::from_utf8_lossy(&result.stdout);
     assert!(
-        result.status.success() && stdout.contains("Reduced resource usage passed"),
+        result.status.success() && stdout.contains(expected),
         "{stdout}\n{}",
         String::from_utf8_lossy(&result.stderr)
     );

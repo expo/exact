@@ -1,5 +1,5 @@
 //! The resident retains work after its starting client exits; a missed wait cancels nothing.
-mod support;
+use crate::support;
 use exact_session::{
     api::{Answer, Code, Op, Refused},
     client::Client,

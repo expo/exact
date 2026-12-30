@@ -316,6 +316,7 @@ fn follow(session: &mut HybridGestureSession, source: u32, still: bool) {
         ..enter()
     };
     let timeline = exact_scene::motion::WireTimeline {
+        view: None,
         source,
         consumer: 1,
         horizontal: true,

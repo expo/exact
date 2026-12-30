@@ -523,8 +523,8 @@
         "hidden-reachable"
       ],
       "infrastructure": false,
-      "find": "          guard let view = views[id] else { return true }\n          let hidden =\n            (inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id))\n            || concealed(Int64(id))\n          if view.accessibilityElementsHidden != hidden {\n",
-      "replace": "          guard let view = views[id] else { return true }\n          let hidden =\n            (inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id))\n            || (!seeded(\"hidden-reachable\") && concealed(Int64(id)))\n          if view.accessibilityElementsHidden != hidden {\n"
+      "find": "          let hidden =\n            (inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id))\n            || concealed(Int64(id))\n          if view.accessibilityElementsHidden != hidden {\n",
+      "replace": "          let hidden =\n            (inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id))\n            || (!seeded(\"hidden-reachable\") && concealed(Int64(id)))\n          if view.accessibilityElementsHidden != hidden {\n"
     },
     {
       "file": "../accessibility/Accessibility.swift",
@@ -533,8 +533,8 @@
         "hidden-visits-retained"
       ],
       "infrastructure": false,
-      "find": "          {\n            var pending = changed\n            while let id = pending.popLast() {\n              self.worked(\"hidden-visit\", id)\n              if project(id) { pending.append(contentsOf: scene.children(id)) }\n            }\n",
-      "replace": "          {\n            let revisit = self.seeded(\"hidden-rewalks-mounted\")\n            var pending = self.seeded(\"hidden-visits-retained\") ? scene.all : changed\n            while let id = pending.popLast() {\n              self.worked(\"hidden-visit\", id)\n              if project(id) || revisit { pending.append(contentsOf: scene.children(id)) }\n            }\n"
+      "find": "            if !pending.isEmpty, pending.remove(id) != nil {\n              pending.formUnion(scene.children(id))\n            }\n          },\n          {\n            guard !pending.isEmpty else { return }\n",
+      "replace": "            if !self.seeded(\"hidden-rewalks-mounted\"), !pending.isEmpty, pending.remove(id) != nil {\n              pending.formUnion(scene.children(id))\n            }\n          },\n          {\n            if self.seeded(\"hidden-visits-retained\") { pending = Set(scene.all) }\n            guard !pending.isEmpty else { return }\n"
     },
     {
       "file": "../accessibility/NavigationAccessibility.swift",
@@ -599,8 +599,8 @@
         "skip-refused-cold-frame"
       ],
       "infrastructure": false,
-      "find": "      if !covered, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n    #endif\n",
-      "replace": "      if !covered, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n      if let refusal, seeded(\"skip-refused-cold-frame\") { return refuse(refusal) }\n    #endif\n"
+      "find": "      if !sampled, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n    #endif\n",
+      "replace": "      if !sampled, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n      if let refusal, seeded(\"skip-refused-cold-frame\") { return refuse(refusal) }\n    #endif\n"
     },
     {
       "file": "../tabs/TabBarHost.swift",
@@ -848,8 +848,8 @@
         "skips-entry-view"
       ],
       "infrastructure": false,
-      "find": "    while !fixedTextRoot(self) && parent == nil && at >= 0 {\n      if let view = views[UInt32(at)] {\n        parent = view\n        anchor = at\n      } else {\n        if let node = snapshot.node(at) {\n          frame.origin = CGPoint(\n",
-      "replace": "    while !fixedTextRoot(self) && parent == nil && at >= 0 {\n      if let view = views[UInt32(at)], !seeded(\"skips-entry-view\") {\n        parent = view\n        anchor = at\n      } else {\n        if let node = snapshot.node(at), !seeded(\"skips-entry-geometry\") {\n          frame.origin = CGPoint(\n"
+      "find": "    while !fixedTextRoot(self) && parent == nil && at >= 0 {\n      if let view = views[UInt32(at)] {\n        parent = view\n        anchor = at\n      } else if let pane = sidebarParent(self, UInt32(at)) {\n        parent = pane\n      } else {\n        if let node = snapshot.node(at) {\n          frame.origin = CGPoint(\n",
+      "replace": "    while !fixedTextRoot(self) && parent == nil && at >= 0 {\n      if let view = views[UInt32(at)], !seeded(\"skips-entry-view\") {\n        parent = view\n        anchor = at\n      } else if let pane = sidebarParent(self, UInt32(at)) {\n        parent = pane\n      } else {\n        if let node = snapshot.node(at), !seeded(\"skips-entry-geometry\") {\n          frame.origin = CGPoint(\n"
     },
     {
       "file": "ChromeReadout.swift",
@@ -1364,7 +1364,7 @@
       ],
       "infrastructure": false,
       "find": "    guard let host else { return }\n    if timing == .afterPostedTurn {\n",
-      "replace": "    guard let host else { return }\n    let targets = targets.map { seq, target in\n      (\n        seq,\n        host.seeded(\"dialog-reuses-current-generation\")\n          ? host.snapshot?.nativeTarget(target.target.node) ?? target : target\n      )\n    }\n    if timing == .afterPostedTurn && !host.seeded(\"alert-drops-full-close\") {\n"
+      "replace": "    guard let host else { return }\n    let targets = targets.map { seq, target, popover -> Presentation in\n      (\n        seq,\n        host.seeded(\"dialog-reuses-current-generation\")\n          ? host.snapshot?.nativeTarget(target.target.node) ?? target : target,\n        popover\n      )\n    }\n    if timing == .afterPostedTurn && !host.seeded(\"alert-drops-full-close\") {\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1464,8 +1464,8 @@
         "field-drops-authored-focus"
       ],
       "infrastructure": false,
-      "find": "    #endif\n    if let target = snapshot.nativeTarget(id) { nativeInput(target, kind) }\n",
-      "replace": "    #endif\n    if kind == .focus && seeded(\"field-drops-authored-focus\") { return }\n    if let target = snapshot.nativeTarget(id) { nativeInput(target, kind) }\n"
+      "find": "    let target = hears ? snapshot.nativeTarget(id) : nil\n",
+      "replace": "    if kind == .focus && seeded(\"field-drops-authored-focus\") { return }\n    let target = hears ? snapshot.nativeTarget(id) : nil\n"
     },
     {
       "file": "Field.swift",
@@ -1654,7 +1654,7 @@
       "replace": "      if !marked { textInputDidChangeSelection(input) }\n      if repeated && !seeded(\"field-repeats-composition-end\") { return }\n    }\n"
     },
     {
-      "file": "FieldSubmit.swift",
+      "file": "../keyboard/FieldAccessory.swift",
       "seeds": [
         "field-keeps-focused-accessory"
       ],
@@ -1663,14 +1663,14 @@
       "replace": "  func updateFieldAccessory(_ field: UITextField, refreshing: Bool) -> Bool {\n    if refreshing && (!field.isFirstResponder || seeded(\"field-keeps-focused-accessory\")) {\n      return false\n"
     },
     {
-      "file": "FieldSubmit.swift",
+      "file": "../keyboard/FieldAccessory.swift",
       "seeds": [
         "field-accessory-on-text",
         "field-accessory-without-submit"
       ],
       "infrastructure": false,
-      "find": "    guard field.traitCollection.userInterfaceIdiom == .phone, field.inputView == nil,\n      field.textContentType != .oneTimeCode, pad, submits\n    else {\n",
-      "replace": "    guard field.traitCollection.userInterfaceIdiom == .phone, field.inputView == nil,\n      field.textContentType != .oneTimeCode, pad || seeded(\"field-accessory-on-text\"), submits || seeded(\"field-accessory-without-submit\")\n    else {\n"
+      "find": "    let padSubmit = field.traitCollection.userInterfaceIdiom == .phone && pad && submits\n",
+      "replace": "    let padSubmit = field.traitCollection.userInterfaceIdiom == .phone && (pad || seeded(\"field-accessory-on-text\")) && (submits || seeded(\"field-accessory-without-submit\"))\n"
     },
     {
       "file": "FieldSubmit.swift",
@@ -1765,8 +1765,8 @@
       "file": "ImageHost.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "      source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,\n      label: snapshot.name(id), loader: imageLoader, initialSize: initialSize, lazy: lazy,\n      symbolFont: row?.kind == 2 ? symbolFont(id, snapshot) : nil, symbolValue: symbolValue(style)\n    ) { [weak self, weak view] size in\n",
-      "replace": "      source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,\n      label: snapshot.name(id), loader: imageLoader, seed: imageSeed, initialSize: initialSize, lazy: lazy,\n      symbolFont: row?.kind == 2 ? symbolFont(id, snapshot) : nil, symbolValue: symbolValue(style)\n    ) { [weak self, weak view] size in\n"
+      "find": "      source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,\n      label: snapshot.name(id), loader: imageLoader, initialSize: initialSize, lazy: lazy,\n      symbolFont: row?.kind == 2 ? symbolFont(id, snapshot) : nil, symbolValue: symbolValue(style),\n      symbolScale: symbolScale(style)\n    ) { [weak self, weak view] size in\n",
+      "replace": "      source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,\n      label: snapshot.name(id), loader: imageLoader, seed: imageSeed, initialSize: initialSize, lazy: lazy,\n      symbolFont: row?.kind == 2 ? symbolFont(id, snapshot) : nil, symbolValue: symbolValue(style),\n      symbolScale: symbolScale(style)\n    ) { [weak self, weak view] size in\n"
     },
     {
       "file": "ImageHost.swift",
@@ -1911,8 +1911,8 @@
       "file": "ImageView.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,\n    loader: ImageLoader, initialSize: CGSize? = nil, lazy: Bool = false,\n    symbolFont: UIFont? = nil, symbolValue: UInt32 = 0, onNatural: ((CGSize?) -> Void)? = nil\n",
-      "replace": "    source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,\n    loader: ImageLoader, seed: String = \"\", initialSize: CGSize? = nil, lazy: Bool = false,\n    symbolFont: UIFont? = nil, symbolValue: UInt32 = 0, onNatural: ((CGSize?) -> Void)? = nil\n"
+      "find": "    source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,\n    loader: ImageLoader, initialSize: CGSize? = nil, lazy: Bool = false,\n    symbolFont: UIFont? = nil, symbolValue: UInt32 = 0, symbolScale: UInt32 = 0,\n    onNatural: ((CGSize?) -> Void)? = nil\n",
+      "replace": "    source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,\n    loader: ImageLoader, seed: String = \"\", initialSize: CGSize? = nil, lazy: Bool = false,\n    symbolFont: UIFont? = nil, symbolValue: UInt32 = 0, symbolScale: UInt32 = 0,\n    onNatural: ((CGSize?) -> Void)? = nil\n"
     },
     {
       "file": "ImageView.swift",
@@ -2338,6 +2338,15 @@
         "css-snap"
       ],
       "infrastructure": false,
+      "find": "  switch port.axes {\n",
+      "replace": "  if host.seeded(\"css-snap\") && port.axes != 1 { return false }\n  switch port.axes {\n"
+    },
+    {
+      "file": "Snap.swift",
+      "seeds": [
+        "css-snap"
+      ],
+      "infrastructure": false,
       "find": "    if view?.snapDragOrigin != nil {\n",
       "replace": "    if view?.snapDragOrigin != nil && !seeded(\"css-snap\") {\n"
     },
@@ -2411,8 +2420,8 @@
         "touching-labels"
       ],
       "infrastructure": false,
-      "find": "      if isNonInteractiveTextView(view) {\n        return node.flags & SceneFlag.nativeHover != 0\n      }\n",
-      "replace": "      if isNonInteractiveTextView(view) {\n        if node.flags & SceneFlag.nativeHover != 0 && !seeded(\"style-drops-hover-label\") {\n          return true\n        }\n        return seeded(\"touching-labels\")\n      }\n"
+      "find": "      if isNonInteractiveTextView(view) {\n        return node.flags & SceneFlag.nativeHover != 0\n          || snapshot.map { hasHoverLook($0, node.node) } == true\n      }\n",
+      "replace": "      if isNonInteractiveTextView(view) {\n        if (node.flags & SceneFlag.nativeHover != 0 || snapshot.map { hasHoverLook($0, node.node) } == true) && !seeded(\"style-drops-hover-label\") {\n          return true\n        }\n        return seeded(\"touching-labels\")\n      }\n"
     },
     {
       "file": "Style.swift",
@@ -2622,8 +2631,8 @@
         "tabular-figures-dropped"
       ],
       "infrastructure": false,
-      "find": "    let row = textStyle(id)\n    let weight = row?.weight ?? 0\n    #if TYPOGRAPHY\n      return cachedTypographyFont(font, weight, row?.slant ?? 0, row?.numeric ?? 0)\n    #else\n",
-      "replace": "    let row = textStyle(id)\n    let weight: UInt32 =\n      row.map {\n        $0.weight != 0 && !seeded(\"dropped-weight\")\n          && !(seeded(\"inherited-weight-lost\") && $0.own_weight == 0) ? $0.weight : 0\n      } ?? 0\n    #if TYPOGRAPHY\n      return cachedTypographyFont(\n        font, weight, seeded(\"italic-dropped\") ? 0 : row?.slant ?? 0,\n        seeded(\"tabular-figures-dropped\") ? 0 : row?.numeric ?? 0)\n    #else\n"
+      "find": "    let row = textStyle(id)\n    let weight = row?.weight ?? 0\n    #if TYPOGRAPHY\n      if let face = sectionFont(row, font.pointSize) { return face }\n      return cachedTypographyFont(font, weight, row?.slant ?? 0, row?.numeric ?? 0)\n    #else\n",
+      "replace": "    let row = textStyle(id)\n    let weight: UInt32 =\n      row.map {\n        $0.weight != 0 && !seeded(\"dropped-weight\")\n          && !(seeded(\"inherited-weight-lost\") && $0.own_weight == 0) ? $0.weight : 0\n      } ?? 0\n    #if TYPOGRAPHY\n      if let face = sectionFont(row, font.pointSize) { return face }\n      return cachedTypographyFont(\n        font, weight, seeded(\"italic-dropped\") ? 0 : row?.slant ?? 0,\n        seeded(\"tabular-figures-dropped\") ? 0 : row?.numeric ?? 0)\n    #else\n"
     },
     {
       "file": "TextStyle.swift",
@@ -2652,8 +2661,8 @@
       "file": "Typography.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0)\n      | (tightening ? 1 << 59 : 0)\n    let cache = typoCache\n",
-      "replace": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0)\n      | (tightening ? 1 << 59 : 0)\n      | (dropUL ? 1 << 60 : 0)\n    let cache = typoCache\n"
+      "find": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0)\n      | (section ? 1 << 58 : 0) | (tightening ? 1 << 59 : 0)\n    let cache = typoCache\n",
+      "replace": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0)\n      | (section ? 1 << 58 : 0) | (tightening ? 1 << 59 : 0)\n      | (dropUL ? 1 << 60 : 0)\n    let cache = typoCache\n"
     },
     {
       "file": "Typography.swift",
@@ -2726,8 +2735,8 @@
         "viewport-stale-open"
       ],
       "infrastructure": false,
-      "find": "  func prepareOpeningViewport() -> String? {\n    fitViewport(cover: viewportCover)\n",
-      "replace": "  func prepareOpeningViewport() -> String? {\n    if seeded(\"viewport-stale-open\"), snapshot?.header.revision != 0 { return nil }\n    fitViewport(cover: viewportCover)\n"
+      "find": "  func prepareOpeningViewport(size: CGSize? = nil) -> String? {\n    fitViewport(cover: viewportCover)\n",
+      "replace": "  func prepareOpeningViewport(size: CGSize? = nil) -> String? {\n    if seeded(\"viewport-stale-open\"), snapshot?.header.revision != 0 { return nil }\n    fitViewport(cover: viewportCover)\n"
     },
     {
       "file": "Viewport.swift",

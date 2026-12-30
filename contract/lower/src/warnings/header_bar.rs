@@ -104,7 +104,7 @@ fn part(node: &Node, styles: &[StyleDecl]) -> Part {
         return Part::Doubt;
     }
     if tag == "link"
-        || (tag == "select" && literal(attrs, "toolbarPlacement") == Some("search"))
+        || tag == "select"
         || role == Some("link")
         || literal(attrs, "href").is_some_and(|s| !s.is_empty())
         || (role == Some("status") && tag != "header")
@@ -343,6 +343,35 @@ pub(super) const NOT_THE_BAR: &str = "the header is drawn in the page as written
 /// The other repairs `lower-header-no-bar` names: a site's header, and the route's own chrome.
 pub(super) const OR_NO_BAR: &str = "; or, for a site's header, say `appearance=\"none\"` on it; or, if this screen draws its own chrome, say `navigationBar=\"none\"` on the route's element (the one with `navigationKey`, not its line under `routes`)";
 
+/// A select that the bar cannot present keeps the whole header in the page.
+pub(super) fn page_select(nodes: &[Node], styles: &[StyleDecl]) -> Option<Span> {
+    nodes
+        .iter()
+        .find_map(|node| match (part(node, styles), node) {
+            (Part::Box, _)
+            | (Part::Doubt, Node::When { .. } | Node::Match { .. } | Node::Each { .. }) => node
+                .child_lists()
+                .find_map(|list| page_select(list, styles)),
+            (
+                Part::Item,
+                Node::Element {
+                    tag,
+                    attrs,
+                    children,
+                    ..
+                },
+            ) if tag == "select" && literal(attrs, "toolbarPlacement") != Some("search") => {
+                let multiple = attrs
+                    .iter()
+                    .any(|a| a.name == "multiple" && matches!(a.value, Expr::Bool(true, _)));
+                let grouped = Node::walk(children)
+                    .any(|n| matches!(n, Node::Element { tag, .. } if tag == "optgroup"));
+                (multiple || grouped).then(|| node.span())
+            }
+            _ => None,
+        })
+}
+
 /// `lower-header-unplaced`: a node in a route's first `header` that the
 /// iOS navigation bar does not place (LLP 1075.003 §9.10, LLP 1116 D6). The
 /// bar takes one heading as its title (with the symbol images beside it in
@@ -377,8 +406,19 @@ pub(super) fn route_header<'a>(
     if tag != "header" || nested_header::no_bar(attrs) {
         return;
     }
+    if let Some(span) = page_select(kids(header), styles) {
+        out.push(LowerError {
+            id: "lower-header-no-bar",
+            message: "When a `select` with `optgroup` or `multiple` appears, iOS and macOS keep this header in the page. Move the select below the `header` or use a single choice with ungrouped options to get a native bar.".into(),
+            span,
+        });
+        return;
+    }
     let mut bar = Bar::default();
     walk(header, &mut bar, styles);
+    if bar.headings == 1 && !bar.tablist {
+        warn_title_group(header, styles, out);
+    }
     if bar.headings != 1 && !bar.untitled() {
         if !bar.doubt {
             out.push(LowerError {
@@ -578,4 +618,55 @@ pub(super) fn toolbar_items(nodes: &[Node], styles: &[StyleDecl]) -> bool {
         Part::Hidden | Part::Pressable | Part::Search | Part::Doubt => true,
         _ => false,
     })
+}
+
+fn warn_title_group(header: &Node, styles: &[StyleDecl], out: &mut Vec<LowerError>) {
+    'groups: for group in kids(header) {
+        let Node::Element { attrs, .. } = group else {
+            continue;
+        };
+        if literal(attrs, "role") != Some("group") || !matches!(part(group, styles), Part::Box) {
+            continue;
+        }
+        let mut heading = None;
+        let mut button = false;
+        for child in kids(group) {
+            let Node::Element { tag, attrs, .. } = child else {
+                continue 'groups;
+            };
+            match part(child, styles) {
+                Part::Hidden => continue,
+                Part::Heading => {
+                    let Some(level) = attrs.iter().rev().find(|a| a.name == "aria-level") else {
+                        continue 'groups;
+                    };
+                    if matches!(level.value, Expr::Number(1.0 | 3.0 | 4.0 | 5.0 | 6.0, _))
+                        || matches!(
+                            literal(attrs, "aria-level"),
+                            Some("1" | "3" | "4" | "5" | "6")
+                        )
+                    {
+                        heading = Some(child.span());
+                    }
+                }
+                Part::Pressable
+                    if (tag == "button" || literal(attrs, "role") == Some("button"))
+                        && literal(attrs, "toolbarPlacement") != Some("search")
+                        && !["href", "popovertarget", "commandfor", "contextPopover"]
+                            .iter()
+                            .any(|key| has(attrs, key) && literal(attrs, key) != Some("")) =>
+                {
+                    button = true
+                }
+                _ => continue 'groups,
+            }
+        }
+        if let (Some(span), true) = (heading, button) {
+            out.push(LowerError {
+                id: "lower-header-unplaced",
+                message: "On iOS, buttons stay beside the heading only at level two. Set `aria-level=2` or use `h2`.".into(),
+                span,
+            });
+        }
+    }
 }

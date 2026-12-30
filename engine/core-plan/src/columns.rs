@@ -3,7 +3,7 @@
 //! A product names [`COLUMNS`] only when its plan sets such a property, so the table of
 //! kinds, the store, the value rules and admission's part are in no other product.
 use crate::{catalog, panels, support, support::Lower, Admission};
-use alloc::{format, string::String, vec::Vec};
+use alloc::{format, string::String};
 use exact_core::scene_delta::columns::{link, Kind, Link, Value};
 use exact_plan::{BindingKind, BindingsRow, Plan};
 
@@ -46,12 +46,22 @@ pub struct ColumnLink {
     /// An authored test ignores what only a host shows or performs.
     #[cfg(not(exact_core_product))]
     pub authored: bool,
+    /// Every node carries the `visibility` that it declares.
+    #[cfg(not(exact_core_product))]
+    pub visibility: bool,
 }
 
 impl ColumnLink {
     pub(crate) fn authored(&self) -> bool {
         #[cfg(not(exact_core_product))]
         return self.authored;
+        #[cfg(exact_core_product)]
+        false
+    }
+
+    pub(crate) fn visibility(&self) -> bool {
+        #[cfg(not(exact_core_product))]
+        return self.visibility;
         #[cfg(exact_core_product)]
         false
     }
@@ -84,6 +94,8 @@ pub const COLUMNS: ColumnLink = ColumnLink {
     lenient: false,
     #[cfg(not(exact_core_product))]
     authored: false,
+    #[cfg(not(exact_core_product))]
+    visibility: false,
     kind: if cfg!(exact_confirm_leave)
         || support::FIELD_PAINT
         || support::INLINE_ATOMS
@@ -231,17 +243,21 @@ fn publish(
         });
         turn.set_style_value(id, StylePropId::LANGUAGE, language)?;
     }
-    // A view has the popover's own layout kind. Text keeps its kind and leaves the flow here.
-    // Without the start edges, its place beside the button would limit its width.
+    // A box takes the popover's own layout kind, at mount where the plan holds the value and here
+    // where it is computed. Text keeps its kind and leaves the flow. Without the start edges, its
+    // place beside the button would limit its width.
     if cfg!(any(
         not(exact_core_product),
         exact_text_popover,
         exact_popovers,
         target_os = "linux"
     )) && column == crate::vocab::PropId::Popover as u16
-        && turn.is_text(id)
     {
-        leave_flow(turn, id, value.is_some())?;
+        if turn.is_text(id) {
+            leave_flow(turn, id, value.is_some())?;
+        } else {
+            turn.popover_present(id, value.is_some())?;
+        }
     }
     if exact_core::layout_seam::SIZING_TITLES
         && column == crate::vocab::PropId::TextReservation as u16
@@ -469,7 +485,7 @@ fn authored_columns(p: &Plan) -> bool {
 pub(crate) fn column(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> Option<Lower> {
     match (b.kind, columns) {
         #[cfg(not(exact_core_product))]
-        (BindingKind::Style, Some(c)) if c.authored && crate::visibility::declaration(b) => {
+        (BindingKind::Style, Some(c)) if c.visibility && crate::visibility::declaration(b) => {
             Some(crate::authored::VISIBILITY)
         }
         (BindingKind::Prop, Some(c)) => (c.kind)(b.id).map(|kind| Lower::Column(b.id, kind)),
@@ -491,23 +507,21 @@ pub(crate) fn rule_of(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> 
     })
 }
 
-fn admit(p: &Plan, a: &mut Admission) {
+fn admit_carried(a: &mut Admission) {
     let carried = |key: &String| {
         let name = key.strip_prefix("prop.")?;
         let row = catalog::PROPS.iter().find(|row| row.1 == name)?;
         support::carried(row.0)
     };
-    let held: Vec<String> = (a.missing.keys())
-        .filter(|key| carried(key).is_some())
-        .cloned()
-        .collect();
-    for key in held {
-        a.missing.remove(&key);
-    }
+    a.missing.retain(|key, _| carried(key).is_none());
+}
+
+fn admit(p: &Plan, a: &mut Admission) {
+    admit_carried(a);
     // A panel is refused only beside a carried property: a plan that sets none is
     // admitted as it was before the columns, whichever links admission is run with.
     let panels = if authored_columns(p) {
-        panels::deferred(p)
+        panels::sites::<false>(p).count()
     } else {
         0
     };
@@ -527,6 +541,15 @@ impl ColumnLink {
     pub const fn with_status_items(self) -> Self {
         Self {
             publish: publish_status,
+            ..self
+        }
+    }
+
+    /// This link for a host that hides any element by its `visibility`.
+    #[cfg(not(exact_core_product))]
+    pub const fn with_visibility(self) -> Self {
+        Self {
+            visibility: true,
             ..self
         }
     }
@@ -555,10 +578,13 @@ fn publish_status(
 /// carries, since the panel link is what would run it.
 #[inline]
 fn admit_tabbed(p: &Plan, a: &mut Admission) {
-    (COLUMNS.admit)(p, a);
+    admit_carried(a);
+    let (literals, unwrapped) = crate::tabs::panel_counts(p);
+    if literals > 0 && authored_columns(p) {
+        a.count_str("navigation.tab-panel", literals, true);
+    }
     a.missing.remove("navigation.tab-panel");
-    let unwrapped = crate::tabs::unwrapped_panels(p);
-    a.count("navigation.tab-panel-role".into(), unwrapped, false);
+    a.count_str("navigation.tab-panel-role", unwrapped, false);
 }
 
 #[cfg(test)]

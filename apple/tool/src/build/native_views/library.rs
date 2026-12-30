@@ -245,14 +245,7 @@ impl Library {
             .map_err(|e| format!("{}: {e}", ctx.cache.display()))?;
         let (archive, libraries) = self.archive(module, &cache, target, minimum)?;
         let object = ctx.out.join(format!("{module}Rust.o"));
-        isolate(
-            &archive,
-            target,
-            minimum,
-            module,
-            &object,
-            self.has_streams(),
-        )?;
+        isolate(&archive, target, minimum, &self.calls(module), &object)?;
         let mut link = vec![object.display().to_string()];
         // A library name such as -language-mode can also be a Swift driver option.
         link.extend(swift_args("-Xlinker", libraries.split_whitespace()));
@@ -312,30 +305,33 @@ impl Library {
             fs::read_to_string(&libraries).map_err(|e| format!("{}: {e}", libraries.display()))?;
         Ok((archive, libraries))
     }
+
+    /// The symbols that the app calls.
+    fn calls(&self, module: &str) -> Vec<String> {
+        let streams: &[_] = match self.has_streams() {
+            true => &["start", "next", "stop", "free"],
+            false => &[],
+        };
+        let calls = ["call", "cancel", "close", "open"].iter().chain(streams);
+        calls
+            .map(|name| format!("_exact_module_{module}_{name}"))
+            .collect()
+    }
 }
 
 /// The app and each library have their own Rust standard library. Take the members that the exported
 /// calls need or that Rust marks, and hide every other name.
 #[cfg(target_os = "macos")]
-fn isolate(
+pub(in crate::build) fn isolate(
     archive: &Path,
     target: &str,
     minimum: &str,
-    module: &str,
+    calls: &[String],
     object: &Path,
-    streams: bool,
 ) -> Result<(), String> {
-    let mut calls = ["call", "cancel", "close", "open"]
-        .map(|n| format!("_exact_module_{module}_{n}"))
-        .to_vec();
-    if streams {
-        calls.extend(
-            ["start", "next", "stop", "free"].map(|n| format!("_exact_module_{module}_{n}")),
-        );
-    }
     // The linker would otherwise add the absolute archive path to its debug map.
     let mut select = vec!["-S", "-exported_symbol", UNWINDER];
-    for call in &calls {
+    for call in calls {
         select.extend(["-u", call, "-exported_symbol", call]);
     }
     // A program keeps these although no code names them, such as a function that runs as it opens.
@@ -385,9 +381,16 @@ fn yield_unwinder(object: &mut [u8]) -> Option<()> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn isolate(_: &Path, _: &str, _: &str, module: &str, _: &Path, _: bool) -> Result<(), String> {
+pub(in crate::build) fn isolate(
+    archive: &Path,
+    _: &str,
+    _: &str,
+    _: &[String],
+    _: &Path,
+) -> Result<(), String> {
     Err(format!(
-        "{module} is written in Rust. Build the app on a Mac"
+        "{} is written in Rust. Build the app on a Mac",
+        archive.display()
     ))
 }
 

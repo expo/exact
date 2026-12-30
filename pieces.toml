@@ -14,6 +14,13 @@ exception = "data"
 reason = "The seeded-defect table and the ledger of unscheduled tests are read by the hourly census."
 
 [[piece]]
+path = "app-library"
+check = "cargo test -p exact-library-carrier"
+seeded = "cargo test -p exact-library-carrier seeded_"
+interface = "app-library/abi/include/exact_library.h"
+ceiling = 2800
+
+[[piece]]
 path = "model"
 check = "cargo test -p exact-model"
 seeded = "cargo test -p exact-model mutants_are_found_with_minimal_schedules"
@@ -70,7 +77,7 @@ grow = [
 
 [[piece]]
 path = "web"
-check = "cargo test -p exact-static-web --lib --test delivery"
+check = "cargo test -p exact-static-web --lib --test all"
 seeded = "cargo test -p exact-static-web seeded_"
 interface = "web/src/lib.rs"
 ceiling = 44716
@@ -873,6 +880,7 @@ grow = [
   [1, "Follow the macOS scrollbar preference and lay out inside legacy tracks."],
   [3, "Report the mounted iOS tab accessory placement through exactGeometry."],
   [1, "Read a baseline far down a long list as known, and repair checks."],
+  [3379, "Run a module's Rust provider, keep one TypeScript client per page, load fonts by script, snap strips and pagers, and send ranges of app files."],
 ]
 
 [[piece]]
@@ -1239,6 +1247,7 @@ grow = [
   [2, "Unlock one protected secret operation per iOS prompt."],
   [32, "Locate what Linux refuses, and take solid border choices."],
   [2, "Let a resource ask with a JSON POST on Linux and Windows."],
+  [874, "Press Android elements by name, publish and notarize signed Mac updates, and run app.rs beside app.contract on macOS."],
 ]
 
 [[piece]]
@@ -1344,6 +1353,7 @@ grow = [
   [4, "Keep keyed destinations in adaptive iPad sidebar sections."],
   [3, "Let VoiceOver navigate a named subset of mounted list rows."],
   [5, "Show a circular goal gauge on iOS and macOS."],
+  [260, "Follow a named view with keyframes, and find the elements and frames that a window shows."],
 ]
 
 [[piece]]
@@ -1485,6 +1495,7 @@ grow = [
   [1, "Open a slowly started page at its own address again."],
   [7, "Link selectable paragraphs in article order on Apple hosts."],
   [15, "Report companion link availability and iOS handoff results."],
+  [101, "Request background push for sync apps, opt routes into Handoff, and skip hatches of other platforms."],
 ]
 
 [[piece]]
@@ -2926,6 +2937,7 @@ grow = [
   [64, "Fit iOS button subtitles and respect a link's pressed style."],
   [74, "Report the mounted iOS tab accessory placement through exactGeometry."],
   [70, "Hold every live read of an iOS, macOS or Android app over HTTP/2 or 3."],
+  [11637, "Run app.rs, timers and WebSockets beside a page, place Contract children in app-owned views, pass typed App Intent arguments, play route keyframes, show video posters, and save a canvas as a PNG."],
 ]
 
 [[piece]]
@@ -3105,6 +3117,7 @@ grow = [
   [134, "Check the latest arguments of native streams, and count the pages that a test reaches."],
   [70, "Run the tests of finished apps in the browser."],
   [10, "Use the test time zone for local dates in app.ts."],
+  [1378, "Run Contract tests on an iPhone simulator, and test session timers, sockets and restored states."],
 ]
 
 [[piece]]
@@ -4587,6 +4600,7 @@ grow = [
   [26, "Report the mounted iOS tab accessory placement through exactGeometry."],
   [11, "Open web links with undeclared query parameters on iOS and Android."],
   [18, "Hold every live read of an iOS, macOS or Android app over HTTP/2 or 3."],
+  [4613, "Let a Rust source wake its view, move boxes by viewport units, check departing editors, pause covered tasks, and run an action when a motion ends."],
 ]
 
 [[piece]]
@@ -4675,8 +4689,8 @@ reason = "Changed in place against its oracle (copied/kernel.toml)."
 
 [[piece]]
 path = "editors"
-check = "cargo test -p contract-lower --test editor_grammars"
-seeded = "cargo test -p contract-lower --test editor_grammars seeded_"
+check = "cargo test -p contract-lower --test all editor_grammars::"
+seeded = "cargo test -p contract-lower --test all editor_grammars::seeded_"
 interface = "editors/vscode/package.json"
 ceiling = 400
 
@@ -4759,6 +4773,7 @@ grow = [
   [1, "Copy a picture by its address on the web, Android and Linux."],
   [148, "Send stored file ranges from trusted web TypeScript sources."],
   [17, "Unlock one protected secret operation per iOS prompt."],
+  [883, "Send ranges of app files, run timers and WebSockets in session actors, and reuse unchanged module scans."],
 ]
 
 [[piece]]
@@ -4821,6 +4836,7 @@ grow = [
   [8, "Name the persisted state whose saved value was not read, and why, in the page's console or the device's log (LLP 1172.009 E9)."],
   [34, "Show an app's widgets on the Android home screen."],
   [109, "Let a person choose what an Android widget shows."],
+  [13, "Count the bytes that an app saves in Windows reload tests."],
 ]
 
 [[piece]]
@@ -4837,6 +4853,7 @@ grow = [
   [70, "Share the compiler’s live activity envelope limit with installed presenters (LLP 1231.000 D30)."],
   [9, "Check Apple share grants and the outcomes that a share reports."],
   [10, "Report reduced resource usage to iOS views."],
+  [12, "Check pointer recording in other Mac apps and floating video windows."],
 ]
 
 [[piece]]
@@ -4879,6 +4896,9 @@ check = "cargo test -p exact-governs --test pieces"
 seeded = "cargo test -p exact-governs --test pieces seeded_"
 interface = "tools/browser/paths.mjs"
 ceiling = 400
+grow = [
+  [9, "Publish signed Mac updates from source."],
+]
 
 [[piece]]
 path = "tools/browser"
@@ -4941,6 +4961,7 @@ grow = [
   [300, "Scroll Android pages in the uniform renderer."],
   [231, "The uniform renderer draws whole pixels with a small shader."],
   [1625, "The uniform renderer shows an Android page as whole frames."],
+  [2097, "Draw Linux apps, keep and draw less of a Mac page, and copy pictures that come back."],
 ]
 
 [[piece]]
@@ -4951,6 +4972,7 @@ interface = "uniform/text/src/lib.rs"
 ceiling = 603
 grow = [
   [115, "Shape and draw the renderer's text in Exact's fonts."],
+  [33, "Fill the outline of a letter in less time."],
 ]
 
 [[piece]]
@@ -5009,6 +5031,7 @@ grow = [
   [5, "Refuse arguments on the canvas of a game."],
   [2, "Pass a colour of the design to a canvas surface on the web and Android."],
   [194, "Build the shader canvas for Android."],
+  [203, "Save a Rust canvas as a PNG, and draw still shader canvases on iOS and macOS."],
 ]
 
 [[piece]]
@@ -5143,6 +5166,7 @@ grow = [
   [115, "Skip Metal clears for mips initialized by uploads."],
   [588, "Check shader bindings and limit how many GPU pages stay mapped."],
   [601, "Scan, compact and sort records on the GPU."],
+  [870, "Present the uniform renderer on Linux, select half precision in game shaders, and present Windows games with Vulkan."],
 ]
 
 [[piece]]
@@ -5343,6 +5367,7 @@ grow = [
   [162, "Stream a looping game soundtrack at the native output rate."],
   [2893, "Write a web game as one script, and name the fix in game mistakes."],
   [145, "Test the nearest colliders first for a ray or a sweep."],
+  [403, "Select half precision in shaders, take a shake as a control, and save a canvas as a PNG."],
 ]
 
 [[piece]]
@@ -5396,6 +5421,7 @@ grow = [
   [42, "Release oversized game frame arenas when views stop drawing."],
   [8, "Skip Metal clears for mips initialized by uploads."],
   [20, "Register immutable R8 textures for game masks."],
+  [244, "Bound texture uploads across device generations, and let shaders select half precision and an early depth test."],
 ]
 
 [[piece]]
@@ -5456,6 +5482,7 @@ grow = [
   [11, "Collect saved and held inputs in one buffer and share release handling on disconnect and rebind (LLP 1226.002 D3)."],
   [10, "Admit virtual motion into the tick sum without granting mouse capture (LLP 1183.008 F5)."],
   [9, "Read pending pipeline hints through the live session after a frame commits."],
+  [32, "Take a shake of the phone as a game's control."],
 ]
 
 [[piece]]
@@ -5534,6 +5561,7 @@ grow = [
   [14, "Share a capacity promise across blocked inputs and release it on actual progress (LLP 1183.011 B9)."],
   [13, "Defer layout measurements while the worker decides a scale request and remeasure on either outcome (LLP 1183.011)."],
   [38, "Give a game every finger on Android and the web."],
+  [107, "Take a shake of the phone as a game's control on the web."],
 ]
 
 [[piece]]
@@ -5552,6 +5580,7 @@ grow = [
     [10, "Finish split overlay submissions before a readback without advancing simulation (LLP 1231.000 D11)."],
   [2, "Reuse frame storage between submissions."],
   [3, "Save completed Apple game turns while the world stays active."],
+  [30, "Take a shake of the phone as a game's control."],
 ]
 
 [[piece]]
@@ -5564,6 +5593,7 @@ grow = [
     [100, "3D CCD sweep cache, direct 3-vector arithmetic, and geometry fast paths"],
     [65, "LLP 1188/contact-owner W1 fault-seed hooks in core state.rs and 3d commit.rs/lib.rs"],
     [30, "Bound mesh projection error and resolve nearly cancelling edge areas so a capsule can distinguish crossing a crease from stopping on it (LLP 1188 D4)."],
+  [647, "Solve large 3D steps with several threads."],
 ]
 
 [[piece]]
@@ -5623,6 +5653,7 @@ grow = [
   [187, "Give a game every finger on Android and the web."],
   [153, "Draw an app's own surfaces on Android."],
   [3, "Draw Android surface glyphs with app and system fonts."],
+  [22, "Take a shake of the phone as a game's control on Android."],
 ]
 
 [[piece]]
@@ -5894,6 +5925,7 @@ grow = [
   [1, "A wrapping column in a grid is as wide as before its row had a height."],
   [25, "An image that begins to fill its width changes the boxes around it."],
   [5, "Check an item in one column of a grid without the sums for several."],
+  [846, "Lay out a grid item once when its row height changes nothing, end edits inside growing items, and do less work on first layouts and resizes."],
 ]
 
 [[piece]]
@@ -5936,6 +5968,7 @@ grow = [
   [11, "Start right-to-left text at the right."],
   [6, "Keep spaced letters separate on Android and Windows."],
   [398, "Read Latin glyphs and advances from Core Text tables."],
+  [7, "Skip the full bidi algorithm for joined emoji and soft hyphens."],
 ]
 
 [[piece]]
@@ -6088,6 +6121,7 @@ grow = [
   [5, "Measure fixed-size text only when its lines are read."],
   [22, "Follow the macOS scrollbar preference and lay out inside legacy tracks."],
   [8, "Fit iOS button subtitles and respect a link's pressed style."],
+  [281, "Set the distance of an underline, and run a screen's timers in the visit that owns its state."],
 ]
 
 [[piece]]
@@ -6136,6 +6170,7 @@ grow = [
   [48, "Reject path traversal/NUL in body_from_refusal, enforce strict RFC 4648 base64, reject duplicate top-level JSON keys, fail closed on invalid auth callback URLs, and parse whole grant sets."],
   [6, "Report the missing serving origin when the data host resolves a declared request."],
   [4, "The request record names a byte range of an app file, with its check, beside the whole file."],
+  [56, "Let a Rust data source wake its view."],
 ]
 
 [[piece]]
@@ -6346,6 +6381,7 @@ grow = [
   [255, "Score live microphone input against scheduled sounds on iOS and macOS."],
   [13, "Leave unused parameters unnamed in generated Rust providers."],
   [5, "Map Rust provider replies directly to JSON."],
+  [2548, "Read barcodes and text in still pictures, keep ruby through edits, deliver notification clicks and replies, open Mac apps at login, and read crash reports."],
 ]
 
 [[piece]]
@@ -6650,6 +6686,7 @@ grow = [
   [19, "Let an open sheet change its heights on the web and Android."],
   [8, "Reject mobile updates whose app module fails to load."],
   [3, "Open web links with undeclared query parameters on iOS and Android."],
+  [396, "Run an action when a motion ends, fetch pictures that need a header, and save restored states for the account."],
 ]
 
 [[piece]]
@@ -6861,6 +6898,7 @@ grow = [
   [17, "Report the verified update sequence when the trust record cannot be saved."],
   [10, "Run Android collections alongside app logic and signed updates."],
   [15, "Refuse an Apple update that renumbers route settings or canvas worlds."],
+  [199, "Publish signed Mac updates from source, and explain why an update was refused."],
 ]
 
 [[piece]]
@@ -6925,6 +6963,7 @@ grow = [
   [99, "Keep preferences per account, and pass translations and streams to Linux windows."],
   [29, "Keep Apple streams with the login that opened them."],
   [6, "Show pictures from declared sources on iOS and macOS."],
+  [6, "Forget a kept setting, and copy text beside accounts on Linux."],
 ]
 
 [[piece]]
@@ -6966,6 +7005,7 @@ grow = [
   [24, "Send mouse hover and leave to Android GPU canvases."],
   [83, "Send Android keyboard edits to the focused GPU canvas."],
   [36, "Host the shader canvas on Android."],
+  [243, "Deliver a shake of the phone and hardware keys to games."],
 ]
 
 [[piece]]
@@ -7200,6 +7240,7 @@ grow = [
   [8, "Refuse the reduced resource usage preference on Windows."],
   [1, "Explain how to open a link without requesting a result on Windows."],
   [3, "Explain how to omit UIKit tab accessory placement on Windows."],
+  [220, "Accept copied local pictures, scaled boxes and the file viewer."],
 ]
 
 [[piece]]
@@ -7223,6 +7264,7 @@ grow = [
   [15, "Load bundled fonts and open declared WebSocket streams."],
   [56, "Draw an app's GPU canvases on Windows."],
   [9, "Show pictures downloaded by TypeScript on Windows."],
+  [114, "Check Rust provider DLLs, forget a kept setting, and keep the last setting that fits."],
 ]
 
 [[piece]]
@@ -7449,6 +7491,7 @@ grow = [
   [15, "Route pointer events and reject stale keys on Windows."],
   [107, "Expose the Window pattern for modal dialogs on Windows."],
   [1, "Send a fixed client identifier to loopback services on Linux and Windows."],
+  [719, "Show a granted file in the viewer, draw scaled boxes, and copy local pictures."],
 ]
 
 [[piece]]
@@ -7901,6 +7944,7 @@ grow = [
   [74, "Ask an app before a person closes its Linux window."],
   [45, "Keep block markers visible in a Markdown field on Linux."],
   [101, "Open an app's window from another Rust program on Linux."],
+  [3758, "Offer the uniform renderer, deliver keydown to focused views, run an action when a motion ends, and show reminders beside accounts."],
 ]
 
 [[piece]]
@@ -8071,6 +8115,7 @@ grow = [
   [82, "Ask an app before a person closes its Linux window."],
   [102, "Locate what Linux refuses, and take solid border choices."],
   [49, "Let a resource ask with a JSON POST on Linux and Windows."],
+  [369, "Admit copying beside accounts, turned PNGs, pictures that need a header, and keydown on views."],
 ]
 
 [[piece]]
@@ -8843,6 +8888,7 @@ grow = [
   [143, "Follow the macOS scrollbar preference and lay out inside legacy tracks."],
   [2, "Sign in to Apple account apps with an existing password grant."],
   [10, "Hold every live read of an iOS, macOS or Android app over HTTP/2 or 3."],
+  [3422, "Save toolbar commands, sign releases with a profile, point popovers at a rectangle, follow the selected file in Quick Look, and match text to layout."],
 ]
 
 [[piece]]
@@ -8962,6 +9008,7 @@ interface = "engine/list-index/src/lib.rs"
 ceiling = 927
 grow = [
   [76, "Build only the items near the screen of a horizontal list on the web."],
+  [23, "Locate visible items of horizontal lists in standalone iOS apps."],
 ]
 
 [[piece]]

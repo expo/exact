@@ -60,6 +60,7 @@ fn independent_turns(plan: &Plan) -> bool {
         || crate::web_persist::has_persisted_slots(plan)
         || crate::app_data::esm::enabled(plan)
         || plan.facts.modules.file_picker
+        || !plan.module_events.is_empty()
         || crate::webmcp::enabled(plan)
         || crate::derive::needs_transaction(plan)
         || crate::mode::changing(plan)
@@ -156,7 +157,8 @@ fn transactional_fact(plan: &Plan) -> bool {
         || plan
             .slots
             .iter()
-            .any(|s| s.owner.is_some() && sources::delayed(plan, s))
+            .enumerate()
+            .any(|(id, s)| s.owner.is_some() && plan.delayed_slot(id))
         || plan.view_handlers().any(|h| {
             use exact_plan::EventKind::{Navigate, Reachend};
             matches!(h.event, Reachend | Navigate)
@@ -256,9 +258,7 @@ impl<'a> NodeContext<'a> {
         );
         let is_heading = heading.is_some();
         let mut element = heading.unwrap_or(element);
-        let text = |n: &exact_plan::NodesRow| n.node_type == NodeType::Text as u8;
-        let run = text(&node) && mode::parent(plan, &node).is_some_and(|p| text(&plan.node(p)));
-        if run {
+        if mode::run(plan, &node) {
             let tag = crate::projection::nodes::inline_run(
                 &element,
                 crate::plan::first_prop(plan, &node, PropId::Href).is_some(),
@@ -298,6 +298,7 @@ impl<'a> NodeContext<'a> {
         let login = crate::control::submit::live(plan, id, census.fragment.as_deref(), &mut attrs);
         let mut form_attrs = (form && !plan.route_splits.is_empty()).then(Vec::new);
         let mut always_shown = false;
+        let mut shown = None;
         let mut sizing = String::new();
         let mut sheet_visit = None;
         let mut sheet_limit = String::new();
@@ -625,7 +626,7 @@ impl<'a> NodeContext<'a> {
                         let covered = format!("{key}!=={top}");
                         let report = plan.facts.worlds.reports_navigation();
                         let names_visit = crate::routes::slide::names_page(plan, node_site)
-                            || split::asks_over_loops(plan, node_site)
+                            || split::names_visit(plan, node_site)
                                 && (!split || plan.route_splits.is_empty());
                         if report || names_visit {
                             // The key can be another text than the visit's id, such as its URL.
@@ -646,7 +647,18 @@ impl<'a> NodeContext<'a> {
                                 attrs.push(format!("'data-exact-visit':{id}"));
                             }
                         }
-                        inert = format!(",inert:{covered}");
+                        shown = (crate::static_pages::draws_top(plan)
+                            && split::visit_page(plan, &node))
+                        .then(|| format!("{key}==={top}"));
+                        inert = match shown {
+                            // Only the tab panel around the page reads this, for a joined stack.
+                            Some(_) => pick(
+                                active::reached(plan).tabs && crate::routes::joined(plan),
+                                ",inert:false",
+                            )
+                            .into(),
+                            None => format!(",inert:{covered}"),
+                        };
                         always_shown = outlet_literal
                             .is_some_and(|key| split::literal_value(plan, b.expr) == Some(key));
                         if split {
@@ -718,20 +730,19 @@ impl<'a> NodeContext<'a> {
         }
         let crate::bindings::styles::Parts {
             static_css: styles,
-            live_css: mut live_style_pairs,
+            live_css,
             declared,
             tokens,
             link_ink,
             paint_parts,
         } = style_parts;
-        live_style_pairs.sort_by_key(|(style_id, _)| *style_id);
-        let mut live_styles: Vec<String> = live_style_pairs.into_iter().map(|(_, s)| s).collect();
+        let mut live_styles = style_site.live(plan, live_css, census);
         // `live_replies::FONTS` reads the height of the field from this.
         live_styles.extend(
             editor_rows.map(|v| format!("(({v})>=1?'--exact-rows:'+Math.trunc({v})+';':'')")),
         );
-        if census.control_paint.contains_key(&id) {
-            attrs.push(format!("'data-exact-control':'{id}'"));
+        if let Some(number) = census.control_number(id) {
+            attrs.push(format!("'data-exact-control':'{number}'"));
         }
         let layout = census.layout_marker(plan, node_id, tag, is_heading, pressable, declared);
         if let Some(marker) = layout.filter(|_| !editable_button) {
@@ -755,7 +766,7 @@ impl<'a> NodeContext<'a> {
         if let Some(site) = census.sites.get_mut(id) {
             if let Some(selection) = crate::provenance::selection_expression(
                 plan,
-                census.selections.as_ref().expect("development sites"),
+                census.selections.as_mut().expect("development sites"),
                 id,
                 scope,
             )? {
@@ -922,7 +933,7 @@ impl<'a> NodeContext<'a> {
             } else {
                 body = census
                     .view_functions
-                    .hoist_action(plan, &action_scope, &h, body)?;
+                    .hoist_action(plan, &action_scope, h.action, body)?;
                 body = crate::expr::event_arguments(plan, census, &action_scope, &h, &site, body);
                 let mut turn = crate::routes::slide::handler(plan, &h, mode_arg, &body, link);
                 if census.data_regions && link && !waits {
@@ -990,7 +1001,10 @@ impl<'a> NodeContext<'a> {
                 &sizing,
             ));
         }
-        let shell = !outlet.is_empty() && navigation_shell(plan, node_id);
+        // A page that is alone in its document leaves nothing to follow.
+        let shell = !outlet.is_empty()
+            && navigation_shell(plan, node_id)
+            && (crate::routes::joined(plan) || !crate::static_pages::draws_top(plan));
         if let Some(window) = window {
             census.list_windows.include(window);
             if !props::has_prop(plan, id, PropId::AccessibilityRole) {
@@ -1197,8 +1211,12 @@ impl<'a> NodeContext<'a> {
             if let Some((shapes, site)) = shape {
                 return Ok(shapes.row(site, row));
             }
-            Ok(Some(match row_plan {
+            let row = match row_plan {
                 Some(rp) => crate::binding_elide::row_with(plan, id, scope, rp, row, census)?,
+                None => row,
+            };
+            Ok(Some(match shown {
+                Some(shown) => format!("...{shown}?[{row}]:[]"),
                 None => row,
             }))
         };
@@ -1238,15 +1256,15 @@ fn finish(
     }
     rows.sort_by_key(|r| r.0);
     let root = parent.is_none() && arm.is_none();
-    let rows = rows.into_iter().map(|r| r.1).collect::<Vec<_>>().join(",");
+    let rows = rows
+        .into_iter()
+        .map(|r| r.1)
+        .filter(|r| r != "...[]")
+        .collect::<Vec<_>>()
+        .join(",");
     let initializers = if let Some(owner) = arm.filter(|_| parent.is_none()) {
         view_arms::initializers(plan, owner, census, scope)
-    } else if root
-        && plan
-            .slots
-            .iter()
-            .any(|s| s.owner.is_none() && sources::delayed(plan, s))
-    {
+    } else if root && sources::delayed_roots(plan).next().is_some() {
         vec!["initialize()".into()]
     } else {
         Vec::new()
@@ -1417,6 +1435,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         !plan.disabled_fieldsets().is_empty(),
         plan.popover_toggles(),
         page.cold.inert,
+        props::idref::field::mount(plan),
     )?;
     crate::projection::nodes::specialize(plan, page, census.list_windows.lazy, &mut runtime)?;
     if plan
@@ -1440,7 +1459,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         maximum_start,
         &crate::list_maximum::runtime(plan, false, crate::list_maximum::Carrier::Resource),
     );
-    page.activation = crate::expr::script(plan, js, false, false, census, &[])?;
+    page.activation = crate::expr::script(plan, js, false, false, census, &[])?.into();
     Ok(())
 }
 

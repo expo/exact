@@ -1,14 +1,18 @@
 //! Stills an app names by URL (LLP 1197 D1). Their workers are separate from the
 //! data reads, so a page of pictures cannot fill the queue a source needs.
 use crate::detail::Detail;
-use crate::picture::{still, Codec, Shown};
-use display::{reads::Reads, Pictures};
+use crate::picture::{shown, Codec, File, Shown};
+use display::reads::{Reads, SourcePictures};
+use display::Pictures;
+use exact_linux_api::SOURCE_PICTURE;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 /// The bytes kept for sources that leave the display and can return, or can grow.
 const KEPT: usize = 32 << 20;
+/// How many pictures of declared sources decode at once.
+const DECODES: usize = 4;
 const RETRY: Duration = Duration::from_secs(10);
 /// What `error` gets for a picture that no decoder saw.
 const UNREAD: &str = "error";
@@ -48,6 +52,8 @@ impl Kept {
         let cost = |url: &str, state: &State| match state {
             State::Ready(shown, _, file) => {
                 let file = file.as_ref().map_or(0, |file| file.len());
+                #[cfg(all(windows, feature = "uniform"))]
+                let file = file + shown.file.as_ref().map_or(0, crate::uniform::File::len);
                 256 + url.len() + shown.picture.pixels.len() * 4 + file
             }
             _ => 256 + url.len(),
@@ -100,6 +106,14 @@ impl Kept {
 pub(crate) struct Web(Arc<Mutex<Kept>>);
 
 impl Web {
+    /// How many decoded pictures it keeps.
+    #[cfg(test)]
+    pub(crate) fn kept(&self) -> usize {
+        let held = self.0.lock().unwrap();
+        let ready = |(_, state): &&(Instant, State)| matches!(state, State::Ready(..));
+        held.0.values().filter(ready).count()
+    }
+
     /// A picture's natural size, or its failure. `None` while it loads.
     #[cfg(feature = "artwork")]
     pub(crate) fn outcome(&self, url: &str) -> Option<Result<(f32, f32), Arc<str>>> {
@@ -114,11 +128,45 @@ impl Web {
 pub(crate) fn open(
     codec: Codec,
     detail: Detail,
+    sources: Option<Arc<SourcePictures>>,
     wake: Weak<impl Fn() + Send + Sync + 'static>,
 ) -> Result<(Pictures, Web), String> {
     let reads = Reads::open()?;
     let web = Web::default();
     let kept = web.0.clone();
+    if let Some(sources) = &sources {
+        #[cfg(not(all(windows, feature = "uniform")))]
+        {
+            let kept = kept.clone();
+            sources.preview_with(
+                crate::picture::EDGE.into(),
+                Arc::new(move |source, raster| {
+                    let natural = (raster.width as f32, raster.height as f32);
+                    if let Ok(picture) = crate::picture::fit(raster, crate::picture::EDGE) {
+                        let shown = Shown {
+                            picture,
+                            natural,
+                            held: None,
+                        };
+                        kept.lock()
+                            .unwrap()
+                            .finish(source.into(), State::Ready(shown, true, None));
+                    }
+                }),
+            );
+        }
+        let (kept, detail) = (kept.clone(), detail.clone());
+        sources.forget_with(Box::new(move |source| {
+            kept.lock().unwrap().0.remove(source);
+            detail.forget(source);
+        }));
+        let codec = codec.clone();
+        sources.decode_with(Box::new(move |bytes| {
+            let decode = codec.0.lock().unwrap();
+            decode(bytes, 1).map(|(_, width, height)| (width, height))
+        }));
+    }
+    let decoding = Arc::new(());
     let ask = Box::new(move |url: &str| {
         let mut held = kept.lock().unwrap();
         match held.0.get_mut(url) {
@@ -126,12 +174,19 @@ pub(crate) fn open(
             Some((at, State::Failed(_))) if at.elapsed() < RETRY => return None,
             Some((at, State::Ready(shown, new, _))) if *new || !detail.wants(url) => {
                 (*at, *new) = (Instant::now(), false);
-                detail.holds(url, shown.held);
+                detail.gives(url, shown);
                 return Some(shown.picture.clone());
             }
             _ => (),
         }
-        if !exact_linux_api::read_url(url) {
+        let answered = url.starts_with(SOURCE_PICTURE);
+        let source_file = sources.as_ref().filter(|_| answered);
+        let source_file = source_file.and_then(|sources| sources.get(url));
+        // Above the limit it leaves no record, so the next finished picture asks again.
+        if answered && (source_file.is_none() || Arc::strong_count(&decoding) > DECODES) {
+            return None;
+        }
+        if !answered && !exact_linux_api::read_url(url) {
             held.0.insert(
                 url.to_owned(),
                 (Instant::now(), State::Failed(UNREAD.into())),
@@ -141,10 +196,18 @@ pub(crate) fn open(
         let again = matches!(held.0.get(url), Some((_, State::Failed(_))));
         let (kept, wake, key) = (kept.clone(), wake.clone(), url.to_owned());
         let (codec, detail) = (codec.clone(), detail.clone());
+        let holder = sources.clone().filter(|_| answered);
+        let turn = answered.then(|| decoding.clone());
+        let kind = if answered {
+            File::Answered
+        } else {
+            File::Named
+        };
         let done = move |bytes: Option<Arc<Vec<u8>>>| {
             let decoded = bytes.map(|file| {
-                let shown = still(&file, false, &codec, detail.cover(&key))?;
-                let file = shown.held.is_some().then_some(file);
+                let shown = shown(file.clone(), kind, &codec, detail.cover(&key))?;
+                // The resource already holds the file that a source answered.
+                let file = (shown.held.is_some() && !answered).then_some(file);
                 Ok::<_, String>(State::Ready(shown, true, file))
             });
             let state = match decoded {
@@ -162,25 +225,30 @@ pub(crate) fn open(
             {
                 let mut kept = kept.lock().unwrap();
                 let before = kept.0.remove(&key);
-                if matches!(state, State::Failed(_)) {
-                    // The page can hold a picture that is forgotten here.
-                    detail.holds(&key, None);
-                }
-                let state = match (before, state) {
-                    // The page keeps the picture that it has.
-                    (Some((_, State::Loading(Some(mut shown)))), State::Failed(_)) => {
-                        shown.held = None;
-                        State::Ready(shown, false, None)
+                // The resource can have let go of it meanwhile.
+                if holder.is_none_or(|sources| sources.get(&key).is_some()) {
+                    if matches!(state, State::Failed(_)) {
+                        // The page can hold a picture that is forgotten here.
+                        detail.holds(&key, None);
                     }
-                    (_, state) => state,
-                };
-                kept.finish(key, state);
+                    let state = match (before, state) {
+                        // The page keeps the picture that it has.
+                        (Some((_, State::Loading(Some(mut shown)))), State::Failed(_)) => {
+                            shown.held = None;
+                            State::Ready(shown, false, None)
+                        }
+                        (_, state) => state,
+                    };
+                    kept.finish(key, state);
+                }
             }
+            // The page then asks for the next picture, which takes this turn.
+            drop(turn);
             if let Some(wake) = wake.upgrade() {
                 wake();
             }
         };
-        held.start(url, |file| match file {
+        held.start(url, |file| match source_file.or(file) {
             Some(file) => std::thread::Builder::new()
                 .name("exact-picture".into())
                 .spawn(move || done(Some(file)))
@@ -215,6 +283,8 @@ mod tests {
             picture,
             natural: (4096., 4. * height as f32),
             held,
+            #[cfg(all(windows, feature = "uniform"))]
+            file: None,
         };
         State::Ready(shown, true, held.map(|_| vec![0; mib << 20].into()))
     }

@@ -3,6 +3,7 @@ import UIKit
 // What the uniform renderer's pages ask of UIKit (LLP 1172.023.007 D11, D15).
 
 typealias PlatformView = UIView
+typealias PlatformColour = UIColor
 let uniformDepth = -CGFloat(1 << 20)
 /// Whether a link that is not paused always fires.
 let uniformLinkIsSteady = true
@@ -30,6 +31,37 @@ extension UniformPages {
       isPage = isPage || host.entryByNode[id] != nil
     #endif
     return isPage
+  }
+}
+
+extension UniformPages {
+  /// An app in the background [may not use the GPU](https://developer.apple.com/documentation/metal/gpu_devices_and_work_submission/preparing_your_metal_app_to_run_in_the_background),
+  /// and the less memory it holds, the longer iOS keeps it.
+  func watch() {
+    let center = NotificationCenter.default
+    center.addObserver(
+      self, selector: #selector(sceneLeft), name: UIScene.didEnterBackgroundNotification,
+      object: nil)
+    center.addObserver(
+      self, selector: #selector(sceneReturns), name: UIScene.willEnterForegroundNotification,
+      object: nil)
+  }
+
+  @objc private func sceneLeft(_ change: Notification) {
+    guard let scene = change.object as? UIScene, scene === host?.window?.windowScene
+    else { return }
+    leave(with: scene)
+    // iOS takes its picture for the app switcher first, and would then suspend the app.
+    let app = UIApplication.shared
+    let time = app.beginBackgroundTask(withName: "Give back the page's memory")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+      self?.hide()
+      app.endBackgroundTask(time)
+    }
+  }
+
+  @objc private func sceneReturns(_ change: Notification) {
+    if let scene = change.object as? UIScene { comeBack(with: scene) }
   }
 }
 
@@ -128,9 +160,16 @@ let uniformFont: UniformFont = { exact_session_font_ref($0, $1, $2) }
   -> UniformLook
 {
   let traits = view.traitCollection
+  var behind: [UIColor] = []
+  var at: UIView? = view
+  while let view = at {
+    if let colour = view.backgroundColor { behind.append(colour) }
+    at = view === host ? nil : view.superview
+  }
+  if let last, last.traits === traits, last.behind == behind { return last }
   return UniformLook(
     scale: traits.displayScale, dark: traits.userInterfaceStyle == .dark,
-    ground: uniformGround(host, view))
+    ground: uniformGround(host, view), traits: traits, behind: behind)
 }
 
 @MainActor private func uniformGround(_ host: SessionView, _ view: UIView) -> UInt32 {

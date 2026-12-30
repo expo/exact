@@ -1125,7 +1125,7 @@ describe('delivery JavaScript bundling and minification', () => {
       'package.json',
       'game/web/build.mjs', 'game/web/bun-pin.mjs', 'game/web/bundler-pin.mjs', 'game/web/store.mjs', 'game/web/plain.mjs',
       'game/web/build-ledger.mjs', 'game/web/development-scan.mjs',
-      'game/web/pages.mjs', 'game/web/device-seams.mjs', 'game/web/gamepad.mjs',
+      'game/web/pages.mjs', 'game/web/device-seams.mjs', 'game/web/gamepad.mjs', 'game/web/shake.mjs',
       'game/dev/content.mjs', 'game/dev/line.mjs', 'game/dev/place.mjs',
       'game/dev/presentation.mjs',
       'game/web/head.mjs',
@@ -1340,7 +1340,7 @@ describe('delivery JavaScript bundling and minification', () => {
       assert.equal(await readFile(join(dev.dir, 'host.mjs'), 'utf8'), marked(soundGate(sources['./host.mjs'].replace('/* BRIDGE_IMPORTS */', ''), false)));
       const ring = (await readFile('gpu/ring/ring.mjs', 'utf8'))
         .replaceAll('EXACT_GPU_TIMESTAMPS', 'true')
-        .replace(/\/\* WARMUP \*\/.*?\/\* WARMUP_END \*\/\s*/gs, '');
+        .replace(/\/\* (WARMUP|EARLY) \*\/.*?\/\* \1_END \*\/\s*/gs, '');
       assert.equal(await readFile(join(dev.dir, 'ring/ring.mjs'), 'utf8'), ring);
       // Seed the alias in the Wasm bytes the build scans for optional shader arithmetic.
       const off = await runBuild(['--game', 'drift', '--development', '--no-timestamps', '--seed-name', 'alias shading = f32;'], false, dev.dir);
@@ -1351,6 +1351,17 @@ describe('delivery JavaScript bundling and minification', () => {
       assert.equal(withoutHalf(withAlias), plain);
       const { gpuTimestamps } = await import(join(dev.dir, 'ring/ring.mjs'));
       assert.equal(gpuTimestamps, false);
+    } finally {
+      await rm(dev.dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+  test('a page that holds the alias and registers no shader with it asks for no half precision', async () => {
+    const dev = await runBuild(['--game', 'dice', '--development', '--seed-name', 'alias shading = f32; @early_depth_test(force)']);
+    try {
+      assert.equal(dev.code, 0, `dev build failed:\n${dev.err}`);
+      const worker = await readFile(join(dev.dir, 'worker.mjs'), 'utf8');
+      assert.doesNotMatch(worker, /shader-f16|halfPrecision/);
+      assert.match(await readFile(join(dev.dir, 'ring/ring.mjs'), 'utf8'), /early_depth_test/);
     } finally {
       await rm(dev.dir, { recursive: true, force: true });
     }

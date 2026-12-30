@@ -22,7 +22,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 pub(crate) struct ActivationInput {
     route_arms: Option<BTreeMap<u32, usize>>,
     cold: crate::control::ColdControls,
-    request_head_html: String,
+    /// The script reads these two fields of `page.request_head`. Its `html` names the route.
+    request_head_sources: BTreeSet<usize>,
+    request_head_eager: bool,
     tab_keys: crate::tab_keys::Selection,
     fragment_mode: Option<String>,
     unreachable_destructive: BTreeSet<u32>,
@@ -34,12 +36,12 @@ pub(crate) struct ActivationInput {
     /// What the page and earlier pages selected. The output holds the same flags after the
     /// script, so a page takes it only when it starts from the same ones.
     script_flags: ScriptFlags<bool>,
-    selections: [bool; 13],
+    selections: [bool; 12],
 }
 
 /// Complete output written by `resource::script` onto `Page` and `Census`.
 struct ActivationOutput {
-    activation: String,
+    activation: Arc<String>,
     activation_view: Option<Range<usize>>,
     activation_module: bool,
     region_edits: Vec<crate::regions::Edit>,
@@ -63,7 +65,7 @@ struct ActivationOutput {
     row_tables: BTreeSet<u32>,
     covered: BTreeSet<usize>,
     list_windows: crate::list_window::Selection,
-    selections: [bool; 13],
+    selections: [bool; 12],
     // Plan fact flags toggled during script generation
     expr_helpers: crate::expr::Helpers,
     flags: ScriptFlags<bool>,
@@ -73,7 +75,7 @@ struct ActivationOutput {
 }
 
 // These selections accumulate across scripts. Use the same order to capture and replay.
-fn selections<'a>(page: &'a mut Page, census: &'a mut Census) -> [&'a mut bool; 13] {
+fn selections<'a>(page: &'a mut Page, census: &'a mut Census) -> [&'a mut bool; 12] {
     [
         &mut page.viewport_activation,
         &mut page.has_inline_script,
@@ -86,7 +88,6 @@ fn selections<'a>(page: &'a mut Page, census: &'a mut Census) -> [&'a mut bool; 
         &mut census.sides.fixed,
         &mut census.input,
         &mut census.events_multiple,
-        &mut census.mode_children,
         &mut census.editable_button_layout,
     ]
 }
@@ -169,6 +170,12 @@ impl SharedActivationCache {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Release cached activation payloads once all route projections have completed,
+    /// before `cache_session` / `tx_lazy` / `region_tx` allocate their own copies.
+    pub(crate) fn clear_entries(&self) {
+        self.lock().entries.clear();
+    }
+
     /// The output for `key`, or the right to compute it.
     fn output(&self, key: ActivationInput) -> Result<Arc<ActivationOutput>, Claim<'_>> {
         let mut cache = self.lock();
@@ -211,7 +218,8 @@ impl ActivationCache {
         ActivationInput {
             route_arms: plan.facts.route_arms.clone(),
             cold: page.cold,
-            request_head_html: page.request_head.html.clone(),
+            request_head_sources: page.request_head.sources.clone(),
+            request_head_eager: page.request_head.eager,
             tab_keys: plan.facts.tab_keys.clone(),
             fragment_mode: census.fragment_mode.clone(),
             unreachable_destructive: census.unreachable_destructive.iter().map(|n| n.0).collect(),
@@ -278,7 +286,7 @@ impl ActivationCache {
         crate::resource::script(plan, page, census)?;
         if census.refusals.is_empty() {
             claim.output = Some(ActivationOutput {
-                activation: page.activation.clone(),
+                activation: Arc::clone(&page.activation),
                 activation_view: page.activation_view.clone(),
                 activation_module: page.activation_module,
                 region_edits: page.region_edits.clone(),
@@ -320,7 +328,7 @@ impl ActivationCache {
 }
 
 fn apply_output(plan: &Plan, page: &mut Page, census: &mut Census, out: &ActivationOutput) {
-    page.activation.clone_from(&out.activation);
+    page.activation = Arc::clone(&out.activation);
     census.css_sheet.replay_uses(&out.css_uses_delta);
     page.activation_view.clone_from(&out.activation_view);
     page.activation_module = out.activation_module;

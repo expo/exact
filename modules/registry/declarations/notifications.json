@@ -1,5 +1,23 @@
 {
   "enums": {},
+  "events": [
+    {
+      "args": [
+        "NotificationEvent"
+      ],
+      "event": "notificationclick",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "hold": 128,
+      "on": "root",
+      "raised": "activation",
+      "slice": "local"
+    }
+  ],
   "kind": "module-schema",
   "name": "@exact/notifications",
   "operations": [
@@ -213,6 +231,56 @@
   "publishedValues": {},
   "schemaVersion": 1,
   "shapes": {
+    "NotificationEvent": {
+      "action": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "body": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "data": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "id": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "reply": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "title": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
+    },
     "NotificationSettings": {
       "alertSetting": {
         "optional": false,
@@ -415,6 +483,19 @@
         "linux": "Remove notificationSettings() or use iOS, macOS or Android.",
         "web": "Remove notificationSettings() or use iOS, macOS or Android."
       }
+    },
+    "show": {
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "linkUnit": "exact_pkg_notifications_show",
+      "targetRefusals": {
+        "android": "iOS, macOS and the web report when a reminder appears. On Android and Linux, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder.",
+        "linux": "iOS, macOS and the web report when a reminder appears. On Android and Linux, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder."
+      }
     }
   },
   "streams": {
@@ -436,6 +517,25 @@
       },
       "name": "actions",
       "slice": "local"
+    },
+    "notificationshow": {
+      "contract": {
+        "hold": 16,
+        "kind": "event"
+      },
+      "doc": "A reminder that this page posted appeared while the page was visible.",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "item": {
+        "kind": "named",
+        "name": "NotificationEvent"
+      },
+      "name": "notificationshow",
+      "slice": "show"
     },
     "pushEvents": {
       "contract": {

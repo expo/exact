@@ -127,9 +127,10 @@ fn the_position_follows_the_count_in_an_edit_and_the_gate() {
         ]
     );
     assert!(engine.sequence_hits().unwrap()[0].impact.is_some());
-    // A session opened again starts with nothing played.
+    // Retirement is final. A fresh session starts with nothing played.
     while !engine.retire_step() {}
-    engine.open("/").unwrap();
+    assert_eq!(engine.open("/").unwrap_err().detail, "session retired");
+    let engine = open(&app);
     assert!(engine.sequence_hits().unwrap().is_empty());
     assert_eq!(shows(&engine), "stopped  | 0 0 0");
 }

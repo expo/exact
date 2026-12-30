@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
 
+@MainActor private func readyForClicks(_: some NSView) {}
+
 @inline(__always) private func refreshSelectionColours<T>(_: T) {}
 
 @inline(__always) func refreshNavigationInsets<T: NSView>(_: T, route: UInt32? = nil) {}
@@ -76,6 +78,7 @@ final class SessionView: SessionViewBase {
   var routeOwners = AppRouteOwners()
   let routeDividers = AppRouteDividers()
   let paneChoice = AppPaneChoice()
+  let sidebarLists = MacSidebarLists()
   let scrollGeometry = MacScrollGeometry()
   var deferredWrites = MacDeferredWrites()
   var swipePresentation = MacSwipe.Presentation()
@@ -117,6 +120,7 @@ final class SessionView: SessionViewBase {
       }
       if isWindowKey && !oldValue { prepareMacShortcutEditor(self) }
       if oldValue != isWindowKey {
+        sidebarLists.updateFocus()
         refreshSelectionColours(self)
         publishWindowPage(self)
       }
@@ -137,7 +141,7 @@ final class SessionView: SessionViewBase {
   private(set) var viewport = AppViewport()
   private enum ViewportLayout { case ready, applying, pending }
   private var viewportLayout = ViewportLayout.ready
-  private let planData: Data
+  let planData: Data
   let startURL: String
 
   init(
@@ -164,9 +168,11 @@ final class SessionView: SessionViewBase {
 
   private func retirePointerAndSheets() {
     windowPage.stop()
+    stopMacURLQueries(self)
     viewport.stop()
     retireAppPresentations(self)
     retireMacShares(self)
+    closeFilePreview(self)
     interest.dismiss(self)
     if let area = rootTrackingArea {
       pointerRoot.removeTrackingArea(area)
@@ -185,7 +191,8 @@ final class SessionView: SessionViewBase {
     closeEventStreams(self)
     retirePointerAndSheets()
     retireMacStatusItems(self)
-    callsStorage = nil
+    // An embedded provider may be in a nested take. Close it in the queued teardown.
+    retireMacCalls(self)
     let app = NSApp.delegate as? ExactMacAppDelegate
     let id = ObjectIdentifier(self)
     app?.retiringSessions[id] = self
@@ -197,6 +204,7 @@ final class SessionView: SessionViewBase {
 
   func teardownForTermination() {
     retired = true
+    sidebarLists.clear()
     fileDrops.close()
     importedFiles.close()
     closeMacWakelock(self)
@@ -208,6 +216,7 @@ final class SessionView: SessionViewBase {
     pointerInput.cancel()
     retireMacStatusItems(self)
     scrollReports.cancel()
+    closeMacScrollTimelines(self)
     fieldStorage = nil
     boxShadowHostStorage = nil
     idleTrim?.invalidate()
@@ -218,6 +227,7 @@ final class SessionView: SessionViewBase {
     closeMacUniform(self)
     closeClipboardWriter(self)
     cancelAppClock(self)
+    closeMacServices(self)
     callsStorage = nil
     closeAppTransport(self)
     stopMacControlServer(self)
@@ -261,6 +271,7 @@ final class SessionView: SessionViewBase {
       return event
     }
     pendingContextMenu = nil
+    macPointerLook(self, event)
     if event.type == .leftMouseDown || event.type == .rightMouseDown {
       mountMacTexts(self, under: event)
     }
@@ -273,6 +284,7 @@ final class SessionView: SessionViewBase {
       return event
     }
     // The menu bar would hear a chord before the window of a sheet does.
+    if event.type == .keyDown && macEditorFind(self, event) { return nil }
     if dispatchAppChord(self, event) { return nil }
     // Only AppKit-supplied windows lack our sendEvent override.
     if owner !== routeSheets.front, owner === macInputWindow(self),
@@ -309,7 +321,7 @@ final class SessionView: SessionViewBase {
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     editorIdle.activity()
     flushPendingFocusOut()
-    if dispatchAppMenuKeyEquivalent(self, event) { return true }
+    if macEditorFind(self, event) || dispatchAppMenuKeyEquivalent(self, event) { return true }
     // Standard macOS Back shortcut `⌘[` when router is active.
     if macosHasRouter,
       event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
@@ -320,11 +332,14 @@ final class SessionView: SessionViewBase {
     return super.performKeyEquivalent(with: event)
   }
 
-  func trackPointer(in root: NSView, activity: NSTrackingArea.Options) -> NSTrackingArea {
+  @discardableResult
+  func trackPointer(
+    in root: NSView, activity: NSTrackingArea.Options,
+    events: NSTrackingArea.Options = [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate],
+    for owner: NSResponder? = nil
+  ) -> NSTrackingArea {
     let area = NSTrackingArea(
-      rect: .zero,
-      options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, activity, .inVisibleRect],
-      owner: self, userInfo: nil)
+      rect: .zero, options: [events, activity, .inVisibleRect], owner: owner ?? self)
     root.addTrackingArea(area)
     return area
   }
@@ -389,9 +404,7 @@ final class SessionView: SessionViewBase {
     } else {
       _ = exact_session_run(raw)
     }
-    publishWindowPage(self)
-    if isPrimaryWindow { startMacControlServerIfRequested(self) }
-    take()
+    sessionOpened(startControl: isPrimaryWindow)
   }
 
   func mountPreparedOriginSession(_ raw: UnsafeMutableRawPointer) {
@@ -404,9 +417,15 @@ final class SessionView: SessionViewBase {
       exact_session_open(raw, $0.baseAddress, $0.count)
     }
     guard opened else { return presentRefusal(sessionError()) }
+    sessionOpened(startControl: true)
+  }
+
+  private func sessionOpened(startControl: Bool) {
+    paneChoice.restore(self)
     publishWindowPage(self)
-    startMacControlServerIfRequested(self)
+    if startControl { startMacControlServerIfRequested(self) }
     take()
+    readyForClicks(self)
   }
 
   override func layout() {
@@ -487,6 +506,7 @@ final class SessionView: SessionViewBase {
         if !retired, self.session == session {
           pendingCompletions.retry(self)
           routeOwners.retry(self)
+          retryNativeSlotOffers(self)
           routeDividers.retry()
           paneChoice.retry(self)
           routeSheets.retry(self)
@@ -503,6 +523,8 @@ final class SessionView: SessionViewBase {
     drainMacWorldCommands(self)
     drainAppWindowIntents(self)
     guard !retired else { return }
+    // A turn can change a desktop widget without changing the window.
+    saveWidgetValues(session)
     guard let raw = protocolOpens.take(session) else {
       drainAppHostCommands(self, session)
       drainClipboardWrites(self)
@@ -515,6 +537,7 @@ final class SessionView: SessionViewBase {
         finishSelectPicks()
         if macCoreOffMain && !retired { flushAppScrollReports(self) }
         refreshNavigationInsets(self)
+        reconcileMacServices(self, session)
       } else {
         presentRefusal(err)
       }
@@ -570,9 +593,10 @@ final class SessionView: SessionViewBase {
           defaultFocus.offer(self)
           scrollGeometry.schedule(self)
           drainAppHostCommands(self, session, ack)
+          reconcileMacServices(self, session)
           pendingContextMenu?.retry?()
           // Apply the first measured split in this transaction. Nested takes cannot repeat it.
-          if fit { take() }
+          if routeDividers.restore() || fit { take() }
         }
       }
       drainClipboardWrites(self)
@@ -626,14 +650,17 @@ final class SessionView: SessionViewBase {
 
   /// Apply host commands in action order after their scene is accepted (LLP 1258.001 D3).
   func applyMacHostCommands(_ commands: [(UInt32, UInt32)]) {
+    if restartWindow(self, commands) { return }
     var reveal = MacReveal()
     var url = MacURLCommand()
     var export = MacExportCommand()
     var field = MacFieldCommand()
     var replacement = MacTextReplacement(self, commands.compactMap { $0.0 == 61 ? $0.1 : nil })
     var picker = MacPickerCommand()
+    var fade = MacWindowFade()
     var ranges = MacRangeCommits()
     for (kind, arg) in commands {
+      if fade.consume(self, kind, arg) { continue }
       let saving = export.consume(self, kind, arg)
       let selection = field.consume(self, kind, arg, replacement)
       if replacement.consume(self, kind, arg) || selection || ranges.consume(self, kind, arg) {
@@ -656,8 +683,9 @@ final class SessionView: SessionViewBase {
         break
       }
       applyWindowScheme(UInt32(scheme))
-    case 10...15, 53, 83, 105, 110, 111: sharing.apply(self, kind, arg)
+    case 10...15, 53, 83, 105, 110, 111, 132, 133: sharing.apply(self, kind, arg)
     case 112, 113: motionCommand(self, kind, arg)
+    case 122...129: canvasCommand(self, kind, arg)
     case 106: flashIndicators(self, arg)
     case 16...52, 54...56, 100...101, Float.leastNormalMagnitude.bitPattern...:
       reveal.apply(self, arg, kind)
@@ -672,7 +700,8 @@ final class SessionView: SessionViewBase {
     case 80...85: videoSeek.apply(self, kind, arg)
     case 86...89, 103: frameCommands.apply(self, kind, arg)
     case 3: blurMacNode(activeFocusedMacNodeId())
-    default: applyMacWindowCommand(self, kind, arg)
+    default:
+      if !applyFilePreview(self, kind, arg) { applyMacWindowCommand(self, kind, arg) }
     }
   }
 
@@ -724,16 +753,30 @@ final class SessionView: SessionViewBase {
   func responderChanged(in owner: NSWindow) {
     guard macInputWindow(self) === owner else { return }
     let next = activeFocusedMacNodeId()
-    // Fields schedule their own blur when editing ends. Leave it pending until
-    // the next input or focus delivery, even when the window becomes responder.
+    // Toolbar search can install its editor directly, without calling the field's focus delegate.
+    if macFocusPairs, let next, let search = appSearchField(self, next) {
+      let left = flushPendingFocusOut(to: next)
+      // The blur handler can move the search field back into the page.
+      guard appSearchField(self, next) === search else { return }
+      deliverMacNodeFocus(next, focused: true, other: left)
+      return
+    }
+    // AppKit can focus the window on its way to the toolbar editor. Keep the visit until
+    // the gain or the end of the turn, just as for a field that ends editing.
     if let previous = fieldFocus, previous.node != next,
       snapshot?.node(previous.node)?.kind != SceneKind.field.rawValue
     {
-      fieldFocus?.ending = true
-      flushPendingFocusOut()
+      if macFocusPairs {
+        if next == nil { noteFieldBlur(previous.node) }
+      } else {
+        fieldFocus?.ending = true
+        flushPendingFocusOut()
+      }
     }
+    // A button without a listener can still be the origin of the next move.
     guard let next, let node = snapshot?.node(next), node.kind != SceneKind.field.rawValue,
-      node.flags & (SceneFlag.fieldFocus | SceneFlag.fieldBlur) != 0, ownsMacFocus(next)
+      macFocusPairs || node.flags & (SceneFlag.fieldFocus | SceneFlag.fieldBlur) != 0,
+      ownsMacFocus(next)
     else { return }
     // A covered route keeps its logical visit. Resume tracking its eventual exit.
     if routeRoots.restores(node) {
@@ -743,11 +786,12 @@ final class SessionView: SessionViewBase {
     }
   }
 
-  func deliverMacNodeFocus(_ nodeId: UInt32, focused: Bool) {
+  func deliverMacNodeFocus(_ nodeId: UInt32, focused: Bool, other: String = "") {
+    var other = other
     // A field may call back inside makeFirstResponder, before the window returns.
     if macFocusEvents && focused, let previous = fieldFocus, previous.node != nodeId {
       fieldFocus?.ending = true
-      flushPendingFocusOut()
+      other = flushPendingFocusOut(to: nodeId)
     }
     guard let session, let snapshot, let node = snapshot.node(nodeId) else { return }
     let allowed = acceptsMacEditor(node, snapshot)
@@ -757,7 +801,7 @@ final class SessionView: SessionViewBase {
       let same = fieldFocus?.node == nodeId && fieldFocus?.generation == node.generation
       if focused {
         guard allowed, !same else { return }
-        if (macFocusEvents || node.flags & SceneFlag.fieldPolicy != 0)
+        if !macFocusPairs && (macFocusEvents || node.flags & SceneFlag.fieldPolicy != 0)
           && node.flags & (SceneFlag.fieldFocus | SceneFlag.fieldBlur) == 0
         {
           return
@@ -779,15 +823,13 @@ final class SessionView: SessionViewBase {
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
     let wire: UInt32 = focused ? 4 : 5
-    var related = ""
-    if !focused, let next = activeFocusedMacNodeId(), next != nodeId, let row = snapshot.node(next)
-    {
-      related = "\(next) \(row.generation)"
+    if macFocusPairs, !focused, other.isEmpty, let next = activeFocusedMacNodeId(), next != nodeId {
+      other = focusWire(next)
     }
     let posted =
       macFocusEvents && macOrderedKeys
-      ? shortcutInput.postFocus(session, target, snapshot, wire, related)
-      : postAppNativeEvent(session, target, wire, related, snapshot)
+      ? shortcutInput.postFocus(session, target, snapshot, wire, other)
+      : postAppNativeEvent(session, target, wire, other, snapshot)
     if posted || !macCoreOffMain { take() }
   }
 
@@ -917,7 +959,12 @@ final class SessionView: SessionViewBase {
     }
     if ProcessInfo.processInfo.arguments.contains("--exact-exit-after-probe") {
       // Ending the app as usual saves its state first. AppKit then exits with 0.
-      if !missed.isEmpty { atexit { _exit(1) } }
+      if !missed.isEmpty {
+        atexit {
+          fflush(nil)
+          _exit(1)
+        }
+      }
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
         // Dismiss any active foreground modal sheet before terminating so NSApp.terminate cannot stall.
         if let win = self.window { for sheet in win.sheets { win.endSheet(sheet) } }
@@ -1044,43 +1091,9 @@ final class SessionView: SessionViewBase {
     return anyWorldFound && allWorldsCaptured && macWorldSnapshotSupported()
   }
 
-  /// The mounted element with this testId. The page of another tab and the page under the top one
-  /// stay mounted, so the element that is easiest to reach comes first.
-  func nodeByTestId(_ tid: String) -> UInt32? {
-    guard macosHasTestIdentifiers, let snapshot else { return nil }
-    // A box that only lays out has no view. It gives way to a control with the same testId.
-    let ranks = testIds.filter { $0.value == tid }.keys.map {
-      ($0, (reach($0), views[$0] == nil ? 1 : 0, snapshot.place($0) ?? .max))
-    }
-    return ranks.min { $0.1 < $1.1 }?.0
-  }
-
-  /// 0 for an element in the open, 1 behind an open dialog or in a closed one, and 2 in another
-  /// tab, under another page or not displayed.
-  private func reach(_ id: UInt32) -> Int {
-    guard let snapshot, let node = snapshot.node(id) else { return 2 }
-    var reach = snapshot.inert(id) ? 1 : 0
-    var at = Int64(id)
-    while let key = UInt32(exactly: at) {
-      if routeRoots.hides(key) { return 2 }
-      // A native bar or menu can show a command that the page does not.
-      if snapshot.displayNone(key), !hasCommandLayout(node, in: snapshot) { return 2 }
-      if macosHasDialogs, isClosedAppDialog(self, key, snapshot) { reach = 1 }
-      at = snapshot.parent(key)
-    }
-    return reach
-  }
-
-  /// The element that a step of a script takes, or why there is none.
-  func stepTarget(_ tid: String) -> (id: UInt32?, refusal: String) {
-    guard let id = nodeByTestId(tid) else {
-      return (nil, "No element with this testId is mounted.")
-    }
-    guard reach(id) < 2 else {
-      let places = "in another tab, under another page or not displayed"
-      return (nil, "The element with this testId is out of sight: \(places).")
-    }
-    return (id, "")
+  /// AppKit can leave the key window empty while the person works in another app.
+  var commandWindow: ExactWindow? {
+    (NSApp.keyWindow ?? NSApp.mainWindow ?? window) as? ExactWindow
   }
 
   // A worker can accept a post and later drop the edit. Check the displayed target first.
@@ -1440,4 +1453,11 @@ final class SessionView: SessionViewBase {
   }
 }
 
+@inline(__always) private func canvasCommand(_: some NSView, _: UInt32, _: UInt32) {}
 @inline(__always) private func motionCommand(_: some NSView, _: UInt32, _: UInt32) {}
+
+@inline(__always) private func retryNativeSlotOffers<T>(_: T) {}
+
+@inline(__always) private func restartWindow<T>(_: some NSView, _: T) -> Bool { false }
+
+@MainActor private func macPointerLook<T>(_: T, _: NSEvent) {}

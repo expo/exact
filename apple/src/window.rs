@@ -457,7 +457,12 @@ fn prepare_window(
 pub use exact_core_engine::HostCommand;
 
 /// The bytes of a text, four to a word of the first kind, then their count in the last.
-#[cfg(any(exact_mac_text_export, exact_document_commands))]
+#[cfg(any(
+    not(exact_core_product),
+    exact_mac_text_export,
+    exact_document_commands,
+    exact_canvas_capture
+))]
 fn text_words(parts: &mut Vec<(u32, u32)>, kinds: RangeInclusive<u32>, text: &str) {
     parts.reserve(text.len().div_ceil(4) + 1);
     for chunk in text.as_bytes().chunks(4) {
@@ -495,6 +500,14 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         (57, receiver)
     };
     let first = match command {
+        #[cfg(any(not(exact_core_product), exact_canvas_capture))]
+        HostCommand::CaptureCanvas(node, capture) => {
+            text_words(&mut parts, 128..=129, &capture.path);
+            match capture.clip {
+                Some(clip) => fixed(122..=126, node, &clip),
+                None => (127, node),
+            }
+        }
         #[cfg(any(not(exact_core_product), exact_share_results))]
         HostCommand::ShareTicket(ticket) => {
             fixed(110..=111, ticket as u32, &[(ticket >> 32) as u32])
@@ -519,9 +532,22 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::FloatVideo(Some(node)) => (84, node),
         #[cfg(any(not(exact_core_product), exact_video_picture))]
         HostCommand::FloatVideo(None) => (85, 0),
+        #[cfg(any(not(exact_core_product), exact_restart_session))]
+        HostCommand::RestartSession(url) => {
+            parts.extend(url.chars().map(|c| (115, u32::from(c))));
+            (114, parts.len() as u32)
+        }
         HostCommand::OpenUrl(url) => encode_url(&mut parts, &url, 0, false),
         #[cfg(any(not(exact_core_product), exact_url_results))]
         HostCommand::UrlResult { id, url, query } => encode_url(&mut parts, &url, id, query),
+        #[cfg(exact_show_file)]
+        HostCommand::ShowFile(file) => {
+            let (path, title) = *file;
+            parts.extend(path.chars().map(|c| (119, u32::from(c))));
+            parts.extend(title.chars().map(|c| (120, u32::from(c))));
+            parts.push((121, 0));
+            (118, 0)
+        }
         #[cfg(exact_mac_text_export)]
         HostCommand::TextExport(token, request) => {
             let (name, text) = *request;
@@ -597,7 +623,10 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::FocusWindow => (5, 0),
         HostCommand::HideWindow => (6, 0),
         HostCommand::CloseWindow => (99, 0),
-        HostCommand::SetWindowOpacity(bits) => (7, bits),
+        HostCommand::SetWindowAlwaysOnTop(on) => (116, on.into()),
+        HostCommand::SetWindowIgnoreMouseEvents(on) => (117, on.into()),
+        HostCommand::SetWindowOpacity(bits, 0) => (7, bits),
+        HostCommand::SetWindowOpacity(bits, ms) => fixed(130..=131, ms, &[bits]),
         HostCommand::Fullscreen(on) => (8, u32::from(on)),
         // Kind 9 releases a worker shortcut. Keep the full node id in the second word.
         HostCommand::Reveal(node, position) => {
@@ -886,8 +915,7 @@ macro_rules! window_entries {
         }
 
         /// The arguments that a shown canvas passes its surface, readable until the next call.
-        /// `pans` gets the scrolls that stay with the page: 1 for left and right, plus 2 for up
-        /// and down.
+        /// `pans` gives the page one bit each for left, right, up and down.
         ///
         /// # Safety
         /// The session is exclusive. Non-null output pointers are writable.
@@ -899,14 +927,16 @@ macro_rules! window_entries {
             generation: u32,
             len: *mut usize,
             pans: *mut u32,
+            view: *mut c_void,
+            colour: extern "C" fn(*mut c_void, u32) -> u64,
         ) -> *const u8 {
             let s = &mut *raw.cast::<$session>();
             #[cfg(exact_core_product)]
             let shown = s.engine().ok().map_or((None, None), |loaded| {
                 let engine = &loaded.engine;
                 (
-                    engine.surface_args(node, generation),
-                    engine.surface_pans(node, generation),
+                    engine.apple_surface_args(node, generation, |role| colour(view, role)),
+                    engine.surface_pan_directions(node, generation),
                 )
             });
             #[cfg(not(exact_core_product))]

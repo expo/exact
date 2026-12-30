@@ -90,6 +90,8 @@ pub(crate) mod copies;
 mod incoming;
 #[cfg(feature = "player")]
 pub(super) mod playback;
+#[cfg(feature = "outside")]
+mod preview;
 #[cfg(feature = "text-export")]
 pub(crate) mod save;
 #[cfg(feature = "player")]
@@ -395,9 +397,22 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let bar = app.program.bar.clone().filter(|_| app.framed());
     #[cfg(feature = "tray")]
     let bar = bar.map(|menus| bar::Bar::attach(hwnd, menus)).transpose()?;
+    #[cfg(feature = "resident")]
+    let launcher_hidden = resident::starts_hidden(&app);
+    #[cfg(feature = "resident")]
+    let hidden = launcher_hidden;
+    #[cfg(feature = "login-item")]
+    let hidden = hidden || (app.program.tray.is_some() && crate::launched_at_login());
+    #[cfg(not(feature = "resident"))]
+    let hidden = false;
     #[cfg(feature = "shell")]
-    if let Some(shell) = &app.shell {
-        shell.open(hwnd)?;
+    let maximized = match &app.shell {
+        Some(shell) => shell.open(hwnd)?,
+        None => false,
+    };
+    #[cfg(feature = "shell")]
+    if maximized && !hidden {
+        ShowWindow(hwnd, SW_SHOWMAXIMIZED);
     }
     #[cfg(feature = "shell")]
     let place = app.shell.as_ref().and_then(|s| s.kept());
@@ -511,6 +526,15 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         targets: targets.clone(),
         tx,
     });
+    #[cfg(feature = "resident")]
+    if hidden {
+        // Consume SW_HIDE before a second start can reach the port. At login a
+        // different startup command could make the first ShowWindow show the window.
+        if launcher_hidden {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+        port.targets.look.kept.hide(maximized);
+    }
     SetLastError(0);
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, &*port as *const Port as isize);
     if GetLastError() != 0 {
@@ -534,12 +558,15 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let _theme = theme::watch(targets.clone(), sender.clone().unwrap());
     #[cfg(feature = "appearance")]
     let _look = targets.look.watch(hwnd);
+    #[cfg(feature = "dialog-blur")]
+    let _effects = (!cfg!(feature = "uniform")
+        && exact_core_plan::backdrops::has_blur(app.program.app.plan()))
+    .then(|| appearance::EffectWatch::watch(hwnd, &targets.look));
     #[cfg(feature = "appearance")]
     let dpi = targets.look.dpi(hwnd);
     #[cfg(not(feature = "appearance"))]
     let dpi = GetDpiForWindow(hwnd);
-    // A window restored to its maximized place is visible already.
-    if IsWindowVisible(hwnd) == 0 {
+    if !hidden && IsWindowVisible(hwnd) == 0 {
         ShowWindow(hwnd, SW_SHOWNORMAL);
     }
     let worker = thread::Builder::new()
@@ -599,6 +626,9 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     };
     #[cfg(feature = "player")]
     drop(panel);
+    // Leave the saved maximized placement alone if the window never came up.
+    #[cfg(feature = "resident")]
+    let place = place.filter(|_| !port.targets.look.kept.maximize());
     #[cfg(feature = "shell")]
     if let Some(file) = &place {
         #[cfg(feature = "resident")]
@@ -652,6 +682,13 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     let sender = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Port;
     if sender.is_null() {
         return DefWindowProcW(hwnd, message, wparam, lparam);
+    }
+    #[cfg(feature = "clipboard-image")]
+    if hwnd == (*sender).hwnd
+        && (matches!(message, WM_KILLFOCUS | WM_CLOSE | WM_ENDSESSION)
+            || message == WM_ACTIVATE && wparam as u32 & 0xffff == WA_INACTIVE)
+    {
+        crate::clipboard::lost_focus(windows::Win32::Foundation::HWND(hwnd));
     }
     #[cfg(feature = "hints")]
     if hwnd == (*sender).hwnd {
@@ -818,7 +855,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             let outside = false;
             let output = pending.take();
             drop(pending);
-            match output.filter(|_| outside || foreground()) {
+            match output.and_then(|write| write.for_window(outside || foreground())) {
                 Some(copies::Output::Copy(text)) => {
                     let owner = windows::Win32::Foundation::HWND(hwnd);
                     let text = std::iter::once(text.as_str());
@@ -828,6 +865,8 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 }
                 #[cfg(feature = "outside")]
                 Some(copies::Output::Open(address)) => shell::browse(address),
+                #[cfg(feature = "outside")]
+                Some(copies::Output::Preview(launch)) => launch(),
                 None => (),
             }
             return 0;
@@ -861,6 +900,19 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             PostQuitMessage(2);
         }
     };
+    #[cfg(feature = "dialog-blur")]
+    if hwnd == (*sender).hwnd {
+        if let Some(result) =
+            targets
+                .look
+                .blur
+                .message(message, wparam, lparam, appearance::read_effects, || {
+                    post(Input::EffectsChanged)
+                })
+        {
+            return result;
+        }
+    }
     #[cfg(feature = "appearance")]
     if hwnd == (*sender).hwnd && targets.look.message(message, wparam) {
         post(Input::Tick);

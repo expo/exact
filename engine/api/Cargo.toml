@@ -10,6 +10,8 @@ default = []
 context-input = []
 intersect-input = []
 contact-input = []
+# The end of a motion that an action awaits, from a host in the engine's process.
+motion-results = []
 
 [dependencies]
 exact-core = { path = "../core" }
@@ -19,7 +21,7 @@ exact-location = { path = "../../location" }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)', 'cfg(exact_core_product)', 'cfg(exact_canvas_draw)', 'cfg(exact_canvas_field_events)', 'cfg(exact_native)', 'cfg(exact_geometry_observers)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_mac_margins)', 'cfg(exact_core_no_std)', 'cfg(exact_core_product)', 'cfg(exact_canvas_draw)', 'cfg(exact_canvas_field_events)', 'cfg(exact_native)', 'cfg(exact_geometry_observers)'] }
 
 [dev-dependencies]
 exact-session = { path = "../../session" }

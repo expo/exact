@@ -102,10 +102,9 @@ pub(crate) fn check_video(
         match PropId::from_wire(b.id) {
             Some(Disablepictureinpicture) => continue,
             Some(StartTime | EndTime) => continue,
-            Some(Alpha | Poster) if host == AndroidCanvas => continue,
+            Some(Alpha) if host == AndroidCanvas => continue,
             Some(
-                Poster
-                | Preload
+                Preload
                 | Alpha
                 | Crossorigin
                 | Controlslist
@@ -135,12 +134,11 @@ pub(crate) fn check_video(
 #[cfg(not(exact_core_product))]
 pub fn video_repair(key: &str) -> Option<alloc::string::String> {
     let name = key.strip_prefix("video.")?;
-    let instead = if name == "poster" {
-        " Lay an `image` over it, and hide the image when `play` arrives."
-    } else {
-        ""
-    };
-    Some(alloc::format!("Remove `{name}` from the video.{instead}"))
+    Some(alloc::format!("Remove `{name}` from the video."))
+}
+
+pub fn video_start(plan: &Plan) -> bool {
+    crate::binds_property(plan, PropId::VideoStart)
 }
 
 /// Whether a video shows a picture before it plays.

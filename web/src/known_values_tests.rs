@@ -133,7 +133,7 @@ component Dot(size: string, open: bool):
     ] {
         assert!(!script.contains(absent), "{absent}: {script}");
     }
-    assert_eq!(script.matches("equal(s0,\"W\")").count(), 1, "{script}");
+    assert_eq!(script.matches("s0===\"W\"").count(), 1, "{script}");
 }
 
 /// Reading through a derived value or leaving out a side never changes what an expression gives.

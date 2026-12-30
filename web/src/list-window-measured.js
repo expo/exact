@@ -16,14 +16,20 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   const tree=new Map(),pending=new Map(),dirty=new Set();/*fresh{*/const fresh=new Set();/*}else{*//*}fresh*/
   state.markKeys=positions=>{/*section-gaps{*/rerendered=true;/*}else{*//*}section-gaps*//*measured-end{*/if(positions.length){state.a=null;state.y=port.scrollTop;}/*}else{*//*}measured-end*/for(const i of positions)dirty.add(i);};
   const reset=()=>{invalid=true;pending.clear();/*measured-end{*/state.a=null;/*}else{*//*}measured-end*/queue();};
-  state.resize=entries=>{
+  state.resize=entries=>{/*shares{*/
+    let reflow=false;/*}else{*//*}shares*/
     for(const {target:slot,contentRect:{width:next,height}} of entries){
       if(slot===/*direct-width{*//*document-port{*/rail/*}else{*/port/*}document-port*//*}else{*/widthTarget/*}direct-width*/){
         /*window-kept{*/if((heights.width??next)!==next)reset();
         if(!invalid)heights.width=next;
         /*}else{*/if(width!==undefined&&width!==next)reset();/*}window-kept*/
-        width=next;
-      }else if(slot.parentElement===rail){
+        width=next;/*shares{*/
+        // Lay the pages out again in the frame that has the new width.
+        if(state.share){
+          if(state.wide!==undefined&&state.wide!==box.width){reset();reflow=true;}
+          state.wide=box.width;
+        }/*}else{*//*}shares*/
+      }else if(slot.parentElement===rail/*exact{*/&&!state.exact/*}else{*//*}exact*/){
         const key=slot.firstElementChild?.dataset.k;
         if(key===undefined||!(height>0||slot.getClientRects().length))continue;
         /*window-image{*/if(waiting){
@@ -38,7 +44,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
         pending.set(key,height/*sections{*/-(state.sectionInset&&slot.dataset.sectionPos==='1'?state.sectionInset:0)/*}else{*//*}sections*//*section-gaps{*/+closing(key,slot,height)/*}else{*//*}section-gaps*/);
       }
     }
-    return !invalid&&pending.size>0;
+    return /*shares{*/reflow||/*}else{*//*}shares*/!invalid&&pending.size>0;
   };
   const measure=slot=>{observer.unobserve(slot);observer.observe(slot);};
   /*window-image{*/
@@ -212,7 +218,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     if(anchor&&(anchor.k!==key||anchor.y!==y||!state.keys.has(key)))anchor=undefined;
     let changed=invalid;
     if(invalid){
-      if(actual>=0&&y>0&&state.keys.has(key))anchor??={k:key,d,y};
+      if(/*exact{*/!state.exact&&/*}else{*//*}exact*/actual>=0&&y>0&&state.keys.has(key))anchor??={k:key,d,y};
       invalid=false;
       tree.clear();/*fresh{*/fresh.clear();/*}else{*//*}fresh*//*across{*/
       heights.gap=state.gap;/*}else{*//*}across*//*window-kept{*/
@@ -268,7 +274,9 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
       recheck.delete(key);/*}else{*//*}row-content*/
     }
     pending.clear();/*row-content{*/
-    for(const key of recheck)changed=verify(key,next,rendered)||changed;/*}else{*//*}row-content*/
+    for(const key of recheck)changed=verify(key,next,rendered)||changed;/*}else{*//*}row-content*//*exact{*/
+    // The rail makes room before the offset is restored.
+    if(state.exact&&changed)state.publish(state.offsetAt(rows.length),true);/*}else{*//*}exact*/
     /*section-headers{*/if(state.sectionHeader>=0){
       // Commit the opening inset with the index. It can change even when the ordinary height is unchanged.
       const inset=lacking(rows[0]?.key);
@@ -310,7 +318,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     // Use the accepted position because the browser can clamp or round the write.
     /*measured-end{*/state.y=port.scrollTop;/*}else{*//*}measured-end*/if(anchor)anchor.y=/*measured-end{*/state.y/*}else{*/port.scrollTop/*}measured-end*/;
   };
-  state.measured=key=>/*fresh{*/fresh/*}else{*/heights/*}fresh*/.has(key);
+  state.measured=key=>/*exact{*/state.exact||/*}else{*//*}exact*//*fresh{*/fresh/*}else{*/heights/*}fresh*/.has(key);
   // Empty rows touching either edge stay mounted so a new image can give them height.
   state.empty=i=>/*across{*/{const h=heights.get(rows[i].key);return h===null||h===0&&!state.gap;}/*}else{*/heights.get(rows[i].key)===0/*}across*/;
   /*measured-end{*/state.near=(h,m,c)=>{/*work{*/const work=node.windowRowWork,key=c?'endChecks':'endPins';work[key]=(work[key]??0)+1;/*}else{*//*}work*/const a=state.a;return a?.h===h&&a.n>a.o+h+m&&a.n<=a.x+h+m&&a.n;};/*}else{*//*}measured-end*/state.observer=observer;

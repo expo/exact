@@ -1,6 +1,22 @@
+#if EXACT_UPDATE_REFUSALS
+  private typealias DeliveryReport = DeliveryHost.Snapshot
+  extension DeliveryHost.Snapshot {
+    fileprivate static let failed = DeliveryHost.Snapshot(status: .failed, refusal: ("", 0))
+    fileprivate var code: ExactDeliveryStatus {
+      var report = ExactDeliveryStatus()
+      report.code = status.code
+      report.sequence = refusal.1
+      withUnsafeMutableBytes(of: &report.reason) { $0.copyBytes(from: refusal.0.utf8) }
+      return report
+    }
+  }
+#else
+  private typealias DeliveryReport = DeliveryHost.CheckStatus
+#endif
+
 @MainActor
 private func publishCheck(
-  _ view: SessionView, _ status: DeliveryHost.CheckStatus, _ sequence: UInt64, _ staged: Bool
+  _ view: SessionView, _ status: DeliveryReport, _ sequence: UInt64, _ staged: Bool
 ) {
   guard let session = view.session else { return }
   if deliveryChecked(session, status.code, sequence, staged) {

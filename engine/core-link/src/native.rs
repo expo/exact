@@ -178,7 +178,7 @@ const fn android_unit<const ROWS: u32, const PREVIEW: bool>(
     base: super::StyleUnit,
 ) -> super::StyleUnit {
     super::StyleUnit {
-        parse: super::style::android,
+        parse: super::open_colours::android,
         paint: Some(&const { super::links::loader_paint::<ROWS, PREVIEW>().picture_filters() }),
         ..base
     }
@@ -222,16 +222,31 @@ pub(super) fn product_styles(
     }
 }
 
-pub(super) fn math_source(d: &super::Declaration) -> Option<super::style::math::Source> {
-    if let super::Declaration::Set(super::StyleValue::Math(id)) = d {
-        Some(super::style::math::Source::Dimension(*id))
-    } else {
-        None
-    }
+/// The calculations of a declaration: one, or the two axes of a `translate`.
+pub(super) fn math_sources(d: &super::Declaration) -> Vec<super::style::math::Source> {
+    let ids: &[u32] = match d {
+        super::Declaration::Set(super::StyleValue::Math(id)) => std::slice::from_ref(id),
+        super::Declaration::Paint(op) => match &op.value {
+            super::paint::PaintValue::Math(ids) => ids,
+            _ => &[],
+        },
+        _ => &[],
+    };
+    ids.iter()
+        .map(|&id| super::style::math::Source::Dimension(id))
+        .collect()
 }
 
-pub(super) fn named_reader(named: bool, lengths: bool, body: bool, scalar: bool) -> &'static str {
+pub(super) fn named_reader(
+    named: bool,
+    scaled: bool,
+    lengths: bool,
+    body: bool,
+    scalar: bool,
+) -> &'static str {
     match (named, lengths, body) {
+        (_, true, _) if scaled => "named: Some(exact_core::style_ir::named::SCALED_WITH_LENGTHS), ",
+        (_, false, _) if scaled => "named: Some(exact_core::style_ir::named::SCALED_STYLES), ",
         (true, true, _) => "named: Some(exact_core::style_ir::named::WITH_LENGTHS), ",
         (false, true, _) => "named: Some(exact_core::style_ir::named::LENGTHS_ONLY), ",
         (true, false, _) => "named: Some(exact_core_plan::NAMED_STYLES), ",
@@ -327,13 +342,21 @@ pub fn enable_plan_updates(links: &mut String) {
     }
     for marker in [
         FAMILY_HEADINGS,
+        SWIPE_GROUPS,
         INLINE_SIDES,
         GRID_ROWS,
         ITEM_ORDER,
         SAFE_ALIGNMENT,
         FIXED_BOXES,
+        OUT_OF_FLOW,
+        DIALOG_ROWS,
+        LAYOUT_READS,
+        LEAF_REFRESH,
+        NATIVE_SLOTS,
         TEXT_FIT,
         NUMERALS,
+        VIEW_TIMELINES,
+        KEYFRAME_WIRE,
         FACE_OPTIONS,
         TEXT_SIZE_LIMIT,
         DECORATION_INK,
@@ -350,6 +373,7 @@ pub fn enable_plan_updates(links: &mut String) {
         FILE_SIZES,
         ACCENT_ROLES,
         THEME_MODES,
+        VISIT_VISIBLE,
     ] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);
@@ -701,7 +725,10 @@ pub fn admit_ios_product(
     sites: &mut ProductGaps,
 ) -> Result<Admission, String> {
     let links = DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios);
-    let links = super::split_readers(links, archive == IosArchive::Account);
+    let mut links = super::split_readers(links, archive == IosArchive::Account);
+    if archive == IosArchive::Standalone {
+        links.native = Some(&super::NativeTables::UIKIT_WINDOW);
+    }
     admit_product(
         plan,
         AdmissionHost::UIKit,
@@ -730,6 +757,19 @@ pub(super) fn admit_product(
         sites.calculations.extend(length_refusals(plan, links));
     }
     let host = target.presenter();
+    if !matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+        && plan.bindings.iter().any(exact_core_plan::scales_font(plan))
+    {
+        return Err(
+            "Only iOS and macOS support `-exact-scaled()`. Use `font-size=20` for a fixed size."
+                .into(),
+        );
+    }
+    if host == AdmissionHost::UIKit {
+        sites
+            .calculations
+            .extend(crate::appkit::uikit_vertical_refusals(plan));
+    }
     let providers = provider_mask(host, plan);
     links.property_mask |= providers;
     if with_images {
@@ -936,7 +976,8 @@ const LENGTH_REPAIR: &str = "Use a pixel length such as `24px`, or choose betwee
 /// Check the same whole values and live templates that the product emits.
 /// A reader serves every node with the same property and written bit.
 pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = PresenterRefusal> {
-    use super::style::{is_length, lowers, open_lengths, Missing};
+    use super::open_lengths::{lowers, open_lengths, Missing};
+    use super::style::is_length;
     use exact_kernel_style::style::calc::math_function;
     let _batch = super::style::theme_batch::enter(p);
     let by_platform = p.resources.iter().any(|row| {
@@ -1170,10 +1211,62 @@ pub use android::{
 pub const MOTION_REPAIR: &str = "Remove `motion(transition=\"none\")` from this entry. The web, Android, iOS and macOS skip the transitions of one update. Here, bind `transition` to a state that each action sets, as in `transition=(still ? \"none\" : \"opacity 200ms ease\")`.";
 
 /// What an app can do where the host does not say when a motion ends.
-pub const MOTION_THEN_REPAIR: &str = "Remove `motion(…, then=…)` from this entry. The web and standalone iOS and macOS apps report when motion ends. Here, call the action directly if it can run before the motion ends.";
+pub const MOTION_THEN_REPAIR: &str = "Remove `motion(…, then=…)` from this entry. The web, Android, Linux and standalone iOS and macOS apps report when motion ends. Here, call the action directly if it can run before the motion ends.";
 
 /// What an app can do where the host does not report `compositionstart`.
 pub const COMPOSITION_START_REPAIR: &str = "Only the web, iOS, macOS and Android report `compositionstart`. Linux runs `input` only after a composition ends, so it needs no flag.";
+
+// A list owns the complete layer transform. A separate keyframe track cannot
+// scale or turn it about the same pivot, even when both use the same clock.
+fn check_apple_lists(p: &Plan, mac: bool) -> Result<(), String> {
+    use exact_core_plan::{node_bindings, vocab::NodeType};
+    use exact_motion::Property::{Rotate, Scale, Translate};
+    if !crate::plan_uses_box_lists(p) {
+        return Ok(());
+    }
+    for node in p.nodes.iter() {
+        let Some(kind) = NodeType::from_wire(node.node_type) else {
+            continue;
+        };
+        if kind.svg_tag().is_some() {
+            continue;
+        }
+        let rest = node_bindings(p, &node).any(|b| b.is_style(StyleId::Transform));
+        let mut listed = rest;
+        let mut conflict = false;
+        for b in node_bindings(p, &node)
+            .filter(|b| b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation))
+        {
+            let _ = exact_core_plan::binding_closed_values(p, &b, |v| {
+                let Some(animations) = v
+                    .as_str()
+                    .and_then(|s| exact_core_plan::paint::named_animations(p, s.trim()))
+                else {
+                    return Some(());
+                };
+                let frames = animations.0.iter().flat_map(|a| a.keyframes.0.iter());
+                let list = rest || frames.clone().any(|f| f.transform.is_some());
+                listed |= list;
+                conflict |= list
+                    && frames
+                        .flat_map(|f| &f.values)
+                        .any(|(property, _)| matches!(property, Rotate | Scale | Translate));
+                Some(())
+            });
+        }
+        if conflict {
+            return Err("On iOS and macOS a `transform` list cannot share a layer with `translate`, `rotate` or `scale` keyframes. Animate those properties on a surrounding `box`.".into());
+        }
+        if mac
+            && listed
+            && !matches!(kind, NodeType::View | NodeType::Pressable)
+            && !exact_core_plan::button(p, &node)
+        {
+            return Err("On macOS, put the `transform` list or its animation on a surrounding `box` so presses follow the drawing.".into());
+        }
+    }
+    Ok(())
+}
 
 /// Check that the selected native target can present every admitted style and control.
 pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Result<(), String> {
@@ -1187,6 +1280,16 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         host,
         Some(AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas)
     );
+    if matches!(
+        host,
+        Some(AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)
+    ) && crate::animates_list(p)
+    {
+        return Err("A transform list in native keyframes needs the Apple presenter. Use translate, rotate and scale.".into());
+    }
+    if let Some(apple @ (AdmissionHost::UIKit | AdmissionHost::AppKit)) = host {
+        check_apple_lists(p, apple == AdmissionHost::AppKit)?;
+    }
     let reason = if !composes && super::plan_uses_composition_end(p) {
         "This host cannot report compositionend. Use submit on a single-line input."
     } else if !composes && super::plan_uses_composition_start(p) {

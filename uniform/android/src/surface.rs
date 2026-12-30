@@ -1,5 +1,6 @@
 //! What a view shows as tiles: the page, a dialog or a box that moves. One GPU queue draws them all.
 use crate::{
+    pace::Due,
     screen::{Screen, Shown},
     view::log,
 };
@@ -44,7 +45,8 @@ const IDLE: usize = 4;
 /// After how many refreshes the window system has shown a frame, and no longer reads its textures. A
 /// window has at most four buffers, so one is free by then that a later frame has replaced.
 const READ: u64 = 6;
-const MANIFEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/page.shader"));
+/// The compiled shaders.
+pub const MANIFEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/page.shader"));
 
 unsafe extern "C" {
     // It takes any numbers. The last is how much later than others this thread runs.
@@ -111,12 +113,12 @@ impl Cache {
     }
 }
 
-/// The buffer of the window that a frame draws, the frame that it had before, and from when the window
-/// shows it.
+/// The buffer of the window that a frame draws, the frame that it had before, and when the window shows
+/// it.
 struct Showing {
     texture: u32,
     after: Option<u64>,
-    due: i64,
+    due: Due,
 }
 
 /// The window's buffers: their size, and the texture of each with the last frame that it showed, the
@@ -299,7 +301,7 @@ impl Gpu {
             // SAFETY: The host names a file in the app's own directory for compiled code, and only
             // `Cache::save` writes it.
             let device = unsafe {
-                VulkanDevice::with_trusted_pipeline_cache(Capabilities::default(), &kept.bytes)
+                VulkanDevice::with_trusted_pipeline_cache(Capabilities::BASE_INSTANCE, &kept.bytes)
             };
             let mut device =
                 device.and_then(|mut device| device.register_manifest(MANIFEST).map(|()| device));
@@ -329,7 +331,7 @@ impl Gpu {
         };
         // Compiled now, as the first frame of the page is to come.
         let mut frame = ends([].into_iter());
-        Renderer::make(&mut frame, page, Format::Rgba8Unorm, KIT);
+        Renderer::make(&mut frame, page, Format::Rgba8Unorm, KIT, false);
         gpu.copier.create(&mut frame);
         gpu.give(frame, vec![]);
         Ok(gpu)
@@ -364,6 +366,12 @@ impl Gpu {
         self.window.is_some()
     }
 
+    /// Whether the window system shows the last whole frame that it was given.
+    pub fn is_shown(&self) -> bool {
+        let given = self.window.as_ref().filter(|(_, given)| *given > 0);
+        self.ring.is_some() && given.is_some_and(|(shown, given)| shown.is_past(given - 1))
+    }
+
     /// Whether the thread has two frames that it has not done, so that one more would only wait.
     pub fn is_behind(&mut self) -> bool {
         self.done() + 2 < self.given
@@ -377,9 +385,9 @@ impl Gpu {
         }
     }
 
-    /// Draws a frame in the window's next buffer and shows it from `due` on, as [`Screen::show`] does. The
-    /// window system has a frame that is due at once, for 0, when this returns.
-    pub fn show(&mut self, whole: Whole, size: Size, due: i64) {
+    /// Draws a frame in the window's next buffer and shows it as [`Screen::show`] does. The window system
+    /// has a frame that is due at once when this returns.
+    pub fn show(&mut self, whole: Whole, size: Size, due: Due) {
         let sides = [size.width, size.height];
         if self.ring.as_ref().is_none_or(|ring| ring.sides != sides) {
             self.end_ring();
@@ -420,7 +428,7 @@ impl Gpu {
                 due,
             }),
         );
-        if due == 0 {
+        if due.from == 0 {
             self.finish();
         }
     }
@@ -511,7 +519,11 @@ impl Gpu {
         let first = FIRST + self.surfaces * RANGE;
         self.surfaces += 1;
         Surface {
-            tiles: Tiles::new(Renderer::new(self.shader, Format::Rgba8Unorm, first).with(KIT)),
+            tiles: Tiles::new(
+                Renderer::new(self.shader, Format::Rgba8Unorm, first)
+                    .with(KIT)
+                    .on(Capabilities::BASE_INSTANCE),
+            ),
             changed: true,
             read: None,
             lowered: None,

@@ -3,10 +3,24 @@
 use super::*;
 use exact_scene::{Revision, Side};
 
+/// Where the update of a motion is.
+#[cfg(feature = "motion-results")]
+#[derive(Clone, Copy, PartialEq)]
+enum Update {
+    /// It has no revision, so it starts nothing.
+    Still,
+    /// The host has its revision and has yet to show it.
+    InFlight,
+    Shown,
+}
+
 pub(super) struct Motion {
     ticket: u32,
     node: u32,
     generation: u32,
+    /// Until the host has asked with `take_awaited_motions`.
+    #[cfg(feature = "motion-results")]
+    awaited: Option<Update>,
     /// The id of a card that this update removed, and the parent that shows its exit.
     exit: Option<(String, Option<u32>)>,
     /// The last later revision that changed the element.
@@ -45,6 +59,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 {
     /// A removed card has no id in the new projection. Keep the id and the parent of each exit
     /// owner until the commands of the revision that removes it have resolved.
+    #[cfg(not(exact_native))]
+    pub(super) fn remember_exits(&mut self) {
+        use exact_core_plan::{presentation, vocab::StyleId};
+        let Some(session) = self.session.as_ref().filter(|_| self.view.awaits_exits) else {
+            return;
+        };
+        let scene = self.view.scene.snapshot();
+        let exits = self
+            .command_targets()
+            .into_iter()
+            .filter_map(|(id, target)| {
+                let exit = session.mounted_style(target.slot, StyleId::ExitAnimation)?;
+                let exit = presentation::transition_text(&exit)?;
+                (target.unique && exit != "none")
+                    .then(|| (id, target.node, scene.parent(target.node)))
+            });
+        self.window.motion_exits = exits.collect();
+    }
+
+    #[cfg(exact_native)]
     pub(super) fn remember_exits(&mut self) {
         let Some(session) = &self.session else {
             return;
@@ -90,12 +124,81 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Motion {
                 ticket,
                 node,
+                #[cfg(feature = "motion-results")]
+                awaited: Some(Update::Still),
                 generation: item.map_or(0, |item| item.node.generation),
                 exit: (node != 0 && item.is_none()).then(exit),
                 changed: 0,
             }
         });
         self.window.motions.extend(motions);
+    }
+
+    /// The ticket and the element of each motion that an action awaits since the last call. The
+    /// host has shown the revision that starts it, and a later one can already be in flight.
+    /// Element 0 plays nothing.
+    #[cfg(feature = "motion-results")]
+    pub fn take_awaited_motions(&mut self) -> Vec<(u32, u32)> {
+        // No revision resolves an action that changes nothing.
+        let mut pending = self.window.pending_host_commands.iter();
+        if !self.view.status.in_flight()
+            && pending.any(|c| matches!(c, crate::HostCommand::AwaitMotion(..)))
+        {
+            self.resolve_host_commands();
+        }
+        let motions = self.window.motions.iter_mut();
+        let asked = motions.filter_map(|m| {
+            let update = m.awaited.take_if(|update| *update != Update::InFlight)?;
+            Some((m.ticket, if update == Update::Shown { m.node } else { 0 }))
+        });
+        asked.collect()
+    }
+
+    /// The host takes a revision, and with it the motions that the turn awaits.
+    #[cfg(feature = "motion-results")]
+    pub(super) fn start_motions(&mut self) {
+        self.move_motions(Update::Still, Update::InFlight);
+    }
+
+    /// The host shows the revision in flight.
+    #[cfg(feature = "motion-results")]
+    pub(super) fn show_motions(&mut self) {
+        self.move_motions(Update::InFlight, Update::Shown);
+    }
+
+    #[cfg(feature = "motion-results")]
+    fn move_motions(&mut self, from: Update, to: Update) {
+        let motions = self.window.motions.iter_mut();
+        for update in motions.filter_map(|m| m.awaited.as_mut()) {
+            if *update == from {
+                *update = to;
+            }
+        }
+    }
+
+    /// The rows of this scene leave out the styles that move a box, so note the awaited elements
+    /// that have an edit.
+    #[cfg(not(exact_native))]
+    pub(super) fn note_moving_edits(&mut self, revision: u64) {
+        let Some(session) = self
+            .session
+            .as_ref()
+            .filter(|_| !self.window.motions.is_empty())
+        else {
+            return;
+        };
+        for slot in session.style_reader().pending_edit_ids() {
+            let node = self.view.numbers.held(slot);
+            let motions = self.window.motions.iter_mut();
+            for motion in motions.filter(|m| Some(m.node) == node && m.exit.is_none()) {
+                // This revision is the one that starts the motion.
+                #[cfg(feature = "motion-results")]
+                if motion.awaited == Some(Update::Still) {
+                    continue;
+                }
+                motion.changed = revision;
+            }
+        }
     }
 
     /// Note which awaited elements a new revision changes or removes.
@@ -137,6 +240,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Forget the tickets of a revision that the host refused. It never saw them.
     pub(super) fn drop_motions(&mut self, shown: Acknowledgement) {
+        #[cfg(feature = "motion-results")]
+        for motion in self
+            .window
+            .motions
+            .extract_if(.., |m| m.awaited == Some(Update::InFlight))
+        {
+            if let Some(session) = &mut self.session {
+                session.forget_motion(motion.ticket);
+            }
+        }
         let flight = self.window.in_flight_host_commands.as_ref();
         for command in flight.filter(|f| f.0 == shown).map_or(&[][..], |f| &f.1) {
             if let HostCommand::AwaitMotion(ticket, _) = *command {

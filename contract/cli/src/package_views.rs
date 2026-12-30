@@ -513,6 +513,7 @@ pub(crate) fn local(
         let mut bound = views(&interface, package, package, &Value::Null)
             .map_err(|e| e.message)?
             .remove(0);
+        bound.declared.slot = view.slot;
         bound.declared.required = required;
         bound.declared.defaults = value["defaults"].as_object().cloned().unwrap_or_default();
         exported.push((name.clone(), bound));

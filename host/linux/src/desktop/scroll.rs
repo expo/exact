@@ -8,8 +8,12 @@ mod action_tests;
 #[path = "scroll/fixed_tests.rs"]
 mod fixed_tests;
 #[cfg(all(test, feature = "context-menus"))]
+#[path = "scroll/keyed_tests.rs"]
+pub(super) mod keyed_tests;
+#[cfg(all(test, feature = "context-menus"))]
 mod point_tests;
 pub(super) mod surface;
+use crate::host::reveal::{Align, Edge, RowAim};
 use exact_engine_api::ScrollPosition;
 use gtk4::{Adjustment, Overlay, ScrolledWindow, Viewport};
 
@@ -882,7 +886,17 @@ fn fit(port: &Viewport, axis: &Adjustment, start: f32, end: f32) {
     axis.set_value(next);
 }
 
+/// The adjustment data that holds the tick callback of its last glide.
+const GLIDE: &str = "exact-glide";
+
+/// End a fling or a glide of a port.
 fn stop_kinetic(port: &Viewport) {
+    for axis in port.hadjustment().into_iter().chain(port.vadjustment()) {
+        // SAFETY: only `glide` sets this key, with this type.
+        if let Some(glide) = unsafe { axis.steal_data::<gtk4::TickCallbackId>(GLIDE) } {
+            glide.remove();
+        }
+    }
     if let Some(window) = port
         .parent()
         .and_downcast::<ScrolledWindow>()
@@ -902,6 +916,94 @@ pub(super) fn scroll_by(port: &ScrolledWindow, delta: [f32; 2]) {
     for (axis, by) in [port.hadjustment(), port.vadjustment()].iter().zip(delta) {
         axis.set_value(axis.value() + f64::from(by));
     }
+}
+
+/// Move a list as little as shows a row, then the scrollers around the list. The live offset can
+/// differ from the last one that the engine heard.
+pub(super) fn scroll_within(port: &ScrolledWindow, aim: RowAim) {
+    let Some(view) = port.child().and_downcast::<Viewport>() else {
+        return;
+    };
+    stop_kinetic(&view);
+    let axis = port.vadjustment();
+    let [least, greatest] = aim.within.map(f64::from_bits);
+    axis.set_value(axis.value().clamp(least, greatest));
+    let shown = |edge| (f64::from_bits(edge) - axis.value()).clamp(0., axis.page_size()) as f32;
+    let [top, bottom] = aim.row.map(shown);
+    let row = graphene::Rect::new(0., top, view.width() as f32, bottom - top);
+    align_area(view.upcast(), row, aim.around);
+}
+
+/// Scroll each viewport around a widget to where `how` puts the widget.
+pub(super) fn align(widget: &Widget, how: Align) {
+    if let Some(area) = widget.compute_bounds(widget) {
+        align_area(widget.clone(), area, how);
+    }
+}
+
+fn align_area(mut child: Widget, mut area: graphene::Rect, how: Align) {
+    let mut next = child.parent();
+    while let Some(parent) = next {
+        next = parent.parent();
+        let Ok(port) = parent.downcast::<Viewport>() else {
+            continue;
+        };
+        let axes = port.hadjustment().zip(port.vadjustment());
+        let place = |doc| child.compute_point(&doc, &area.top_left());
+        let Some(((across, down), at)) = axes.zip(port.child().and_then(place)) else {
+            return;
+        };
+        stop_kinetic(&port);
+        // Scroll one axis, and return the part of the area that then shows in the port.
+        let rest = |axis: &Adjustment, start: f32, length: f32, edge: Edge| {
+            let (start, length) = (f64::from(start), f64::from(length));
+            let page = axis.page_size();
+            let most = (axis.upper() - page).max(0.);
+            let to = edge.rest([start, start + length - page], axis.value());
+            let to = to.clamp(0., most);
+            if how.smooth {
+                glide(&port, axis, to);
+            } else {
+                axis.set_value(to);
+            }
+            [start - to, start - to + length].map(|edge| edge.clamp(0., page) as f32)
+        };
+        let [top, bottom] = rest(&down, at.y(), area.height(), how.block);
+        let inline = how.across(port.direction() == gtk4::TextDirection::Rtl);
+        let [left, right] = rest(&across, at.x(), area.width(), inline);
+        area = graphene::Rect::new(left, top, right - left, bottom - top);
+        child = port.upcast();
+    }
+}
+
+/// Move an axis over a quarter of a second. Any other move of the axis ends this one.
+fn glide(port: &Viewport, axis: &Adjustment, to: f64) {
+    const LENGTH: f64 = 250_000.;
+    let from = axis.value();
+    if from == to || !port.is_mapped() || !port.settings().is_gtk_enable_animations() {
+        return axis.set_value(to);
+    }
+    let moved = axis.clone();
+    let (last, start) = (Cell::new(from), Cell::new(None));
+    let glide = port.add_tick_callback(move |_, clock| {
+        let axis = &moved;
+        if axis.value() != last.get() {
+            return glib::ControlFlow::Break;
+        }
+        let now = clock.frame_time();
+        let begun = start.get().unwrap_or(now);
+        start.set(Some(begun));
+        let part = ((now - begun) as f64 / LENGTH).min(1.);
+        axis.set_value(from + (to - from) * (1. - (1. - part).powi(3)));
+        last.set(axis.value());
+        if part < 1. {
+            glib::ControlFlow::Continue
+        } else {
+            glib::ControlFlow::Break
+        }
+    });
+    // SAFETY: `stop_kinetic` reads this key with the same type.
+    unsafe { axis.set_data(GLIDE, glide) };
 }
 
 pub(super) fn reveal(widget: &Widget, focus: bool) {

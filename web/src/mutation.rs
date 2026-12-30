@@ -128,7 +128,10 @@ pub(crate) fn script(
         .leaving
         .set(crate::leaving::held(cap_plan, media));
     let instances = selection::instances(cap_plan, authored);
-    let instance_slots = crate::routes::InstanceSlots::select(plan, development, instances)?;
+    let mut instance_slots = crate::routes::InstanceSlots::select(plan, development, instances)?;
+    // A task's mount retires as state of its own does.
+    instance_slots.ordinary |=
+        instances && crate::component_factories::mounts_tasks(plan, &instance_slots);
     let flat = selection::flat(plan, census, cold);
     plan.facts.flat_view.set(flat);
     let reached = slots(plan);
@@ -194,7 +197,6 @@ pub(crate) fn script(
         drag.script(&mut js);
     }
     let launch = !page.request_head.sources.is_empty();
-    page.cold.launch = launch;
     let routed = crate::routes::activated(plan, development);
     let standalone =
         routed && local && !development && selection::standalone(authored.unwrap_or(plan), census);
@@ -431,7 +433,6 @@ pub(crate) fn script(
     js.push_str("];const k='';");
     if crate::routes::joined(plan) {
         js.push_str("const items=[];");
-        js.push_if(crate::expr::indexed(plan), "const indices=[];");
     }
     let guards = routed && !plan.route_guards.is_empty();
     if guards {
@@ -522,6 +523,7 @@ pub(crate) fn script(
         bare,
         direct,
         app_mutations,
+        copies: crate::commands::orders_sent_copies(plan),
         misfit: crate::resource::sources::misfit(plan),
         account: crate::admission::auth::declared(plan),
         modules: !plan.modules.is_empty(),
@@ -635,7 +637,7 @@ pub(crate) fn script(
         (shaped, offsets, focus, development),
     );
     let viewport_lists = crate::viewport_list::enabled(plan);
-    // The viewport patch leaves every child without a key in place, the sheet included.
+    // The viewport scan excludes fragment stylesheets from row removal.
     let sheet = census.fragment.is_some() && !viewport_lists;
     let ordered = root_only
         && plan.facts.fixed_buttons.get().is_none()
@@ -712,8 +714,9 @@ pub(crate) fn script(
             }
         }
     }
+    let symbols = f.live_rows.borrow().symbols;
     if routed && !adoption.is_empty() && !variable_address {
-        adoption = crate::viewport_list::adopt_own_site(adoption, development)?;
+        adoption = crate::viewport_list::adopt_own_site(adoption, development, symbols)?;
     }
     let mut runtime = crate::control_emission::parts(&runtime, &[("adoption", &adoption)])?;
     let cooperative = fast_adopt && platform && data_module;
@@ -787,7 +790,8 @@ pub(crate) fn script(
     }
     // Register derives read only by stream callbacks before selecting the caches to retire.
     let callbacks = crate::live_replies::stream_callbacks(plan, census);
-    let tools = crate::webmcp::runtime(plan)?;
+    let tools = crate::routes::covered::opened(plan).to_owned() + &crate::webmcp::runtime(plan)?;
+    let module_events = crate::modules::events(plan)?;
     if f.binding_graph.get() {
         js.push_str(&crate::bindings::cache_runtime(
             plan,
@@ -813,6 +817,7 @@ pub(crate) fn script(
     }
     js.push_str(&crate::app_data::esm::runtime(plan));
     js.push_str(&crate::world::runtime(plan, development));
+    js.push_str(&module_events);
     js.push_str(&crate::modules::runtime(plan, census));
     js.push_str(&crate::motion::runtime(plan));
     js.push_str(&crate::media::runtime(plan, page.cold));
@@ -846,7 +851,7 @@ pub(crate) fn script(
     let mut definitions = String::new();
     if has_derives {
         definitions.push_str(equality);
-        definitions.push_str(&crate::derive::runtime(scoped, journal, root_only));
+        definitions.push_str(&crate::derive::for_page(plan, scoped, journal, root_only));
         plan.facts
             .derive_functions
             .borrow()
@@ -948,7 +953,7 @@ pub(crate) fn script(
             row_hooks.after_patch,
         )?;
     }
-    dom = First::compare(&first, plan.facts.replies.patch(dom, cold_patch)?)?;
+    dom = First::compare(&first, plan.facts.replies.patch(dom, cold_patch)?, symbols)?;
     if let Some(rebind) = row_hooks.rebind.take() {
         page.region_edits
             .push(Edit::at(head.len(), &row_hooks.binding, rebind));
@@ -1005,6 +1010,7 @@ pub(crate) fn script(
     js.push_str(&dom);
     js.push_str(&row_hooks.listeners);
     if census.list_windows.enabled() {
+        let scoped_ids = crate::projection::nodes::scoped_ids(plan);
         let mut windows = crate::list_window::runtime(
             development,
             // Kept heights serve a restore. A page with only `manual` boxes has none.
@@ -1029,7 +1035,8 @@ pub(crate) fn script(
             (
                 crate::bindings::scoped(plan),
                 crate::resource::repeat_keys_qualified(plan, instances, census),
-                crate::projection::nodes::scoped_ids(plan),
+                scoped_ids,
+                scoped_ids && crate::projection::props::idref::shared_suffix(plan),
             ),
         )?;
         crate::list_window::wire_recycling(&mut windows, plan, census, page.boot.rows)?;
@@ -1090,6 +1097,7 @@ pub(crate) fn script(
             (routed, root_only, reply_cause),
         )?;
     }
+    crate::routes::covered::wire(plan, &mut js)?;
     // Instance gates, keys and delays are read before the view commits (`clock-instances.js`).
     js.push_if(!plan.component_def_timers.is_empty(), "const timedCommit=commitView;commitView=(...args)=>{const staged=clockStage();timedCommit(...args);clockStaged=staged;};");
     js.push_if(drawing && delivery, "const drawCommit=commitView;commitView=(...args)=>{const n=drawBatch.length;try{drawCommit(...args);}catch(e){drawBatch.length=n;throw e;}finishDraw();};");
@@ -1181,7 +1189,7 @@ pub(crate) fn script(
         let bytes = &census.publication_work.activation_bytes;
         bytes.set(bytes.get() + activation.len());
     }
-    page.activation = activation;
+    page.activation = activation.into();
     page.control_hooks = Some(controls);
     if !detached && !data_module {
         page.shape_data = shapes.data();

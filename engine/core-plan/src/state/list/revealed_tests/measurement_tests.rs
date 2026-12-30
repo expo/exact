@@ -113,7 +113,7 @@ fn mac_nearest_reveal_keeps_the_clip_covered_when_selection_reverses() {
     for row in (1..=30).chain((22..30).rev()) {
         let key = Value::Number(f64::from(row));
         s.action(ActionsId(0), core::slice::from_ref(&key)).unwrap();
-        s.reveal_row("threads", &key, "nearest", None, None, false)
+        s.reveal_row("threads", &key, ["nearest"; 2], None, None, false)
             .unwrap()
             .unwrap();
         drain(&mut s);
@@ -147,7 +147,7 @@ fn mac_nearest_reveal_preserves_the_reader_across_inbox_edits() {
     let select = |s: &mut Session, key, padding, delivered| {
         let args = [key, padding, delivered].map(Value::Number);
         s.action(ActionsId(0), &args).unwrap();
-        s.reveal_row("threads", &args[0], "nearest", None, None, false)
+        s.reveal_row("threads", &args[0], ["nearest"; 2], None, None, false)
             .unwrap()
             .unwrap();
         s.publish_list(id, PLACEMENT_PIXEL, false);

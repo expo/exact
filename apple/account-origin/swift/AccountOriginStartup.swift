@@ -62,6 +62,12 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
     var entries = AccountOriginEntries.linked(
       record: accountOriginRecord(), support: support, appId: Bundle.main.bundleIdentifier ?? "",
       viewport: (Float(area.width), Float(area.height), bodyFont), measure: measureText)
+    // Run before the window adapter replaces any of the views.
+    let pump = entries.pump
+    entries.pump = { [weak owner = deliveryOwner] origin in
+      guard let owner, let links = AccountLinks.of(owner) else { return pump(origin) }
+      return links.pump(origin, owner, pump)
+    }
     adapt(&entries)
     // The delivery manifests are read only as the origin begins, once the app is active.
     let plan = { [weak owner = deliveryOwner] () -> String in
@@ -82,7 +88,14 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
     pictures: ((AnyObject) -> Void)? = nil
   ) {
     remount { session.flatMap { self.shown($0, pictures: pictures) } }
-    mounted?.open(openingShortcut(self, url), launching: true)
+    guard let mounted else { return }
+    let resumed = AccountLinks.of(deliveryOwner)?.take(self)
+    let start = openingShortcut(self, resumed ?? url)
+    if location.isEmpty {
+      mounted.open(start, launching: true)
+    } else {
+      openLink(location, launching: true)
+    }
   }
 
   /// Shows another view, or none, after the mounted one, which hands the delivery host back first.
@@ -141,15 +154,49 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
     _ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions
   ) {
     guard let scene = scene as? UIWindowScene else { return }
-    connectShortcut(self, options)
+    let launch = (UIApplication.shared.delegate as? AppDelegate)?.takeLaunchURL()
+    let target =
+      options.urlContexts.first?.url.absoluteString
+      ?? options.userActivities.first?.webpageURL?.absoluteString ?? launch
+    location = target.flatMap { sceneLocation(self, $0, options.urlContexts.count) } ?? ""
+    if location.isEmpty { connectShortcut(self, options) }
     let window = UIWindow(windowScene: scene)
+    applyWindowAccent(window)
     window.rootViewController = self
     self.window = window
     window.makeKeyAndVisible()
   }
 
+  func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+    guard let url = contexts.first?.url,
+      let route = sceneLocation(self, url.absoluteString, contexts.count)
+    else { return }
+    openLink(route)
+  }
+
+  func scene(_ scene: UIScene, continue activity: NSUserActivity) {
+    if let url = activity.webpageURL { openLink(url.absoluteString) }
+  }
+
+  private func openLink(_ target: String, launching: Bool = false) {
+    guard let mounted else {
+      location = target
+      return
+    }
+    location = ""
+    mounted.open(target, launching: launching)
+    guard mounted.failure == nil, let place = linkedPage else { return }
+    AccountLinks.remember(self, place)
+  }
+
+  fileprivate var linkedPage: String? {
+    mounted?.session.map { session in stringBytes { exact_session_url(session, $0) } }
+  }
+
   // https://developer.apple.com/documentation/uikit/uiscenedelegate/scenediddisconnect(_:)
   func sceneDidDisconnect(_ scene: UIScene) {
+    _ = AccountLinks.of(deliveryOwner)?.take(self)
+    location = ""
     // The view goes before the origin it was made from.
     remount { nil }
     end()
@@ -160,6 +207,66 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
   func end() {
     host = nil
     closeOriginDelivery(deliveryOwner)
+  }
+}
+
+/// Only a link that is still on screen when the person signs in follows them into
+/// the new view. Each window keeps its own address until its first rows are ready.
+@MainActor
+private final class AccountLinks {
+  private static let key = unsafeBitCast(AccountLinks.self, to: UnsafeRawPointer.self)
+  private let pages = NSMapTable<AccountOriginStartup, NSString>.weakToStrongObjects()
+  private var awaitingRows = false
+
+  static func of(_ owner: NSObject) -> AccountLinks? {
+    objc_getAssociatedObject(owner, key) as? AccountLinks
+  }
+
+  static func remember(_ scene: AccountOriginStartup, _ place: String) {
+    let owner = scene.deliveryOwner
+    let links = of(owner) ?? AccountLinks()
+    guard !links.awaitingRows else { return }
+    links.pages.setObject(place as NSString, forKey: scene)
+    objc_setAssociatedObject(owner, key, links, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+
+  func take(_ scene: AccountOriginStartup) -> String? {
+    defer {
+      pages.removeObject(forKey: scene)
+      detachIfEmpty(scene.deliveryOwner)
+    }
+    return awaitingRows ? pages.object(forKey: scene) as String? : nil
+  }
+
+  private func detachIfEmpty(_ owner: NSObject) {
+    if pages.count == 0 {
+      objc_setAssociatedObject(owner, Self.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+  }
+
+  func pump(
+    _ origin: UnsafeMutableRawPointer, _ owner: NSObject, _ pump: (UnsafeMutableRawPointer) -> Bool
+  ) -> Bool {
+    // Only a signed-out page can cross sign-in. After the pump its engine may be gone.
+    if !awaitingRows {
+      guard exact_account_origin_login(origin) == 1 else {
+        objc_setAssociatedObject(owner, Self.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return pump(origin)
+      }
+      for case let scene as AccountOriginStartup in pages.keyEnumerator().allObjects
+      where scene.linkedPage != pages.object(forKey: scene) as String? {
+        pages.removeObject(forKey: scene)
+      }
+    }
+    let changed = pump(origin)
+    let login = exact_account_origin_login(origin)
+    if login == 2 {
+      awaitingRows = true
+    } else if awaitingRows || login != 1 {
+      pages.removeAllObjects()
+    }
+    detachIfEmpty(owner)
+    return changed
   }
 }
 

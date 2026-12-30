@@ -99,6 +99,8 @@ pub(super) fn inline_each(
     }
     let gate = if keyed_use {
         Gate::Keyed
+    } else if stack && routes::is_outlet_entry(var) {
+        Gate::Visit
     } else if stack || ctx.virtual_panel {
         Gate::Local
     } else {
@@ -415,16 +417,31 @@ pub(super) enum Gate {
     Keyed,
     Row,
     Panel,
+    /// One visit in an `outlet`.
+    Visit,
     Local,
 }
 
 /// Requests retain their separate placement rules for repeated calls.
 pub(super) fn keyed_mount(ctx: &Ctx<'_>) -> bool {
     ctx.gates.iter().any(|g| matches!(g, Gate::Keyed))
-        && !ctx
-            .gates
+        && !ctx.gates.iter().any(|g| {
+            matches!(
+                g,
+                Gate::Row | Gate::Visit | Gate::Local | Gate::Panel | Gate::Option
+            )
+        })
+}
+
+/// Whether a component here mounts once for each row or visit, in a frame of its own. A visit
+/// has its own entry on the stack, so what surrounds the `outlet` does not matter.
+pub(super) fn framed_row(ctx: &Ctx<'_>) -> bool {
+    let visit = ctx.gates.iter().rposition(|g| matches!(g, Gate::Visit));
+    let inside = &ctx.gates[visit.unwrap_or(0)..];
+    inside.iter().any(|g| matches!(g, Gate::Row | Gate::Visit))
+        && !inside
             .iter()
-            .any(|g| matches!(g, Gate::Row | Gate::Local | Gate::Panel | Gate::Option))
+            .any(|g| matches!(g, Gate::Local | Gate::Panel))
 }
 
 /// A fixed panel needs no gate. Other arms need a root expression.
@@ -478,7 +495,7 @@ pub(super) fn lift(
         shown
     } else {
         let message = if keyed_mount(ctx) {
-            format!("`{name}` owns a resource that cannot follow a component `key=`. Move the request to the parent and pass its value as a prop.")
+            format!("`{name}` owns a resource, so its call cannot have a `key=`. Without one, `{name}` keeps its state when its arguments change. To start it again for each item, put the call in a row of its own outside any `if`, as in `for id in [selected] key=id:`. An empty list shows nothing.")
         } else {
             format!("`{name}` cannot own a read here. Keep it mounted for the whole row of one nonvirtualized `for`, or declare the resource in the root and pass its value as a prop.")
         };
@@ -660,7 +677,7 @@ fn row_refusal(r: &ResourceDecl) -> Option<String> {
 
 /// A lifted action takes its captured props before any argument from the
 /// scheduler. Only actions with captures need a wrapper to supply them.
-fn callback(
+pub(super) fn callback(
     action: &str,
     at: crate::Span,
     subst: &BTreeMap<String, Expr>,
@@ -718,28 +735,46 @@ pub(super) fn lift_tasks(
     child: &mut Subst<'_, Expr>,
     span: crate::Span,
     routed: bool,
+    screen: bool,
     ctx: &mut Ctx<'_>,
 ) -> Option<Vec<Action>> {
     let shown = placement(ctx, span).filter(|_| !routed);
     let Some(shown) = shown else {
         let name = c.declared_name();
         let task = &c.tasks[0].name;
-        let in_row = !routed
-            && ctx
+        let page = ctx.route_entry.is_some();
+        let framed = match page {
+            true => framed_row(ctx),
+            false => ctx
                 .gates
                 .iter()
-                .any(|g| matches!(g, Gate::Row | Gate::Local));
-        let frame = match in_row && c.states.is_empty() {
-            true => format!(" Or declare a `state` in `{name}`, even one that nothing reads: each row then keeps its own tasks."),
-            false => String::new(),
+                .any(|g| matches!(g, Gate::Row | Gate::Local)),
         };
-        ctx.refuse(
-            "syntax-child-request-place",
-            format!(
-                "`{name}` owns task `{task}`. A root timer cannot reach state in a `for` row, an optional `match` arm, a repeated or conditional tab panel or a route screen. Declare the task and the state that it uses in the root, and pass them to `{name}` as props. A route screen takes them with `inject` (`contract vocab task`).{frame}"
-            ),
-            span,
-        );
+        let frame = if screen {
+            let mut remedy = String::new();
+            if c.states.is_empty() {
+                remedy.push_str(&format!(" Or, outside the web, declare a `state` in `{name}` to run tasks on this screen."));
+            }
+            if let Some((option, _, _)) = c.tasks.iter().flat_map(|t| &t.options).next() {
+                remedy.push_str(&format!(
+                    " To keep the task on this screen outside the web, remove `{option}=`."
+                ));
+            }
+            remedy
+        } else if !framed || !c.states.is_empty() {
+            String::new()
+        } else {
+            let (hosts, each) = match page {
+                true => (", outside the web,", "place"),
+                false => ("", "row"),
+            };
+            format!(" Or{hosts} declare a `state` in `{name}`, even one that nothing reads: each {each} then keeps its own tasks.")
+        };
+        let rule = match page {
+            true => format!("`{name}` owns task `{task}`, which cannot run on this route screen. Move the task and the state that it uses to the root component, `provide` them there and take them in `{name}` with `inject` (`contract vocab task`)."),
+            false => format!("`{name}` owns task `{task}`. A root timer cannot reach state in a `for` row, an optional `match` arm, a repeated or conditional tab panel or a route screen. Declare the task and the state that it uses in the root, and pass them to `{name}` as props. A route screen takes them with `inject` (`contract vocab task`)."),
+        };
+        ctx.refuse("syntax-child-request-place", rule + &frame, span);
         return None;
     };
     let mut wrappers = Vec::new();
@@ -840,15 +875,17 @@ pub(super) fn check_task_actions(
     if root.tasks.is_empty() {
         return;
     }
-    let framed: BTreeSet<_> = root
+    let states: BTreeSet<_> = root
         .states
         .iter()
         .zip(owners)
         .filter(|(_, owner)| matches!(owner, Owner::Arm { .. }))
         .map(|(s, _)| s.name.as_str())
-        .chain(arm_mutations(&root.mutations, requests).map(String::as_str))
         .collect();
-    if framed.is_empty() {
+    let mutations: BTreeSet<_> = arm_mutations(&root.mutations, requests)
+        .map(String::as_str)
+        .collect();
+    if states.is_empty() && mutations.is_empty() {
         return;
     }
     let actions: HashMap<_, _> = root.actions.iter().map(|a| (&a.name, a)).collect();
@@ -859,17 +896,27 @@ pub(super) fn check_task_actions(
         let mut names = BTreeSet::new();
         derives::stmt_reads(&action.body, &mut names);
         names.extend(action.effects().iter().map(|effect| effect.target));
-        if let Some(state) = names.intersection(&framed).next() {
-            let state = state.split('#').next().unwrap();
-            let task_name = task.name.split('#').next().unwrap();
-            errors.push(SyntaxError {
-                id: "syntax-child-request-state",
-                message: format!(
-                    "The action for task `{task_name}` uses `{state}` from an enclosing arm. Move `{state}` and the action outside the arm so the timer can reach them."
-                ),
-                span: task.span,
-            });
-        }
+        // Declaring the task beside a mutation does not make it reachable, so name a mutation first.
+        let mutation = names.intersection(&mutations).next();
+        let Some(used) = mutation.or_else(|| names.intersection(&states).next()) else {
+            continue;
+        };
+        let used = used.split('#').next().unwrap();
+        let task_name = task.name.split('#').next().unwrap();
+        let remedy = if mutation.is_some() {
+            format!("Move `{used}` and the action outside the arm so the timer can reach them.")
+        } else {
+            format!(
+                "Declare the task in the component that owns `{used}`, which then keeps its value while the arm is hidden. To start over each time the arm shows, also add `key=` to the call of that component."
+            )
+        };
+        errors.push(SyntaxError {
+            id: "syntax-child-request-state",
+            message: format!(
+                "The action for task `{task_name}` uses `{used}` from an enclosing arm. {remedy}"
+            ),
+            span: task.span,
+        });
     }
 }
 

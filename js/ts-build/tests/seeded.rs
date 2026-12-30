@@ -6,15 +6,16 @@
 use exact_js_admit::{admit_source, GrantedCapabilities, ModuleOrigin};
 use exact_js_prelude::check_forbidden_globals;
 use exact_js_ts_build::{
-    account_esm, admit_bundle_with_origins, build_with_output, build_with_public_env, define_args,
-    AdmitCounts, BuildMode, BuildRequest, BundleManifest, PublicEnv, Tools, TOOLS_DIR_ENV,
+    admit_bundle_with_origins, build_with_output, build_with_public_env, define_args, factory_esm,
+    AdmitCounts, BuildMode, BuildRequest, BundleManifest, Factory, PublicEnv, Tools, CHECKER_ENV,
+    TOOLS_DIR_ENV,
 };
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
 #[cfg(windows)]
 use std::os::windows::process::ExitStatusExt;
-use std::{cell::RefCell, env, fs, path::Path, process::Output, time::Instant};
+use std::{cell::RefCell, env, fs, path::Path, process::Command, process::Output, time::Instant};
 
 fn simple_sourcemap(sources: &[&str], line_source_indices: &[Option<usize>]) -> String {
     let mut mappings = String::new();
@@ -341,6 +342,50 @@ fn seeded_authored_strings_cannot_spoof_origin_or_intl() {
 }
 
 #[test]
+fn seeded_checker_variable_names_a_program_on_path() {
+    let driver = Path::new(env!("CARGO_BIN_EXE_exact-ts-build"));
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let suffix = env::consts::EXE_SUFFIX;
+    for tool in ["bin/esbuild", "lib/tsc"] {
+        let tool = dir.path().join(format!("{tool}{suffix}"));
+        fs::create_dir_all(tool.parent().unwrap()).unwrap();
+        fs::write(tool, b"").unwrap();
+    }
+    // The driver stands in for a Bun without `check`: it fails and prints only to stderr.
+    // Windows tools often report the suffix in capitals.
+    let name = format!("Bun{}", suffix.to_uppercase());
+    let programs = dir.path().join("programs");
+    fs::create_dir(&programs).unwrap();
+    fs::hard_link(driver, programs.join(&name)).unwrap();
+    let app = dir.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(app.join("app.ts"), "export const x = 1;\n").unwrap();
+    let request = dir.path().join("request.json");
+    let json = serde_json::json!({
+        "app_dir": app, "contract_dts": "", "sources": [], "dev": false, "skip_typecheck": false
+    });
+    fs::write(&request, json.to_string()).unwrap();
+
+    let run = |checker: &str| {
+        let out = Command::new(driver)
+            .env(TOOLS_DIR_ENV, dir.path())
+            .env(CHECKER_ENV, checker)
+            .env("PATH", &programs)
+            .stdin(fs::File::open(&request).unwrap())
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let found = run(&name);
+    assert!(found.contains("Bun 1.4.5 or later"), "{found}");
+    let missing = run("absent");
+    assert!(
+        missing.contains("no TypeScript checker at `absent`"),
+        "{missing}"
+    );
+}
+
+#[test]
 fn seeded_tools_missing_refusal_names_tool_directory() {
     let dir = tempfile::tempdir().unwrap();
     let err = Tools::resolve_in(dir.path()).unwrap_err();
@@ -389,7 +434,13 @@ fn seeded_a_tool_that_cannot_start_is_no_fault_of_the_app() {
         };
         build_with_output(&tools, &req, &|command| command.output()).unwrap_err()
     };
-    let account = account_esm(&tools, "app.ts", [("app.ts", &b"export {}"[..])], None);
+    let account = factory_esm(
+        &tools,
+        Factory::Login,
+        "app.ts",
+        [("app.ts", &b"export {}"[..])],
+        None,
+    );
     for (error, tool) in [
         (build(false), checker),
         (build(true), bundler),

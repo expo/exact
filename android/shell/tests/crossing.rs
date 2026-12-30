@@ -829,6 +829,32 @@ fn holder_can_report_surface_destroyed_after_activity_destroy() {
 }
 
 #[test]
+fn a_shake_needs_focus_and_leaves_room_for_the_releases_owed() {
+    let (main, mut frame) = ShellCrossing::<()>::new().split();
+    let shake = Input::Shake { at_ns: 3 };
+    assert!(!main.input(shake), "a shake before focus");
+    focus(&main);
+    frame.drain();
+    assert!(main.input(shake));
+    assert_eq!(frame.drain().inputs, [shake]);
+    let axis = Input::PadAxis(PadAxisSample {
+        device: 7,
+        axis: 0,
+        value: 0.75,
+        at_ns: 3,
+    });
+    assert!(main.input(axis));
+    while main.input(shake) {}
+    let still = Input::PadRemoved {
+        device: 7,
+        at_ns: 4,
+    };
+    assert!(main.input(still), "a shake took the removal's slot");
+    // The removal frees the axis's own release.
+    assert_eq!(frame.drain().inputs.len(), INPUT_CAPACITY - 1);
+}
+
+#[test]
 fn only_controllers_with_admitted_samples_can_spend_a_removal_slot() {
     let (main, mut frame) = ShellCrossing::<()>::new().split();
     focus(&main);

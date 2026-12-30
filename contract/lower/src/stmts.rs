@@ -754,6 +754,14 @@ impl Lowerer<'_> {
                     )?;
                 }
                 self.record_share_files(action, asm, files);
+                if name == "showFile" {
+                    if let (Some(path), Some(sites)) = (args[0], &mut self.sites) {
+                        sites.shown_files.insert(
+                            (action, asm.position() as usize),
+                            (path.span(), literal_path(path).cloned()),
+                        );
+                    }
+                }
                 if let (Some(preview), Some(sites)) = (preview, &mut self.sites) {
                     let call = (action, asm.position() as usize);
                     sites.share_previews.insert(call, preview.span());
@@ -899,6 +907,17 @@ impl Lowerer<'_> {
     }
 }
 
+fn literal_path(file: &Expr) -> Option<&String> {
+    match file {
+        Expr::Str(s, _) => Some(s),
+        Expr::Template(parts, _) => match parts.as_slice() {
+            [TemplatePart::Text(s)] => Some(s),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Only a list made entirely of picture references rules out an app file.
 fn share_paths(files: &Expr) -> Option<Vec<(Span, String)>> {
     let Expr::List(files, _) = files else {
@@ -907,15 +926,7 @@ fn share_paths(files: &Expr) -> Option<Vec<(Span, String)>> {
     let mut paths = Vec::new();
     let mut computed = false;
     for file in files {
-        let literal = match file {
-            Expr::Str(s, _) => Some(s),
-            Expr::Template(parts, _) => match parts.as_slice() {
-                [TemplatePart::Text(s)] => Some(s),
-                _ => None,
-            },
-            _ => None,
-        };
-        match literal {
+        match literal_path(file) {
             Some(s) if s.starts_with('#') => {}
             Some(s) => paths.push((file.span(), s.clone())),
             None => computed = true,

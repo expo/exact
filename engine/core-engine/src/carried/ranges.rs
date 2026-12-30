@@ -19,7 +19,7 @@ pub(in super::super) fn shown_range_value(
 }
 
 #[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
-fn range_number(set: &dyn Set, id: PropId) -> Option<f64> {
+pub(in super::super) fn range_number(set: &dyn Set, id: PropId) -> Option<f64> {
     match set.get(id as u16)? {
         Value::Str(s) => s.with_str(|t| t.trim().parse::<f64>().ok().filter(|n| n.is_finite())),
         _ => number(set, id),
@@ -176,7 +176,11 @@ pub(in super::super) fn form_control_row(
         #[cfg(any(not(exact_core_product), exact_file_input))]
         Kind::File => {
             let m = u32::from(properties.flag(PropId::Multiple as u16) == Some(true));
-            Some(FormControl::new(node, m << 5, 0., 0., 0., 0.))
+            let flags = m << 5;
+            #[cfg(any(not(exact_core_product), exact_file_folders))]
+            let flags = flags
+                | (u32::from(properties.flag(PropId::Webkitdirectory as u16) == Some(true)) << 9);
+            Some(FormControl::new(node, flags, 0., 0., 0., 0.))
         }
         #[cfg(any(not(exact_core_product), exact_date_input))]
         Kind::Date | Kind::Time | Kind::DateTimeLocal => {

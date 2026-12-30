@@ -127,6 +127,21 @@ component App:
       column max-width=860 align-self="center":
         text "Tools"
 ---
+== lower-fixed-text
+component App:
+  view:
+    column gap=8:
+      text "Opening times" font-size=22
+      text "Mon" font-size=16
+      text "Tue" font-size=16
+      text "Wed" font-size=16
+      text "Thu" font-size=16
+      text "Fri" font-size=16
+      text "Sat" font-size=16
+      text "Sun" font-size=16
+      text "Closed on public holidays" font-size=13
+      text "Call ahead" font-size=13
+---
 == lower-flex-on-block
 component App:
   view:
@@ -624,6 +639,14 @@ component A:
 component App:
   view:
     image "symbol:add" -exact-tint-color="light-dark(#123456,#abcdef)" alt="Add"
+---
+== lower-surface-unknown
+type Hud = { score: number }
+component App:
+  resource hud = exactSurface("wrold") as shape Hud
+  view:
+    canvas surface=world() width="100%" height="100%":
+      text `${hud.score}`
 ---
 == lower-symbol-unknown
 type Action = { label: string, icon: string }

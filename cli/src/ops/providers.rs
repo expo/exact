@@ -11,6 +11,18 @@ use std::{
     process::Command,
 };
 
+/// Whether the app chose the uniform renderer, which is in a program of its own
+/// (LLP 1172.023.007 D18 and D19).
+pub(super) fn uniform(root: &Path) -> Result<bool, String> {
+    Ok(contract::Manifest::read(root)?.json["renderer"] == "uniform")
+}
+
+/// The flags of a program with the uniform renderer: the engine lays the text out, and the scene
+/// keeps the pictures and vectors that the renderer reads. A host whose controls are the platform's
+/// adds `exact_native`. With it the engine leaves a press on a checkbox to the platform.
+pub(super) const UNIFORM_FLAGS: &str =
+    "--cfg exact_tier2_text --cfg exact_typography --cfg exact_canvas_images --cfg exact_vectors";
+
 /// The files of a generated program. It reads no others.
 #[derive(Clone, Default)]
 pub(super) struct Stage {
@@ -22,6 +34,25 @@ pub(super) struct Stage {
 }
 
 impl Stage {
+    pub fn app_icon(&mut self, schema: &ModuleSchema, host: &str) -> Result<(), String> {
+        let source = local::app_icon::DESKTOP;
+        let module = format!("use {host} as host;\n{source}");
+        self.files
+            .insert("src/fixed_icon.rs".into(), module.into_bytes());
+        self.files.insert(
+            "src/icon.json".into(),
+            serde_json::to_vec(schema).map_err(|e| e.to_string())?,
+        );
+        Ok(())
+    }
+
+    pub fn link_icon(&self, modules: &mut String, packages: &mut String) {
+        if self.files.contains_key("src/fixed_icon.rs") {
+            modules.push_str("mod fixed_icon;\n");
+            packages.push_str("fixed_icon::package(include_bytes!(\"icon.json\"))?, ");
+        }
+    }
+
     /// Put the app's `lib.rs` for `schema` beside its generated interface.
     pub fn add(
         &mut self,
@@ -64,13 +95,18 @@ impl Stage {
             Target::Windows => format!("Some({host}::window)"),
             _ => "None".into(),
         };
+        let file = format!("{:?}", library.file());
+        let file = if target == Target::Windows {
+            format!("&crate::library({file})?")
+        } else {
+            file
+        };
         let package = format!(
             r#"use {host}::Package;
 pub fn package() -> Result<Package, String> {{
-    Package::library(include_bytes!("schema.json"), {:?}, {}, {window})
+    Package::library(include_bytes!("schema.json"), {file}, {}, {window})
 }}
 "#,
-            library.file(),
             library.build
         );
         self.place(schema, vec![("mod.rs", package.into_bytes())])?;
@@ -153,7 +189,7 @@ impl Sdk<'_> {
         cargo: &Path,
         release: bool,
         (program, output): (&str, &Path),
-        configure: impl FnOnce(&mut Command),
+        configure: impl FnOnce(&mut Command, &Path, Option<&Path>) -> Result<(), String>,
     ) -> Result<(), String> {
         let host = self.host;
         let io = |e: std::io::Error| format!("{host} module SDK {}: {e}", self.root.display());
@@ -187,8 +223,9 @@ impl Sdk<'_> {
         let vendor = self
             .root
             .with_file_name(format!("{}-vendor", host.to_ascii_lowercase()));
-        if vendor.is_dir() {
-            let path = quoted(&vendor)?;
+        let vendor = vendor.is_dir().then_some(vendor.as_path());
+        if let Some(dir) = vendor {
+            let path = quoted(dir)?;
             cargo
                 .arg("--config")
                 .arg(r#"source.crates-io.replace-with="vendored""#)
@@ -202,7 +239,7 @@ impl Sdk<'_> {
         if release {
             cargo.arg("--release");
         }
-        configure(&mut cargo);
+        configure(&mut cargo, &target, vendor)?;
         let result = cargo
             .args(["--", "--emit=dep-info=inputs.d"])
             .output()

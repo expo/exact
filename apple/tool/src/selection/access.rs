@@ -21,8 +21,10 @@ pub(crate) fn accessibility_focus(plan: &Plan) -> bool {
 /// href without a role binding.
 pub fn accessibility(plan: &Plan) -> bool {
     hrefs(plan)
+        || exact_core_link::plan_uses_native_slots(plan)
         || accessibility_focus(plan)
         || accessibility_rows(plan, None)
+        || super::accessibility_hidden(plan)
         || exact_core_plan::presentation::has_swipe_groups(plan)
         || exact_core_plan::access_actions(plan)
         || exact_core_plan::list_rotors(plan)

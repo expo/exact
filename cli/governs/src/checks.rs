@@ -72,7 +72,8 @@ impl Workspace {
             .ok_or("the root Cargo.toml lists no workspace members")?;
         let mut packages = BTreeMap::new();
         for member in members.iter().filter_map(|m| m.as_str()) {
-            let dir = root.join(member);
+            // A class of one letter (`unifor[m]`) names one folder.
+            let dir = root.join(member.replace(['[', ']'], ""));
             let name =
                 package_name(&dir).ok_or(format!("member `{member}` has no package name"))?;
             packages.insert(name, dir);

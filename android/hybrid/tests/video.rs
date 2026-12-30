@@ -122,7 +122,7 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
             .lines()
             .filter_map(|path| path.rsplit('/').next())
             .filter(|name| {
-                ["App", "Image", "Media", "Playback"]
+                ["App", "Image", "Media", "Playback", "SourcePictures"]
                     .iter()
                     .any(|start| name.starts_with(start))
                     || name.ends_with("Host.kt")
@@ -288,7 +288,7 @@ component App
         .unwrap();
 
         // 1. Initial whole delta includes VideoMedia row in snapshot and EXVD tail.
-        let mut mirror = crate::wire::Mirror::default();
+        let mut mirror = crate::video::wire::Mirror::default();
         let d1 = session
             .take_and_acknowledge_delta()
             .expect("initial whole delta");
@@ -402,7 +402,7 @@ component App
         )
         .unwrap();
         let delta = session.take_and_acknowledge_delta().unwrap();
-        let tail = crate::wire::Mirror::default()
+        let tail = crate::video::wire::Mirror::default()
             .apply(&delta)
             .video
             .expect("EXVD tail");
@@ -433,7 +433,7 @@ component App
         )
         .unwrap();
         let delta = session.take_and_acknowledge_delta().unwrap();
-        let tail = crate::wire::Mirror::default()
+        let tail = crate::video::wire::Mirror::default()
             .apply(&delta)
             .video
             .expect("EXVD tail");
@@ -466,7 +466,10 @@ component App:
         )
         .unwrap();
         let frame = session.take_and_acknowledge_delta().unwrap();
-        let video = crate::wire::Mirror::default().apply(&frame).video.unwrap();
+        let video = crate::video::wire::Mirror::default()
+            .apply(&frame)
+            .video
+            .unwrap();
         let item = &video.upserts[0];
         assert_eq!(item.flags, 16 | 64 | 128);
         assert_eq!(
@@ -508,10 +511,10 @@ component App
             FixedMeasure,
         )
         .unwrap();
-        let mut mirror = crate::wire::Mirror::default();
+        let mut mirror = crate::video::wire::Mirror::default();
         let first = session.take_and_acknowledge_delta().unwrap();
         let videos = mirror.apply(&first).video.unwrap().upserts;
-        let seen = |mirror: &crate::wire::Mirror| {
+        let seen = |mirror: &crate::video::wire::Mirror| {
             videos
                 .iter()
                 .map(|video| {
@@ -578,7 +581,7 @@ component App
         let d1 = session
             .take_and_acknowledge_delta()
             .expect("initial whole delta");
-        let mut mirror = crate::wire::Mirror::default();
+        let mut mirror = crate::video::wire::Mirror::default();
         let tail1 = mirror.apply(&d1).video.expect("initial EXVD video tail");
         assert!(tail1.whole);
         assert_eq!(tail1.upserts.len(), 2);

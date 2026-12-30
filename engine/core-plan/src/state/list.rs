@@ -23,7 +23,7 @@ pub(in crate::state) mod forest;
 pub(crate) use forest::Windows;
 mod generations;
 mod invalidation;
-pub use feedback::WindowFeedback;
+pub use feedback::{ListName, WindowFeedback};
 use invalidation::EnclosingChange;
 mod nodes;
 mod place;
@@ -527,13 +527,18 @@ impl List {
         let parent = p.regions[site.region as usize]
             .parent
             .ok_or(Trap::Malformed { pc: 0 })?;
-        let options = Options::read(
+        let mut options = Options::read(
             p,
             parent,
             crate::AdmissionHost::CURRENT,
             crate::lists::Follow::Mount(program.bodies),
         )
         .map_err(|_| Trap::Malformed { pc: 0 })?;
+        options.read_policy(&site, p, scope)?;
+        if options.initial == 0 {
+            options.initial =
+                crate::vocab::float::ceil(512.0 / options.estimate).clamp(1.0, 16.0) as usize;
+        }
         let index = SizeIndex::new(options.estimate).map_err(corrupt)?;
         let placement = placement::Placement::new(&options);
         let mut list = List {
@@ -588,7 +593,6 @@ impl List {
         };
         #[cfg(all(target_os = "ios", exact_list_selection))]
         list.read_editing(p, scope)?;
-        list.read_policy(p, scope)?;
         list.replace(program, p, scope, false)?;
         list.fold();
         let window = list.children()?;
@@ -684,7 +688,14 @@ impl List {
                 || !r.reads.is_disjoint(changed)
                 || !writes.is_empty() && next.enclosing_reads(r.reads.iter().copied(), writes)
         }) {
-            next.read_policy(p, scope)?;
+            next.options.read_policy(&next.site, p, scope)?;
+            let follow = next.options.follow_end;
+            if placement::PLACES && follow != self.options.follow_end {
+                let gap = self
+                    .port
+                    .map(|(h, ..)| self.index.borrow().max_offset(h) - self.offset);
+                next.placement.planner.set_follow_end(follow, gap);
+            }
         }
         #[cfg(all(target_os = "ios", exact_list_selection))]
         next.read_editing(p, scope)?;
@@ -1242,6 +1253,8 @@ impl List {
         let selected = (!self.duplicates && self.subject.is_disjoint(changed))
             .then(|| program.forest()?.selected_keys(p, self.site.region, scope))
             .flatten();
+        #[cfg(exact_list_selection)]
+        let selected = selected.filter(|_| !self.bound_selection_changed(p, changed));
         for child in window {
             let prior = prior_mount(child);
             let held = prior.map(|at| &old.mounted[at]);

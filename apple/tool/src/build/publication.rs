@@ -58,7 +58,12 @@ pub(super) fn manifest_id(
     let bundle = exact_apple_stamp::plist::bundle_id_override(manifest);
     let declared = exact_apple_stamp::plist::declared_bundle_id(manifest);
     let id = match (action, declared) {
-        (BuildAction::LinkPath { .. } | BuildAction::LinkSimulatorApp, Some(id)) => id,
+        (_, Some(id)) if action.uses_app_id() => id,
+        (BuildAction::SignPath { .. }, None) => {
+            return Err(Failure::check(
+                "Set app.id to sign the app and its extensions.",
+            ));
+        }
         (BuildAction::LinkSimulatorApp, None) => {
             return Err(Failure::check(
                 "--manifest-id requires an explicit app.id in app.json",
@@ -216,7 +221,7 @@ impl Publication {
             || Output::claim(out),
             source,
             &self.data_app,
-            false,
+            prebuilt::Mode::Session,
             |_| Ok(()),
             Some(prebuilt::Edit {
                 previous: self,
@@ -267,7 +272,7 @@ pub(super) struct ProductNames {
 }
 
 impl ProductNames {
-    /// Derive `PRODUCT_NAME`, NFC Unicode XID Swift module name, and optional
+    /// Derive `PRODUCT_NAME`, the Swift module name, and optional
     /// `CFBundleDisplayName` for a linked Apple app. App-independent shared hosts
     /// (resident, `dev-device`, module-host, and reference builds) keep `"Hello"` and
     /// `"ExactHello"`.
@@ -286,11 +291,10 @@ impl ProductNames {
         let (display_key, declared) = exact_apple_stamp::plist::manifest_display_entry(manifest);
         exact_apple_stamp::plist::validate_plist_xml_string(display_key, declared)
             .map_err(crate::Failure::check)?;
-        let module = exact_apple_stamp::plist::product_module_name(&product);
         let display_name = (declared != product).then(|| declared.to_owned());
         Ok(Self {
             product,
-            module,
+            module: exact_apple_stamp::plist::APP_MODULE.into(),
             display_name,
         })
     }
@@ -441,6 +445,26 @@ fn extensions(bundle: &Path) -> [Extension; 3] {
             Entitlements::watch_app,
         ),
     ]
+}
+
+/// Only declarations selected for this link can authorize nested code.
+pub(super) fn declared_extensions(
+    app: &Entitlements,
+    manifest: &contract::Manifest,
+    share_reads_secrets: bool,
+) -> crate::sign::Extensions {
+    let mut extensions = BTreeMap::new();
+    if manifest.json.get("share_target").is_some() {
+        let mut share = app.share_extension(manifest);
+        if share_reads_secrets {
+            share.read_keychain_of(app);
+        }
+        extensions.insert(share_target::EXTENSION.into(), share);
+    }
+    if super::actor::has_widget_bundle(manifest) {
+        extensions.insert(widgets::EXTENSION.into(), app.widget_extension(manifest));
+    }
+    extensions
 }
 
 pub(super) fn signing_inputs(
@@ -771,16 +795,23 @@ pub(super) fn prepare_bundle(bundle: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Strip the linked executable, verify any exported provider hooks survive stripping,
-/// write `Info.plist`, ad-hoc sign simulator bundles, and record the product.
+pub(super) enum Signing<'a> {
+    Simulator,
+    External(DeviceSigning<'a>),
+    Development(Box<exact_apple_stamp::stamp::SignBundle>),
+}
+
+/// Sign only after stripping and writing the final Info.plist. Measure the signed product.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn finalize_bundle(
     out: &Path,
     bundle: PathBuf,
     executable: PathBuf,
     identifier: String,
     plist: &str,
-    device: Option<DeviceSigning<'_>>,
+    signing: Signing<'_>,
     exported_hooks: &[String],
+    app_code: Option<&app_code::Build<'_>>,
 ) -> Result<Product> {
     let exe = executable.display().to_string();
     // Bare `strip` removes global exports from an executable's dyld export trie.
@@ -792,10 +823,25 @@ pub(super) fn finalize_bundle(
     crate::run("xcrun", &strip)?;
     verify_stripped_exports(&executable, exported_hooks)?;
     fs::write(bundle.join("Info.plist"), plist)?;
-    if device.is_none() {
-        native_views::sign_frameworks(&bundle, "-", false)?;
-        sign_simulator(&bundle)?;
-    }
+    let device = match signing {
+        Signing::External(inputs) => Some(inputs),
+        Signing::Development(sign) => {
+            let name = executable
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or("missing app executable")?;
+            sign(&bundle, name).map_err(actor::signing_error)?;
+            None
+        }
+        Signing::Simulator => {
+            native_views::sign_frameworks(&bundle, "-", false)?;
+            sign_simulator(&bundle)?;
+            if let Some(code) = app_code {
+                code.bundle(&bundle).map_err(Failure::check)?;
+            }
+            None
+        }
+    };
     record_product(out, bundle, executable, identifier, device)
 }
 

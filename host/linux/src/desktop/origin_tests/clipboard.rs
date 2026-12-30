@@ -121,24 +121,30 @@ impl Drop for Notes {
 }
 
 /// What the window sends to the clipboard.
-struct Sent(mpsc::Receiver<Notice>);
+pub(in crate::desktop) struct Sent(mpsc::Receiver<Notice>);
 
 impl Sent {
-    fn connect(calls: &mut Services) -> Self {
+    pub fn connect(calls: &mut Services) -> Self {
         let (tell, notices) = mpsc::channel();
         calls.connect(Box::new(move |notice| tell.send(notice).is_ok()));
         calls.foreground.set(true);
         Self(notices)
     }
 
-    fn text(&self) -> String {
+    #[track_caller]
+    pub fn text(&self) -> String {
         let Notice::Write(_, text) = self.0.recv_timeout(LIMIT).unwrap() else {
             panic!("expected a text")
         };
         text
     }
 
-    fn call(&self, operation: &str) -> Presentation {
+    pub fn none(&self) -> bool {
+        self.0.try_recv().is_err()
+    }
+
+    #[track_caller]
+    pub fn call(&self, operation: &str) -> Presentation {
         let Notice::Read(request) = self.0.recv_timeout(LIMIT).unwrap() else {
             panic!("expected {operation}")
         };
@@ -185,7 +191,7 @@ fn refuses_the_timer_and_reads_for_a_press(notes: &mut Notes, sent: &Sent) {
     // The timer that this press starts writes a text and reads.
     notes.press("Paste later");
     notes.wait("Refused");
-    assert!(sent.0.try_recv().is_err());
+    assert!(sent.none());
 
     notes.press("Paste");
     let held = json!({"text": "Tea at noon"});
@@ -193,7 +199,7 @@ fn refuses_the_timer_and_reads_for_a_press(notes: &mut Notes, sent: &Sent) {
     notes.wait("Tea at noon");
 }
 
-/// What the build makes of an app.ts whose `share` calls `writeHtml`.
+/// What the build makes of [`share`].
 #[cfg(feature = "script")]
 const BUNDLE: &str = r#"
 const pending = new Map();
@@ -213,6 +219,16 @@ export function __exactLocalPump() {
 }
 "#;
 
+/// An app.ts whose `share` calls `writeHtml`, and its bundle.
+#[cfg(feature = "script")]
+pub(in crate::desktop) fn share() -> (String, String) {
+    let script = r#"import { writeHtml } from "{scope}/clipboard";
+export const share = (title: string): Promise<string> => writeHtml({ html: `<b>${title}</b>`, text: title });
+"#;
+    let named = |text: &str| text.replace("{scope}", "@exact");
+    (named(script), named(BUNDLE))
+}
+
 #[cfg(feature = "script")]
 #[test]
 fn app_ts_copies_beside_the_calls_of_its_collection() {
@@ -226,11 +242,8 @@ fn app_ts_copies_beside_the_calls_of_its_collection() {
     assert!(source.contains(call));
     let source = source.replace(call, r#"share("Tea")"#);
     std::fs::write(app.join("app.contract"), source.replace("writeHtml, ", "")).unwrap();
-    let script = r#"import { writeHtml } from "{scope}/clipboard";
-export const share = (title: string): Promise<string> => writeHtml({ html: `<b>${title}</b>`, text: title });
-"#;
-    std::fs::write(app.join("app.ts"), script.replace("{scope}", "@exact")).unwrap();
-    let bundle = BUNDLE.replace("{scope}", "@exact");
+    let (script, bundle) = share();
+    std::fs::write(app.join("app.ts"), script).unwrap();
     let module = exact_js_ibex_compile::compile_module("app.ts", &bundle).unwrap();
     let mut sent = None;
     let connect = |_: &Plan, calls: &mut Services| sent = Some(Sent::connect(calls));

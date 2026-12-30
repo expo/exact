@@ -14,10 +14,7 @@ use exact_module_schema::closure::{
     solve_closure, AppModulePlan, ArtifactKind, ArtifactPlan, EmbedMode, ResolvedClosure,
 };
 use exact_module_schema::codegen::generate_kotlin;
-use exact_module_schema::{
-    BundleContribution, DistributionProfile, ModuleSchema, SupportPredicate, Target,
-    SLICE_PREDICATE,
-};
+use exact_module_schema::{BundleContribution, DistributionProfile, ModuleSchema, Target};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -72,7 +69,11 @@ const SLICES: &[(&str, &str, Android)] = &[
         "apple",
         Refused("Sign in with Apple is not offered"),
     ),
-    ("@exact/sign-in", "google", Served("ExactSignIn.kt", &[])),
+    (
+        "@exact/sign-in",
+        "google",
+        Called("GoogleSignIn.kt", &[], &["signInWithGoogle"]),
+    ),
     (
         "@exact/local-auth",
         "core",
@@ -123,6 +124,11 @@ const SLICES: &[(&str, &str, Android)] = &[
         "@exact/notifications",
         "badge",
         Refused("Android has no call that sets the number on an icon"),
+    ),
+    (
+        "@exact/notifications",
+        "show",
+        Refused("iOS, macOS and the web report when a reminder appears"),
     ),
     (
         "@exact/notifications",
@@ -216,6 +222,11 @@ const SLICES: &[(&str, &str, Android)] = &[
         "@exact/clipboard",
         "image",
         Called("WriteImage.kt", &[], &[]),
+    ),
+    (
+        "@exact/clipboard",
+        "paste",
+        Refused("Use `readImage` on iOS and macOS"),
     ),
     ("@exact/keyboard", "core", Served("ExactKeyboard.kt", &[])),
     (

@@ -667,6 +667,7 @@ import UIKit
 class SceneDelegate: UIResponder {}
 final class AppDelegate: UIResponder, UIApplicationDelegate {
   func allocateSessionId() -> UInt64 { 1 }
+  func takeLaunchURL() -> String? { nil }
 }
 func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String { "" }
 func exact_session_url(
@@ -674,6 +675,7 @@ func exact_session_url(
 ) -> UnsafePointer<UInt8>? { nil }
 final class SessionView: UIView {
   var session: UnsafeMutableRawPointer?
+  var failure: Error?
   var font: Float = 17
   init(frame: CGRect, identity: UInt64, openAtCreation: Bool) { super.init(frame: frame) }
   required init?(coder: NSCoder) { nil }
@@ -682,7 +684,10 @@ final class SessionView: UIView {
   func take() {}
   func dispose() {}
 }
+func sceneLocation(_: ScreenController, _ url: String, _: Int) -> String? { url }
+func applyWindowAccent(_: UIWindow) {}
 class ScreenController: UIViewController {
+  var location = "exact3:///"
   var sessions: [SessionView] = []
   func openSessions(in area: CGRect) {}
 }

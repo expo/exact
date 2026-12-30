@@ -520,9 +520,10 @@ fn seeded_source_initializers_admit_earlier_state_and_refuse_unavailable_inputs(
         len: bytes.len() as u32,
     };
     plan.code.to_mut().extend(bytes);
-    let refusal = state(&crate::plan::Plan::new(&plan), slot as u32).unwrap_err();
-    assert!(
-        refusal.contains("initializer `draft`") && refusal.contains("reads source `read`"),
-        "{refusal}"
-    );
+    let plan = Plan::new(&plan);
+    let mut census = crate::census::Census::default();
+    assert_eq!(initial(&plan, slot as u32, &mut census), "null");
+    let startup = root_initializers(&plan, &mut census).unwrap();
+    assert!(census.refusals.is_empty(), "{:?}", census.refusals);
+    assert!(startup.contains("resources[0].value"), "{startup}");
 }

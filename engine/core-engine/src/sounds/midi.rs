@@ -64,6 +64,8 @@ struct Sender {
     /// The next tick.
     tick: i64,
     started: bool,
+    /// No tick is sent before this time: the port has the end of an earlier clock.
+    floor: f64,
 }
 
 #[derive(Clone)]
@@ -75,8 +77,6 @@ pub(crate) struct Midi {
     /// How many of `sent` the last retraction left.
     kept: usize,
     sender: Option<Sender>,
-    /// When the last Stop was sent. No later clock starts before it.
-    floor: f64,
     pub(super) follow: Option<Follow>,
     /// What the followed clock has said since the last fill.
     pub(super) heard: Vec<Heard>,
@@ -109,7 +109,6 @@ impl Midi {
             sent: Vec::new(),
             kept: 0,
             sender: None,
-            floor: 0.,
             follow: None,
             heard: Vec::new(),
             horizon: 0.,
@@ -312,10 +311,10 @@ impl Midi {
         };
         let ticks = self.sent.iter();
         let ticks = ticks.filter(|m| matches!(m.part, Part::Tick(_)) && m.port == sender.port);
-        self.floor = ticks.map(|m| m.at).fold(now, f64::max);
+        let at = ticks.map(|m| m.at).fold(now, f64::max);
         // A full record still ends its clock.
         self.sent.push(Message {
-            at: self.floor,
+            at,
             port: sender.port,
             bytes: vec![STOP],
             part: Part::Stop,
@@ -331,10 +330,21 @@ impl Midi {
         self.retract_clock(now + HOLD);
         let tick = self.sender.as_ref().map_or(first as i64, |s| s.tick);
         self.stop_clock(now);
-        self.sender = (!port.is_empty()).then(|| Sender {
+        if port.is_empty() {
+            return;
+        }
+        let floor = self.sent.iter().rev().find_map(|m| match m.part {
+            _ if m.port != port => None,
+            Part::Stop => Some(m.at),
+            // Its clock was taken back before Start, so it has no Stop.
+            Part::Tick(_) => Some(m.at.next_up()),
+            _ => None,
+        });
+        self.sender = Some(Sender {
             port: port.into(),
             tick,
             started: false,
+            floor: floor.unwrap_or(0.),
         });
     }
 
@@ -359,7 +369,7 @@ impl Midi {
             if at >= end {
                 return Ok(());
             }
-            if at >= self.floor {
+            if at >= sender.floor {
                 if !sender.started && sender.tick >= 0 {
                     self.push(&sender.port, vec![START], at, Part::Start)?;
                     sender.started = true;

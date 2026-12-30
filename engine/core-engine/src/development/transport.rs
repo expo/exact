@@ -100,7 +100,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         midi.ok_or_else(|| NO_MIDI.into())
     }
 
-    /// Sets what `requestMIDIAccess()` answers and which ports are connected, for an authored test.
+    /// Sets the MIDI access, now and as the answer of `requestMIDIAccess()`, and which ports are
+    /// connected, for an authored test.
     pub fn prefer_midi(
         &mut self,
         state: Option<&str>,
@@ -247,6 +248,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     rate,
                     pan,
                     looped,
+                    ambient: _,
                 } => {
                     if recorder.history.len() == HITS {
                         refusal.get_or_insert("a test records at most 65536 sounds; split it");

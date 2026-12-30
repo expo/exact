@@ -659,20 +659,35 @@ pub(super) fn check_command(
             span,
         );
     }
-    // @ref LLP 1069.010 — one opacity, 0 (unseen) to 1 (opaque).
-    if name == "setWindowOpacity" {
-        let fits = match args {
-            [Expr::Number(n, _)] => (0.0..=1.0).contains(n),
-            [Expr::Unary(UnOp::Neg, inner, _)] => matches!(**inner, Expr::Number(n, _) if n == 0.0),
-            [arg] => matches!(infer(arg, scope, shapes)?, Ty::Number),
-            _ => false,
-        };
-        if fits {
+    if matches!(name, "setWindowAlwaysOnTop" | "setWindowIgnoreMouseEvents") {
+        if matches!(args, [flag] if infer(flag, scope, shapes)? == Ty::Bool) {
             return Ok(());
         }
         return err(
+            "type-argument",
+            format!("`{name}(flag)` takes one boolean"),
+            span,
+        );
+    }
+    if name == "setWindowOpacity" {
+        if (1..=2).contains(&args.len()) {
+            let mut valid = true;
+            for (index, arg) in args.iter().enumerate() {
+                valid &= match arg {
+                    Expr::Number(n, _) => *n >= 0.0 && (index == 1 || *n <= 1.0),
+                    Expr::Unary(UnOp::Neg, inner, _) if matches!(**inner, Expr::Number(..)) => {
+                        matches!(**inner, Expr::Number(0.0, _))
+                    }
+                    _ => infer(arg, scope, shapes)? == Ty::Number,
+                };
+            }
+            if valid {
+                return Ok(());
+            }
+        }
+        return err(
             "type-window-opacity",
-            "`setWindowOpacity(opacity)` takes the window's opacity as a number from 0 (unseen) to 1 (opaque)",
+            "`setWindowOpacity(opacity[, durationMs])` takes an opacity from 0 to 1 and an optional nonnegative duration in milliseconds",
             span,
         );
     }
@@ -723,6 +738,18 @@ pub(super) fn check_command(
     }
     if name == "requestPermission" {
         return permission::args(args, scope, shapes, span);
+    }
+    if name == "restartSession" {
+        if let [Expr::Call(function, params, at)] = args {
+            if function == "path" && !shapes.fns.contains_key(function) {
+                return crate::routes::check_path(params, *at, scope, shapes);
+            }
+        }
+        return err(
+            "type-restart-session",
+            "Give restartSession a local route, such as restartSession(path(\"login\"))",
+            span,
+        );
     }
     if matches!(name, "openURL" | "canOpenURL") {
         return open_url::args(name, args, scope, shapes, span);

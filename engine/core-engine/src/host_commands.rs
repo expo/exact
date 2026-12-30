@@ -1,10 +1,11 @@
 use super::*;
 use exact_core::SmallSort;
-use exact_core_plan::host_facts::NATIVE_SHARE;
+use exact_core_plan::{host_facts::NATIVE_SHARE, ListName};
 use HostCommand::*;
 
 mod arguments;
 use arguments::*;
+mod targets;
 
 /// Ordered host command delivered after revision apply (`LLP 1258.001` D3).
 /// A field name becomes a node only after the turn has projected its scene.
@@ -74,22 +75,22 @@ pub(super) struct PickerActivation {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
+pub enum HostCommand<Id = u32, Target = u32, Element = Id> {
     SetScheme(u8),
-    Focus(Field),
+    Focus(Element),
     #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
-    Frame(Id, FrameCommand),
-    SelectText(Id),
+    Frame(Element, FrameCommand),
+    SelectText(Element),
     #[cfg(any(exact_show_picker, not(exact_core_product)))]
     ShowPicker {
-        id: Id,
+        id: Element,
         opener: [u32; 2],
         file_only: bool,
     },
-    ReplaceText(Id, Box<TextReplacement>),
+    ReplaceText(Element, Box<TextReplacement>),
     /// A Markdown command and its argument, for the selection of the named editor.
-    Format(Id, Box<[String; 2]>),
-    TextRange(Id, Box<TextRange>),
+    Format(Element, Box<[String; 2]>),
+    TextRange(Element, Box<TextRange>),
     #[cfg(any(not(exact_core_product), exact_text_ranges))]
     CommitRange(Box<crate::RangeCommit>),
     RemoveAllRanges,
@@ -98,11 +99,13 @@ pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
     #[cfg(any(exact_modal_blur, not(exact_core_product)))]
     BlurBeforeModal(Id),
     #[cfg(exact_field_commands)]
-    BlurField(Id),
+    BlurField(Element),
     FocusWindow,
     HideWindow,
     CloseWindow,
-    SetWindowOpacity(u32),
+    SetWindowOpacity(u32, u32),
+    SetWindowAlwaysOnTop(bool),
+    SetWindowIgnoreMouseEvents(bool),
     SetPageZoom(u64),
     /// The window enters or leaves full screen.
     Fullscreen(bool),
@@ -118,14 +121,14 @@ pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
     Share(Option<Box<ShareRequest<Id>>>),
     /// Named scroll view and signed x/y distances as finite float bits. An empty name is the
     /// document scroller of the page in front.
-    ScrollBy(Id, [u32; 2]),
-    FlashScrollIndicators(Id),
+    ScrollBy(Element, [u32; 2]),
+    FlashScrollIndicators(Element),
     /// The `id` of an audio or a video and the bits of a finite second.
     #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
-    SeekMedia(Id, u64),
+    SeekMedia(Element, u64),
     /// The `id` of a canvas whose pixels become a file.
-    #[cfg(exact_canvas_capture)]
-    CaptureCanvas(Id, Box<crate::CanvasCapture>),
+    #[cfg(any(not(exact_core_product), exact_canvas_capture))]
+    CaptureCanvas(Element, Box<crate::CanvasCapture>),
     /// The `id` of a video to float above other apps, or none to close the floating window.
     #[cfg(any(not(exact_core_product), exact_video_picture))]
     FloatVideo(Option<Id>),
@@ -135,6 +138,8 @@ pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
     ShowFile(Box<(String, String)>),
     /// The authored URL. The host checks it, since only the host knows its schemes.
     OpenUrl(String),
+    #[cfg(any(not(exact_core_product), exact_restart_session))]
+    RestartSession(String),
     /// The receiver of a URL result, the address and whether to query without opening.
     #[cfg(any(not(exact_core_product), exact_url_results))]
     UrlResult {
@@ -153,6 +158,16 @@ pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
     /// ended. Node 0 names no element, so nothing moves.
     #[cfg(exact_motion_results)]
     AwaitMotion(u32, Id),
+}
+
+#[cfg(exact_motion_results)]
+impl<Target, Element> HostCommand<String, Target, Element> {
+    /// The ticket and the `id` that `motion("id", then=action)` carries.
+    pub(super) fn await_motion(args: &[Value]) -> Option<Self> {
+        let [ticket, id] = args else { return None };
+        let id = id.as_str().unwrap_or_default().to_owned();
+        Some(Self::AwaitMotion(ticket.as_number()? as u32, id))
+    }
 }
 
 pub use exact_scene::selection_payload::RangeMode;
@@ -205,15 +220,27 @@ pub enum RevealPosition {
 }
 
 pub(super) enum RevealTarget {
-    Element(String),
+    Element(ElementName),
     Row(SlotId),
 }
 
-pub(super) type PendingHostCommand = HostCommand<String, RevealTarget, FocusName>;
+pub(super) type PendingHostCommand = HostCommand<String, RevealTarget, ElementName>;
 
-pub(super) struct FocusName {
+/// The `id` that an action names, and the keyed rows around the element whose action ran. When
+/// several elements have the `id`, the one that shares the most of these rows is meant.
+#[derive(Default)]
+pub(super) struct ElementName {
     pub(super) id: String,
     scope: Vec<String>,
+}
+
+impl ElementName {
+    pub(super) fn new(id: &str, scope: &[String]) -> Self {
+        Self {
+            id: id.to_owned(),
+            scope: scope.to_vec(),
+        }
+    }
 }
 
 pub(super) fn row_scope(core: &exact_core::CoreSession, slot: SlotId) -> Vec<String> {
@@ -288,13 +315,14 @@ pub fn scroll_delta(args: &[Value]) -> Option<[u32; 2]> {
     finite.then(|| delta.map(f32::to_bits))
 }
 
-fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
+fn element_command(name: &str, args: &[Value], scope: &[String]) -> Option<PendingHostCommand> {
     #[cfg(any(exact_page_scroll, not(exact_core_product)))]
     if name == "scrollBy" && args.len() == 2 {
-        return Some(ScrollBy(String::new(), scroll_delta(args)?));
+        return Some(ScrollBy(ElementName::default(), scroll_delta(args)?));
     }
     let (id, args) = args.split_first()?;
-    let id = id.as_str().filter(|s| !s.is_empty())?.to_owned();
+    let id = id.as_str().filter(|s| !s.is_empty())?;
+    let id = ElementName::new(id, scope);
     match (name, args) {
         // The app holds its documents, so there is no cache to ignore.
         #[cfg(all(exact_native, exact_document_commands))]
@@ -317,14 +345,11 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         #[cfg(all(exact_native, exact_android_frames))]
         ("replyMessage", [text]) => {
             // The page host makes the id of a message from its `iframe` and a number.
-            let (node, message) = id.split_once('.')?;
+            let (node, message) = id.id.split_once('.')?;
             let reply = FrameCommand::Reply(message.parse().ok()?, text.as_str()?.into());
-            Some(Frame(node.to_owned(), reply))
+            Some(Frame(ElementName::new(node, &[]), reply))
         }
-        ("focus", _) => Some(Focus(FocusName {
-            id,
-            scope: Vec::new(),
-        })),
+        ("focus", _) => Some(Focus(id)),
         #[cfg(exact_field_commands)]
         ("blur", []) => Some(BlurField(id)),
         ("selectText", []) => Some(SelectText(id)),
@@ -351,7 +376,7 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
             Box::new(crate::CanvasCapture::new(args)?),
         )),
         #[cfg(any(not(exact_core_product), exact_video_picture))]
-        ("requestPictureInPicture", []) => Some(FloatVideo(Some(id))),
+        ("requestPictureInPicture", []) => Some(FloatVideo(Some(id.id))),
         ("flashScrollIndicators", []) => Some(FlashScrollIndicators(id)),
         ("scrollBy", delta) => Some(ScrollBy(id, scroll_delta(delta)?)),
         _ => None,
@@ -369,9 +394,11 @@ pub(super) fn alignment(block: &Value, inline: &Value) -> [u8; 2] {
     [align(block, 0), align(inline, 3)]
 }
 
-fn reveal<const DATA: bool, const SELECT: u32>(
+pub(crate) fn reveal<const DATA: bool, const SELECT: u32>(
     session: &mut exact_core_plan::Session<DATA, SELECT>,
     args: &[Value],
+    scope: &[String],
+    covered: &[SlotId],
 ) -> Option<PendingHostCommand> {
     let options = |block: &Value, inline: &Value, behavior: &Value| {
         let [block, inline] = alignment(block, inline);
@@ -383,7 +410,7 @@ fn reveal<const DATA: bool, const SELECT: u32>(
     };
     let (target, position) = match args {
         [name, block, inline, behavior] => (
-            RevealTarget::Element(name.as_str()?.to_owned()),
+            RevealTarget::Element(ElementName::new(name.as_str()?, scope)),
             options(block, inline, behavior),
         ),
         [name, key, block, inline, behavior, outer, offset] => {
@@ -402,7 +429,10 @@ fn reveal<const DATA: bool, const SELECT: u32>(
             ];
             let (row, offset) = session
                 .reveal_row(
-                    name.as_str()?,
+                    ListName {
+                        id: name.as_str()?,
+                        covered,
+                    },
                     key,
                     align,
                     outer,
@@ -464,6 +494,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }));
             }
         }
+    }
+
+    /// The motions that actions await in this scene, for a host that reads them with it. They stay
+    /// until the scene is acknowledged, so a refusal still forgets them.
+    #[cfg(exact_motion_results)]
+    pub fn scene_motions(&self, shown: Acknowledgement) -> impl Iterator<Item = (u32, u32)> + '_ {
+        let flight = self.window.in_flight_host_commands.as_ref();
+        let commands = flight.filter(|(ack, _)| *ack == shown).map(|f| &f.1);
+        commands.into_iter().flatten().filter_map(|c| match *c {
+            AwaitMotion(ticket, node) => Some((ticket, node)),
+            _ => None,
+        })
     }
 
     /// A sign-out in a `cancel` handler retires the launches before it.
@@ -549,7 +591,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 !authored && (appkit || (apple && n == 3) || cfg!(exact_field_commands))
             }
             "flashScrollIndicators" => apple && n == 1,
-            "scrollBy" => Self::HOST_REVEALS && (n == 3 || !apple),
+            "scrollBy" => Self::HOST_REVEALS,
             #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
             "fastSeek" => (apple || cfg!(exact_media_seek)) && !authored && n == 2,
             #[cfg(exact_canvas_capture)]
@@ -568,7 +610,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(any(not(exact_core_product), exact_reveal_results))]
             name if name.starts_with(exact_plan::SELECTION_THEN) => apple && !authored,
             #[cfg(any(not(exact_core_product), exact_url_results))]
-            "canOpenURL" | "openURL" if n == 2 => apple && !appkit && !authored,
+            "canOpenURL" | "openURL" if n == 2 => apple && !authored,
+            #[cfg(any(not(exact_core_product), exact_restart_session))]
+            "restartSession" => apple && n == 1,
             "openURL" => {
                 n == 1
                     && (apple || exact_core_plan::ANDROID_URL_BRIDGE || cfg!(feature = "web-links"))
@@ -586,6 +630,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             _ => appkit && exact_core_plan::appkit_command(name),
         });
         let session_id = self.view.scene.session();
+        let scope = match origin {
+            Some(slot) if !drained.is_empty() => row_scope(session.core(), slot),
+            _ => Vec::new(),
+        };
         // Whether the command before this one is a reveal that the host will carry out.
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
         let mut reveals = false;
@@ -617,7 +665,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     // The arguments named no range. The host answers for a field that is not there.
                     if !selected {
                         let none = crate::TextRange::new([0; 2], RangeMode::None);
-                        pending.push(TextRange(String::new(), Box::new(none)));
+                        pending.push(TextRange(ElementName::default(), Box::new(none)));
                     }
                     if let Some(TextRange(_, range)) = pending.last_mut() {
                         range.ticket = ticket;
@@ -642,15 +690,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         continue;
                     };
                     ShowPicker {
-                        id: id.to_owned(),
+                        id: ElementName::new(id, &scope),
                         opener: activation.opener,
                         file_only: !matches!(input, Some((_, exact_plan::EventKind::Press))),
                     }
                 }
                 #[cfg(exact_motion_results)]
-                (name, [ticket, id]) if name.starts_with(exact_plan::MOTION_THEN) => {
-                    let ticket = ticket.as_number().expect("the session's ticket") as u32;
-                    AwaitMotion(ticket, id.as_str().unwrap_or_default().to_owned())
+                (name, args) if name.starts_with(exact_plan::MOTION_THEN) => {
+                    let Some(command) = HostCommand::await_motion(args) else {
+                        continue;
+                    };
+                    command
                 }
                 #[cfg(exact_mac_text_export)]
                 ("saveFile", args) => {
@@ -687,6 +737,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         query: name == "canOpenURL",
                     }
                 }
+                #[cfg(any(not(exact_core_product), exact_restart_session))]
+                ("restartSession", [url]) => {
+                    let Some(url) = url.as_str() else { continue };
+                    let Ok(local) = exact_core_route::canonical_url(&self.plan, Some(url)) else {
+                        continue;
+                    };
+                    RestartSession(local)
+                }
                 ("openURL", [url]) => {
                     let Some(url) = url.as_str() else { continue };
                     OpenUrl(url.to_owned())
@@ -696,7 +754,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     let (Some(text), Some(id)) = (text.as_str(), id.as_str()) else {
                         continue;
                     };
-                    Frame(id.to_owned(), FrameCommand::Post(text.into()))
+                    let id = ElementName::new(id, &scope);
+                    Frame(id, FrameCommand::Post(text.into()))
                 }
                 ("setScheme", [arg, ..]) => {
                     let Some(raw) = arg.as_str() else { continue };
@@ -729,27 +788,29 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 (exact_core_plan::PAGE_ZOOM_COMMAND, [Value::Number(value)]) => {
                     SetPageZoom(page_zoom(*value))
                 }
-                ("setWindowOpacity", [Value::Number(value)]) => {
+                ("setWindowAlwaysOnTop", [Value::Bool(on)]) => SetWindowAlwaysOnTop(*on),
+                ("setWindowIgnoreMouseEvents", [Value::Bool(on)]) => {
+                    SetWindowIgnoreMouseEvents(*on)
+                }
+                ("setWindowOpacity", [Value::Number(value), rest @ ..]) => {
+                    let duration = fade_duration(rest);
                     // Refuse before rounding a value just outside the range back into it.
                     let opacity = if (0.0..=1.0).contains(value) {
                         *value as f32
                     } else {
                         f32::NAN
                     };
-                    SetWindowOpacity(opacity.to_bits())
+                    SetWindowOpacity(opacity.to_bits(), duration.to_bits())
                 }
                 (name, args) => {
                     let command = if Self::HOST_REVEALS && name == "scrollIntoView" {
                         // Revealing a row can move its window without a scene edit.
                         self.view.forget_frames();
-                        reveal(session, args)
+                        reveal(session, args, &scope, &[])
                     } else {
-                        element_command(name, args)
+                        element_command(name, args, &scope)
                     };
-                    let Some(mut command) = command else { continue };
-                    if let (Focus(field), Some(slot)) = (&mut command, origin) {
-                        field.scope = row_scope(session.core(), slot);
-                    }
+                    let Some(command) = command else { continue };
                     command
                 }
             };
@@ -899,7 +960,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }) {
                 continue;
             }
-            let Some(CommandTarget { slot, .. }) = self.command_target(id, &[]) else {
+            let Some(CommandTarget { slot, .. }) = self.named(id) else {
                 continue;
             };
             #[cfg(all(exact_native, target_os = "ios"))]
@@ -995,145 +1056,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    // Keep the first mounted match that nothing covers: a screen or tab under the open one
-    // stays mounted. A match is unique if no other one is as much in the open.
-    pub(super) fn command_targets(&self) -> BTreeMap<String, CommandTarget> {
-        self.targets_in_scope(&[])
-    }
-
-    pub(super) fn targets_in_scope(&self, scope: &[String]) -> BTreeMap<String, CommandTarget> {
-        self.targets(None, scope)
-    }
-
-    fn command_target(&self, id: &str, scope: &[String]) -> Option<CommandTarget> {
-        self.targets(Some(id), scope).remove(id)
-    }
-
-    fn targets(&self, only: Option<&str>, scope: &[String]) -> BTreeMap<String, CommandTarget> {
-        let mut targets = BTreeMap::<_, CommandTarget>::new();
-        let Some(session) = &self.session else {
-            return targets;
-        };
-        let reader = session.reader();
-        let mut mounted = Vec::new();
-        let mut add = |row: &exact_core::scene_delta::TextNode, place: usize| {
-            let id = row.properties.string(StringProperty::Id);
-            let Some(id) = id.filter(|id| only.is_none_or(|only| *id == only)) else {
-                return;
-            };
-            let Ok(id) = id.try_string() else {
-                return;
-            };
-            let slot = row.id;
-            let node = self.view.numbers.held(slot).unwrap_or(row.number);
-            let depth = if scope.is_empty() {
-                0
-            } else {
-                let path = exact_core_plan::native_tables::invocation_scope(session.core(), slot);
-                path.into_iter()
-                    .zip(scope)
-                    .take_while(|(a, b)| *a == b.as_str())
-                    .count()
-            };
-            let unique = true;
-            mounted.push((id, CommandTarget { node, slot, unique }, depth, place));
-        };
-        if let Some(rows) = self.published_rows() {
-            // This visit is not in tree order, so each row brings its published place.
-            reader.for_each_named(|row| {
-                if let Some(place) = rows.index(row.id) {
-                    add(row, place);
-                }
-            });
-        } else {
-            for row in self.mounted_slots(&reader).filter_map(|id| reader.get(id)) {
-                add(&row, 0);
-            }
-        }
-        let covered = |target: &CommandTarget| self.view.scene.snapshot().inert(target.node);
-        mounted.small_sort_by_key(|(_, target, depth, place)| {
-            (covered(target), core::cmp::Reverse(*depth), *place)
-        });
-        for (id, target, ..) in mounted {
-            let entry = targets.entry(id);
-            entry
-                .and_modify(|t| t.unique &= covered(t) != covered(&target))
-                .or_insert(target);
-        }
-        targets
-    }
-
-    /// The places of the published rows, while they still describe the mounted tree. A take
-    /// that finds nothing to send clears the dirty flag, so this compares epochs.
-    fn published_rows(&self) -> Option<&exact_core::scene_names::PublishedRows> {
-        let base = self.session.as_ref()?.core().scene_base();
-        let current = base.head == base.frozen.unwrap_or(base.acknowledged);
-        let last = self.view.last.as_ref();
-        last.filter(|_| current && !self.view.status.recovering())
-            .map(|last| &last.rows)
-    }
-
-    /// The mounted scrollers of the scene that are `scroll document`, in the order of the page.
-    #[cfg(any(exact_page_scroll, not(exact_core_product)))]
-    pub fn document_scrollers(&self) -> Vec<u32> {
-        let Some(session) = &self.session else {
-            return Vec::new();
-        };
-        let (reader, scene) = (session.reader(), self.view.scene.snapshot());
-        self.mounted_slots(&reader)
-            .filter_map(|slot| {
-                let node = self
-                    .view
-                    .numbers
-                    .held(slot)
-                    .or_else(|| reader.number(slot))?;
-                let scrolls = scene.item(node)?.node.flags & exact_scene::flag::SCROLLS != 0;
-                (scrolls && session.scrolls_document(slot)).then_some(node)
-            })
-            .collect()
-    }
-
-    /// The id of a mounted element, for a host that keeps it beside its own copy of the element.
-    #[cfg(any(not(exact_core_product), exact_audio_level))]
-    pub fn element_id(&self, node: u32, generation: u32) -> Option<exact_core::scene_delta::Text> {
-        let (session, slot) = self.shown_node(node, generation)?;
-        session
-            .reader()
-            .get(slot)?
-            .properties
-            .string(StringProperty::Id)
-    }
-
-    /// Gives every mounted element with this id, in the order of the page.
-    #[cfg(any(not(exact_core_product), exact_audio_level))]
-    pub fn named_elements(&self, id: &str, mut each: impl FnMut(u32)) {
-        let Some(session) = &self.session else {
-            return;
-        };
-        let reader = session.reader();
-        for slot in self.mounted_slots(&reader) {
-            let own = reader
-                .get(slot)
-                .and_then(|row| row.properties.string(StringProperty::Id));
-            if own.is_some_and(|own| own == id) {
-                let node = self.view.numbers.held(slot);
-                node.or_else(|| reader.number(slot)).map(&mut each);
-            }
-        }
-    }
-
-    /// The one element in the open with this id, as the origin of a call that presents beside it.
-    /// Without exactly one, an origin that no element has.
-    #[cfg(all(feature = "app-modules", exact_host_appkit))]
-    pub fn named_origin(&self, id: &str) -> exact_engine_api::ContentOwnerId {
-        let found = self.command_target(id, &[]).and_then(|target| {
-            let node = target.unique.then_some(target.node)?;
-            Some((node, self.node_generation(node)?))
-        });
-        let (node, generation) = found.unwrap_or((u32::MAX, 0));
-        exact_engine_api::ContentOwnerId { node, generation }
-    }
-
     /// Resolve pending host commands (`focus("id")` against post-projection `id -> node` map)
     /// in exact authored order (`LLP 1258.001` D3).
     pub(super) fn resolve_host_commands(&mut self) {
@@ -1160,16 +1082,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 self.window.pending_host_commands.push(cmd);
                 continue;
             }
+            // So can it start the motion.
+            #[cfg(feature = "motion-results")]
+            if matches!(cmd, AwaitMotion(..)) && self.view.status.dirty() {
+                self.window.pending_host_commands.push(cmd);
+                continue;
+            }
             let target = |id: &str| self.command_target(id, &[]);
-            let node = |id: &str| target(id).map(|t| t.node);
+            let node = |name: &ElementName| self.named(name).map(|t| t.node);
             let command = match cmd {
-                Focus(field) => self
-                    .command_target(&field.id, &field.scope)
-                    .map(|t| Focus(t.node)),
+                Focus(id) => node(&id).map(Focus),
                 #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
                 Frame(id, command) => match &command {
                     #[cfg(exact_android_frames)]
-                    FrameCommand::Reply(..) => id.parse().ok().filter(|&n| {
+                    FrameCommand::Reply(..) => id.id.parse().ok().filter(|&n| {
                         let scene = self.view.scene.snapshot();
                         scene.row::<exact_scene::WebViewSource>(n).is_some()
                     }),
@@ -1217,7 +1143,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         all(target_vendor = "apple", exact_core_dynamic)
                     ))]
                     if found.is_none() {
-                        eprintln!("showPicker({id:?}) found no eligible picker with that id.");
+                        eprintln!(
+                            "showPicker({:?}) found no eligible picker with that id.",
+                            id.id
+                        );
                     }
                     // A computed id can miss. Spend the activation only after projection.
                     let Some(id) = found else { continue };
@@ -1248,9 +1177,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 #[cfg(any(not(exact_core_product), exact_text_ranges))]
                 CommitRange(commit) => Some(CommitRange(commit)),
                 ReplaceText(id, edit) => node(&id).map(|n| ReplaceText(n, edit)),
-                Format(id, words) => node(&id).map(|n| Format(n, words)),
+                // No node has the number 0, so the host finds no field and says so.
+                Format(id, words) => Some(Format(node(&id).unwrap_or(0), words)),
                 #[cfg(any(exact_page_scroll, not(exact_core_product)))]
-                ScrollBy(id, delta) if id.is_empty() => {
+                ScrollBy(id, delta) if id.id.is_empty() => {
                     let scene = self.view.scene.snapshot();
                     let mut pages = self.document_scrollers().into_iter();
                     let page = pages.rfind(|&n| !scene.inert(n));
@@ -1264,8 +1194,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 ScrollBy(id, delta) => node(&id).map(|n| ScrollBy(n, delta)),
                 #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
                 SeekMedia(id, second) => node(&id).map(|n| SeekMedia(n, second)),
-                #[cfg(exact_canvas_capture)]
-                CaptureCanvas(id, mut capture) => target(&id).and_then(|t| {
+                #[cfg(any(not(exact_core_product), exact_canvas_capture))]
+                CaptureCanvas(id, mut capture) => self.named(&id).and_then(|t| {
                     capture.surface = self.canvas_surface(t.slot)?;
                     Some(CaptureCanvas(t.node, capture))
                 }),
@@ -1290,10 +1220,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Reveal(destination, position) => {
                     let node = match destination {
                         RevealTarget::Element(id) => {
-                            let found = target(&id).map(|t| (t.node, t.slot));
+                            let found = self.named(&id).map(|t| (t.node, t.slot));
                             #[cfg(any(test, all(target_vendor = "apple", exact_core_dynamic)))]
                             if found.is_none_or(|t| self.view.scene.snapshot().inert(t.0)) {
-                                self.window.missed_reveal = Some(id);
+                                self.window.missed_reveal = Some(id.id);
                             }
                             found
                         }
@@ -1348,6 +1278,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         },
                     }))
                 }))),
+                #[cfg(any(not(exact_core_product), exact_restart_session))]
+                RestartSession(url) => Some(RestartSession(url)),
                 OpenUrl(url) => Some(OpenUrl(url)),
                 #[cfg(any(not(exact_core_product), exact_url_results))]
                 UrlResult { id, url, query } => {
@@ -1364,12 +1296,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 SetScheme(s) => Some(SetScheme(s)),
                 Blur => Some(Blur),
                 #[cfg(any(exact_modal_blur, not(exact_core_product)))]
-                BlurBeforeModal(id) => Some(node(&id).map_or(Blur, BlurBeforeModal)),
+                BlurBeforeModal(id) => {
+                    Some(target(&id).map(|t| t.node).map_or(Blur, BlurBeforeModal))
+                }
                 FocusWindow => Some(FocusWindow),
                 HideWindow => Some(HideWindow),
                 CloseWindow => Some(CloseWindow),
                 SetPageZoom(bits) => Some(SetPageZoom(bits)),
-                SetWindowOpacity(bits) => Some(SetWindowOpacity(bits)),
+                SetWindowOpacity(bits, ms) => Some(SetWindowOpacity(bits, ms)),
+                SetWindowAlwaysOnTop(on) => Some(SetWindowAlwaysOnTop(on)),
+                SetWindowIgnoreMouseEvents(on) => Some(SetWindowIgnoreMouseEvents(on)),
                 Fullscreen(on) => Some(Fullscreen(on)),
                 #[cfg(exact_motion_transaction)]
                 StillTransitions => (!cfg!(exact_apple_motion)).then_some(StillTransitions),
@@ -1381,7 +1317,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         None => self.departed(&id).unwrap_or(0),
                     };
                     motions.push((ticket, node, id));
-                    Some(AwaitMotion(ticket, node))
+                    // The feature's host asks with `take_awaited_motions`. A native one does not.
+                    cfg!(any(exact_native, not(feature = "motion-results")))
+                        .then_some(AwaitMotion(ticket, node))
                 }
             };
             self.window.resolved_host_commands.extend(command);

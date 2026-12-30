@@ -161,6 +161,7 @@ fn each_app_has_the_kotlin_of_the_shell_build() {
             })
             .collect();
         let mut selected = selected.to_vec();
+        selected.push("development");
         let plan = android::compile(app, None, true).unwrap();
         selected.extend(crate::needs_child_order(&plan).then_some("child_order"));
         let table = include_str!("../../../../../hybrid/plan-features.sh");

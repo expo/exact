@@ -14,7 +14,7 @@ pub(crate) mod large_presses;
 mod needs;
 use crate::events::Template;
 use needs::editable;
-pub(crate) use needs::{needs, readonly_diagnostic, Needs};
+pub(crate) use needs::{needs, readonly_diagnostic, tracks_composition, Needs};
 #[path = "control/adopt.rs"]
 mod adopt;
 #[path = "control/doors.rs"]
@@ -175,7 +175,7 @@ pub(crate) struct ColdControls {
     /// The document has an action for a frame, which a module fills.
     pub frames: bool,
     /// The module schedules activation in a later task while the boot holds input.
-    pub deferred_media: bool,
+    pub deferred: bool,
     /// The document sends its first request before its modules arrive.
     pub launch: bool,
     pub inert: Inert,
@@ -464,13 +464,18 @@ pub(crate) fn activate(plan: &Plan, page: &mut crate::projection::Page) -> Resul
                 continuing,
             ));
         }
-        page.activation
+        std::sync::Arc::make_mut(&mut page.activation)
             .insert_str(crate::expr::SCRIPT_START.len(), &activation);
     } else if crate::projection::nodes::controlled(plan) {
         return Err("Controlled inputs need a row writer; restore the control hooks".into());
     }
     page.shift_activation_view(page.row_helpers.len());
-    crate::projection::nodes::insert_helpers(&mut page.activation, &page.row_helpers)?;
+    if !page.row_helpers.is_empty() {
+        crate::projection::nodes::insert_helpers(
+            std::sync::Arc::make_mut(&mut page.activation),
+            &page.row_helpers,
+        )?;
+    }
     Ok(())
 }
 
@@ -786,7 +791,7 @@ impl Hooks {
         format!(
             "n.oninput=e=>{{{reader}{observed}\
              if(n.composing&&!e.isComposing)return finish(e);\
-             const end=n._ending;n._ending=false;if(n.value===end)return;\
+             const end=n._ending;n._ending=null;if(end!=null&&n.value===end)return;\
              return controlRun(n,e,n._input);}};"
         )
     }
@@ -846,9 +851,9 @@ impl Hooks {
         let clear_end = if self.ordinary {
             ""
         } else if self.routed && hold {
-            "n._ending=false;delete n._restored;"
+            "n._ending=null;delete n._restored;"
         } else {
-            pick(self.text, "n._ending=false;")
+            pick(self.text, "n._ending=null;")
         };
         let paint = if self.ordinary && text_only {
             match (self.text_writer, self.unbound_text) {
@@ -1008,7 +1013,7 @@ impl Hooks {
         // Only a completed composition can leave a trailing input to suppress.
         // Install the reset once, when the field first needs it.
         let end_mark = match (self.text, self.ordinary) {
-            (true, true) => "n._ending=n.value;n.onbeforeinput??=()=>{n._ending=false;};",
+            (true, true) => "n._ending=n.value;n.onbeforeinput??=()=>{n._ending=null;};",
             (true, false) => "n._ending=n.value;",
             (false, _) => "",
         };
@@ -1073,7 +1078,7 @@ impl Hooks {
             ("end-live", &end_live),
             ("hold-start", hold_clear),
             ("hold-end", if self.ordinary { hold_clear } else { pick(hold, "if(n._hold?.value!==n.value)n._hold=false;") }),
-            ("prior", &format!("{}{prior}", pick(self.text, if !self.ordinary && self.routed { "n._ending=false;n._heard=n.value;" } else { "n._ending=false;n._heard=undefined;" }))),
+            ("prior", &format!("{}{prior}", pick(self.text, if !self.ordinary && self.routed { "n._ending=null;n._heard=n.value;" } else { "n._ending=null;n._heard=undefined;" }))),
             ("settled", &self.settled_value()),
             ("commit", &commit),
             ("debt", &debt),

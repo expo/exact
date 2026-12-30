@@ -1,5 +1,7 @@
-//! Compile a program of its own for an app with native modules (LLP 1271.008).
-use crate::ops::providers::{quoted, sdk_identity, Sdk, Stage};
+//! Compile a program of its own for an app with native modules (LLP 1271.008) or with the uniform
+//! renderer (LLP 1172.023.007 D19).
+use crate::ops::providers::{quoted, sdk_identity, uniform, Sdk, Stage, UNIFORM_FLAGS};
+use exact_core_plan::{vocab::StyleId, BindingKey};
 use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
 use exact_windows_api as api;
@@ -26,6 +28,8 @@ pub fn package() -> Result<Package, String> {
     Package::linked(include_bytes!("schema.json"), || Box::new(api::Provider::default()))
 }
 "#;
+
+const IMAGE: &str = "src/clipboard.json";
 
 const MANIFEST: &str = r#"
 [workspace]
@@ -63,12 +67,63 @@ pub(super) fn collect(
     plan: &Plan,
     app: &mut api::App,
 ) -> Result<Option<Stage>, String> {
+    let uniform = uniform(root)?;
     // A page can link a module's view and call none of its functions.
-    if plan.modules.is_empty() && plan.views.is_empty() && plan.surfaces.is_empty() {
+    let modules = !plan.modules.is_empty() || !plan.views.is_empty();
+    if uniform {
+        drawn(plan)?;
+    } else if !modules && plan.surfaces.is_empty() {
         return Ok(None);
     }
     let mut stage = Stage::default();
-    if !plan.modules.is_empty() || !plan.views.is_empty() {
+    if modules {
+        for id in local::provider_ids(plan) {
+            if local::provider_interface(id) == local::app_icon::PACKAGE_ID {
+                let schema = local::app_icon::desktop_provider(plan, id)?;
+                schema.validate().map_err(|errors| errors[0].to_string())?;
+                stage.app_icon(&schema, "exact_windows_app::modules")?;
+            } else if local::provider_interface(id) == local::login_item::PACKAGE_ID {
+                let mut schema = local::login_item::provider(plan, id)?;
+                // A press in a tray menu belongs to the person even with the main window hidden.
+                for op in &mut schema.operations {
+                    op.affinity = exact_module_schema::ExecutionAffinity::Pool;
+                    op.requires_foreground = false;
+                }
+                schema.validate().map_err(|errors| errors[0].to_string())?;
+                let mut bindings = schema.clone();
+                bindings.streams = local::login_item::schema().streams;
+                let api = codegen::generate_windows(&bindings)?;
+                let source =
+                    include_bytes!("../../../../modules/packages/login-item/src/windows.rs");
+                for (file, bytes) in [
+                    (
+                        "mod.rs",
+                        format!("{PACKAGE}const APP_ID: &str = {:?};\n", app.id).into_bytes(),
+                    ),
+                    ("api.rs", api.into_bytes()),
+                    ("implementation.rs", source.to_vec()),
+                    (
+                        "schema.json",
+                        serde_json::to_vec(&schema).map_err(|e| e.to_string())?,
+                    ),
+                ] {
+                    stage.files.insert(format!("src/login_item/{file}"), bytes);
+                }
+                stage.packages.push("login_item".into());
+            } else if local::provider_interface(id) == local::clipboard::PACKAGE_ID {
+                let schema = local::clipboard_provider(
+                    plan,
+                    id,
+                    exact_pkg_clipboard::schema(),
+                    Target::Windows,
+                )?;
+                schema.validate().map_err(|errors| errors[0].to_string())?;
+                stage.files.insert(
+                    IMAGE.into(),
+                    serde_json::to_vec(&schema).map_err(|e| e.to_string())?,
+                );
+            }
+        }
         let release = local::inspect(root, plan, Target::Windows)?;
         for (id, digest) in &release.implementations {
             let schema = local::load(root, id, Target::Windows)?;
@@ -76,13 +131,51 @@ pub(super) fn collect(
             if stage.load(&schema, Target::Windows, digest, host)? {
                 continue;
             }
-            let api = codegen::generate_windows(&schema)?;
+            let mut api = codegen::generate_windows(&schema)?;
+            if schema.package_id == "local/screenshots"
+                && schema
+                    .operations
+                    .iter()
+                    .any(|op| op.name == "saveScreenshot")
+            {
+                if !app.grants.iter().any(|g| g == "fs.write screenshots:/") {
+                    return Err(
+                        "Add `fs.write screenshots:/` to app.json grants to use saveScreenshot."
+                            .into(),
+                    );
+                }
+                let reads = app.preview_reads().collect::<Vec<_>>().join("\n");
+                if reads.is_empty() {
+                    return Err("Grant saveScreenshot its source in app.json, such as `fs.read app:/data/shot.png`.".into());
+                }
+                // The program identity covers these grants as well as the module's source.
+                api.push_str(&format!(
+                    "pub use {host}::copy_screenshot;\npub const READS: &str = {reads:?};\n"
+                ));
+            }
             stage.add(root, &schema, Target::Windows, (PACKAGE, api))?;
         }
     }
-    let digest = stage.identity(&app.id);
+    let digest = match uniform {
+        true => stage.identity(&format!("{} uniform", app.id)),
+        false => stage.identity(&app.id),
+    };
     app.providers = Some(digest.iter().map(|b| format!("{b:02x}")).collect());
     Ok(Some(stage))
+}
+
+/// Refuses what the uniform renderer does not draw on Windows yet (LLP 1172.023.007 D19).
+fn drawn(plan: &Plan) -> Result<(), String> {
+    let what = if !plan.surfaces.is_empty() {
+        "a canvas"
+    } else if plan.bindings.iter().any(|b| b.is_style(StyleId::Scale)) {
+        "a box with `scale`"
+    } else {
+        return Ok(());
+    };
+    Err(format!(
+        "The uniform renderer does not draw {what} on Windows yet. Remove it, or remove `renderer` from app.json."
+    ))
 }
 
 /// Cargo, once everything that compiles a program of this kind is here.
@@ -105,7 +198,7 @@ pub(super) fn cargo(runner: api::Runner) -> Result<PathBuf, String> {
     }
     let cargo = cargo.filter(|_| missing.is_empty()).ok_or_else(|| {
         format!(
-            "An app with native modules or surfaces is compiled on this computer. Install {}, then open a new terminal.",
+            "An app with native modules, surfaces or the uniform renderer is compiled on this computer. Install {}, then open a new terminal.",
             missing.join(" and ")
         )
     })?;
@@ -146,7 +239,7 @@ fn source() -> Result<PathBuf, String> {
         files.iter().all(|file| source.join(file).is_file())
     };
     sources.into_iter().find(whole).ok_or_else(|| format!(
-        "Native modules and surfaces need the source of the Windows host. Put the Exact source of this version in {}.",
+        "Native modules, surfaces and the uniform renderer need the source of the Windows host. Put the Exact source of this version in {}.",
         installed.display()
     ))
 }
@@ -182,11 +275,18 @@ fn module_builds(
     Ok((modules, None))
 }
 
+fn digest(path: &Path) -> Result<[u8; 32], String> {
+    let mut library = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut hash = Sha256::new();
+    std::io::copy(&mut library, &mut hash).map_err(|e| e.to_string())?;
+    Ok(hash.finalize().into())
+}
+
 /// Compile the staged providers into `output`, with their libraries beside it.
 pub(super) fn link(
     root: &Path,
     (stage, plan, surfaces): (&Stage, &Plan, Option<&super::Surfaces>),
-    (app, runner): (&api::App, api::Runner),
+    (app, runner, embedded): (&api::App, api::Runner, Option<&[u8]>),
     release: bool,
     cargo: &Path,
     output: &Path,
@@ -195,9 +295,13 @@ pub(super) fn link(
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     let (builds, _lease) = module_builds(root, local.as_deref())
         .map_err(|e| format!("Windows module build directory: {e}"))?;
+    let mut libraries = Vec::new();
     for library in &stage.libraries {
         let cache = builds.join("rust");
         library.build(root, &cache, exact_toolchain_api::TARGET, folder)?;
+        let file = library.file();
+        let hash = digest(&folder.join(&file))?;
+        libraries.push((file, hash));
     }
     if !stage.libraries.is_empty() {
         // Cargo read the app's own files.
@@ -210,53 +314,39 @@ pub(super) fn link(
     let source = source()?;
     let lock = source.join("Cargo.lock");
     let lock = std::fs::read(&lock).map_err(|e| format!("{}: {e}", lock.display()))?;
-    let (feature, variant) = match runner {
-        api::Runner::Script => ("script", "Script"),
-        api::Runner::Web => ("web", "Web"),
-        api::Runner::Streams => ("streams", "Streams"),
-        api::Runner::Sockets => ("sockets", "Sockets"),
-        _ => ("standard", "Standard"),
-    };
     let mut built_surface = super::SurfaceBuild::default();
-    let mut digest_arg = String::new();
-    let mut feature = format!("{feature:?}");
     if let Some(library) = surfaces {
         let out = root.join("target/exact-windows/surface");
         let file = folder.join("surface.dll");
         let read = library.write(&source, root, &out, &file)?;
-        let digest: [u8; 32] =
-            Sha256::digest(std::fs::read(file).map_err(|e| e.to_string())?).into();
+        let digest = digest(&file)?;
         built_surface = super::SurfaceBuild {
             read,
             digest: Some(digest),
         };
-        digest_arg = format!(", {digest:?}");
-        feature.push_str(r#", "surfaces""#);
     }
-    let manifest = MANIFEST
-        .replace("RUNNER", &feature)
-        .replace(
-            "BUILDPATH",
-            &quoted(&source.join("host/windows/manifest.rs"))?,
-        )
-        .replace("HOSTPATH", &quoted(&source.join("host/windows/app"))?);
-    let identity = app.providers.as_deref().unwrap_or_default();
-    let (mut modules, mut packages) = (String::new(), String::new());
-    for name in &stage.packages {
-        modules.push_str(&format!("mod {name};\n"));
-        packages.push_str(&format!("{name}::package()?, "));
+    let uniform = uniform(root)?;
+    let (mut stage, manifest) = program(
+        (stage, uniform, embedded.is_some()),
+        &source,
+        runner,
+        app.providers.as_deref().unwrap_or_default(),
+        &libraries,
+        built_surface
+            .digest
+            .map(|digest| (digest, exact_core_plan::uses_canvas_capture(plan))),
+    )?;
+    if let Some(bytes) = embedded {
+        stage.files.insert("src/app.exact".into(), bytes.to_vec());
+        for name in libraries
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .chain(surfaces.map(|_| "surface.dll"))
+        {
+            let bytes = std::fs::read(folder.join(name)).map_err(|e| format!("{name}: {e}"))?;
+            stage.files.insert(format!("src/{name}"), bytes);
+        }
     }
-    let main = format!(
-        "#![cfg_attr(windows, windows_subsystem = \"windows\")]
-{modules}
-fn main() {{
-    use exact_windows_app::modules::{{main, Runner}};
-    main(Runner::{variant}, {identity:?}, || Ok(vec![{packages}]){digest_arg});
-}}
-"
-    );
-    let mut stage = stage.clone();
-    stage.files.insert("src/main.rs".into(), main.into_bytes());
     let sdk = Sdk {
         host: "Windows",
         root: &source,
@@ -265,12 +355,151 @@ fn main() {{
         builds: &builds.join("v1"),
         key: key(&source)?,
     };
-    sdk.build(&stage, cargo, release, (PROGRAM, output), |cargo| {
-        // The program then runs on a computer without the C runtime's installer. Every crate
-        // gets the flag, because some compile C or C++ for the same runtime.
-        cargo.env("RUSTFLAGS", "-Ctarget-feature=+crt-static");
-    })?;
+    sdk.build(
+        &stage,
+        cargo,
+        release,
+        (PROGRAM, output),
+        |cargo, target, vendor| configure(cargo, release, uniform, &source, target, vendor),
+    )?;
     Ok(built_surface)
+}
+
+fn configure(
+    cargo: &mut Command,
+    release: bool,
+    uniform: bool,
+    source: &Path,
+    target: &Path,
+    vendor: Option<&Path>,
+) -> Result<(), String> {
+    // Every crate, including those that compile C or C++, needs the same static runtime.
+    let mut flags = vec!["-Ctarget-feature=+crt-static".to_owned()];
+    if uniform {
+        flags.extend(UNIFORM_FLAGS.split_whitespace().map(str::to_owned));
+    }
+    if release {
+        use local::rust::build::{remap_paths, variables};
+        let cwd = cargo.get_current_dir().expect("SDK workspace");
+        let mut roots = vec![
+            (target.to_owned(), "target"),
+            (sysroot(cwd)?, "rust"),
+            (source.to_owned(), "exact"),
+        ];
+        if let Some(vendor) = vendor {
+            roots.push((vendor.to_owned(), "cargo"));
+        }
+        let env = variables(std::env::vars_os(), cfg!(windows));
+        flags.push(remap_paths(cwd, &env, roots));
+    }
+    cargo.env("CARGO_ENCODED_RUSTFLAGS", flags.join("\u{1f}"));
+    Ok(())
+}
+
+/// Ask in the staged workspace, where the SDK pins Cargo's toolchain.
+fn sysroot(cwd: &Path) -> Result<PathBuf, String> {
+    let compiler = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let rust = Command::new(compiler)
+        .current_dir(cwd)
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .args(["--print", "sysroot"])
+        .output()
+        .map_err(|e| format!("Cannot run rustc --print sysroot: {e}"))?;
+    let root = std::str::from_utf8(&rust.stdout)
+        .unwrap_or_default()
+        .trim_end();
+    if !rust.status.success() || !Path::new(root).is_absolute() {
+        return Err(format!(
+            "Cannot locate the Rust toolchain. Run rustc --print sysroot. {}",
+            String::from_utf8_lossy(&rust.stderr)
+        ));
+    }
+    Ok(root.into())
+}
+
+fn program(
+    (stage, uniform, portable): (&Stage, bool, bool),
+    source: &Path,
+    runner: api::Runner,
+    identity: &str,
+    libraries: &[(String, [u8; 32])],
+    surface: Option<([u8; 32], bool)>,
+) -> Result<(Stage, String), String> {
+    let (feature, variant) = match runner {
+        api::Runner::Script => ("script", "Script"),
+        api::Runner::Web => ("web", "Web"),
+        api::Runner::Streams => ("streams", "Streams"),
+        api::Runner::Sockets => ("sockets", "Sockets"),
+        _ => ("standard", "Standard"),
+    };
+    let mut extra_args = String::new();
+    let mut feature = format!("{feature:?}");
+    let mut lookup = String::new();
+    if portable {
+        feature.push_str(r#", "portable""#);
+        extra_args.push_str(r#", include_bytes!("app.exact")"#);
+    }
+    if !libraries.is_empty() {
+        lookup.push_str("fn library(name: &str) -> Result<std::path::PathBuf, String> {\n");
+        if portable {
+            lookup.push_str("match name {\n");
+            for (name, digest) in libraries {
+                lookup.push_str(&format!(
+                    "{name:?} => exact_windows_app::modules::library(name, {digest:?}, include_bytes!({name:?})),\n"
+                ));
+            }
+            lookup.push_str("_ => Err(name.into()), }\n");
+        } else {
+            lookup.push_str("Ok(name.into())\n");
+        }
+        lookup.push_str("}\n");
+    }
+    if let Some((digest, capture)) = surface {
+        extra_args.push_str(&format!(", {digest:?}"));
+        if portable {
+            extra_args.push_str(r#", include_bytes!("surface.dll")"#);
+        }
+        feature.push_str(r#", "surfaces""#);
+        if capture {
+            feature.push_str(r#", "canvas-capture""#);
+        }
+    }
+    if uniform {
+        feature.push_str(r#", "uniform""#);
+    }
+    if stage.files.contains_key("src/login_item/mod.rs") {
+        feature.push_str(r#", "login-item""#);
+    }
+    if stage.files.contains_key(IMAGE) {
+        feature.push_str(r#", "clipboard-image""#);
+        extra_args.push_str(r#", include_bytes!("clipboard.json")"#);
+    }
+    let manifest = MANIFEST
+        .replace("RUNNER", &feature)
+        .replace(
+            "BUILDPATH",
+            &quoted(&source.join("host/windows/manifest.rs"))?,
+        )
+        .replace("HOSTPATH", &quoted(&source.join("host/windows/app"))?);
+    let (mut modules, mut packages) = (String::new(), String::new());
+    stage.link_icon(&mut modules, &mut packages);
+    for name in &stage.packages {
+        modules.push_str(&format!("mod {name};\n"));
+        packages.push_str(&format!("{name}::package()?, "));
+    }
+    let main = format!(
+        "#![cfg_attr(windows, windows_subsystem = \"windows\")]
+{modules}
+{lookup}
+fn main() {{
+    use exact_windows_app::modules::{{main, Runner}};
+    main(Runner::{variant}, {identity:?}, || Ok(vec![{packages}]), &{libraries:?}{extra_args});
+}}
+"
+    );
+    let mut stage = stage.clone();
+    stage.files.insert("src/main.rs".into(), main.into_bytes());
+    Ok((stage, manifest))
 }
 
 #[cfg(test)]

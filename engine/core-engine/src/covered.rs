@@ -236,7 +236,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 return true;
             }
             #[cfg(exact_native)]
-            if self.view.sites.dialogs
+            if self.view.sites.has_dialogs()
                 && self
                     .view
                     .numbers
@@ -269,7 +269,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// dialogs themselves, so theirs is such a scene even in a build with native views.
     pub(super) fn scene_inert(&self, scene: &exact_scene::Snapshot, node: u32) -> bool {
         #[cfg(all(exact_native, not(exact_core_product)))]
-        if self.view.sites.dialogs {
+        if self.view.sites.has_dialogs() {
             return scene.inert(node);
         }
         #[cfg(not(exact_core_product))]
@@ -300,7 +300,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return self.view.scene.snapshot().inert(node);
         }
         #[cfg(exact_native)]
-        if self.view.status.dirty() && (self.view.sites.dialogs || self.view.sites.navigation) {
+        if self.view.status.dirty() && (self.view.sites.has_dialogs() || self.view.sites.navigation)
+        {
             // An unpublished node can borrow coverage from its nearest published parent.
             let target = self
                 .view
@@ -322,11 +323,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let moved = match dirty {
             true => self.moved(),
             false => Moved::default(),
-        };
-        #[cfg(test)]
-        let moved = match self.tests.seed {
-            Seed::BlindCoverage => Moved::default(),
-            _ => moved,
         };
         if !self.view.status.routed() && moved.is_empty() {
             return self.published_covers(id, node, !dirty);
@@ -600,7 +596,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
                     || super::tab_bar::BarReads::new(nav, &self.last.tables.sides, self.scene);
                 self.bars.get_or_init(reads).touch(node)
             })
-            || (self.view.sites.dialogs
+            || (self.view.sites.has_dialogs()
                 && (self.last.dialogs.touches_dialog_binding(node, _update)
                     || self.last.dialogs.in_dialog(self.scene, node)))
         {
@@ -617,7 +613,8 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             return None;
         }
         #[cfg(exact_native)]
-        if sites.dialogs && (row_touches_dialogs(p) || created && p.string(Sp::Id).is_some()) {
+        if sites.has_dialogs() && (row_touches_dialogs(p) || created && p.string(Sp::Id).is_some())
+        {
             return None;
         }
         let carried = SELECT & exact_core_plan::CARRIED != 0;

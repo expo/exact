@@ -4,6 +4,7 @@ use crate::events::Template;
 use crate::{plan::Plan, projection::styles, viewport_pointer};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingKind, NodesId};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -99,18 +100,24 @@ pub(crate) fn fmt_css_num(n: impl Into<f64>) -> String {
     }
 }
 
+fn css_literal(part: &str) -> Option<Cow<'_, str>> {
+    let part = part.trim_matches([' ', '\t', '\r', '\n']);
+    let inner = part.strip_prefix('"')?.strip_suffix('"')?;
+    if inner.bytes().any(|b| b < 0x20 || matches!(b, b'\\' | b'"')) {
+        return serde_json::from_str(part).ok().map(Cow::Owned);
+    }
+    Some(Cow::Borrowed(inner))
+}
+
 fn literal_css(parts: &[String]) -> Option<String> {
-    parts
-        .iter()
-        .map(|part| serde_json::from_str::<String>(part).ok())
-        .collect()
+    parts.iter().map(|part| css_literal(part)).collect()
 }
 
 /// Quote adjacent literals together, including an explicit empty string.
 fn style_expression(parts: Vec<String>, mut pending: Option<String>) -> String {
     let mut terms = Vec::new();
     for part in parts {
-        if let Ok(lit) = serde_json::from_str::<String>(&part) {
+        if let Some(lit) = css_literal(&part) {
             pending.get_or_insert_default().push_str(&lit);
         } else {
             if let Some(css) = pending.take() {
@@ -231,16 +238,9 @@ fn four_edge_short(t: &str, r: &str, b: &str, l: &str) -> String {
 }
 
 fn prop_order(prop: &str) -> usize {
-    let lookup = match prop {
-        "padding" => "padding-top",
-        "margin" => "margin-top",
-        "border-radius" => "border-top-left-radius",
-        "gap" => "row-gap",
-        other => other,
-    };
     styles::STYLES
         .iter()
-        .position(|(_, css_name, _)| *css_name == lookup)
+        .position(|(_, css_name, _)| *css_name == prop)
         .unwrap_or(usize::MAX)
 }
 
@@ -257,14 +257,22 @@ pub(crate) fn normalize_css(prefix: &str, body: &str, excluded: &BTreeSet<StyleI
     use exact_kernel_style::StyleId::*;
     use std::borrow::Cow;
 
-    // Keep Contract's expansion order for each four-edge shorthand.
-    const GROUPS: [(&str, [StyleId; 4], [&str; 4]); 3] = {
-        let mut groups = [("", [Width; 4], [""; 4]); 3];
+    // Each shorthand takes the position of its first longhand in Contract's expansion.
+    const GROUPS: [(&str, [StyleId; 4], [&str; 4]); 6] = {
+        let mut groups = [("", [Width; 4], [""; 4]); 6];
         let mut names = STYLE_NAMES;
         let mut n = 0;
         while let [(name, _, target), rest @ ..] = names {
             names = rest;
-            if !matches!(name.as_bytes(), b"padding" | b"margin" | b"border-radius") {
+            if !matches!(
+                name.as_bytes(),
+                b"padding"
+                    | b"margin"
+                    | b"border-radius"
+                    | b"border-width"
+                    | b"border-style"
+                    | b"border-color"
+            ) {
                 continue;
             }
             let AttrTarget::Styles([a, b, c, d]) = target else {
@@ -299,7 +307,11 @@ pub(crate) fn normalize_css(prefix: &str, body: &str, excluded: &BTreeSet<StyleI
         if ids.iter().any(|id| excluded.contains(id)) {
             continue;
         }
-        let [Some(t), Some(r), Some(b), Some(l)] = keys.map(|key| last(&decls, key)) else {
+        let [top, right, bottom, left] = keys;
+        let Some(t) = last(&decls, top) else {
+            continue;
+        };
+        let [Some(r), Some(b), Some(l)] = [right, bottom, left].map(|key| last(&decls, key)) else {
             continue;
         };
         // A CSS-wide keyword must be the shorthand's only value.
@@ -311,14 +323,14 @@ pub(crate) fn normalize_css(prefix: &str, body: &str, excluded: &BTreeSet<StyleI
             continue;
         }
         decls.retain(|(k, _)| !keys.contains(k));
-        collapsed.push((prop_order(name), name, four_edge_short(t, r, b, l).into()));
+        collapsed.push((prop_order(top), name, four_edge_short(t, r, b, l).into()));
     }
     if !excluded.contains(&RowGap) && !excluded.contains(&ColumnGap) {
         let keys = ["row-gap", "column-gap"];
         if let [Some(row), Some(column)] = keys.map(|key| last(&decls, key)) {
             if row == column {
                 decls.retain(|(k, _)| !keys.contains(k));
-                collapsed.push((prop_order("gap"), "gap", row.into()));
+                collapsed.push((prop_order(keys[0]), "gap", row.into()));
             }
         }
     }

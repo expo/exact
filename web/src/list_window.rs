@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[path = "list_window_lazy.rs"]
 mod lazy;
 pub(crate) use lazy::lazy_parent;
+mod runtime;
+pub(crate) use runtime::{runtime, Adoption, PREVIEW};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Widget {
@@ -33,6 +35,10 @@ pub(crate) struct Window {
     /// The rows follow each other from left to right.
     pub across: bool,
     pub measured: bool,
+    /// Each item is as wide as the list.
+    pub share: bool,
+    /// The styles of an item that a snapping strip stops at, on the item in the plan.
+    snap: Option<NodesId>,
     padded: bool,
     pub pins: bool,
     keep: Option<exact_plan::Code>,
@@ -78,8 +84,10 @@ impl Window {
 
     pub fn row_fields(self, plan: &Plan, scope: &crate::expr::Scope) -> Result<String, String> {
         let mut fields = if let Some(code) = self.estimate {
+            // The computed width of a snapping strip is no estimate.
+            let unknown = if self.snap.is_some() { 0 } else { 32 };
             format!(
-                ",windowPitch:Math.max(1,{}||32)",
+                ",windowPitch:Math.max(1,{}||{unknown})",
                 crate::expr::lower(plan, code, scope)?
             )
         } else {
@@ -105,6 +113,10 @@ impl Window {
                 crate::expr::lower(plan, code, scope)?
             ));
         }
+        if let Some(item) = self.snap {
+            let styles = snap_styles(plan, item).unwrap_or_default();
+            fields.push_str(&format!(",windowSnap:{}", crate::resource::quote(&styles)));
+        }
         if self.hold != 0 {
             fields.push_str(&format!(",windowHold:{}", self.hold));
         }
@@ -112,6 +124,7 @@ impl Window {
         for (selected, property) in [
             (self.padded, ",windowPadded:true"),
             (self.across, ",windowAcross:true"),
+            (self.share, ",windowShare:true"),
             (
                 self.document && mixed(|w| w.document),
                 ",windowDocument:true",
@@ -261,8 +274,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         && (across || allows(node, Display, &["block"]))
         && plan.nodes_at(Some(id), node.arm).next().is_none()
         && in_flow(node)
-        && (across || !has_style(node, RowGap))
-        && !has_style(node, ScrollSnapType))
+        && (across || !has_style(node, RowGap) && !has_style(node, ScrollSnapType)))
     .then_some(())?;
     let mut regions = plan.regions_at(Some(id), node.arm);
     let (_, region) = regions.next()?;
@@ -305,8 +317,19 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     let spills = kind != Some(Image)
         && has_style(&row, MaxHeight)
         && !one_of(&row, OverflowY, &["hidden", "clip", "auto", "scroll"]);
+    let share = across
+        && first_style(plan, &row, Width).and_then(|b| literal_string(plan, b.expr))
+            == Some("100%");
+    let mut snap = None;
+    if has_style(node, ScrollSnapType) && !one_of(node, ScrollSnapType, &["none"]) {
+        let item = NodesId(root as u32);
+        snap = (!snap_styles(plan, item)?.is_empty()).then_some(item);
+    }
+    if share || snap.is_some() {
+        exact_across(plan, node, &row, share).then_some(())?;
+    }
     let fits = if across {
-        fits_across(plan, node, &row)
+        fits_across(plan, node, &row, share)
             && ![MarginLeft, MarginRight, MarginInlineStart, MarginInlineEnd]
                 .into_iter()
                 .any(overlaps)
@@ -368,7 +391,9 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         }
     }
     let keep = first_prop(plan, node, PropId::KeepMounted).map(|b| b.expr);
-    let (pitch, estimate) = match fixed.or(declared.filter(|_| across)) {
+    // The page reads the width of its list. A document holds the first two pages of a pager.
+    let whole = share.then(|| port.unwrap_or(960.));
+    let (pitch, estimate) = match whole.or(fixed).or(declared.filter(|_| across)) {
         Some(n) => (n, None),
         None => {
             let estimate = first_prop(plan, node, estimated).map(|b| b.expr);
@@ -445,7 +470,8 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     let fragments = fragment_children || row_id(&row, 0);
     patch_items |= !regions.is_empty();
     let (lazy, item_only_key) = lazy::classify(plan, arm, &row, root, region, fragments);
-    let recycle = lazy && patch_items && !special;
+    // A browser follows the element it stopped at, so that element keeps its item.
+    let recycle = lazy && patch_items && !special && snap.is_none();
     let image = |node: &NodesRow, _| lazy::image(plan, node);
     // Section margins collapse in ordinary flow. An absolute slot already
     // includes the preceding section's full bottom margin in its measured height.
@@ -511,6 +537,8 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         document,
         across,
         measured: fixed.is_none(),
+        share,
+        snap,
         glides: fixed.is_none()
             && (crate::commands::selected(plan).smooth_seek
                 || crate::commands::selected(plan).seek && scrolls_smoothly(plan)),
@@ -538,8 +566,94 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     })
 }
 
+/// Whether every item of a strip has a width that is known before the item is built.
+fn exact_across(plan: &Plan, list: &NodesRow, item: &NodesRow, share: bool) -> bool {
+    use StyleId::*;
+    let code = |b: BindingsRow| plan.code(b.expr);
+    let written = first_style(plan, item, Width).is_some_and(|width| {
+        let estimate = first_prop(plan, list, PropId::EstimatedItemWidth).map(code);
+        let of_item = [Opcode::LoadItem, Opcode::LoadIndex]
+            .into_iter()
+            .any(|op| !crate::active::access(plan, width.expr, op).is_empty());
+        scalar_literal(plan, width.expr)
+            .and_then(fixed_pixels)
+            .is_some()
+            || !of_item && estimate == Some(code(width))
+    });
+    let changes = [
+        MinWidth,
+        MaxWidth,
+        MarginLeft,
+        MarginRight,
+        MarginInlineStart,
+        MarginInlineEnd,
+    ];
+    let edges = [
+        PaddingLeft,
+        PaddingRight,
+        PaddingInlineStart,
+        PaddingInlineEnd,
+        BorderWidthLeft,
+        BorderWidthRight,
+        // A style without a width draws a border of medium width.
+        BorderStyleLeft,
+        BorderStyleRight,
+        SafeArea,
+    ];
+    let without = |ids: &[StyleId]| ids.iter().all(|&id| first_style(plan, item, id).is_none());
+    // Padding and borders are part of the width only in a border box.
+    let boxed = first_style(plan, item, BoxSizing)
+        .is_some_and(|b| literal_string(plan, b.expr) == Some("border-box"));
+    (share || written)
+        && without(&changes)
+        && (boxed || without(&edges))
+        // The snap positions scroll with the list only where it is their containing block.
+        && first_style(plan, list, PositionType)
+            .is_none_or(|b| literal_string(plan, b.expr) == Some("relative"))
+}
+
+/// The declarations that make an element without content a snap position of this item, or nothing if
+/// it has no position. None if they depend on state, if a margin is not in pixels, or if an element
+/// inside the item has a position of its own.
+fn snap_styles(plan: &Plan, item: NodesId) -> Option<String> {
+    use StyleId::*;
+    let node = plan.node(item);
+    let mut inside = false;
+    reached(plan, vec![(Some(item), node.arm)], |_, node| {
+        inside |= first_style(plan, node, ScrollSnapAlign).is_some();
+        true
+    });
+    if inside {
+        return None;
+    }
+    let mut css = String::new();
+    let align = first_style(plan, &node, ScrollSnapAlign);
+    if align.is_none_or(|b| literal_string(plan, b.expr) == Some("none")) {
+        return Some(css);
+    }
+    for (id, name) in [
+        (ScrollSnapAlign, "scroll-snap-align"),
+        (ScrollSnapStop, "scroll-snap-stop"),
+        (ScrollMarginLeft, "scroll-margin-left"),
+        (ScrollMarginRight, "scroll-margin-right"),
+    ] {
+        let Some(binding) = first_style(plan, &node, id) else {
+            continue;
+        };
+        match scalar_literal(plan, binding.expr)? {
+            Value::Number(n) => css.push_str(&format!("{name}:{n}px;")),
+            _ if matches!(id, ScrollMarginLeft | ScrollMarginRight) => {
+                let length = crate::list_hint::literal_length(plan, binding.expr, id)?;
+                css.push_str(&format!("{name}:{length};"));
+            }
+            value => css.push_str(&format!("{name}:{};", value.as_str()?)),
+        }
+    }
+    Some(css)
+}
+
 /// Whether a slot that fits one item draws it as the row that holds them all would.
-fn fits_across(plan: &Plan, list: &NodesRow, item: &NodesRow) -> bool {
+fn fits_across(plan: &Plan, list: &NodesRow, item: &NodesRow, share: bool) -> bool {
     use StyleId::*;
     let all = |node: &NodesRow, ids: &[StyleId], test: &dyn Fn(&BindingsRow) -> bool| {
         crate::plan::bindings(plan, node)
@@ -565,7 +679,9 @@ fn fits_across(plan: &Plan, list: &NodesRow, item: &NodesRow) -> bool {
     ];
     all(list, &[AlignItems], &side)
         && all(item, &[AlignSelf], &side)
-        && all(item, &sizes, &points)
+        && all(item, &sizes, &|b| {
+            share && b.id == Width as u16 || points(b)
+        })
         && all(item, &margins, &|b| points(b) && held(b))
         && all(item, &[FlexGrow, FlexBasis], &|_| false)
 }
@@ -822,7 +938,12 @@ fn reached(
 }
 
 pub(crate) fn contains_node(plan: &Plan, node: &NodesRow) -> bool {
-    crate::mode::ancestry(plan, crate::mode::parent(plan, node)).any(|site| {
+    contains(plan, crate::mode::parent(plan, node))
+}
+
+/// Whether what `parent` holds is in a row of a windowed list.
+pub(crate) fn contains(plan: &Plan, parent: Option<NodesId>) -> bool {
+    crate::mode::ancestry(plan, parent).any(|site| {
         NodeType::from_wire(plan.node(site).node_type) == Some(NodeType::List)
             && pitch(plan, site).is_some()
     })
@@ -922,17 +1043,11 @@ pub(crate) fn route_restore(
         };
         ("", "const [left,top]=saved?.window||[0,0];", reached)
     };
-    let (binding, element_reached) = if keep_rows {
-        ("let", "Math.abs(node.scrollTop-y)>=1")
-    } else {
-        ("const", "node.scrollTop!==y")
-    };
     crate::control_emission::parts(
         runtime,
         &[
-            ("scroll-binding", binding),
+            ("scroll-binding", choose(keep_rows, "let", "const")),
             ("restore-row", &restore_row),
-            ("element-reached", element_reached),
             ("window-before", before),
             ("window-after", after),
             ("window-reached", reached),
@@ -1007,6 +1122,8 @@ window_flags! {
     measured_element => window.measured && !window.document,
     padded => window.padded,
     pub across => window.across,
+    shares => window.share,
+    pub snaps => window.snap.is_some(),
     pins => window.pins,
     keep => window.keep.is_some(),
     resize_pitch => window.estimate.is_some() || window.across,
@@ -1121,250 +1238,6 @@ pub(crate) fn wire_recycling(
         }
     }
     windows.after("const value=attrs[name];", &step)
-}
-
-#[derive(Default)]
-pub(crate) struct Adoption<'a> {
-    pub publication: Option<&'a crate::viewport_list::Adoption>,
-    pub continued: bool,
-    pub cold: bool,
-    pub artwork: bool,
-}
-
-const SCROLL_TO: &str = "/*either-port{*/{if(port===node)node.scrollTo({top:offset/*padded{*/+(state.inset??0)/*}else{*//*}padded*/,behavior:'instant'});else window.scrollTo({top:scrollY+rail.getBoundingClientRect().top+offset,behavior:'instant'});}/*}else{*//*document-port{*/window.scrollTo({top:scrollY+rail.getBoundingClientRect().top+offset,behavior:'instant'});/*}else{*/node.scrollTo({top:offset/*padded{*/+(state.inset??0)/*}else{*//*}padded*/,behavior:'instant'});/*}document-port*//*}either-port*/";
-const PREVIEW: &str = "/*lazy{*//*scoped{*/if(row._w){const probe={};row=row._r||windowResolve(probe,{...row});if(probe._windowScope)scopeRetire(probe._windowScope,null);}/*}else{*/if(row._w)row=row._r||windowResolve(null,{...row});/*}scoped*//*}else{*//*}lazy*/";
-
-/// Keeps the first and last rows mounted while the reader is within the margin of their edge.
-fn edge_pins(selection: Selection) -> Result<String, String> {
-    let uniform_margin = selection.margin.and_then(EdgeMargin::uniform);
-    let (read, [before, after]) = match uniform_margin {
-        Some(margin) => ("", margin.expressions("height")),
-        None => (
-            "const [before,after]=listEdgeMargins(node,height);",
-            ["before".into(), "after".into()],
-        ),
-    };
-    let nearby = format!("offsetAt(last)<offset+height+{after}");
-    let nearby = if selection.measured_end {
-        let seen = format!("state.near?.(height,{after})");
-        if before == "0" && after == "0" {
-            seen
-        } else if uniform_margin.is_none() {
-            format!("(({before}>0||{after}>0)&&{nearby}||{seen})")
-        } else {
-            format!("({nearby}||{seen})")
-        }
-    } else {
-        nearby
-    };
-    crate::control_emission::parts(
-        include_str!("list-window-edge.js"),
-        &[
-            ("margins", read),
-            (
-                "leading-edge",
-                &optional(selection.start, || {
-                    format!("if(first>0&&node._startQueue&&offsetAt(1)>offset-({before})&&!pins.includes(0))pins.push(0);")
-                }),
-            ),
-            (
-                "trailing-edge",
-                &optional(selection.end, || {
-                    format!("if(last>=end&&node._edgeQueue&&{nearby}&&!pins.includes(last))pins.push(last);")
-                }),
-            ),
-        ],
-    )
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "Runtime flags mirror emission facts."
-)]
-pub(crate) fn runtime(
-    development: bool,
-    (record_scroll, keep_heights): (bool, bool),
-    route_links: bool,
-    selection: Selection,
-    after_scroll: bool,
-    adoption: Adoption,
-    retained: bool,
-    (intersection, held): (bool, bool),
-    (scoped, qualified_keys, scoped_ids): (bool, bool, bool),
-) -> Result<String, String> {
-    let kept = keep_heights && selection.estimated;
-    let publication = adoption.publication;
-    let staged = publication.is_some_and(|a| a.window);
-    let either_port = selection.document && selection.element;
-    let either_extent = selection.proven && selection.estimated;
-    let pinned = selection.pins || selection.edge_margin || selection.goals;
-    let images = selection.images && selection.lazy;
-    let mut source = String::from(include_str!("list-window.js"));
-    // A slot that the first script made or adopted has a key. Its published item can be stale.
-    let baked = publication.is_some();
-    source.push_if(baked, include_str!("list-window-baked.js"));
-    // A development host finds a row by its key (`revealRow`).
-    let keyed = development || baked || selection.scroll || selection.keep;
-    source.push_if(keyed, include_str!("list-window-item.js"));
-    source.push_if(selection.scroll, include_str!("list-window-scroll.js"));
-    source.push_if(selection.keep, include_str!("list-window-keep.js"));
-    source.push_if(selection.holds_end, include_str!("list-window-end.js"));
-    if selection.lazy {
-        source.push_str(include_str!("list-window-lazy.js"));
-        source.push_if(selection.recycle, include_str!("list-window-reuse.js"));
-        let pages = selection.page_items_indexed.is_some();
-        source.push_if(pages, include_str!("list-window-pages.js"));
-        source.push_if(selection.images, include_str!("list-window-images.js"));
-    }
-    source.push_if(record_scroll, include_str!("list-window-anchor.js"));
-    if selection.edge_margin {
-        source.push_str(&edge_pins(selection)?);
-    }
-    // Searches copies of unmounted rows, including stubs inside another list.
-    source.push_if(selection.fragments, include_str!("list-window-fragment.js"));
-    source.push_if(selection.estimated, include_str!("list-window-measured.js"));
-    for (hook, body) in [
-        ("/*list.scroll-to*/", SCROLL_TO),
-        ("/*list.preview*/", PREVIEW),
-        ("/*list.native-link*/", crate::routes::NATIVE_LINK),
-        ("/*list.style*/", crate::mutation::BIND_STYLE),
-        (
-            "/*list.key-budget*/",
-            &exact_plan::strings::MAX_STRING.to_string(),
-        ),
-    ] {
-        source = source.replace(hook, body);
-    }
-    // A choice stands before each one that contains it. An `either-` choice reads a row's own
-    // setting on a page with lists of both kinds.
-    let source = select(
-        &source,
-        &[
-            ("lazy-items", selection.lazy),
-            ("widgets", selection.widgets),
-            ("section-headers", selection.section_headers),
-            ("section-gaps", selection.section_gaps),
-            ("sections", selection.sections),
-            ("held-rows", held),
-            ("section-roles", selection.project_sections),
-            ("work", development),
-            ("glides", selection.glides),
-            ("padded", selection.padded),
-            ("artwork", adoption.artwork),
-            ("cold", adoption.cold),
-            ("staged", staged),
-            // Until the first frame, the adopted rows can be anywhere in the list.
-            ("keeps-baked", staged || adoption.continued),
-            ("baked", baked),
-            ("reach", selection.reach),
-            ("continued", adoption.continued),
-            ("retained", retained),
-            ("intersection", intersection),
-            ("route-links", route_links),
-            ("scoped", scoped),
-            ("scoped-ids", scoped_ids),
-            ("qualified", qualified_keys),
-            ("indexed", selection.page_items_indexed == Some(true)),
-            ("lazy-scopes", selection.lazy && scoped),
-            ("lazy", selection.lazy),
-            ("fresh", kept && selection.measured_reach),
-            (
-                "either-items",
-                selection.patch_items && selection.literal_items,
-            ),
-            ("row-content", selection.row_content),
-            ("pages", selection.page_items_indexed.is_some()),
-            ("discovers", !development && selection.lazy),
-            ("covered", selection.covered),
-            ("document-port", selection.document),
-            ("either-port", either_port),
-            ("document-kept-port", selection.measured_document),
-            (
-                "either-kept-port",
-                selection.measured_element && selection.measured_document,
-            ),
-            ("either-extent", either_extent),
-            ("proven", selection.proven),
-            ("resize-pitch", selection.resize_pitch),
-            ("direct-width", kept && !either_port),
-            (
-                "saves-height",
-                selection.reach || selection.measured_element,
-            ),
-            ("fragment-children", selection.fragment_children),
-            ("fragments", selection.fragments),
-            ("either-images", images && selection.no_images),
-            ("images", images),
-            (
-                "either-rows",
-                selection.image_rows && selection.no_image_rows,
-            ),
-            ("window-image", selection.image_rows),
-            ("window-element", selection.measured_element),
-            ("either-recycle", selection.no_recycle),
-            (
-                "literal-items",
-                selection.literal_items || !selection.patch_items,
-            ),
-            ("patch-items", selection.patch_items),
-            // A refused turn binds only the published slots. A frame would
-            // evaluate additional rows after the restored preference returns.
-            ("restores", publication.is_some_and(|a| a.restore_window)),
-            // A newly built subtree can receive a focus command as soon as the turn mounts it.
-            ("keep", selection.keep),
-            ("either-pins", selection.unpinned),
-            (
-                "either-margin",
-                selection.edge_margin && selection.no_edge_margin,
-            ),
-            ("margin", selection.edge_margin),
-            ("pins", selection.pins),
-            ("pinned", pinned),
-            (
-                "enters",
-                selection.edge_margin || selection.keep || selection.goals,
-            ),
-            (
-                "leads",
-                selection.keep || selection.goals || selection.start && selection.edge_margin,
-            ),
-            ("goals", selection.goals),
-            ("start", selection.start),
-            // A retained key must move inside the last index unless the list grows.
-            // Remember the transition here; two accepted turns can precede one band.
-            ("end", selection.end),
-            ("after-scroll", after_scroll && selection.scroll),
-            ("scroll", selection.scroll),
-            ("holds-end", selection.holds_end),
-            ("measured", selection.estimated),
-            // Until the reader moves or edits the list, measurements respect a pixel-only restore.
-            ("recorded", record_scroll),
-            ("window-kept", kept),
-            ("across", selection.across),
-            ("sized", selection.sections || selection.across),
-            ("reuses", kept || selection.across),
-            // A measured end distinguishes retreat from forward travel. The rail's
-            // gesture owner only reads whether scrolling is active.
-            // Back can restore a position without a scroll event. Until the first event,
-            // the band's position is where the next gesture starts.
-            ("measured-end", selection.measured_end),
-            ("recycle", selection.recycle),
-            ("scroll-events", selection.estimated || selection.scroll),
-        ],
-    );
-    let source = turned(source, selection.across);
-    if development {
-        return Ok(source);
-    }
-    // Only the runtime templates and their fixed parts enter this fragment.
-    let mut release = String::with_capacity(source.len());
-    for line in source.lines().map(str::trim) {
-        if !line.is_empty() && !line.starts_with("//") {
-            release.push_str(line);
-            release.push('\n');
-        }
-    }
-    Ok(release)
 }
 
 #[cfg(test)]

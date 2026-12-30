@@ -102,11 +102,15 @@ class SceneTextArea: UITextView, TextInputView {
     if textContainerInset != insets { textContainerInset = insets }
   }
 
+  final func syncTextAreaLayout() {
+    syncTextPadding()
+    syncTextAreaDismissal(self, reset: false)
+  }
+
   func textInputApplyStyle(
     font: UIFont, adjustsFont: Bool, color: UIColor, alignment: NSTextAlignment?
   ) {
-    syncTextPadding()
-    syncTextAreaDismissal(self, reset: false)
+    syncTextAreaLayout()
     adjustsFontForContentSizeCategory = adjustsFont
     if self.font != font { self.font = font }
     if textColor != color { textColor = color }
@@ -149,6 +153,7 @@ class SceneTextArea: UITextView, TextInputView {
 }
 
 @inline(__always) private func textAreaEdited<T>(_: T) {}
+@inline(__always) private func markdownSelectionChanged<T>(_: T) {}
 @inline(__always) private func placeSelection<T>(_: T) -> Bool { false }
 @inline(__always) private func replaceVerticalBreaks<T>(_: T, _: NSRange, _: String) -> Bool {
   false
@@ -180,6 +185,7 @@ extension SessionView: UITextViewDelegate {
   }
   func textViewDidChangeSelection(_ textView: UITextView) {
     guard let area = textView as? SceneTextArea, !placeSelection(area) else { return }
+    markdownSelectionChanged(area)
     textInputDidChangeSelection(area)
     textAreaSelections.observe(area)
   }

@@ -110,6 +110,28 @@ export function probe() {{ return typeof fetch; }}"#
             "{module}"
         );
     }
+    // Only a source that app.ts does not export is the crate's.
+    let probe = "export function probe() { return 1; }";
+    let sources = r#"["app-sources"]"#;
+    for (modules, code, warnings) in [("[]", "", 1), (sources, "", 0), (sources, probe, 1)] {
+        app.write(
+            "app.ts",
+            &format!("export const grants = 'net.fetch https://api.example.test';\n{code}"),
+        );
+        app.write(
+            "app.json",
+            &format!(r#"{{"app":{{"id":"org.example.probe","name":"Probe"}},"rust":{{"module":{{"package":"probe"}}}},"modules":{modules}}}"#),
+        );
+        let report = contract::check_path(&path);
+        let found = report.diagnostics.iter();
+        let found = found.filter(|d| d.error.id == "grant-stateless-fetch");
+        assert_eq!(
+            found.count(),
+            warnings,
+            "{modules} {code}: {:?}",
+            report.diagnostics
+        );
+    }
 }
 
 #[test]
@@ -534,6 +556,32 @@ component App:
         assert_eq!(error.id, "contract-module-kind", "{error:?}");
         assert!(error.message.contains("observeDeck") && error.message.contains("read"));
     }
+}
+
+#[test]
+fn write_image_answers_unit_on_windows() {
+    let app = crate::diagnostics::App::new("copy-image");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"test.copy","name":"Copy"},"packages":["@exact/clipboard"],"grants":["clipboard.write"]}"#,
+    );
+    let source = r#"use writeImage from "@exact/clipboard"
+component App:
+  mutation copied as shape unit
+  action copy:
+    send copied = writeImage(source="assets/sample.png")
+  view:
+    button "Copy" press=copy
+"#;
+    let path = app.write("app.contract", source);
+    contract::compile_path_ported_for_target(&path, "windows").unwrap();
+    app.write("app.contract", &source.replace("shape unit", "shape bool"));
+    let errors = contract::compile_path_ported_for_target(&path, "windows")
+        .err()
+        .expect("writeImage must reject a bool mutation");
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].id, "contract-module-answers");
+    assert!(errors[0].message.contains("as shape unit"));
 }
 
 #[test]

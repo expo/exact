@@ -1,0 +1,5 @@
+{
+  "app": {"id": "dev.exact.labels", "name": "Labels"},
+  "packages": ["@exact/vision"],
+  "grants": ["fs.read app:/data"]
+}

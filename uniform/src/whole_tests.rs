@@ -36,13 +36,46 @@ fn page_of(boxes: &[u32], parts: &[(usize, usize)]) -> Page {
         fades: vec![],
         apart: (100..).zip(parts).map(part).collect(),
         lacks: vec![],
+        changes: vec![],
     }
+}
+
+const SIZE: Size = Size {
+    width: 64,
+    height: 64,
+};
+
+/// The frame that a page gives after `set`, and which parts are in the stretched content.
+fn frame(page: &Page, set: impl Fn(&mut Whole)) -> (Frame, Vec<usize>) {
+    let mut tiles = Tiles::new(Renderer::new(ShaderKey([0; 32]), Format::Rgba8Unorm, 1));
+    tiles.show(page).unwrap();
+    let mut whole = Whole::new(SIZE, [255; 3], &mut tiles);
+    set(&mut whole);
+    let (mut spans, _) = tiles.whole(&mut whole, [0; 2], [0, 0, 64, 64], |_| [0; 2]);
+    let parts = page.apart.len();
+    (0..=parts).for_each(|over| tiles.draw(&mut whole, &mut spans, over));
+    let held = (0..parts).filter(|part| spans.holds(*part)).collect();
+    let mut copier = Copier::new(ShaderKey([1; 32]), Format::Rgba8Unorm, 1 << 16);
+    (whole.finish(Handle::new(1 << 20, 1), &mut copier), held)
+}
+
+/// How many boxes are drawn after each of the commands that `begins` picks.
+fn counts(frame: &Frame, begins: impl Fn(&Command) -> bool) -> Vec<u32> {
+    let mut counts = vec![];
+    for command in &frame.commands {
+        match command {
+            it if begins(it) => counts.push(0),
+            Command::SetVertexBuffer(_, _, _, bytes) => {
+                *counts.last_mut().unwrap() += (*bytes / 108) as u32;
+            }
+            _ => {}
+        }
+    }
+    counts
 }
 
 /// How many boxes each pass draws, the last on the screen, and which parts are in the stretched content.
 fn drawn(boxes: &[u32], parts: &[(usize, usize)], pulls: bool) -> (Vec<u32>, Vec<usize>) {
-    let mut tiles = Tiles::new(Renderer::new(ShaderKey([0; 32]), Format::Rgba8Unorm, 1));
-    tiles.show(&page_of(boxes, parts)).unwrap();
     let pull = Pull {
         node: SCROLLER,
         corner: [0.; 2],
@@ -51,31 +84,27 @@ fn drawn(boxes: &[u32], parts: &[(usize, usize)], pulls: bool) -> (Vec<u32>, Vec
         clip: [0, 0, 64, 64],
         again: false,
     };
-    let size = Size {
-        width: 64,
-        height: 64,
-    };
-    let mut whole = Whole::new(size, [255; 3], &mut tiles);
-    if pulls {
-        whole.stretch(pull);
-    }
-    let (mut spans, _) = tiles.whole(&mut whole, [0; 2], [0, 0, 64, 64], |_| [0; 2]);
-    (0..=parts.len()).for_each(|over| tiles.draw(&mut whole, &mut spans, over));
-    let holds = |spans: &Spans| (0..parts.len()).filter(|part| spans.holds(*part)).collect();
-    let held = holds(&spans);
-    let mut copier = Copier::new(ShaderKey([1; 32]), Format::Rgba8Unorm, 1 << 16);
-    let frame = whole.finish(Handle::new(1 << 20, 1), &mut copier);
-    let mut passes = vec![];
-    for command in &frame.commands {
-        match command {
-            Command::BeginRenderPass(_) => passes.push(0),
-            Command::SetVertexBuffer(_, _, _, bytes) => {
-                *passes.last_mut().unwrap() += (*bytes / 108) as u32;
-            }
-            _ => {}
+    let (frame, held) = frame(&page_of(boxes, parts), |whole| {
+        if pulls {
+            whole.stretch(pull);
         }
-    }
+    });
+    let passes = counts(&frame, |it| matches!(it, Command::BeginRenderPass(_)));
     (passes, held)
+}
+
+#[test]
+fn beside_what_is_copied_only_what_shows_there_is_drawn() {
+    // A bar, what scrolls, and a bar.
+    let page = page_of(&[0, 1, 1, 1, 1, 1, 1, 0], &[]);
+    let again = Again {
+        by: [0, -4],
+        clip: [0, 8, 64, 56],
+    };
+    let (frame, _) = frame(&page, |whole| whole.copy(again, 100));
+    // Above, below, and then the copy.
+    let boxes = counts(&frame, |it| matches!(it, Command::SetScissor(_)));
+    assert_eq!(boxes, [1, 1, 0]);
 }
 
 #[test]

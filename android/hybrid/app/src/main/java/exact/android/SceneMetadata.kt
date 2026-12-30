@@ -221,8 +221,10 @@ class SceneNode(var id: Int) : ZoomNode() {
     val isAxInvalid: Boolean get() = (flags and FLAG_AX_INVALID) != 0
     val isAxValued: Boolean get() = (flags and FLAG_AX_VALUED) != 0
     val isAxCollapsed: Boolean get() = (flags and FLAG_AX_COLLAPSED) != 0 && !isAxExpanded
-    val maxScrollX: Float get() = (extentX - width).coerceAtLeast(0f)
-    val maxScrollY: Float get() = (extentY - height).coerceAtLeast(0f)
+    // Under `display: none` a scroller has no box, and no clamp may move it.
+    private val boxless: Boolean get() = width == 0f && height == 0f
+    val maxScrollX: Float get() = if (boxless) travelX else (extentX - width).coerceAtLeast(0f)
+    val maxScrollY: Float get() = if (boxless) scrollY else (extentY - height).coerceAtLeast(0f)
     val canScrollX: Boolean get() = isScrollable && maxScrollX > 0.5f
     val canScrollY: Boolean get() = isScrollable && maxScrollY > 0.5f
 
@@ -435,9 +437,14 @@ internal class ScrollRequest(
     val across: Boolean,
     previous: ScrollRequest?,
 ) {
-    val writeX = left != null && left != previous?.left
+    @JvmField var writeX = left != null && left != previous?.left
     var writeY = top != null && top != previous?.top
     var reportDue: Boolean = previous != null && previous.across == across && previous.reportDue
+        set(value) {
+            field = value
+            if (TRACK_OVERFLOW) layoutOnly = false
+        }
+    @JvmField var layoutOnly: Boolean = TRACK_OVERFLOW && reportDue && previous?.layoutOnly == true
 }
 
 internal fun SceneState.wroteScroll(id: Int, across: Boolean): Boolean {
@@ -462,17 +469,22 @@ internal inline fun SceneState.interruptScroll(id: Int, across: Boolean, glide: 
     }
 }
 
-internal fun SceneState.oweScrollReport(node: SceneNode) {
+internal fun SceneState.oweScrollReport(node: SceneNode): ScrollRequest {
     val requests = scrollRequests ?: HashMap<Int, ScrollRequest>().also { scrollRequests = it }
-    requests.getOrPut(node.id) {
+    val request = requests.getOrPut(node.id) {
         ScrollRequest(node.generation, null, null, applyStamp, node.reportsScrollX, null)
-    }.reportDue = true
+    }
+    request.reportDue = true
+    return request
 }
 
 internal fun SceneState.readScrollRequest(node: SceneNode, geometry: Int, buf: ByteBuffer): ScrollRequest? {
     if (geometry and 12 == 0) {
         val last = scrollRequests?.remove(node.id)
-        if (last?.reportDue == true && last.generation == node.generation) oweScrollReport(node)
+        if (last?.reportDue == true && last.generation == node.generation) {
+            val pending = oweScrollReport(node)
+            if (TRACK_OVERFLOW) pending.layoutOnly = last.layoutOnly
+        }
         return null
     }
     val left = if (geometry and 4 != 0) buf.float else null
@@ -488,7 +500,7 @@ internal fun SceneState.readScrollRequest(node: SceneNode, geometry: Int, buf: B
 
 @JvmOverloads
 internal fun SceneNode.applyScrollBounds(
-    saved: SavedScroll?, request: ScrollRequest?, deferY: Boolean, owesReport: () -> Unit = {},
+    saved: SavedScroll?, request: ScrollRequest?, placed: Boolean, owesReport: () -> Unit = {},
 ): Boolean {
     if (saved != null && saved.gen == generation) {
         scrollX = saved.x
@@ -513,8 +525,9 @@ internal fun SceneNode.applyScrollBounds(
     // Content that ends above the offset moves it, and the app hears of that too (CSSOM View).
     val fromX = if (request?.writeX == true) beforeX else scrollX
     val fromY = if (request?.writeY == true) beforeY else scrollY
-    scrollX = scrollX.coerceIn(0f, maxScrollX)
-    if (!deferY || request?.writeY == true) scrollY = scrollY.coerceIn(0f, maxScrollY)
+    // Placement bounds the axis of its rows when it commits, unless the app wrote that offset.
+    if (!LIST_STRIP || !placed || !placesAcross || request?.writeX == true) scrollX = scrollX.coerceIn(0f, maxScrollX)
+    if (!placed || LIST_STRIP && placesAcross || request?.writeY == true) scrollY = scrollY.coerceIn(0f, maxScrollY)
     if (if (reportsScrollX) scrollX != fromX else scrollY != fromY) {
         if (request != null) request.reportDue = true else owesReport()
     }
@@ -545,15 +558,16 @@ internal fun SceneState.queueScrollWrites(
         if (!request.reportDue) continue
         val node = nodes[id] ?: continue
         if (node.generation != request.generation || !canReplayScroll(node, root)) continue
+        val layoutOnly = TRACK_OVERFLOW && request.layoutOnly
         request.reportDue = false
-        // Placement reports authored vertical writes when it commits the mount.
-        if (LIST_PLACEMENT && !node.reportsScrollX && placements.owns(node)) {
-            if (SNAP_CHANGES) onWrite(node)
+        // Placement reports authored writes along its rows when it commits the mount.
+        if (LIST_PLACEMENT && (LIST_STRIP || !node.reportsScrollX) && placements.owns(node)) {
+            if (SNAP_CHANGES && !layoutOnly) onWrite(node)
             continue
         }
         if (reports == null) reports = LinkedHashMap()
         reports[id] = ScrollOwner(node, settled = true)
-        onWrite(node)
+        if (!layoutOnly) onWrite(node)
     }
     return reports
 }
@@ -619,7 +633,7 @@ internal class ObservedMount(node: SceneNode) {
 internal fun SceneState.survivingMounts(removed: IntArray, renewed: IntArray): Map<Int, ObservedMount>? {
     var observed: HashMap<Int, ObservedMount>? = null
     for (node in nodes.values) {
-        if (LIST_PLACEMENT) placements.remember(this, node, node.y, node.height)
+        if (LIST_PLACEMENT) placements.remember(this, node)
         if (node.inputToken == null) continue
         val saved = observed ?: HashMap<Int, ObservedMount>().also { observed = it }
         saved[node.id] = ObservedMount(node)

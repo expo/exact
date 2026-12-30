@@ -174,3 +174,73 @@ fn every_host_takes_headings_and_second_lines() {
     let report = DYNAMIC.admit_on(Gtk, &fixed, |_, _| {}).unwrap();
     assert!(report.missing.is_empty(), "{:?}", report.missing);
 }
+
+#[test]
+fn saved_reminder_events_require_a_declared_provider() {
+    use exact_core_plan::AdmissionHost::Portable;
+    let entry =
+        std::path::Path::new("../../modules/packages/notifications/tests/shows/app.contract");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let mut plan = Plan::decode(&plan.encode()).unwrap();
+    let row = plan.module_events[0].clone();
+    let name = plan.str(plan.action(row.action).name).to_owned();
+    assert!(exact_core_plan::host_facts::reads_window_visibility(&plan));
+    for host in [UIKit, AppKit, Portable] {
+        plan.module_events[0] = row.clone();
+        DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+        plan.module_events[0].declared = plan.action(row.action).name;
+        let error = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap_err();
+        assert!(error.contains(&name), "{error}");
+        plan.module_events[0] = row.clone();
+        plan.module_events[0].package = plan.action(row.action).name;
+        let error = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap_err();
+        assert!(error.contains("notificationshow"), "{error}");
+    }
+    plan.module_events[0] = row;
+    for host in [Gtk, AndroidCanvas] {
+        let error = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap_err();
+        assert!(error.contains("notificationshow"), "{error}");
+    }
+    plan.module_events.clear();
+    assert!(!exact_core_plan::host_facts::reads_window_visibility(&plan));
+}
+
+#[test]
+fn saved_push_message_requires_a_bounded_ios_wake() {
+    use exact_core_plan::AdmissionHost::Portable;
+    let plan = compile("component App:\n  state count = 0\n  action receive:\n    count = count + 1\n  view:\n    text count\n");
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+    builder.module_event(
+        ("", exact_core_plan::NOTIFICATIONS_PACKAGE),
+        "pushmessage",
+        exact_plan::ActionsId(0),
+        "wake",
+        1,
+        25_000,
+    );
+    let activation = builder.str("activation");
+    let mut plan = builder.finish().unwrap();
+    for host in [UIKit, Portable] {
+        let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+        assert!(report.missing.is_empty(), "{:?}", report.missing);
+    }
+    for host in [AppKit, Gtk, AndroidCanvas] {
+        let error = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap_err();
+        assert!(error.contains("pushmessage"), "{error}");
+    }
+    let original = plan.module_events[0].clone();
+    for change in [
+        |row: &mut exact_plan::ModuleEventsRow| row.budget += 1,
+        |row: &mut exact_plan::ModuleEventsRow| row.hold += 1,
+    ] {
+        change(&mut plan.module_events[0]);
+        assert!(DYNAMIC.admit_on(UIKit, &plan, |_, _| {}).is_err());
+        plan.module_events[0] = original.clone();
+    }
+    plan.module_events[0].raised = activation;
+    assert!(DYNAMIC.admit_on(UIKit, &plan, |_, _| {}).is_err());
+}

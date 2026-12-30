@@ -23,10 +23,13 @@ pub(super) struct SessionArchive {
     pub link_moves: bool,
     pub drag_results: bool,
     pub gestures: bool,
+    pub restart_session: bool,
     pub motion_results: bool,
     pub motion_transaction: bool,
     pub layout_pan: bool,
+    pub pinch: bool,
     pub ibex_carrier: bool,
+    pub app_code: bool,
     pub update_script: bool,
     pub app_http: bool,
     pub app_upload: bool,
@@ -40,6 +43,7 @@ pub(super) struct SessionArchive {
     pub suggestions: bool,
     pub inset_clip: bool,
     pub text_size_limit: bool,
+    pub text_line_ink: bool,
     pub button_subtitles: bool,
     pub switch_control: bool,
     pub grouped_rows: bool,
@@ -49,10 +53,13 @@ pub(super) struct SessionArchive {
     pub context_events: bool,
     pub shortcuts: bool,
     pub button_hints: bool,
+    pub pointer_titles: bool,
     pub access_options: bool,
     pub list_rotors: bool,
+    pub route_motion: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
+    pub focus_pairs: bool,
     pub access_disabled: bool,
     pub press_detail: bool,
     pub apple_backdrop: bool,
@@ -60,16 +67,21 @@ pub(super) struct SessionArchive {
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub popover_rect: bool,
+    pub box_transforms: bool,
     pub background_layers: bool,
     pub box_edges: bool,
     pub scroll_clip: bool,
+    pub hover_look: bool,
     pub scroll_zoom: bool,
+    pub image_fade: bool,
     pub localized: bool,
     pub wall_clock: bool,
     pub page: bool,
+    pub frame_counts: bool,
     pub activities: bool,
     pub markdown_runs: bool,
     pub bundle_version: bool,
+    pub update_refusals: bool,
     pub development: bool,
 }
 
@@ -88,9 +100,19 @@ pub fn prebuild_ibex_carrier(simulator: bool) -> Result<()> {
 }
 
 impl SessionArchive {
+    #[cfg(test)]
     pub(super) fn for_plan(
         plan: &exact_plan::Plan,
         ibex_carrier: bool,
+        development_app: Option<&Path>,
+    ) -> Option<Self> {
+        Self::for_plan_with_code(plan, ibex_carrier, false, development_app)
+    }
+
+    pub(super) fn for_plan_with_code(
+        plan: &exact_plan::Plan,
+        ibex_carrier: bool,
+        app_code: bool,
         development_app: Option<&Path>,
     ) -> Option<Self> {
         let archive = Self {
@@ -101,6 +123,7 @@ impl SessionArchive {
                         && plan.field_index(row.ty, PRODUCTION).is_some()
                 }) || app.join("delivery.json").is_file()
             }),
+            pinch: development_app.is_some() || exact_core_plan::pinches(plan),
             layout_pan: development_app.is_some()
                 || exact_core_plan::presentation::conditional_pan(plan),
             field_defaults: !plan.declared_defaults().is_empty(),
@@ -118,9 +141,11 @@ impl SessionArchive {
             link_moves: crate::selection::link_moves(plan),
             drag_results: crate::selection::drag_results(plan),
             gestures: swift_hooks::needs_gesture_bridge(plan),
+            restart_session: exact_core_link::plan_restarts_session(plan),
             motion_results: exact_core_plan::uses_motion_results(plan),
             motion_transaction: exact_core_plan::uses_motion_transaction(plan),
             ibex_carrier,
+            app_code,
             update_script: false,
             app_http: false,
             app_upload: false,
@@ -134,6 +159,7 @@ impl SessionArchive {
             suggestions: crate::selection::suggestions(plan),
             inset_clip: exact_core_plan::inset::inset_clip(plan),
             text_size_limit: exact_core_plan::text_size_limit(plan),
+            text_line_ink: exact_core_plan::decoration_ink(plan),
             button_subtitles: exact_core_plan::button_subtitles(plan),
             switch_control: crate::selection::switch_control(plan, false, false),
             grouped_rows: exact_core_plan::presentation::has_grouped_rows(plan),
@@ -143,10 +169,13 @@ impl SessionArchive {
             context_events: crate::selection::context_events(plan),
             shortcuts: crate::selection::shortcuts(plan),
             button_hints: crate::selection::control_hints(plan),
+            pointer_titles: crate::selection::pointer_titles(plan),
             access_options: exact_core_plan::access_options(plan),
             list_rotors: exact_core_plan::list_rotors(plan),
+            route_motion: exact_core_plan::page_motion::has_page_motion(plan),
             accessibility_actions: exact_core_plan::accessibility_actions(plan),
             access_focus: crate::selection::accessibility_focus(plan),
+            focus_pairs: plan.reads_focus_pairs(),
             access_disabled: crate::selection::access_disabled(plan),
             press_detail: plan.reads_mouse_record(),
             apple_backdrop: super::scene_headers::holds_backdrops(plan, false),
@@ -154,15 +183,20 @@ impl SessionArchive {
             popover_side: crate::selection::popover_side(plan),
             popover_anchor: crate::selection::popover_anchor(plan),
             popover_rect: crate::selection::popover_rect(plan),
+            box_transforms: exact_core_link::plan_uses_box_lists(plan),
             background_layers: crate::selection::background_layers(plan),
             box_edges: crate::selection::box_edges(plan),
             scroll_clip: exact_core_plan::scroll_clip_margin(plan),
+            hover_look: exact_core_plan::hover_looks(plan),
             scroll_zoom: exact_core_plan::max_zoom(plan),
+            image_fade: exact_core_plan::image_fade(plan),
             markdown_runs: crate::selection::markdown_labels(plan),
+            update_refusals: exact_core_plan::host_facts::reads_delivery_refusal(plan),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
             localized: exact_origin_state::time::reads_region(plan),
             wall_clock: crate::selection::reads_wall_clock(plan),
             page: exact_core_plan::host_facts::reads_window_visibility(plan),
+            frame_counts: exact_core_plan::host_facts::reads_frames(plan),
             activities: exact_core_plan::uses_activities(plan),
         };
         (archive != Self::default()).then_some(archive)
@@ -247,6 +281,7 @@ impl SessionArchive {
         catalogue_flags(&mut flags, catalogue, false);
         let shortcuts = self.shortcuts && !flags.contains(&"exact_native");
         for (needed, suffix, flag) in [
+            (self.restart_session, "-restart", "exact_restart_session"),
             (
                 self.motion_results,
                 "-motion-results",
@@ -266,16 +301,24 @@ impl SessionArchive {
                 "-layout-pan",
                 "exact_layout_pan",
             ),
+            (self.pinch, "-pinch", "exact_pinch"),
             (shortcuts, "-shortcuts", "exact_shortcuts"),
-            (self.button_hints, "-advisory", "exact_advisory"),
+            (
+                self.button_hints || self.pointer_titles,
+                "-advisory",
+                "exact_advisory",
+            ),
+            (self.pointer_titles, "-titles", "exact_pointer_titles"),
             (self.access_options, "-access", "exact_access_options"),
             (self.list_rotors, "-list-rotors", "exact_list_rotors"),
+            (self.route_motion, "-route-motion", "exact_route_motion"),
             (
                 self.accessibility_actions,
                 "-access-actions",
                 "exact_accessibility_actions",
             ),
             (self.access_focus, "-access-focus", "exact_access_focus"),
+            (self.focus_pairs, "-focus-pairs", "exact_focus_pairs"),
             (
                 self.access_disabled,
                 "-access-disabled",
@@ -296,12 +339,18 @@ impl SessionArchive {
             ),
             (self.popover_rect, "-popover-rect", "exact_popover_rect"),
             (
+                self.box_transforms,
+                "-box-transforms",
+                "exact_box_transforms",
+            ),
+            (
                 self.background_layers,
                 "-background-layers",
                 "exact_background_layers",
             ),
             (catalogue.ends_with("-images"), "", "exact_vector_images"),
             (self.update_script, "-update-script", "exact_update_script"),
+            (self.app_code, "-app-code", "exact_app_library"),
             (self.app_http, "-http", "exact_app_http"),
             (self.app_upload, "-upload", "exact_app_upload"),
             (self.app_download, "-download", "exact_app_download"),
@@ -324,9 +373,12 @@ impl SessionArchive {
             (self.shared_labels, "-shared-labels", "exact_shared_labels"),
             (self.box_edges, "-box-edges", "exact_box_edges"),
             (self.scroll_clip, "-scroll-clip", "exact_scroll_clip"),
+            (self.hover_look, "-hover-look", "exact_hover_look"),
             (self.scroll_zoom, "-scroll-zoom", "exact_scroll_zoom"),
+            (self.image_fade, "-image-fade", "exact_image_fade"),
             (self.inset_clip, "-inset-clip", "exact_inset_clip"),
             (self.text_size_limit, "-text-size", "exact_text_size_limit"),
+            (self.text_line_ink, "-line-ink", "exact_text_line_ink"),
             (
                 self.button_subtitles,
                 "-subtitles",
@@ -341,7 +393,9 @@ impl SessionArchive {
             ),
             (self.localized, "-localized", "exact_localized"),
             (self.wall_clock, "-wall-clock", "exact_wall_clock"),
-            (self.page, "-page", "exact_page"),
+            (self.update_refusals, "-refusals", "exact_update_refusals"),
+            (self.page || self.frame_counts, "-page", "exact_page"),
+            (self.frame_counts, "-frame-counts", "exact_frame_counts"),
             (self.activities, "-activities", "exact_activities"),
         ] {
             if needed {

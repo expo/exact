@@ -91,7 +91,8 @@ public final class ExactAppSurface extends ExactWorldSurface implements TextureV
 
     private static native void nativePointer(long handle, int action, int slot, float x, float y);
     private static native void nativePinch(long handle, int action, float x, float y, float scale);
-    private static native void nativeWheel(long handle, float x, float y, float dx, float dy);
+    private static native void nativeWheel(long handle, float x, float y, float dx, float dy, int meta);
+    private static native boolean nativeTyped(long handle, String code, String key, int meta, boolean down);
 
     public void pointer(int action, int slot, float x, float y) {
         synchronized (handleLock) {
@@ -105,9 +106,17 @@ public final class ExactAppSurface extends ExactWorldSurface implements TextureV
         }
     }
 
-    public void wheel(float x, float y, float dx, float dy) {
+    /** {@code meta} is the event's meta state. */
+    public void wheel(float x, float y, float dx, float dy, int meta) {
         synchronized (handleLock) {
-            if (handle != 0) nativeWheel(handle, x, y, dx, dy);
+            if (handle != 0) nativeWheel(handle, x, y, dx, dy, meta);
+        }
+    }
+
+    /** Whether the surface hears the key, which has the names of a {@code KeyboardEvent}. */
+    public boolean key(String code, String key, int meta, boolean down) {
+        synchronized (handleLock) {
+            return handle != 0 && nativeTyped(handle, code, key, meta, down);
         }
     }
 

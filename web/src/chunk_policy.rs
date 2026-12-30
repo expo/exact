@@ -117,6 +117,18 @@ impl HeadSources {
         }
     }
 
+    /// The origins of the app's WebSockets join a list of connections. Without a list the browser
+    /// limits no connection, and a new one would also stop the app's requests.
+    pub fn connect(&mut self, sockets: &[String]) {
+        if let Some(values) = self.0.get_mut("connect-src") {
+            for socket in sockets {
+                if !values.contains(socket) {
+                    values.push(socket.clone());
+                }
+            }
+        }
+    }
+
     pub fn active(&self) -> bool {
         !self.0.is_empty()
     }

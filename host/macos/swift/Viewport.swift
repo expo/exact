@@ -23,8 +23,10 @@ final class AppViewport {
     opening = false
     source = WindowSource()
     source?.followSystem(view)
-    last = Sample(
-      size: view.bounds.size, zoom: view.pageZoom.factor, insets: .zero, window: WindowSample())
+    if !needsMarginSample(view) {
+      last = Sample(
+        size: view.bounds.size, zoom: view.pageZoom.factor, insets: .zero, window: WindowSample())
+    }
     fit(view, cover: openingViewportCover(session))
     observation = view.observe(\.safeAreaInsets) { view, _ in
       // Sample only the settled value in layout. Changing window style can
@@ -56,7 +58,7 @@ final class AppViewport {
     guard let window = view.window,
       window.contentView === view || pageBesideSidebar(window) === view
     else { return }
-    let full = keepsMacTitleBar(window, cover) || cover
+    let full = keepsMacTitleBar(window, cover) || cover || window.hasHiddenWindowButtons
     guard window.styleMask.contains(.fullSizeContentView) != full else { return }
     // AppKit lays out synchronously while changing the style mask.
     fitting = true
@@ -68,7 +70,8 @@ final class AppViewport {
     }
     window.keepTop(of: before)
     // An opaque title bar takes the hit before AppKit can ask the pressed view about dragging.
-    window.titlebarAppearsTransparent = cover || window.reservesWindowButtons
+    window.titlebarAppearsTransparent =
+      cover || window.reservesWindowButtons || window.hasHiddenWindowButtons
     fitting = false
     view.needsLayout = true
   }
@@ -111,6 +114,8 @@ final class AppViewport {
     return result
   }
 }
+
+@inline(__always) private func needsMarginSample<T>(_: T) -> Bool { false }
 
 // An app whose tabs can be a sidebar links the concrete overloads.
 @inline(__always) private func keepsMacTitleBar<T>(_: T, _: Bool) -> Bool { false }

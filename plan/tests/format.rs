@@ -311,6 +311,11 @@ fn loading_is_a_validation_pass() {
         "encoded dangling reference is refused on load"
     );
 
+    assert_eq!(
+        plan.check_code(Code { offset: 0, len: 0 }),
+        Err(CodeError::Empty)
+    );
+
     // A code body that indexes a missing slot is refused by pc and table.
     let mut bad_code = plan.clone();
     let start = bad_code.code.len() as u32;
@@ -896,6 +901,20 @@ fn a_callback_body_is_entered_and_left_only_at_its_ends() {
         .simple(Opcode::Unit)
         .place(last);
     assert_eq!(with(later.finish()), bad(0, 16));
+    // A jump after the body with the same target cannot hide an earlier escape.
+    let mut escape = Asm::new();
+    let end = escape.label();
+    let past = escape.label();
+    let last = escape.label();
+    escape
+        .each_item(Opcode::Map, end)
+        .jump(past)
+        .place(end)
+        .jump(past)
+        .place(past)
+        .jump(last)
+        .place(last);
+    assert_eq!(with(escape.finish()), bad(5, 15));
 }
 
 #[test]

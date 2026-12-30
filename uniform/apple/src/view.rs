@@ -1,16 +1,18 @@
 //! One view: the scene it is given, and the parts of the page that are drawn of it.
 use crate::{
-    encoded::Encoded,
+    encoded::{Encoded, Raster},
     fonts::{Drawn, Fonts, drawn},
-    layers::Host,
+    layers::{Gpu, Layers},
 };
-use exact_gpu_device::{Capabilities, Format, ShaderKey, Size};
+use exact_gpu_device::{Capabilities, Size};
 use exact_gpu_metal::MetalDevice;
 use exact_painted::{Part, Read};
-use exact_scene::{KeyframeAnim, Revision, Snapshot, Transform, exgl};
+use exact_scene::{
+    Effect, KeyframeAnim, PressFeedback, Revision, Snapshot, Transform, exgl, motion::press_flag,
+};
 use exact_uniform::{
-    Face, Letter, LetterKey, Page, Pictures, RasterKey, Renderer, Scheme, Tiles, Vectors, Workers,
-    lower_rest,
+    Face, Letter, LetterKey, Look, Manner, Other, Page, Pictures, RasterKey, Scheme, State, Texts,
+    Tiles, Vectors, Workers, hovered, lower_rest,
 };
 use exact_vector::shapes;
 use objc2::rc::Retained;
@@ -31,19 +33,19 @@ fn wanted_soon() {
     let _ = pthread_set_qos_class_self_np(USER_INITIATED, 0);
 }
 
-/// The first handle of the renderer's own textures and buffers.
-const FIRST: u32 = 16;
+/// After how many bytes of copied pictures a refresh leaves the others for the next. They are in the
+/// GPU's memory before the refresh ends, a megabyte in about a millisecond, and a frame of a scroll
+/// can have two refreshes.
+const GIVEN: usize = 1 << 20;
 
 /// The number of the part that is the whole page, but for the parts beside it.
 pub const PAGE: u32 = 0;
 
-/// A part of the scene in a layer of its own. The parts share the scene and the pictures.
+/// A part of the scene in a layer of its own. The parts share the scene, the GPU and the pictures.
 struct Surface {
-    /// The shader for the colours of a display.
-    display: ShaderKey,
     read: Option<Read>,
     tiles: Tiles,
-    host: Host,
+    layers: Layers,
     /// Where the corner of the part's top is in its layer, in points. None is where the scene has it.
     corner: Option<[f32; 2]>,
     /// Whether the scene changed since `read`, and how the page of it was lowered. None when that
@@ -86,42 +88,41 @@ pub enum Again {
 }
 
 pub struct View {
+    gpu: Gpu,
     scene: Snapshot,
     vectors: Vectors,
     pictures: Pictures,
+    texts: Texts,
     fonts: Option<Fonts>,
-    workers: Workers<Encoded>,
+    workers: Workers<Encoded, Raster>,
     surfaces: HashMap<u32, Surface>,
+    /// What parts that ended drew with, for the next parts.
+    spare: Vec<Tiles>,
+    /// The same, while the GPU still draws their last frames.
+    closing: Vec<(Layers, Tiles)>,
     scrollers: HashMap<u32, Scroller>,
+    /// What states change in the scene, and the elements that are in them.
+    looks: Vec<Look>,
+    states: Vec<(State, u32)>,
     /// What the view has said that it does not draw.
     said: HashSet<String>,
+    /// Whether a part was refreshed since the last [`Self::tidy`].
+    refreshed: bool,
 }
 
 impl Surface {
-    fn open(root: Retained<CALayer>) -> Result<Self, String> {
-        let shader = include_bytes!(concat!(env!("OUT_DIR"), "/page.shader"));
-        let shaders =
-            exact_gpu_manifest::decode_metal_manifest(shader).map_err(|why| format!("{why:?}"))?;
-        let has = |entry: &str| {
-            let mut shaders = shaders.iter().map(|shader| &shader.reflection);
-            let found = shaders.find(|it| it.entries.iter().any(|held| held.name == entry));
-            found.map(|it| it.key).ok_or("the build has no shader")
-        };
-        let (page, display) = (has("fs_main")?, has("fs_display")?);
-        let mut device = MetalDevice::new(Capabilities::default())?;
-        device.register_shaders(shaders)?;
-        Ok(Self {
+    fn open(tiles: Tiles, root: Retained<CALayer>) -> Self {
+        Self {
             read: None,
-            tiles: Tiles::new(Renderer::new(page, Format::Bgra8Unorm, FIRST)),
-            host: Host::new(device, root),
-            display,
+            tiles,
+            layers: Layers::new(root),
             corner: None,
             changed: true,
             lowered: None,
             apart: vec![],
             asked: HashSet::new(),
             placed: false,
-        })
+        }
     }
 
     /// How far, in points, the part is from where the scene has it.
@@ -134,33 +135,107 @@ impl Surface {
     }
 }
 
+/// What states change in a scene, in the order of the nodes. The host says of each node with a press of
+/// its own whether that shows, also where another control is pressed.
+fn looks(scene: &Snapshot) -> Vec<Look> {
+    // The scene has no colours for a role of the system's.
+    let mut looks = hovered(scene, |_| None);
+    #[cfg(exact_focus_look)]
+    for (row, _) in scene.rows::<exact_scene::FocusFeedback>().values() {
+        use exact_scene::motion::hover_flag;
+        let mut add = |other| {
+            looks.push(Look {
+                node: row.node,
+                state: State::Keyed,
+                element: row.node,
+                other,
+            })
+        };
+        if row.flags & hover_flag::HAS_BG != 0 {
+            add(Other::Background([row.bg_light, row.bg_dark]));
+        }
+        if row.flags & hover_flag::HAS_OPACITY != 0 {
+            add(Other::Opacity(row.opacity));
+        }
+    }
+    for (row, _) in scene.rows::<PressFeedback>().values() {
+        let mut add = |other| {
+            looks.push(Look {
+                node: row.node,
+                state: State::Held,
+                element: row.node,
+                other,
+            });
+        };
+        if row.flags & press_flag::HAS_BG != 0 {
+            add(Other::Background([row.bg_light, row.bg_dark]));
+        }
+        if row.flags & press_flag::HAS_OPACITY != 0 {
+            let rest = scene.row::<Effect>(row.node);
+            let rest = rest.map_or(1., |(row, _)| row.opacity);
+            let whole = row.flags & press_flag::OPACITY_ABSOLUTE != 0;
+            add(Other::Opacity(row.opacity * if whole { 1. } else { rest }));
+        }
+    }
+    looks.sort_by_key(|look| look.node);
+    looks
+}
+
 impl View {
     pub fn open(root: Retained<CALayer>) -> Result<Self, String> {
+        let shader = include_bytes!(concat!(env!("OUT_DIR"), "/page.shader"));
+        let shaders =
+            exact_gpu_manifest::decode_metal_manifest(shader).map_err(|why| format!("{why:?}"))?;
+        let has = |entry: &str| {
+            let mut shaders = shaders.iter().map(|shader| &shader.reflection);
+            let found = shaders.find(|it| it.entries.iter().any(|held| held.name == entry));
+            found.map(|it| it.key).ok_or("the build has no shader")
+        };
+        let used = [has("fs_main")?, has("fs_display")?];
+        let has = MetalDevice::supported_capabilities()?;
+        // Some simulators do not have it.
+        let asked = Capabilities(has.0 & Capabilities::BASE_INSTANCE.0);
+        let mut device = MetalDevice::new(asked)?;
+        device.register_shaders(shaders)?;
+        let mut gpu = Gpu::open(device, used, asked);
+        let tiles = gpu.tiles();
         Ok(Self {
+            gpu,
             scene: Snapshot::default(),
             vectors: Vectors::default(),
             pictures: Pictures::default(),
+            texts: Texts::default(),
             fonts: None,
             workers: Workers::start(wanted_soon),
-            surfaces: HashMap::from([(PAGE, Surface::open(root)?)]),
+            surfaces: HashMap::from([(PAGE, Surface::open(tiles, root))]),
+            spare: vec![],
+            closing: vec![],
             scrollers: HashMap::new(),
+            looks: vec![],
+            states: vec![],
             said: HashSet::new(),
+            refreshed: false,
         })
     }
 
     /// Shows the node `top` and what is in it in a layer of its own from now on, and leaves it out
-    /// of the part around it. Without a layer, ends that.
-    pub fn part(&mut self, top: u32, root: Option<Retained<CALayer>>) -> Result<(), String> {
-        self.surfaces.remove(&top);
+    /// of the part around it. `moves` says whether the platform turns or scales that layer. Without a
+    /// layer, ends that.
+    pub fn part(&mut self, top: u32, root: Option<Retained<CALayer>>, moves: bool) {
+        if let Some(mut closed) = self.surfaces.remove(&top) {
+            closed.layers.clear();
+            self.closing.push((closed.layers, closed.tiles));
+            self.end_closed();
+        }
         if let Some(root) = root {
-            let mut surface = Surface::open(root)?;
-            surface.host.moves = self.moving().contains(&top);
+            let tiles = self.spare.pop().unwrap_or_else(|| self.gpu.tiles());
+            let mut surface = Surface::open(tiles, root);
+            surface.layers.moves = moves;
             self.surfaces.insert(top, surface);
         }
         for surface in self.surfaces.values_mut() {
             (surface.changed, surface.placed) = (true, true);
         }
-        Ok(())
     }
 
     /// The nodes that the platform moves or animates.
@@ -192,13 +267,41 @@ impl View {
             surface.changed = true;
         }
         self.letters(revision);
+        let elements: Vec<_> = self.states.iter().map(|it| self.element(it.1)).collect();
         self.scene.apply(revision).inspect_err(|why| {
             self.scene = Snapshot::default();
             // The host answers any other failure with a whole scene.
             if revision.header.whole != 0 {
                 eprintln!("The uniform renderer cannot read the scene: {why}");
             }
-        })
+        })?;
+        self.looks = looks(&self.scene);
+        // The host says nothing more of an element that is gone, and another can get its number.
+        let (mut states, mut elements) = (std::mem::take(&mut self.states), elements.into_iter());
+        states.retain(|it| elements.next() == Some(self.element(it.1)));
+        self.states = states;
+        Ok(())
+    }
+
+    /// Which of the elements that have had this number has it now.
+    fn element(&self, node: u32) -> Option<u32> {
+        self.scene.item(node).map(|item| item.node.generation)
+    }
+
+    /// Says whether an element is in a state. Whether that asks for a refresh.
+    pub fn state(&mut self, state: State, element: u32, on: bool) -> bool {
+        let known = self.states.iter().position(|it| *it == (state, element));
+        match known {
+            None if on => self.states.push((state, element)),
+            Some(at) if !on => _ = self.states.swap_remove(at),
+            _ => return false,
+        }
+        let mut looks = self.looks.iter();
+        let changes = looks.any(|look| (look.state, look.element) == (state, element));
+        if changes {
+            self.again();
+        }
+        changes
     }
 
     pub fn fonts(&mut self, fonts: Fonts) {
@@ -270,8 +373,9 @@ impl View {
     }
 
     pub fn picture(&mut self, source: &str, picture: Encoded) {
-        // A part lowers its page again for one that it lacks.
-        if self.pictures.size(source).is_some() {
+        if let Some(before) = self.pictures.remove(source) {
+            self.workers.remove(before);
+            // A part lowers its page again for one that it lacks.
             self.again();
         }
         let number = self.pictures.insert(source, picture.size());
@@ -308,14 +412,70 @@ impl View {
         }
     }
 
+    /// Ends the parts that closed, each once the GPU has drawn its last frame.
+    fn end_closed(&mut self) {
+        if self.closing.is_empty() {
+            return;
+        }
+        let done = self.gpu.poll();
+        for (mut layers, mut tiles) in std::mem::take(&mut self.closing) {
+            layers.hear(&mut tiles, done);
+            if layers.is_drawing() {
+                self.closing.push((layers, tiles));
+                continue;
+            }
+            self.gpu.end(&tiles.clear());
+            self.gpu.submit(tiles.forget().commands);
+            self.gpu.take_back(tiles.returned());
+            tiles.trim();
+            self.spare.push(tiles);
+        }
+    }
+
     /// Lets the system have the memory that nothing on the screen needs. Whether to call it again.
     pub fn tidy(&mut self) -> bool {
-        let surfaces = self.surfaces.values_mut();
-        surfaces.fold(false, |waits, surface| surface.host.tidy() || waits)
+        self.end_closed();
+        let done = self.gpu.poll();
+        // A scroll takes back at once what is let go in the middle of it.
+        let moves = std::mem::take(&mut self.refreshed);
+        let mut is_drawing = moves || !self.closing.is_empty();
+        for surface in self.surfaces.values_mut() {
+            surface.layers.hear(&mut surface.tiles, done);
+            is_drawing |= surface.layers.is_drawing();
+        }
+        if !is_drawing {
+            for surface in self.surfaces.values_mut() {
+                self.gpu.submit(surface.tiles.forget().commands);
+                self.gpu.take_back(surface.tiles.returned());
+            }
+        }
+        let waits = self.gpu.tidy(is_drawing) || moves || !self.closing.is_empty();
+        if !waits {
+            for surface in self.surfaces.values_mut() {
+                surface.tiles.trim();
+            }
+            self.gpu.device.trim();
+        }
+        waits
+    }
+
+    /// Lets the system have the memory of what the parts show, while none is on a screen. The next
+    /// refresh of each draws again what the system took.
+    pub fn hide(&mut self) {
+        for surface in self.surfaces.values_mut() {
+            surface.layers.hide(&mut self.gpu, &mut surface.tiles);
+        }
+        self.gpu.hide();
+        exact_uniform::forget_letters();
+    }
+
+    /// Draws what the refreshes since the last call asked for.
+    pub fn draw(&mut self) {
+        self.gpu.flush();
     }
 
     /// Shows a part of the page as it is now, over `ground` or over what is behind its layer, in
-    /// a window with the colours of `display`.
+    /// a window with the colours of `display`. What it lacks is there once [`Self::draw`] has drawn it.
     pub fn refresh(
         &mut self,
         top: u32,
@@ -329,17 +489,27 @@ impl View {
         if self.scene.header.revision == 0 {
             return Again::No;
         }
+        self.refreshed = true;
+        self.end_closed();
+        if self.gpu.show_on(display) {
+            for surface in self.surfaces.values() {
+                surface.layers.relabel(&self.gpu);
+            }
+        }
         let Some(mut surface) = self.surfaces.remove(&top) else {
             return Again::No;
         };
-        surface.host.show_on(display, surface.display);
         if surface.changed {
             let apart: Vec<u32> = self.surfaces.keys().copied().collect();
+            let mut varied: Vec<_> = self.looks.iter().filter_map(Look::fades).collect();
+            varied.dedup();
             let part = Part {
                 top: (top != PAGE).then_some(top),
                 apart: &apart,
+                varied: &varied,
+                ..Part::default()
             };
-            match exact_painted::read_part(&self.scene, part) {
+            match self.texts.read(&self.scene, part) {
                 Ok(read) => surface.read = Some(read),
                 Err(why) => self.say(why),
             }
@@ -354,31 +524,32 @@ impl View {
             || surface.tiles.lacks(size, [0; 2], &self.pictures, scrolled)
         {
             let read = surface.read.as_ref();
-            let (page, refused) =
-                read.map_or((None, vec![]), |read| self.page(read, shift, scheme, scale));
-            let shown = page.map(|page| {
+            if let Some((page, refused)) = read.map(|read| self.page(read, shift, scheme, scale)) {
                 surface.apart = page.apart.iter().map(|part| part.node).collect();
-                surface.tiles.show(&page)
-            });
-            refused.into_iter().for_each(|why| self.say(why));
-            if let Some(Err(why)) = shown {
-                self.say(why);
+                let shown = surface.tiles.show(&page.while_in(&self.states));
+                refused.into_iter().for_each(|why| self.say(why));
+                if let Err(why) = shown {
+                    self.say(why);
+                }
             }
             surface.lowered = Some((scheme, scale));
         }
         self.surfaces.insert(top, surface);
-        let surfaces = &mut self.surfaces;
-        self.workers.give(|key, pixels| {
-            let mut asked: Vec<_> = surfaces
-                .values_mut()
-                .filter_map(|surface| surface.asked.remove(&key).then_some(surface))
-                .collect();
-            let last = asked.pop();
-            for surface in asked {
-                surface.tiles.give(key, pixels.clone());
-            }
-            if let Some(surface) = last {
-                surface.tiles.give(key, pixels);
+        let (surfaces, gpu) = (&mut self.surfaces, &mut self.gpu);
+        self.workers.give(GIVEN, |key, pixels| {
+            let asked = surfaces.values_mut();
+            let mut asked = asked.filter_map(|it| it.asked.remove(&key).then_some(it));
+            match pixels {
+                Raster::Copied(pixels) => {
+                    let Some(first) = asked.next() else { return };
+                    asked.for_each(|it| it.tiles.give(key, pixels.clone()));
+                    first.tiles.give(key, pixels);
+                }
+                Raster::Lent(lease) => asked.for_each(|it| {
+                    if let Some(texture) = it.tiles.lend(key, lease.is_opaque()) {
+                        gpu.lend(texture, lease.clone());
+                    }
+                }),
             }
         });
         let (scrollers, scene) = (&self.scrollers, &self.scene);
@@ -386,47 +557,42 @@ impl View {
             Some(scroller) => scroller.offset(scale),
             None => [0, 0],
         };
-        let later = |surface: &Surface| match surface.host.waits() {
+        let later = |gpu: &Gpu| match gpu.waits() {
             true => Again::Later,
             false => Again::No,
         };
         let surface = &surfaces[&top];
-        let rests = !surface.placed && !surface.host.is_drawing();
+        let rests = !surface.placed && !surface.layers.is_drawing();
         if rests && surface.tiles.rests(size, ground, scrolled) {
-            return later(surface);
+            return later(&self.gpu);
         }
         let carrier = |node: u32| {
             let layer = scrollers.get(&node)?.layer.clone()?;
             let (x, y, ..) = scene.window_frame(node)?;
             Some((layer, [x + shift[0], y + shift[1]].map(f64::from)))
         };
-        let root = |node| surfaces.get(node).map(|part| part.host.root());
+        let root = |node| surfaces.get(node).map(|part| part.layers.root());
         let parts: Vec<_> = surfaces[&top].apart.iter().map(root).collect();
         let surface = surfaces.get_mut(&top).expect("a part that is shown");
         surface.placed = false;
-        surface.host.fit(size, scale.into());
+        surface.layers.fit(size, scale.into());
         let tiles = &mut surface.tiles;
         let plan = surface
-            .host
-            .refresh(tiles, ground, scrolled, carrier, &parts);
+            .layers
+            .refresh(&mut self.gpu, tiles, ground, scrolled, carrier, &parts);
         surface.asked.extend(&plan.wanted);
         let waits = !surface.asked.is_empty();
-        let busy = plan.busy || plan.late || waits || surface.host.is_drawing();
+        let busy = plan.busy || plan.late || waits || surface.layers.is_drawing();
         self.workers.ask(plan.wanted);
         match busy {
             true => Again::Next,
-            false => later(surface),
+            false if !self.closing.is_empty() => Again::Later,
+            false => later(&self.gpu),
         }
     }
 
     /// The page without what this renderer does not draw, and why.
-    fn page(
-        &self,
-        read: &Read,
-        by: [f32; 2],
-        scheme: Scheme,
-        scale: f32,
-    ) -> (Option<Page>, Vec<String>) {
+    fn page(&self, read: &Read, by: [f32; 2], scheme: Scheme, scale: f32) -> (Page, Vec<String>) {
         let (pictures, vectors) = (&self.pictures, &self.vectors);
         let mut clippers = read.clippers.clone();
         for clipper in &mut clippers {
@@ -440,12 +606,18 @@ impl View {
                 height + top + bottom,
             );
         }
-        let mut drawn = read.display.clone();
-        for drawing in &mut drawn {
-            drawing.rectangle.0 += by[0];
-            drawing.rectangle.1 += by[1];
-        }
-        lower_rest(drawn, &clippers, pictures, vectors, scheme, scale)
+        lower_rest(
+            &read.display,
+            &clippers,
+            pictures,
+            vectors,
+            Manner {
+                scheme,
+                scale,
+                by,
+                looks: &self.looks,
+            },
+        )
     }
 
     fn say(&mut self, why: String) {
@@ -454,4 +626,141 @@ impl View {
             self.said.insert(why);
         }
     }
+}
+
+#[cfg(all(test, exact_focus_look))]
+#[test]
+fn keyboard_paint_is_separate_from_the_pointer_on_the_same_box() {
+    use exact_scene::{FocusFeedback, Item, Node, Producer, Side, Tables, motion::hover_flag};
+    let mut page = Tables::default();
+    page.roots.push(1);
+    page.items.push(Item {
+        node: Node {
+            node: 1,
+            generation: 1,
+            ..Default::default()
+        },
+        children: vec![],
+    });
+    #[cfg(exact_hover_look)]
+    {
+        use exact_scene::HoverFeedback;
+        let hover = HoverFeedback {
+            node: 1,
+            flags: hover_flag::HAS_OPACITY,
+            opacity: 0.25,
+            ..Default::default()
+        };
+        HoverFeedback::of_mut(&mut page.sides).insert(1, (hover, String::new()));
+    }
+    let focus = FocusFeedback {
+        node: 1,
+        flags: hover_flag::HAS_OPACITY | hover_flag::HAS_BG,
+        opacity: 0.75,
+        bg_light: 0xfacc15ff,
+        bg_dark: 0x854d0eff,
+        ..Default::default()
+    };
+    FocusFeedback::of_mut(&mut page.sides).insert(1, (focus, String::new()));
+    let mut scene = Snapshot::default();
+    scene
+        .apply(&Producer::new(1, 1).unwrap().next(page).unwrap().unwrap())
+        .unwrap();
+    let expected = |state, other| Look {
+        node: 1,
+        element: 1,
+        state,
+        other,
+    };
+    assert_eq!(
+        looks(&scene),
+        [
+            #[cfg(exact_hover_look)]
+            expected(State::Over, Other::Opacity(0.25)),
+            expected(
+                State::Keyed,
+                Other::Background([focus.bg_light, focus.bg_dark])
+            ),
+            expected(State::Keyed, Other::Opacity(0.75)),
+        ]
+    );
+}
+
+#[cfg(all(test, target_os = "macos", exact_canvas_images))]
+#[test]
+fn a_page_that_rests_lends_its_pictures_to_the_system() {
+    use exact_scene::{
+        ClipRect, ImageSource, Item, Kind, Node, Producer, ScrollExtent, Side, Tables,
+    };
+    use objc2_core_graphics::*;
+    const SIDE: usize = 200;
+    const VIEW: [f32; 2] = [200., 640.];
+    // A scroller with a photo that is past the tiles drawn ahead, and less than a screen away.
+    let node = |node, kind: Kind, y, height, children| Item {
+        node: Node {
+            node,
+            generation: 1,
+            kind: kind as u32,
+            y,
+            width: SIDE as f32,
+            height,
+            ..Default::default()
+        },
+        children,
+    };
+    let mut scene = Tables::default();
+    scene.roots.push(1);
+    let photo = node(2, Kind::Image, 1100., SIDE as f32, vec![]);
+    let scroller = node(1, Kind::Scroll, 0., VIEW[1], vec![2]);
+    scene.items.extend([scroller, photo]);
+    let clip = ClipRect {
+        node: 1,
+        x: 0.,
+        y: 0.,
+        width: VIEW[0],
+        height: VIEW[1],
+    };
+    ClipRect::of_mut(&mut scene.sides).insert(1, (clip, String::new()));
+    let extent = ScrollExtent::new(1, VIEW[0], 2000., 0, 0);
+    ScrollExtent::of_mut(&mut scene.sides).insert(1, (extent, String::new()));
+    let source = ImageSource {
+        node: 2,
+        ..Default::default()
+    };
+    ImageSource::of_mut(&mut scene.sides).insert(2, (source, "photo".into()));
+    let mut pixels = vec![255; SIDE * SIDE * 4];
+    // SAFETY: `pixels` has the rows and outlives the context.
+    let photo = unsafe {
+        let context = CGBitmapContextCreate(
+            pixels.as_mut_ptr().cast(),
+            SIDE,
+            SIDE,
+            8,
+            SIDE * 4,
+            Some(&crate::display::srgb()),
+            CGImageAlphaInfo::NoneSkipLast.0,
+        );
+        CGBitmapContextCreateImage(context.as_deref()).unwrap()
+    };
+    let mut view = View::open(CALayer::new()).unwrap();
+    let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
+    view.apply(&scene).unwrap();
+    view.picture("photo", Encoded::new(photo).unwrap());
+    let refresh = |view: &mut View| {
+        let [width, height] = VIEW.map(|side| side as u32);
+        let (size, space) = (Size { width, height }, crate::display::srgb());
+        let again = view.refresh(PAGE, size, 1., Scheme::Light, Some([0; 3]), &space);
+        view.draw();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        again
+    };
+    refresh(&mut view);
+    view.scroll(1, [0., 10.]);
+    while refresh(&mut view) == Again::Next {}
+    assert!(view.tidy());
+    assert_eq!(view.gpu.lent.len(), 1, "the page moved a moment ago");
+    while view.tidy() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(view.gpu.lent.is_empty());
 }

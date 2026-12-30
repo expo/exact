@@ -1,7 +1,8 @@
 //! A class chooses a style or no style. Only conditions read values, so
 //! substituting a prop must leave a style with the same name alone.
 
-use crate::{BinOp, Expr, Span, TemplatePart, UnOp};
+pub use crate::platform_arms::eval_const_bool;
+use crate::{Expr, Span};
 
 /// Each style row can need one value per arm, including repeated styles.
 pub const MAX_CLASS_LEAVES: usize = 16;
@@ -132,122 +133,10 @@ pub fn fold_expr(expr: &Expr) -> Expr {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-enum ConstScalar {
-    Bool(bool),
-    Number(f64),
-    Str(String),
-    None,
-    Some(Box<ConstScalar>),
-}
-
-fn eval_const_scalar_in(expr: &Expr, env: &[(&str, ConstScalar)]) -> Option<ConstScalar> {
-    match expr {
-        Expr::Typed(inner, _, _) => eval_const_scalar_in(inner, env),
-        Expr::Ident(name, _) => env
-            .iter()
-            .rev()
-            .find(|(k, _)| k == name)
-            .map(|(_, v)| v.clone()),
-        Expr::Bool(b, _) => Some(ConstScalar::Bool(*b)),
-        Expr::Number(n, _) if n.is_finite() => Some(ConstScalar::Number(*n)),
-        Expr::Str(s, _) => Some(ConstScalar::Str(s.clone())),
-        Expr::Template(parts, _) => {
-            let mut s = String::new();
-            for part in parts {
-                match part {
-                    TemplatePart::Text(t) => s.push_str(t),
-                    TemplatePart::Expr(_) => return None,
-                }
-            }
-            Some(ConstScalar::Str(s))
-        }
-        Expr::None(_) => Some(ConstScalar::None),
-        Expr::Some(inner, _) => {
-            eval_const_scalar_in(inner, env).map(|v| ConstScalar::Some(Box::new(v)))
-        }
-        Expr::Unary(UnOp::Neg, inner, _) => match eval_const_scalar_in(inner, env)? {
-            ConstScalar::Number(n) => Some(ConstScalar::Number(-n)),
-            _ => None,
-        },
-        Expr::Unary(UnOp::Not, inner, _) => {
-            eval_const_bool_in(inner, env).map(|b| ConstScalar::Bool(!b))
-        }
-        Expr::Ternary(cond, yes, no, _) => {
-            let b = eval_const_bool_in(cond, env)?;
-            eval_const_scalar_in(if b { yes } else { no }, env)
-        }
-        Expr::Let {
-            name, value, body, ..
-        } => {
-            let bound = eval_const_scalar_in(value, env)?;
-            let mut next = env.to_vec();
-            next.push((name.as_str(), bound));
-            eval_const_scalar_in(body, &next)
-        }
-        Expr::Binary(..) => binary_bool(expr, env).map(ConstScalar::Bool),
-        _ => None,
-    }
-}
-
-/// Fold comparisons of literal props, leaving conditions that read state intact.
-pub fn eval_const_bool(expr: &Expr) -> Option<bool> {
-    eval_const_bool_in(expr, &[])
-}
-
-fn eval_const_bool_in(expr: &Expr, env: &[(&str, ConstScalar)]) -> Option<bool> {
-    match eval_const_scalar_in(expr, env)? {
-        ConstScalar::Bool(value) => Some(value),
-        _ => None,
-    }
-}
-
-fn binary_bool(expr: &Expr, env: &[(&str, ConstScalar)]) -> Option<bool> {
-    match expr {
-        Expr::Binary(BinOp::And, lhs, rhs, _) => match eval_const_bool_in(lhs, env) {
-            Some(false) => Some(false),
-            Some(true) => eval_const_bool_in(rhs, env),
-            None => None,
-        },
-        Expr::Binary(BinOp::Or, lhs, rhs, _) => match eval_const_bool_in(lhs, env) {
-            Some(true) => Some(true),
-            Some(false) => eval_const_bool_in(rhs, env),
-            None => None,
-        },
-        Expr::Binary(op @ (BinOp::Eq | BinOp::Ne), lhs, rhs, _) => {
-            let (a, b) = (
-                eval_const_scalar_in(lhs, env)?,
-                eval_const_scalar_in(rhs, env)?,
-            );
-            // The type checker refuses a comparison of a number with a text.
-            let none = [&a, &b].contains(&&ConstScalar::None);
-            if !none && std::mem::discriminant(&a) != std::mem::discriminant(&b) {
-                return None;
-            }
-            Some((a == b) == (*op == BinOp::Eq))
-        }
-        Expr::Binary(op @ (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge), lhs, rhs, _) => {
-            let (ConstScalar::Number(x), ConstScalar::Number(y)) = (
-                eval_const_scalar_in(lhs, env)?,
-                eval_const_scalar_in(rhs, env)?,
-            ) else {
-                return None;
-            };
-            Some(match op {
-                BinOp::Lt => x < y,
-                BinOp::Le => x <= y,
-                BinOp::Gt => x > y,
-                BinOp::Ge => x >= y,
-                _ => unreachable!(),
-            })
-        }
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::BinOp;
 
     fn sp() -> Span {
         Span::point(1, 1)

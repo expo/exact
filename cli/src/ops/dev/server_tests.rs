@@ -1,6 +1,110 @@
 use super::*;
 
 #[test]
+fn dev_server_reads_public_url_from_environment() {
+    const EXPECTED: &str = "EXACT_TEST_EXPECTED_PUBLIC_URL";
+    if let Ok(expected) = std::env::var(EXPECTED) {
+        let dir = tempfile::tempdir().unwrap();
+        let result = DevServer::bind(dir.path().into(), Some(0), false);
+        if expected.is_empty() {
+            assert!(result
+                .err()
+                .is_some_and(|e| e.contains("EXACT_DEV_PUBLIC_URL")));
+        } else {
+            assert_eq!(result.unwrap().url(), expected);
+        }
+        return;
+    }
+
+    let check = |value: &std::ffi::OsStr, expected: &str| {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("dev_server_reads_public_url_from_environment")
+            .env("EXACT_DEV_PUBLIC_URL", value)
+            .env(EXPECTED, expected)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{value:?}: {stdout}"
+        );
+    };
+    check(
+        "  https://localhost:8888/  ".as_ref(),
+        "https://localhost:8888/",
+    );
+    check("file:///tmp/index.html".as_ref(), "");
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        check(std::ffi::OsStr::from_bytes(b"\xff"), "");
+    }
+}
+
+#[test]
+fn dev_public_url_override_trims_and_falls_back_to_loopback() {
+    assert_eq!(
+        public_url_for(8444, None).unwrap(),
+        "http://127.0.0.1:8444/"
+    );
+    assert_eq!(
+        public_url_for(8444, Some("   ")).unwrap(),
+        "http://127.0.0.1:8444/"
+    );
+    assert_eq!(
+        public_url_for(8444, Some("  https://localhost:8888/a b  ")).unwrap(),
+        "https://localhost:8888/a%20b"
+    );
+}
+
+#[test]
+fn dev_public_url_refuses_non_web_targets() {
+    for value in [
+        "--help",
+        "file:///tmp/index.html",
+        "https://",
+        "http://localhost/\npath",
+    ] {
+        assert!(public_url_for(8444, Some(value))
+            .unwrap_err()
+            .contains("EXACT_DEV_PUBLIC_URL"));
+    }
+}
+
+#[test]
+fn dev_server_recovers_a_large_script_after_a_failed_build() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("regions")).unwrap();
+    let size = 32 * 1024 * 1024 + 1;
+    let digest = exact_static_web::chunk_api::digest(&vec![0; size]);
+    let path = format!("regions/{digest}.js");
+    fs::File::create(dir.path().join(&path))
+        .unwrap()
+        .set_len(size as u64)
+        .unwrap();
+    let state = ActiveState {
+        retained: vec![dir.path().into()],
+        error_html: Some("Build failed".into()),
+        ..ActiveState::default()
+    };
+    assert!(matches!(
+        resolve_request(&state, &format!("/{path}")),
+        Resolved::Inline(200, JAVASCRIPT, body) if body.len() == size
+    ));
+
+    // SHA-256 of 256 MiB plus one zero byte, so only the size check rejects it.
+    let oversized = "regions/2mzodVFRrNBRldtn684-4PtfQBLnHoIcxXUPMwTq9B4.js";
+    fs::File::create(dir.path().join(oversized))
+        .unwrap()
+        .set_len(256 * 1024 * 1024 + 1)
+        .unwrap();
+    assert!(matches!(
+        resolve_request(&state, &format!("/{oversized}")),
+        Resolved::Inline(500, HTML, body) if body == b"Build failed"
+    ));
+}
+
+#[test]
 fn dev_binds_loopback_by_default_and_checks_peers_on_the_wildcard_listener() {
     let private = Ipv4Addr::new(172, 31, 0, 1);
     let link_local = Ipv4Addr::new(169, 254, 1, 2);
@@ -290,4 +394,502 @@ fn a_font_outlives_the_removal_of_every_build() {
     write("Two");
     let edited = server.refresh();
     assert!(edited.passed, "{}", edited.summary);
+}
+
+#[test]
+fn app_rs_edit_updates_wasm_and_compile_error_keeps_running_app() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"dev.exact.appcode.dev","name":"AppCodeDev"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.contract"),
+        "component App:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting testId=\"greeting\"\n",
+    )
+    .unwrap();
+    let write_rs = |text: &str| {
+        let src = format!(
+            r#"use exact_app::{{Answering, App, Error, Table, Value}};
+use std::rc::Rc;
+struct Demo;
+exact_app::export!(Demo: greeting);
+impl App for Demo {{
+    fn open(_: bool) -> Self {{ Demo }}
+    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {{
+        let source = source.to_owned();
+        Box::pin(async move {{
+            match (source.as_str(), &args[..]) {{
+                ("greeting", []) => Ok(Value::Text("{text}".into())),
+                _ => Err(Error::code("E_ARGUMENTS", source)),
+            }}
+        }})
+    }}
+}}
+"#
+        );
+        fs::write(root.join("app.rs"), src).unwrap();
+    };
+    let wasm_asset = |server: &DevServer| -> String {
+        let dir = server
+            .state
+            .active
+            .lock()
+            .unwrap()
+            .retained
+            .last()
+            .unwrap()
+            .join("assets");
+        fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .find(|n| n.ends_with(".wasm"))
+            .expect(".wasm asset")
+    };
+
+    let current_rev = |server: &DevServer| server.state.active.lock().unwrap().revision.clone();
+
+    write_rs("v1");
+    let mut server = DevServer::bind(root.into(), Some(0), false).unwrap();
+    let first = server.refresh();
+    assert!(first.passed, "{}", first.summary);
+    let rev1 = current_rev(&server);
+    assert_eq!(first.revision, rev1);
+    let wasm1 = wasm_asset(&server);
+    let (status, head, _) = request(&server, "HEAD", &format!("/assets/{wasm1}"), "");
+    assert_eq!(status, 200);
+    assert!(head.contains("application/wasm"), "{head}");
+
+    write_rs("v2");
+    let second = server.refresh();
+    assert!(second.passed, "{}", second.summary);
+    let rev2 = current_rev(&server);
+    assert_ne!(rev1, rev2);
+    let wasm2 = wasm_asset(&server);
+    assert_ne!(wasm1, wasm2);
+
+    // A compile error in app.rs leaves the running app untouched (same revision, HTTP 200).
+    fs::write(
+        root.join("app.rs"),
+        "exact_app::export!(Demo: greeting);\nfn broken() { let x: u32 = \"nope\"; }\n",
+    )
+    .unwrap();
+    let failed = server.refresh();
+    assert!(!failed.passed, "expected app.rs compile failure");
+    assert_eq!(current_rev(&server), rev2);
+    let (status, _, html) = request(&server, "GET", "/", "");
+    assert_eq!(
+        status, 200,
+        "running app must remain served on app.rs error"
+    );
+    assert!(html.contains("greeting"), "{html}");
+    let (wstatus, _, _) = request(&server, "HEAD", &format!("/assets/{wasm2}"), "");
+    assert_eq!(wstatus, 200);
+
+    // Fixing app.rs recovers and serves the new .wasm.
+    write_rs("v3");
+    let third = server.refresh();
+    assert!(third.passed, "{}", third.summary);
+    let rev3 = current_rev(&server);
+    assert_ne!(rev2, rev3);
+    let wasm3 = wasm_asset(&server);
+    assert_ne!(wasm2, wasm3);
+
+    // So does a wrong name in the export line.
+    let source = fs::read_to_string(root.join("app.rs")).unwrap();
+    let misspelled = source.replace("Demo: greeting", "Demo: greetng");
+    fs::write(root.join("app.rs"), misspelled).unwrap();
+    assert!(!server.refresh().passed);
+    assert_eq!(current_rev(&server), rev3);
+
+    // Development watches every file that app.rs includes, also after one of them broke the build.
+    let other = tempfile::tempdir().unwrap();
+    let part = other.path().canonicalize().unwrap().join("part.rs");
+    let with_part = format!("{source}\n#[path = {part:?}]\nmod part;\n");
+    fs::write(root.join("app.rs"), with_part).unwrap();
+    for (text, passes) in [("", true), ("broken", false), ("", true)] {
+        fs::write(&part, text).unwrap();
+        let built = server.refresh();
+        assert_eq!(built.passed, passes, "{}", built.summary);
+        assert!(built.source_paths.contains(&part), "{text:?}");
+    }
+}
+
+#[test]
+fn ios_revisions_serve_immutable_paired_plan_and_bytecode_and_refuse_unknown_revisions() {
+    let state = ActiveState {
+        revision: "run-2".into(),
+        ios_revisions: vec![
+            Arc::new(IosRevision {
+                revision: "run-1".into(),
+                plan: b"EXPL-plan-1".to_vec(),
+                sites: b"XST\x01-sites-1".to_vec(),
+                ibc: Some(b"IBC0-code-1".to_vec()),
+            }),
+            Arc::new(IosRevision {
+                revision: "run-2".into(),
+                plan: b"EXPL-plan-2".to_vec(),
+                sites: b"XST\x01-sites-2".to_vec(),
+                ibc: Some(b"IBC0-code-2".to_vec()),
+            }),
+        ],
+        ..ActiveState::default()
+    };
+
+    // Older revision remains pinned to its own plan and bytecode even after rev 2 publishes.
+    let manifest1 = match resolve_request(&state, "/__exact_dev/ios/run-1/manifest.json") {
+        Resolved::Inline(200, _, body) => {
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()
+        }
+        _ => panic!("expected 200 manifest for run-1"),
+    };
+    assert_eq!(manifest1["revision"], "run-1");
+    assert_eq!(manifest1["plan"], "/__exact_dev/ios/run-1/ios.plan");
+    assert_eq!(manifest1["sites"], "/__exact_dev/ios/run-1/ios.sites");
+    assert!(matches!(
+        resolve_request(&state, "/__exact_dev/ios/run-1/ios.sites"),
+        Resolved::Inline(200, _, body) if body == b"XST\x01-sites-1"
+    ));
+    assert_eq!(manifest1["ibc"], "/__exact_dev/ios/run-1/ios.ibc");
+
+    assert!(matches!(
+        resolve_request(&state, "/__exact_dev/ios/run-1/ios.plan"),
+        Resolved::Inline(200, _, body) if body == b"EXPL-plan-1"
+    ));
+    assert!(matches!(
+        resolve_request(&state, "/__exact_dev/ios/run-1/ios.ibc"),
+        Resolved::Inline(200, _, body) if body == b"IBC0-code-1"
+    ));
+    assert!(matches!(
+        resolve_request(&state, "/__exact_dev/ios/run-2/ios.plan"),
+        Resolved::Inline(200, _, body) if body == b"EXPL-plan-2"
+    ));
+    assert!(matches!(
+        resolve_request(&state, "/__exact_dev/ios/run-2/ios.ibc"),
+        Resolved::Inline(200, _, body) if body == b"IBC0-code-2"
+    ));
+    assert!(matches!(
+        resolve_request(&state, "/__exact_dev/ios/run-99/manifest.json"),
+        Resolved::Inline(404, _, _)
+    ));
+}
+
+#[test]
+fn compile_ios_revision_pairs_plan_and_bytecode_and_refuses_broken_app_ts() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"com.example.ioslive","name":"IosLive"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.contract"),
+        "component App:\n  resource loud = shout(\"hi\") as shape string\n  view:\n    text loud\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.ts"),
+        "export const shout = (word: string): string => word.toUpperCase();\n",
+    )
+    .unwrap();
+
+    let mut server = DevServer::bind(root.into(), Some(0), false).unwrap();
+    server.ios_compiler = Some(Box::new(contract::CompileSession::new()));
+    let first = server.refresh();
+    assert!(first.passed, "{}", first.summary);
+    let manifest = |server: &DevServer, revision: &str| {
+        request(
+            server,
+            "GET",
+            &format!("/__exact_dev/ios/{revision}/manifest.json"),
+            "",
+        )
+        .0
+    };
+    assert_eq!(manifest(&server, &first.revision), 200);
+    let latest = |server: &DevServer| {
+        server
+            .state
+            .active
+            .lock()
+            .unwrap()
+            .ios_revisions
+            .last()
+            .unwrap()
+            .clone()
+    };
+    let ok1 = latest(&server);
+    assert_eq!(ok1.revision, first.revision);
+    assert!(ok1.plan.starts_with(b"EXPL"));
+    assert!(ok1.sites.starts_with(b"XST\x01"));
+    let ibc1 = ok1.ibc.as_ref().expect("expected compiled ios.ibc");
+    assert!(ibc1.starts_with(b"IBC0"));
+
+    // Breaking app.ts must not publish a partial plan without bytecode.
+    fs::write(
+        root.join("app.ts"),
+        "export const shout = (word: string): number => word;\n",
+    )
+    .unwrap();
+    assert!(
+        compile_ios_revision(server.ios_compiler.as_deref_mut().unwrap(), root, "bad").is_none()
+    );
+    let broken = server.refresh();
+    assert_eq!(manifest(&server, &broken.revision), 404);
+    assert_eq!(latest(&server).revision, first.revision);
+
+    // Fixing app.ts publishes a complete third revision with updated bytecode.
+    fs::write(
+        root.join("app.ts"),
+        "export const shout = (word: string): string => word + \"!\";\n",
+    )
+    .unwrap();
+    let third = server.refresh();
+    assert!(third.passed, "{}", third.summary);
+    assert_eq!(manifest(&server, &first.revision), 200);
+    let ok3 = latest(&server);
+    assert_eq!(ok3.revision, third.revision);
+    assert!(ok3.plan.starts_with(b"EXPL"));
+    let ibc3 = ok3.ibc.as_ref().expect("expected recovered ios.ibc");
+    assert!(ibc3.starts_with(b"IBC0"));
+    assert_ne!(ibc1, ibc3);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds the resident host and runs app.rs on an isolated simulator"]
+fn live_ios_server_keeps_the_installed_rust_library() {
+    use super::super::{HumanSimulator, IosRunner};
+    use exact_apple_tool::simulator::{pin, Simulator};
+    use std::process::Command;
+
+    // Only this launch sees the server address. The parent publishes the edit after the
+    // installed app has answered the first call.
+    const PHONE: &str = "EXACT_TEST_LIVE_PHONE";
+    if let Ok(udid) = std::env::var(PHONE) {
+        let mut runner = IosRunner::new(std::env::current_dir().unwrap());
+        runner.active_sim = Some(HumanSimulator {
+            udid,
+            state: "Booted".into(),
+            name: "Live reload".into(),
+            device_type: pin().device_type.into(),
+            runtime: pin().runtime.into(),
+        });
+        let host = runner.preflight(io::stderr()).unwrap();
+        runner.stamp_and_launch(Some(host)).unwrap();
+        assert!(runner.listener.is_none());
+        assert!(runner.installed.is_some());
+        runner.reload(None).unwrap();
+        assert_eq!(
+            runner.generation, 1,
+            "automatic save stamped a second bundle"
+        );
+        return;
+    }
+
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let answers = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = answers.local_addr().unwrap();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"org.example.rustlive","name":"Rust Live"}}"#,
+    )
+    .unwrap();
+    let library = r#"use exact_app::{Answering, App, Table, Value};
+use std::rc::Rc;
+struct Demo;
+exact_app::export!(Demo: echo);
+impl App for Demo {
+    fn open(_: bool) -> Self { Demo }
+    fn call(self: Rc<Self>, _: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {
+        Box::pin(async move {
+            let Value::Text(word) = args.into_iter().next().unwrap() else { unreachable!() };
+            #[cfg(target_os = "ios")]
+            {
+                use std::io::Write;
+                std::net::TcpStream::connect("ADDRESS").unwrap().write_all(word.as_bytes()).unwrap();
+            }
+            Ok(Value::Text(word))
+        })
+    }
+}
+"#;
+    fs::write(
+        root.join("app.rs"),
+        library.replace("ADDRESS", &address.to_string()),
+    )
+    .unwrap();
+    let edit = |word: &str| {
+        let page = format!(
+            "component App:\n  resource answer = echo(\"{word}\") as shape string\n  view:\n    text answer\n"
+        );
+        fs::write(root.join("app.contract"), page).unwrap();
+    };
+    edit("bundled");
+    let mut server = DevServer::bind(root.into(), Some(0), false).unwrap();
+    assert!(
+        server.ios_compiler.is_some(),
+        "run with EXACT_DEV_EMIT_IOS=1"
+    );
+    let device = Simulator::fresh_named("live-ios-rust").unwrap();
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--nocapture",
+            "--exact",
+            thread::current().name().unwrap(),
+        ])
+        .current_dir(root)
+        .env(PHONE, &device.id)
+        .env("EXACT_SHOW_SIMULATOR", "0")
+        .env("EXACT_IOS_LIVE_SERVER", server.url())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let expect = |word: &str| {
+        let mut fds = [PollFd::new(&answers, PollFlags::IN)];
+        let wait = rustix::event::Timespec {
+            tv_sec: 30,
+            tv_nsec: 0,
+        };
+        let ready = rustix::io::retry_on_intr(|| poll(&mut fds, Some(&wait))).unwrap();
+        assert_eq!(ready, 1, "no app.rs call for {word}");
+        let (mut stream, _) = answers.accept().unwrap();
+        stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
+        let mut received = String::new();
+        stream.read_to_string(&mut received).unwrap();
+        assert_eq!(received, word);
+    };
+    expect("bundled");
+    edit("edited");
+    let built = server.refresh();
+    assert!(built.passed, "{}", built.summary);
+    let path = format!("/__exact_dev/ios/{}/manifest.json", built.revision);
+    let (status, _, body) = request(&server, "GET", &path, "");
+    assert_eq!(status, 200);
+    let manifest: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(manifest.get("ibc"), Some(&serde_json::Value::Null));
+    expect("edited");
+}
+
+#[test]
+fn ios_poll_skips_a_web_build_with_a_broken_ios_import() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |file: &str, text: &str| fs::write(app.path().join(file), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.iosimport","name":"Import"}}"#,
+    );
+    write(
+        "app.contract",
+        "use Card from \"./card.contract\" by platform\ncomponent App:\n  view:\n    Card()\n",
+    );
+    let card = "component Card:\n  view:\n    text \"First\"\n";
+    write("card.contract", card);
+    write("card.ios.contract", card);
+    let mut server = DevServer::bind(app.path().into(), Some(0), false).unwrap();
+    server.ios_compiler = Some(Box::new(contract::CompileSession::new()));
+    let version = "/__exact_dev/ios/version";
+    assert_eq!(request(&server, "GET", version, "").2, "");
+    let first = server.rebuild();
+    assert!(first.passed, "{}", first.summary);
+    write(
+        "card.ios.contract",
+        "component Card:\n  view:\n    text (\n",
+    );
+    let second = server.rebuild();
+    assert!(second.passed, "{}", second.summary);
+    assert_ne!(second.revision, first.revision);
+    assert_eq!(
+        request(&server, "GET", "/__exact_dev/version", "").2,
+        second.revision
+    );
+    let manifest = format!("/__exact_dev/ios/{}/manifest.json", second.revision);
+    assert_eq!(request(&server, "GET", &manifest, "").0, 404);
+    let poll = format!("{version}?{}", first.revision);
+    assert_eq!(request(&server, "GET", &poll, "").2, first.revision);
+    write("card.ios.contract", &card.replace("First", "Third"));
+    let third = server.refresh();
+    assert!(third.passed, "{}", third.summary);
+    let repaired = request(&server, "GET", &poll, "").2;
+    assert_ne!(repaired, first.revision);
+    let manifest = format!("/__exact_dev/ios/{repaired}/manifest.json");
+    assert_eq!(request(&server, "GET", &manifest, "").0, 200);
+    assert_eq!(third.revision, second.revision);
+}
+
+#[test]
+fn ios_publication_watches_platform_imports_and_skips_web_only_edits() {
+    use super::super::{report_build, InputWatch};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let app = root.join("app");
+    fs::create_dir_all(app.join("node_modules/details")).unwrap();
+    fs::create_dir_all(root.join("node_modules/suffix")).unwrap();
+    let write = |file: &str, text: &str| fs::write(app.join(file), text).unwrap();
+    write("../package.json", r#"{"workspaces":["app"]}"#);
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.ioswatch","name":"Watch"}}"#,
+    );
+    write(
+        "app.contract",
+        "use Card from \"./card.contract\" by platform\ncomponent App:\n  view:\n    Card()\n",
+    );
+    let card = "component Card:\n  view:\n    text \"First\"\n";
+    write("card.contract", card);
+    write(
+        "card.ios.contract",
+        r#"use Detail from "details"
+component Card:
+  resource word = shout("hi") as shape string
+  view:
+    column:
+      Detail()
+      text word
+"#,
+    );
+    write(
+        "node_modules/details/package.json",
+        r#"{"name":"details","version":"1.0.0","exports":"./detail.contract"}"#,
+    );
+    let detail = "node_modules/details/detail.contract";
+    write(detail, "component Detail:\n  view:\n    text \"First\"\n");
+    write("app.ts", "import { suffix } from 'suffix';\nexport const shout = (word: string): string => word + suffix;\n");
+    write(
+        "../node_modules/suffix/package.json",
+        r#"{"name":"suffix","version":"1.0.0","main":"index.ts"}"#,
+    );
+    let suffix = "../node_modules/suffix/index.ts";
+    write(suffix, "export const suffix = '!';\n");
+
+    let mut inputs = InputWatch::new(&app);
+    inputs.opens(Some("web"));
+    let mut server = DevServer::bind(app.clone(), Some(0), false).unwrap();
+    server.ios_compiler = Some(Box::new(contract::CompileSession::new()));
+    let mut publish = |manual| {
+        inputs.rebuild(manual, |watch| {
+            let outcome = server.refresh();
+            assert!(outcome.passed, "{}", outcome.summary);
+            report_build(watch, outcome);
+        });
+        let active = server.state.active.lock().unwrap();
+        (active.revision.clone(), active.version(true).to_owned())
+    };
+    let (web, first) = publish(true);
+    assert!(!first.is_empty());
+    write("card.contract", &card.replace("First", "Browser"));
+    let (edited, second) = publish(false);
+    assert_ne!(web, edited);
+    assert_eq!(second, first, "web-only edit reloaded iOS");
+    write(detail, "component Detail:\n  view:\n    text \"Edited\"\n");
+    let (current, third) = publish(false);
+    assert_ne!(third, second, "missed iOS-only Contract package");
+    assert_eq!(current, edited, "iOS-only edit reloaded the browser");
+    write(suffix, "export const suffix = '!!!!';\n");
+    assert_ne!(publish(false).1, third, "missed hoisted TypeScript package");
 }

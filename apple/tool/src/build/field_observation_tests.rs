@@ -264,6 +264,10 @@ fn only_a_field_that_can_refuse_an_edit_inserts_its_own_paste() {
 
 #[test]
 fn search_controls_link_only_with_their_header() {
+    use crate::build::{
+        core_product::{Own, Selected},
+        BuildAction,
+    };
     let search = r#"routes nav:
   home "/"
 component App:
@@ -295,6 +299,15 @@ component App:
         (&button, true, false, false),
     ] {
         let plan = contract::compile(source).unwrap();
+        let mut product = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        product
+            .select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        let popup = select && !placed;
+        assert_eq!(product.config.uikit.button_metrics, popup, "{source}");
+        let mut registry = String::new();
+        crate::build::button_metrics::emit_snapshots(&plan, &mut Vec::new(), &mut registry);
+        assert_eq!(registry.contains("setPopupTitle"), popup, "{source}");
         let mut hooks = crate::build::swift_hooks::SwiftHooks {
             owner: crate::build::swift_hooks::owner_policy(&plan),
             select_control: select,

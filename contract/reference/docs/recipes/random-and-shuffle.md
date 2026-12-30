@@ -100,7 +100,7 @@ test "each question's answers in an order of their own":
 
 - A source is asked again, so `round + 1` deals again, `game + 1` a new game.
 - For a new order at each ask, read random values in the function. On native hosts use
-  `crypto.getRandomValues(new Uint32Array(n))`. The web refuses it: use `crypto.randomUUID()`
-  there. Both need `export const grants = 'crypto.random'` in `app.ts`. Test what holds for
-  any order.
+  `crypto.getRandomValues(new Uint32Array(n))`. Without `app-sources`, the web refuses
+  it: use `crypto.randomUUID()` there. Native hosts and the default web build need
+  `export const grants = 'crypto.random'` in `app.ts`. Test what holds for any order.
 - One pick per launch: `xs.at(time.seed % xs.length)`.

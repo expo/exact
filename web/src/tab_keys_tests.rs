@@ -261,6 +261,9 @@ component List:
         );
         let listens = |s| install(s, false).contains("cancelBubble");
         assert_eq!(script.is_some_and(listens), local, "{around} {list} {item}");
+        if let Some(script) = script.filter(|s| s.own_groups) {
+            assert!(!install(script, false).contains(r#"addEventListener("keydown",arrows,true)"#));
+        }
     }
 }
 
@@ -351,20 +354,28 @@ fn a_menu_with_one_item_selects_recovery_where_it_can_take_focus() {
 }
 
 #[test]
-fn a_menu_button_keeps_the_arrows_that_a_keyup_action_hears_on_it() {
+fn a_menu_button_hears_arrows_inside_keydown_and_leaves_them_to_keyup() {
     let row = r#" role="toolbar""#;
     let (target, command) = (
         r#"popovertarget="sort""#,
         r#"commandfor="sort" command="toggle-popover""#,
     );
-    for (toolbar, menu, button, kept) in [
-        (format!("{row} keydown=remember"), target, "", false),
-        (format!("{row} keyup=remember"), target, "", true),
-        (" keyup=remember".into(), target, "", false),
-        (row.into(), target, " keydown=remember", false),
-        (row.into(), target, " keyup=remember", true),
-        (String::new(), target, " keyup=remember", true),
-        (String::new(), command, " keyup=remember", true),
+    for (toolbar, menu, button, kept, local) in [
+        (format!("{row} keydown=remember"), target, "", false, true),
+        (format!("{row} keyup=remember"), target, "", true, false),
+        (" keyup=remember".into(), target, "", false, false),
+        (row.into(), target, " keydown=remember", false, false),
+        (row.into(), target, " keyup=remember", true, false),
+        (String::new(), target, " keyup=remember", true, false),
+        (String::new(), command, " keyup=remember", true, false),
+        (" keydown=remember".into(), command, "", false, true),
+        (
+            " keydown=remember".into(),
+            r#"popovertarget="info""#,
+            "",
+            false,
+            false,
+        ),
     ] {
         let compiled = contract::compile(&format!(
             r#"component App:
@@ -391,6 +402,11 @@ fn a_menu_button_keeps_the_arrows_that_a_keyup_action_hears_on_it() {
         let plan = Plan::new(&compiled);
         let selection = select(&plan);
         assert!(selection.authored.is_empty());
+        assert_eq!(
+            selection.script.unwrap().own_groups,
+            local,
+            "{toolbar} {menu}{button}"
+        );
         let opener = selection.guarded_openers.iter().map(|id| {
             let names = |prop| props::direct(&plan, *id as usize, prop);
             names(PropId::Popovertarget).or(names(PropId::Commandfor))
@@ -400,6 +416,130 @@ fn a_menu_button_keeps_the_arrows_that_a_keyup_action_hears_on_it() {
             "{toolbar} {menu}{button}"
         );
     }
+}
+
+#[test]
+fn a_grid_or_a_vertical_toolbar_with_authored_keys_keeps_both_arrows() {
+    let vertical = r#" aria-orientation="vertical""#;
+    for (role, attrs, inner, kept) in [
+        ("grid", " keyup=hear", "", true),
+        ("grid", " keycapture=hear", "", true),
+        ("grid", "", " keyup=hear", true),
+        ("grid", "", " keycapture=hear", true),
+        ("toolbar", &format!("{vertical} keycapture=hear"), "", true),
+        ("toolbar", vertical, " keyup=hear", true),
+        ("toolbar", " keycapture=hear", "", false),
+        ("group", " keyup=hear", "", false),
+        ("group", " keycapture=hear", "", false),
+    ] {
+        let compiled = group_beside_a_radio(&format!(
+            r#"column role="{role}"{attrs}:
+        row{inner}:
+          button "Sort" popovertarget="sort"
+      column id="sort" role="menu" popover="auto":
+        button "Name""#
+        ));
+        let selection = select(&Plan::new(&compiled));
+        assert_eq!(selection.script.unwrap().keys, Some(Keys::Menus));
+        assert_eq!(
+            !selection.guarded_openers.is_empty(),
+            kept,
+            "{role}{attrs}{inner}"
+        );
+    }
+}
+
+#[test]
+fn a_keyed_row_reserves_the_arrows_of_its_own_buttons() {
+    // A button marks itself unless it also stands outside the group. Its row does then, and the
+    // script tests the button's place.
+    for (outside, marked) in [
+        ("", ("button", "data-exact-keyup")),
+        ("Tool()", ("row", "data-exact-group-keys")),
+    ] {
+        let compiled = contract::compile(&format!(
+            r#"component App:
+  state key = ""
+  action hear(value: string):
+    key = value
+  view:
+    column:
+      column role="grid":
+        row role="row" keycapture=hear:
+          Tool()
+        row role="row":
+          button "Free" popovertarget="sort"
+        row role="row":
+          button "Own" popovertarget="sort" keycapture=hear
+      {outside}
+      column id="sort" role="menu" popover="auto":
+        button "Name"
+      text key
+component Tool:
+  view:
+    button "Sort" popovertarget="sort"
+"#
+        ))
+        .unwrap();
+        let plan = Plan::new(&compiled);
+        let selection = select(&plan);
+        let found: Vec<_> = (0..plan.nodes.len())
+            .filter_map(|id| {
+                let direct = |prop| props::direct(&plan, id, prop);
+                let site = direct(PropId::AccessibilityRole)
+                    .or(direct(PropId::Popovertarget).and(Some("button")));
+                site.zip(selection.marker(id as u32))
+            })
+            .collect();
+        assert_eq!(found, [marked], "{outside}");
+        assert_eq!(selection.script.unwrap().group_keys, !outside.is_empty());
+    }
+}
+
+#[test]
+fn a_group_that_keeps_both_arrows_needs_no_menu_button_listener() {
+    let local = [
+        ("grid", "", "gridcell"),
+        ("toolbar", r#" aria-orientation="vertical""#, "button"),
+        ("tablist", "", "tab"),
+        ("radiogroup", "", "radio"),
+        ("menu", "", "menuitem"),
+    ]
+    .map(|(group, attrs, member)| {
+        let compiled = group_beside_a_radio(&format!(
+            r#"column keydown=hear:
+        row role="{group}"{attrs} keydown=hear:
+          button "Sort" role="{member}" popovertarget="sort"
+      column id="sort" role="menu" popover="auto":
+        button "Name""#
+        ));
+        let script = select(&Plan::new(&compiled)).script.unwrap();
+        assert_eq!(script.keys, Some(Keys::Menus));
+        script.own_groups
+    });
+    assert_eq!(local, [false; 5]);
+}
+
+#[test]
+fn an_opener_with_keyup_or_an_authored_menu_needs_no_local_listener() {
+    let local = [
+        r#"popovertarget="sort" keyup=hear"#,
+        r#"popovertarget="custom""#,
+    ]
+    .map(|attrs| {
+        let compiled = group_beside_a_radio(&format!(
+            r#"row keydown=hear:
+        button "Sort" {attrs}
+      column id="sort" role="menu" popover="auto":
+        button "Name"
+      column id="custom" role="menu" popover="auto":
+        button "Date" keydown=hear"#
+        ));
+        let script = select(&Plan::new(&compiled)).script.unwrap();
+        assert_eq!(script.keys, Some(Keys::Menus));
+        script.own_groups
+    });
+    assert_eq!(local, [false, false]);
 }
 
 #[test]
@@ -526,6 +666,7 @@ component Item:
         grid: false,
         own_grid: false,
         own_groups: false,
+        group_keys: false,
         press: false,
     };
     assert_eq!(script, Some(expected));

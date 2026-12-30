@@ -366,6 +366,18 @@ fn mac_dependencies_can_use_either_checked_alias() -> crate::Result<()> {
             .to_string(),
         )?;
     }
+    let kit = sdk.join("Tiles.framework");
+    for name in ["Install", "Updater.app", "XPCServices/Download.xpc"] {
+        let path = kit.join("Versions/A").join(name);
+        if name == "Install" {
+            fs::write(path, "tool")?;
+        } else {
+            fs::create_dir_all(path)?;
+        }
+    }
+    for name in ["Install", "Updater.app", "XPCServices"] {
+        symlink(format!("Versions/Current/{name}"), kit.join(name))?;
+    }
     let short = "@rpath/Tiles.framework/Tiles";
     let versioned = "@rpath/Tiles.framework/Versions/A/Tiles";
     let tiles = "Frameworks/macosx/Tiles.framework/Versions/A/Tiles";
@@ -398,6 +410,10 @@ fn mac_dependencies_can_use_either_checked_alias() -> crate::Result<()> {
         let mut graph = sdk::Graph::default();
         graph.frameworks(root, "macosx")?;
         graph.link(&root.join(out).join("Resources"), triple, &mut vec![])?;
+        let staged = root.join(out).join("Frameworks/Tiles.framework");
+        assert!(staged.join("Install").is_file());
+        assert!(staged.join("Updater.app").is_dir());
+        assert!(staged.join("XPCServices/Download.xpc").is_dir());
     }
     Ok(())
 }

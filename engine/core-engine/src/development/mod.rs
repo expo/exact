@@ -17,6 +17,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 mod authored_scroll;
+mod edits;
 mod focus;
 mod headers;
 mod menus;
@@ -24,6 +25,7 @@ mod mounts;
 mod named;
 mod offline_images;
 mod streams;
+mod test_inputs;
 mod touch;
 mod transport;
 pub use transport::Hit;
@@ -467,68 +469,6 @@ impl CoreEngine {
         Self::development(app, session, accounts, Mode::Authored)
     }
 
-    /// Run one clock input. A virtual seek gives the host a chance to answer
-    /// released work before advancing beyond that deadline.
-    pub fn test_clock(&mut self, step: TestClock) -> Result<Option<TestClock>, String> {
-        use exact_core_plan::TIMER_FIRE_LIMIT;
-        let refused = "the Contract test's Clock was refused";
-        let split = || {
-            format!("The clock step exceeded the limit of {TIMER_FIRE_LIMIT} timer fires. Split the advance into smaller `clock +N` steps.")
-        };
-        let now = self.now_ms();
-        let (by, seek) = match step {
-            TestClock::Advance(ms) => (ms, Some((now + ms, 0))),
-            TestClock::Resume { until_ms, fired } if fired <= TIMER_FIRE_LIMIT => {
-                (until_ms - now, Some((until_ms, fired)))
-            }
-            TestClock::Resume { .. } => return Err(split()),
-            TestClock::RealSlice(ms) => (ms, None),
-        };
-        // Stop where the sequence needs a turn, even with an app timer due after it.
-        let wake = seek.and_then(|(until_ms, _)| self.sequence_wake(now, until_ms));
-        let by = wake.map_or(by, |at| at - now);
-        let input = Event::Clock { by_ms: Some(by) };
-        if self.posted_len() != 0 || self.post(input) != Verdict::Queued {
-            return Err(refused.into());
-        }
-        let start = self.log.turns.len();
-        self.timing.seek = seek.map(|(until_ms, fired)| (wake.unwrap_or(until_ms), fired));
-        let verdict = self.run();
-        self.timing.seek = None;
-        let turns = &self.log.turns[start..];
-        // A pause or budget refusal has no final cutoff turn. Every recorded
-        // clock turn in that batch is a fire, including those with zero delta.
-        let fired = seek.map_or(0, |(_, fired)| fired) + turns.len();
-        let turn = turns.iter().find(|t| t.verdict == verdict);
-        let named = turn.and_then(|t| self.detail(t.index)?.refusal.clone());
-        if verdict == Verdict::AppRefused {
-            return Err(named.unwrap_or_else(|| refused.into()));
-        }
-        if verdict == Verdict::CommitRefused {
-            if turn.is_some() {
-                return Err(named.unwrap_or_else(|| verdict.fix().into()));
-            }
-            if fired == TIMER_FIRE_LIMIT {
-                if let Some((name, task, count)) = self
-                    .session
-                    .as_ref()
-                    .and_then(Session::pending_component_timer)
-                {
-                    return Err(format!(
-                        "The clock reached {TIMER_FIRE_LIMIT} fires with `{name}.{task}` still due ({count} mounted instances). Gate the task with `when` or stagger its deadlines."
-                    ));
-                }
-                return Err(split());
-            }
-        }
-        if verdict != Verdict::Accepted {
-            return Err(refused.into());
-        }
-        Ok(seek.and_then(|(until_ms, _)| {
-            (self.now_ms() < until_ms).then_some(TestClock::Resume { until_ms, fired })
-        }))
-    }
-
     /// Whether its time limit ended this request.
     pub fn timed_out(&self, ticket: u64) -> bool {
         let dev = self.inspect.dev.as_ref();
@@ -548,64 +488,6 @@ impl CoreEngine {
         let line = core.layout_driver().and_then(|d| d.text_baseline(id));
         let line = line.map(|line| line as f32 / 64.);
         line.or_else(|| Some(core.layout_output(id)?.points()[4]).filter(|line| *line >= 0.))
-    }
-
-    /// Preserve the live viewport and unrelated host facts across authored changes.
-    pub fn test_preference(&mut self, name: &str, value: &str) -> Verdict {
-        use exact_plan_analysis::viewport::{Hover, Pointer, Preferences};
-        let mut sample = self.viewport_sample();
-        if let Some(target) = name.strip_prefix("reserved-regions.") {
-            return self.test_reserved_regions(target, value);
-        }
-        let mut media = Preferences::from_bits(sample.preferences);
-        let before = media.bits();
-        match (name, value) {
-            ("prefers-reduced-motion", "reduce" | "no-preference") => {
-                media.reduced_motion = value == "reduce"
-            }
-            ("prefers-color-scheme", "dark" | "light") => media.dark = value == "dark",
-            ("pointer", "coarse" | "fine") => {
-                (media.pointer, media.hover) = match value {
-                    "coarse" => (Pointer::Coarse, Hover::None),
-                    _ => (Pointer::Fine, Hover::Hover),
-                };
-            }
-            ("root-font-size", size) => {
-                let Ok(font) = size.strip_suffix("px").unwrap_or(size).parse() else {
-                    return Verdict::AppRefused;
-                };
-                sample.font = font;
-            }
-            ("visibility-state", "hidden" | "visible") => {
-                let mut page = self.window_page();
-                let hidden = value == "hidden";
-                if page.hidden == hidden && page.has_focus != hidden {
-                    return Verdict::Idle;
-                }
-                page.hidden = hidden;
-                page.has_focus = !hidden;
-                let verdict = self.update_host_facts(|facts| facts.window_page = Some(page));
-                // This is no turn, and a hidden page stops the sequence at once.
-                return self.record_sequence(verdict, &mut Vec::new());
-            }
-            ("exactActivities", json) => return self.set_activities(false, Some(json)),
-            (exact_plan::PLACED_WIDGETS, json) => {
-                use exact_core_plan::host_facts::{literal_target, placed_widgets};
-                let plan = self.plan();
-                let rows = plan.resources.iter();
-                let rows = rows.filter(|row| plan.str(row.source) == name);
-                let kinds = rows.filter_map(|row| literal_target(plan, row).map(placed_widgets));
-                let kinds: Vec<_> = kinds.collect();
-                return self.update_host_facts(|facts| {
-                    let answers = kinds.into_iter().map(|kind| (kind, json.to_owned()));
-                    facts.surfaces.extend(answers);
-                });
-            }
-            _ => return Verdict::AppRefused,
-        }
-        // The sample also carries pane flags outside the media bit field.
-        sample.preferences ^= before ^ media.bits();
-        self.resize_with_sample(sample)
     }
 
     fn development(
@@ -966,6 +848,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub(super) fn dev_aim_input(&self, event: &Event) -> Option<(Detail, Vec<(String, String)>)> {
         self.inspect.dev.as_ref()?;
         let session = self.session.as_ref()?;
+        if let Event::Module { event, .. } = event {
+            let action = self.module_handler(event);
+            let detail = Detail {
+                handler: action.map(|a| self.plan.str(self.plan.action(a).name).to_string()),
+                ..Detail::default()
+            };
+            return Some((detail, self.snapshot_slots(session)));
+        }
         let (node, kind) = match event {
             #[cfg(exact_native)]
             Event::Native { target, kind, .. } => (target.node, crate::input::native_kind(*kind)?),
@@ -1316,116 +1206,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .dev
             .as_ref()
             .map_or(0, |dev| dev.visits.replace(0))
-    }
-
-    /// Replace only the design/theme publication of the running plan while preserving state
-    /// and mounted node identities. Refuses any structural plan change.
-    pub fn replace_design_plan(&mut self, bytes: &[u8]) -> Result<(), String> {
-        self.replace_publication(bytes, false)
-    }
-
-    /// Apply a Contract save only when all programs retained by the running
-    /// session still address the same code and the changed literals can repaint.
-    pub fn replace_presentation(&mut self, bytes: &[u8]) -> Result<(), String> {
-        self.replace_publication(bytes, true)
-    }
-
-    fn replace_publication(&mut self, bytes: &[u8], literals: bool) -> Result<(), String> {
-        let plan = Plan::decode(bytes).map_err(|e| e.to_string())?;
-        // Development tables use the exact compiler publication as their identity.
-        let shared = exact_core_plan::PlanRef::new(plan);
-        let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), *self.admitted.links())?;
-        let mut sites =
-            publication::Sites::new(shared.clone(), admitted.used(), *self.admitted.links())?;
-        sites.back_guards = self.view.sites.back_guards;
-        #[cfg(exact_native)]
-        if self.authored_test() {
-            sites.dialogs = false;
-        }
-        sites.drawn_bars = self.view.sites.drawn_bars;
-        #[cfg(exact_canvas_images)]
-        {
-            sites.portable_symbols = self.view.sites.portable_symbols;
-        }
-        {
-            let session = self.session.as_mut().ok_or("open the app before editing")?;
-            let links = *self.admitted.links();
-            let roots = &self.view.sites.roots;
-            if literals {
-                let edit = exact_core_plan::presentation::literals::Edit::prepare::<SELECT>(
-                    self.plan.clone(),
-                    shared.clone(),
-                    links,
-                )?;
-                session.apply_presentation(edit, links, roots)?;
-            } else {
-                session.replace_design_plan(shared.clone(), links, roots)?;
-            }
-        }
-        sites.roots = core::mem::take(&mut self.view.sites.roots);
-        self.plan = shared;
-        self.admitted = admitted;
-        self.view.sites = sites;
-        self.view.last = None;
-        self.view.status.changed(true);
-        Ok(())
-    }
-
-    fn publish_design(&mut self, plan: Plan, map: SourceMap) -> Result<(), String> {
-        let bytes = plan.encode();
-        let locations = Locations::read(&map, &bytes)?;
-        self.replace_design_plan(&bytes)?;
-        if let Some(dev) = self.inspect.dev.as_mut() {
-            dev.locations = Arc::new(locations);
-        }
-        Ok(())
-    }
-
-    pub(super) fn edit_design_token(
-        &mut self,
-        name: String,
-        value: String,
-    ) -> Result<Answered, Verdict> {
-        let mut session = self
-            .source_map()
-            .map_or_else(contract::CompileSession::new, SourceMap::compiler);
-        self.replay_design_token(&mut session, &name, &value)
-            .map(Answered::Texts)
-    }
-
-    fn source_map(&self) -> Option<&SourceMap> {
-        self.inspect.dev.as_ref()?.map.as_deref()
-    }
-
-    /// Replay a design token edit against an explicit [`contract::CompileSession`] (for
-    /// staged-overlay replay with no disk mutation).
-    pub fn replay_design_token(
-        &mut self,
-        session: &mut contract::CompileSession,
-        name: &str,
-        value: &str,
-    ) -> Result<Vec<String>, Verdict> {
-        let dev = self.inspect.dev.as_ref().ok_or(Verdict::AppRefused)?;
-        let entry = dev.directory.join("app.contract");
-        let verification = dev.locations.uses.is_none();
-        let map = self.source_map();
-        // A hostless plan names the web, but was not compiled for it.
-        let page = self.plan.page_platform();
-        let page = page.filter(|_| !map.is_some_and(SourceMap::hostless));
-        // A plan that does not read its page names no platform.
-        let target = map.and_then(SourceMap::tested).or(page);
-        let target = target.map(str::to_owned);
-        session
-            .edit_design_token_for_target(
-                &entry,
-                name,
-                value,
-                target.as_deref(),
-                verification,
-                |plan, map| self.publish_design(plan, map),
-            )
-            .map(|edit| edit.changed_lines())
-            .map_err(|_| Verdict::AppRefused)
     }
 
     /// Whether the current request is extending the committed page chain.

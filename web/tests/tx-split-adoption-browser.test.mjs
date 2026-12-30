@@ -65,7 +65,7 @@ test('Waves 0-2 & Cold-Dormant Wake-Up, fast /order hydration, zero SSR destruct
   let browser, server;
   try {
     const child = Bun.spawn(
-      ['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'tx_split_adoption', 'build_tx_split_storefront_fixture', '--', '--nocapture'],
+      ['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all', 'tx_split_adoption::build_tx_split_storefront_fixture', '--', '--nocapture'],
       {cwd: root, env: {...process.env, CARGO_INCREMENTAL: '0', EXACT_TX_SPLIT_OUT: dir}, stdout: 'pipe', stderr: 'inherit'},
     );
     const out = await new Response(child.stdout).text();
@@ -480,7 +480,7 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
   let browser, server;
   try {
     const child = Bun.spawn(
-      ['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'tx_split_adoption', 'build_tx_split_browser_fixtures', '--', '--nocapture'],
+      ['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all', 'tx_split_adoption::build_tx_split_browser_fixtures', '--', '--nocapture'],
       {cwd: root, env: {...process.env, CARGO_INCREMENTAL: '0', EXACT_TX_BROWSER_OUT: dir}, stdout: 'pipe', stderr: 'inherit'},
     );
     const out = await new Response(child.stdout).text();
@@ -1348,3 +1348,43 @@ component Panel:
     } finally { await browser.close(); }
   }, 30000);
 });
+
+test('a route encodes a segment that the opening page never encodes', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-split-encoder-'));
+  let browser;
+  try {
+    const site = publishLiteral(dir, 'encoder', `routes nav:
+  home "/"
+  second "/second"
+component App:
+  state key = "A B"
+  action edit(value: string):
+    key = value
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "home":
+        link "Second" href="/second"
+${prose}
+      if top(nav).name == "second":
+        input value=key input=edit aria-label="Key"
+        text encodeRouteSegment(key) testId="segment"
+${prose}
+`, webPublisher(process.env.EXACT_WEB_PUBLISHER));
+    browser = await suiteBrowser('chromium');
+    await inBrowser(browser, site, 'precommit', async ({page, open, documents, errors}) => {
+      const segment = text => page.getByTestId('segment').getByText(text, {exact: true}).waitFor();
+      await open('/');
+      await page.getByRole('link', {name: 'Second'}).click();
+      await segment('A%20B');
+      await page.getByLabel('Key').fill("it's");
+      await segment('it%27s');
+      expect(documents).toEqual(['/']);
+      expect(errors).toEqual([]);
+    });
+  } finally {
+    await browser?.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+}, 120000);

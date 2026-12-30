@@ -1,0 +1,10 @@
+prepare = "bun install --frozen-lockfile"
+tool_build = "cargo build --locked -p exact-cli --bin exact"
+check = "bun test web/tests/app-code-browser.test.mjs && cargo test -p exact-static-web --lib app_data::code::tests::"
+gate = false
+hourly_seconds = 90.0
+package = "exact-static-web"
+paths = ["app-library", "cli/src/ops/dev", "cli/src/ops/dev.rs", "web/src", "web/tests/app-code-browser.test.mjs", "tools/browser"]
+builds = "Build the exact CLI before the browser opens the apps that it publishes and serves. The library tests compile each app.rs to WebAssembly."
+exclusive = ["browser", "build-directory", "bun-install"]
+reason = "An app with app.rs, alone and beside app.ts, sends a write in Chrome and shows its reply, survives a panic, and follows an edit in development (LLP 1279, step 1)."

@@ -320,24 +320,30 @@ fn document_allows_a_worker_of_its_origin_only_if_published() {
     let docs = BTreeSet::from(["index.html".into()]);
     let (push, offline) = (crate::modules::PUSH_WORKER, crate::offline::WORKER);
     let sign_in = crate::admission::auth::WORKER;
-    for (worker, own, verified, expected) in [
-        ("", false, false, "'none'"),
-        (push, false, false, "'self'"),
-        (offline, false, false, "'self'"),
-        (sign_in, false, false, "'self'"),
-        ("", true, false, "'self'"),
-        ("", false, true, "blob:"),
-        (offline, false, true, "'self' blob:"),
+    for (worker, own, verified, wasm, expected) in [
+        ("", false, false, false, "'none'"),
+        ("", false, false, true, "'none'"),
+        (push, false, false, false, "'self'"),
+        (offline, false, false, false, "'self'"),
+        (sign_in, false, false, false, "'self'"),
+        ("", true, false, false, "'self'"),
+        ("", false, true, false, "blob:"),
+        (offline, false, true, false, "'self' blob:"),
     ] {
         let mut files = BTreeMap::from([("index.html".into(), b"<head></head>".to_vec())]);
         if !worker.is_empty() {
             files.insert(worker.into(), vec![]);
         }
-        crate::sdui::publish::attach(&docs, &mut files, false, Workers { own, verified }).unwrap();
+        let workers = Workers { own, verified };
+        crate::sdui::publish::attach(&docs, [""; 2], &mut files, false, wasm, workers).unwrap();
         let policy: serde_json::Value = serde_json::from_slice(&files["sdui-csp.json"]).unwrap();
         let csp = policy["policies"]["index.html"].as_str().unwrap();
         assert!(csp.contains(&format!("worker-src {expected};")), "{csp}");
-        assert_eq!(csp.contains("'wasm-unsafe-eval'"), verified, "{csp}");
+        assert_eq!(
+            csp.contains("'wasm-unsafe-eval'"),
+            verified || wasm,
+            "{csp}"
+        );
     }
 }
 

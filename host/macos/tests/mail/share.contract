@@ -1,4 +1,13 @@
+type Page = { canShareFiles: bool }
 component App:
+  resource page = exactPage() as shape Page
+  action export:
+    if page.canShareFiles:
+      share(files=["app:/data/words.csv"])
+    else:
+      share(text="Unavailable")
+  action pair(other: string):
+    share(files=["app:/data/words.csv", "#hero", other])
   state rows = range(80)
   state answers = 0
   mutation outcome as shape string then answered
@@ -9,6 +18,8 @@ component App:
   action missing(id: string):
     send outcome = share(files=[id])
   state wide = false
+  state moved = false
+  state dealt = false
   state quote = "日本"
   state head = "<meta name=a content=charset>"
   action sendPicture(name: string):
@@ -17,39 +28,81 @@ component App:
     wide = true
     share(title="Wide", files=["#hero"])
   action chosen:
-    share(title="Report", files=["#hero"], preview="#chart")
+    share(title="Report", files=["#summary"], preview="#chart")
   action excerpt:
     share(title="Article", text=quote, html=`${head}<b>${quote}</b>`)
     quote = "次"
     head = "<meta charset=UTF-8>"
+  action move:
+    moved = true
+  action deal:
+    dealt = true
+  action card:
+    share(title="Card", files=["#card"], preview="#card")
   action invalid(name: string, file: string):
     share(text="Partial", files=["#hero", name])
     share(text="Partial", files=["#repeated"])
+    share(text="Partial", files=["#hidden"])
+    share(text="Partial", files=["#inside"])
+    share(text="Partial", files=["#faded"])
+    share(text="Partial", files=["#broken"])
     share(text="Partial", url="file:///unavailable.png")
     share(text="Partial", url="relative")
-    share(text="Partial", files=[file])
+    share(text="Partial", files=["app:/data/words.csv", file])
     share(text="Partial", preview=name)
+    share(text="Partial", files=["app:/data/unseen.csv"], preview="#broken")
     share(text="After")
   view:
     column width="100%" height="100%":
-      image "assets/sender.png" id="hero" testId="hero" -exact-safe-area-extend="top start end" width=(wide ? 80 : 40) height=20 alt="Picture"
-      scroll width=180 height=120 testId="actions":
+      image "assets/sender.png" id="hero" testId="hero" -exact-safe-area-extend="top start end" width=(wide ? 80 : 40) height=20 flex-shrink=0 alt="Picture"
+      scroll width=180 height=120 flex-shrink=0 testId="actions":
         button height=40 flex-shrink=0 press=sendPicture("#hero") testId="send":
           text "Share"
         button height=40 flex-shrink=0 press=resize testId="resize":
           text "Resize"
-        button height=40 flex-shrink=0 press=invalid("#missing", "app:/absent.png") testId="invalid":
+        button height=40 flex-shrink=0 press=invalid("#missing", "app:/cache/words.csv") testId="invalid":
           text "Refuse"
+        button height=40 flex-shrink=0 press=card testId="card":
+          text "Share the card"
+        button "Move" height=20 flex-shrink=0 testId="move" press=move
+        button "Deal" height=20 flex-shrink=0 testId="deal" press=deal
         column height=120 flex-shrink=0
       button height=40 flex-shrink=0 press=chosen testId="chosen":
         text "Share with a preview"
       button height=40 flex-shrink=0 press=excerpt testId="excerpt":
         text `Quote ${quote}` testId="quote"
+      button "Share" testId="export" press=export
+      button "Pair" testId="pair" press=pair("app:/data/words.csv")
       button "Link" testId="link" press=ask("https://example.org/word")
       button "Bad" testId="bad" press=ask("relative")
       button "Missing" testId="missing" press=missing("#absent")
       text `${answers} ${pending(outcome) ? "waiting" : failed(outcome) ? "failed" : outcome ?? "none"}` testId="result"
-      view id="chart" width=20 height=20 background-color="blue"
+      column id="summary" width="14rem" padding=12:
+        text "Today"
+        text "12 reviewed"
+      column id="chart" width=20 height=20 flex-shrink=0:
+        view width=10 height=10 background-color="blue"
+      scroll id="deck" testId="deck" width=100 height=60 flex-shrink=0:
+        view testId="first" width=80 height=10 margin-top=(moved ? 6 : 0) flex-shrink=0 background-color="green"
+        view width=80 height=10 flex-shrink=0 background-color="green"
+        if dealt:
+          column id="card" position="relative" width=100 height=20 flex-shrink=0:
+            view position="absolute" left=10 top=5 width=10 height=10 background-color="red"
+            view position="absolute" left=10 top=5 width=40 height=10:
+              view position="absolute" left=0 top=0 width=20 height=10 background-color="blue" z-index=2 border-width=2 border-style="solid" border-color="black"
+              view position="absolute" left=10 top=0 width=20 height=10 background-color="red" z-index=1
+            view position="absolute" left=45 top=5 width=10 height=10 opacity=0.5 background-color="red" box-shadow="0 5px 0 black"
+            input aria-label="Title" testId="title" position="absolute" left=60 top=0 width=40 height=20 appearance="none" backgroundMaterial="chrome"
+        view height=200 width=80 flex-shrink=0 background-color="green"
+      column id="hidden" display="none" width=20 height=20:
+        column id="inside" width=20 height=20:
+          view width=10 height=10 background-color="blue"
+      column opacity=0:
+        column id="faded" width=20 height=20 flex-shrink=0:
+          view width=10 height=10 background-color="blue"
+      column id="broken" width=20 height=20 flex-shrink=0:
+        view width=10 height=10 background-color="blue"
+        image "assets/sender.png" testId="broken" width=10 height=10 alt="Broken"
       list id="messages" virtualized=true listStyle="none" width=320 height=200 estimated-item-height=40:
         for i in rows key=`r${i}`:
           row height=40:

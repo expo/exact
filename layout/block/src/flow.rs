@@ -353,7 +353,11 @@ impl Child {
             space.clearance_floor = f.space.clearance_floor;
         }
         // A replaced box fits itself: without a natural size it takes the offer.
-        let shrink = float || justify.fits_content() && !s.leaf_sizing.is_replaced();
+        let shrink = float
+            || crate::button_fits(s)
+                && resolved_alignment(s, parent_style)
+                    != GridAlignment::Standard(AlignSelf::Stretch)
+            || justify.fits_content() && !s.leaf_sizing.is_replaced();
         let band = bfc && !float && !f.rects().is_empty() && s.uses_stretch(0);
         let automatic = !orthogonal && s.size[0].is_auto();
         let stretch = automatic
@@ -361,7 +365,8 @@ impl Child {
             && (band
                 || s.has_intrinsic_bounds(0)
                 || s.aspect_ratio.is_some()
-                || s.leaf_sizing.is_replaced())
+                || s.leaf_sizing.is_replaced()
+                || s.display == Display::Table)
             && resolved_alignment(s, parent_style) == GridAlignment::Standard(AlignSelf::Stretch);
         if automatic && (s.has_intrinsic_bounds(0) || band) {
             if shrink {
@@ -408,9 +413,10 @@ impl Child {
                 let metrics = Metrics::new(s, &measure, ctx.tree.calc_table())?;
                 let fit = if !shrink {
                     InlineFit::Child
-                } else if !float
-                    && metrics.grows[0]
-                    && (has_children(ctx, node) || ctx.tree.has_measured_leaf(node))
+                } else if metrics.grows[0]
+                    && (has_children(ctx, node)
+                        || ctx.tree.has_measured_leaf(node)
+                        || crate::has_tracks(s)[0])
                 {
                     InlineFit::Measure(metrics.size[1])
                 } else {
@@ -1072,9 +1078,11 @@ impl Child {
                         self.node,
                         &probe,
                         f.height_known(ctx),
+                        false,
                     );
                 }
-                if !self.float && !self.justify.fits_content() && f.rects().is_empty() {
+                let fits = self.justify.fits_content() || crate::button_fits(s);
+                if !self.float && !fits && f.rects().is_empty() {
                     self.l = f.metrics.start.x;
                     self.r = self.l + f.metrics.inner(0).unwrap_or(U::MAX);
                     let available = (self.r - self.l - lm.inline_low - lm.inline_high).max(Z);
@@ -1139,6 +1147,7 @@ impl Child {
                         self.node,
                         &probe,
                         f.height_known(ctx),
+                        true,
                     );
                 }
                 self.reset_band(f);

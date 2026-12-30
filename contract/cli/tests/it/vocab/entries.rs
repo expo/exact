@@ -68,8 +68,8 @@ fn screen_lock_help_reports_the_engine_admission_in_both_formats() {
             "screenbrightness",
             &[
                 "The brightest displayed request wins",
-                "The person's own setting stays as it is",
-                "Only Android has it so far",
+                "returns to the person's own setting",
+                "Android and standalone iOS apps have it",
             ][..],
         ),
         (
@@ -610,4 +610,18 @@ fn each_recipe_names_its_current_guide() {
         assert!(text.contains(json["recipe"]["text"].as_str().unwrap()));
     }
     assert!(guides > 20, "{guides} guides");
+}
+
+#[test]
+fn focus_help_names_the_controls_that_send_events() {
+    let help = stdout(&vocab(&["focusout"]));
+    for detail in [
+        "FocusEvent.within",
+        "relatedTarget",
+        "iOS, Android and Linux, only text fields",
+        "macOS",
+        "Windows refuses",
+    ] {
+        assert!(help.contains(detail), "{help}");
+    }
 }

@@ -187,3 +187,33 @@ export async function title(): Promise<string> { return "Meter"; }"#,
         "{module:?}"
     );
 }
+
+#[test]
+fn a_uniform_windows_app_has_its_own_program_and_is_refused_what_it_cannot_draw() {
+    let run = |command: &str, renderer: &str, scale: &str| {
+        let source = format!(
+            "component App:\n  state read = false\n  action start:\n    read = true\n  view:\n    column{scale}:\n      text(\"Ready\", role=\"heading\", aria-level=1)\n      button \"Read\" press=start\n"
+        );
+        let manifest = format!(
+            r#"{{"app":{{"id":"org.exact.alike","name":"Alike"}},"renderer":"{renderer}"}}"#
+        );
+        let files: Files = &[
+            ("app.contract", source.as_bytes()),
+            ("app.json", manifest.as_bytes()),
+        ];
+        let out = run(command, files).0;
+        let found = out.findings.iter().map(|f| f.message.as_str());
+        let found = found.collect::<Vec<_>>().join("\n");
+        (out.result["build_mode"].clone(), found)
+    };
+    for (renderer, mode, refused) in [
+        ("platform", "local-stamp", ""),
+        ("uniform", "local-cargo", "a box with `scale`"),
+    ] {
+        let (made, found) = run("exact build windows --plan", renderer, "");
+        assert_eq!((made.as_str(), &*found), (Some(mode), ""));
+        let (_, found) = run("exact check windows", renderer, "(scale=2)");
+        assert_eq!(found.is_empty(), refused.is_empty(), "{found}");
+        assert!(found.contains(refused), "{found}");
+    }
+}

@@ -143,7 +143,7 @@ pub(super) fn check_services(
             continue;
         }
         if exact_plan::host_owned_source(name)
-            && !matches!(name, "exactViewport" | "exactGeometry")
+            && !matches!(name, "exactViewport" | "exactGeometry" | exact_plan::FRAMES)
             && !(name == "exactSurface" && matches!(drawers, Drawers::Library))
             && !delivery::status(name, clock)
         {
@@ -340,7 +340,10 @@ impl Receipt {
         Ok((r, body))
     }
 
-    pub(super) fn parse(bytes: &[u8], presenter: Provider) -> Result<(Self, &[u8]), String> {
+    pub(super) fn parse(
+        bytes: &[u8],
+        #[cfg_attr(not(feature = "page-activities"), allow(unused_variables))] presenter: Provider,
+    ) -> Result<(Self, &[u8]), String> {
         let split = bytes
             .iter()
             .position(|&b| b == b'\n')

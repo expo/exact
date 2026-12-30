@@ -1,0 +1,10 @@
+check = "cargo test -p exact-apple-delivery --features refusals"
+
+gate = false
+hourly_seconds = 60.0
+
+package = "exact-apple-delivery"
+
+paths = ["apple/delivery", "delivery"]
+
+reason = "Runs the C and Swift delivery tests with refusal reporting enabled. The lifecycle test seeds failed writes and refused launches."

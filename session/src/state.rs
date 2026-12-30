@@ -10,12 +10,14 @@ use crate::Carries;
 mod between;
 mod layout;
 mod reads;
+mod reminders;
 mod replay;
 mod replies;
 #[path = "selection.rs"]
 mod selection;
 pub(crate) mod streams;
 mod style;
+mod window;
 use crate::abandoned::{Abandoned, AbandonedStore};
 use between::{Between, SourceEdit};
 use exact_engine_api::{
@@ -24,6 +26,7 @@ use exact_engine_api::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+pub(crate) use window::account_change;
 pub(crate) type Seen = Work<CapabilityInfo>;
 pub(crate) const CALL: &str = "call";
 /// The release's answer route survives verification of the same release on reopen.
@@ -166,7 +169,7 @@ pub(super) struct MountKey {
 }
 
 fn step_between(count: &mut u64, digest: &mut u64, (at_turn, record): &(usize, Between)) {
-    if matches!(record, Between::Reread) {
+    if matches!(record, Between::Reread | Between::RereadAccount) {
         *digest = crate::digest_fmt(*digest, format_args!("{at_turn} reread"));
     } else if let Some(op) = record.call() {
         *count += u64::from(matches!(op, Op::Studio { .. }));
@@ -242,12 +245,12 @@ pub(crate) struct State<E: Engine> {
     pub(super) design: Option<PathBuf>,
     /// The design file's bytes before the session's first edit and after its last.
     pub(super) kept: Option<(Vec<u8>, Vec<u8>)>,
-    /// The app's directory, whose source typed edits write; and that source's tracked bytes
-    /// across typed edits.
+    /// The app's directory, whose Contract files typed edits write.
     pub(super) app: Option<PathBuf>,
     /// How the session compiles the app.
     pub(super) mode: crate::test_driver::CompileMode,
-    source: Option<TrackedFile>,
+    /// The tracked bytes of each file that a typed edit wrote.
+    typed: BTreeMap<PathBuf, TrackedFile>,
     selection: selection::History,
     pub(super) authored: std::cell::OnceCell<Option<Result<crate::authored::Sources, String>>>,
     source_shifts: Vec<(usize, crate::authored::Shift)>,
@@ -283,9 +286,12 @@ pub(crate) struct State<E: Engine> {
     /// Released and cancelled since an engine client's last take.
     work: Vec<Seen>,
     test_work: Option<Vec<Seen>>,
+    /// Where an authored test keeps the `restore` states between its launches.
+    pub(crate) test_window: Option<std::sync::Arc<crate::test_driver::Settings>>,
     streams: BTreeMap<Ticket, streams::Subscription>,
     /// A test's time, and the subscriptions that started at it.
     stream_starts: (f64, u32),
+    reminders: Option<Box<reminders::Queue>>,
     browsers: BTreeSet<Ticket>,
     withheld: BTreeSet<Ticket>,
     /// Calls that `app.ts` has not answered.
@@ -303,6 +309,9 @@ pub(crate) struct State<E: Engine> {
     pub(crate) restarted: bool,
     sends: crate::test_faults::DeferredSends,
     held_replies: crate::test_faults::DeferredReplies,
+    /// Whether the last sign-in or sign-out that landed left somebody signed in, until the
+    /// test's credentials follow it.
+    account_change: Option<bool>,
     /// Replies that a test released and the session has not delivered yet.
     released: std::collections::VecDeque<crate::test_faults::Ready>,
     /// Held until the next data wait after `before data` or `burst`.
@@ -369,7 +378,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             kept: None,
             app: app.map(Path::to_path_buf),
             mode: crate::test_driver::CompileMode::Development,
-            source: None,
+            typed: BTreeMap::new(),
             selection: Default::default(),
             authored: Default::default(),
             source_shifts: vec![],
@@ -394,8 +403,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             authorization_counts: std::cell::Cell::new([0; 4]),
             work: vec![],
             test_work: None,
+            test_window: None,
             streams: BTreeMap::new(),
             stream_starts: (0., 0),
+            reminders: None,
             browsers: BTreeSet::new(),
             withheld: BTreeSet::new(),
             scripted: BTreeSet::new(),
@@ -407,6 +418,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             restarted: false,
             sends: Default::default(),
             held_replies: Default::default(),
+            account_change: None,
             released: Default::default(),
             deferred: None,
             pending_failures: None,
@@ -684,7 +696,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Op::TakeRevision => {
                 Answer::Revision(self.engine.take_revision().map(|r| r.map(Box::new)))
             }
-            Op::Open(url) => Answer::Opened(self.engine.open(&url).map_err(Into::into)),
+            Op::Open(url) => {
+                let opened = self.engine.open(&url).map_err(Into::into);
+                if let Err(refused) = self.open_window() {
+                    self.absorb(None);
+                    return Err(refused);
+                }
+                Answer::Opened(opened)
+            }
             Op::Url => Answer::Url(self.engine.url()),
             Op::StyleTrace { target, property } => {
                 return Ok(Answer::StyleTrace(self.style_trace(&target, &property)));
@@ -718,12 +737,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             | Op::Wait { .. }
             | Op::StartOpen { .. }
             | Op::StartLiveOpen { .. }
+            | Op::Attach(_)
             | Op::WaitHandle { .. }
             | Op::Handles
             | Op::VerifierExecutable { .. }
             | Op::StartVerify(_)
             | Op::Close
             | Op::Host { .. }
+            | Op::RequestsBefore { .. }
             | Op::ReopenHost { .. }
             | Op::SetStyle { .. }
             | Op::EditStyle { .. }
@@ -768,11 +789,20 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         }
     }
 
+    /// Ask again who is signed in, as a host does after a sign-in or a sign-out.
+    pub(super) fn reread_account(&mut self) {
+        if self.engine.reread_account() {
+            self.absorb(None);
+            let at = self.journal.len();
+            self.between.push((at, Between::RereadAccount));
+        }
+    }
+
     pub(super) fn journal_call(&mut self, op: Op) {
         self.journal_call_at(op, None);
     }
 
-    fn journal_call_at(&mut self, op: Op, source: Option<SourceEdit>) {
+    fn journal_call_at(&mut self, op: Op, source: Option<(PathBuf, SourceEdit)>) {
         let edit = matches!(
             op,
             Op::SetStyle { .. } | Op::Sync(Question::SetToken { .. })
@@ -952,6 +982,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             let before = std::mem::replace(&mut self.shown, Self::scene_of(&self.engine));
             *last = delta(&before, &self.shown);
         }
+        if moved {
+            self.save_window();
+        }
     }
     /// The identity of every node of the engine's scene, sorted and deduplicated.
     fn scene_of(engine: &E) -> Vec<MountKey> {
@@ -1068,42 +1101,39 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         cursor: usize,
         restore: Option<&str>,
     ) -> Result<Answer, Refused> {
-        let edits = |op: &Op| {
+        let designs = |op: &Op| {
             matches!(
                 op,
                 Op::Sync(_)
-                    | Op::SetStyle { .. }
                     | Op::Studio {
                         op: exact_studio::api::Op::Edit { .. },
                         ..
                     }
             )
         };
-        if !self.between.iter().filter_map(|(_, r)| r.call()).any(edits) {
+        let mut calls = self.between.iter().filter_map(|(_, r)| r.call());
+        let designed = calls.any(designs);
+        let typed: BTreeSet<_> = (self.between.iter())
+            .filter_map(|(_, record)| Some(record.source()?.0.clone()))
+            .collect();
+        if !designed && typed.is_empty() {
             return self.rebuild_with_session(n, cursor, restore, None, None);
         }
         let not = |message: String| Refused::new(Code::NotReproduced, message);
         let outside = "the session's edits changed its app, and a session outside the app's `.exact` directory keeps no copy of it";
-        let source = self.app.as_ref().map(|app| app.join("app.contract"));
-        let kept = self
-            .kept
-            .clone()
-            .map(|(opened, written)| TrackedFile::UnchangedOutside { opened, written });
-        let kinds = [
-            (false, self.design.clone(), kept),
-            (true, source, self.source.clone()),
-        ];
+        let design = designed.then(|| {
+            let kept = self.kept.clone();
+            let kept =
+                kept.map(|(opened, written)| TrackedFile::UnchangedOutside { opened, written });
+            (false, self.design.clone(), kept)
+        });
+        let typed = typed.into_iter().map(|path| {
+            let kept = self.typed.get(&path).cloned();
+            (true, Some(path), kept)
+        });
         // Each file an edit wrote: as opened, as last written, and as the replay starts.
         let mut files = vec![];
-        for (typed, path, kept) in kinds {
-            if !self
-                .between
-                .iter()
-                .filter_map(|(_, r)| r.call())
-                .any(|op| edits(op) && typed == matches!(op, Op::SetStyle { .. }))
-            {
-                continue;
-            }
+        for (typed, path, kept) in design.into_iter().chain(typed) {
             let Some(path) = path else {
                 return Err(not(outside.into()));
             };
@@ -1122,7 +1152,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 return Err(changed());
             }
             let at = if typed {
-                self.source_at(&opened, cursor).map_err(not)?
+                self.source_at(&path, &opened, cursor).map_err(not)?
             } else {
                 opened.clone()
             };
@@ -1141,10 +1171,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             let now = std::fs::read(&path).unwrap_or_default();
             if typed {
-                self.source = Some(TrackedFile::UnchangedOutside {
-                    opened,
-                    written: now,
-                });
+                let written = now;
+                self.typed
+                    .insert(path, TrackedFile::UnchangedOutside { opened, written });
             } else {
                 self.kept = Some((opened, now));
             }

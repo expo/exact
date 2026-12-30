@@ -35,6 +35,33 @@ impl Capability {
     }
 }
 
+/// A committed clipboard text.
+#[cfg(feature = "clipboard-order")]
+pub struct ClipboardWrite {
+    pub text: String,
+    made: Vec<exact_plan::Value>,
+}
+
+#[cfg(feature = "clipboard-order")]
+impl ClipboardWrite {
+    /// Takes from the released `calls` those that the action made before this text. A call that
+    /// waits for an earlier one is not among them yet.
+    pub fn take_earlier<C>(&self, calls: &mut Vec<Call<C>>) -> Vec<Call<C>> {
+        let earlier = self.made.iter().filter_map(|call| {
+            let exact_plan::Value::Record(call) = call else {
+                return None;
+            };
+            let at = calls.iter().position(|released| {
+                let args = &mut exact_plan::bytes::Reader::new(&released.args);
+                call[0].as_str() == Some(&released.source)
+                    && exact_plan::Value::decode(args).as_ref() == Ok(&call[1])
+            })?;
+            Some(calls.remove(at))
+        });
+        earlier.collect()
+    }
+}
+
 /// The text of a committed clipboard command.
 pub(crate) fn clipboard_text<'a>(
     plan: &exact_plan::Plan,
@@ -201,6 +228,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         self.map_calls(|_, call, _, _| call)
     }
+    /// The ticket of the next request. Tickets count up.
+    pub fn next_ticket(&self) -> Ticket {
+        self.session.as_ref().map_or(0, |s| s.next_ticket())
+    }
     pub fn cancelled_work(&mut self) -> Vec<Ticket> {
         if !DATA {
             return Vec::new();
@@ -292,19 +323,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// The facts that the host last told.
+    pub fn host_facts(&self) -> Option<&HostFacts> {
+        let told = self.host.facts.as_deref();
+        told.or_else(|| self.session.as_ref().and_then(|s| s.host_facts()))
+    }
+
     /// Retain accepted samples even when the session needs no refresh.
     /// The result tells the host whether to wake the session.
     pub fn try_update_host_facts(
         &mut self,
         update: impl FnOnce(&mut HostFacts) -> Result<(), &'static str>,
     ) -> Result<bool, &'static str> {
-        let mut next = self
-            .host
-            .facts
-            .as_deref()
-            .or_else(|| self.session.as_ref().and_then(|s| s.host_facts()))
-            .cloned()
-            .unwrap_or_default();
+        let mut next = self.host_facts().cloned().unwrap_or_default();
         update(&mut next)?;
         let mut changed = false;
         if let Some(session) = self.session.as_mut() {
@@ -334,6 +365,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.host.facts.as_ref().map(|facts| facts.frames.clone())
     }
 
+    /// A window keeps the same counter when it mounts another session.
+    #[cfg(any(not(exact_core_product), exact_frame_counts))]
+    pub fn attach_frame_counts(
+        &mut self,
+        counts: exact_core_plan::host_facts::FrameCounts,
+    ) -> Result<(), &'static str> {
+        self.try_update_host_facts(|facts| {
+            facts.frames = counts;
+            Ok(())
+        })
+        .map(drop)
+    }
+
     /// Give the app the current counts. The result tells the host whether to drain the session.
     #[cfg(any(not(exact_core_product), exact_frame_counts))]
     pub fn refresh_frame_counts(&mut self) -> Result<bool, ActionError> {
@@ -353,6 +397,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     pub(super) fn window_page(&self) -> Page {
         self.window_sample().unwrap_or_default()
+    }
+
+    /// Whether an authored test has hidden the page.
+    #[cfg(exact_engine_development)]
+    pub fn page_hidden(&self) -> bool {
+        self.window_page().hidden
     }
 
     /// Focus alone cannot make a hidden window visible.
@@ -430,7 +480,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             })
         };
         // A focus-only reader still needs to reject focus between stop and start.
-        if changed || woke || previous.is_some() {
+        let counting = self
+            .host
+            .facts
+            .as_deref()
+            .is_some_and(HostFacts::samples_frames_on_visibility);
+        if changed
+            || woke
+            || previous.is_some()
+            || exact_core_plan::host_facts::foreground_events(&self.plan)
+            || counting
+        {
             self.host
                 .facts
                 .get_or_insert_with(Default::default)
@@ -450,12 +510,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         })
     }
 
-    pub fn delivery_checked(&mut self, status: u8, seq: u64, staged: bool) -> Verdict {
+    pub fn delivery_checked(
+        &mut self,
+        status: exact_core_plan::host_facts::DeliveryStatus,
+        seq: u64,
+        staged: bool,
+    ) -> Verdict {
         if !DATA {
             return Verdict::Accepted;
         }
         self.update_host_facts(|facts| {
-            facts.delivery.check_status = status;
+            facts.delivery.checked(status);
             facts.delivery.seq = seq;
             facts.delivery.staged = staged;
         })
@@ -474,36 +539,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    /// Takes each committed clipboard text, with those of the released `calls` that its action
-    /// made before it. A call that waits for an earlier one is not among `calls` yet.
+    /// Takes the committed clipboard texts, in action order.
     #[cfg(feature = "clipboard-order")]
-    pub fn take_ordered_clipboard_writes<C>(
-        &mut self,
-        calls: &mut Vec<Call<C>>,
-    ) -> Vec<(Vec<Call<C>>, String)> {
+    pub fn take_ordered_clipboard_writes(&mut self) -> Vec<ClipboardWrite> {
         let Some(session) = self.session.as_mut() else {
             return Vec::new();
         };
         let plan = &self.plan;
         let copy = |name: &str| exact_core_plan::clipboard_command(plan, name);
         let writes = session.drain_matching_commands(copy).into_iter();
-        let ordered = writes.filter_map(|(name, args)| {
+        let ordered = writes.filter_map(|(name, mut args)| {
             let text = clipboard_text(plan, &name, &args)?.to_owned();
-            let Some(exact_plan::Value::List(made)) = args.last() else {
-                return Some((Vec::new(), text));
+            let made = match args.pop() {
+                Some(exact_plan::Value::List(made)) => made.to_vec(),
+                _ => Vec::new(),
             };
-            let earlier = made.iter().filter_map(|call| {
-                let exact_plan::Value::Record(call) = call else {
-                    return None;
-                };
-                let at = calls.iter().position(|released| {
-                    let args = &mut exact_plan::bytes::Reader::new(&released.args);
-                    call[0].as_str() == Some(&released.source)
-                        && exact_plan::Value::decode(args).as_ref() == Ok(&call[1])
-                })?;
-                Some(calls.remove(at))
-            });
-            Some((earlier.collect(), text))
+            Some(ClipboardWrite { text, made })
         });
         ordered.collect()
     }
@@ -654,12 +705,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Due::Timeout(ticket) = due {
             return self.time_out(ticket, live);
         }
-        self.fire_action(due, windows, |session| session.run_due_at(live, cutoff))
+        self.fire_action(self.due_action(due), windows, |session| {
+            session.run_due_at(live, cutoff)
+        })
     }
 
     fn fire_action(
         &mut self,
-        due: Due,
+        action: Option<exact_plan::ActionsId>,
         windows: &mut WindowCommit,
         run: impl FnOnce(&mut Session<DATA, SELECT>) -> Result<Vec<exact_plan::SlotsId>, ActionError>,
     ) -> (Verdict, Vec<Write>) {
@@ -682,7 +735,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 (Verdict::Accepted, writes)
             }
             Err(error) => {
-                let (reason, verdict) = refusal::Reason::delivery(self.due_action(due), error);
+                let (reason, verdict) = refusal::Reason::delivery(action, error);
                 self.log.refused.push((self.recorded(), reason));
                 (verdict, Vec::new())
             }

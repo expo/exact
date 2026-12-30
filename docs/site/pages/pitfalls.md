@@ -211,6 +211,8 @@ To turn both mistakes into errors, write `header requires="navigation-bar":`. If
 
 The root names the screen on top with ``navigationKey=`${top(nav).id}` ``, and each screen needs its own entry's ID to match it. A fixed key such as `navigationKey="note"` never matches. iOS then draws the new screen over the bar and the content of the one below. Use `` `${e.id}` `` for each screen in `stack(nav)`. The compiler warns with `lower-navigation-key`.
 
+An `outlet` gives each screen its key. Leave `navigationKey` off its screens. The key of the root on a screen of an `outlet` is refused (`syntax-outlet-key`), because every tab would claim to be the open one.
+
 ### Buttons push the title out of the bar
 
 With four buttons in the `header`, an iPhone draws all four and leaves out the title. Keep the main action in the bar and move the others to a [menu](interactions.md#dialogs-menus-and-sheets).

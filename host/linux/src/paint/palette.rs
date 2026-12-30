@@ -35,7 +35,7 @@ pub enum Tone {
 /// The worker selects colors before handing a frame to the display.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Palette {
-    pub(crate) dark: bool,
+    pub dark: bool,
     pub(crate) styled: bool,
     /// The app has a window of the desktop, not the basic panel.
     pub(crate) window: bool,

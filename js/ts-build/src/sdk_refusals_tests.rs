@@ -285,3 +285,27 @@ fn seeded_census_keeps_later_segments_and_repeated_sites() {
     let map = r#"{"version":3,"sources":["node_modules/dep.js"],"mappings":"AAAA;"}"#;
     assert!(census("seed", raw, map, &["node_modules/dep.js"], Bundle::new(raw)).is_empty());
 }
+
+#[test]
+#[ignore = "needs convex from SDK_MATRIX and writes the admitted module to CONVEX_ACTOR"]
+fn convex_actor_bytecode() {
+    let app = tempfile::tempdir().unwrap();
+    let deps = env::var_os("SDK_MATRIX").unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ibex/sdk-matrix/convex-actor.ts");
+    fs::copy(source, app.path().join("app.ts")).unwrap();
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts:
+            "export interface TypeScriptSources { watch(): string; send(): Promise<string> }",
+        expected_sources: &["watch".into(), "send".into()],
+        dep_root: Some(Path::new(&deps)),
+        grants: Default::default(),
+        mode: BuildMode::Development {
+            skip_typecheck: false,
+        },
+    };
+    let (esm, _, bytes) = crate::actor_product(&req, &Default::default()).unwrap();
+    assert!(esm.is_none());
+    fs::write(env::var_os("CONVEX_ACTOR").unwrap(), bytes).unwrap();
+}
