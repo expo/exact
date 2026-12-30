@@ -20,6 +20,8 @@ pub(super) fn refuse_close(plan: &Plan) -> Result<(), String> {
 
 pub(super) const KEYDOWN_REFUSAL: &str = "This Linux window does not send `keydown`. Remove the handler from its Linux entry or use an ordinary GTK window.";
 
+pub(super) const TURN_REFUSAL: &str = "A Linux app with `host.linux.drawing` does not hear how the display is turned. Remove `orientationType` or `orientationAngle` from its Linux entry.";
+
 pub(super) const BEFORE_UNLOAD_REFUSAL: &str = "This Linux window does not send `beforeunload`. An app has none with a collection, an account, reminders, live activities, live updates, server regions or a game. Remove the handler from its Linux entry.";
 
 pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with Rust queries, live activities, signed updates, server regions or a game, or with `openWindow` beside native modules or the clipboard. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry, and `e: PointerEvent` from an action of `hover`. Use `press` for a tap.";
@@ -44,6 +46,8 @@ pub(super) fn text_selection(plan: &Plan) -> bool {
     handlers.any(|h| h.event == exact_plan::EventKind::Selectionchange)
         || exact_core_plan::any_command(plan, |name, _| name == "removeAllRanges")
 }
+
+pub(super) const DECORATIONS_REFUSAL: &str = "This Linux window does not draw `decorations`. An app has none with Rust queries, live activities, signed updates, server regions or a game. Without a collection, it also has none with reminders, or with `openWindow` beside native modules or the clipboard. Remove `decorations` from its Linux entry.";
 
 pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with Rust queries, live activities, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
 
@@ -72,6 +76,11 @@ pub const READER_REPAIR: &str =
 pub const CLOCK: &str = "+clock";
 
 pub const CLOCK_REPAIR: &str = "This presenter was built without translations, `exactTime()` and countdowns. Install it again with the `wall-clock` Cargo feature.";
+
+/// Ends the protocol of a presenter that reads how the display is turned.
+pub const ORIENTATION: &str = "+orientation";
+
+pub const ORIENTATION_REPAIR: &str = "This presenter was built without `orientationType` and `orientationAngle`. Install it again with the `orientation` Cargo feature.";
 
 /// Ends the protocol of a presenter that links context menus.
 pub const CONTEXT: &str = "+context";
@@ -644,7 +653,7 @@ impl Provider {
             Self::SendsCommands => "sends-commands-v5",
         };
         format!(
-            "linux-x86_64/gtk4-v21/{}/{:016x}/{:016x}/{flavor}",
+            "linux-x86_64/gtk4-v22/{}/{:016x}/{:016x}/{flavor}",
             env!("CARGO_PKG_VERSION"),
             exact_plan::FORMAT_DIGEST,
             exact_schema::SCHEMA_DIGEST

@@ -101,6 +101,18 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
                 .replace("  view", "  resource next = due() as shape string\n  view"),
             false => source,
         };
+        let source = match view.contains("screen.") {
+            true => source
+                .replace(
+                    "component",
+                    "type Screen = { orientationAngle: number }\ncomponent",
+                )
+                .replace(
+                    "  view:",
+                    "  resource screen = exactViewport() as shape Screen\n  view:",
+                ),
+            false => source,
+        };
         fs::write(root.join("app.contract"), source).unwrap();
         let output = Command::new(&cli)
             .current_dir(root)
@@ -119,7 +131,9 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
     let page = r#"iframe "https://example.invalid/" sandbox="" height=200"#;
     let reads = exact_linux_api::Provider::Reads;
     let countdown = r#"time datetime=1700000300000 format="countdown""#;
+    let turned = r#"text `${screen.orientationAngle}`"#;
     for (provider, view, answer) in [
+        (desktop, turned, "+orientation"),
         (reads, countdown, "+clock"),
         (commands, file, ""),
         (commands, file, "+tray+reader"),
@@ -138,6 +152,7 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
         (commands, status, "+reader", "`tray`"),
         (reads, countdown, "+tray", "`wall-clock`"),
         (desktop, page, "", "`reader`"),
+        (desktop, turned, "+tray", "`orientation`"),
         (desktop, page, "+tray", "`reader`"),
         (desktop, video, "+reader", "`videos`"),
         (desktop, canvas, "+tray+reader", "`surfaces`"),
@@ -244,8 +259,9 @@ fn a_presenter_that_lacks_an_event_is_refused() {
     };
     let (built, reply) = build(&current);
     assert!(built, "{reply}");
-    // The last presenters without a failed import and without `beforeunload`.
-    for old in ["gtk4-v17", "gtk4-v20"] {
+    // The last presenters without a failed import, without `beforeunload` and without the turn of
+    // the display.
+    for old in ["gtk4-v17", "gtk4-v20", "gtk4-v21"] {
         let (built, reply) = build(&current.replace(word, old));
         assert!(!built, "{old}: {reply}");
         assert!(

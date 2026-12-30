@@ -578,6 +578,7 @@ fn scroll_binding_omits_empty_offsets_and_keeps_zero() {
     }
 }
 
+#[test]
 fn labels_share_the_same_derive_only_in_the_same_script() {
     use super::{live, lower, Expr};
     let compiled = contract::compile(
@@ -605,6 +606,7 @@ fn labels_share_the_same_derive_only_in_the_same_script() {
     assert!(lower(&plan, second).is_err());
 }
 
+#[test]
 fn a_derive_that_prints_a_function_stays_with_its_caller() {
     let compiled = contract::compile(
         r#"fn score(x: number, y: number) -> number = x * 31 + y * 17 - x % 7
