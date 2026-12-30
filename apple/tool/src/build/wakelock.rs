@@ -32,6 +32,29 @@ impl Selected {
         if self.config.glass_availability {
             sources.push(crate::root().join("apple/glass/Availability.swift"));
         }
+        if prefix == "exact_account_view_"
+            && (self.config.screen_turn || self.config.glass_availability)
+        {
+            registry.push_str("@MainActor @_cdecl(\"exact_account_display\") func accountDisplay(_ id: UInt64) -> UInt32 {\n");
+            if self.config.screen_turn {
+                registry.push_str(
+                    r#"  let scene = UIApplication.shared.connectedScenes.first {
+    ($0.delegate as? AccountOriginStartup)?.pageID == id
+  } as? UIWindowScene
+  let bits = screenBits(
+    scene?.effectiveGeometry.interfaceOrientation ?? .unknown,
+    pad: UIDevice.current.userInterfaceIdiom == .pad)
+"#,
+                );
+            } else {
+                registry.push_str("  let bits: UInt32 = 0\n");
+            }
+            registry.push_str(if self.config.glass_availability {
+                "  return withGlassAvailability(bits)\n}\n"
+            } else {
+                "  return bits\n}\n"
+            });
+        }
         if self.config.screen_turn || self.config.uikit.orientationlock {
             let dir = crate::root().join("apple/screen-turn");
             sources.push(dir.join("SceneGeometry.swift"));

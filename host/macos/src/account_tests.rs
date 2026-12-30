@@ -122,6 +122,10 @@ fn collection_windows_link_only_the_requested_screen_reader() {
             let entry = format!("exact_{owner}_view_resize_with_window_insets_and_preferences");
             assert_eq!(header.contains(&entry), field != "width", "{name} {field}");
             assert_eq!(
+                swift.contains("exact_account_display"),
+                owner == "account" && field != "width"
+            );
+            assert_eq!(
                 swift.contains("CGDisplayRotation"),
                 field == "orientationAngle"
             );

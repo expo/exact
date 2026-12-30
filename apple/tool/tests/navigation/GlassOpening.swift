@@ -1,6 +1,6 @@
 import UIKit
 
-@MainActor func readsGlassAvailability(_ view: SessionView) -> Bool { view.tag == 0 }
+@MainActor func readsOpeningDisplay(_ view: SessionView) -> Bool { view.tag == 0 }
 func pumpAppTransport(_ view: SessionView) {}
 func pumpIbexCarrier(_ view: SessionView) -> Bool { false }
 

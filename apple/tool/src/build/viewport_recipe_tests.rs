@@ -29,6 +29,18 @@ fn resource_usage_links_for_its_field_or_reload() {
                 product
                     .link_screen_requests(prefix, &mut String::new(), &mut links, &mut sources)
                     .unwrap();
+                let account = prefix == "exact_account_view_";
+                let mut archive = product.config.clone();
+                archive.piece = if account { "account-origin" } else { "origin" }.into();
+                let flags = crate::build::origin_product::target_flags(&archive);
+                assert_eq!(
+                    flags.contains(&"exact_account_display"),
+                    account && (turn || glass)
+                );
+                assert_eq!(
+                    links.contains("exact_account_display"),
+                    account && (turn || glass)
+                );
                 assert_eq!(
                     links.contains(&format!("typealias GeometryScene = {scene}")),
                     turn
@@ -63,14 +75,15 @@ fn resource_usage_links_for_its_field_or_reload() {
                 owner: crate::build::swift_hooks::owner_policy(&plan),
                 ..Default::default()
             };
+            assert_eq!(hooks.owner.insets.opening_display, glass || turn);
             hooks.owner.reloadable = reloadable;
             let mut links = String::new();
             hooks.emit(&mut links);
             assert_eq!(
-                links.contains("func readsGlassAvailability"),
-                reloadable || glass
+                links.contains("func readsOpeningDisplay"),
+                reloadable || glass || turn
             );
-            assert_eq!(links.contains("insets.glass"), reloadable);
+            assert_eq!(links.contains("insets.opening_display"), reloadable);
         }
         for resident in [false, true] {
             let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));

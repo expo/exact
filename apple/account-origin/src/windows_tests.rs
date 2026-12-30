@@ -784,3 +784,49 @@ export function __exactLocalPump() { return false; }
     peer.read_exact(&mut command).unwrap();
     assert_eq!(command, [3], "the next command must close the socket");
 }
+
+#[cfg(exact_account_display)]
+#[no_mangle]
+extern "C" fn exact_account_display(id: u64) -> u32 {
+    if id == A {
+        (15 << 21) | (1 << 28)
+    } else {
+        6 << 21
+    }
+}
+
+#[test]
+#[cfg(exact_account_display)]
+fn saved_account_opening() {
+    let mut world = World::local();
+    let source = support::source(world.port, true)
+        .replace("type Clock =", "type Screen = { orientationType: string, liquidGlassAvailable: bool }\ntype Clock =")
+        .replace("  state draftText", "  state seen = \"\"\n  state draftText")
+        .replace("  resource account =", "  resource screen = exactViewport() as shape Screen\n  resource account =")
+        .replace("  action home:", "  action record(s: string):\n    seen = s\n  action home:")
+        .replace("    column gap=8:", "    column gap=8:\n      Saved(value=`${screen.orientationType} ${screen.liquidGlassAvailable}`, record=record)");
+    let child = r#"
+component Saved(value: string, record: action(string)):
+  state first = value
+  view:
+    button "Read" press=record(first) testId="read"
+"#;
+    world.app = support::compile_with_strings(world.port, source + child, &[]);
+    let mut app = App::launch(&world);
+    for login in [false, true] {
+        if login {
+            app.carrier.pick("acct-a");
+            app.press(A, "sign-in");
+        }
+        for (id, expected) in [
+            (A, "landscape-secondary true"),
+            (B, "landscape-primary false"),
+        ] {
+            app.press(id, "read");
+            assert_eq!(
+                app.engine(id).slot("seen"),
+                Some(&exact_plan::Value::str(expected))
+            );
+        }
+    }
+}
