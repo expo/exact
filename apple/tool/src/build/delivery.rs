@@ -642,8 +642,8 @@ pub(crate) fn configured(app_dir: &Path) -> Result<bool> {
     read(app_dir).map(|cfg| cfg.is_some())
 }
 
-impl core_archive::UIKitFeatures {
-    pub(super) fn link_checks(&self, prefix: &str, header: &mut String, swift: &mut String) {
+impl CoreArchivePlan {
+    pub fn link_checks(&self, prefix: &str, header: &mut String, swift: &mut String) {
         use std::fmt::Write;
         let status = if self.update_refusals {
             header.push_str("typedef struct { uint64_t sequence; uint8_t code; uint8_t reason[12]; } ExactDeliveryStatus;\n");
@@ -797,7 +797,14 @@ pub(super) fn link(
 
 /// Build the same delivery runtime on a non-UIKit Apple target.
 pub fn target_archive(plan: &CoreArchivePlan) -> Result<PathBuf> {
-    build_archive(&plan.target, "delivery", None, plan.development)
+    let (cargo, flags) = archive_variant(
+        &plan.target,
+        "delivery",
+        None,
+        plan.development,
+        plan.update_refusals,
+    )?;
+    core_product::run_archive(cargo, &flags, "exact_apple_delivery")
 }
 
 #[derive(Clone, Copy)]
@@ -819,6 +826,7 @@ pub(super) struct AccountArchive<'a> {
     pub link_moves: bool,
     pub drag_results: bool,
     pub press_detail: bool,
+    pub hover_pointer: bool,
     pub pointer_events: bool,
     pub pointer_samples: bool,
     pub context_events: bool,
@@ -876,6 +884,7 @@ fn archive_variant(
         (account.is_some_and(|a| a.link_moves), "-link-moves"),
         (account.is_some_and(|a| a.drag_results), "-drag-results"),
         (account.is_some_and(|a| a.press_detail), "-press-detail"),
+        (account.is_some_and(|a| a.hover_pointer), "-hover-pointer"),
         (account.is_some_and(|a| a.pointer_events), "-pointer"),
         (account.is_some_and(|a| a.pointer_samples), "-samples"),
         (account.is_some_and(|a| a.context_events), "-context"),
@@ -1052,6 +1061,7 @@ fn archive_variant(
             (account.link_moves, "exact_link_drags"),
             (account.drag_results, "exact_drag_results"),
             (account.press_detail, "exact_press_detail"),
+            (account.hover_pointer, "exact_hover_pointer"),
             (account.pointer_events, "exact_pointer_events"),
             (account.pointer_samples, "exact_pointer_samples"),
             (account.context_events, "exact_context_events"),

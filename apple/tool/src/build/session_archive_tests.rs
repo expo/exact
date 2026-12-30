@@ -272,6 +272,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             switch_control: mask & 32 != 0,
             grouped_rows: mask & 64 != 0,
             key_routes: mask & 16 != 0,
+            hover_pointer: false,
             pointer_events: mask & 256 != 0,
             pointer_samples: mask & 512 != 0,
             context_events: mask & 4096 != 0,
@@ -1114,4 +1115,56 @@ fn app_code_selects_the_library_flag_without_javascript_and_leaves_plain_apps_un
     assert!(!core_plain.product_rustflags().contains(&"exact_app_direct"));
     core_plain.app_direct = true;
     assert!(core_plain.product_rustflags().contains(&"exact_app_direct"));
+}
+
+#[test]
+fn only_a_hover_pointer_reader_links_the_sample() {
+    use crate::build::{
+        core_product::{registered_product, Own},
+        hover_look::link_input,
+    };
+
+    for (suffix, takes_box, pointer) in [
+        ("", false, false),
+        (", e: HoverEvent", true, false),
+        (", e: PointerEvent", false, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state on = false\n  action hear(inside: bool{suffix}):\n    on = inside\n  view:\n    box hover=hear\n"
+        )).unwrap();
+        let mut files = Vec::new();
+        assert!(link_input(&plan, false, &mut files));
+        let linked = |file: &str| files.iter().any(|p| p.ends_with(file));
+        assert_eq!(linked("hover/HoverPointer.swift"), pointer, "{suffix}");
+        assert_eq!(linked("hover/HoverBox.swift"), takes_box, "{suffix}");
+        let host = crate::build::native_session::Host::default()
+            .appearance()
+            .native_hints()
+            .hover()
+            .emit(&plan)
+            .unwrap();
+        assert_eq!(
+            host.required_sources
+                .iter()
+                .any(|p| p.ends_with("hover/HoverPointer.swift")),
+            pointer
+        );
+        assert!(!host
+            .required_sources
+            .iter()
+            .any(|p| p.ends_with("hover/Hover.swift")));
+        let mut core = registered_product(&plan, Own::Core, true, true);
+        core.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let flags = core.config.product_rustflags();
+        assert_eq!(flags.contains(&"exact_hover_pointer"), pointer, "{suffix}");
+        assert!(!flags.contains(&"exact_pointer_events"));
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", "rust-native", "session");
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_hover_pointer")),
+            pointer,
+            "{suffix}"
+        );
+    }
 }

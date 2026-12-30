@@ -394,10 +394,10 @@ that picks one.
 
 | `Input` | What it says |
 |---|---|
-| `Pointer(p)` | A finger or the mouse: `p.phase`, `p.at` in points, `p.contact` for each finger, `p.button` and `p.modifiers`. The mouse also sends `Hover` while no button is down, and `Leave`. |
-| `Wheel(w)` | Points to scroll by in `w.delta`. `w.precise` tells a trackpad from a wheel with steps, and `w.momentum` marks a scroll that runs out by itself on a Mac. Android fills `w.modifiers`. |
+| `Pointer(p)` | A finger, a pen or the mouse: `p.kind`, `p.phase`, `p.at` in points, `p.contact` for each finger, `p.button` and `p.modifiers`. The mouse also sends `Hover` while no button is down, and `Leave`. |
+| `Wheel(w)` | Points to scroll by in `w.delta`. `w.precise` tells a trackpad from a wheel with steps, and `w.momentum` marks a scroll that runs out by itself on a Mac. `w.modifiers` has the keys held with it. |
 | `Pinch(p)` | Two fingers: multiply your zoom by `p.scale`, around `p.at`. The fingers' own contacts end with `Cancel`. |
-| `Key(k)` | A physical key: `k.code` is its place on the keyboard, `k.down` tells a press from a release, and `k.repeat` marks a press that a held key repeats. Android fills `k.key` and `k.modifiers`. |
+| `Key(k)` | A physical key: `k.code` is its place on the keyboard, `k.down` tells a press from a release, and `k.repeat` marks a press that a held key repeats. `k.key` is its text or its name, and `k.modifiers` the keys held with it. |
 | `Edit(edit)` | On Android, a draft, committed text or a deletion from the software keyboard. |
 | `Focus(on)` | Whether the window takes input. |
 | `Visibility(shown)` | Whether the host shows the surface. |
@@ -432,8 +432,41 @@ Input::Key(key) if key.down => match key.text() {
 },
 ```
 
-On iOS, macOS, Linux, Windows and the web `k.key` is empty, no modifier is set and `k.text()`
-gives nothing. Read `k.code` there.
+Tap the canvas on iOS or click it on macOS to give it the hardware keyboard.
+Without Shift, Control+C and Command+C both give `k.key == "c"`. The corresponding
+`control` or `meta` flag stays set and `k.text()` returns `None`. Named keys such as Home and
+F1 also give no text. When Option selects a character such as `ø`, `k.modifiers.alt` is false
+so `k.text()` returns that character. On iOS, UIKit removes Shift from the comparison text.
+Exact uses uppercase letters and the US shifted symbols to distinguish Shift from Option.
+Moving the keyboard to another view releases held keys. A late key-up passes on.
+
+An accent key arrives as `Dead`, and the next character has the accent, such as `é`. A character
+that AltGr chose, or Option on a Mac, has `alt` unset, so it is not taken for a shortcut.
+
+For a terminal, use `p.kind` to choose what a drag does. The first finger and the mouse can
+both have `p.contact == 0`. Android does not identify the device yet, so handle `Unknown`.
+Control and the wheel can zoom even if a plain scroll arrives in the same frame.
+
+```rust
+use exact_gpu_surface::{Input, Phase, PointerKind};
+
+fn action(input: Input<'_>) -> &'static str {
+    match input {
+        Input::Pointer(p) if p.phase == Phase::Move => match p.kind {
+            PointerKind::Touch => "scroll",
+            PointerKind::Pen | PointerKind::Mouse => "select",
+            PointerKind::Unknown => "drag",
+        },
+        Input::Wheel(w) if w.modifiers.control => "zoom",
+        Input::Wheel(_) => "scroll",
+        _ => "ignore",
+    }
+}
+```
+
+Shift turns a wheel with steps sideways, so that turn is in `w.delta[0]`. In a browser a wheel with
+Control arrives as `Pinch`, because a trackpad's pinch looks the same there. Handle both to zoom
+everywhere.
 
 A gesture that starts on the canvas is yours, also inside a page that scrolls. To leave scrolls up
 and down to the page, write `touch-action="pan-y"` on the `canvas`; `pan-x` leaves the ones to the

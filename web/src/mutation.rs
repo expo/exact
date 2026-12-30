@@ -1126,12 +1126,9 @@ pub(crate) fn script(
     let view_code = shapes.runtime(plan, reached.len(), detached || module_url) + &view_functions;
     let mut definitions = String::new();
     plan.facts.append_actions(&mut definitions);
-    if has_derives {
-        definitions.push_str(equality);
-        definitions.push_str(&crate::derive::for_page(plan, scoped, journal, root_only));
-        let roots: &[&str] = if census.split_regions {
-            &[]
-        } else {
+    if has_derives || !plan.derives.is_empty() {
+        let derives = crate::derive::emit_reachable_definitions_checked(
+            plan,
             &[
                 &head,
                 &view,
@@ -1139,10 +1136,14 @@ pub(crate) fn script(
                 &js,
                 &boot_validation,
                 &definitions,
-            ]
-        };
-        let derives = crate::derive::emit_reachable_definitions(plan, roots);
-        definitions.push_str(&derives);
+            ],
+            census.split_regions,
+        )?;
+        if has_derives {
+            definitions.push_str(equality);
+            definitions.push_str(&crate::derive::for_page(plan, scoped, journal, root_only));
+            definitions.push_str(&derives);
+        }
     }
     let mut insert_head = |at: usize, code: &str| {
         head.insert_str(at, code);
