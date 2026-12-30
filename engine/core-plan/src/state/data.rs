@@ -571,17 +571,19 @@ impl Staging<'_> {
     ) -> Result<(), CoreFault> {
         #[cfg(any(not(exact_core_product), exact_event_streams, exact_data_actor))]
         let data = self.state.data.as_ref();
-        // A guard can decide on an actor's answer while the ticket stays open.
-        #[cfg(any(exact_data_actor, not(exact_core_product)))]
-        if matches!(sample, Sample::Value(_) | Sample::Member(..))
-            && !self.state.route_guards.is_empty()
-            && !self.state.guards_ask
-            && data.is_some_and(|d| d.resources().is_actor_read(resource))
-        {
-            _settled.resources.insert(resource);
-        }
         match sample {
-            Sample::Value(value) => self.reply(turn, resource, Ok(value)),
+            Sample::Value(value) => {
+                // A guard can decide on an actor's answer while the ticket stays open.
+                #[cfg(any(exact_data_actor, not(exact_core_product)))]
+                if !self.state.route_guards.is_empty()
+                    && !self.state.guards_ask
+                    && data.is_some_and(|d| d.resources().is_actor_read(resource))
+                {
+                    _settled.resources.insert(resource);
+                }
+                self.reply(turn, resource, Ok(value))
+            }
+            // A guard cannot read a resource with members.
             #[cfg(any(exact_data_actor, not(exact_core_product)))]
             Sample::Member(id, value) => {
                 let data = data.ok_or(CoreFault::InvalidPlan)?;

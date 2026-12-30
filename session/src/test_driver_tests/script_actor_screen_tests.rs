@@ -14,22 +14,26 @@ function notes(room) {
       if (n > 1 || room === "late") await new Promise(resolve => setTimeout(resolve, 10));
       if (room === "short" && n > 2) return { done: true };
       if (room === "bad" && n > 1) throw Error("read failed");
-      return { value: id + "/" + n, done: false };
+      return { value: room === "odd" && n > 1 ? n : id + "/" + n, done: false };
     },
     async return() { closed.push(id); return { done: true }; }
   };
 }
+function gate() { return notes("gate"); }
 // Iterators that end together end in any order.
 function ended() { return closed.sort().join(","); }
-export { notes, ended };
+export { notes, gate, ended };
 "#;
 
 fn passes(app: &str, tests: &str) {
+    // The manifest names only sources that the app calls.
+    let mut sources = vec!["notes", "gate", "ended"];
+    sources.retain(|name| app.contains(&format!("= {name}(")));
+    let manifest = format!(
+        r#"{{"app":{{"id":"dev.exact.notes","name":"Notes"}},"dataActor":{{"scope":"session-reset","sources":{sources:?}}}}}"#
+    );
     let rows = reported_of(&[
-        (
-            "app.json",
-            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["notes","ended"]}}"#,
-        ),
+        ("app.json", &manifest),
         ("app.contract", app),
         ("app.ts", &with_globals(SOURCE)),
         ("grants.txt", "net.fetch https://api.example.test"),
@@ -140,6 +144,7 @@ component App:
       text `${feeds.join(" ")} ${pending(feeds)} ${failed(feeds)} ${current(feeds)}` testId="feeds"
       button("Swap", press=change("b,a"), testId="swap")
       button("Bad", press=change("a,bad"), testId="bad")
+      button("Odd", press=change("a,odd"), testId="odd")
       button("Late", press=change("late,a"), testId="late")
       button("Reload", press=reload, testId="reload")
       button("Hide", press=hide, testId="hide")
@@ -167,6 +172,14 @@ test "a failed read ends one iterator":
   expect text "feeds" == "a1/3 bad3/1 false true false"
   tap "check"
   expect state gone == "bad3,short2"
+test "a value of another shape ends one iterator":
+  tap "odd"
+  clock +10
+  expect text "feeds" == "a1/2 odd3/1 false true false"
+  clock +10
+  expect text "feeds" == "a1/3 odd3/1 false true false"
+  tap "check"
+  expect state gone == "odd3,short2"
 test "a refresh starts every iterator again":
   tap "reload"
   expect text "feeds" == "a3/1 short4/1 false false true"
@@ -187,6 +200,31 @@ test "a reset that empties the list ends every iterator":
   expect text "feeds" == " false false true"
   clock +10
   expect text "feeds" == " false false true"
+"#,
+    );
+}
+
+#[test]
+fn a_guard_that_reads_an_iterator_resets_the_items_of_a_list() {
+    // The second value of `first` redirects while both items have an open iterator.
+    passes(
+        r#"routes nav:
+  tab home "/"
+  tab account "/account"
+    when !first.endsWith("/2") else redirect login
+  login "/login"
+component App:
+  resource first = gate() as shape string else empty()
+  resource feeds = notes(room) for room in ["a", "late"] key=room as shape string
+  view:
+    text `${feeds.join(" ")} ${pending(feeds)} ${failed(feeds)} ${top(nav).name}` testId="feeds"
+"#,
+        r#"test "the second value refuses a tab":
+  expect text "feeds" == "a2/1  true false home"
+  clock +10
+  expect text "feeds" == "a2/1  true false login"
+  clock +10
+  expect no failures
 "#,
     );
 }

@@ -298,6 +298,8 @@ The limits, events and grants of timers and sockets are those above, with these 
 
 - When the person leaves the page, its sockets close. If the browser kept the page and shows it again, each open socket fires `error` and `close` with code 1006, so a client that connects again after a drop has one connection.
 - A hidden tab keeps its sockets. The browser can delay its timers.
+- A reset keeps the last value of a resource in the root component that has no `for`, until the new client answers. If it can show private data, hide it in the same action.
+- A resource whose first call is still running during a reset fails with `[js:retired]`. Refresh it to ask again.
 - If `app.json` lists origins under [`host.web.csp.connect-src`](../../@main/contract/reference/APP-JSON.md#add-tags-to-every-page), the `net.websocket` origins join the list.
 - The build refuses `net.websocket local-network`, `auth` and `rust.module` beside `dataActor`.
 

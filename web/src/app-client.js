@@ -16,7 +16,11 @@ class $clientReader{
       // Let the reset finish. A changed or disabled resource already has a new sequence.
       queueMicrotask(()=>{
         const row=resources[i];
-        if(!hidden&&row?.seq===seq)turn(()=>forced.add(row.family??i));
+        if(!hidden&&row?.seq===seq)turn(()=>{
+          forced.add(row.family??i);
+          // The values can belong to the person who signed out.
+          for(const j of resources[row.family]?.members||[])resources[j].value=row.initial();
+        });
       });
     };
     this.signal.addEventListener('abort',this.abort);

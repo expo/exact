@@ -1299,7 +1299,12 @@ export function notes() {
 fn host_and_sibling_resets_clear_an_active_read_before_the_next_reply() {
     use exact_engine_api::Verdict;
     for guard in [r#"line != "deny""#, "true"] {
-        let source = GUARDED_READ.replace(r#"line != "deny""#, guard);
+        let parts = r#"component App:
+  resource parts = items(part) for part in ["a", "b"] key=part as shape string"#;
+        let source = GUARDED_READ
+            .replace(r#"line != "deny""#, guard)
+            .replace("component App:", parts)
+            .replace("text `", "text `${parts.join(\",\")}/${pending(parts)}/");
         let plan = contract::compile(&source).unwrap();
         let app = exact_core_engine::ExactApp::new(&plan);
         let mut windows = [1, 2].map(|id| {
@@ -1309,13 +1314,15 @@ fn host_and_sibling_resets_clear_an_active_read_before_the_next_reply() {
             engine.attach_app(app.clone(), id == 1, || {});
             let mut s = Session::prepared::<true>(engine).unwrap();
             let engine = &mut s.engine().unwrap().engine;
-            let ticket = engine.take_calls().remove(0).capability;
-            assert_eq!(engine.open_actor_read(&ticket), Verdict::Accepted);
-            assert_eq!(
-                engine.publish_module_value(&ticket, 1, Value::str("old")),
-                Verdict::Accepted
-            );
-            assert_eq!(read_status(&mut s), "old/false/false");
+            for call in engine.take_calls() {
+                let ticket = call.capability;
+                assert_eq!(engine.open_actor_read(&ticket), Verdict::Accepted);
+                assert_eq!(
+                    engine.publish_module_value(&ticket, 1, Value::str("old")),
+                    Verdict::Accepted
+                );
+            }
+            assert_eq!(read_status(&mut s), "old,old/false/old/false/false");
             s
         });
         assert_eq!(
@@ -1323,9 +1330,12 @@ fn host_and_sibling_resets_clear_an_active_read_before_the_next_reply() {
             Verdict::Accepted
         );
         assert!(windows[1].engine().unwrap().engine.sync_auth_fence());
-        assert_eq!(windows.each_mut().map(read_status), ["/true/false"; 2]);
+        assert_eq!(
+            windows.each_mut().map(read_status),
+            [",/true//true/false"; 2]
+        );
         for s in &mut windows {
-            assert_eq!(s.engine().unwrap().engine.take_calls().len(), 1);
+            assert_eq!(s.engine().unwrap().engine.take_calls().len(), 3);
         }
         assert_eq!(app.auth_epoch(), 1);
     }

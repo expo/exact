@@ -723,7 +723,7 @@ component App:
   action save(text: string):
     send saved = add(text)
   action more:
-    rooms = ["y", "x"]
+    rooms = ["y", "x", "quiet"]
   action open(room: string):
     nav = push(nav, path("chat", room))
   action follow(url: string):
@@ -756,7 +756,7 @@ component Chat:
     'app.ts': `const open = new Map<string, (text: string) => void>()
 let starts = 0
 export function list(room: string): AsyncIterator<string> {
-  const id = room + ++starts, ready = [id]
+  const id = room + ++starts, ready = room === "quiet" ? [] : [id]
   let wake = () => {}
   open.set(id, text => { ready.push(id + text); wake() })
   return {
@@ -801,23 +801,24 @@ export function add(text: string) {
     await shows('a2three');
     await until('one unsubscribe', () => stops.length === 1);
     await press('More');
-    await lists('y4 x1three');
+    await lists('y4 x1three ');
     await press('Send');
     await shows('a2two');
-    await lists('y4two x1two');
-    await page.getByText('x1,a2,y4 two', { exact: true }).waitFor();
+    await lists('y4two x1two quiet5two');
+    await page.getByText('x1,a2,y4,quiet5 two', { exact: true }).waitFor();
     await page.goBack();
     await page.getByText('Home', { exact: true }).waitFor();
     await until('two unsubscribes', () => stops.length === 2);
     expect(stops).toEqual(['b3', 'a2']);
     await press('Leave');
-    await until('a new client', async () => /^y\d x\d$/.test(await items()));
+    // The new client has no value for the last item yet, and the page shows none of the old one.
+    await until('a new client', async () => /^y\d x\d $/.test(await items()));
     await press('Send');
-    await until('live again', async () => /^y\dtwo x\dtwo$/.test(await items()));
+    await until('live again', async () => /^y\dtwo x\dtwo quiet\dtwo$/.test(await items()));
     await feed.getByText(/^c\dtwo$/).waitFor();
-    // The new client has these three subscriptions alone.
-    await page.getByTestId('saved').getByText(/^\w\d,\w\d,\w\d two$/).waitFor();
-    expect(stops.length).toBe(4);
+    // The new client has these four subscriptions alone.
+    await page.getByTestId('saved').getByText(/^\w+\d,\w+\d,\w+\d,\w+\d two$/).waitFor();
+    expect(stops.length).toBe(5);
     expect(errors).toEqual([]);
   });
 }, 15000);
