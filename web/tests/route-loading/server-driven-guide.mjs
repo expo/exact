@@ -29,10 +29,13 @@ async function freePort() {
   return port;
 }
 
-/** Starts a command and waits until it accepts connections on `port`. */
+/** Starts a command and waits up to 30 s until it accepts connections on `port`. */
 async function listening(command, args, cwd, port) {
   const child = spawn(command, args, {cwd, stdio: ['ignore', 'inherit', 'inherit']});
-  for (;;) {
+  let failed;
+  child.once('error', error => failed = error);
+  for (const end = Date.now() + 30000; Date.now() < end;) {
+    if (failed) throw failed;
     if (child.exitCode !== null || child.signalCode !== null) throw new Error(`${command} exited before it listened`);
     const socket = connect(port, '127.0.0.1');
     const open = await new Promise(done => socket.once('connect', () => done(true)).once('error', () => done(false)));
@@ -40,6 +43,8 @@ async function listening(command, args, cwd, port) {
     if (open) return child;
     await Bun.sleep(50);
   }
+  child.kill();
+  throw new Error(`${command} did not listen on port ${port} within 30 s`);
 }
 
 async function stop(child) {
