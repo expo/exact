@@ -2,24 +2,7 @@
 pub use super::core_archive::*;
 use super::*;
 
-// NSData owns a stable pointer beyond Data.withUnsafeBytes, including on a
-// worker that outlives the window. Only the complete bundle can lend it.
-const BUNDLED_PLAN: &str = r#"
-private let bundledPlan: NSData? = {
-  guard let url = Bundle.main.url(forResource: "hello", withExtension: "plan") else { return nil }
-  return try? NSData(contentsOf: url, options: .mappedIfSafe)
-}()
-
-func retainedPlan(_: Bundle) -> Data? {
-  bundledPlan.map { Data(referencing: $0) }
-}
-
-@_cdecl("exact_mac_bundled_plan")
-public func exactBundledPlan(_ count: UnsafeMutablePointer<Int>) -> UnsafeRawPointer? {
-  count.pointee = bundledPlan?.length ?? 0
-  return bundledPlan?.bytes
-}
-"#;
+const BUNDLED_PLAN: &str = include_str!("../../../swift/BundledPlan.swift");
 
 #[path = "watch_state.rs"]
 mod watch_state;
@@ -703,9 +686,19 @@ impl Selected {
         }
     }
 
-    pub(super) fn select_plan_updates(&mut self, updates: bool, ibc: Option<&[u8]>) {
+    pub(super) fn select_plan_updates(
+        &mut self,
+        updates: bool,
+        ibc: Option<&[u8]>,
+        registry: &mut String,
+    ) {
         if let Some(links) = &mut self.links {
             select_code(links, updates, ibc);
+            if links.starts_with(exact_plan::code_links::header(true)) {
+                self.config.uikit.bundled_plan = true;
+                registry.push('\n');
+                registry.push_str(BUNDLED_PLAN);
+            }
         }
     }
 
@@ -827,13 +820,6 @@ impl Selected {
             "extension SessionView { func presentEntries() throws {} }\n"
         };
         *registry = format!("import UIKit\n{OPENS}\n{entries}{image_shims}");
-        self.config.uikit.bundled_plan = self
-            .links
-            .as_ref()
-            .is_some_and(|links| links.starts_with(exact_plan::code_links::header(true)));
-        if self.config.uikit.bundled_plan {
-            registry.push_str(BUNDLED_PLAN);
-        }
         // A fixed label has no commands, callbacks or changing links.
         if self.text_root {
             registry.push_str(

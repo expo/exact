@@ -132,6 +132,7 @@ fn applier_and_swift_stay_within_their_ceilings() {
     }
     let optional = [
         "swift/Button.swift",
+        "swift/BundledPlan.swift",
         "tabs/TabBarHost.swift",
         "canvas/swift/CanvasView.swift",
     ];

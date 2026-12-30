@@ -1393,7 +1393,7 @@ fn a_world_refuses_the_departure_prompt_at_check_and_build() {
 #[test]
 fn only_paged_uikit_products_link_the_bundle_pointer() {
     let mut plan = contract::compile("component App\n  state n = 0\n  view\n    text n\n").unwrap();
-    for paged in [false, true] {
+    for (paged, updates) in [(false, false), (false, true), (true, false)] {
         if paged {
             let mut code = plan.code.to_vec();
             code.resize(320 * 1024, 0);
@@ -1401,7 +1401,15 @@ fn only_paged_uikit_products_link_the_bundle_pointer() {
         }
         for own in [Own::Core, Own::Tier2] {
             let mut selected = Selected::of(&BuildAction::LinkOwn(own));
-            let (_, swift) = register(&mut selected, &plan, false, false, false, ("", ""));
+            selected.config.uikit.delivery_check = updates;
+            let (_, mut swift) = register(&mut selected, &plan, false, false, false, ("", ""));
+            selected.select_plan_updates(updates, None, &mut swift);
+            let paged = paged || updates;
+            assert!(selected
+                .links
+                .as_ref()
+                .unwrap()
+                .starts_with(exact_plan::code_links::header(paged)));
             let archive = selected.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
             let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
             assert_eq!(
@@ -1411,4 +1419,45 @@ fn only_paged_uikit_products_link_the_bundle_pointer() {
             assert_eq!(swift.contains("@_cdecl(\"exact_mac_bundled_plan\")"), paged);
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn looking_up_a_delivered_plan_leaves_the_bundle_unloaded() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("probe");
+    let main = dir.path().join("main.swift");
+    let links = dir.path().join("Links.swift");
+    std::fs::write(&links, BUNDLED_PLAN).unwrap();
+    std::fs::write(dir.path().join("hello.plan"), [42u8; 4096]).unwrap();
+    std::fs::write(
+        &main,
+        r#"import Foundation
+var count = -1
+precondition(exactBundledPlan(&count) == nil && count == 0)
+let data = retainedPlan(Bundle.main)!
+let base = exactBundledPlan(&count)
+precondition(count == 4096)
+data.withUnsafeBytes { precondition($0.baseAddress == base) }
+retainedPlan(Bundle.main)!.withUnsafeBytes { precondition($0.baseAddress == base) }
+"#,
+    )
+    .unwrap();
+    assert!(std::process::Command::new("xcrun")
+        .args(["--sdk", "macosx", "swiftc", "-target"])
+        .arg(format!(
+            "{}-apple-macos13.0",
+            std::env::consts::ARCH.replace("aarch64", "arm64")
+        ))
+        .arg(links)
+        .arg(main)
+        .arg("-o")
+        .arg(&program)
+        .status()
+        .unwrap()
+        .success());
+    assert!(std::process::Command::new(program)
+        .status()
+        .unwrap()
+        .success());
 }
