@@ -2,7 +2,7 @@
 use crate::control_emission::{choose, optional, pick, select, CLAIM};
 use crate::events::Template;
 use crate::{expr::Scope, plan::Plan};
-use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode, TypeKind};
+use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "binding-constants.rs"]
 mod constants;
@@ -700,10 +700,7 @@ fn version_inputs(
                 None
             };
             if i.op == Opcode::LoadDerive {
-                if let Some(presence) = count.filter(|_| {
-                    plan.type_(plan.derives[id as usize].ty).kind == TypeKind::List
-                        && crate::derive::validates(plan, id)
-                }) {
+                if let Some(presence) = count.filter(|_| crate::derive::validates(plan, id)) {
                     record_count(crate::derive::call(plan, id, scope)?, presence);
                     continue;
                 }
@@ -758,10 +755,9 @@ fn version_inputs(
                         .map_err(|_| missing::why(plan, id, code))?;
                     if plan.instance_value(id) {
                         instance_version(index)
-                    } else if let Some(presence) = count.filter(|_| {
-                        plan.slots[id as usize].owner.is_none()
-                            && plan.type_(plan.slots[id as usize].ty).kind == TypeKind::List
-                    }) {
+                    } else if let Some(presence) =
+                        count.filter(|_| plan.slots[id as usize].owner.is_none())
+                    {
                         record_count(format!("s{index}"), presence);
                         continue;
                     } else {
@@ -860,8 +856,8 @@ fn version_inputs(
             ));
         }
     }
-    // A whole-list read covers the count. Membership also reuses a whole
-    // list from the visible view so its inputs stay a suffix of that view.
+    // A full text or list read covers its count. Membership reuses that
+    // input to stay a suffix of the visible view.
     for (value, presence) in counts {
         if matches!(kind, Version::Membership(view) if view.contains(&value)) {
             values.insert(value);

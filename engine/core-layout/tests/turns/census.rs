@@ -203,6 +203,8 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "try_answer",
             "mark_declined",
             "note_misfit",
+            "note_reach",
+            "show_lines",
             "mark_transient_decline",
             "take_transient_decline",
             "truncate_obs",

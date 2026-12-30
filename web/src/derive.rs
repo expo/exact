@@ -194,7 +194,12 @@ pub(crate) struct BindingInputs {
 // component arguments in the caller.
 struct InputBody {
     conditional: bool,
-    reads: Vec<(Opcode, u64, String)>,
+    reads: Vec<(Opcode, u64, Projection)>,
+}
+
+struct Projection {
+    suffix: String,
+    row_depth: Option<u64>,
 }
 
 impl InputBody {
@@ -216,12 +221,13 @@ impl InputBody {
                 continue;
             }
             let nav = i.op == LoadSlot && plan.router.is_some_and(|r| r.0 == i.args[0] as u32);
-            let suffix = projected(
+            let projection = projected(
+                plan,
                 &ops[at + 1..],
                 if nav { "nav".into() } else { String::new() },
                 direct && collection,
             );
-            reads.push((i.op, i.args[0], suffix));
+            reads.push((i.op, i.args[0], projection));
         }
         Self { conditional, reads }
     }
@@ -251,14 +257,18 @@ pub(crate) fn binding_inputs(
     let expand = root.conditional || scope.component_def.is_some();
     let mut first = Some((code, 0, &root));
     while let Some((code, offset, body)) = first.take().or_else(|| pending.pop()) {
-        for &(op, operand, ref suffix) in &body.reads {
+        let index = |depth| {
+            scope
+                .index(plan, depth + u64::from(offset))
+                .ok_or("derive index")
+        };
+        for &(op, operand, ref projection) in &body.reads {
             let id = operand as u32;
-            let depth = || operand + u64::from(offset);
             let mut value = match op {
-                Opcode::LoadIndex if rows => scope.index(plan, depth()).ok_or("derive index")?,
-                Opcode::LoadItem | Opcode::LoadBound if rows => {
-                    scope.item(plan, depth()).ok_or("derive item")?
-                }
+                Opcode::LoadIndex if rows => index(operand)?,
+                Opcode::LoadItem | Opcode::LoadBound if rows => scope
+                    .item(plan, operand + u64::from(offset))
+                    .ok_or("derive item")?,
                 Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => {
                     lexical = true;
                     continue;
@@ -312,7 +322,11 @@ pub(crate) fn binding_inputs(
                     None => continue,
                 },
             };
-            value.push_str(suffix);
+            value.push_str(&projection.suffix);
+            // Resolve the declaring row here. Two readers can reach it at different depths.
+            if let Some(depth) = projection.row_depth.filter(|_| rows) {
+                value.push_str(&format!("?.[{}]", index(depth)?));
+            }
             inputs.insert(value);
         }
     }
@@ -466,9 +480,10 @@ pub(crate) fn count_field(presence: bool) -> &'static str {
     }
 }
 
-// A direct projection carries exactly the value read. Aliases and dynamic
-// indexing retain their whole input; unioning both branches remains sound.
-fn projected(ops: &[Instruction], mut value: String, collection: bool) -> String {
+// A direct projection carries exactly the value read. A row index is a nonnegative
+// integer. A root slot can hold a negative or fractional index, so use the
+// same lookup as the expression. The slot remains an input in its own right.
+fn projected(plan: &Plan, ops: &[Instruction], mut value: String, collection: bool) -> Projection {
     let calls = |i: &Instruction, f: Stdlib| i.op == Opcode::Call && i.args[0] == f as u64;
     let mut reads = ops.iter().copied().peekable();
     if value == "nav" && reads.next_if(|i| calls(i, Stdlib::Top)).is_some() {
@@ -477,34 +492,52 @@ fn projected(ops: &[Instruction], mut value: String, collection: bool) -> String
     while let Some(i) = reads.next_if(|i| i.op == Opcode::Field) {
         value.push_str(&format!("?.[{}]", i.args[0]));
     }
+    let mut view = Projection {
+        suffix: value,
+        row_depth: None,
+    };
     if !collection {
-        return value;
+        return view;
     }
-    let stack = value == "nav" && reads.next_if(|i| calls(i, Stdlib::Stack)).is_some();
+    let stack = view.suffix == "nav" && reads.next_if(|i| calls(i, Stdlib::Stack)).is_some();
     let field = if let Some(presence) = count_input(&mut reads) {
         count_field(presence)
     } else if reads.next_if(|i| calls(i, Stdlib::First)).is_some() {
         "?.[0]"
     } else {
-        let Some(i) = reads.next_if(|i| i.op == Opcode::Number) else {
-            return value;
+        let Some(mut i) = reads.next() else {
+            return view;
         };
-        let negative = reads.next_if(|op| op.op == Opcode::Neg).is_some();
-        if !reads.next().is_some_and(|op| calls(&op, Stdlib::At)) {
-            return value;
+        // A release can already have folded the negation into the number.
+        if i.op == Opcode::Number && reads.next_if(|op| op.op == Opcode::Neg).is_some() {
+            i.number = -i.number;
         }
-        let index = if negative { -i.number } else { i.number };
-        if index == f64::from(index as u32) {
-            &format!("?.[{}]", index as u32)
-        } else {
-            &format!("?.at({})", exact_plan::bytecode::js_number(index))
+        if !reads.next().is_some_and(|op| calls(&op, Stdlib::At)) {
+            return view;
+        }
+        match i.op {
+            Opcode::Number if i.number == f64::from(i.number as u32) => {
+                &format!("?.[{}]", i.number as u32)
+            }
+            Opcode::Number => &format!("?.at({})", exact_plan::bytecode::js_number(i.number)),
+            Opcode::LoadSlot if plan.slots[i.args[0] as usize].owner.is_none() => {
+                let Ok(index) = slots(plan).binary_search(&(i.args[0] as u32)) else {
+                    return view;
+                };
+                &format!("?.at(s{index})")
+            }
+            Opcode::LoadIndex => {
+                view.row_depth = Some(i.args[0]);
+                ""
+            }
+            _ => return view,
         }
     };
     if stack {
-        value.push_str(".stack");
+        view.suffix.push_str(".stack");
     }
-    value.push_str(field);
-    value
+    view.suffix.push_str(field);
+    view
 }
 
 // An instance slot needs only the key to find its value. Row reads
@@ -883,7 +916,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             let cap = callee_cap.borrow();
             let mut body = instantiate_callees(&body_template, &cap.callees, &cap.route_slots);
             if checked {
-                finite_writes::finish_derive(plan, id, &mut body, true);
+                finite_writes::finish_derive(plan, id, &mut body);
             }
             let mut definition = format!("function d{id}(k{comma}{params}){{");
             for pos in route_slot_decls {
@@ -908,8 +941,13 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
         let list_steps = crate::expr::Helper::ListSteps.needed(plan);
         let nested = mapped_groups(plan, d);
         let cap = callee_cap.borrow();
-        if !cap.ambiguous {
-            let check_fn = finite_writes::derive_check_fn(plan, id, true);
+        // A lone derive shares neither a template nor its development counter.
+        let single_counter = plan.facts.development && plan.derives.len() == 1;
+        if !cap.ambiguous && !single_counter {
+            if plan.facts.development {
+                crate::expr::Helper::DeriveWork.require(plan);
+            }
+            let check_fn = finite_writes::derive_check_fn(plan, id);
             entry.insert(DeriveEntry::Structured(std::sync::Arc::new(
                 StructuredDerive {
                     params: params.into_boxed_str(),
@@ -943,7 +981,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                     definition.push_str(&format!("const s{i}=routeLocal({i},k).value;"));
                 }
             }
-            finite_writes::finish_derive(plan, id, &mut body, true);
+            finite_writes::finish_derive(plan, id, &mut body);
             definition.push_str(emit::return_prefix(list_steps, d.unsettled));
             let end = emit::key_end(d.owner.is_some());
             definition.push_str(&format!("derived('d|{id}{end}{deps},()=>{body}"));

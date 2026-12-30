@@ -683,6 +683,40 @@ fn windows_reuse_validation_only_for_the_decoded_table_mask() {
     }
 }
 
+#[test]
+fn a_dynamic_launch_reuses_the_decoders_validation() {
+    use exact_plan::{input::PlanInput, table_id};
+
+    let bytes = contract::compile(PLAIN).unwrap().encode();
+    let decoded = PlanInput::decode::<{ table_id::ALL_MASK }>(&bytes).unwrap();
+    let host = || HostInputs {
+        viewport: Viewport {
+            width: 320.,
+            height: 640.,
+            font: 16.,
+        },
+        platform: Box::new(Fixed),
+        column: exact_kernel_style::style::metrics::Column::Web,
+    };
+    let bare = decoded.plan().clone();
+    // Fill any cache that the first launch would leave behind.
+    drop(CoreEngine::new(bare.clone(), 1, host()).unwrap());
+    let launch = |make: &dyn Fn(HostInputs) -> CoreEngine| {
+        let host = host();
+        ALLOCATIONS.set(Some(0));
+        let engine = make(host);
+        let made = ALLOCATIONS.take().unwrap();
+        drop(engine);
+        made
+    };
+    let checked = launch(&|host| CoreEngine::new(bare.clone(), 2, host).unwrap());
+    let reused = launch(&|host| CoreEngine::new(decoded.clone(), 3, host).unwrap());
+    assert!(
+        reused < checked,
+        "{reused} with the proof, {checked} without"
+    );
+}
+
 #[cfg(all(exact_native, exact_positions))]
 #[test]
 fn position_block_keeps_the_published_base_through_retry_and_resize() {

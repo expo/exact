@@ -6,7 +6,7 @@
 //! attribute leaves the node here, and the binding stays on the event's
 //! declaration for lowering to put in the plan.
 
-use crate::modules::{error, same, written};
+use crate::modules::{accepts, error, written};
 use crate::CompileError;
 use contract_syntax::scope::{Kind, Scope};
 use contract_syntax::{Attr, Expr, File, ModuleKind, Node};
@@ -85,7 +85,7 @@ pub(crate) fn bind(file: &mut File, scopes: &[Scope], errors: &mut Vec<CompileEr
         for (p, ty) in a.params.iter_mut().zip(&args) {
             match &p.ty {
                 None => p.ty = Some(ty.clone()),
-                Some(written_ty) if same(written_ty, ty) => {}
+                Some(written_ty) if accepts(written_ty, ty) => {}
                 Some(_) => {
                     ok = false;
                     errors.push(error(
