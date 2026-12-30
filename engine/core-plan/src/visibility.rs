@@ -156,6 +156,10 @@ impl<'p, const SELECT: u32> crate::Mounts<'p, SELECT> {
         let p = self.plan;
         let ancestors =
             |node: &NodesRow| self.ancestors_until(node.parent, node.arm, None, |_, _, _| false);
+        let bar = |b: &BindingsRow| {
+            b.is_prop(PropId::ToolbarPlacement)
+                || b.is_prop(PropId::SemanticTag) && b.direct_text(p) == Some("header")
+        };
         let outside = |n: &NodesRow| {
             !crate::sites::button(p, n)
                 && !matches!(
@@ -165,8 +169,10 @@ impl<'p, const SELECT: u32> crate::Mounts<'p, SELECT> {
                 || node_bindings(p, n).any(|b| {
                     b.is_prop(PropId::Popover)
                         || b.is_prop(PropId::NavigationKey)
-                        || b.is_prop(PropId::SemanticTag)
-                            && matches!(b.direct_text(p), Some("header" | "dialog"))
+                        || b.is_prop(PropId::NavigationScroll)
+                        || b.is_prop(PropId::MenuPlacement)
+                        || bar(&b)
+                        || b.is_prop(PropId::SemanticTag) && b.direct_text(p) == Some("dialog")
                 })
         };
         let blocked = LazyCell::new(move || {
@@ -187,7 +193,7 @@ impl<'p, const SELECT: u32> crate::Mounts<'p, SELECT> {
                     let n = p.node(parent);
                     !crate::sites::button(p, &n)
                         && n.node_type != NodeType::Pressable as u8
-                        && crate::sites::literal_text(p, &n, PropId::SemanticTag) != Some("header")
+                        && !node_bindings(p, &n).any(|b| bar(&b))
                 })
         }
     }

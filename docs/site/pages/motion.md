@@ -102,7 +102,7 @@ component Drawer:
         button "Stays" press=toggle visibility="visible"
 ```
 
-Use this on a page box, a button, an image or a whole label. Keep fields, scrollers, popovers and native bars outside the box. Set `visibility` on the whole paragraph if its text runs should hide together.
+On iOS and macOS, set `visibility` on a page box, button, link, image or whole paragraph. A button or link hides with all its content. To keep part of it visible, put that part beside the control. Keep fields, scrollers, popovers, native bars and menu commands outside the box.
 
 On the web and Linux, a `transition` of `visibility` changes in one step. A delay as long as the movement keeps the panel visible until it has moved away.
 

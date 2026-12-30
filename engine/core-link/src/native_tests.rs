@@ -1353,6 +1353,32 @@ fn apple_visibility_selects_only_hosts_that_can_empty_the_whole_box() {
             Some(true),
         ),
         (
+            r#"column visibility=(open ? "visible" : "hidden"):
+      button "Status" press=toggle -exact-menu="status""#,
+            None,
+        ),
+        (
+            r#"column visibility=(open ? "visible" : "hidden"):
+      row role="toolbar" toolbarPlacement="bottom":
+        button "Close" press=toggle"#,
+            None,
+        ),
+        (
+            r#"column visibility=(open ? "visible" : "hidden"):
+      column navigationScroll="content""#,
+            None,
+        ),
+        (
+            r#"row role="toolbar" toolbarPlacement="bottom":
+      button "Close" press=toggle visibility=(open ? "visible" : "hidden")"#,
+            None,
+        ),
+        (
+            r#"button visibility=(open ? "visible" : "hidden"):
+      text "Caption" visibility="visible""#,
+            None,
+        ),
+        (
             r#"column visibility="hidden":
       input aria-label="Name""#,
             None,
@@ -1364,7 +1390,7 @@ fn apple_visibility_selects_only_hosts_that_can_empty_the_whole_box() {
         ),
     ] {
         let plan = contract::compile(&format!(
-            "component App:\n  state open = true\n  view:\n    {element}\n"
+            "component App:\n  state open = true\n  action toggle:\n    open = !open\n  view:\n    {element}\n"
         ))
         .unwrap();
         for emit in [emit_uikit, emit_appkit] {
@@ -1376,7 +1402,7 @@ fn apple_visibility_selects_only_hosts_that_can_empty_the_whole_box() {
                     "{element}"
                 );
             } else {
-                assert!(result.unwrap_err().contains("visibility"), "{element}");
+                assert!(result.is_err_and(|e| e.contains("visibility")), "{element}");
             }
         }
     }

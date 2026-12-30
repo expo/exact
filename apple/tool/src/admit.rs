@@ -56,7 +56,7 @@ const ROTATION_HINT: &str = "Use one `rotate` declaration with a finite number o
 
 const ROTATION_CONDITION_HINT: &str = "The angles are fine, but this host cannot follow the condition that chooses between them. It follows a state, a field of `exactViewport()`, `trim()`, `isEmpty()`, comparisons of these and a `derive` of them. It does not follow another call such as `includes()`, a `length`, or a prop or an injected value of a component that is used outside a keyed `for`. Write `if` and `else` around two elements, each with a literal `rotate`.";
 
-const VISIBILITY_HINT: &str = "Set `visibility` on a page box, a whole label or a button. Keep fields, scrollers, separate surfaces and native bars outside the box. Use an `if` to remove one text run.";
+const VISIBILITY_HINT: &str = "Set `visibility` on a page box or a whole button, link or paragraph. Keep fields, scrollers, separate surfaces, native bars and menu commands outside the box. Use an `if` to remove one text run.";
 
 const TRANSITION_HINT: &str = "Use a literal transition list or `none`. On iOS, you can choose among literal lists with the same properties and delay per property. Vary only duration and supported easing, such as `linear` or `ease-out`.";
 

@@ -41,7 +41,9 @@ use layout::driver;
 pub use layout::layout_link;
 mod lengths;
 mod links;
-pub use links::{android_accounts, dynamic, dynamic_images, ios_target, DYNAMIC, STATUS_COLUMNS};
+pub use links::{
+    android_accounts, apple_columns, dynamic, dynamic_images, ios_target, DYNAMIC, STATUS_COLUMNS,
+};
 #[cfg(not(exact_core_product))]
 pub use links::{authored, lenient, VISIBILITY_COLUMNS};
 use links::{

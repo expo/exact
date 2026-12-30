@@ -1346,6 +1346,7 @@ fn classify_plan(
     let column = template.parse_style_column()?;
     let mut links = exact_core_link::dynamic_window(column, template.has_image_reader())
         .with_clipboard_writer(template.clipboard_writer);
+    links.columns = Some(exact_core_link::apple_columns(false));
     links.native = Some(&const { NativeTables::DYNAMIC.with_vertical_text() });
     // Both templates use the UIKit player and the same style values.
     let relevant = |key: &str| core || key.starts_with("value.style.");

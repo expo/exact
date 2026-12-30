@@ -788,7 +788,7 @@ pub(super) fn admit_product(
         && matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
         && super::canvas_visibility(plan)
     {
-        links.columns = Some(&const { super::DYNAMIC.columns.unwrap().with_apple_visibility() });
+        links.columns = Some(super::apple_columns(host == AdmissionHost::AppKit));
     }
     let providers = provider_mask(host, plan);
     links.property_mask |= providers;
