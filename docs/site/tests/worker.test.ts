@@ -641,7 +641,7 @@ test('a 2025-03-26 MCP client can batch messages, and a later one cannot', async
 
 test('the MCP endpoint takes only JSON, and refuses an Origin that is not an origin', async () => {
   const sent = async (headers: Record<string, string>) => (await worker.fetch(new Request('https://docs.example.com/mcp', { method: 'POST', headers, body: JSON.stringify(rpcCall(1, 'ping')) }), env)).status;
-  for (const type of ['text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=x']) expect([type, await sent({ 'Content-Type': type })]).toEqual([type, 415]);
+  for (const type of ['', 'text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=x']) expect([type, await sent({ 'Content-Type': type })]).toEqual([type, 415]);
   expect(await sent({ 'Content-Type': 'application/json; charset=utf-8' })).toBe(200);
   expect(await sent({})).toBe(200);
   for (const origin of ['https://client.example', 'http://localhost:6274', 'null']) expect([origin, await sent({ Origin: origin })]).toEqual([origin, 200]);

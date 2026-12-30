@@ -1,5 +1,4 @@
 use super::*;
-use exact_core::SmallSort;
 use exact_core_plan::{host_facts::NATIVE_SHARE, ListName};
 use HostCommand::*;
 
