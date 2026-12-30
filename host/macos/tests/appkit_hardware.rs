@@ -312,11 +312,23 @@ fn appkit_reports_the_system_scheme_under_window_overrides() {
 }
 
 #[test]
+fn appkit_reports_glass_alone_before_open() {
+    check_viewport(&[
+        include_str!("../swift/WindowInsets.swift"),
+        include_str!("../swift/SystemScheme.swift"),
+        include_str!("../../../apple/glass/Availability.swift"),
+        include_str!("DisplayWindow.swift"),
+        include_str!("GlassOpening.swift"),
+    ]);
+}
+
+#[test]
 fn appkit_reports_each_display_setting_that_the_app_reads() {
     check_viewport(&[
         include_str!("../swift/WindowInsets.swift"),
         include_str!("../swift/SystemScheme.swift"),
         include_str!("../swift/DisplayPreferences.swift"),
+        include_str!("DisplayWindow.swift"),
         include_str!("DisplayPreferences.swift"),
     ]);
 }

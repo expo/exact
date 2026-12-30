@@ -9,7 +9,10 @@ struct SchemeReading: Equatable {
   /// The bits of the display settings that the app asks for.
   var display: UInt32 = 0
 
-  mutating func read(fullscreen: Bool) { self.fullscreen = fullscreen }
+  mutating func read(fullscreen: Bool) {
+    self.fullscreen = fullscreen
+    display = withGlassAvailability(display)
+  }
 }
 
 struct SchemeObservation {
@@ -27,8 +30,7 @@ extension WindowSample {
     reportWindowInsets(
       session, width, height, font, insets, content != nil, edges(content), screen != nil,
       edges(screen), frames, scheme.dark != nil, scheme.dark ?? false,
-      scheme.reader != nil, scheme.reader ?? false, scheme.fullscreen,
-      withGlassAvailability(scheme.display))
+      scheme.reader != nil, scheme.reader ?? false, scheme.fullscreen, scheme.display)
   }
 }
 

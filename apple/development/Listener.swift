@@ -37,12 +37,12 @@ extension SessionView {
   func openInteractive(_ location: String, staging: Bool = false) {
     guard let session else { return }
     do { try sizeOpeningScene(self) } catch { return refuse(String(describing: error)) }
-    let covered = viewportCover
-    if covered, let error = prepareOpeningViewport() { return refuse(error) }
+    let sampled = samplesBeforeOpen
+    if sampled, let error = prepareOpeningViewport() { return refuse(error) }
     var url = location
     guard url.withUTF8({ exact_session_open(session, $0.baseAddress, $0.count) })
     else { return refuse(sessionError()) }
-    if !covered, let error = prepareOpeningViewport() { return refuse(error) }
+    if !sampled, let error = prepareOpeningViewport() { return refuse(error) }
     hostStarted = true
     if !wake.live {
       guard exact_session_live_clock(session, { hostNow() }) else { return refuse(sessionError()) }
@@ -303,8 +303,8 @@ final class HostListener {
             host.refuse(error)
             reply(["frameRefusal": error, "editWork": ["open-publication-attempts": 0]])
           }
-          let covered = opening && !wasStarted && host.viewportCover
-          if covered, let error = host.prepareOpeningViewport() { return refuseOpening(error) }
+          let sampled = opening && !wasStarted && host.samplesBeforeOpen
+          if sampled, let error = host.prepareOpeningViewport() { return refuseOpening(error) }
           // Mount timers need their first deadline in the same time base as the wake.
           if liveOpen && !host.wake.live {
             guard exact_session_live_clock(host.session!, { hostNow() }) else {
@@ -336,7 +336,7 @@ final class HostListener {
           let opened = ok?["opened"] as? [String: Any]
           let attempt = opening && opened?["Ok"] != nil ? OpenPresentation() : nil
           if let attempt {
-            if !covered, let error = host.prepareOpeningViewport() { return refuseOpening(error) }
+            if !sampled, let error = host.prepareOpeningViewport() { return refuseOpening(error) }
             host.hostStarted = true
             // Seeded: the development host runs on the machine's clock and arms its wake.
             if seed == "live-clock" {

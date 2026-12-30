@@ -1175,6 +1175,10 @@ extension SessionView {
   var viewportCover: Bool {
     session.map(exact_session_viewport_cover) ?? false
   }
+  var samplesBeforeOpen: Bool {
+    viewportCover || withGlassAvailability(UInt32(0)) != 0
+  }
+
   func fitViewport(cover: Bool) {
     let chain = sequence(first: self as UIResponder, next: \.next)
     (chain.first { $0 is ScreenController } as? ScreenController)?.fitViewport(self, cover: cover)
@@ -1280,6 +1284,7 @@ extension SessionView {
 // Plans that select fold/env/regions emit concrete `SessionView` overrides in `Links.swift`.
 private func reportDisplayCorner(_: some UIView, _: UnsafeMutableRawPointer) -> Int32 { 0 }
 private func prepareFoldHost(_: some UIView) {}
+@inline(__always) private func withGlassAvailability<T>(_ bits: T) -> T { bits }
 private func sampleSheetPresenter(_: some UIView) {}
 private func settleWindowPlacement(_: some UIView, from _: CGSize) {}
 
