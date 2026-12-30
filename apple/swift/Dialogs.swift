@@ -77,10 +77,11 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   private var deferredCloseTargets: [ObjectIdentifier: (epoch: UInt64, target: Presentation)] = [:]
   private var pendingPostedCloses: [UInt64: [NativeTarget]] = [:]
   private var pendingShows: [UInt32: PendingShow] = [:], pendingShowOrder: [UInt32] = []
+  var hasPendingShow: Bool { !pendingShows.isEmpty }
   private var drainingPendingShows = false
   private func removePendingShow(_ id: UInt32) {
     pendingShowOrder.removeAll { $0 == id }
-    pendingShows[id] = nil
+    if pendingShows.removeValue(forKey: id) != nil, let host { listDialogChanged(host) }
     replacing.remove(id)
   }
   private func setController(_ id: UInt32, _ vc: UIViewController?) {
@@ -281,7 +282,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   #else
     @inline(__always) private func noteRetiredPresentation() {}
     @inline(__always) func publishRetiredStack() {}
-    @inline(__always) private func reportStack() {}
+    private func reportStack() {
+      if let host { listDialogChanged(host) }
+    }
   #endif
   /// The dialog is open, and is not one that an earlier close is taking away.
   func stands(_ id: UInt32) -> Bool {

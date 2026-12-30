@@ -25,6 +25,12 @@ typealias ListElement = NSObject
 
 @MainActor func listModal(_ host: SessionView) -> UInt32? { host.dialogues.frontDialog }
 
+@MainActor func listCoverage(_ host: SessionView) -> Set<UInt32>? { coveredControllerRoots(host) }
+
+@MainActor func listElementCreated(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) {
+  ListActionRows.held(host)?.created(id, in: scene)
+}
+
 @MainActor func listRowAvailable(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> Bool {
   let path = sequence(first: id) { UInt32(exactly: scene.parent($0)) }
   let dialog = path.first { host.dialogues.row($0) != nil }
@@ -37,7 +43,8 @@ typealias ListElement = NSObject
   ExactSceneNode, String
 )] {
   menuRows(scene, menu).compactMap { child, parent, _ in
-    guard let child, let button = scene.node(child),
+    guard let child, takesListKeys(scene, child), let button = scene.node(child),
+      (scene.row(child, .invocation) as ExactSceneInvocation?).map({ $0.command == 1 }) != false,
       let part: ExactSceneDialogPart = scene.row(child, .dialogpart),
       part.owner == menu, part.part == 4 || part.part == 6,
       button.flags & SceneFlag.disabled == 0,
@@ -52,7 +59,8 @@ typealias ListElement = NSObject
 }
 
 @MainActor func listElements(_ host: SessionView, _ scene: Snapshot, _ row: UInt32) -> [NSObject] {
-  scene.subtree([row]).compactMap { id -> NSObject? in
+  host.worked("list-action-row", row)
+  return scene.subtree([row]).compactMap { id -> NSObject? in
     guard let element: NSObject = host.views[id] ?? host.accessObjects[id]?.1,
       element.isAccessibilityElement, !element.accessibilityElementsHidden
     else { return nil }
@@ -77,8 +85,13 @@ typealias ListElement = NSObject
   var accepted = false
   host.runPosted(shown: true, immediately: true) { delivered in
     guard delivered, let current = host.snapshot, current.node(button)?.generation == generation,
-      let target = current.nativeTarget(button), host.postNativeInput(target, .activate)
+      let target = current.nativeTarget(button)
     else { return }
+    if host.dialogues.activate(button, from: row) {
+      accepted = true
+      return
+    }
+    guard host.postNativeInput(target, .activate) else { return }
     accepted = true
     host.runPosted(shown: true, activation: true) { _ in listDialogChanged(host) }
   }
@@ -86,7 +99,10 @@ typealias ListElement = NSObject
 }
 
 @MainActor func settleListAction(_ host: SessionView) {
-  if host.acknowledgement == nil && host.postedRuns == 0 { ListActionRows.held(host)?.settle(host) }
+  guard host.acknowledgement == nil, host.postedRuns == 0, !host.dialogues.hasPendingShow else {
+    return
+  }
+  ListActionRows.held(host)?.settle(host)
 }
 
 @MainActor func refreshListActions(_ host: SessionView, _ revision: Revision?) {
@@ -94,8 +110,10 @@ typealias ListElement = NSObject
 }
 
 func hiddenSwipeButton(_ scene: Snapshot, _ id: UInt32) -> Bool {
-  let role: ExactSceneAuthored? = scene.row(id, .authored)
-  return (role?.state ?? 0) & SceneState.hidden != 0
+  sequence(first: id, next: { UInt32(exactly: scene.parent($0)) }).contains {
+    let role: ExactSceneAuthored? = scene.row($0, .authored)
+    return (role?.state ?? 0) & SceneState.hidden != 0
+  }
 }
 
 @MainActor func listDialogChanged(_ host: SessionView) {

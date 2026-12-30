@@ -61,7 +61,7 @@ class SwipeScroll: SwipeScrollBase {
       return ElementAction(name: scene.name(button.id)) { [weak self] _ in
         guard let self, self.row != nil, let host = self.delegate as? SessionView,
           host.views[row.id] === self, let current = host.snapshot,
-          row.accepts(button, in: current),
+          !hiddenSwipeButton(current, button.id), row.accepts(button, in: current),
           let control = host.views[button.id] as? UIControl
         else { return false }
         self.close()

@@ -12,11 +12,7 @@ struct MacListMenus {
   fileprivate var chosen: UInt32?
   /// The context menu opened on the list and not on a row.
   var onList = false
-}
-
-private func takesListKeys(_ scene: Snapshot, _ id: UInt32) -> Bool {
-  let command: ExactSceneMenuCommand? = scene.row(id, .menucommand)
-  return (command?.flags ?? 0) & 4 != 0
+  fileprivate var settling = false
 }
 
 private func holdsSelection(_ scene: Snapshot, _ list: UInt32) -> Bool {
@@ -168,6 +164,10 @@ typealias ListElement = NSAccessibilityProtocol
 
 @MainActor func listModal(_ host: SessionView) -> UInt32? { macModalDialog(host) }
 
+@MainActor func listCoverage(_ host: SessionView) -> Set<UInt32>? {
+  host.routeSheets.transitioning ? [] : nil
+}
+
 @MainActor func listRowAvailable(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> Bool {
   guard !host.retired, !host.routeSheets.transitioning,
     scene.node(id).map({ $0.flags & SceneFlag.disabled == 0 }) == true
@@ -181,7 +181,8 @@ typealias ListElement = NSAccessibilityProtocol
   ExactSceneNode, String
 )] {
   collectAppContextMenuItems(scene, menu, submenus: true).compactMap { item in
-    guard item.enabled, takesListKeys(scene, item.nodeId), let node = scene.node(item.nodeId),
+    guard item.enabled, takesListKeys(scene, item.nodeId),
+      macInvokedMenu(scene, item.nodeId) == nil, let node = scene.node(item.nodeId),
       scene.acceptsTarget(node.node, generation: node.generation)
     else { return nil }
     return (node, item.label ?? item.title)
@@ -217,16 +218,24 @@ typealias ListElement = NSAccessibilityProtocol
   return posted
 }
 
-@MainActor func settleListAction(_ host: SessionView) {
-  guard let actions = ListActionRows.held(host), actions.waiting, !host.retired else { return }
-  guard macEditsSettled(host, includingModules: false) else {
-    guard host.sessionError().isEmpty else { return }
-    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(2)) { [weak host] in
-      if let host { settleListAction(host) }
+@MainActor private func settleListAction(_ host: SessionView) {
+  guard let actions = ListActionRows.held(host), actions.waiting,
+    let menus = host.menuHostStorage as? MacMenuHost, !menus.lists.settling
+  else { return }
+  // A worker can finish a press without publishing a scene. Wait only for that turn.
+  let deadline = DispatchTime.now() + .seconds(10)
+  func check(_ delay: Int) {
+    guard !host.retired, host.sessionError().isEmpty, DispatchTime.now() < deadline else {
+      return actions.cancel()
     }
-    return
+    if macEditsSettled(host, includingModules: false) { return actions.settle(host) }
+    menus.lists.settling = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) {
+      menus.lists.settling = false
+      check(min(delay * 2, 100))
+    }
   }
-  actions.settle(host)
+  check(2)
 }
 
 @MainActor func refreshListActions(_ host: SessionView, _ revision: Revision?) {

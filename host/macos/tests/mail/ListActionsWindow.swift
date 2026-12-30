@@ -3,6 +3,7 @@ extension NSAccessibility {
     element: NSWindow, notification: NSAccessibility.Notification,
     userInfo: [NSAccessibility.NotificationUserInfoKey: Any]
   ) {
+    NSAccessibility.post(element: element as Any, notification: notification, userInfo: userInfo)
     guard notification == .layoutChanged, let elements = userInfo[.uiElements] as? [Any],
       elements.count == 1
     else { return }
@@ -49,14 +50,19 @@ extension ExactMacAppDelegate {
         check(false, "missing label for \(key)")
         fatalError()
       }
-      return NSAccessibility.unignoredDescendant(of: view) as! NSAccessibilityProtocol
+      guard let object = NSAccessibility.unignoredDescendant(of: view) as? NSAccessibilityProtocol
+      else {
+        check(false, "ignored label for \(key)")
+        fatalError()
+      }
+      return object
     }
     func actions(_ key: String) -> [NSAccessibilityCustomAction] {
       element(key).accessibilityCustomActions() ?? []
     }
     func invoke(_ key: String, _ name: String) {
       let names = actions(key).map(\.name)
-      check(names == ["Archive", "Delete", "Save"], "\(key) offers \(names)")
+      check(names == ["Archive", "Delete", "Save", "Details", "Pin"], "\(key) offers \(names)")
       check(actions(key).first { $0.name == name }?.handler?() == true, name)
     }
     let dialogs = MacDialogHost(background: false)
@@ -64,17 +70,24 @@ extension ExactMacAppDelegate {
     host.dialogHostStorage = dialogs
     until("the rows") { find("label-D") != nil }
     _ = NSApp.nextEvent(matching: .any, until: nil, inMode: .default, dequeue: false)
+    func idle() -> Bool { ListActionRows.held(host)?.waiting == false }
     invoke("D", "Save")
-    until("D alone") { host.snapshot?.text(find("saved")!) == "Archived [D]" }
+    until("D alone") { idle() && host.snapshot?.text(find("saved")!) == "Archived [D]" }
     invoke("B", "Archive")
-    until("the selection") { host.snapshot?.text(find("saved")!) == "Archived [A,B,C]" }
+    until("the selection") { idle() && host.snapshot?.text(find("saved")!) == "Archived [A,B,C]" }
+    invoke("B", "Pin")
+    until("independent swipe") { host.snapshot?.text(find("saved")!) == "Archived [B]" }
     check(host.performAccessiblePress(find("clear")!))
     let stale = actions("B").first { $0.name == "Delete" }!
     for (i, item) in [("B", "Cancel", "B"), ("B", "Delete", "C"), ("D", "Delete", "C")].enumerated()
     {
       let (key, answer, next) = item
       window.suggestedRow = nil
+      guard let held = actions(key).first(where: { $0.name == "Delete" }) else {
+        return check(false, "missing Delete on \(key) before \(answer)")
+      }
       invoke(key, "Delete")
+      check(held.handler?() == false, "a second Delete was accepted")
       until("one confirmation") {
         dialogs.openAlerts[find("confirm")!]?.alert?.window.sheetParent === window
       }
@@ -89,6 +102,22 @@ extension ExactMacAppDelegate {
       if answer == "Delete" { check(find("label-\(key)") == nil) }
     }
     check(stale.handler?() == false)
+    window.suggestedRow = nil
+    invoke("C", "Details")
+    until("Details") { dialogs.openAlerts[find("info")!]?.alert?.window.sheetParent === window }
+    dialogs.openAlerts[find("info")!]!.alert!.buttons.first!.performClick(nil)
+    until("Details dismissed") {
+      dialogs.openAlerts.isEmpty && window.suggestedRow === element("C")
+    }
+    let label = element("C")
+    guard let pin = actions("C").first(where: { $0.name == "Pin" }) else {
+      return check(false, "Pin missing after Details")
+    }
+    check(host.performAccessiblePress(find("conceal")!))
+    until("hidden") { label.accessibilityCustomActions()?.isEmpty != false }
+    check(pin.handler?() == false, "a hidden swipe button was accepted")
+    check(host.performAccessiblePress(find("conceal")!))
+    until("shown") { label.accessibilityCustomActions()?.count == 5 }
     check(host.performAccessiblePress(find("lock")!))
     until("disabled actions removed") { actions("C").isEmpty }
   }

@@ -63,7 +63,8 @@
         return ElementAction(name: scene.name(button.id)) { [weak scroll] in
           guard let scroll, scroll.swipe.row != nil, let host = scroll.host,
             host.views[id] === scroll,
-            let current = host.snapshot, row.accepts(button, in: current)
+            let current = host.snapshot, !hiddenSwipeButton(current, button.id),
+            row.accepts(button, in: current)
           else { return false }
           scroll.swipe.close(scroll)
           return host.performAccessiblePress(button.id)

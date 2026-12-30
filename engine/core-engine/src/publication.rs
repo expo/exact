@@ -1236,13 +1236,13 @@ impl<const SELECT: u32> Sites<SELECT> {
                         .and_then(|s| s.try_string().ok())
                         .unwrap_or_default()
                 });
-            #[cfg(all(exact_list_selection, exact_host_appkit))]
+            #[cfg(all(exact_list_selection, any(exact_host_appkit, target_os = "ios")))]
             let takes_keys = self
                 .plan
                 .nodes
                 .get(site.declaration as usize)
                 .is_some_and(|n| exact_core_plan::lists::takes_menu_keys(&self.plan, &n));
-            #[cfg(not(all(exact_list_selection, exact_host_appkit)))]
+            #[cfg(not(all(exact_list_selection, any(exact_host_appkit, target_os = "ios"))))]
             let takes_keys = false;
             if !menu_placement.is_empty() || !key_shortcuts.is_empty() || takes_keys {
                 let title = sides

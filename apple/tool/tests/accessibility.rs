@@ -531,7 +531,7 @@ fn rotor_follows_the_presentation() -> Result<()> {
 fn list_actions_return_to_the_surviving_row() -> Result<()> {
     assert_eq!(
         accessibility_steps("list-menu")?,
-        serde_json::json!([{"focus":"B"}, {"focus":"C"}, {"focus":"C"}])
+        serde_json::json!([{"focus":"B"}, {"focus":"C"}, {"focus":"C"}, {"focus":"C"}])
     );
     Ok(())
 }
