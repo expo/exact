@@ -166,7 +166,7 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
                 "apple-tool-duo-sheets", "apple-tool-tab-phase", "apple-tool-simulator-share",
                 "apple-tool-canvas-registry-links", "apple-tool-delivery-simulator",
                 "apple-tool-modal-dialog-animations-ignored", "apple-tool-native-bar-ignored",
-                "apple-tool-text-styles-ignored", "apple-tool-core-products",
+                "apple-tool-text-styles-ignored", "apple-tool-core-products", "apple-tool-painted-back",
             ],
             r#"product="$EXACT_HOURLY_PRODUCTS/simulator-fixture-core-release"
 directory="$product/rust-core"
@@ -178,6 +178,24 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
   --config "build.rustflags=['--cfg','exact_core_product']" \
   --config "build.build-dir=\"$directory/inputs-$digest\"" --config "build.rustc-wrapper=\"$snapshot\"""#,
             0,
+        ),
+        (
+            &["macos-surface-colours"],
+            r#"directory="$PWD/target/app/.exact/build/macos/work/rust-core"
+snapshot="$directory/remap-rustc-$digest"
+mkdir -p "$directory" && cp "$published" "$snapshot" && chmod 555 "$snapshot" &&
+RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
+  --target-dir "$directory" --config toolchain/device/release.toml --config "build.rustc-wrapper='$snapshot'""#,
+            0,
+        ),
+        (
+            &["macos-surface-colours"],
+            r#"directory="$fixture/app/.exact/build/macos/work/rust-core"
+snapshot="$directory/remap-rustc-$digest"
+mkdir -p "$directory" && cp "$published" "$snapshot" && chmod 555 "$snapshot" &&
+RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
+  --target-dir "$directory" --config toolchain/device/release.toml --config "build.rustc-wrapper='$snapshot'""#,
+            125,
         ),
         (
             &["apple-tool-literal-hatch", "apple-tool-publish-simulator"],

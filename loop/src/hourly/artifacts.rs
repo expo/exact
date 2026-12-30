@@ -529,7 +529,7 @@ impl Plan {
                 let joined = std::env::join_paths(paths).map_err(|e| e.to_string())?;
                 env.insert((*key).into(), joined.to_string_lossy().into());
             }
-            let snapshot = snapshot(Path::new(exe), exe_parent)?;
+            let snapshot = snapshot(Path::new(exe), exe_parent, deadline)?;
             let path = snapshot.to_path_buf();
             result.snapshots.push(std::sync::Arc::new(snapshot));
             let header = if cargo.run {
@@ -1371,17 +1371,16 @@ exec xcrun "$@"
 /// Linux refuses to run a file that any process holds open for writing. A child that another
 /// worker forks while this process writes the copy inherits that handle until it execs, so
 /// `install` replaces the reserved file with one that only it has written.
-fn snapshot(executable: &Path, directory: &Path) -> Result<tempfile::TempPath, String> {
+fn snapshot(
+    executable: &Path,
+    directory: &Path,
+    deadline: Instant,
+) -> Result<tempfile::TempPath, PhaseError> {
     let snapshot =
         tempfile::NamedTempFile::new_in(directory).map_err(|e| e.to_string())?.into_temp_path();
-    let output = Command::new("install")
-        .args(["-m", "755"])
-        .args([executable, &*snapshot])
-        .output()
-        .map_err(|e| format!("artifact-build: install: {e}"))?;
-    if !output.status.success() {
-        return Err(format!("artifact-build: {}", String::from_utf8_lossy(&output.stderr).trim()));
-    }
+    let [from, to] = [executable, &*snapshot].map(Path::to_str);
+    let (from, to) = from.zip(to).ok_or("test program path is not UTF-8")?;
+    capture_before(directory, &["install", "-m", "755", "--", from, to], deadline)?;
     Ok(snapshot)
 }
 
