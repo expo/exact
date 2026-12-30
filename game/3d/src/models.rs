@@ -2,6 +2,7 @@
 
 use super::*;
 use exact_game_asset::model::{ModelRecord, Node, Part, NONE};
+use exact_game_asset::model_picture::{pool as pool_of, Encoding, CLASSES, LARGE, POOLS, USUAL};
 use exact_game_asset::record::ReadSeed;
 use exact_game_asset::{Arrival, Catalogue, Cells, Entry, Kind, Model, Refused, Shelf};
 use exact_gpu_device::{AddressMode, Format};
@@ -26,13 +27,19 @@ const LAYOUT: [VertexFormat; 4] = [
     VertexFormat::Unorm8x4,
     VertexFormat::Float32x2,
 ];
-const POOLS: [&str; 6] = [
+/// The arrays every catalogue with models has. The rest hold 2,048 px pictures.
+const COMMON: usize = POOLS - 2;
+/// The most bytes that a catalogue's geometry and pictures take on the device.
+const MOST: u64 = 512 << 20;
+const NAMES: [&str; POOLS] = [
     "models.colour.256",
     "models.colour.512",
     "models.colour.1024",
     "models.data.256",
     "models.data.512",
     "models.data.1024",
+    "models.colour.2048",
+    "models.data.2048",
 ];
 
 #[derive(Clone)]
@@ -56,13 +63,16 @@ pub(super) struct State {
     shelf: Shelf,
     catalogue: Vec<u8>,
     models: Vec<HeldModel>,
-    layers: [u32; 6],
-    /// Pixel/block encoding for each of the 6 texture pools, inferred from the catalogue.
-    encodings: [exact_game_asset::model_picture::Encoding; 6],
+    layers: [u32; POOLS],
+    /// The side of the arrays of 2,048 px pictures: 1,024 past the device's limit,
+    /// and 0 without such a picture.
+    large: u32,
+    /// Pixel/block encoding for each texture pool, inferred from the catalogue.
+    encodings: [Encoding; POOLS],
     /// Empty pools whose white texels still need the first group upload.
     unwritten_placeholders: u8,
     /// Each pool's layers a completed write holds, a bit a layer.
-    resident: [[u64; 4]; 6],
+    resident: [[u64; 4]; POOLS],
     /// Development counts: batches given to passes, and owners visited at sync.
     work: [std::cell::Cell<u64>; 2],
     registered: bool,
@@ -162,27 +172,45 @@ pub trait Motion {
 pub struct ModelAssets<M: Mode = ()>(Rc<RefCell<State>>, M);
 
 fn pool(e: &Entry) -> usize {
-    (e.size[0].trailing_zeros() - 8) as usize + if e.border == 1 { 0 } else { 3 }
+    pool_of(e.size[0], e.border == 1)
+}
+
+/// The arrays a producer registers, of which those past [`COMMON`] need a
+/// picture of their side.
+fn pools(large: u32) -> usize {
+    if large == 0 {
+        COMMON
+    } else {
+        POOLS
+    }
+}
+
+/// The binding of an array: the common ones follow the lights' comparison
+/// sampler, and the rest follow a surface's textures.
+const fn binding(pool: usize) -> u32 {
+    pool as u32 + if pool < COMMON { 2 } else { 14 }
+}
+
+/// The array at a [`binding`].
+fn bound(binding: u32) -> usize {
+    (0..POOLS)
+        .find(|i| self::binding(*i) == binding)
+        .expect("a model array's binding")
 }
 
 /// The allocated side, layer count and bytes per mip chain of a model pool.
-fn pool_shape(
-    i: usize,
-    count: u32,
-    encoding: exact_game_asset::model_picture::Encoding,
-) -> (u32, u32, u32) {
+fn pool_shape(i: usize, count: u32, encoding: Encoding, large: u32) -> (u32, u32, u32) {
     if count == 0 {
         let side = encoding.block_size();
         (side, 1, encoding.bytes_per_block())
     } else {
-        let side = 256u32 << (i % 3);
+        let side = if i < COMMON { CLASSES[i % 3] } else { large };
         (side, count, encoding.chain_bytes(side) as u32)
     }
 }
 
 /// GPU texture format for a model pool's encoding and colour space.
-fn pool_format(encoding: exact_game_asset::model_picture::Encoding, colour: bool) -> Format {
-    use exact_game_asset::model_picture::Encoding;
+fn pool_format(encoding: Encoding, colour: bool) -> Format {
     match (encoding, colour) {
         (Encoding::Rgba8, true) => Format::Rgba8UnormSrgb,
         (Encoding::Rgba8, false) => Format::Rgba8Unorm,
@@ -196,8 +224,7 @@ fn pool_format(encoding: exact_game_asset::model_picture::Encoding, colour: bool
 }
 
 /// Opaque white single-block placeholder bytes for an unused pool.
-fn white_block(encoding: exact_game_asset::model_picture::Encoding) -> &'static [u8] {
-    use exact_game_asset::model_picture::Encoding;
+fn white_block(encoding: Encoding) -> &'static [u8] {
     match encoding {
         Encoding::Rgba8 => &[255, 255, 255, 255],
         // ASTC 2D LDR void-extent block decoding to solid (1.0, 1.0, 1.0, 1.0).
@@ -213,12 +240,9 @@ fn white_block(encoding: exact_game_asset::model_picture::Encoding) -> &'static 
     }
 }
 
-fn encoding_supported(
-    enc: exact_game_asset::model_picture::Encoding,
-    caps: exact_gpu_device::Capabilities,
-) -> bool {
-    use exact_game_asset::model_picture::Encoding::{Astc4x4, Astc8x8, Bc7, Rgba8};
+fn encoding_supported(enc: Encoding, caps: exact_gpu_device::Capabilities) -> bool {
     use exact_gpu_device::Capabilities as C;
+    use Encoding::{Astc4x4, Astc8x8, Bc7, Rgba8};
     match enc {
         Rgba8 => true,
         Astc4x4 | Astc8x8 => caps.contains(C::TEXTURE_COMPRESSION_ASTC),
@@ -239,19 +263,33 @@ impl ModelAssets {
         catalogue: &[u8],
         capabilities: exact_gpu_device::Capabilities,
     ) -> Result<Self, Refused> {
+        Self::with_limit(shelf, catalogue, capabilities, MOST)
+    }
+
+    /// [`with_capabilities`](Self::with_capabilities) on a device that can give
+    /// `bytes`, at most 512 MiB, to the geometry and pictures of the models.
+    ///
+    /// When they take more, each 2,048 px picture is drawn at 1,024 px, and
+    /// [`shrunk_pictures`](Self::shrunk_pictures) counts these. When that is
+    /// still too much, the catalogue is refused (`Refused::Bound`).
+    pub fn with_limit(
+        shelf: Shelf,
+        catalogue: &[u8],
+        capabilities: exact_gpu_device::Capabilities,
+        bytes: u64,
+    ) -> Result<Self, Refused> {
+        let most = bytes.min(MOST);
         let c = Catalogue::read(catalogue)?;
-        let mut layers = [0; 6];
-        let mut encodings: [Option<exact_game_asset::model_picture::Encoding>; 6] = [None; 6];
-        let mut on = vec![None; 6 * 256];
+        let mut layers = [0; POOLS];
+        let mut encodings: [Option<Encoding>; POOLS] = [None; POOLS];
+        let mut on = vec![None; POOLS * 256];
         let mut first = 0;
         let mut geometry_bytes = 0u64;
         for i in 0..c.len() {
             let e = c.entry(i).ok_or(Refused::Index)?;
             if e.kind == Kind::Model {
                 geometry_bytes += u64::from(e.size[0]) * 36 + u64::from(e.size[1]) * 8;
-                if e.bytes as usize > exact_game_asset::model::MAX_BYTES
-                    || geometry_bytes > 512 << 20
-                {
+                if e.bytes as usize > exact_game_asset::model::MAX_BYTES || geometry_bytes > most {
                     return Err(Refused::Bound);
                 }
                 let Cells::Grid([parts, _]) = e.cells else {
@@ -267,8 +305,7 @@ impl ModelAssets {
                     return Err(Refused::Bound);
                 }
                 layers[pool(&e)] = layers[pool(&e)].max(count);
-                let enc = exact_game_asset::model_picture::Encoding::from_byte(e.keepers as u8)
-                    .ok_or(Refused::Field)?;
+                let enc = Encoding::from_byte(e.keepers as u8).ok_or(Refused::Field)?;
                 if let Some(prev) = encodings[pool(&e)] {
                     if prev != enc {
                         return Err(Refused::Field);
@@ -278,7 +315,7 @@ impl ModelAssets {
                 }
                 let (digest, handle) =
                     *on[pool(&e) * 256 + e.layer as usize].get_or_insert((e.digest, e.handle));
-                let (other, layer, pool) = (e.handle, e.layer, POOLS[pool(&e)]);
+                let (other, layer, pool) = (e.handle, e.layer, NAMES[pool(&e)]);
                 assert!(
                     digest == e.digest || shelf.seeded(ReadSeed::PlaceUnchecked),
                     "M-layer: pictures {handle:#x} and {other:#x} are both on layer {layer} of {pool}: bake each picture into a layer of its own"
@@ -294,17 +331,21 @@ impl ModelAssets {
         {
             return Err(Refused::UnsupportedEncoding);
         }
-        let pool_bytes: u64 = layers
-            .iter()
-            .enumerate()
-            .map(|(i, &n)| {
-                let (_, layers, length) = pool_shape(i, n, encodings[i]);
-                u64::from(layers) * u64::from(length)
-            })
-            .sum();
-        if pool_bytes + geometry_bytes > 512 << 20 {
-            return Err(Refused::Bound);
-        }
+        let fits = |large: u32| {
+            let pictures: u64 = (0..pools(large))
+                .map(|i| {
+                    let (_, layers, length) = pool_shape(i, layers[i], encodings[i], large);
+                    u64::from(layers) * u64::from(length)
+                })
+                .sum();
+            pictures + geometry_bytes <= most
+        };
+        let sides: &[u32] = match layers[COMMON..] {
+            [0, 0] => &[0],
+            _ => &[LARGE, USUAL],
+        };
+        let large = sides.iter().copied().find(|side| fits(*side));
+        let large = large.ok_or(Refused::Bound)?;
         let _ = Arrival::models(&shelf, catalogue.to_vec(), 0, 256)?;
         let mut models = Vec::new();
         let mut first = 0;
@@ -336,12 +377,13 @@ impl ModelAssets {
                 catalogue: catalogue.to_vec(),
                 models,
                 layers,
+                large,
                 encodings,
-                unwritten_placeholders: layers
+                unwritten_placeholders: layers[..pools(large)]
                     .iter()
                     .enumerate()
                     .fold(0, |mask, (i, &n)| mask | (u8::from(n == 0) << i)),
-                resident: [[0; 4]; 6],
+                resident: [[0; 4]; POOLS],
                 work: Default::default(),
                 registered: false,
             })),
@@ -359,6 +401,15 @@ macro_rules! assets {
             pub fn work(&self) -> [u64; 2] {
                 let s = self.0.borrow();
                 [s.work[0].get(), s.work[1].get()]
+            }
+            /// How many 2,048 px pictures are drawn at 1,024 px, because the
+            /// catalogue's geometry and pictures pass the device's limit.
+            pub fn shrunk_pictures(&self) -> u32 {
+                let s = self.0.borrow();
+                match s.large {
+                    USUAL => s.layers[COMMON..].iter().sum(),
+                    _ => 0,
+                }
             }
             pub fn ready(&self, model: Model) -> bool {
                 let s = self.0.borrow();
@@ -410,7 +461,7 @@ assets!(M; <M: Moving>);
 
 pub(crate) struct Attached<M: Mode> {
     assets: ModelAssets<M>,
-    pixels: [Vec<Vec<u8>>; 6],
+    pixels: [Vec<Vec<u8>>; POOLS],
     pipelines: Vec<PipelineId>,
     at: [[usize; 3]; 2],
     placeholder: Option<GeometryId>,
@@ -446,7 +497,7 @@ static HOOKS: Hooks<()> = Hooks {
     count,
     draw: draw::draw,
     report: draw::report,
-    layer: |m, binding, layer| &mut m.pixels[(binding - 2) as usize][layer as usize],
+    layer: |m, binding, layer| &mut m.pixels[bound(binding)][layer as usize],
 };
 impl<M: Moving> Hooks<M> {
     const VALUE: Self = Self {
@@ -458,7 +509,7 @@ impl<M: Moving> Hooks<M> {
         count: animated_state::count::<M>,
         draw: draw::animated::draw::<M>,
         report: draw::animated::report::<M>,
-        layer: |m, binding, layer| &mut m.pixels[(binding - 2) as usize][layer as usize],
+        layer: |m, binding, layer| &mut m.pixels[bound(binding)][layer as usize],
     };
 }
 
@@ -600,6 +651,7 @@ impl ModelAssets {
                 catalogue: s.catalogue.clone(),
                 models: s.models.clone(),
                 layers: s.layers,
+                large: s.large,
                 encodings: s.encodings,
                 unwritten_placeholders: s.unwritten_placeholders,
                 resident: s.resident,
@@ -950,6 +1002,13 @@ impl<M: Mode> Solids<M> {
             "anisotropy must be in 1..=16, got {max}"
         );
         self.anisotropy = max;
+    }
+}
+
+impl<M: Mode> Attached<M> {
+    /// Whether the shader names the arrays of 2,048 px pictures.
+    pub(super) fn large(&self) -> bool {
+        self.assets.0.borrow().large != 0
     }
 }
 
