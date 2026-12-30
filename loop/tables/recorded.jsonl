@@ -2069,3 +2069,4 @@
 {"command":"cargo test -p exact-windows --features canvas-capture,files,player,local-chat,script-file,text-export,embedded-pictures,web-pictures,global-shortcuts -- --test-threads=2 --skip files_tests:: --skip player_tests::","seconds":2.313,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-linux --features surface-snapshots --lib --test all","seconds":3.375,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-macos --lib embedded_presenters_link_with_a_host_session -- --ignored","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"CHROME_NO_SANDBOX=1 bun test web/tests/route-loading/strict-policy.test.mjs --test-name-pattern '^(?!webkit )'","seconds":32.893,"build_seconds":0.0,"evidence":"apportioned"}
