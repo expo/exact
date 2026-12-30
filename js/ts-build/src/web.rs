@@ -15,9 +15,19 @@ pub(super) fn check_snapshot(
     snapshot: &snapshot::Snapshot,
     roots: Option<&snapshot::PackageRoots>,
 ) -> Result<PathBuf, BuildError> {
+    check_snapshot_with_direct(tools, req, snapshot, roots, None)
+}
+
+pub(super) fn check_snapshot_with_direct(
+    tools: &Tools,
+    req: &BuildRequest<'_>,
+    snapshot: &snapshot::Snapshot,
+    roots: Option<&snapshot::PackageRoots>,
+    direct: Option<&crate::direct::DirectSurface>,
+) -> Result<PathBuf, BuildError> {
     let stage = snapshot.path().canonicalize()?;
     let source = fs::read_to_string(snapshot::input(&stage, req.entry_file)?)?;
-    fs::write(stage.join("app.contract.d.ts"), req.contract_dts)?;
+    crate::collected::write_contract_dts(&stage, req.contract_dts, direct)?;
     check::types(
         tools.checker(),
         &stage,

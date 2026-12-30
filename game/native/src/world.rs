@@ -100,6 +100,8 @@ pub enum Event {
     /// The consumer has news from a thread of its own (an output opened or went
     /// away): it is served at once, at rest or suspended too.
     Serve,
+    /// A consumer requests the next live tick without sending game input.
+    RequestTick,
     Close,
 }
 
@@ -375,9 +377,7 @@ pub trait Consume {
     }
 }
 
-/// What wakes a world's loop from another thread: an [`Event::Serve`] on the
-/// loop's own channel. It keeps no sender alive, so a loop whose window is gone
-/// ends as it would, and waking it then does nothing.
+/// Wakes a world's loop from another thread without keeping its channel alive.
 #[derive(Clone, Debug)]
 pub struct Wake(Weak<Sender<Event>>);
 
@@ -389,15 +389,24 @@ impl Wake {
 
     #[cfg(all(unix, any(test, feature = "save-on-signals")))]
     pub(crate) fn close(&self) {
-        if let Some(events) = self.0.upgrade() {
-            let _ = events.send(Event::Close);
-        }
+        self.send(Event::Close);
     }
 
-    /// Wakes the loop; false when nothing is left to wake.
+    /// Serves the consumer even at rest or during suspension. Leaves the clock alone.
+    /// Returns false if the loop is gone.
     pub fn wake(&self) -> bool {
-        let events = self.0.upgrade();
-        events.is_some_and(|e| e.send(Event::Serve).is_ok())
+        self.send(Event::Serve)
+    }
+
+    /// Requests the next live tick. Requests before that tick coalesce.
+    /// A suspended world waits for resume. Timed replay ignores the request.
+    /// Returns whether the request reached the event queue.
+    pub fn request_tick(&self) -> bool {
+        self.send(Event::RequestTick)
+    }
+
+    fn send(&self, event: Event) -> bool {
+        self.0.upgrade().is_some_and(|e| e.send(event).is_ok())
     }
 }
 
@@ -795,6 +804,7 @@ impl World {
                 self.session.wake();
             }
             Event::Serve => self.serve()?,
+            Event::RequestTick => self.session.wake(),
             Event::Close => self.on.closed = true,
             Event::Suspend(on) => {
                 self.on.suspended = on;
