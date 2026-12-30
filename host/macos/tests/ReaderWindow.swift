@@ -324,7 +324,8 @@ extension ExactMacAppDelegate {
     let guest = host.testIds.first { $0.value == "guest" }!.key
     let box = host.views[guest] as! ExactWebViewReader
     let oldGuest = box.subviews.first as! WKWebView
-    precondition(oldGuest === blank)
+    precondition(oldGuest === blank && oldGuest.navigationDelegate is ReaderTapGate)
+    precondition(opened == ["https://example.com/"])
     precondition(oldGuest.configuration.defaultWebpagePreferences.allowsContentJavaScript)
     precondition(!oldGuest.configuration.websiteDataStore.isPersistent)
     precondition(!oldGuest.configuration.preferences.javaScriptCanOpenWindowsAutomatically)
