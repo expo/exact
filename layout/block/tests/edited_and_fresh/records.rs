@@ -1379,3 +1379,23 @@ fn an_edit_leaves_no_older_answer_in_a_record() {
     ];
     assert_kept(&root, &edits);
 }
+
+/// One turn gives the root another width and edits a box in it. The resize before it waits, and is
+/// recorded between the two. An answer at the earlier width is of the content before the edit.
+#[test]
+fn a_new_width_with_an_edit_leaves_no_answer_of_the_width_before() {
+    let root = |width| Edit::Style(0, sized(px(width), LengthValue::Auto));
+    // With few boxes the edit records all that waits, with many only what is around it.
+    for groups in [1, 8] {
+        let rows = || (0..8).map(|_| block(vec![text(style(Display::Block), 5)]));
+        let page = block((0..groups).map(|_| block(rows().collect())).collect());
+        let edits = [
+            root(120.),
+            Edit::AtOnce(vec![root(160.), Edit::Text(3, 1)]),
+            Edit::Text(3, 5),
+            root(120.),
+        ];
+        assert_fresh(page.clone(), &edits);
+        assert_kept(&page, &edits);
+    }
+}

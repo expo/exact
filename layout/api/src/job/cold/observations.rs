@@ -157,7 +157,9 @@ impl<T: LayoutTree> Asking<'_, T> {
             let parent_epoch = match last_parent {
                 Some((p, ep)) if p == rec.parent => ep,
                 _ => {
-                    let ep = self.tree.epoch(rec.parent);
+                    let resized = self.state.deferred.resized;
+                    let resized = resized.filter(|&(root, _)| root == rec.parent);
+                    let ep = resized.map_or_else(|| self.tree.epoch(rec.parent), |of| of.1);
                     last_parent = Some((rec.parent, ep));
                     ep
                 }
