@@ -102,6 +102,11 @@ pub fn check(run: impl FnOnce(&str)) {
             let master;
             let file = path.rsplit('/').next().unwrap();
             let body: &[u8] = match file {
+                "master.m3u8" if path.starts_with("/ranges/") => {
+                    let high = HIGH.replace("BANDWIDTH=7500000,", "X-NOTE=\"a,AVERAGE-BANDWIDTH=1,b\", BANDWIDTH=7500000, ");
+                    master = format!("#EXTM3U\n{LOW}{high}");
+                    master.as_bytes()
+                }
                 "master.m3u8" => {
                     let padding = if path.starts_with("/oversize/") { 128 * 1024 } else { 0 };
                     let low = LOW.repeat(if path.starts_with("/many/") { 8 } else { 1 });

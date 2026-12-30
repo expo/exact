@@ -68,11 +68,12 @@ import AVKit
   precondition(player.currentItem === item)
   let request = videoStartRequest(URL(string: "PLAYLIST_BASE")!)
   precondition(!request.allowsConstrainedNetworkAccess && !request.allowsExpensiveNetworkAccess)
-  func play(_ name: String, best: Bool = false) {
+  func play(_ name: String, best: Bool = false, loop: Bool = false) {
     let viewport = stream.frame.size
     if name == "tiny" { stream.frame.size = .zero }
+    let flags: UInt32 = 4 | (loop ? 2 : 0) | (best ? 1 << 11 : 0)
     stream.configure(
-      source: "PLAYLIST_BASE/\(name)/master.m3u8", flags: best ? 4 | (1 << 11) : 4, fit: 2,
+      source: "PLAYLIST_BASE/\(name)/master.m3u8", flags: flags, fit: 2,
       label: "", viewport: (viewport, scale))
     let next = stream.player!
     let until = Date().addingTimeInterval(15)
@@ -157,13 +158,19 @@ import AVKit
   #if os(iOS)
     let other = SessionView()
     let sibling = SceneVideoView(frame: .zero)
-    shareVideoRates(sibling, other)
-    precondition(VideoRates.of(sibling) !== rates)
-    precondition(VideoRates.of(sibling) === VideoRates.of(other))
+    let neighbor = SceneVideoView(frame: .zero)
+  #else
+    let other = SessionView(planData: Data(), startURL: "", frame: .zero)
+    let sibling = SceneVideoView(nodeId: 1)
+    let neighbor = SceneVideoView(nodeId: 2)
   #endif
+  shareVideoRates(sibling, other)
+  shareVideoRates(neighbor, other)
+  let shared = VideoRates.of(sibling)!
+  precondition(shared !== rates && shared === VideoRates.of(neighbor))
   func budget() -> Double? { rates.budget(at: ProcessInfo.processInfo.systemUptime) }
   precondition(budget() == nil)
-  play("limited", best: true)
+  play("limited", best: true, loop: true)
   waitFor("slow transfer") { budget() != nil }
   play("second", best: true)
   waitFor("fast transfer") { (budget() ?? 0) >= 6_000_000 }

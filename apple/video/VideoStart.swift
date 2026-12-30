@@ -48,6 +48,7 @@ private final class VideoStartQueue: AVQueuePlayer, AVAssetResourceLoaderDelegat
   var address: URL?
   var master = Data()
   var preparation: Task<Void, Never>?
+  private var firstItem: NSKeyValueObservation?
   private var logEntry: NSObjectProtocol?
   var route: NSKeyValueObservation?
 
@@ -57,11 +58,29 @@ private final class VideoStartQueue: AVQueuePlayer, AVAssetResourceLoaderDelegat
   }
 
   func stopMeasuring() {
+    firstItem = nil
     if let logEntry { NotificationCenter.default.removeObserver(logEntry) }
     logEntry = nil
   }
 
-  @MainActor func measure(_ item: AVPlayerItem, _ rates: VideoRates) {
+  // A looper can enqueue its first replica after installation returns.
+  @MainActor func measureFirstItem(_ rates: VideoRates) {
+    firstItem = observe(\.currentItem, options: [.new]) { [weak self] _, change in
+      let item = change.newValue ?? nil
+      DispatchQueue.main.async {
+        guard let self, self.firstItem != nil else { return }
+        guard self.logEntry == nil, let item, self.currentItem === item,
+          item.startsOnFirstEligibleVariant
+        else {
+          self.stopMeasuring()
+          return
+        }
+        self.measure(item, rates)
+      }
+    }
+  }
+
+  @MainActor private func measure(_ item: AVPlayerItem, _ rates: VideoRates) {
     logEntry = NotificationCenter.default.addObserver(
       forName: .AVPlayerItemNewAccessLogEntry, object: item, queue: nil
     ) { [weak self, weak item] _ in
@@ -155,8 +174,8 @@ func cancelVideoStart(_ player: AVQueuePlayer?) {
         view.resumeOrdinaryVideo()
       }
     }
+    if let rates { queue.measureFirstItem(rates) }
     install(item)
-    if let rates, let current = queue.currentItem { queue.measure(current, rates) }
   }
   return queue
 }
@@ -210,7 +229,11 @@ func videoMaster(_ url: URL, budget: Double? = nil) async throws -> Data? {
       header.append(tag)
       continue
     }
-    let attributes = tag.dropFirst("#EXT-X-STREAM-INF:".count).split(separator: ",")
+    var quoted = false
+    let attributes = tag.dropFirst("#EXT-X-STREAM-INF:".count).split { character in
+      if character == "\"" { quoted.toggle() }
+      return character == "," && !quoted
+    }.map { $0.trimmingCharacters(in: .whitespaces) }
     guard tag.hasPrefix("#EXT-X-STREAM-INF:"), !tag.contains("AUDIO="),
       !tag.contains("VIDEO="), !tag.contains("SUBTITLES="),
       let field = attributes.first(where: { $0.hasPrefix("RESOLUTION=") }),
