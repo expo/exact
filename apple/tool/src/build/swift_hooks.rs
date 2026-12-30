@@ -884,6 +884,44 @@ impl SwiftHooks {
             || self.native_callback_acceptance
     }
 
+    pub(super) fn emit_pointer_stubs(&self, out: &mut String) {
+        out.when(
+            self.pointer_events && !self.touch_facts,
+            r#"
+@MainActor struct TouchFacts {
+  @inline(__always) func sample(_: UITouch, _: CGPoint, _: CGPoint, _: Bool, on _: UIGestureRecognizer) {}
+  @inline(__always) static func locks(_: UIKeyModifierFlags) -> Int { 0 }
+  @inline(__always) func value(_ point: String, _: Bool) -> String { point }
+}
+"#,
+        );
+        out.when(
+            self.context_events && !self.touch_facts,
+            r#"
+@MainActor struct MenuFacts {
+  @inline(__always) func sample(_: UITouch) {}
+  @inline(__always) func forView(_: UIView, observedBy _: UIGestureRecognizer) -> Self { self }
+  @inline(__always) func flags(_: UIKeyModifierFlags, _ flags: Int) -> Int { flags }
+  @inline(__always) func value(_ point: String) -> String { point }
+}
+"#,
+        );
+        out.when(
+            self.pointer_events && !self.pointer_samples,
+            r#"
+@MainActor struct PointerSamples {
+  @inline(__always) static func location(_ touch: UITouch, in view: UIView?) -> CGPoint {
+    touch.location(in: view)
+  }
+  @inline(__always) static func history(_: UIEvent, _: UITouch) -> [UITouch]? { nil }
+  @inline(__always) var full: Bool { false }
+  @inline(__always) func append(_: CGPoint, _: UITouch) {}
+  @inline(__always) func take() -> String { "" }
+}
+"#,
+        );
+    }
+
     pub(super) fn emit(&self, out: &mut String) {
         out.reserve(8192);
         self.emit_scroll_links(out);
@@ -1021,41 +1059,7 @@ struct HistoryPop {
             self.sdui => ["typealias ExactSduiHostRef = ExactSduiSessionBridge\n"]
                 else "typealias ExactSduiHostRef = Void\n";
         }
-        out.when(
-            self.pointer_events && !self.touch_facts,
-            r#"
-@MainActor struct TouchFacts {
-  @inline(__always) func sample(_: UITouch, _: UIEvent, _: CGPoint, _: CGPoint, _: Bool, on _: UIGestureRecognizer) {}
-  @inline(__always) func flags(_ device: Int) -> Int { device }
-  @inline(__always) func value(_ point: String, _: Bool) -> String { point }
-}
-"#,
-        );
-        out.when(
-            self.context_events && !self.touch_facts,
-            r#"
-@MainActor struct MenuFacts {
-  @inline(__always) func sample(_: UITouch) {}
-  @inline(__always) func forView(_: UIView, observedBy _: UIGestureRecognizer) -> Self { self }
-  @inline(__always) func flags(_: UIKeyModifierFlags, _ flags: Int) -> Int { flags }
-  @inline(__always) func value(_ point: String) -> String { point }
-}
-"#,
-        );
-        out.when(
-            self.pointer_events && !self.pointer_samples,
-            r#"
-@MainActor struct PointerSamples {
-  @inline(__always) static func location(_ touch: UITouch, in view: UIView?) -> CGPoint {
-    touch.location(in: view)
-  }
-  @inline(__always) static func history(_: UIEvent, _: UITouch) -> [UITouch]? { nil }
-  @inline(__always) var full: Bool { false }
-  @inline(__always) func append(_: CGPoint, _: UITouch) {}
-  @inline(__always) func take() -> String { "" }
-}
-"#,
-        );
+        self.emit_pointer_stubs(out);
         out.when(!self.pointer_events, "@inline(__always) func applyPointer(_: SessionView, _: Snapshot, _: UIView, _: UInt32, _: Bool) {}\n");
         out.when(self.shaders, "@MainActor func isShaderCanvas(_ view: UIView) -> Bool { (view as? SurfaceView)?.isShader == true }\n");
         out.push_str("extension SessionView {\n");

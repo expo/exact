@@ -2748,6 +2748,20 @@ On macOS and Windows, the same pattern works with the mouse. If the window loses
 
 On iOS, a button, box, range or text follows the first contact until it lifts or UIKit cancels it. Each new contact gets a new `pointerId`. A finger reports `"touch"`, Apple Pencil reports `"pen"` and a trackpad reports `"mouse"`. Moves report the last point of the frame. A scroll or a sheet that takes the touch cancels the hold without a `press`. Set `touch-action="none"` on the element to keep the page still while drawing.
 
+With a hardware keyboard on iOS, read `e.shiftKey`, `e.ctrlKey`, `e.altKey` (Option) or `e.metaKey` (Command) on the pointer event. To choose what a drag does when it starts, read the key on `pointerdown`. To let the user change modes during the drag, read it again on `pointermove` or `pointerup`.
+
+```contract
+component App:
+  state mode = "Ready"
+  action start(e: PointerEvent):
+    mode = e.shiftKey ? "Extend selection" : "Select card"
+  view:
+    column:
+      box height=100 pointerdown=start:
+        text "Card"
+      text mode
+```
+
 On iOS, read `e.target` on the press to remember which part of a card the finger touched. On the word “Drag” this gives `"handle"`. Once the card captures the drag, the target is `"card"`. Add the movement of the lift too, since the finger can move between the last frame and the lift.
 
 ```contract
