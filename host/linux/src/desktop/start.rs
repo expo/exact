@@ -297,6 +297,7 @@ pub(super) fn show_providers(
         views,
         editors,
     } = connect(&app, &plan, linked)?;
+    calls.install_decoders(&mut app.images);
     let module_commands = api::module_commands(&app, &plan);
     if module_commands && !cfg!(feature = "commands") {
         return Err("Linux module presenter lacks the required window commands".into());

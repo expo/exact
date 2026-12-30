@@ -368,6 +368,40 @@ component App:
 
 The file can be a PNG, a JPEG or a still WebP of up to 32 MiB, 16 megapixels and 8192 pixels on a side, or a [HEIC or AVIF photo](#show-heic-and-avif-photos) within the limits of a packaged one. All pictures in a window share 16 megapixels, and one that gives way to another counts until the other is there. Save small copies for a grid, and pictures of up to 8 megapixels for a viewer. Finish writing the file before you answer, and give each new picture a new name, because the page does not notice a change under the same name. When a file is missing or too large, the `error` action runs and `exact dev linux` prints the reason.
 
+**Use your own decoder on Linux.** If the computer cannot read a format, the Rust provider can decode the original file directly. For example, a photo library can save a decrypted HEIC under `data_dir()` and return its address. Linux tries the installed codec first. The module can then use a crate to read the photo without writing a second file as PNG.
+
+Here is a small format to try with the page above. Every file contains the three bytes `DOT` and describes a blue picture of 4000 by 3000 pixels. Put this in `modules/snapshots/rust/lib.rs` and set the image’s `width=100 height=100`.
+
+```rust
+use super::api::{Context, Operations, StillArgs, picture::{ImageDecoder, Srgb}};
+
+#[derive(Default)]
+pub struct Provider;
+
+impl Operations for Provider {
+    fn still(&mut self, context: &Context, _: StillArgs) -> Result<String, String> {
+        let dir = context.data_dir()?;
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("blue.dot"), b"DOT").map_err(|e| e.to_string())?;
+        Ok("app:/data/modules/snapshots/blue.dot".into())
+    }
+
+    const IMAGE_DECODER: Option<ImageDecoder> = Some(|file, (width, height)| {
+        if file != b"DOT" {
+            return None;
+        }
+        let width = width.clamp(1, 4000);
+        let height = height.clamp(1, 3000);
+        let rgba = [0, 0, 255, 255].repeat((width * height) as usize);
+        Some(Ok(Srgb { natural: (4000, 3000), width, height, rgba }))
+    });
+}
+```
+
+The worker calls the decoder only for files under this module’s folder after a call has opened the module. Return `None` for an unknown signature and `Some(Err(reason))` for a damaged still. A panic or a wrong buffer length also runs the image’s `error` action.
+
+The target is the box in device pixels, or `u32::MAX` on both axes for original size. Return the whole upright picture, with four bytes per pixel in RGBA order, straight alpha and sRGB colour, top row first. Give the original upright dimensions in `natural` so that fit and layout use the right proportions. Two images of the same address share the first result. The example uses 40,000 bytes of the window’s pixel budget.
+
 ## Show HEIC and AVIF photos
 
 An `image` can show a HEIC or AVIF still from the web, from the app's package or from a file that the person chose in a file input. GTK decodes it with what is installed on the computer.

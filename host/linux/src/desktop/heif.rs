@@ -43,6 +43,8 @@ pub(super) struct Load {
     /// The device pixels that a large JPEG has to cover.
     pub cover: (u32, u32),
     pub codec: Codec,
+    #[cfg(feature = "providers")]
+    pub decoder: Option<api::providers::Decoder>,
     pub events: Sender<Action>,
 }
 
@@ -68,6 +70,10 @@ impl Load {
 
     fn decode(self, bytes: Option<Arc<Vec<u8>>>, edge: u16) {
         let read = bytes.is_some();
+        #[cfg(feature = "providers")]
+        let fallback = self
+            .decoder
+            .and_then(|decode| bytes.clone().map(|file| (decode, file)));
         let image = match bytes {
             Some(bytes) if api::heif(&bytes) => match api::heif_fits(&bytes) {
                 Ok(()) => {
@@ -104,6 +110,20 @@ impl Load {
                 }
             }
             None => Loaded::failed(),
+        };
+        #[cfg(feature = "providers")]
+        let image = match (fallback, &image) {
+            (Some((decode, bytes)), Loaded::Failed(_) | Loaded::Undecoded(_))
+                if api::providers::Saved::accepts(&bytes) =>
+            {
+                let _guard = self.codec.0.lock().unwrap_or_else(PoisonError::into_inner);
+                match decode(&bytes, self.cover) {
+                    Some(Ok((raster, natural))) => Loaded::Ready(raster, natural, None),
+                    Some(Err(error)) => Loaded::Failed(error),
+                    None => image,
+                }
+            }
+            _ => image,
         };
         if let (true, Loaded::Failed(error) | Loaded::Undecoded(error)) = (read, &image) {
             // What follows the address can be a secret.

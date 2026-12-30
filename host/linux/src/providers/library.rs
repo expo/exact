@@ -82,7 +82,12 @@ impl Service for Library {
                     self.path.display()
                 )
             };
-            self.module = Some(module.ok_or_else(refused)?);
+            let module = module.ok_or_else(refused)?;
+            #[cfg(feature = "providers")]
+            if let Some(folders) = &context.folders {
+                *folders.decoder.lock().unwrap() = module.interface.decode;
+            }
+            self.module = Some(module);
         }
         let module = self.module.as_mut().ok_or("the module is not open")?;
         module.call(context, operation, args, self.window)
@@ -321,5 +326,86 @@ fn entry(path: &Path) -> Result<Entry, String> {
             return Err(Error::last_os_error().to_string());
         }
         Ok(std::mem::transmute::<*mut c_void, Entry>(entry))
+    }
+}
+
+#[cfg(feature = "providers")]
+pub(super) use interface::Decode;
+
+#[cfg(feature = "providers")]
+impl super::Services {
+    pub(crate) fn install_decoders(&self, images: &mut exact_linux_api::Images) {
+        let Some(files) = &mut images.folder else {
+            return;
+        };
+        for export in self.gate.exports.values() {
+            let Ok(slug) = exact_module_schema::local::slug(&export.package) else {
+                continue;
+            };
+            let Some(folders) = &export.folders else {
+                continue;
+            };
+            files.decoders.entry(slug.into()).or_insert_with(|| {
+                let folders = Arc::downgrade(folders);
+                Arc::new(move |bytes, cover| {
+                    let decode = (*folders.upgrade()?.decoder.lock().unwrap())?;
+                    picture(decode, bytes, cover)
+                })
+            });
+        }
+    }
+}
+
+#[cfg(feature = "providers")]
+fn picture(
+    decode: Decode,
+    bytes: &[u8],
+    cover: (u32, u32),
+) -> Option<Result<(exact_linux_api::Raster, (u32, u32)), String>> {
+    use exact_linux_api::{own_dimensions, Raster};
+    type Answer = Option<Result<(Raster, (u32, u32)), String>>;
+    unsafe extern "C" fn give(
+        owner: *mut c_void,
+        w: u32,
+        h: u32,
+        width: u32,
+        height: u32,
+        rgba: *const u8,
+        len: usize,
+    ) {
+        let pixels = || {
+            own_dimensions(w, h)?;
+            own_dimensions(width, height)?;
+            if width > w || height > h || len != (width * height * 4) as usize {
+                return Err("the module returned the wrong size for its picture".into());
+            }
+            // SAFETY: the module lends its Vec only until give returns.
+            let rgba = unsafe { std::slice::from_raw_parts(rgba, len) }.to_vec();
+            Ok((
+                Raster {
+                    width,
+                    height,
+                    rgba,
+                },
+                (w, h),
+            ))
+        };
+        unsafe { *owner.cast::<Answer>() = Some(pixels()) };
+    }
+    let mut answer: Answer = None;
+    // SAFETY: both the input and the answer live across the synchronous call.
+    if unsafe {
+        decode(
+            bytes.as_ptr(),
+            bytes.len(),
+            cover.0,
+            cover.1,
+            (&raw mut answer).cast(),
+            give,
+        )
+    } {
+        answer
+    } else {
+        Some(Err("the module could not decode this picture".into()))
     }
 }

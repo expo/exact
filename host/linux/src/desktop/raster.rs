@@ -527,6 +527,13 @@ impl Cache {
                 source: key.to_owned(),
                 serial,
                 cover: grown.unwrap_or(cover),
+                #[cfg(feature = "providers")]
+                decoder: self
+                    .opening
+                    .inputs
+                    .folder
+                    .as_ref()
+                    .and_then(|files| files.decoder(url)),
                 codec: self.codec.clone(),
                 events: self.events.clone(),
             };
@@ -564,7 +571,7 @@ impl Cache {
             });
             #[cfg(feature = "providers")]
             let held = held.or_else(|| {
-                let folder = self.opening.inputs.folder.clone()?;
+                let folder = self.opening.inputs.folder.as_ref()?.root.clone();
                 let source = api::own_file(url).then(|| url.to_owned())?;
                 let read = move || {
                     let file = saved(&folder, &source);

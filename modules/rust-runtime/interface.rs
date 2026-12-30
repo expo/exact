@@ -3,7 +3,7 @@
 use std::{ffi::c_void, slice, str, sync::atomic::AtomicBool};
 
 /// Changes with anything below. A program refuses a library that has another.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// The library exports one function, `exact_module`, which gives this.
 #[repr(C)]
@@ -16,6 +16,7 @@ pub struct Interface {
     /// Runs one operation and calls `reply` once before it returns. The program does not read that
     /// answer after a call of `later`.
     pub call: unsafe extern "C" fn(module: *mut c_void, call: *const Call),
+    pub decode: Option<Decode>,
     pub close: unsafe extern "C" fn(module: *mut c_void),
 }
 
@@ -36,6 +37,27 @@ pub struct Call {
     /// The app's window or null, from any thread. Only the program of a Windows app has it.
     pub window: Option<Window>,
 }
+
+/// Both byte slices live only for their call. A decoder that recognizes the
+/// file answers once with upright sRGB pixels, or returns false on failure.
+/// A true return without an answer leaves the original host error in place.
+pub type Decode = unsafe extern "C" fn(
+    bytes: *const u8,
+    length: usize,
+    width: u32,
+    height: u32,
+    owner: *mut c_void,
+    give: Pixels,
+) -> bool;
+pub type Pixels = unsafe extern "C" fn(
+    owner: *mut c_void,
+    original_width: u32,
+    original_height: u32,
+    width: u32,
+    height: u32,
+    rgba: *const u8,
+    length: usize,
+);
 
 pub type Window = extern "C" fn() -> *mut c_void;
 
