@@ -541,6 +541,16 @@ book! {
         }
     }
 
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    fn send_count(&self) -> u64 {
+        self.sent
+    }
+
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    fn sends_pending(&self, after: u64, through: u64) -> bool {
+        self.mutations.iter().any(|row| row.sends_pending(after, through))
+    }
+
     /// The ticket of the next request.
     fn next_ticket(&self) -> u64 {
         self.next

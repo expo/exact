@@ -108,11 +108,18 @@ component Drawer:
 - On Linux both need plain boxes between the element and the hidden box. A button, a list, a scroller or a hint hides all of its content at once, and `exact check linux` refuses `visibility="visible"` in one that can be hidden: write `"unset"` there, or put the element beside the hidden one. It also refuses `visibility` on three elements. Close a `dialog`, or hide a box inside it. Set the `fill` and the `stroke` of a shape inside an `svg` to `"none"`. Put text inside a paragraph under an `if`, or give it `color="transparent"` to keep its room; a screen reader still reads transparent text. A sticky box, a row that a drag reorders, an `svg` and a box with a `gesture` take `visibility`, but no transition of it.
 - An open popover hides with the box around it, and by its own `visibility`. A menu stays open while it is hidden: Escape or a press outside closes it. Escape also reaches what is behind a hidden hint. The arrow keys of a menu go past an item that is hidden. A dialog that `showModal` opens shows, also from inside a hidden box.
 
-On Android a canvas panel can hide and show immediately. Keep the same state and action as in the drawer above and use this panel in place of the moving one.
+On Android a canvas panel can hide and show, but at once and without a transition:
 
 ```contract
-column visibility=(open ? "visible" : "hidden"):
-  button "Settings" press=toggle
+component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column gap=12:
+      button "Menu" press=toggle
+      column visibility=(open ? "visible" : "hidden"):
+        button "Settings" press=toggle
 ```
 
 Android hides the whole panel together. On Android canvas boxes, `collapse` keeps the same space as `hidden`. Use `visibility="unset"` on a child that should hide with it. Put a child that stays visible, a native view, a field or a canvas with a `surface` outside the panel. Apply `visibility` to a whole paragraph. To remove a single run, use an `if`. Android refuses delays and keyframes of `visibility`.

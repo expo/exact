@@ -1,5 +1,18 @@
 import UIKit
 
+@MainActor func wakeSession(start: Bool = false) -> SessionView? {
+  guard let app = UIApplication.shared.delegate as? AppDelegate else { return nil }
+  let scenes = UIApplication.shared.connectedScenes.compactMap { $0.delegate as? SceneDelegate }
+  guard scenes.count <= 1 else { return nil }
+  if let pending = app.pendingSession { return pending }
+  let window = scenes.first?.window
+  // UIKit can connect a background scene without laying out its first window.
+  if let screen = window?.rootViewController as? ScreenController, !screen.sessions.isEmpty {
+    return screen.soleSession
+  }
+  return start ? app.windowlessSession() : nil
+}
+
 extension AppDelegate {
   private var pendingKey: UnsafeRawPointer {
     unsafeBitCast(SessionView.self, to: UnsafeRawPointer.self)

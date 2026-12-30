@@ -89,6 +89,10 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             plan.piece == "account-origin" && plan.localized,
             "exact_wall_clock",
         ),
+        (
+            plan.piece == "account-origin" && (plan.screen_turn || plan.glass_availability),
+            "exact_account_display",
+        ),
         (plan.appkit_host && plan.development, "exact_names_issuers"),
         (plan.root_settings, "exact_root_settings"),
         (plan.restoration_state, "exact_restoration_state"),
@@ -258,6 +262,7 @@ pub(super) fn account_archive<'a>(
     hooks: &swift_hooks::SwiftHooks,
 ) -> delivery::AccountArchive<'a> {
     delivery::AccountArchive {
+        opening_display: hooks.owner.insets.opening_display,
         app_socket: hooks.app_socket,
         restoration_state: hooks.state_only_scene,
         catalogue,

@@ -385,7 +385,9 @@ pub(crate) fn saved_suggestions_refusal(plan: &Plan, target: &str) -> Option<Com
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
     let clicks = local::notification_clicks(plan);
     let actions = local::reminds_with(plan, local::REMINDER_ACTIONS);
-    let message = if actions && !matches!(target, "ios" | "macos") {
+    let message = if local::push_messages(plan) && target != "ios" {
+        local::PUSH_MESSAGE_REFUSAL.into()
+    } else if actions && !matches!(target, "ios" | "macos") {
         format!("Remove actions from scheduleLocal on {target}. Only iOS and macOS support local reminder buttons.")
     } else if actions && !clicks {
         "Bind notificationclick on the root to receive scheduleLocal actions.".into()

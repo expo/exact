@@ -732,6 +732,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             && !is_resident
             && origin.is_none()
             && !main_thread_host
+            && !own.config.uikit.push_wakes
             && !flags.nav_chrome
             && !own.config.confirm_leave
             && !owner.element_scroll
