@@ -331,6 +331,23 @@ internal fun testReadingRowAfterResize() {
     requireHybridEquals(0f, scene.nodes.getValue(1).scrollY, "the start stays at the start")
 }
 
+internal fun testReadingRowArrival() {
+    for (columns in 0..1) {
+        val scene = SceneState()
+        val inset = columns * 12f
+        scene.readingLayout(320f, whole = true, columns = columns, removed = 2)
+        val list = scene.nodes.getValue(1)
+        list.scrollY = 787f + inset
+        scene.readingLayout(320f, columns = columns)
+        requireHybridEquals(807f + inset, list.scrollY, "a row that arrives above the reader")
+        scene.readingLayout(320f, columns = columns, removed = 2)
+        requireHybridEquals(787f + inset, list.scrollY, "a row that leaves above the reader")
+        list.scrollY = 0f
+        scene.readingLayout(320f, columns = columns)
+        requireHybridEquals(0f, list.scrollY, "a reader at the start sees the new row")
+    }
+}
+
 internal fun testReadingRowInColumns() {
     // Duo Lab puts the items in a column and the document paragraphs one level deeper.
     for (columns in 1..2) {

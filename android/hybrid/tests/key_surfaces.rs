@@ -424,3 +424,114 @@ fn a_canvas_and_a_box_hear_the_focus_like_a_field() {
     let log = &scene.nodes[&scene.by_test_id("log").unwrap()].text;
     assert_eq!(log, "box<none in box>screen screen<box in screen>none ");
 }
+
+#[cfg(exact_focus_groups)]
+#[test]
+fn a_listener_outside_a_vertical_toolbar_hears_the_source() {
+    let (mut session, mut scene) = open(
+        r#"component App:
+  state log = ""
+  action hear(k: string):
+    log = log + k
+  action clear:
+    log = ""
+  view:
+    column keydown=hear testId="outside":
+      column role="toolbar" aria-label="Format" aria-orientation="vertical" testId="tools":
+        button "Bold" testId="bold" press=clear
+        button "Italic" testId="italic" keyup=hear press=clear
+      text log testId="log"
+"#,
+    );
+    let flags = |name| scene.nodes[&scene.any_by_test_id(name)[0]].flags;
+    assert_ne!(flags("outside") & (1 << 5), 0);
+    assert_eq!(flags("tools") & (1 << 5), 0);
+    assert_ne!(flags("tools") & (1 << 17), 0);
+    assert_ne!(flags("italic") & (1 << 17), 0);
+    assert_eq!(
+        key(
+            &mut session,
+            &mut scene,
+            "italic",
+            "ArrowUp\nArrowUp\nfalse\nfalse\nup"
+        ),
+        "ArrowUp"
+    );
+    assert_eq!(
+        key(
+            &mut session,
+            &mut scene,
+            "bold",
+            "ArrowDown\nArrowDown\nfalse\nfalse"
+        ),
+        "ArrowDown"
+    );
+}
+
+#[cfg(exact_focus_groups)]
+#[test]
+fn a_nested_group_ends_toolbar_routing() {
+    for role in ["dialog", "menu", "radiogroup"] {
+        let (mut session, mut scene) = open(&format!(
+            r#"component App:
+  state log = ""
+  action hear(k: string):
+    log = log + k
+  view:
+    column keydown=hear:
+      row role="toolbar" aria-label="Format":
+        column role="{role}" aria-label="Choose":
+          button "Bold" testId="bold" press=hear("Bold")
+      text log testId="log"
+"#
+        ));
+        assert_eq!(
+            key(&mut session, &mut scene, "bold", "a\nKeyA\nfalse\nfalse"),
+            "",
+            "{role}"
+        );
+    }
+}
+
+#[cfg(exact_focus_groups)]
+#[test]
+fn a_toolbar_button_can_cancel_navigation_and_activation() {
+    for index in ["", "tabindex=0"] {
+        check_button_keys(index);
+    }
+}
+
+#[cfg(exact_focus_groups)]
+fn check_button_keys(index: &str) {
+    let (mut session, scene) = open(&format!(
+        r#"component App:
+  state label = "Bold"
+  action hear(k: string):
+    if k == "ArrowRight" || k == "Enter" || k == " ":
+      preventDefault()
+  action pick:
+    label = "Selected"
+  view:
+    row role="toolbar" aria-label="Format":
+      button label testId="bold" {index} keydown=hear press=pick
+      button "Italic" press=pick
+"#
+    ));
+    let node = scene.any_by_test_id("bold")[0];
+    let flags = scene.nodes[&node].flags;
+    assert_ne!(flags & (1 << 5), 0);
+    let mut send = |key: &str| {
+        let code = if key == " " { "Space" } else { key };
+        session.key(
+            scene.revision,
+            node,
+            scene.nodes[&node].generation,
+            format!("{key}\n{code}\nfalse\nfalse"),
+            1,
+        )
+    };
+    assert!(send("ArrowRight"));
+    assert!(!send("ArrowLeft"));
+    assert!(send("Enter"));
+    assert!(send(" "));
+}
