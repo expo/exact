@@ -59,7 +59,8 @@ test "answer":
   expect fetch "https://api.example.com/meals" method GET times == 2
   expect fetch "https://api.example.com/meals" times == 1 // wrong
 test "send":
-  answer fetch "https://api.example.com/meals/" method PUT with 201 {"id":"1","title":"Kürbis"}
+  answer fetch "https://api.example.com/meals/" method PUT with 500 "another body"
+  answer fetch "https://api.example.com/meals/" body {"title":"Kürbis"} with 201 {"id":"1","title":"Kürbis"}
   tap "keep"
   expect text "saved" == "Kürbis"
   expect request PUT "https://api.example.com/meals/1" {"id":"1","title":"Kürbis"}

@@ -1,3 +1,5 @@
+//! The values that an operation body holds while it prints, across the arms of its branches.
+
 use super::*;
 
 /// The operand stack or the local bindings. Both arms of a branch share the
