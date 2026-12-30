@@ -479,7 +479,7 @@ component Sort:
       text `Sorted by ${by}`
 ```
 
-The Sort menu works on the web, iOS, macOS, Android and Linux. On iOS, the Sort button opens a native pull-down in the page body.
+The Sort menu works on the web, iOS, macOS, Android and Linux. On iOS and macOS, the Sort button opens a native pull-down in the page body.
 
 On iOS and macOS, set `-exact-menu-indicator="visible"` on a native page button that opens a `role="menu"` popover by its literal ID. A chevron follows the title and takes the button's one symbol slot. With `"hidden"` the chevron takes no space. Omit the attribute or use `"automatic"` for the platform default.
 

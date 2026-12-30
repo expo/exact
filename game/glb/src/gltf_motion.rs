@@ -13,7 +13,8 @@ use exact_game_core::math::{Pose, Quat, Vec3};
 
 type Result<T> = std::result::Result<T, Fault>;
 
-pub(crate) fn no(code: &'static str, location: &str, why: impl Into<Why>) -> Fault {
+#[doc(hidden)]
+pub fn no(code: &'static str, location: &str, why: impl Into<Why>) -> Fault {
     Fault::new(
         code,
         why.into().under(location).to_string(),
