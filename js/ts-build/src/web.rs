@@ -214,6 +214,9 @@ pub fn bundle_app_sources(
         observe(&path);
     }
     let mut snapshot = staged?;
+    if snapshot.work.convex && factory != Some(Factory::Client) {
+        return Err(bundle_error(exact_js_admit::CONVEX_NEEDS_ACTOR));
+    }
     if snapshot.work.http {
         types.insert_str(0, "/// <reference path=\"./__exact_http.d.ts\" />\n");
         let http_dts = include_str!("web-http.d.ts");

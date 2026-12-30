@@ -424,6 +424,152 @@ fn detect_refuses_multiple_compiled_files() {
     let both = detect(dir.path()).unwrap_err();
     assert!(both.contains("app.rs") && both.contains("app.c"), "{both}");
     assert!(sources(dir.path()).unwrap_err().contains("only one"));
+
+    fs::remove_file(dir.path().join("app.rs")).unwrap();
+    fs::remove_file(dir.path().join("app.c")).unwrap();
+
+    fs::write(
+        dir.path().join("app.swift"),
+        "let exactApp = exactExport(Notes.self, \"notes\")\n",
+    )
+    .unwrap();
+    assert!(detect_for(dir.path(), Host::Macos).is_ok());
+    assert!(detect_for(dir.path(), Host::Ios).is_ok());
+    assert!(detect_for(dir.path(), Host::Android)
+        .unwrap_err()
+        .contains("app.swift"));
+    assert!(detect_for(dir.path(), Host::Web)
+        .unwrap_err()
+        .contains("app.swift"));
+    for (host, name) in [(Host::Linux, "Linux"), (Host::Windows, "Windows")] {
+        let err = detect_for(dir.path(), host).unwrap_err();
+        assert!(err.contains("app.swift") && err.contains(name), "{err}");
+    }
+
+    fs::remove_file(dir.path().join("app.swift")).unwrap();
+    fs::write(
+        dir.path().join("app.kt"),
+        "val exactApp = exactExport(::Notes, \"notes\")\n",
+    )
+    .unwrap();
+    assert!(detect_for(dir.path(), Host::Android).is_ok());
+    assert!(detect_for(dir.path(), Host::Web).is_ok());
+    assert!(detect_for(dir.path(), Host::Macos)
+        .unwrap_err()
+        .contains("app.kt"));
+    assert!(detect_for(dir.path(), Host::Ios)
+        .unwrap_err()
+        .contains("app.kt"));
+    for (host, name) in [(Host::Linux, "Linux"), (Host::Windows, "Windows")] {
+        let err = detect_for(dir.path(), host).unwrap_err();
+        assert!(err.contains("app.kt") && err.contains(name), "{err}");
+    }
+    assert_eq!(
+        CrateType::StaticLib.artifact("x86_64-pc-windows-msvc"),
+        "exact_app_code.lib"
+    );
+    assert_eq!(
+        CrateType::StaticLib.artifact("x86_64-unknown-linux-gnu"),
+        "libexact_app_code.a"
+    );
+}
+
+#[test]
+fn check_desktop_refuses_unsupported_combinations_and_names_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let sources = vec!["notes".to_owned(), "addNote".to_owned()];
+    let empty_manifest = serde_json::json!({"app":{"id":"dev.exact.notes","name":"Notes"}});
+    fs::write(app.join("app.rs"), APP).unwrap();
+
+    for host in [Host::Linux, Host::Windows] {
+        let info = check_desktop(app, host, &empty_manifest, &sources, false)
+            .unwrap()
+            .unwrap();
+        assert!(info.used);
+        assert_eq!(info.owned, ["notes", "addNote"]);
+        assert!(info.script_sources.is_empty());
+
+        let coll = check_desktop(app, host, &empty_manifest, &sources, true).unwrap_err();
+        assert!(
+            coll.contains("app.rs") && coll.contains("collection"),
+            "{coll}"
+        );
+
+        fs::write(app.join("delivery.json"), "{}").unwrap();
+        let del = check_desktop(app, host, &empty_manifest, &sources, false).unwrap_err();
+        assert!(
+            del.contains("app.rs") && del.contains("delivery.json"),
+            "{del}"
+        );
+        fs::remove_file(app.join("delivery.json")).unwrap();
+
+        let rust_pkg = serde_json::json!({"rust":{"module":{"package":"notes-logic"}}});
+        let legacy = check_desktop(app, host, &rust_pkg, &sources, false).unwrap_err();
+        assert!(
+            legacy.contains("app.rs") && legacy.contains("rust.module.package"),
+            "{legacy}"
+        );
+
+        let actor = serde_json::json!({"dataActor":{"sources":["notes"]}});
+        let actor_err = check_desktop(app, host, &actor, &sources, false).unwrap_err();
+        assert!(
+            actor_err.contains("app.rs") && actor_err.contains("dataActor"),
+            "{actor_err}"
+        );
+
+        let missing = check_desktop(
+            app,
+            host,
+            &empty_manifest,
+            &["notes".to_owned(), "other".to_owned()],
+            false,
+        )
+        .unwrap_err();
+        assert!(
+            missing.contains("other") && missing.contains("app.rs"),
+            "{missing}"
+        );
+    }
+
+    // Linux document store (`host.linux.store`) is admitted when store and app.rs own disjoint
+    // sources, and refused when both claim the same source.
+    let store = serde_json::json!({
+        "host": { "linux": { "store": { "adapter": "fieldbook", "version": 1, "sources": ["listNotes"] } } }
+    });
+    let split_sources = vec!["listNotes".to_owned(), "notes".to_owned()];
+    let store_ok = check_desktop(app, Host::Linux, &store, &split_sources, false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(store_ok.owned, vec!["notes".to_owned()]);
+    assert!(store_ok.script_sources.is_empty());
+
+    let overlap_store = serde_json::json!({
+        "host": { "linux": { "store": { "adapter": "fieldbook", "version": 1, "sources": ["notes"] } } }
+    });
+    let overlap_err = check_desktop(app, Host::Linux, &overlap_store, &sources, false).unwrap_err();
+    assert!(
+        overlap_err.contains("app.rs")
+            && overlap_err.contains("host.linux.store")
+            && overlap_err.contains("notes"),
+        "{overlap_err}"
+    );
+
+    let updates = serde_json::json!({"host":{"linux":{"updates":{"url":"https://a.test"}}}});
+    let upd_err = check_desktop(app, Host::Linux, &updates, &sources, false).unwrap_err();
+    assert!(
+        upd_err.contains("app.rs") && upd_err.contains("host.linux.updates"),
+        "{upd_err}"
+    );
+
+    // Non-Rust file names app.c in every refusal.
+    fs::remove_file(app.join("app.rs")).unwrap();
+    fs::write(app.join("app.c"), APP_C).unwrap();
+    let coll_c = check_desktop(app, Host::Windows, &empty_manifest, &sources, true).unwrap_err();
+    assert!(
+        coll_c.contains("app.c") && coll_c.contains("collection"),
+        "{coll_c}"
+    );
 }
 
 #[test]

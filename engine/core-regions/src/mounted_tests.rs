@@ -31,12 +31,16 @@ fn repeated_bodies_share_steps_without_merging_distinct_programs() {
         .cache
         .borrow_mut()
         .by_hash
-        .insert(plan.code_at(b).digest(), (a.offset, a.len));
+        .insert(plan.code_at(b).digest(), span(a));
     let second = bodies.resolve(&plan, b).unwrap();
     let third = bodies.resolve(&plan, c).unwrap();
     assert!(!Rc::ptr_eq(&first, &second));
     assert!(Rc::ptr_eq(&first, &third));
     assert!(Rc::ptr_eq(&first, &bodies.resolve(&plan, a).unwrap()));
+    // The same place with another length is another body.
+    let short = Code { len: 2, ..a };
+    assert_eq!(bodies.resolve(&plan, short).unwrap().len(), 1);
+    assert_eq!(first.len(), 2);
 }
 
 #[test]

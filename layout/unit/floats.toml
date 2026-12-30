@@ -252,7 +252,7 @@ reason = "An fr factor becomes a fixed-point weight at admission. The definite s
 ["layout/grid/src/table.rs"]
 class = "style"
 reason = "The authored border spacing is copied into the computed gap. Neither is converted here."
-"set_table_tracks" = "named 1, local 1, call 1"
+"set_table_tracks" = "named 1, local 2, call 1, constant 1"
 
 ["layout/grid/src/table_columns.rs"]
 class = "distribution"

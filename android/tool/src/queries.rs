@@ -31,7 +31,7 @@ pub fn select(
         ));
     }
     let grants = contract::data_grants(app)?;
-    let mut selected = live::resource_queries(app, package, plan, origin)
+    let mut selected = live::admit(app, package, origin)
         .map_err(|why| format!("Android cannot answer {sources}. {why}"))?;
     selected.grants = grants;
     if selected.keeps_secrets() {

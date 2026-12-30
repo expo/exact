@@ -268,6 +268,18 @@ impl Product {
     }
 }
 
+/// The app source that an action of `plan` sends a mutation to.
+fn sent(plan: &exact_plan::Plan) -> Option<&str> {
+    use exact_plan::{bytecode, Opcode, StrId};
+    let bodies = plan.actions.iter().map(|a| plan.code_at(a.body));
+    let steps = bodies.flat_map(|code| bytecode::instructions_of(code).flatten());
+    let mut sends = steps.filter(|step| step.op == Opcode::Send);
+    sends.find_map(|step| {
+        let name = plan.str(StrId(step.args[1] as u32));
+        exact_core_plan::app_source_names(plan).find(|source| *source == name)
+    })
+}
+
 /// The standalone build and the simulator host use the same watch admission.
 pub fn compile(
     app: &Path,
@@ -288,7 +300,11 @@ pub fn compile(
             if let Some(line) = contract::data_grants(app)?.lines().next() {
                 return Err(format!("A watch app cannot serve `{line}` to its Rust data source. Leave out the watch app, or answer its resources without the grant."));
             }
-            exact_engine_carrier::live::resource_queries(app, package, plan, false)
+            // The watch answers inside a turn, within a limit counted from its resources.
+            if let Some(name) = sent(plan) {
+                return Err(format!("A watch app cannot send `{name}` to its Rust data source. Read it with a resource, or send it from the iPhone app."));
+            }
+            exact_engine_carrier::live::admit(app, package, false)
         },
         |plan, id| modules.select(app, plan, id),
     )

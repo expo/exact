@@ -349,3 +349,66 @@ fn an_order_decides_which_items_size_a_column() {
     ];
     check(over_both, [2, 1, 3, 0], 200., 30., at);
 }
+
+/// A card as wide as the exact share of its column. Where the column was rounded up, it holds the
+/// column if its share is less in binary32. The other column then gets its factor of what is left,
+/// as the factor is below 1 (CSS Grid 2 §12.7.1). Widths in 1/64 px, as in Chromium. Those of
+/// Firefox differ by up to 1.1/64 px.
+#[test]
+fn a_card_of_the_exact_share_can_hold_its_column() {
+    for (width, factors, [column, card], expected) in [
+        (209, [0.7, 1.2], [1, 8447], [4927, 8449]),
+        (209, [0.7, 1.2], [1, 8448], [3449, 8448]),
+        (209, [0.7, 1.2], [1, 8449], [3448, 8449]),
+        (209, [1.2, 0.7], [0, 8447], [8448, 4927]),
+        (209, [1.2, 0.7], [0, 8448], [8448, 3449]),
+        (170, [0.7, 1.], [1, 6400], [4480, 6400]),
+        (170, [0.7, 1.], [1, 6401], [3135, 6401]),
+        (300, [0.5, 1.], [1, 12800], [6400, 12800]),
+    ] {
+        let mut grid = style(Display::Grid);
+        grid.size[0] = px(width as f32);
+        grid.grid.columns = factors.map(fr).to_vec();
+        let mut wide = style(Display::Block);
+        wide.size = [px(card as f32 / 64.), px(4.)];
+        let mut items = [vec![], vec![]].map(|inside| node(style(Display::Block), inside));
+        items[column].2.push(node(wide, vec![]));
+        let page = node(grid, items.into());
+        for (path, layout) in [
+            ("cold", solve(&page, u32::MAX)),
+            ("general", solve(&page, 1)),
+            ("turn", solve_in_turn(&page)),
+        ] {
+            let boxes = boxes(&layout);
+            let widths = [1, 3 - column].map(|at| (boxes[at][2] * 64.) as i32);
+            assert_eq!(
+                widths, expected,
+                "{path}: {factors:?} in {width} px, {card}"
+            );
+        }
+    }
+}
+
+/// Three columns of `1.1fr`, each of a share of 5037/64 px. In binary32 it is less, so a square as
+/// wide as its column holds that, and the first column loses 1/64 px. As in Chromium.
+#[test]
+fn a_square_of_the_exact_share_holds_its_column() {
+    let share = 5037. / 64.;
+    let mut grid = style(Display::Grid);
+    grid.size[0] = px(3. * share);
+    grid.grid.columns = vec![fr(1.1); 3];
+    let mut low = style(Display::Block);
+    low.size[1] = px(12.);
+    let mut square = style(Display::Block);
+    square.size[0] = LengthValue::Percent(1.);
+    square.aspect_ratio = Some(AspectRatio::new(1., 1.));
+    let first = share - 1. / 64.;
+    assert_boxes(
+        node(grid, vec![node(low, vec![]), node(square, vec![])]),
+        &[
+            [0., 0., 3. * share, share],
+            [0., 0., first, 12.],
+            [first, 0., share, share],
+        ],
+    );
+}
