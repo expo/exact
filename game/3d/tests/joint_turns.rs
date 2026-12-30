@@ -434,7 +434,7 @@ fn an_edit_of_a_tick_already_drawn_mixes_from_the_last_tick() {
 }
 
 #[test]
-fn a_restored_turn_is_a_cut() {
+fn a_rolled_back_turn_is_a_cut() {
     let mut run = Run::new(Control {
         shoulder: 0.2,
         ..listed()
@@ -443,8 +443,11 @@ fn a_restored_turn_is_a_cut() {
     let first = run.sim.checkpoint();
     run.change(|c| c.shoulder = 0.6);
     run.is(0.0, [0.2; 2]);
+    // A rollback runs its ticks again before the next present.
     run.sim.restore(&first).unwrap();
-    run.change(|c| c.shoulder = 0.9);
+    run.sim.edit(|w| w.resource_mut::<Control>().shoulder = 0.9);
+    run.sim.step(1);
+    run.advance(0);
     for phase in [0.0, 0.5, 1.0] {
         run.is(phase, [0.9; 2]);
     }

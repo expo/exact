@@ -165,7 +165,7 @@ const cases = [
     [layer, 'if before.is_some_and(', 'if false && before.is_some_and(']],
   ['turn-edit-cut', ['joint_turns', 'an_edit_of_a_tick_already_drawn_mixes_from_the_last_tick', false],
     [layer, ' || matches!(row.before, Before::Same)', '']],
-  ['turn-restored', ['joint_turns', 'a_restored_turn_is_a_cut', false],
+  ['turn-restored', ['joint_turns', 'a_rolled_back_turn_is_a_cut', false],
     [layer, 'if restart || tick < row.tick {', 'if tick < row.tick {']],
   ['turn-stale-node', ['joint_turns', 'a_replaced_model_finds_the_names_again', false],
     [layer, 'if !kept {', 'if false {']],
