@@ -497,6 +497,13 @@ pub fn refuses_condition(plan: &Plan, site: crate::AdmissionSite) -> bool {
         && !scalar_choice::<ROTATION_GUARDS>(plan, plan.node(node).arm, &b, true, false)
 }
 
+pub fn uikit_carries(plan: &Plan, binding: &BindingsRow) -> bool {
+    if binding.is_style(StyleId::Transition) {
+        return transition_supported(plan, binding, AdmissionHost::UIKit, css_declaration);
+    }
+    carries(plan, binding)
+}
+
 pub fn carries(plan: &Plan, binding: &BindingsRow) -> bool {
     binding.kind == BindingKind::Style
         && (binding.id == StyleId::Scale as u16

@@ -363,13 +363,14 @@ fn android_visibility_uses_the_last_matching_time() {
             let refusal = crate::android_presenter_refusals(&plan)
                 .find(|r| r.key == "host.android.transition.visibility")
                 .unwrap();
+            assert!(
+                !refusal.repair.starts_with("Replace `all`"),
+                "{}",
+                refusal.repair
+            );
             assert!(refusal.repair.contains("after"), "{}", refusal.repair);
             if tail == "all 600ms" {
-                assert!(
-                    refusal.repair.contains("Replace `all`"),
-                    "{}",
-                    refusal.repair
-                );
+                assert!(refusal.repair.contains("`all`"), "{}", refusal.repair);
             }
         }
     }
@@ -400,4 +401,17 @@ fn android_immediate_visibility_does_not_extend_apple_transitions() {
             ["visibility"]
         );
     }
+}
+
+#[test]
+fn android_checks_the_easing_of_cancelled_visibility_before_playing_a_slide() {
+    let plan = contract::compile(
+        r#"component Drawer:
+  view:
+    column transition="translate 600ms, visibility 600ms steps(2), visibility 0s"
+"#,
+    )
+    .unwrap();
+    assert!(crate::android_presenter_refusals(&plan)
+        .any(|r| r.key == "host.android.transition.translate" && r.repair.contains("easing")));
 }
