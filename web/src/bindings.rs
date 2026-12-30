@@ -309,7 +309,7 @@ pub(crate) fn compares_surface_lists(plan: &Plan) -> bool {
         {
             return false;
         }
-        let mut reads = vec![row.subject, row.key];
+        let mut reads = vec![row.key];
         for arm in row.arms.iter() {
             reads.extend(codes(plan, None, Some(arm)).0);
         }
@@ -534,7 +534,7 @@ fn prepare_value(
     if crate::binding_elide::elide_value_binding(plan, code, scope, census.development)? {
         return Ok(ValueBinding::plain(value));
     }
-    let inputs = crate::derive::binding_inputs(plan, code, scope)?;
+    let inputs = crate::derive::printed_inputs(plan, code, scope)?;
     Ok(ValueBinding {
         js: value,
         cache: Some((id, inputs)),
