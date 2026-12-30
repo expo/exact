@@ -816,6 +816,7 @@ pub fn target_archive(plan: &CoreArchivePlan) -> Result<PathBuf> {
 
 #[derive(Clone, Copy)]
 pub(super) struct AccountArchive<'a> {
+    pub opening_display: bool,
     pub app_socket: bool,
     pub restoration_state: bool,
     pub catalogue: &'a str,
@@ -902,6 +903,7 @@ fn archive_variant(
         (account.is_some_and(|a| a.focus_pairs), "-focus-pairs"),
         (account.is_some_and(|a| a.list_rotors), "-list-rotors"),
         (account.is_some_and(|a| a.window_rotors), "-window-rotors"),
+        (account.is_some_and(|a| a.opening_display), "-display"),
         (account.is_some_and(|a| a.route_motion), "-route-motion"),
         (
             account.is_some_and(|a| a.access_disabled),
@@ -1061,6 +1063,7 @@ fn archive_variant(
             (account.access_options, "exact_access_options"),
             (account.list_rotors, "exact_list_rotors"),
             (account.window_rotors, "exact_window_rotors"),
+            (account.opening_display, "exact_account_display"),
             (account.route_motion, "exact_route_motion"),
             (account.accessibility_actions, "exact_accessibility_actions"),
             (account.access_focus, "exact_access_focus"),

@@ -54,7 +54,7 @@ pub(super) struct WindowState {
     pub(super) back_to_first_tab: bool,
     pub(super) webpage_origin: Option<String>,
     pub(super) intents: Vec<WindowIntent>,
-    pub(super) surface_messages: Vec<SurfaceMessage>,
+    pub(super) surface_messages: Vec<data::SurfaceCommand>,
     #[cfg(not(exact_core_no_std))]
     pub(super) app: Option<alloc::sync::Arc<app::ExactApp>>,
     #[cfg(not(exact_core_no_std))]
