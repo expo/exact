@@ -164,7 +164,7 @@ than the beta still needs that reason answered.
 
 - **`@exact/login-item`** (LLP 1172.008.000, owner waiver of 2026-12-23 for requested improvements). On macOS 13 and later, an app can offer Open at login, open Login Items in System Settings and tell whether it launched at login. On Windows the same waiver covers per-user startup for portable executables and hidden startup for tray apps.
 - **`local/face-tracking`** (LLP 1172.008.003, owner waiver of 2026-12-23 for requested improvements). The owner released on-device iOS face weights and head and eye rotations for a native avatar renderer.
-- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS, macOS, Android and the web. The owner released barcode and text recognition and face detection in still pictures in `@exact/vision` on iOS and macOS under the same waiver. Telling whose face it is stays out.
+- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS, macOS, Android and the web. The owner released barcode and text recognition and face detection in still pictures in `@exact/vision` on iOS and macOS and face detection in still pictures on Android under the same waiver. Telling whose face it is stays out.
 
 - **`@exact/shader`** (LLP 1181, owner waiver of 2026-12-23 for requested improvements). An app can draw one WGSL fragment shader in a canvas on the web and Android. The same waiver releases still and moving shaders on iOS and macOS. Textures as inputs, several passes and compute stay out.
 
@@ -421,7 +421,8 @@ than the beta still needs that reason answered.
   the app chooses. The owner released muting on iOS and macOS and still capture
   from a live `Viewfinder` on iOS, Android and the web. This includes
   `object-fit` and `zoom` on the web. The owner also released recording from
-  the live preview on both phones and the web. Muting on Android remains outside it.
+  the live preview on both phones and the web, including an attached frame
+  analyzer during Android recording. Muting on Android remains outside it.
 
 - **Mouse buttons in other apps on macOS and Windows** (LLP 1172.008.003 D1).
   The owner waiver of 2026-12-23 for requested improvements releases the
@@ -444,7 +445,9 @@ than the beta still needs that reason answered.
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.
   Under the waiver of 2026-12-23 the owner released Swift provider tests
-  and an optional development data directory for Mac providers.
+  and an optional development data directory for Mac providers. The same
+  waiver covers Swift setup in a private folder for each named preview
+  on macOS and the iOS Simulator (LLP 1258.002 D2, LLP 1199 D3).
   The owner waiver of 2026-12-23 covers simulator development with
   local Swift providers and executable reuse across compatible Contract
   edits, including providers that import one Swift library, alone or

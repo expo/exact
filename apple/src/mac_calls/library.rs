@@ -14,7 +14,7 @@ pub(super) struct Libraries {
     /// The session's own, because the thread of the other calls can end earlier.
     _wake: Arc<Wake>,
     #[cfg(exact_app_http)]
-    sender: Arc<std::sync::OnceLock<crate::url_session::Sender<()>>>,
+    http: Arc<std::sync::OnceLock<crate::library_http::Hooks>>,
 }
 
 impl Libraries {
@@ -29,11 +29,11 @@ impl Libraries {
             }),
             _wake: wake.clone(),
             #[cfg(exact_app_http)]
-            sender: Arc::default(),
+            http: Arc::default(),
         }
     }
 
-    /// An empty sibling sharing this instance's wake target and HTTP sender, used to stage
+    /// An empty sibling sharing this instance's wake target and HTTP pool hooks, used to stage
     /// installation and roll back automatically if open-time checks fail.
     pub fn sibling(&self) -> Self {
         Self {
@@ -47,7 +47,7 @@ impl Libraries {
             }),
             _wake: self._wake.clone(),
             #[cfg(exact_app_http)]
-            sender: self.sender.clone(),
+            http: self.http.clone(),
         }
     }
 
@@ -73,14 +73,14 @@ impl Libraries {
     pub unsafe fn install(&mut self, app: &AppLibraries) -> Result<(), String> {
         #[cfg(exact_app_http)]
         {
-            let sender = self.sender.clone();
+            let http = self.http.clone();
             self.inner.install(app, &abi::Platform::NONE, |grants| {
-                let sender = sender.clone();
+                let http = http.clone();
                 exact_library_session::network::Network::new(
                     grants,
-                    Arc::new(move |call| {
-                        let sender = sender.get().ok_or("the host installed no HTTP sender")?;
-                        Ok(Arc::new(sender.owned_by(call)))
+                    Arc::new(move || {
+                        let hooks = http.get().ok_or("the host installed no HTTP pool")?;
+                        hooks.open_client()
                     }),
                 )
             })
@@ -93,8 +93,8 @@ impl Libraries {
     }
 
     #[cfg(exact_app_http)]
-    pub fn send_with(&self, sender: crate::url_session::Sender<()>) {
-        let _ = self.sender.set(sender);
+    pub fn send_with(&self, hooks: crate::library_http::Hooks) {
+        let _ = self.http.set(hooks);
     }
 
     /// Asks the libraries for the calls that are theirs, and leaves the others in `calls`.

@@ -328,7 +328,7 @@ private fun Reader.shape(text: String, vararg lines: List<Glyph>, id: Int = NOTE
             0f, at * pitch, 16f, glyphs.maxOfOrNull { it.x + it.width }?.toFloat() ?: 0f, 20f,
             listOf(
                 ExglWire.GlyphRun(
-                    0, 16f.toBits(), 0, 0, if (drawn) of(glyphs, Glyph::start) else intArrayOf(),
+                    DEVICE_FACE, 16f.toBits(), 0, 0, if (drawn) of(glyphs, Glyph::start) else intArrayOf(),
                     glyphs.flatMap { listOf(it.x.toFloat(), 0f) }.toFloatArray(), FloatArray(glyphs.size) { glyphs[it].width.toFloat() },
                     of(glyphs, Glyph::start), of(glyphs, Glyph::end),
                 ),

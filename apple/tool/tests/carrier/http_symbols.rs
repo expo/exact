@@ -26,6 +26,33 @@ pub fn check(product: &Product, expected: bool) -> Result<()> {
     Ok(())
 }
 
+/// Checks whether a compiled app-code product links the pooled `LibraryHttpPool` transport
+/// (and does not pull in the `app.ts` blocking `HttpSender` / `url_session` relay).
+#[allow(dead_code)]
+pub fn check_library_http(product: &Product, expected: bool) -> Result<()> {
+    let map = ledger::product_link_map(product)?;
+    let mut pool = false;
+    let mut installer = false;
+    let mut transport = false;
+    let mut relay = false;
+    for symbol in ledger::live_symbols(&map)? {
+        let name = String::from_utf8_lossy(symbol);
+        pool |= name.contains("LibraryHttpPool");
+        installer |= name.contains("exact_library_http_install");
+        transport |= name.contains("12library_http")
+            && ledger::rust_crate(&name) == Some("exact_apple_session");
+        relay |= name.contains("HttpHop")
+            || name.contains("exact_http_sender_install")
+            || (name.contains("11url_session")
+                && ledger::rust_crate(&name) == Some("exact_apple_session"));
+    }
+    assert_eq!(pool, expected, "Swift pooled HTTP client");
+    assert_eq!(installer, expected, "Library HTTP installer");
+    assert_eq!(transport, expected, "Rust pooled Apple HTTP transport");
+    assert!(!relay, "app.rs-only product linked blocking HTTP relay");
+    Ok(())
+}
+
 /// Checks whether the product's link map contains live symbols or objects from the JavaScript
 /// engine (`exact_js_ibex`, `exact_js_api`, `ibex_*`, or the Swift/C carrier hooks).
 #[allow(dead_code)]

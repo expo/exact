@@ -44,6 +44,8 @@ mod grid_tracks;
 mod grids_in_rows;
 #[path = "edited_and_fresh/growing_columns.rs"]
 mod growing_columns;
+#[path = "edited_and_fresh/growing_items.rs"]
+mod growing_items;
 #[path = "edited_and_fresh/heights_in_grids.rs"]
 mod heights_in_grids;
 #[path = "edited_and_fresh/heights_in_rows.rs"]
@@ -90,10 +92,14 @@ mod shown_again;
 mod shown_items;
 #[path = "edited_and_fresh/shown_lines.rs"]
 mod shown_lines;
+#[path = "edited_and_fresh/shrinking_items.rs"]
+mod shrinking_items;
 #[path = "edited_and_fresh/sidebars.rs"]
 mod sidebars;
 #[path = "edited_and_fresh/sticky.rs"]
 mod sticky;
+#[path = "edited_and_fresh/stretched_columns.rs"]
+mod stretched_columns;
 #[path = "edited_and_fresh/two_roots.rs"]
 mod two_roots;
 #[path = "edited_and_fresh/unloaded_images.rs"]

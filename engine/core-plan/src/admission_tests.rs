@@ -188,7 +188,10 @@ fn a_windows_display_moves_and_reads_a_scroller() {
             native: Some(native),
             ..DYNAMIC
         };
-        assert_eq!(links.admit(&plan).unwrap().missing, Default::default());
+        let admission = links
+            .admit_on(AdmissionHost::Portable, &plan, |_, _| {})
+            .unwrap();
+        assert_eq!(admission.missing, Default::default());
     }
 }
 

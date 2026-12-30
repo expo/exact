@@ -404,6 +404,7 @@
           "swift/Sanitizer.swift",
           "swift/Write.swift",
           "swift/WriteHtml.swift",
+          "swift/WritePng.swift",
           "swift/WriteText.swift"
         ]
       },
