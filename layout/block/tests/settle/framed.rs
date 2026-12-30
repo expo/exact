@@ -2,20 +2,19 @@
 //! what they ask below the box, and the records of the fast pass around it still wait.
 use super::*;
 
-/// A word of 40, which shows outside a narrower box. Only the general solver lays that out.
+/// A word of 40, whose height in a narrower box is a range. Only the general solver lays that out.
 struct Word;
 impl MeasureLeaf for Word {
     fn natural_block_is_final(&self) -> bool {
-        true
-    }
-    fn text_can_overflow(&self) -> bool {
         true
     }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         let width = known[0].unwrap_or(px(40));
         let mut metrics = LeafMetrics::fixed([width, known[1].unwrap_or(px(16))]);
         metrics.contributions[1] = MinMaxSizes::fixed(px(16));
-        metrics.widest_line = width.max(px(40));
+        if width < px(40) {
+            metrics.contributions[1].min_content = px(8);
+        }
         Ok(metrics)
     }
 }
