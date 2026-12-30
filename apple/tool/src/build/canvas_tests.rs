@@ -847,15 +847,12 @@ fn one_library_links_caltrain_drawer_with_compiled_app_code_without_live_queries
     assert!(!with_code.contains("exact_live_queries"));
 }
 
-#[test]
-fn one_library_links_the_crate_once_for_its_drawer_and_its_queries() {
-    let app = root().join("apps/caltrain");
-    let scratch = tempfile::tempdir().unwrap();
-    let dir = scratch.path().join("app");
-    fs::create_dir_all(dir.join("logic/src")).unwrap();
-    fs::create_dir_all(dir.join("data/src")).unwrap();
+/// A crate that answers Caltrain's queries and draws its map.
+pub(in crate::build) fn write_query_crate(app: &Path) {
+    fs::create_dir_all(app.join("logic/src")).unwrap();
+    fs::create_dir_all(app.join("data/src")).unwrap();
     fs::write(
-        dir.join("logic/Cargo.toml"),
+        app.join("logic/Cargo.toml"),
         format!(
             "[package]\nname = \"caltrain-logic\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
              [lib]\ncrate-type = [\"cdylib\"]\n\
@@ -866,13 +863,13 @@ fn one_library_links_the_crate_once_for_its_drawer_and_its_queries() {
     )
     .unwrap();
     fs::write(
-        dir.join("logic/src/lib.rs"),
+        app.join("logic/src/lib.rs"),
         "exact_logic_abi::export!(caltrain_data::Caltrain, caltrain_data::Caltrain);\n\
          exact_logic_abi::export_draw!(caltrain_data::Caltrain);\n",
     )
     .unwrap();
     fs::write(
-        dir.join("data/Cargo.toml"),
+        app.join("data/Cargo.toml"),
         format!(
             "[package]\nname = \"caltrain-data\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
              [dependencies]\nexact-data-seam = {{ path = {:?} }}\n",
@@ -881,10 +878,18 @@ fn one_library_links_the_crate_once_for_its_drawer_and_its_queries() {
     )
     .unwrap();
     fs::write(
-        dir.join("data/src/lib.rs"),
+        app.join("data/src/lib.rs"),
         "pub struct Caltrain;\nimpl DataSource for Caltrain {}\n",
     )
     .unwrap();
+}
+
+#[test]
+fn one_library_links_the_crate_once_for_its_drawer_and_its_queries() {
+    let app = root().join("apps/caltrain");
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().join("app");
+    write_query_crate(&dir);
     let plan = contract::compile_path_ported_for_target(&app.join("app.contract"), "ios");
     let contract::PortCompiled::Ordinary(plan, _) = plan.unwrap() else {
         panic!("expected an ordinary plan");

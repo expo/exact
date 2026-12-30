@@ -1053,7 +1053,7 @@ fn ios_does_not_fix_impure_or_competing_duo_lab_answers() {
         )
         .replace(
             "Ok((0..40).map(|id| KeyboardRow { id: id as f64 }).collect())",
-            "{ let v = self.n.get(); self.n.set(v + 1); Ok(vec![KeyboardRow { id: f64::from(v) }]) }",
+            "{ let v = self.n.get(); self.n.set(v + 1); Ok(vec![KeyboardRow { id: f64::from(v) }].into()) }",
         );
     fs::write(app.join("app.rs"), stateful).unwrap();
     let unfolded = origin::fixed_answers(app, plan.clone()).unwrap();

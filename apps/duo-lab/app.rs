@@ -5,7 +5,7 @@
 
 #![deny(warnings)]
 
-use exact_app::Error;
+use exact_app::{Error, Table};
 use exact_types::{Block, Document, FeedRow, ImageRow, Item, KeyboardRow};
 
 exact_app::export!(DuoData: items, imageRows, document, feed, keyboardRows);
@@ -96,8 +96,8 @@ impl DuoData {
         Ok(rows)
     }
 
-    async fn image_rows(&self) -> Result<Vec<ImageRow>, Error> {
-        Ok(Vec::new())
+    async fn image_rows(&self) -> Result<Table<ImageRow>, Error> {
+        Ok(Vec::new().into())
     }
 
     async fn document(&self) -> Result<Document, Error> {
@@ -144,7 +144,7 @@ impl DuoData {
         })
     }
 
-    async fn feed(&self) -> Result<Vec<FeedRow>, Error> {
+    async fn feed(&self) -> Result<Table<FeedRow>, Error> {
         let mut next = Lcg { state: 669 };
         Ok((0..200)
             .map(|i| {
@@ -158,7 +158,7 @@ impl DuoData {
             .collect())
     }
 
-    async fn keyboard_rows(&self) -> Result<Vec<KeyboardRow>, Error> {
+    async fn keyboard_rows(&self) -> Result<Table<KeyboardRow>, Error> {
         Ok((0..40).map(|id| KeyboardRow { id: id as f64 }).collect())
     }
 }

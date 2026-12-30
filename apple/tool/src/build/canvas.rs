@@ -648,4 +648,4 @@ pub(super) fn header() -> String {
 
 #[cfg(test)]
 #[path = "canvas_tests.rs"]
-mod tests;
+pub(super) mod tests;
