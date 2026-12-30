@@ -58,10 +58,15 @@ enum Kept {
 }
 
 impl Encoded for Kept {
+    fn is_read(&self) -> bool {
+        matches!(self, Self::Bitmap(bitmap) if bitmap.is_read())
+    }
+
     fn decode(&self) -> Picture {
         match self {
             Self::Bitmap(bitmap) => {
-                Picture::from_premultiplied(bitmap.size, bitmap.pixels().into())
+                let pixels = bitmap.lend().unwrap_or_else(|| bitmap.pixels().into());
+                Picture::from_premultiplied(bitmap.size, pixels)
             }
             Self::Png(size, file) => Picture {
                 size: *size,

@@ -880,6 +880,26 @@ assert!(!animation.assets().ready(STAGE));
 
 The loop that calls `step` needs the `Renderer`, so this is for a host that owns one. A host that keeps a `Session` calls `Session::reserve`, `load_model`, `step_model` and `unload_model` instead. The web host does this for a game, and an app [loads a model with one call](WEB.md#load-a-model-into-a-running-world).
 
+If you mount a native Rust `HostedWorld`, give it the `Uploads` returned by `session.reserve` before mounting it. Use the mount’s `notices.wake()` so a request can wake a resting world. Hand the returned handle to your upload worker. For example, call `let models = world.models(uploads, notices.wake())?;` once, then `let shown = models.load_model("stage", fox.bundle()?)?;` on the worker. To clear the preview, call `models.unload_model("stage")`.
+
+The worker can call `shown.recv()` for the result. Never wait on the frame or UI thread. One request can wait for the next frame. Once the frame thread takes it, another can replace it. The receiver reports a refusal or a boolean when the world encodes the picture, before the mount presents it. Closing the world disconnects outstanding receivers. The model survives hiding and device loss while the world lives. Native Contract apps cannot yet send these requests.
+
+**A Rust app that mounts an Apple world.** Enable the `models` feature of `exact-apple-world`. In the world constructor, call `sides.install_models(&mut world, uploads)?;` before `RenderedWorld::from_hosted(world, sides, kept, at)`. This uses the Apple mount’s own wake. Once the mounted `WorldSession` is ready, give its `models()` handle to a worker. A world without places returns `None`, as does a session before it is ready or after it ends. A hidden preview waits for visibility. If the display goes silent during an upload, the mount requests another frame while a reply is pending.
+
+For example, to preview a converted Fox file on the worker, open it with `let file = std::fs::File::open("fox.model")?;` and call `let shown = models.read_model("stage", file, 96 << 20)?;`. This example allows 96 MiB for the file. The reader stops one byte past the limit and leaves the place alone if the file is too large. The renderer checks the model against its own reservation. A damaged bundle returns `E0533` through `shown.recv()`, and one that needs more room returns `E0532`.
+
+Run the [Apple mount example](../../apple/world/tests/models.rs) to see two places share one texture layer.
+
+```sh
+cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test models
+```
+
+Run the [native preview check](../3d/tests/late_models/places.rs) on a machine with a GPU.
+
+```sh
+cargo test --manifest-path game/Cargo.toml -p exact-game-3d --test suite native_world_steps_uploads_and_restores_before_drawing
+```
+
 ## Pack static meshes for delivery
 
 If a game embeds many rigid models, try packing each bake separately. Lantern Isle's crate has 1,008 vertices but only 15 distinct values on each position axis. The [runnable example](../asset-bake/tests/models/packing.rs) reduces its 42,600-byte bake to 10,132 bytes before compression. Run it from the repository root to compare every restored byte with the glTF bake.

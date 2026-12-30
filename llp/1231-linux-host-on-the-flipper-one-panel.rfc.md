@@ -367,10 +367,11 @@ These are the system interface's own rules, from its guide to writing an app (`d
 
   Resolve each image's tint in its local colour scheme. A named role
   follows the active palette. `currentColor` uses the computed text
-  colour or defaults to `CanvasText`. Mask the tint with the source
-  alpha before applying inherited opacity. High contrast shows a tint
-  in the colour that it gives to text: a link keeps its role, and every
-  other tint takes the text colour. Other uses of the same picture keep
+  colour or defaults to `CanvasText`. Tint only the samples needed by
+  clipped rows. Round the product of source and tint alpha at each
+  sample before filtering and applying inherited opacity.
+  In high contrast a link keeps its role and every other tint takes
+  the text colour. Other uses of the same picture keep
   their own colours. Drawing a picture directly with
   `Frame::picture` preserves its supplied pixels.
 

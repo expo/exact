@@ -19,7 +19,7 @@ pub fn present<H: crate::Http + Send + 'static>(
         entry,
         dev: app.dev,
         sample_failure: Some(failure),
-        ..Default::default()
+        ..super::Options::of(&plan)
     };
     let start = super::worker::work::<false, _, H>(plan, false, catalogue, move |_| {
         Ok((app.images, (), provider))

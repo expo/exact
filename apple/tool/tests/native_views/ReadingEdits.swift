@@ -472,6 +472,34 @@ import UIKit
     precondition(requests.count == 1)
     field.setMarkedText("生", selectedRange: NSRange(0..<1))
     precondition(field.markedTextRange != nil && menu() == nil)
+    field.unmarkText()
+
+    let seed = Reading(start: 4, end: 5, reading: "せい")
+    let added = Reading(start: 2, end: 3, reading: "なま")
+    let base = ReadingDocument(text: "🌱生と生", readings: [seed], revision: 1000)
+    try widget.setProps(props(base))
+    let beforeTyping = edits.count
+    field.selectedRange = NSRange(5..<5)
+    field.insertText("活")
+    field.selectedRange = NSRange(2..<3)
+    for start in [1, 2] {
+      try widget.command(
+        "addReading", args: ["revision": 1001, "start": start, "end": 3, "reading": "なま"])
+    }
+    precondition(field.selectedRange == NSRange(2..<3) && annotated(2) && annotated(4))
+    try widget.command("removeReading", args: ["revision": 1002, "start": 4, "end": 5])
+    precondition(field.selectedRange == NSRange(2..<3) && annotated(2) && !annotated(4))
+    for _ in 0..<3 { history.undo() }
+    precondition(field.text == base.text && !history.canUndo && !annotated(2) && annotated(4))
+    for _ in 0..<3 { history.redo() }
+    precondition(field.text == "🌱生と生活" && !history.canRedo && annotated(2) && !annotated(4))
+    let changes = edits.dropFirst(beforeTyping)
+    precondition(changes.map(\.revision) == (1001...1009).map { Double($0) })
+    precondition(
+      changes.map(\.readings) == [
+        [seed], [added, seed], [added], [added, seed], [seed], [seed], [seed], [added, seed],
+        [added],
+      ])
     print("passed")
   }
 }

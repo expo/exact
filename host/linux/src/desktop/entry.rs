@@ -92,19 +92,7 @@ impl LaunchUrl {
         let Some(path) = self.path.as_deref() else {
             return Ok(());
         };
-        if plan.router.is_none() {
-            return if path == "/" {
-                Ok(())
-            } else {
-                Err("Use / for an application without routes.".into())
-            };
-        }
-        let (routes, _) = (exact_core_plan::ROUTES.launch)(plan, path)?;
-        // The launch table records some refusals alongside a fallback root.
-        if routes.launch_refusal().is_some() || routes.canonical_url(path).is_err() {
-            return Err("Use a path and query declared by this application.".into());
-        }
-        Ok(())
+        crate::navigation::check_path(plan, path)
     }
 }
 
@@ -214,8 +202,10 @@ fn protocol(provider: api::Provider) -> String {
     let files = Some(api::live::FILES);
     #[cfg(not(feature = "query-files"))]
     let files = None::<&str>;
+    let sidebar = cfg!(feature = "custom-sidebar").then_some(api::SIDEBAR);
     let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
     let linked: String = parts
+        .chain(sidebar)
         .chain(links)
         .chain(turns)
         .chain(video)

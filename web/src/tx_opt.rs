@@ -561,7 +561,7 @@ function routeShape(v){{return Object.defineProperties(v,{{stack:{{get(){{return
     let url_encode = pick(encodes_paths(plan), URL_ENCODE.trim_end());
     Ok(format!(
         "const scopeKey={scope_key};{url_encode}{tabs_helpers}\
-const navigation=globalThis.navigation||{{currentEntry:{{key:'0',index:0,getState:()=>history.state}},entries(){{return[this.currentEntry]}},updateCurrentEntry(o){{history.replaceState(o.state,'')}},addEventListener(t,f){{t=='currententrychange'&&addEventListener('popstate',()=>f({{navigationType:'traverse'}}))}},removeEventListener(){{}},traverseTo(){{}}}};\
+const navigation=globalThis.navigation||{{currentEntry:{{key:'0',index:0,getState:()=>history.state}},entries(){{return[this.currentEntry]}},updateCurrentEntry(o){{history.replaceState(o.state,'')}},addEventListener(t,f){{t=='currententrychange'&&addEventListener('popstate',()=>f({{navigationType:'traverse'}}))}},removeEventListener(){{}}}};\
 const historyEntry=()=>navigation.currentEntry;\
 let record,writing,published,traversing,publishing=0{revision},navMod,navLoad,routeMove,routeCommitFn;\
 let routeHref=r=>{{{external}if(typeof r!='string'||/\\p{{Cc}}/u.test(r)||(r=r.replace(/^ +| +$/g,''),/^[/\\\\]{{2}}|^(?!(?:https?|mailto|tel):)[^/?#\\\\:]*:/i.test(r)))throw Error('Unsafe href');return /^[/\\\\]/.test(r)?r.replace(/^[^?]*/,p=>p.replace(/\\\\/g,'/')):r;}};\
@@ -758,7 +758,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     for (declared, locals) in [
         (
             "const requests=new Map();",
-            "let entry,pending;const requests=new Map();",
+            "let entry,pending,openers;const requests=new Map();",
         ),
         ("foreign,fresh={}", "let foreign,fresh={};"),
     ] {
@@ -782,7 +782,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         "published?url:url+location.hash",
         "url+(routeURL(routeAddress(),true).url===url?location.hash:'')",
     )?;
-    take(&["function routeFocus("], "routeFocus")?;
+    take(&["function routeFocus(", "function routePath("], "focus")?;
     // The tail owns focus, scroll, commit, pop, entrychange and pageshow.
     let mut tail_part = rest.to_owned();
     tail_part.patch("function routeCommit(){", "function _routeCommit(){")?;

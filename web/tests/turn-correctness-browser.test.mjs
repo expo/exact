@@ -696,7 +696,7 @@ for(const name of ['blur-guard-button','blur-guard-button-release']){
   const reset=['/',true,'false','/',true,[['store','/','/',true],['message','/','/',true]],[]];
   for(const arrives of [false,true])expect(await run(arrives)).toEqual([held,reset,reset,arrives]);
   const lost=['/more',true,'false','/more',false,[],[]];
-  expect(await run(false,s=>once(s,'!routeFenceNext&&(pending||routeTarget(top))','(pending||routeTarget(top))')))
+  expect(await run(false,s=>once(s,'&&!routeFenceNext,target=pop',',target=pop')))
    .toEqual([held,lost,lost,false]);
  });
  test(name+' publishes sign-out once if the destination record needs a retry',async()=>{

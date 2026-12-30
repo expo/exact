@@ -7,7 +7,8 @@ use exact_library_build::{
     CrateType, Package, WorkLock,
 };
 pub use exact_library_build::{
-    capabilities, check_sources, detect, detect_for, direct, file, sends, sources, Host, Language,
+    capabilities, check_sources, detect, detect_for, direct, drawing_only_module, file, sends,
+    sources, Host, Language,
 };
 use std::{process::Command, result::Result};
 
@@ -96,6 +97,18 @@ pub fn file_name_in(app: &Path) -> &'static str {
 pub const HEADER: &str =
     "bool exact_app_libraries_install(void *, const void *);\nconst void *exact_app_libraries(void);\n";
 
+pub const WIDGET_LIBRARY_HEADER: &str =
+    "const void *exact_app_libraries(void);\n\
+bool exact_widget_library_refresh(const uint8_t *, size_t, const void *, double, void *, void (*)(void *, const uint8_t *, size_t));\n";
+
+pub const WIDGET_LIBRARY_HTTP_HEADER: &str =
+    "bool exact_widget_library_refresh_http(const uint8_t *, size_t, const void *, double, \
+void *(*)(void *, void (*)(void *, uint64_t, bool, uint16_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *)), \
+void (*)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t, uint64_t), \
+void (*)(void *, uint64_t), \
+void (*)(void *), \
+void *, void (*)(void *, const uint8_t *, size_t));\n";
+
 /// A statically linked build calls the entry that is linked into it.
 pub const LINKED: &str = r#"let hasAppCode = true
 func installAppCode(_ worker: UnsafeMutableRawPointer) -> Bool {
@@ -141,9 +154,18 @@ pub fn check_ios(
     }
     reject_if!(origin => no_collections(file));
     reject_if!(app.join("delivery.json").exists() => no_delivery(file));
-    reject_if!(manifest.json.pointer("/rust/module/package").and_then(|v| v.as_str()).is_some() => no_queries(file));
+    let drawing_only = drawing_only_module(app);
+    reject_if!(
+        !drawing_only
+            && manifest
+                .json
+                .pointer("/rust/module/package")
+                .and_then(|v| v.as_str())
+                .is_some()
+            => no_queries(file)
+    );
     reject_if!(!manifest.data_actor().is_empty() => no_data_actor(file));
-    reject_if!(canvas || manifest.draws_in_rust() => no_canvas(file));
+    reject_if!(manifest.draws_in_rust() || (canvas && !drawing_only) => no_canvas(file));
     reject_if!(manifest.json["background_tasks"]
         .as_array()
         .is_some_and(|rows| !rows.is_empty()) =>
@@ -266,6 +288,8 @@ impl<'a> Build<'a> {
     fn language(&self) -> Result<Language, String> {
         let host = if self.target.ends_with("-darwin") {
             Host::Macos
+        } else if self.target.ends_with("-watchos") || self.target.ends_with("-watchos-sim") {
+            Host::Watchos
         } else {
             Host::Ios
         };
@@ -291,6 +315,8 @@ impl<'a> Build<'a> {
         let plans = if self.app.join("app.rs").is_file() {
             let host = if self.target.ends_with("-darwin") {
                 "macos"
+            } else if self.target.ends_with("-watchos") || self.target.ends_with("-watchos-sim") {
+                "watchos"
             } else {
                 "ios"
             };
