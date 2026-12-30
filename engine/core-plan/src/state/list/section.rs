@@ -594,6 +594,11 @@ impl Sections {
         }
     }
 
+    /// Whether the rows are sections, also in a product that reads no rows inside them.
+    pub(super) fn styled(&self) -> bool {
+        self.grouped
+    }
+
     pub(super) fn grouped(&self) -> bool {
         LINKED && self.grouped
     }

@@ -422,7 +422,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.placement_height(id).is_some_and(|h| step.abs() >= h)
             && self.list(id).is_some_and(|list| {
                 !list.options.follow_end
-                    && !list.sections.grouped()
+                    && !list.sections.styled()
                     && !list.placement.planner.staged()
                     && list.placement.planner.pending().is_none()
             })
