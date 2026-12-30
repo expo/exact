@@ -552,9 +552,9 @@ pub fn handles(p: &Plan, node: &NodesRow, event: EventKind) -> bool {
 
 /// Whether code computes the `translate` of a box.
 pub fn computes_translate(p: &Plan) -> bool {
-    let mut bindings = p.bindings.iter();
-    bindings
-        .any(|b| b.style_id() == Some(StyleId::Translate) && crate::literal_value(p, &b).is_none())
+    p.bindings
+        .unique_iter()
+        .any(|b| b.is_style(StyleId::Translate) && crate::literal_value(p, &b).is_none())
 }
 
 /// Whether layout has to place the boxes of a column by what they are. A plan holds the word
@@ -571,7 +571,7 @@ pub fn writes_system_spacing(p: &Plan) -> bool {
 }
 
 fn system_gap(p: &Plan, computed: impl Fn(exact_plan::Code) -> bool) -> bool {
-    p.bindings.iter().any(|b| {
+    p.bindings.unique_iter().any(|b| {
         matches!(b.style_id(), Some(StyleId::RowGap | StyleId::ColumnGap))
             && (crate::result_has(p, b.expr, |s| s == exact_schema::spacing::NAME)
                 || computed(b.expr))
