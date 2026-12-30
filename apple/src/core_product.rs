@@ -79,8 +79,14 @@ pub(super) const LINKS: exact_core_plan::Links = {
         .with_wakelock(cfg!(any(exact_wakelock, test)))
         .with_orientationlock(cfg!(test));
     // Hostless tests take the sound operations without a player.
-    if cfg!(not(exact_core_product)) {
-        links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_OBSERVER);
+    #[cfg(not(exact_core_product))]
+    {
+        use exact_core_plan::native_tables::NativeTables;
+        links.native = Some(if cfg!(all(exact_sounds, exact_page)) {
+            &NativeTables::UIKIT_SEQUENCE_OBSERVER
+        } else {
+            &NativeTables::UIKIT_OBSERVER
+        });
     }
     links
 };
