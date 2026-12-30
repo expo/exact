@@ -555,18 +555,6 @@ fn build_window_fixture(
     if matches!(name, "TextExport" | "ReaderSelection") {
         links = export::isolated_panel(&links, &root);
     }
-    if name == "ListSelectionGroup" {
-        // Deliver the menu action without overwriting the user's clipboard.
-        let source = fs::read_to_string(&links).unwrap();
-        let copy = "active?.write(to: .general)";
-        assert!(source.contains(copy));
-        links = root.join("Links.swift");
-        fs::write(
-            &links,
-            source.replace(copy, "active?.write(to: sender as! NSPasteboard)"),
-        )
-        .unwrap();
-    }
     if name == "ListSheetReturn" {
         // Let the host mount the authored editors. Supply only the plain paste action.
         let source = fs::read_to_string(&links).unwrap();

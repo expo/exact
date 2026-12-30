@@ -743,9 +743,12 @@ selection_flags! {
         mouse_press: true [input] => "macMouseValues" derived(base.archive_plan.list_selection || plan.reads_mouse_record()),
         double_clicks: true [shown] from handles(plan, &[Dblclick]),
         context_events: true => "macContextEvents" from plan.takes_event_record(Contextmenu, 0),
-        text_menus: true derived(plan.nodes.iter()
-            .any(|node| exact_core_plan::text_context_menu(plan, &node)
-                && (base.tier2 || !exact_core_plan::paragraph_context_menu(plan, &node)))),
+        text_menus: true derived(plan.nodes.iter().enumerate().any(|(i, node)| {
+            exact_core_plan::text_context_menu(plan, &node)
+                && (base.tier2 || !exact_core_plan::selectable_text::<{ u32::MAX }>(
+                    plan, exact_plan::NodesId(i as u32), AdmissionHost::AppKit,
+                ))
+        })),
         character_ranges: true from plan.names_character(),
         key_caps: true => "macKeyCaps" from plan.optional_fields("KeyboardEvent").any(|f| f == r#"getModifierState("CapsLock")"#),
         pointer_caps: true => "macPointerCaps" from ["MouseEvent", "PointerEvent"].into_iter()

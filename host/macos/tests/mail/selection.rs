@@ -640,7 +640,7 @@ fn select_across_paragraphs_on_appkit() {
         text testId="runs":
           text "One"
           text "Two" font-weight=700
-        text "[Read](https://example.org)" markup="markdown" data-markdown-links="true" testId="markdown"
+        text "[Read a paragraph](https://example.org)" width=84 markup="markdown" data-markdown-links="true" testId="markdown"
         text "Actions" contextmenu=inspect testId="actions"
       if clicked:
         text "Opened" testId="opened" user-select="none"

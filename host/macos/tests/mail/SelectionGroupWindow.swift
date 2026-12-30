@@ -12,6 +12,9 @@ extension ExactMacAppDelegate {
       }
     }
     until { find("last") != nil }
+    window.alphaValue = 0
+    window.makeKeyAndOrderFront(nil)
+    window.becomeKey()
     window.layoutIfNeeded()
     func reader(_ name: String) -> MacParagraph {
       MacParagraph.reader(host.views[find(name)!] as! SceneTextView)!
@@ -25,7 +28,15 @@ extension ExactMacAppDelegate {
     let first = reader("first")
     let last = reader("last")
     let board = NSPasteboard.withUniqueName()
-    defer { board.releaseGlobally() }
+    // Redirect the system clipboard only for this window exercise.
+    let general = class_getClassMethod(NSPasteboard.self, #selector(getter: NSPasteboard.general))!
+    let isolated: @convention(block) (AnyObject) -> NSPasteboard = { _ in board }
+    let original = method_setImplementation(general, imp_implementationWithBlock(isolated))
+    defer {
+      imp_removeBlock(method_setImplementation(general, original))
+      board.releaseGlobally()
+    }
+    precondition(NSPasteboard.general.name == board.name)
     func check(_ expected: String) {
       let sender = window.firstResponder as! MacParagraph
       board.declareTypes(sender.writablePasteboardTypes, owner: nil)
@@ -35,21 +46,26 @@ extension ExactMacAppDelegate {
     }
     func event(
       _ type: NSEvent.EventType, _ view: MacParagraph, _ offset: Int,
-      shift: Bool = false, count: Int = 1
+      shift: Bool = false, count: Int = 1, trailing: Bool = false
     ) -> NSEvent {
       let rect = view.firstRect(
-        forCharacterRange: NSRange(location: offset, length: 0), actualRange: nil)
+        forCharacterRange: NSRange(
+          location: offset, length: trailing ? view.string.utf16.count : 0), actualRange: nil)
       let inset = offset == view.string.utf16.count ? -0.5 : 0.25
-      let point = window.convertPoint(fromScreen: NSPoint(x: rect.minX + inset, y: rect.midY))
+      let x = trailing ? rect.maxX + 3 : rect.minX + inset
+      let point = window.convertPoint(fromScreen: NSPoint(x: x, y: rect.midY))
       precondition(host.contentHit(at: point, in: window.contentView) === view)
       return NSEvent.mouseEvent(
         with: type, location: point, modifierFlags: shift ? .shift : [],
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
         context: nil, eventNumber: 1, clickCount: count, pressure: 1)!
     }
-    first.mouseDown(with: event(.leftMouseDown, first, 4))
-    first.mouseDragged(with: event(.leftMouseDragged, last, 10))
-    first.mouseUp(with: event(.leftMouseUp, last, 10))
+    func drag(_ from: MacParagraph, _ start: Int, _ to: MacParagraph, _ end: Int) {
+      window.sendEvent(event(.leftMouseDown, from, start))
+      window.sendEvent(event(.leftMouseDragged, to, end))
+      window.sendEvent(event(.leftMouseUp, to, end))
+    }
+    drag(first, 4, last, 10)
     let span = "first paragraph.\n\nThe second"
     check(span)
     precondition(first.selectedRange() == NSRange(location: 4, length: 16))
@@ -60,7 +76,7 @@ extension ExactMacAppDelegate {
       precondition(view.validateMenuItem(copy) && first.validateMenuItem(copy))
       precondition(host.editorData.selectionGroup != nil)
       board.clearContents()
-      precondition(NSApp.sendAction(copy.action!, to: view, from: board))
+      precondition(NSApp.sendAction(copy.action!, to: view, from: copy))
       precondition(board.string(forType: .string) == expected)
       check(expected)
     }
@@ -69,13 +85,11 @@ extension ExactMacAppDelegate {
     transfer(to: last)
     last.mouseDown(with: event(.leftMouseDown, last, 3, shift: true))
     check("first paragraph.\n\nThe")
-    last.mouseDown(with: event(.leftMouseDown, last, 10))
-    last.mouseDragged(with: event(.leftMouseDragged, first, 4))
-    last.mouseUp(with: event(.leftMouseUp, first, 4))
+    drag(last, 10, first, 4)
     check(span)
-    first.mouseDown(with: event(.leftMouseDown, first, first.string.utf16.count))
-    first.mouseDragged(with: event(.leftMouseDragged, last, 3))
-    first.mouseUp(with: event(.leftMouseUp, last, 3))
+    drag(last, 0, first, 10)
+    menuCopy(last, 0, "paragraph.\n\n")
+    drag(first, first.string.utf16.count, last, 3)
     menuCopy(first, first.string.utf16.count, "\n\nThe")
     transfer(to: reader("own"))
     precondition(host.editorData.selectionGroup == nil && last.selectedRange().length == 0)
@@ -99,7 +113,7 @@ extension ExactMacAppDelegate {
     }
     let runs = reader("runs")
     runs.selectAll(nil)
-    check("OneTwo\n\nRead\n\nActions")
+    check("OneTwo\n\nRead a paragraph\n\nActions")
     let markdown = reader("markdown")
     let link = markdown.textStorage?.attribute(.link, at: 0, effectiveRange: nil) as? URL
     precondition(link?.absoluteString == "https://example.org")
@@ -108,6 +122,21 @@ extension ExactMacAppDelegate {
     NSApp.postEvent(event(.leftMouseUp, markdown, 1), atStart: true)
     markdown.mouseDown(with: event(.leftMouseDown, markdown, 1))
     precondition(clicks.destination == link)
+    // Past the first line, TextKit reports the next character of the same link.
+    let space = event(.leftMouseDown, markdown, 0, trailing: true)
+    let offset = markdown.characterIndexForInsertion(
+      at: markdown.convert(space.locationInWindow, from: nil))
+    precondition(offset > 0 && offset < markdown.string.utf16.count)
+    // A broken hit test enters AppKit's tracking loop and consumes this mouse-up.
+    NSApp.postEvent(event(.leftMouseUp, runs, 0), atStart: true)
+    window.sendEvent(space)
+    guard
+      let up = NSApp.nextEvent(
+        matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true)
+    else { fatalError("The link took a drag in empty space") }
+    window.sendEvent(event(.leftMouseDragged, runs, 0))
+    window.sendEvent(up)
+    check("OneTwo\n\n" + (markdown.string as NSString).substring(to: offset))
     markdown.delegate = nil
     let actions = reader("actions")
     precondition(actions.menu(for: event(.rightMouseDown, actions, 2)) == nil)

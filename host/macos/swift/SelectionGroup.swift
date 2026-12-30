@@ -204,8 +204,13 @@ extension Snapshot {
 
   private func hitsLink(_ event: NSEvent) -> Bool {
     guard let window, let storage = textStorage else { return false }
-    let index = characterIndex(for: window.convertPoint(toScreen: event.locationInWindow))
-    return index < storage.length && storage.attribute(.link, at: index, effectiveRange: nil) != nil
+    let point = window.convertPoint(toScreen: event.locationInWindow)
+    let index = characterIndex(for: point)
+    guard index < storage.length, storage.attribute(.link, at: index, effectiveRange: nil) != nil
+    else { return false }
+    // In the space after a wrapped line the nearest character can be on the next line.
+    let range = NSRange(location: index, length: 1)
+    return firstRect(forCharacterRange: range, actualRange: nil).contains(point)
   }
 
   override func mouseDown(with event: NSEvent) {
