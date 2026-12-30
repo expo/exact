@@ -3,6 +3,8 @@
 //! case), a confirmation, a role the source doesn't settle and a button outside a menu are
 //! not.
 
+use crate::folder::Folder;
+
 const APP: &str = r#"component App
   view
     column
@@ -111,8 +113,7 @@ component SortButton(shown: bool, label: string):
   view:
     button "Sort" testId=label popovertarget="choices" -exact-menu-indicator=(shown ? "visible" : "automatic")
 "#;
-    let dir = std::env::temp_dir().join(format!("exact-menu-indicator-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     let compile = |host, input: &str| {
         std::fs::write(&path, input).unwrap();
@@ -179,7 +180,6 @@ component SortButton(shown: bool, label: string):
     let compound = source.replace("!compact ?", "viewport.width >= 500 ?");
     let error = compile("ios", &compound).err().unwrap();
     assert!(error.contains("compound conditions"), "{error}");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 const OPENER: &str = r#"button "Group" popovertarget="choices" -exact-menu-indicator="visible""#;
@@ -237,7 +237,7 @@ fn indicator_in_a_platform_branch() {
     let source = PAGE
         .replace("component App:", page)
         .replace("OPENER", &guarded);
-    let files = crate::diagnostics::App::new("indicator-platform");
+    let files = crate::diagnostics::App::new();
     let path = files.write("app.contract", &source);
     for host in ["android", "web"] {
         contract::compile_path_ported_for_target(&path, host).unwrap();

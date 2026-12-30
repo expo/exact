@@ -482,3 +482,89 @@ fn select_reports_formats_on_the_web_and_linux() {
     let mut messages = refused.iter().map(|f| &f.message);
     assert!(messages.any(|m| m.contains("event Select")), "{refused:?}");
 }
+
+#[test]
+fn ios_sends_pointer_fields_only_to_hover_readers() {
+    let source = r#"component App:
+  state log = ""
+  action over(inside: bool, e: PointerEvent):
+    log = `${inside} ${e.target} ${e.movementX} ${e.width} ${e.getModifierState("CapsLock")}`
+  action touch(e: PointerEvent):
+    log = e.pointerType
+  view:
+    box id="row" height=60 hover=over pointerdown=touch
+"#;
+    let forwarded = r#"component App:
+  state log = ""
+  action over(inside: bool, e: PointerEvent):
+    log = e.target
+  action read(e: PointerEvent):
+    log = e.target
+  view:
+    column hover=over:
+      Pad(onTouch=read)
+      Pad(onTouch=read)
+component Pad(onTouch: action(PointerEvent)):
+  action touch(e: PointerEvent):
+    onTouch(e)
+  view:
+    column height=60 pointerdown=touch
+"#;
+    let saved = r#"component App:
+  state saved: PointerEvent? = none
+  state log = ""
+  action touch(e: PointerEvent):
+    saved = some(e)
+  action over(inside: bool, e: PointerEvent):
+    log = e.target
+  action show:
+    log = saved?.target ?? ""
+  view:
+    column:
+      button "Show" press=show
+      box id="row" height=60 hover=over pointerdown=touch
+"#;
+    let during_hover = saved
+        .replace("log = e.target\n  action show:\n    ", "")
+        .replace("      button \"Show\" press=show\n", "");
+    for (app, admitted) in [
+        (forwarded.to_owned(), false),
+        (forwarded.replace("pointerdown", "contextmenu"), false),
+        (saved.to_owned(), false),
+        (saved.replace("saved?.target", "saved?.pointerType"), true),
+        (
+            during_hover.replace("bool, e: PointerEvent", "bool, e: HoverEvent"),
+            false,
+        ),
+        (during_hover, false),
+        (source.to_owned(), true),
+        (source.replace("e.pointerType", "e.target"), false),
+        (
+            source
+                .replace("e.pointerType", "e.target")
+                .replace("pointerdown", "contextmenu"),
+            false,
+        ),
+    ] {
+        let (report, _) = run(
+            "exact check ios",
+            &[
+                ("app.contract", app.as_bytes()),
+                (
+                    "app.json",
+                    include_bytes!("../../../../apps/hello/app.json"),
+                ),
+            ],
+        );
+        assert_eq!(report.exit_code, i32::from(!admitted), "{app} {report:?}");
+        if !admitted {
+            assert!(
+                report
+                    .findings
+                    .iter()
+                    .any(|d| d.message.contains("PointerEvent.target")),
+                "{report:?}"
+            );
+        }
+    }
+}

@@ -6,6 +6,9 @@ component App:
   state over = ""
   action hear(inside: bool, e: HoverEvent):
     over = `${inside},${e.x},${e.y},${e.width},${e.height},${e.pointerType}`
+  state pointer = ""
+  action point(inside: bool, e: PointerEvent):
+    pointer = `${inside} ${e.target} ${e.pointerType} ${e.shiftKey} ${e.offsetX} ${e.offsetY} ${e.clientX} ${e.clientY} ${e.buttons} ${e.pressure} ${e.characterRange?.start ?? -1} ${e.samples.length}`
   action inspect(e: PointerEvent):
     presses = e.characterRange?.start ?? 0
   view:
@@ -36,7 +39,7 @@ component App:
         text testId="grouped":
           text "Run "
           Command(press=tap)
-          text " now" hover=hear
+          text " now" id="word" hover=point background-color="#0000ff" border="3px solid black" border-top-width=24
       text testId="selected" width=150 user-select="text":
         text "Run "
         for word in words key=word:
@@ -50,6 +53,10 @@ component App:
         text "Run "
         text "exact check and build" font-family="monospace" font-size=13 background-color="#ff0000" border="2px solid #0000ff" border-radius=4 padding-left=6 padding-right=10 hover=hear
         text " now"
+      text testId="link" width=150:
+        text "Run "
+        text "exact check and build" font-family="monospace" font-size=13 background-color="#ff0000" border="2px solid #0000ff" border-radius=4 padding-left=6 padding-right=10 id="command" role="button" press=tap hover=point
+        text " now"
       text testId="icon":
         text "Uses "
         text background-color="#ff0000" padding="0 4px":
@@ -58,6 +65,11 @@ component App:
         text " now"
       text over testId="over"
       text presses testId="presses"
+      box id="pad" testId="pad" hover=point width=100 height=40 border="4px solid black"
+      text pointer testId="pointer"
+      list id="rows" testId="rows" width=120 height=48 hover=point:
+        for word in words key=word:
+          text word height=40
 component Command(press: action()):
   view:
     text "npm run check" font-family="monospace" font-size=13 background-color="#ff0000" border-radius=4 padding-left=6 padding-right=10 role="button" press=press

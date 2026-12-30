@@ -1,0 +1,30 @@
+type Account = { state: string }
+type Outcome = { ok: bool }
+
+component App:
+  state open = false
+  resource account = exactAccount() as shape Account
+  resource profile = loadProfile() when open as shape string else empty()
+  mutation saved as shape string
+  mutation entered as shape Outcome
+  mutation left as shape Outcome
+  action toggle:
+    open = !open
+  action save(kind: string):
+    send saved = saveItem(kind)
+  action signIn:
+    send entered = exactSignIn()
+  action signOut:
+    send left = exactSignOut()
+  view:
+    column:
+      text account.state testId="acct"
+      text profile testId="profile"
+      text match saved { case some(v) => v, case none => "none" } testId="saved"
+      if failed(saved):
+        text "Save failed" testId="save-failed"
+      button "Toggle" press=toggle testId="toggle"
+      button "Save ok" press=save("ok") testId="save-ok"
+      button "Save denied" press=save("denied") testId="save-denied"
+      button "Sign in" press=signIn testId="sign-in"
+      button "Sign out" press=signOut testId="sign-out"

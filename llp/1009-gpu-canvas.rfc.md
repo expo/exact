@@ -20,6 +20,8 @@
 | `1009/android-edits` | A tap on an Android canvas with `inputmode="text"` starts an editor for that mount. It sends drafts, commits and deletions only while the mount owns the focus (D14). | `cargo test -p exact-android --test jvm_regressions app_surface:: -- --include-ignored` | holds |
 | `1009/keys-in-order` | A held key repeats its press and has one release, which finds room in a busy frame. Wheel steps with other modifiers stay apart (D14). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-surface --test input` | holds |
 | `1009/android-keys` | On Android a surface with the focus hears each hardware key with its layout text and modifiers. Back, the volume keys and chords with Meta stay with Android, and Control+Tab leaves the canvas (D14). | `cargo test -p exact-android --test jvm_regressions app_surface:: -- --include-ignored` | holds |
+| `1009/web-keys` | On the web a key has its layout text and modifiers in the cases of `1009/android-keys`, a wheel step its modifiers, and a pointer its kind (D14). | `CHROME_NO_SANDBOX=1 bun test gpu/surface/web/tests/surface-browser.test.mjs` | holds |
+| `1009/windows-keys` | On Windows a key, a wheel step and a pointer say what they say on the web. `1009/linux-canvas` checks the same on Linux (D14). | `cargo test -p exact-windows --lib --features canvas-capture surfaces` | holds |
 | `1009/loss-redraws` | After a device loss `device` runs again and the picture is the same (D3). | `cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test metal_surface` | holds |
 | `1009/canvases-apart` | Canvases of one name each get their own arguments and send their own messages, removing one leaves the others, and a fifth is refused by name (D18, D19). | `cargo test -p exact-macos --test surface_panes` | holds |
 | `1009/cells-upload-changes` | A grid uploads its changed rows and no others (D12). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-cells --test grid` | holds |
@@ -27,7 +29,7 @@
 | `1009/touch-rows` | On iOS each visible row is an element that stays the same when its text changes, and the rows with the cursor or the selection are marked (D15). | `cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test touch_rows` | holds |
 | `1009/cells-keep-their-glyphs` | No cell shows the glyph of another, however many characters pass (D13). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-cells --test grid` | holds |
 | `1009/glyphs-by-name` | A surface draws in the font that it names: the system's monospaced one, whose ASCII characters are all as wide as its metrics say, or one that the Contract declares (D11). | `cargo test --manifest-path game/Cargo.toml -p exact-game-os-text apple_glyphs` | holds |
-| `1009/linux-canvas` | On Linux a surface draws in the size and place of its canvas, hears the wheel, a press, a key and a message, and answers through `message=` and `error=`. In ten seconds at rest it draws nothing and the window gets no picture. Four terminals run beside a live Rust query, each with its own lines, size and rest, and a fifth says why it does not (D3, D16, D18). | `xvfb-run -a -s "-screen 0 1280x1024x24" dbus-run-session -- python3 host/linux/trials/gtk/surface_test.py "$EXACT"` | holds |
+| `1009/linux-canvas` | On Linux a surface draws in the size and place of its canvas, hears the wheel, a press, keys with their text and a message, and answers through `message=` and `error=`. In ten seconds at rest it draws nothing and the window gets no picture. Four terminals run beside a live Rust query, each with its own lines, size and rest, and a fifth says why it does not (D3, D16, D18). | `xvfb-run -a -s "-screen 0 1280x1024x24" dbus-run-session -- python3 host/linux/trials/gtk/surface_test.py "$EXACT"` | holds |
 | `1009/linux-canvas-wayland` | On Wayland, at scales of 1, 1.25, 1.5 and 2, a surface has the monitor's pixels, each drawn in one pixel of the monitor, and hears a press in the pixel under the pointer. After a change of scale or of its place it is right again. At rest and without opacity it draws nothing and asks for no frame. In a minimised window it draws only the single frames that the shell asks for (D3, D16). | `python3 host/linux/trials/gtk/surface_wayland_test.py "$EXACT"` | holds |
 | `1009/web-rests` | In a browser a surface at rest asks for no animation frame, and one without WebGPU tells `error=` once (D17). | `bun test gpu/surface/web/tests/surface-browser.test.mjs` | holds |
 
@@ -172,10 +174,10 @@ dialog or sheet over the canvas cancel the contacts too. During a predictive bac
 no new touch. When the surface loses the focus, its held keys are released once. The frame thread
 takes up to 256 queued contact samples, reserving the last 16 slots for releases.
 
-On iOS and macOS, `Pointer.kind` distinguishes a finger, mouse and pen even on contact zero.
-Other hosts report `Unknown`. Cancellation preserves the device of the last sample.
+`Pointer.kind` distinguishes a finger, mouse and pen even on contact zero. Android reports
+`Unknown`. Cancellation preserves the device of the last sample.
 
-A key has the `code` and the `key` of a `KeyboardEvent`. Android, iOS and macOS fill `key`
+A key has the `code` and the `key` of a `KeyboardEvent`. Every host fills `key`
 and the key and wheel modifiers. On Apple hosts the layout supplies text, including composed
 characters. An accepted touch on an interactive iOS canvas asks for keyboard focus.
 A shader takes no keys. Losing first responder releases held keys in typing order
@@ -187,7 +189,8 @@ when it selects a character. AppKit keeps Shift in the comparison string. UIKit
 removes it, so the comparison uses uppercase letters and US shifted symbols. An empty layout result on a printable press gives `Dead`.
 Check `a_canvas_hears_text_and_shortcuts`.
 
-`repeat` comes from the keys that the surface already holds, on every host. On Android
+`repeat`, and the `key` of a release, come from the keys that the surface already holds, on every
+host. On Android
 the keys wait beside the mount's queue in one order with the edits, so a character from a
 hardware keyboard and one from the software keyboard keep their places. A press takes one of 63
 places, and the release of a press that was taken always has room. A press that arrives before the
@@ -195,6 +198,16 @@ surface hears of its focus or its window waits for them, but not past the next l
 When Alt chose the character, as AltGr does, the key has no `alt`. An accent joins the next
 character that the surface takes, and never a chord. The surface hears Tab, and Control+Tab
 moves the focus.
+
+On Linux `GtkIMContextSimple` joins accents and the sequences of the Compose key, and hears no
+chord. A key without a character, such as Escape, takes the accent back. On Windows the text is what
+`TranslateMessage` made of the press. A chord makes none, so `ToUnicode` answers the letter that the
+layout has without Control and Alt. Windows sends AltGr as Control and Alt, and a key that typed
+something with both has neither, on its press and its release. A browser gives the `key` itself, and
+Option on a Mac counts as AltGr there. None of the three passes on the drafts of an input method.
+
+On Linux GDK names the pointer's device, and Windows signs the mouse messages that it makes from a
+finger or a pen.
 
 On Android, a tap on a surface with `inputmode="text"` opens the software keyboard. The page
 makes room as it does for a field. While the keyboard moves, the page scales the last buffer

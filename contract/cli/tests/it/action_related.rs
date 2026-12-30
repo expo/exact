@@ -1,6 +1,7 @@
 //! Action interface diagnostics keep both authored sides, including imports.
 
-use std::{io::Write, path::PathBuf, process::Command};
+use crate::folder::Folder;
+use std::{io::Write, process::Command};
 
 #[test]
 fn action_arguments_cannot_grow_untyped_parameters_through_a_call_chain() {
@@ -256,29 +257,9 @@ fn all_event_payload_arities_share_the_lowering_rule() {
     assert!(contract_analyze::handler_arity("navigate", 1).is_none());
 }
 
-struct App(PathBuf);
-impl App {
-    fn new(name: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("exact-related-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-    fn write(&self, name: &str, source: &str) -> PathBuf {
-        let path = self.0.join(name);
-        std::fs::write(&path, source).unwrap();
-        path
-    }
-}
-impl Drop for App {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
-    }
-}
-
 #[test]
 fn related_import_locations_resolve_independently_and_cli_prints_them() {
-    let app = App::new("imports");
+    let app = Folder::new();
     let root = app.write(
         "app.contract",
         &root("Wrap(callback=one)", "").replacen(
@@ -296,7 +277,7 @@ fn related_import_locations_resolve_independently_and_cli_prints_them() {
     assert_eq!(error.related[1].file.as_ref(), Some(&root));
     assert_eq!(
         error.related[2].file.as_ref(),
-        Some(&app.0.join("wrap.contract").canonicalize().unwrap())
+        Some(&app.join("wrap.contract").canonicalize().unwrap())
     );
     assert!(error.related[2].note.contains("forwarded"));
     let output = Command::new(env!("CARGO_BIN_EXE_contract"))
@@ -437,7 +418,7 @@ fn a_value_named_noop_does_not_replace_the_default() {
     let record = "component Child(hit: action = noop):\n  view:\n    text `${hit.n}`\n";
     contract::compile(&app(shape, record)).unwrap();
 
-    let files = App::new("noop-values");
+    let files = Folder::new();
     let write = |name: &str, source: &str| files.write(name, source);
     let import = "use action, noop from \"./shape.contract\"\n";
     write("shape.contract", shape);
@@ -553,7 +534,7 @@ fn a_component_that_joins_a_checked_file_can_omit_a_callback() {
 
 #[test]
 fn the_name_of_a_noop_does_not_reach_tools() {
-    let files = App::new("noop-tools");
+    let files = Folder::new();
     let app = files.write("app.contract", MODAL);
     let mut said = vec![("Modal", contract::symbols_json(&app, None).unwrap())];
     for name in ["App", "Modal", "Wrapper", "Modal.closed", "App.record"] {
@@ -571,7 +552,7 @@ fn the_name_of_a_noop_does_not_reach_tools() {
 /// A parameter hides an action where its value is read, but not where `then=` names the action.
 #[test]
 fn a_reveal_refers_to_its_action_past_a_parameter_of_the_same_name() {
-    let files = App::new("reveal-action");
+    let files = Folder::new();
     for (params, then) in [
         ("outcome: string", "finished"),
         ("ticket: number, outcome: string", "finished(last)"),

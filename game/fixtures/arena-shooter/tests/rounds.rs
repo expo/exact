@@ -1,4 +1,4 @@
-mod support;
+use crate::support::*;
 use exact_game_arena_shooter::{
     hud,
     round::{HitLog, Round, Score},
@@ -6,7 +6,6 @@ use exact_game_arena_shooter::{
     Combat, Fighter, Mode, Weapon,
 };
 use exact_game_core::{math::Vec3, *};
-use support::*;
 fn target(sim: &Sim) -> Entity {
     sim.world()
         .query::<&Fighter>()

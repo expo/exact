@@ -6,15 +6,15 @@
 //! isn't asked; a write to a base name a chain reaches through an alias is.
 #![cfg(unix)]
 
+use crate::folder::Folder;
 use crate::forma_serve::{digest, Serve};
 use serde_json::{json, Value};
 
 /// An app using `Card` from a private library package `@acme/lib` whose
 /// slot chain reads `lib.op` (opacity) and `lib.w` (width, an alias of
 /// `space.md`, a cell or more in every column), with `app` as its design.
-fn app(tag: &str, design: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("exact3-serve-slots-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn app(design: &str) -> Folder {
+    let dir = Folder::new();
     let lib = dir.join("node_modules/@acme/lib");
     std::fs::create_dir_all(&lib).unwrap();
     std::fs::write(
@@ -71,7 +71,7 @@ fn refusals(reply: &Value) -> Vec<String> {
 
 #[test]
 fn a_write_or_a_resting_scrub_that_hides_a_library_slot_is_refused_as_the_compiler_refuses_it() {
-    let dir = app("refused", DESIGN);
+    let dir = app(DESIGN);
     let mut s = Serve::start(&dir, &[]);
     let files = || json!({"app.forma": digest(&dir.join("app.forma"))});
     // `lib.op` 0 in one tuple: the write refused, nothing written.
@@ -96,12 +96,11 @@ fn a_write_or_a_resting_scrub_that_hides_a_library_slot_is_refused_as_the_compil
     )
     .unwrap();
     assert_eq!(compiled(&dir), said);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_write_to_a_base_name_a_chain_reaches_through_an_alias_is_checked_one_reaching_none_is_not() {
-    let dir = app("closure", DESIGN);
+    let dir = app(DESIGN);
     let mut s = Serve::start(&dir, &[]);
     let files = || json!({"app.forma": digest(&dir.join("app.forma"))});
     // `space.md` 0: `lib.w` is `space.md`, the chain's width 0.
@@ -129,12 +128,11 @@ fn a_write_to_a_base_name_a_chain_reaches_through_an_alias_is_checked_one_reachi
     // …and one that touches it again is not.
     let (again, _) = s.ask(json!({"method": "transaction", "client": "t", "files": files(), "ops": [{"op": "set-token", "name": "lib.op", "value": "-0.5"}]}));
     assert_eq!(refusals(&again).len(), 1, "{again}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_set_param_that_hides_a_library_slot_is_refused_too() {
-    let dir = app("param", DESIGN);
+    let dir = app(DESIGN);
     std::fs::write(
         dir.join("node_modules/@acme/lib/index.contract"),
         "component Card\n  slot\n  params\n    op: number = \"lib.op\"\n  view\n    column opacity=\"param.op\" width=\"lib.w\"\n      children\n",
@@ -146,14 +144,13 @@ fn a_set_param_that_hides_a_library_slot_is_refused_too() {
     assert!(ok["ok"].is_object(), "{ok}");
     let (zero, _) = s.ask(json!({"method": "transaction", "client": "t", "files": files(), "ops": [{"op": "set-param", "name": "Card.op", "value": "0"}]}));
     assert_eq!(refusals(&zero).len(), 1, "{zero}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The check's cost on a candidate fold, as a scrub's verify pays it: under 25 ms on this
 /// fixture.
 #[test]
 fn the_slot_check_is_cheap() {
-    let dir = app("cost", DESIGN);
+    let dir = app(DESIGN);
     let app = contract::forma_params::params_of(&dir.join("app.contract"));
     let chains = contract_lower::anatomy::slot::SlotChains::from_ir(
         &contract::forma_params::library(&app, None),
@@ -173,12 +170,11 @@ fn the_slot_check_is_cheap() {
         each < std::time::Duration::from_millis(25),
         "{each:?} a check"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_scrub_whose_package_design_moved_since_it_opened_is_a_conflict_at_its_verify() {
-    let dir = app("scrub-stale", DESIGN);
+    let dir = app(DESIGN);
     let mut s = Serve::start(&dir, &[]);
     let files = || json!({"app.forma": digest(&dir.join("app.forma"))});
     let op = json!([{"op": "set-token", "name": "other", "value": "4px"}]);
@@ -194,15 +190,11 @@ fn a_scrub_whose_package_design_moved_since_it_opened_is_a_conflict_at_its_verif
     let (verify, _) =
         s.ask(json!({"method": "scrub-fold", "verify": true, "files": files(), "ops": op}));
     assert_eq!(verify["error"]["conflict"], true, "{verify}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_propose_and_a_removed_override_are_checked_too() {
-    let dir = app(
-        "removed",
-        "forma app\n\ntheme\n  other = 2px\n  radius.sm = 8px\n",
-    );
+    let dir = app("forma app\n\ntheme\n  other = 2px\n  radius.sm = 8px\n");
     // The chain's width a bare base name: the app's 8px, the base's own in each column once removed.
     std::fs::write(
         dir.join("node_modules/@acme/lib/index.contract"),
@@ -224,17 +216,13 @@ fn a_propose_and_a_removed_override_are_checked_too() {
         (Some("app.forma"), Some(5)),
         "{removed}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_removed_override_is_checked_when_the_design_it_replaces_did_not_fold() {
     // An unrelated `bad = missing` keeps the design as it was from folding: the plan's changed
     // names (two folds compared) have no `radius.sm`, the names the write removes do.
-    let dir = app(
-        "removed-unfolded",
-        "forma app\n\ntheme\n  other = 2px\n  radius.sm = 8px\n  bad = missing\n",
-    );
+    let dir = app("forma app\n\ntheme\n  other = 2px\n  radius.sm = 8px\n  bad = missing\n");
     std::fs::write(
         dir.join("node_modules/@acme/lib/index.contract"),
         "component Card\n  slot\n  view\n    column width=\"radius.sm\"\n      children\n",
@@ -244,16 +232,12 @@ fn a_removed_override_is_checked_when_the_design_it_replaces_did_not_fold() {
     let files = || json!({"app.forma": digest(&dir.join("app.forma"))});
     let (removed, _) = s.ask(json!({"method": "transaction", "client": "t", "files": files(), "ops": [{"op": "remove-token", "name": "radius.sm"}, {"op": "remove-token", "name": "bad"}]}));
     assert_eq!(refusals(&removed).len(), 1, "{removed}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn removing_an_app_only_token_a_library_row_names_is_refused_as_the_build_refuses_it() {
     // The chain's width `cards.pad`, which only the app defines: removed, the row reads a name the fold lacks.
-    let dir = app(
-        "app-only",
-        "forma app\n\ntheme\n  other = 2px\n  cards.pad = 16px\n",
-    );
+    let dir = app("forma app\n\ntheme\n  other = 2px\n  cards.pad = 16px\n");
     std::fs::write(
         dir.join("node_modules/@acme/lib/index.contract"),
         "component Card\n  slot\n  view\n    column width=\"cards.pad\"\n      children\n",
@@ -265,22 +249,17 @@ fn removing_an_app_only_token_a_library_row_names_is_refused_as_the_build_refuse
     assert_eq!(refusals(&removed).len(), 1, "{removed}");
     std::fs::write(dir.join("app.forma"), "forma app\n\ntheme\n  other = 2px\n").unwrap();
     assert_eq!(compiled(&dir), refusals(&removed));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_package_default_the_app_replaced_selects_no_chain() {
     // The app's own `lib.w` (8px) replaces the package's `space.md`; `lib.op` is already 0.
-    let dir = app(
-        "replaced",
-        "forma app\n\ntheme\n  other = 2px\n  lib.w = 8px\n  lib.op = 0\n",
-    );
+    let dir = app("forma app\n\ntheme\n  other = 2px\n  lib.w = 8px\n  lib.op = 0\n");
     let mut s = Serve::start(&dir, &[]);
     let files = || json!({"app.forma": digest(&dir.join("app.forma"))});
     // A write to space.md: no chain reads it in the candidate, so none is asked.
     let (base, _) = s.ask(json!({"method": "transaction", "client": "t", "files": files(), "ops": [{"op": "set-token", "name": "space.md", "value": "20px"}]}));
     assert!(base["ok"].is_object(), "{base}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -288,7 +267,7 @@ fn a_write_to_a_token_a_rows_expression_names_is_checked() {
     // The chain's width an expression over `lib.w`, which the compiler can't fold on a chain
     // row and refuses as written: a write to `lib.w` reaches it, refused in the compiler's
     // own words.
-    let dir = app("expr", DESIGN);
+    let dir = app(DESIGN);
     std::fs::write(
         dir.join("node_modules/@acme/lib/index.contract"),
         "component Card\n  slot\n  view\n    column opacity=\"lib.op\" width=\"calc(lib.w * 2)\"\n      children\n",
@@ -307,7 +286,6 @@ fn a_write_to_a_token_a_rows_expression_names_is_checked() {
     // A write reaching no chain is still not asked.
     let (other, _) = s.ask(json!({"method": "transaction", "client": "t", "files": {"app.forma": digest(&dir.join("app.forma"))}, "ops": [{"op": "set-token", "name": "other", "value": "3px"}]}));
     assert!(other["ok"].is_object(), "{other}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -315,10 +293,8 @@ fn a_base_name_reached_only_through_the_apps_own_aliases_is_checked() {
     // The chain reads `lib.w`; the app's `lib.w` names its own `cards.pad`, which names `space.md`.
     // (every token whose fold moves is in the plan's changed names, so this holds with or without the
     // checker's own closure; the closure is for a caller passing only the names it wrote)
-    let dir = app(
-        "app-alias",
-        "forma app\n\ntheme\n  other = 2px\n  cards.pad = space.md\n  lib.w = cards.pad\n",
-    );
+    let dir =
+        app("forma app\n\ntheme\n  other = 2px\n  cards.pad = space.md\n  lib.w = cards.pad\n");
     let mut s = Serve::start(&dir, &[]);
     let files = || json!({"app.forma": digest(&dir.join("app.forma"))});
     let (base, _) = s.ask(json!({"method": "transaction", "client": "t", "files": files(), "ops": [{"op": "set-token", "name": "space.md", "value": "0px"}]}));
@@ -340,7 +316,6 @@ fn a_base_name_reached_only_through_the_apps_own_aliases_is_checked() {
         each < std::time::Duration::from_millis(250),
         "{each:?} a verify"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A target of about 10 ms per candidate for the check alone, using a full app design
@@ -349,7 +324,7 @@ fn a_base_name_reached_only_through_the_apps_own_aliases_is_checked() {
 #[test]
 fn the_slot_check_alone_is_under_ten_milliseconds_on_a_clone_sized_design() {
     let clone = include_str!("../../../../forma/tests/fmt/bluesky-clone.forma");
-    let dir = app("clone-sized", clone);
+    let dir = app(clone);
     let app = contract::forma_params::params_of(&dir.join("app.contract"));
     let chains = contract_lower::anatomy::slot::SlotChains::from_ir(
         &contract::forma_params::library(&app, None),
@@ -375,5 +350,4 @@ fn the_slot_check_alone_is_under_ten_milliseconds_on_a_clone_sized_design() {
     eprintln!("check_slots on the clone's design ({} tokens): one touched name {one:?}, every chain {all:?} (median of 5, warm)", folding.tokens.len());
     assert!(one < std::time::Duration::from_millis(10), "{one:?}");
     assert!(all < std::time::Duration::from_millis(10), "{all:?}");
-    let _ = std::fs::remove_dir_all(&dir);
 }

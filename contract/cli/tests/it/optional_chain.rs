@@ -2,6 +2,7 @@
 //! an optional field is the read's result, and the next `?.` reads through it.
 
 use crate::exact_runner::{DataError, DataSource, Kernel, Runner, Value};
+use crate::folder::Folder;
 use exact_kernel_style::PropId;
 
 struct NoData;
@@ -278,13 +279,11 @@ fn a_method_rename_cannot_repair_an_optional_call() {
 /// Rename and find-references follow each step to the shape it reads.
 #[test]
 fn each_read_of_a_chain_names_its_shapes_field() {
-    let dir = std::env::temp_dir().join(format!("exact-optional-chain-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     let source = "type Leaf = { v: string }\ntype Top = { leaf: Leaf? }\ncomponent App:\n  state top: Top? = none\n  view:\n    text (top?.leaf?.v ?? \"n\")\n";
     std::fs::write(&path, source).unwrap();
     let json = contract::symbols_json(&path, None).unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
     let graph: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert!(
         graph["definitions"]

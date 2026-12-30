@@ -16,7 +16,7 @@ use exact_module_schema::local::clipboard::{
     PACKAGE_ID as CLIPBOARD, READ_IMAGE, READ_TEXT, WRITE_HTML, WRITE_IMAGE, WRITE_TEXT, WRITE_URL,
 };
 use exact_module_schema::local::{
-    device, media, MAPS, MAPS_PROVIDER, MEDIA_PROVIDER, NOTIFICATIONS,
+    device, media, photos, vision, MAPS, MAPS_PROVIDER, MEDIA_PROVIDER, NOTIFICATIONS,
 };
 use exact_plan::{EventKind, NodesRow, Opcode, ResourcesRow, StrId};
 pub(crate) use runtime::{host_address, note_refreshes, runtime};
@@ -72,6 +72,7 @@ const BETA: &[(&str, &[Adapter])] = &[
     package!("passkeys"),
     package!("photos"),
     package!("sign-in", "apple", "google"),
+    package!("vision"),
     package!("webview"),
 ];
 
@@ -273,6 +274,7 @@ impl Modules {
                     serde_json::json!([spec["streamItem"], spec["stream"]]);
             }
         }
+        let crop = packages.values().any(|&id| id == vision::PACKAGE_ID);
         let mut own = Vec::new();
         let mut providers = Vec::new();
         for (ext, pkg) in packages {
@@ -293,25 +295,38 @@ impl Modules {
                 let has = |slice: &str| {
                     slice == "local" && shows || reached.iter().any(|(p, s)| p == pkg && s == slice)
                 };
-                let others = ["local", "push", "events"].into_iter().any(has);
+                let routed = exact_module_schema::local::routed_reminders(plan);
+                let status = has("status") || has("permission");
+                let registration = has("push") || routed;
+                let combined = registration || status || has("events");
+                let others = has("local") || combined;
                 let mut entry = "exact-pkg/notifications/notifications.mjs";
                 if has("local") {
                     let local =
                         include_str!("../../modules/packages/notifications/web/notifications.mjs");
                     let local = select_template(local, "show", shows);
+                    let local = select_template(
+                        &local,
+                        "click",
+                        exact_module_schema::local::notification_clicks(plan),
+                    );
                     assets.insert(entry.into(), local.into_bytes());
                 }
-                if has("push") {
+                if registration {
                     let worker =
-                        include_bytes!("../../modules/packages/notifications/web/push-worker.js");
-                    assets.insert(PUSH_WORKER.into(), worker.to_vec());
+                        include_str!("../../modules/packages/notifications/web/push-worker.js");
+                    let worker = select_template(worker, "push", has("push"));
+                    assets.insert(PUSH_WORKER.into(), worker.into_bytes());
                 }
-                if has("push") || has("events") {
+                if combined {
                     entry = "exact-pkg/notifications/push.mjs";
                     let mut source =
                         include_str!("../../modules/packages/notifications/web/push.mjs")
                             .to_owned();
-                    for slice in ["local", "push", "events"] {
+                    source = select_template(&source, "registration", registration);
+                    source = select_template(&source, "route", routed);
+                    source = select_template(&source, "status", status);
+                    for slice in ["local", "push", "events", "permission"] {
                         source = select_template(&source, slice, has(slice));
                     }
                     assets.insert(entry.into(), source.into_bytes());
@@ -374,6 +389,9 @@ impl Modules {
                             select_template(&source, passkeys::DETAILS, calls(passkeys::SIGNAL));
                         select_template(&source, passkeys::CAPABILITIES, calls(passkeys::PROBE))
                             .into_bytes()
+                    } else if pkg == photos::PACKAGE_ID {
+                        select_template(std::str::from_utf8(bytes).unwrap(), "crop", crop)
+                            .into_bytes()
                     } else if pkg == CLIPBOARD {
                         let (html, link) = (calls(WRITE_HTML), calls(WRITE_URL));
                         let source = std::str::from_utf8(bytes).unwrap();
@@ -411,7 +429,10 @@ impl Modules {
                 );
             }
             let config_id = if pkg == MAPS_PROVIDER { MAPS } else { pkg };
-            if let Some(cfg) = map.web_module_config(plan, config_id)? {
+            if pkg == vision::PACKAGE_ID {
+                let folders = vision::folders(app)?;
+                configs.insert(ext.to_owned(), serde_json::json!({"folders": folders}));
+            } else if let Some(cfg) = map.web_module_config(plan, config_id)? {
                 configs.insert(ext.to_owned(), cfg);
             }
         }
@@ -511,6 +532,7 @@ impl Modules {
                     &text,
                     &names,
                     &handlers,
+                    crop,
                     factory,
                     rust.as_mut().map(|build| build as RustBuild<'_>),
                     app_bundle,
@@ -601,8 +623,11 @@ impl Modules {
             );
         }
         runtime = select_template(&runtime, "files", files);
+        let crop_app = crop && app_sources && app_web_entry(app).is_none();
+        runtime = select_template(&runtime, "crop-app", crop_app);
+        runtime = select_template(&runtime, "crop", crop);
         let clipboard = waits(&loaders, "clipboard");
-        runtime = select_template(&runtime, "write-queue", account && clipboard);
+        runtime = select_template(&runtime, "write-queue", account && (clipboard || crop));
         let reads = clipboard
             && plan.modules.iter().any(|row| {
                 row_name(plan, row) == "clipboard"
@@ -613,12 +638,12 @@ impl Modules {
             .filter(|name| waits(&loaders, name))
             .map(|name| format!("extension === \"{name}\""))
             .collect();
-        runtime = select_template(&runtime, "waits", !waits.is_empty())
-            .replace("extension === \"location\"", &waits.join(" || "));
         runtime = select_template(&runtime, "reads", reads);
         runtime = select_template(&runtime, "pastes", pastes_pictures(plan));
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account);
+        runtime = select_template(&runtime, "waits", !waits.is_empty())
+            .replace("extension === \"location\"", &waits.join(" || "));
         let inert = crate::control::Inert::for_plan(plan);
         let modal = inert != crate::control::Inert::Ancestors;
         runtime = select_template(&runtime, "modal", modal);
