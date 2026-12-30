@@ -740,6 +740,22 @@ fn fixed_fields(plan: &Plan, arm: ArmsId) -> bool {
     })
 }
 
+/// Whether a flat row can take its ID from the cache. Joined routes pass the frame there,
+/// shells move the row to another function and inline children share a site.
+pub(super) fn own_site(
+    plan: &Plan,
+    scope: &Scope,
+    row: Option<&crate::binding_elide::RowPlan>,
+) -> bool {
+    let own = scope.flat
+        && !crate::routes::joined(plan)
+        && matches!(row, Some(crate::binding_elide::RowPlan::Shared(..)));
+    if own {
+        plan.facts.kept_site.set(true);
+    }
+    own
+}
+
 pub(super) fn fields(
     census: &mut Census,
     scope: &Scope,
