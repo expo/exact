@@ -1038,7 +1038,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     let ty = session
                         .call_type(cap.record)
                         .expect("live source signature");
-                    match crate::table_decode::decode_ibsl_table(
+                    match exact_slab::decode_table(
                         &self.plan,
                         ty,
                         &table,
