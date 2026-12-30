@@ -30,10 +30,10 @@ pub struct Budget {
     pub nodes: usize,
     /// Triangles drawn, counting each instance.
     pub triangles: u64,
-    /// The longest side of a picture in the file: 1,024 pixels, or 2,048 to keep
-    /// the detail of a larger map in four times the memory. A model's picture is
-    /// kept at 256, 512, 1,024 or 2,048 pixels, so a larger value counts as
-    /// 2,048, and none is made smaller than 256.
+    /// The side a picture may be kept at: 1,024 pixels, or 2,048 to keep the detail
+    /// of a larger map in four times the memory. Each is kept as a square of 256,
+    /// 512, 1,024 or 2,048 pixels, the smallest that holds it, so a value between
+    /// two of them counts as the smaller. Under 256 no picture is allowed.
     pub picture_side: u32,
     /// What happens to a picture past `picture_side` or `picture_bytes`.
     pub large_pictures: LargePictures,

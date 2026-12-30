@@ -296,7 +296,7 @@ fn when_publishes_just_the_selected_arm() {
 }
 
 #[test]
-fn apple_hosts_window_plain_and_reorderable_strips() {
+fn each_host_windows_the_strips_that_it_presents() {
     let source = r#"component App:
   state moved = ""
   action drop(item: string, before: string?):
@@ -310,6 +310,20 @@ fn apple_hosts_window_plain_and_reorderable_strips() {
         for i in range(2000) key=i:
           text `${i}` width=90
 "#;
+    let plan = contract::compile(source).unwrap();
+    for (host, column, expected) in [
+        // GTK windows the strip without a drop handler.
+        (Host::Gtk, Column::Web, Some(1)),
+        (Host::Portable, Column::Web, Some(2)),
+    ] {
+        let gaps = exact_core_link::DYNAMIC
+            .in_column(column)
+            .admit_on(host, &plan, |_, _| {})
+            .unwrap()
+            .missing;
+        assert_eq!(gaps.get("list.window-axis").copied(), expected, "{gaps:?}");
+        assert!(!gaps.contains_key("list.window-policy"));
+    }
     for (source, expected) in [
         (source.to_owned(), None),
         (
@@ -330,6 +344,17 @@ fn apple_hosts_window_plain_and_reorderable_strips() {
             }
         }
     }
+    let strip = |view: &str| {
+        let source = format!("component App:\n  view:\n    column{view}:\n      list virtualized=true height=72 display=\"flex\" gap=8 estimated-item-width=90:\n        for i in range(2000) key=i:\n          text `${{i}}` width=90\n");
+        let admission = exact_core_link::DYNAMIC.in_column(Column::Web).admit_on(
+            Host::Gtk,
+            &contract::compile(&source).unwrap(),
+            |_, _| {},
+        );
+        admission.unwrap().missing
+    };
+    assert!(!strip("").contains_key("list.window-axis"));
+    assert!(strip(" direction=\"rtl\"").contains_key("list.window-axis"));
 }
 
 #[test]

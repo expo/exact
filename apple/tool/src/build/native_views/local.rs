@@ -1364,6 +1364,8 @@ impl Packages {
             }
             if mac && !mac_release {
                 sdk_flags.extend(strings(&["-D", "EXACT_MAC_DEVELOPMENT"]));
+            } else if self.installed_abi && ctx.sdk_name == "iphonesimulator" {
+                sdk_flags.extend(strings(&["-D", "EXACT_SIMULATOR_DEVELOPMENT"]));
             }
             ctx.compile("ExactAppModules", &runtime, &[], sdk_product, &sdk_flags)?;
             args.extend(strings(&["-L", &ctx.out.display().to_string()]));
