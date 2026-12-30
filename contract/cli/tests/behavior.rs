@@ -362,6 +362,34 @@ component App:
 }
 
 #[test]
+fn a_reminder_click_runs_an_action_where_the_host_delivers_it() {
+    let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
+    let source = r#"use scheduleLocal, notificationclick, NotificationEvent from "@exact/notifications"
+component App:
+  state heard = ""
+  action receive(e: NotificationEvent):
+    heard = e.id
+  action remind:
+    scheduleLocal(id="gate", title="Visitor")
+  view:
+    column notificationclick=receive:
+      text heard
+      button "Remind" press=remind
+"#;
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    for host in ["ios", "macos", "android", "linux", "web"] {
+        contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
+    }
+    let errors = contract::check_plan_target(&plan, "windows", Some(&map), path).unwrap_err();
+    assert!(
+        errors[0]
+            .message
+            .contains("Remove notificationclick on windows"),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn reminders_at_a_set_time_need_a_host_that_keeps_them() {
     let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
     for (option, value) in [("at", "due"), ("daily", "time")] {

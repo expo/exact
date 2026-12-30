@@ -92,6 +92,8 @@ impl Intrinsic {
         if c.main == 0 {
             item.supply_content(s, sizes.min_content, sizes.max_content);
         }
+        // The narrowest width of a table's cells.
+        let cells = contribution.min_content;
         let sizes = item.column_sizes(s, c, contribution);
         let pref_kw = item.keywords.preferred(child_inline_axis);
         let gap = if self.count == 0 { ZERO } else { c.gap[0] };
@@ -127,7 +129,7 @@ impl Intrinsic {
                     }
                 }
             } else if s.display == Display::Table {
-                border = border.max(sizes.min_content);
+                border = border.max(cells);
             }
             let outer = i64::from(border.raw()) + item.margin_sum(c, 0);
             self.sums[i] = LayoutSum::from_raw(if sum {

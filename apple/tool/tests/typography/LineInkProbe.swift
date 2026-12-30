@@ -62,6 +62,7 @@ extension SessionView {
   func refuse(_ message: String) { fatalError(message) }
 }
 typealias ExactSceneResolvedStyle = ExactSceneTextStyle
+typealias ExactSceneMarkdownRun = ExactSceneTextStyle
 struct StyledTextMeasurer {
   static let shared = StyledTextMeasurer()
   func font(_ style: ExactSceneResolvedStyle, _: UnsafeBufferPointer<UInt8>) -> UIFont {
@@ -71,7 +72,7 @@ struct StyledTextMeasurer {
 
 func readMarkdownRuns(
   _ snapshot: Snapshot, _ id: UInt32, _ text: String, _: (String) -> Void,
-  _ visit: (NSRange, ExactSceneTextStyle) -> Void
+  _ visit: (NSRange, ExactSceneMarkdownRun) -> Void
 ) -> Bool {
   guard id == 2 else { return false }
   var span = snapshot.styles[id]!
