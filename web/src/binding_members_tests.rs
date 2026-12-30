@@ -227,6 +227,26 @@ component App:
 }
 
 #[test]
+fn a_covered_guard_keeps_the_number_check_of_a_derive() {
+    let compiled = contract::compile(
+        r#"component App:
+  state on = true
+  state limit = 4
+  derive level = on ? limit : 2
+  view:
+    column:
+      if level > 2:
+        text `${limit / 2}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut membership = members::Membership::default();
+    let rows = members::tree(&plan, None, None, &Scope::default(), &mut membership).unwrap();
+    assert!(rows.join(",").contains("finite("), "{rows:?}");
+}
+
+#[test]
 fn covered_rows_extend_the_encoded_owner_path() {
     let html =
         crate::expr_tests::build(include_str!("../tests/fixtures/turn-covered.contract")).unwrap();
