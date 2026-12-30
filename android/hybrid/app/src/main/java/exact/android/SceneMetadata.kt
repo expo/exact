@@ -442,9 +442,9 @@ internal class ScrollRequest(
     var reportDue: Boolean = previous != null && previous.across == across && previous.reportDue
         set(value) {
             field = value
-            layoutOnly = false
+            if (TRACK_OVERFLOW) layoutOnly = false
         }
-    var layoutOnly: Boolean = reportDue && previous?.layoutOnly == true
+    @JvmField var layoutOnly: Boolean = TRACK_OVERFLOW && reportDue && previous?.layoutOnly == true
 }
 
 internal fun SceneState.wroteScroll(id: Int, across: Boolean): Boolean {
@@ -469,19 +469,22 @@ internal inline fun SceneState.interruptScroll(id: Int, across: Boolean, glide: 
     }
 }
 
-internal fun SceneState.oweScrollReport(node: SceneNode, layoutOnly: Boolean) {
+internal fun SceneState.oweScrollReport(node: SceneNode): ScrollRequest {
     val requests = scrollRequests ?: HashMap<Int, ScrollRequest>().also { scrollRequests = it }
     val request = requests.getOrPut(node.id) {
         ScrollRequest(node.generation, null, null, applyStamp, node.reportsScrollX, null)
     }
     request.reportDue = true
-    request.layoutOnly = layoutOnly
+    return request
 }
 
 internal fun SceneState.readScrollRequest(node: SceneNode, geometry: Int, buf: ByteBuffer): ScrollRequest? {
     if (geometry and 12 == 0) {
         val last = scrollRequests?.remove(node.id)
-        if (last?.reportDue == true && last.generation == node.generation) oweScrollReport(node, last.layoutOnly)
+        if (last?.reportDue == true && last.generation == node.generation) {
+            val pending = oweScrollReport(node)
+            if (TRACK_OVERFLOW) pending.layoutOnly = last.layoutOnly
+        }
         return null
     }
     val left = if (geometry and 4 != 0) buf.float else null
@@ -555,7 +558,7 @@ internal fun SceneState.queueScrollWrites(
         if (!request.reportDue) continue
         val node = nodes[id] ?: continue
         if (node.generation != request.generation || !canReplayScroll(node, root)) continue
-        val layoutOnly = request.layoutOnly
+        val layoutOnly = TRACK_OVERFLOW && request.layoutOnly
         request.reportDue = false
         // Placement reports authored writes along its rows when it commits the mount.
         if (LIST_PLACEMENT && (LIST_STRIP || !node.reportsScrollX) && placements.owns(node)) {

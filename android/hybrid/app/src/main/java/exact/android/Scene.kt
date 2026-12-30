@@ -497,7 +497,9 @@ class SceneState : SlotOwner() {
         if (stateChanged != null && stateChanged.isNotEmpty()) stateChanged.clear()
         axTopologyChanged = !trackAx || whole || removedCount != 0 || !rootsUnchanged
 
-        if (TRACK_OVERFLOW) beginReadingRows(whole && generation == previousGeneration)
+        if (TRACK_OVERFLOW) {
+            if (generation == previousGeneration) beginReadingRows(whole, removedIds, renewedIds)
+        }
         val savedMounts = if (whole && generation == previousGeneration) {
             survivingMounts(removedIds, renewedIds)
         } else null
@@ -654,6 +656,12 @@ class SceneState : SlotOwner() {
             val oldText = node.text
             val oldUrl = node.imageUrl
 
+            if (TRACK_OVERFLOW) {
+                if (!isNew && generation == previousGeneration &&
+                    mask and (MASK_GEOM or MASK_CHILDREN or MASK_TEXT_STYLE) != 0) {
+                    rememberReadingRow(node)
+                }
+            }
             if ((mask and MASK_GEOM) != 0) {
                 val nextGeneration = buf.int
                 if (LIST_PLACEMENT && !isNew) placements.remember(this, node, retiring = node.generation != nextGeneration)
@@ -675,21 +683,11 @@ class SceneState : SlotOwner() {
                 check((node.flags and (FLAG_AX_EXPANDED or FLAG_AX_COLLAPSED)) != (FLAG_AX_EXPANDED or FLAG_AX_COLLAPSED)) {
                     "contradictory FLAG_AX_EXPANDED and FLAG_AX_COLLAPSED for node $id"
                 }
-                val parent = buf.int
+                node.parentId = buf.int
                 node.x = buf.float
-                val y = buf.float
-                val width = buf.float
-                val height = buf.float
-                if (TRACK_OVERFLOW) {
-                    if (!isNew && generation == previousGeneration && oldGen == nextGeneration &&
-                        (oldParent != parent || oldY != y || oldW != width || oldH != height)) {
-                        rememberReadingRow(node, width)
-                    }
-                }
-                node.parentId = parent
-                node.y = y
-                node.width = width
-                node.height = height
+                node.y = buf.float
+                node.width = buf.float
+                node.height = buf.float
                 node.scrollFlags = buf.get()
                 val geometry = node.scrollFlags.toInt()
                 node.inert = geometry and 1 != 0
@@ -960,7 +958,7 @@ class SceneState : SlotOwner() {
             if (oldParent != node.parentId) parentsChanged = true
             val scrolled = node.isScrollable && node.applyScrollBounds(
                 savedScrolls?.get(id), request, LIST_PLACEMENT && placements.owns(node),
-            ) { oweScrollReport(node, layoutOnly = false) }
+            ) { oweScrollReport(node) }
             if (node.isScrollable) {
                 if (scrollableIds.add(id) || oldParent != node.parentId) scrollableTopologyChanged = true
                 if (scrolled) {
@@ -1113,7 +1111,7 @@ class SceneState : SlotOwner() {
         val commands = if (LIST_REVEALS || FIELD_COMMANDS) readSceneCommands(buf) else null
         if (LIST_PLACEMENT) placements.read(this, buf, renewedIds)
         if (TRACK_OVERFLOW) {
-            if (restoreReadingRows()) {
+            if (generation == previousGeneration && restoreReadingRows()) {
                 if (trackAx) axTopologyChanged = true
                 nvLayoutTouched = true
             }

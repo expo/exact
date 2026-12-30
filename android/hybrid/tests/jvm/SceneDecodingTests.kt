@@ -241,42 +241,51 @@ internal fun testWholeDeltaPreservesScrollAcrossSameGenAndDropsOnRenewal() {
 private fun SceneState.readingLayout(
     width: Float, whole: Boolean = false, top: Float? = null,
     columns: Int = 0, placed: Boolean = false, kind: Int = KIND_SCROLL,
+    renewed: Int = 0, replaced: Int = 0, removed: Int = 0, nested: Boolean = false,
 ) {
-    val rows = 64
+    val rows = if (removed == 0) 64 else 63
+    fun rowId(index: Int) = if (removed != 0 && index + 2 >= removed) index + 3 else index + 2
     val height = if (width == 320f) 20f else 40f
     val buf = ByteBuffer.allocate(8192).order(ByteOrder.LITTLE_ENDIAN)
     buf.putLong(revision + 1).putInt(1).put(if (whole) 1 else 0)
-    buf.putInt(1).putInt(1).putInt(0).putInt(0).putInt(rows + 1 + columns)
+    buf.putInt(1).putInt(1)
+    for (id in intArrayOf(removed, renewed)) {
+        if (id == 0) buf.putInt(0) else buf.putInt(1).putInt(id)
+    }
+    buf.putInt(rows + 1 + columns)
+    fun generationOf(id: Int) = if (id == replaced) 2 else 1
     fun children(level: Int) {
         if (level < columns) {
             buf.putInt(1).putInt(100 + level)
         } else {
             buf.putInt(rows)
-            repeat(rows) { buf.putInt(it + 2) }
+            repeat(rows) { buf.putInt(rowId(it)) }
         }
     }
     fun port() {
         buf.putInt(1).put((MASK_GEOM or MASK_CHILDREN or MASK_SCROLL).toByte())
-        buf.putInt(1).put(kind.toByte()).put(ROLE_LIST.toByte()).putInt(FLAG_SCROLLS).putInt(0)
+        buf.putInt(generationOf(1)).put(kind.toByte()).put(ROLE_LIST.toByte()).putInt(FLAG_SCROLLS).putInt(0)
         buf.putFloat(0f).putFloat(0f).putFloat(width).putFloat(200f)
         buf.put(if (top == null) 16 else 24)
         if (top != null) buf.putFloat(top)
         buf.putFloat(width).putFloat(rows * height + columns * 12f).putFloat(0f).putFloat(0f)
         children(0)
     }
-    // The narrower layout delivers text before its columns and scroll view.
+    // The narrower layout delivers row 40 first, before its siblings, columns and scroll view.
     if (width == 320f) port()
     fun parent(level: Int) = if (level == 0) 1 else 99 + level
-    repeat(rows) { index ->
+    repeat(rows) {
+        val index = (it + 40) % rows
         val text = "Row $index has enough words to wrap".toByteArray()
-        buf.putInt(index + 2).put((MASK_GEOM or MASK_TEXT_STR).toByte())
-        buf.putInt(1).put(KIND_TEXT.toByte()).put(0).putInt(0).putInt(parent(columns))
+        val id = rowId(index)
+        buf.putInt(id).put((MASK_GEOM or MASK_TEXT_STR).toByte())
+        buf.putInt(generationOf(id)).put(KIND_TEXT.toByte()).put(0).putInt(0).putInt(parent(columns))
         buf.putFloat(0f).putFloat(index * height).putFloat(width).putFloat(height).put(0)
         buf.putInt(text.size).put(text)
     }
     repeat(columns) { level ->
         buf.putInt(100 + level).put((MASK_GEOM or MASK_CHILDREN).toByte())
-        buf.putInt(1).put(KIND_BOX.toByte()).put(0).putInt(0).putInt(parent(level))
+        buf.putInt(1).put(KIND_BOX.toByte()).put(0).putInt(if (nested) FLAG_SCROLLS else 0).putInt(parent(level))
         buf.putFloat(0f).putFloat(12f).putFloat(width).putFloat(rows * height + (columns - level - 1) * 12f).put(0)
         children(level + 1)
     }
@@ -363,4 +372,65 @@ internal fun testReadingRowBox() {
     scene.nodes.getValue(1).scrollY = 807f
     scene.readingLayout(160f, kind = KIND_BOX)
     requireHybridEquals(1607f, scene.nodes.getValue(1).scrollY, "scrollable box")
+}
+
+internal fun testReadingRowRetirement() {
+    fun reader() = SceneState().apply {
+        readingLayout(320f, whole = true)
+        nodes.getValue(1).scrollY = 807f
+    }
+    val removed = reader()
+    removed.readingLayout(160f, removed = 42)
+    requireHybridEquals(807f, removed.nodes.getValue(1).scrollY, "a sibling cannot take over a removed row")
+
+    for (id in listOf(42, 1)) {
+        val renewed = reader()
+        renewed.readingLayout(160f, renewed = id)
+        requireHybridEquals(if (id == 1) 0f else 807f, renewed.nodes.getValue(1).scrollY, "renewed mount $id")
+        val replaced = reader()
+        replaced.readingLayout(160f, replaced = id)
+        requireHybridEquals(807f, replaced.nodes.getValue(1).scrollY, "replacement mount $id")
+    }
+}
+
+internal fun testReadingRowNestedScroll() {
+    for (inside in listOf(true, false)) {
+        val scene = SceneState()
+        scene.readingLayout(320f, whole = true, columns = 1, nested = inside)
+        scene.nodes.getValue(1).scrollY = 819f
+        scene.readingLayout(160f, whole = true, columns = 1, nested = !inside)
+        requireHybridEquals(819f, scene.nodes.getValue(1).scrollY, "a row cannot cross a scroll boundary")
+    }
+}
+
+internal fun testReadingRowClamp() {
+    for (top in listOf(null, 2360f)) {
+        val scene = SceneState()
+        scene.readingLayout(160f, whole = true, top = top)
+        val offsets = mutableListOf<Float>()
+        val reports = CanvasScrollReports(scene) { _, y -> offsets.add(y) }
+        scene.queueScrollWrites(null, 0)
+        scene.nodes.getValue(1).scrollY = 2360f
+        scene.readingLayout(320f, top = top)
+        reports.queueWrites(0)
+        reports.sendPending(0)
+        requireHybridEquals(listOf(1080f), offsets, "report the clamped offset once")
+        check(!reports.owesEnd) { "clamping a resized list with scrollTop $top owes no scrollend" }
+    }
+}
+
+internal fun testReadingRowDeferredWrite() {
+    val scene = SceneState()
+    scene.readingLayout(320f, whole = true, top = 807f)
+    val offsets = mutableListOf<Float>()
+    val reports = CanvasScrollReports(scene) { _, y -> offsets.add(y) }
+    scene.nodes.getValue(1).opacity = 0f
+    reports.queueWrites(0)
+    check(!reports.owesEnd && scene.scrollRequests?.get(1)?.reportDue == true)
+    scene.readingLayout(160f, top = 807f)
+    scene.nodes.getValue(1).opacity = 1f
+    reports.queueWrites(0)
+    reports.sendPending(0)
+    requireHybridEquals(listOf(1607f), offsets, "report the final position after the hidden write")
+    check(reports.owesEnd) { "resizing cannot cancel the authored scrollend" }
 }

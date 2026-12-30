@@ -149,7 +149,9 @@ internal fun sceneOverflowFinishDelta(
 internal fun sceneOverflowIsAncestor(scene: SceneState, id: Int): Boolean =
     ensureOverflowIndex(scene).isOverflowAncestor(scene, id)
 
-internal class ReadingRow(port: SceneNode, row: SceneNode, val offset: Float) {
+internal class ReadingRow(port: SceneNode, row: SceneNode, val offset: Float, request: ScrollRequest?) {
+    val scrollY = port.scrollY
+    val endDue = request != null && request.reportDue && !request.layoutOnly
     val owner = ScrollOwner(port)
     val width = port.width
     val id = row.id
@@ -160,22 +162,27 @@ internal fun SceneState.trackScrollMotion(moving: (SceneNode) -> Boolean) {
     ensureOverflowIndex(this).moving = moving
 }
 
-internal fun SceneState.beginReadingRows(whole: Boolean) {
+internal fun SceneState.beginReadingRows(whole: Boolean, removed: IntArray, renewed: IntArray) {
     val index = overflowState as? SceneOverflowIndex ?: return
     index.reading?.clear()
-    if (whole) for (id in scrollableIds) nodes[id]?.let { index.remember(this, it) }
+    if (whole) {
+        for (id in scrollableIds) nodes[id]?.let { index.remember(this, it) }
+    } else {
+        for (id in removed) nodes[id]?.let { rememberReadingRow(it) }
+        for (id in renewed) nodes[id]?.let { rememberReadingRow(it) }
+    }
 }
 
-// Either the list or its rows can arrive first in a partial publication.
-internal fun SceneState.rememberReadingRow(node: SceneNode, width: Float) {
+// Sample each affected list once, before the first change to it or any of its rows.
+internal fun SceneState.rememberReadingRow(node: SceneNode) {
     if (scrollableIds.isEmpty()) return
     val index = overflowState as? SceneOverflowIndex ?: return
-    if (node.isScrollable && node.width != width) index.remember(this, node)
+    if (node.isScrollable) index.remember(this, node)
     var parentId = node.parentId
     repeat(MAX_SCENE_DEPTH) {
         val parent = nodeById(parentId) ?: return
         if (parent.isScrollable) {
-            if (parent.lastApplyStamp != applyStamp) index.remember(this, parent)
+            index.remember(this, parent)
             return
         }
         parentId = parent.parentId
@@ -212,7 +219,7 @@ private fun SceneOverflowIndex.remember(scene: SceneState, port: SceneNode) {
         }
     }
     visit(port, 0f, 0)
-    first?.let { saved[port.id] = ReadingRow(port, it, port.scrollY - firstTop) }
+    first?.let { saved[port.id] = ReadingRow(port, it, port.scrollY - firstTop, scene.scrollRequests?.get(port.id)) }
 }
 
 private fun SceneState.topInList(row: SceneNode, list: Int): Float? {
@@ -240,9 +247,10 @@ internal fun SceneState.restoreReadingRows(): Boolean {
         val top = topInList(row, id) ?: continue
         val offset = minOf(anchor.offset, (row.height - 1f).coerceAtLeast(0f))
         val y = (top + offset).coerceIn(0f, port.maxScrollY)
-        if (y == port.scrollY) continue
+        // Bounds may already have clamped this resize. Only an earlier write can owe an end.
+        if (y == port.scrollY && y == anchor.scrollY) continue
         port.scrollY = y
-        oweScrollReport(port, layoutOnly = true)
+        oweScrollReport(port).layoutOnly = !anchor.endDue
         moved = true
     }
     saved.clear()
