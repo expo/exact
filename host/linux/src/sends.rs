@@ -102,8 +102,6 @@ fn valid(work: &Work<Capability>) -> bool {
     for (key, value) in &work.headers {
         let flag = if key.eq_ignore_ascii_case("accept") {
             &mut accept
-        } else if key.eq_ignore_ascii_case("content-type") {
-            &mut content
         } else if key.eq_ignore_ascii_case(LOOPBACK_CLIENT_HEADER)
             && !client
             && loopback_client(&work.url, value)
@@ -112,6 +110,8 @@ fn valid(work: &Work<Capability>) -> bool {
             continue;
         } else if work.method == "GET" && !key.eq_ignore_ascii_case(LOOPBACK_CLIENT_HEADER) {
             continue;
+        } else if key.eq_ignore_ascii_case("content-type") {
+            &mut content
         } else {
             return false;
         };

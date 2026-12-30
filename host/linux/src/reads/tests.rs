@@ -192,6 +192,7 @@ fn a_read_sends_the_headers_of_its_source_to_that_server_alone() {
   url "http://{at}/letters"
   header "Authorization" "Bearer {{token}}"
   header "X-Key" "k"
+  header "Content-Type" "text/plain"
 
 component App:
   resource count = letters("t") as shape number
@@ -219,6 +220,7 @@ component App:
         for (name, value) in [
             ("authorization", "Bearer t"),
             ("x-key", "k"),
+            ("content-type", "text/plain"),
             ("accept", "application/json"),
         ] {
             let sent: Vec<_> = headers.iter().filter(|(n, _)| n == name).collect();
