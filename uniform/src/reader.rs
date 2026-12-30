@@ -29,6 +29,13 @@ impl<P: Encoded> Encoded for Kept<P> {
             Self::Letter(picture) => picture.clone(),
         }
     }
+
+    fn raster(&self, key: &crate::RasterKey) -> crate::Bytes {
+        match self {
+            Self::Page(picture) => picture.raster(key),
+            Self::Letter(picture) => key.resample(picture),
+        }
+    }
 }
 
 /// What a window draws: a page, and what has changed of the pictures that it names.
@@ -85,6 +92,19 @@ impl<P> Reader<P> {
         self.forget(source);
         let number = self.pictures.insert(source, size);
         self.new.push((number, Kept::Page(picture)));
+    }
+
+    /// Fit the original in the box, but enlarge from the pixels the host supplied.
+    #[cfg(feature = "reduced-pictures")]
+    pub fn reduced_picture(
+        &mut self,
+        source: &str,
+        natural: [u32; 2],
+        pixels: [u32; 2],
+        picture: P,
+    ) {
+        self.picture(source, natural, picture);
+        self.pictures.reduced(source, pixels);
     }
 
     /// Forgets a picture that the scene names no more.

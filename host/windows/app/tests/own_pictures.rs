@@ -51,8 +51,7 @@ fn open(source: &str, folder: &Path, size: (u32, u32)) -> Page {
     open_with(source, folder, size, None)
 }
 
-/// `codec` stands for what Windows finds installed.
-fn open_with(source: &str, folder: &Path, size: (u32, u32), codec: Option<Decode>) -> Page {
+fn linked(source: &str, folder: &Path) -> (exact_plan::Plan, exact_windows_app::Standard) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/meter");
     let plan = contract::compile(source).unwrap();
     let app = App {
@@ -62,7 +61,13 @@ fn open_with(source: &str, folder: &Path, size: (u32, u32), codec: Option<Decode
     let runner = admit(&plan, &app).unwrap();
     let bytes = encode(&app, &plan, &Art::default()).unwrap();
     let linked = link(BUILT, || Ok(Vec::new()), |_| Some(folder.into()));
-    let (_, plan, mut page) = check_linked(&bytes, runner, linked).unwrap();
+    let (_, plan, page) = check_linked(&bytes, runner, linked).unwrap();
+    (plan, page)
+}
+
+/// `codec` stands for what Windows finds installed.
+fn open_with(source: &str, folder: &Path, size: (u32, u32), codec: Option<Decode>) -> Page {
+    let (plan, mut page) = linked(source, folder);
     if let Some(codec) = codec {
         let artwork = Arc::make_mut(page.artwork.as_mut().unwrap());
         artwork.codec = Codec(Arc::new(Mutex::new(codec)));
@@ -466,6 +471,7 @@ fn seeded_only_the_apps_own_heic_can_have_more_than_8_mib() {
     }
 }
 
+#[cfg(feature = "provider-images")]
 #[test]
 #[ignore = "builds a provider with Cargo"]
 fn saved_decoder() {
@@ -535,6 +541,9 @@ impl Operations for Provider {
     library
         .build(root, &root.join("target"), &triple, root)
         .unwrap();
+    let compiled = fs::read(root.join(library.file())).unwrap();
+    let decoder = library.image_decoder(&compiled).unwrap();
+    assert_eq!(decoder, "photo");
     let source = r#"use picture from "local/photo"
 component App:
   resource shot = picture() as shape string else empty()
@@ -578,6 +587,7 @@ component App:
         .unwrap();
         let linked = link(BUILT, move || Ok(vec![package]), |_| Some(root.into()));
         let (_, plan, mut page) = check_linked(&bytes, runner, linked).unwrap();
+        exact_windows_app::modules::install_decoders(&mut page, &[decoder]);
         let art = Arc::make_mut(page.artwork.as_mut().unwrap());
         art.codec = Codec(Arc::new(Mutex::new(codec)));
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -601,16 +611,7 @@ component App:
     let (x, y) = middle(&page.display, "grow");
     press(&mut page.display, x * 2, y * 2);
     assert_eq!(middle(&page.display, "grow").1, y + 30);
-    let end = std::time::Instant::now() + Duration::from_secs(10);
-    loop {
-        show(&mut page.display);
-        if pixel(&page.display, 1, 1) == 0xff {
-            break;
-        }
-        page.woken
-            .recv_timeout(end.saturating_duration_since(std::time::Instant::now()))
-            .unwrap();
-    }
+    wait_for_color(&mut page, 0xff);
     assert_eq!(*asked.lock().unwrap(), [(80, 60), (160, 120)]);
     for (file, why) in [
         ("bad", "torn rows"),
@@ -627,4 +628,64 @@ component App:
         page.says("loaded.loaded.");
         assert!(asked.lock().unwrap().is_empty());
     }
+}
+
+#[cfg(feature = "provider-images")]
+fn wait_for_color(page: &mut Page, color: u32) {
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        show(&mut page.display);
+        if pixel(&page.display, 1, 1) == color {
+            break;
+        }
+        page.woken
+            .recv_timeout(end.saturating_duration_since(std::time::Instant::now()))
+            .unwrap();
+    }
+}
+
+#[cfg(feature = "provider-images")]
+#[test]
+fn saved_decoder_measures_the_new_layout_at_the_new_dpi() {
+    use exact_windows::Input;
+    let data = tempfile::tempdir().unwrap();
+    let file = "modules/photo/a";
+    write(data.path(), file, b"DOT");
+    let source = page(&format!("app:/data/{file}"))
+        .replace("image shot", r#"image shot width="100%" height=30"#);
+    let (plan, mut page) = linked(&source, data.path());
+    let art = Arc::make_mut(page.artwork.as_mut().unwrap());
+    let (report, asked) = std::sync::mpsc::channel();
+    let decoders = art.decoders.get_or_insert_with(Default::default);
+    decoders.0.insert(
+        "photo".into(),
+        Arc::new(move |_, (width, height)| {
+            report.send((width, height)).unwrap();
+            let color = match width {
+                400 => [255, 0, 0, 255],
+                500 => [0, 255, 0, 255],
+                _ => [0, 0, 255, 255],
+            };
+            let raster = Raster {
+                width,
+                height,
+                rgba: color.repeat((width * height) as usize),
+            };
+            Some(Ok((raster, (4000, 3000))))
+        }),
+    );
+    let mut page = Page::open(|wake| Display::with_calls(plan, page, SIZE, 192, wake).unwrap());
+    page.says("1 loaded, 0 failed");
+    assert_eq!(asked.try_recv().unwrap(), (400, 60));
+    // Both the layout and the DPI change on this move.
+    send(&mut page.display, Input::Resize((500, 400), 96));
+    assert_eq!(
+        asked.recv_timeout(Duration::from_secs(10)).unwrap(),
+        (500, 30)
+    );
+    wait_for_color(&mut page, 0x00ff00);
+    // The logical size stays put while the DPI doubles.
+    send(&mut page.display, Input::Resize((1000, 800), 192));
+    wait_for_color(&mut page, 0x0000ff);
+    assert_eq!(asked.try_recv().unwrap(), (1000, 60));
 }

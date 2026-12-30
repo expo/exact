@@ -486,7 +486,9 @@ fn a_rust_provider_sends_streams_from_its_own_library() {
     library
         .build(app, &app.join("target"), &triple(), app)
         .unwrap();
-    let mut service = Library::new(app.join(library.file()), library.build, Some(window));
+    let path = app.join(library.file());
+    assert_eq!(library.image_decoder(&fs::read(&path).unwrap()), None);
+    let mut service = Library::new(path, library.build, Some(window));
 
     let policy = |name: &str| {
         schema

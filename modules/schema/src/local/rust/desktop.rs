@@ -23,14 +23,19 @@ mod library;
 #[allow(dead_code)]
 mod module;
 
-static INTERFACE: interface::Interface = interface::Interface {
-    decode: library::decoder::<api::Provider>(),
-    ..library::interface::<api::Provider>(ModuleBuild)
-};
+const DECODE: Option<interface::Decode> = library::decoder::<api::Provider>();
+const MARKS: usize = (cfg!(exact_app_window) && DECODE.is_some()) as usize;
+static ENTRY: (interface::Interface, [[u8; 32]; MARKS]) = (
+    interface::Interface {
+        decode: DECODE,
+        ..library::interface::<api::Provider>(ModuleBuild)
+    },
+    [DecoderMark; MARKS],
+);
 
 #[unsafe(no_mangle)]
 extern "C" fn exact_module() -> *const interface::Interface {
-    &INTERFACE
+    &ENTRY.0
 }
 "#;
 
@@ -101,6 +106,21 @@ impl Library {
         format!("{PREFIX}{}.{extension}", self.slug.replace('-', "_"))
     }
 
+    // The compiler keeps the mark beside the interface only for a Windows provider
+    // with a decoder. The build can select its host code without loading the library.
+    fn decoder_mark(&self) -> [u8; 32] {
+        Sha256::digest(format!("exact.image.decoder.{}", self.build)).into()
+    }
+
+    /// The folder whose pictures this library can decode on Windows.
+    pub fn image_decoder(&self, library: &[u8]) -> Option<&str> {
+        let mark = self.decoder_mark();
+        library
+            .windows(mark.len())
+            .any(|bytes| bytes == mark)
+            .then_some(&self.slug)
+    }
+
     /// Compile the provider of `app` and put the library in `out`. `cache` belongs to the app.
     pub fn build(&self, app: &Path, cache: &Path, triple: &str, out: &Path) -> Result<(), String> {
         let module = app.join("modules").join(&self.slug);
@@ -110,7 +130,9 @@ impl Library {
             // Name a missing system library now and not at the first call.
             arguments.push("-Clink-arg=-Wl,-z,defs".into());
         }
-        let mut entry = ENTRY.replace("ModuleBuild", &self.build.to_string());
+        let mut entry = ENTRY
+            .replace("ModuleBuild", &self.build.to_string())
+            .replace("DecoderMark", &format!("{:?}", self.decoder_mark()));
         arguments.extend(["--cfg", "exact_desktop_images"].map(String::from));
         let mut sources = vec![
             ("api.rs", &*self.api),

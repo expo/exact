@@ -339,18 +339,22 @@ impl super::Services {
         let Some(files) = &mut images.folder else {
             return;
         };
-        self.add_decoders(&mut files.decoders);
+        self.add_decoders(&mut files.decoders, |_| true);
     }
 
     /// The image worker borrows each decoder only while the session owns its module.
     pub fn add_decoders(
         &self,
         decoders: &mut std::collections::BTreeMap<String, exact_linux_api::providers::Decoder>,
+        selected: impl Fn(&str) -> bool,
     ) {
         for export in self.gate.exports.values() {
             let Ok(slug) = exact_module_schema::local::slug(&export.package) else {
                 continue;
             };
+            if !selected(slug) {
+                continue;
+            }
             let Some(folders) = &export.folders else {
                 continue;
             };

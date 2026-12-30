@@ -71,10 +71,16 @@ fn button_over(scene: &Snapshot, node: u32) -> Option<u32> {
     std::iter::successors(scene.parent(node), |&id| scene.parent(id)).find(is_button)
 }
 
+#[cfg(feature = "provider-images")]
+struct Measure {
+    scale: (f32, f32),
+    boxes: Box<dyn Fn(&Snapshot, &[ImageNodeRow], (f32, f32))>,
+}
+
 pub struct Artwork {
     pub(crate) artist: RefCell<Box<dyn Artist>>,
     #[cfg(feature = "provider-images")]
-    scale: Option<(f32, f32)>,
+    measure: Option<Box<Measure>>,
     /// The rows last read, and the engine's turn then.
     images: Vec<ImageNodeRow>,
     rows: Vec<VectorNodeRow>,
@@ -91,7 +97,7 @@ impl Artwork {
         Self {
             artist: RefCell::new(artist),
             #[cfg(feature = "provider-images")]
-            scale: None,
+            measure: None,
             images: Vec::new(),
             rows: Vec::new(),
             turn: 0,
@@ -101,26 +107,10 @@ impl Artwork {
         }
     }
 
-    // The file worker can start before the first paint. Give it all the boxes of
-    // each saved picture before it chooses a decode size.
     #[cfg(feature = "provider-images")]
-    pub(super) fn measure(&mut self, scene: &Snapshot) {
-        let Some((x, y)) = self.scale else { return };
-        for row in &self.images {
-            if exact_linux_api::providers::Saved::owner(&row.source).is_none() {
-                continue;
-            }
-            let Some(item) = scene.item(row.node) else {
-                continue;
-            };
-            let size = match row.fit {
-                4 => (u32::MAX, u32::MAX),
-                _ => (
-                    (item.node.width * x).round() as u32,
-                    (item.node.height * y).round() as u32,
-                ),
-            };
-            self.artist.get_mut().drawn(&row.source, size);
+    pub(super) fn measure(&self, scene: &Snapshot) {
+        if let Some(measure) = &self.measure {
+            (measure.boxes)(scene, &self.images, measure.scale);
         }
     }
 
@@ -186,12 +176,40 @@ impl<
         self.settle()
     }
 
-    /// Measure the boxes of saved pictures in device pixels before starting their workers.
+    /// The file worker can start before the first paint. Give it all the boxes
+    /// of each saved picture before it chooses a decode size.
     #[cfg(feature = "provider-images")]
-    pub fn picture_scale(&mut self, scale: (f32, f32)) {
+    pub fn measure_pictures(
+        &mut self,
+        pixels: (u32, u32),
+        boxes: impl Fn(&Snapshot, &[ImageNodeRow], (f32, f32)) + 'static,
+    ) {
         if let Some(artwork) = self.artwork.as_deref_mut() {
-            artwork.scale = Some(scale);
+            artwork.measure = Some(Box::new(Measure {
+                scale: crate::frame::Grid::new(self.size, pixels).scale(),
+                boxes: Box::new(boxes),
+            }));
             artwork.measure(&self.snapshot);
+        }
+    }
+
+    /// Set the scale before resize settles the new layout. A DPI change
+    /// alone needs another measurement of the current layout.
+    #[cfg(feature = "provider-images")]
+    pub fn resize_pictures(&mut self, layout: (u32, u32), pixels: (u32, u32)) {
+        let Some(artwork) = self.artwork.as_deref_mut() else {
+            return;
+        };
+        let Some(measure) = &mut artwork.measure else {
+            return;
+        };
+        let scale = crate::frame::Grid::new(layout, pixels).scale();
+        if scale != measure.scale {
+            measure.scale = scale;
+            if layout == self.size {
+                artwork.measure(&self.snapshot);
+                self.refresh();
+            }
         }
     }
 

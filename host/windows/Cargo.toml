@@ -117,6 +117,7 @@ uniform = [
     "display/drawn-elsewhere",
     "dep:exact-core-engine",
     "dep:exact-core-layout",
+    "dep:exact-uniform",
     "dep:exact-uniform-windows",
 ]
 web-pictures = ["reads", "picture-preview", "exact-linux-api/local-photos"]
@@ -124,7 +125,7 @@ web-pictures = ["reads", "picture-preview", "exact-linux-api/local-photos"]
 # these parts of `windows-sys` (LLP 1271.008).
 modules = [
     "shell",
-    "display/provider-images",
+    "display/services",
     "windows-sys/Win32_Graphics_Dwm",
     "windows-sys/Win32_Graphics_GdiPlus",
     "windows-sys/Win32_Globalization",
@@ -156,6 +157,7 @@ modules = [
     "windows-sys/Win32_UI_Shell",
 ]
 # Pictures that an app's own module saved (LLP 1271.003 D1).
+provider-images = ["modules", "own-pictures", "display/provider-images", "dep:exact-core-engine", "exact-uniform?/reduced-pictures"]
 own-pictures = ["artwork", "dep:exact-fs"]
 # Boxes with a `scale` (LLP 1271.005 D5).
 scales = ["display/poses"]
@@ -343,6 +345,7 @@ surface-readback = ["warp"]
 quads = ["warp", "windows/Win32_Graphics_Direct3D_Fxc"]
 
 [dependencies]
+exact-uniform = { path = "../../uniform", optional = true }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
 png = { version = "0.18", optional = true }
 exact-core = { path = "../../engine/core", optional = true }

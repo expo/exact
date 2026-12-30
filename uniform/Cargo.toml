@@ -7,6 +7,10 @@ edition = "2024"
 license.workspace = true
 publish = false
 
+[features]
+# A host can supply fewer pixels than the picture has at its natural size.
+reduced-pictures = []
+
 [dependencies]
 base64 = "0.23"
 exact-uniform-text = { path = "text" }

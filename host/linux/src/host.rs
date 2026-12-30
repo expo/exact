@@ -1037,7 +1037,7 @@ impl<
                 self.companion.revision = revision.header.revision;
             }
             #[cfg(all(feature = "artwork", feature = "provider-images"))]
-            if let Some(artwork) = self.artwork.as_deref_mut() {
+            if let Some(artwork) = self.artwork.as_deref() {
                 artwork.measure(&self.snapshot);
             }
             self.unshown = Some(revision.header.revision);

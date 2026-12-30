@@ -403,13 +403,22 @@ pub(super) fn link(
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     let (builds, _lease) = module_builds(root, local.as_deref())
         .map_err(|e| format!("Windows module build directory: {e}"))?;
+    let images = plan
+        .nodes
+        .iter()
+        .any(|node| node.node_type == exact_core_plan::vocab::NodeType::Image as u8);
     let mut libraries = Vec::new();
     for library in &stage.libraries {
         let cache = builds.join("rust");
         library.build(root, &cache, exact_toolchain_api::TARGET, folder)?;
         let file = library.file();
-        let hash = digest(&folder.join(&file))?;
-        libraries.push((file, hash));
+        let bytes = std::fs::read(folder.join(&file)).map_err(|e| format!("{file}: {e}"))?;
+        let decoder = if images {
+            library.image_decoder(&bytes)
+        } else {
+            None
+        };
+        libraries.push((file, Sha256::digest(&bytes).into(), decoder));
     }
     let source = source()?;
     let lock = source.join("Cargo.lock");
@@ -440,7 +449,7 @@ pub(super) fn link(
         stage.files.insert("src/app.exact".into(), bytes.to_vec());
         for name in libraries
             .iter()
-            .map(|(name, _)| name.as_str())
+            .map(|(name, ..)| name.as_str())
             .chain(surfaces.map(|_| "surface.dll"))
         {
             let bytes = std::fs::read(folder.join(name)).map_err(|e| format!("{name}: {e}"))?;
@@ -540,7 +549,7 @@ fn program(
     source: &Path,
     runner: api::Runner,
     identity: &str,
-    libraries: &[(String, [u8; 32])],
+    libraries: &[(String, [u8; 32], Option<&str>)],
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
     let (feature, variant) = match runner {
@@ -559,11 +568,20 @@ fn program(
         feature.push_str(r#", "portable""#);
         extra_args.push_str(r#", include_bytes!("app.exact")"#);
     }
+    let decoders: Vec<_> = libraries.iter().filter_map(|(_, _, slug)| *slug).collect();
+    if !decoders.is_empty() {
+        feature.push_str(r#", "provider-images""#);
+        extra_args.push_str(&format!(", &{decoders:?}"));
+    }
+    let libraries: Vec<_> = libraries
+        .iter()
+        .map(|(name, hash, _)| (name, hash))
+        .collect();
     if !libraries.is_empty() {
         lookup.push_str("fn library(name: &str) -> Result<std::path::PathBuf, String> {\n");
         if portable {
             lookup.push_str("match name {\n");
-            for (name, digest) in libraries {
+            for (name, digest) in &libraries {
                 lookup.push_str(&format!(
                     "{name:?} => exact_windows_app::modules::library(name, {digest:?}, include_bytes!({name:?})),\n"
                 ));

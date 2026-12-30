@@ -169,10 +169,10 @@ fn read(art: &Artwork, source: &str, detail: &Detail) -> Result<Shown, String> {
         within(bytes.len() as u64)?;
         let cover = detail.cover(source);
         let bytes = Arc::new(bytes);
-        #[cfg(feature = "modules")]
+        #[cfg(feature = "provider-images")]
         let input = bytes.clone();
         let result = shown(bytes, File::Saved, &art.codec, cover);
-        #[cfg(feature = "modules")]
+        #[cfg(feature = "provider-images")]
         if result.is_err() {
             if let Some(answer) = fallback(art, source, &input, cover) {
                 return answer;
@@ -199,7 +199,7 @@ fn read(art: &Artwork, source: &str, detail: &Detail) -> Result<Shown, String> {
     show(bytes)
 }
 
-#[cfg(feature = "modules")]
+#[cfg(feature = "provider-images")]
 fn fallback(
     art: &Artwork,
     source: &str,
@@ -223,7 +223,7 @@ fn fallback(
     Some(answer.and_then(|(raster, natural)| decoded(raster, natural, target)))
 }
 
-#[cfg(feature = "modules")]
+#[cfg(feature = "provider-images")]
 fn decoded(
     raster: exact_linux_api::Raster,
     natural: (u32, u32),
@@ -251,7 +251,7 @@ fn decoded(
     })
 }
 
-#[cfg(all(test, feature = "modules"))]
+#[cfg(all(test, feature = "provider-images"))]
 #[test]
 fn saved_decoder_respects_ownership_limits_and_an_unknown_box() {
     let mut art = Artwork::default();

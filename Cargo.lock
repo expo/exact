@@ -5110,6 +5110,7 @@ dependencies = [
  "exact-plan",
  "exact-scene",
  "exact-schema",
+ "exact-uniform",
  "exact-uniform-windows",
  "exact-vector",
  "exact-windows-editor",

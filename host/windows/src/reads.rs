@@ -90,7 +90,7 @@ type Install<C> = Box<dyn FnOnce(&mut Host<C>) -> Result<(), String>>;
 #[cfg(feature = "picture-preview")]
 pub(crate) fn provider<C: Sources>(
     _plan: &Plan,
-    #[cfg(all(feature = "modules", feature = "own-pictures"))] pixels: (u32, u32),
+    #[cfg(feature = "provider-images")] pixels: (u32, u32),
     calls: &C,
     _http: &Carrier,
     _wake: std::sync::Weak<impl Fn() + Send + Sync + 'static>,
@@ -113,17 +113,24 @@ pub(crate) fn provider<C: Sources>(
             )?),
             false => None,
         };
-        #[cfg(all(feature = "modules", feature = "own-pictures"))]
-        let measure = artwork.decoders.is_some();
+        #[cfg(feature = "provider-images")]
+        let measure = artwork
+            .decoders
+            .as_ref()
+            .map(|_| (artwork.clone(), detail.clone()));
         let (pictures, artist) = crate::artwork::pictures(artwork, web, detail, _wake);
         return Ok(Some(Box::new(move |host| {
-            host.artwork_with(artist)?;
-            #[cfg(all(feature = "modules", feature = "own-pictures"))]
-            if measure {
-                host.picture_scale(display::frame::Grid::new(host.size(), pixels).scale());
+            #[cfg(feature = "provider-images")]
+            if let Some((art, detail)) = measure {
+                host.artwork_with(artist)?;
+                host.measure_pictures(pixels, move |scene, images, scale| {
+                    detail.measure(&art, scene, images, scale);
+                });
+                host.still_pictures_with(pictures);
+                return Ok(());
             }
             host.still_pictures_with(pictures);
-            Ok(())
+            host.artwork_with(artist)
         })));
     }
     #[cfg(feature = "web-pictures")]

@@ -163,18 +163,24 @@ fn link_page(
             folder.as_deref(),
             Target::Windows,
         )?;
-        if let Some(artwork) = &mut page.artwork {
-            let art = std::sync::Arc::make_mut(artwork);
-            if art.folder.is_some() {
-                let mut decoders = Default::default();
-                services.add_decoders(&mut decoders);
-                if !decoders.is_empty() {
-                    art.decoders.get_or_insert_with(Default::default).0 = decoders;
-                }
-            }
-        }
         page.modules = Some(services);
         Ok(())
+    }
+}
+
+/// Register only the providers whose compiled libraries supply a decoder.
+#[cfg(feature = "provider-images")]
+pub fn install_decoders(page: &mut Standard, names: &[&str]) {
+    let (Some(artwork), Some(services)) = (&mut page.artwork, &page.modules) else {
+        return;
+    };
+    if artwork.folder.is_some() {
+        let mut decoders = Default::default();
+        services.add_decoders(&mut decoders, |slug| names.contains(&slug));
+        if !decoders.is_empty() {
+            let art = std::sync::Arc::make_mut(artwork);
+            art.decoders.get_or_insert_with(Default::default).0 = decoders;
+        }
     }
 }
 
@@ -341,6 +347,7 @@ pub fn main(
     packages: fn() -> Result<Vec<Package>, String>,
     libraries: &[(&str, [u8; 32])],
     #[cfg(feature = "portable")] embedded: &[u8],
+    #[cfg(feature = "provider-images")] decoders: &[&str],
     #[cfg(feature = "surfaces")] digest: [u8; 32],
     #[cfg(all(feature = "portable", feature = "surfaces"))] surface: &[u8],
     #[cfg(any(feature = "clipboard-image", feature = "clipboard-read-image"))]
@@ -398,6 +405,8 @@ pub fn main(
             page.surface = Some(library.into());
         }
         load(app, plan, page)?;
+        #[cfg(feature = "provider-images")]
+        install_decoders(page, decoders);
         #[cfg(feature = "queries")]
         {
             page.queries = Some(Box::new(Provider::new(request, names, || queries(app))?));

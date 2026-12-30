@@ -1,4 +1,4 @@
-//! How large the page draws each picture, for JPEGs that are reduced while they decode
+//! How large the page draws each picture, for readers that reduce it while decoding
 //! (LLP 1271.003 D1).
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -36,6 +36,16 @@ impl Detail {
     #[cfg(any(feature = "artwork", test))]
     pub(crate) fn drawn(&self, source: &str, size: (u32, u32)) -> bool {
         let mut all = self.drawn.lock().unwrap();
+        let drawn = Self::record(&mut all, source, size);
+        drawn.wants() && !std::mem::replace(&mut drawn.woken, true)
+    }
+
+    #[cfg(any(feature = "artwork", test))]
+    fn record<'a>(
+        all: &'a mut HashMap<String, Drawn>,
+        source: &str,
+        size: (u32, u32),
+    ) -> &'a mut Drawn {
         if !all.contains_key(source) {
             if all.len() >= MOST {
                 all.clear();
@@ -44,7 +54,45 @@ impl Detail {
         }
         let drawn = all.get_mut(source).unwrap();
         drawn.size = (drawn.size.0.max(size.0), drawn.size.1.max(size.1));
-        drawn.wants() && !std::mem::replace(&mut drawn.woken, true)
+        drawn
+    }
+
+    #[cfg(feature = "provider-images")]
+    pub(crate) fn measure(
+        &self,
+        art: &crate::Artwork,
+        scene: &exact_scene::Snapshot,
+        images: &[exact_core_engine::ImageNodeRow],
+        (x, y): (f32, f32),
+    ) {
+        use exact_linux_api::providers::Saved;
+        let Some(decoders) = &art.decoders else {
+            return;
+        };
+        let saved = images.iter().filter(|row| {
+            Saved::owner(&row.source).is_some_and(|name| decoders.0.contains_key(name))
+        });
+        let mut all = self.drawn.lock().unwrap();
+        // Share the largest box in this layout, without carrying either axis
+        // over from a different display.
+        for row in saved.clone() {
+            if let Some(drawn) = all.get_mut(&row.source) {
+                drawn.size = (0, 0);
+            }
+        }
+        for row in saved {
+            let Some(item) = scene.item(row.node) else {
+                continue;
+            };
+            let size = match row.fit {
+                4 => (u32::MAX, u32::MAX),
+                _ => (
+                    (item.node.width * x).round() as u32,
+                    (item.node.height * y).round() as u32,
+                ),
+            };
+            Self::record(&mut all, &row.source, size);
+        }
     }
 
     /// The box to decode for, once the page has drawn it.

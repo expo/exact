@@ -236,11 +236,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             }
             #[cfg(feature = "follow-end")]
             host.scroll_scale(pixels.1 as f32 / size.1 as f32);
+            #[cfg(feature = "provider-images")]
+            host.resize_pictures(size, pixels);
             if size != host.size() {
                 host.resize(size)?;
             }
-            #[cfg(all(feature = "modules", feature = "own-pictures"))]
-            host.picture_scale(Grid::new(size, pixels).scale());
             if let Some(v) = view.as_mut() {
                 v.pixels = pixels;
                 #[cfg(all(windows, feature = "uniform"))]

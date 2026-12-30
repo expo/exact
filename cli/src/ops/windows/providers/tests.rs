@@ -548,9 +548,9 @@ fn windows_test_links_the_picture_cache_runner() {
 fn portable_program_includes_only_its_own_package_and_libraries() {
     let stage = super::Stage::default();
     let source = contract::root::checkout();
-    let libraries = [("exact_module_meter.dll".into(), [2; 32])];
-    let main = |portable| {
-        let (files, _) = super::program(
+    let main = |portable, decoder| {
+        let libraries = [("exact_module_meter.dll".into(), [2; 32], decoder)];
+        let (files, manifest) = super::program(
             (&stage, false, portable),
             &source,
             super::api::Runner::Standard,
@@ -559,10 +559,13 @@ fn portable_program_includes_only_its_own_package_and_libraries() {
             Some(([1; 32], true)),
         )
         .unwrap();
-        String::from_utf8(files.files["src/main.rs"].clone()).unwrap()
+        assert_eq!(manifest.contains("provider-images"), decoder.is_some());
+        let code = String::from_utf8(files.files["src/main.rs"].clone()).unwrap();
+        assert_eq!(code.contains(r#"&["meter"]"#), decoder.is_some());
+        code
     };
-    assert!(!main(false).contains("include_bytes!"));
-    let code = main(true);
+    assert!(!main(false, None).contains("include_bytes!"));
+    let code = main(true, Some("meter"));
     syn::parse_file(&code).unwrap();
     for file in ["app.exact", "surface.dll", "exact_module_meter.dll"] {
         assert!(
