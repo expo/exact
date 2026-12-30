@@ -155,7 +155,10 @@ impl Lowerer<'_> {
                 continue;
             }
             let mut asm = Asm::new();
-            crate::expr::compile(self, &mut asm, expr, scope, &mut 0).ok()?;
+            // A rejected candidate stays in its gates, which intern the same strings and formats.
+            if crate::expr::compile(self, &mut asm, expr, scope, &mut 0).is_err() {
+                continue;
+            }
             let Some(code) = self.b.code_if(asm, |bytes, plan| {
                 // Each copy loses its Return and becomes a five-byte LoadDerive.
                 // Reserve 48 bytes for the derive row and its indexed name.
@@ -190,6 +193,7 @@ impl Lowerer<'_> {
             self.b.set_derive_unsettled(row, None);
             let idx = self.derives.len() as u32;
             self.derives.push(row);
+            self.derive_site(name.clone(), expr.span(), 0);
             bindings.push((name.clone(), Ref::Derive(idx), Ty::Bool));
             shared.insert(key, name);
         }
