@@ -96,7 +96,9 @@ impl ImageScene {
         };
         let (images, vectors) = engine.image_and_vector_rows()?;
         let tables = convert_tables(core_tables, &images, &vectors)?;
-        let mut rev = self.producer.inner.walked(tables)?;
+        let rev = self.producer.inner.walked(tables)?;
+        #[cfg(exact_native)]
+        let mut rev = rev;
         #[cfg(exact_native)]
         let cmds = engine.take_companion_dialog_commands();
         #[cfg(exact_native)]

@@ -7,7 +7,10 @@ internal const val HEIGHT_HANDLE = 12
 internal const val TRANSFORM_RELEASE = 13
 internal const val PHOTO_HANDLE = 24
 
-/** `touch-action="manipulation"` in the policy: a scroller that zooms has no double tap. */
+/**
+ * `touch-action="manipulation"` in the policy, and `pinch-zoom` beside bit 0: a scroller that zooms has no
+ * double tap, but its pinch.
+ */
 internal const val MANIPULATION = 32
 
 /** The ways a scroller can go. A finger that moves left scrolls to the right. */
@@ -140,7 +143,7 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         val policy = buf.int
         check((kind == 0 && depth == 0) ||
             ((kind == HEIGHT_HANDLE || kind == PHOTO_HANDLE) && depth in 1..MAX_SCENE_DEPTH))
-        val pans = (if (node.zooms) policy and MANIPULATION.inv() else policy) and DIRECTIONS.inv()
+        val pans = (if (node.zooms || policy and 3 == 1) policy and MANIPULATION.inv() else policy) and DIRECTIONS.inv()
         val band = pans ushr 6 == 0 || (LAYOUT_PANS && (pans ushr 10) in 1..(Float.MAX_VALUE.toBits() ushr 9))
         check(pans in 0..3 || (kind == 0 && band && pans and 32 == 0 && pans and 4 != 0)) {
             "Invalid touch policy $policy for motion kind $kind"
@@ -220,6 +223,8 @@ internal data class MotionBinding(
 ) {
     // A new touch supersedes an outstanding release without changing the registration.
     var contactSequence = 0L
+    // A swipe can take a percentage knee after a resize during this contact.
+    var contactWidth = 0f
 
     /** The timings that the engine has. */
     var clocks: DoubleArray? = null

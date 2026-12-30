@@ -2,7 +2,12 @@ use super::*;
 use std::path::Path;
 
 const REPORT: &str = "image-reuse.json";
-const SWIFT: &[&str] = &["apple/tool/tests/images/ImageReuse.swift"];
+const SWIFT: &[&str] = &[
+    "apple/image-pipeline/EdgeBands.swift",
+    "apple/image-pipeline/ImageEdges.swift",
+    "apple/image-pipeline/ImageArrival.swift",
+    "apple/tool/tests/images/ImageReuse.swift",
+];
 
 fn check_redisplay(
     device: &mut Simulator,
@@ -280,4 +285,25 @@ fn revisit_counts(
         (leg, requests.into_iter().map(|n| n - 1).sum())
     })
     .collect()
+}
+
+#[test]
+#[ignore = "scrolls recycled image rows against a slow server on a simulator"]
+fn image_arrival_belongs_to_the_requested_row() -> Result<()> {
+    let name = format!("image-arrival-{}", std::process::id());
+    let server = network::Server::start();
+    let product = loader_product(&root().join("target").join(&name), false, SWIFT)?;
+    let mut device = Simulator::named(&name)?;
+    device.install(&product)?;
+    let base = format!("{}/arrival", server.base);
+    let report = device.launch_once(&product, REPORT, &[&base, "control", "arrival"])?;
+    device.delete()?;
+    eprintln!("{report}");
+    assert_eq!(report["rows"], 200, "{report}");
+    assert_eq!(report["retained"], true);
+    assert_eq!(report["cancelled"], true);
+    let counts = server.counts.lock().unwrap();
+    assert_eq!(counts["/arrival/photo"], 1);
+    assert!(!counts.contains_key("/arrival/unused"));
+    Ok(())
 }

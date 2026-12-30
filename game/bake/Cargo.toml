@@ -17,3 +17,4 @@ exact-gpu-manifest = { workspace = true }
 [dev-dependencies]
 exact-game-drift = { workspace = true }
 exact-game-greybox = { path = "../fixtures/greybox" }
+exact-game-session = { workspace = true }

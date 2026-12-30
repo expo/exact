@@ -17,11 +17,11 @@ nothing.
 |---|---|---|---|---|---|---|
 | `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes | No |
-| [`exactFrames`](#count-late-screen-updates) | No | No | Yes (0 before Android 12) | No | No | No |
-| `canOpenURL` | No | Standalone only | No | No | No | No |
-| `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
+| [`exactFrames`](#count-late-screen-updates) | 0 | Yes (0 before iOS 18) | Yes (0 before Android 12) | 0 | 0 (not in a game) | 0 |
+| `canOpenURL` | No | Standalone only | No | Standalone only | No | No |
+| `openURL` | Yes | Yes | Standalone only | Yes | [Not with every window](../docs/site/pages/platforms/linux.md#show-a-page-in-an-iframe) | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
-| [`showFile`](#show-a-file) | With an app module | No | Standalone only | No | No | No |
+| [`showFile`](#show-a-file) | With an app module | Standalone UIKit | Standalone only | Standalone only | No | From a press |
 | `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
 | [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with a `collection` | No | No |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
@@ -31,7 +31,7 @@ nothing.
 | `haptic` | Yes | Yes | Yes | Yes | Accepted | No |
 | `wakelock` attribute | No | Yes | Yes | Yes | No | No |
 | [`screencapture`](#keep-a-screen-out-of-screenshots) attribute | No | No | Yes | No | No | No |
-| [`screenbrightness`](#set-the-brightness-of-the-screen) attribute | No | No | Yes | No | No | No |
+| [`screenbrightness`](#set-the-brightness-of-the-screen) attribute | No | Yes | Yes | No | No | No |
 | `orientationlock` attribute | [In full screen](#lock-the-orientation-of-a-web-page) | Yes | Yes | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No | No |
 | `audio` element | Yes | Standalone only | Yes | Standalone only | No | No |
@@ -78,6 +78,10 @@ component App:
   comparisons with `||`, as in
   `page.platform == "ios" || page.platform == "macos"`.
 
+  To reuse a comparison, put it in
+  [a function that takes the page](../docs/site/pages/contract.md#use-another-file-on-one-platform)
+  and write `if onApple(page):`.
+
   Use this for [a package that some hosts lack](PACKAGES.md#call-a-package-on-some-platforms-only).
 
   `exact test`, `exact open` and `exact verify` answer `"web"` on every
@@ -106,9 +110,10 @@ Every host accepts all nine fields of `exactTime()`.
 | `firstDayOfWeek` | `number` | First day of the week, from 1 for Monday to 7 for Sunday |
 | `seed` | `number` | Random whole number below 2^32, new at each launch |
 
-On iOS, macOS and Android, `formatLocale` includes `hc-h23` or `hc-h12`
+On iOS, macOS, Android and Linux, `formatLocale` includes `hc-h23` or `hc-h12`
 when the person chose 24- or 12-hour time and the locale has the other, as in
-`en-US-u-hc-h23`. Linux, Windows, the web and a macOS app with an account
+`en-US-u-hc-h23`. On Linux the locale is that of `LC_TIME`, and the choice is
+GNOME's time format setting. Windows, the web and a macOS app with an account
 collection do not tell this choice.
 
 On iOS, macOS and Windows, `firstDayOfWeek` follows the region and the
@@ -136,6 +141,7 @@ account. Changes to those settings take effect on the next mount.
 | `showBorders` | `bool` | iOS 26.1 and macOS 26.1 or later | `false` |
 | `screenReader` | `string` | iOS and macOS (`"on"` or `"off"`) | `"unknown"` |
 | `accessibilityTextSize` | `bool` | iOS | `false` |
+| `liquidGlassAvailable` | `bool` | Standalone iOS and macOS apps without collections on OS 26 or later | `false` on older systems and other platforms |
 | `arrangementAvailable` | `bool` | iOS 27.1 or later | `false` |
 | `devicePosture` | `string` | Web, iOS 27.1 or later, Android | `"continuous"` |
 | `horizontalViewportSegments`, `verticalViewportSegments` | `number` | Web, iOS 27.1 or later, Android | 1 |
@@ -148,12 +154,29 @@ account. Changes to those settings take effect on the next mount.
 | `anyPointer` | `string[]` | Web, Android, Linux | `["coarse"]` on iOS, `["fine"]` elsewhere |
 | `anyHover` | `string` | Web, Android, Linux | `"none"` on iOS, `"hover"` elsewhere |
 | `visualViewport` | `width`, `height`, `offsetLeft`, `offsetTop` and `scale`, each a `number` | Web | The size of the window, offsets of 0 and a scale of 1 |
-| `orientationType` | `string` | Web, Android | None. `exact check` refuses it |
-| `orientationAngle` | `number` | Web, Android | None. `exact check` refuses it |
+| `orientationType` | `string` | Web, Android, iOS, macOS | None. `exact check` refuses it |
+| `orientationAngle` | `number` | Web, Android, iOS, macOS | None. `exact check` refuses it |
 | `update` | `string` | None | `"fast"`. The web refuses it |
 | `colorGamut` | `string` | None | `"srgb"`. The web refuses it |
 | `dynamicRange` | `string` | None | `"standard"`. The web refuses it |
 | `gpuTier` | `string` | None | `"unknown"`. The web refuses it |
+
+Use `liquidGlassAvailable` to choose a symbol and its instructions before the
+first layout. It reports OS support even when Reduce Transparency is on.
+Apple collection apps and embedded UIKit views refuse this field.
+
+```contract
+type Screen = { liquidGlassAvailable: bool }
+
+component App:
+  resource screen = exactViewport() as shape Screen
+  derive symbol = screen.liquidGlassAvailable ? "symbol:add" : "symbol:sf/plus.circle.fill"
+  view:
+    column:
+      image symbol alt="Add"
+      if screen.liquidGlassAvailable:
+        text "Use the plus button in the toolbar."
+```
 
 On iOS, `prefersReducedResourceUsage` changes while the view is open. Use it
 to skip optional work such as loading the next illustration. Keep the current
@@ -209,7 +232,22 @@ component App:
 does. They tell the two landscapes apart, which `width` and `height` cannot.
 In browsers without `screen.orientation`, the display's dimensions give
 `"landscape-primary"` or `"portrait-primary"` and the angle is 0.
-Android uses the rotation and natural shape of the display. On a phone
+Android uses the rotation and natural shape of the display. macOS uses the
+display that contains the window. A tall window on a wide, unrotated display
+still reports `"landscape-primary"` and 0. On a naturally wide display, a
+rotation of 90° gives `"portrait-primary"` and 270° gives `"portrait-secondary"`.
+
+On iOS and macOS, these fields require a standalone app without collections.
+`exact check` refuses them in apps with local or account collections. The
+embedded UIKit view also refuses them. In those apps, compare `width` and
+`height` to tell whether the window is wide.
+
+An iOS update can use either field if the installed app already reads one
+of them. To add the first orientation read, ship a new binary.
+
+iOS reports the window scene’s interface orientation. As in Safari, on iPad
+the angles for landscape-primary, portrait-primary, landscape-secondary and
+portrait-secondary are 0, 90, 180 and 270 degrees respectively. On a phone
 whose natural position is portrait, the four positions are
 
 | Position | `orientationType` | `orientationAngle` |
@@ -242,7 +280,7 @@ component App:
 | `visibilityState` | `string` | Web, iOS, Android, macOS, Windows | `"visible"` |
 | `hasFocus` | `bool` | Web, iOS, Android, macOS, Linux, Windows | `true` |
 | `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android app that calls `share`. `false` elsewhere |
-| `canShareFiles` | `bool` | Web | `false` |
+| `canShareFiles` | `bool` | iOS, macOS, Web | `false` |
 | `canSharePictures` | `bool` | None | `true` on iOS, on macOS and in an Android app that links picture sharing. `false` elsewhere |
 | [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `true` in an iOS, macOS or Android app that can float a video, `false` elsewhere |
 | `onLine` | `bool` | Web | `true` |
@@ -347,8 +385,11 @@ component App:
 
 ## Count late screen updates
 
-An Android app can count how many updates its window drew and how many
-finished late. This works in distribution builds.
+On iOS 18 or later and Android 12 or later, an app can count how many
+updates its window drew and how many finished late. This works in
+distribution builds. Earlier versions, the web, macOS, Linux and Windows
+return 0 for both counts. `exact check linux` refuses the resource in a
+game.
 
 ```contract
 type Frames = { updates: number, late: number }
@@ -370,7 +411,7 @@ component App:
 ```
 
 - `updates` counts what the window drew since the app opened it, and `late`
-  counts those that finished after Android's deadline. Several changes can
+  counts those that finished after the platform's deadline. Several changes can
   appear in one update. To measure part of a visit, tap **Read** and then
   **Start here** at the start. Tap **Read** again at the end.
 - The app gets new counts when an action runs `refresh frames`, when the person
@@ -381,22 +422,25 @@ component App:
   task that runs when [`visibilityState`](#page-fields) changes to `"hidden"`
   reads the new counts. They hold no content, screen names or times.
 
-An update is late when its
-[total duration](https://developer.android.com/reference/android/view/FrameMetrics#TOTAL_DURATION)
-exceeds its
-[deadline](https://developer.android.com/reference/android/view/FrameMetrics#DEADLINE).
-Each platform sets its own deadline, so do not compare these counts with the
-[report of an iOS app](../contract/reference/APP-JSON.md#count-late-ui-updates-on-ios).
+Each platform sets its own deadline. Keep the two sets of counts separate.
 
-- Both counts stay 0 before Android 12 (API 31), which has no deadline to read.
-- App actions run on a separate thread. A slow action can delay its result
-  without making a screen update late.
-- When the phone is too busy to report every update, Android gives the number
-  that it left out. They count in `updates`, never in `late`.
-- A sheet, a popover or a picker with a window of its own is not counted.
+- On iOS, [UIUpdateLink](https://developer.apple.com/documentation/uikit/uiupdatelink)
+  reports each update. An update is late if its last commit finishes after
+  UIKit’s completion deadline. Build the app from source so Exact can link
+  the counter. The local collection host cannot supply `exactFrames()`.
+  A signed update can read the counts if the installed binary already
+  links the counter. The [four-finger report](../contract/reference/APP-JSON.md#count-late-ui-updates-on-ios)
+  is a separate development option. Clearing it leaves the app’s counts intact.
+- On Android, an update is late when its
+  [total duration](https://developer.android.com/reference/android/view/FrameMetrics#TOTAL_DURATION)
+  exceeds its [deadline](https://developer.android.com/reference/android/view/FrameMetrics#DEADLINE).
+  If the phone is too busy to report every update, Android gives the number
+  it left out. Those count in `updates` only. App actions run on a separate
+  thread, so a slow action can delay its result without making an update late.
 
-Declare the resource in the app's root component. `exact check` refuses it for
-the other hosts. An app without it has no counter.
+Declare the resource in the app's root component. A separate window, such as
+a picker’s, has its own updates. An app without the resource links no counter
+unless it requests the development report.
 
 ## Read the app's release
 
@@ -487,7 +531,7 @@ component App:
         button "Update" press=update
 ```
 
-On Android and Linux, read `refusedReason` and `refusedSeq` to say why
+On iOS, Android and Linux, read `refusedReason` and `refusedSeq` to say why
 the device did not take an update.
 
 ```contract
@@ -524,10 +568,10 @@ update is selected. A check that finds nothing new, or no metadata file
 (HTTP 404), leaves them unchanged. The path or address of a failure is
 only in the development log.
 
-On Android, an open window shows a refusal as soon as the check ends. On
+On iOS and Android, an open window shows a refusal as soon as the check ends. On
 Linux, it does so with live updates. With `"nextLaunch"`, the app reads
 the refusal the next time it starts. An app without installed updates
-reads `""` and 0. An installed Android app that does not read these
+reads `""` and 0. An installed iOS or Android app that does not read these
 fields refuses an update that does, because it does not contain them.
 
 See [stage a signed mobile update](../toolchain/guides/app.md) for how a
@@ -544,8 +588,8 @@ release reaches the app.
 | `checkStatus` | `string` | Progress of `deliveryCheck()` on iOS, `"idle"` on Linux. Built Android and macOS apps refuse it at launch even though `exact check` accepts it | Web, and iOS without `delivery.json` |
 | `staged` | `bool` | Whether another release is ready, on iOS and Linux. `false` on Android and macOS | Web |
 | `seq` | `number` | Sequence of the running update on iOS, Android and Linux. 0 for the embedded app and on macOS | Web |
-| `refusedReason` | `string` | Why the device last refused an update, on Android and Linux | Web, iOS, macOS |
-| `refusedSeq` | `number` | Sequence of the refused update, on Android and Linux. 0 if unknown | Web, iOS, macOS |
+| `refusedReason` | `string` | Why the device last refused an update, on iOS, Android and Linux | Web, macOS |
+| `refusedSeq` | `number` | Sequence of the refused update, on iOS, Android and Linux. 0 if unknown | Web, macOS |
 | `stream` | `string` | `"<channel>/<target>"` with Linux live updates. `"embedded"` otherwise | Web |
 | `embeddedSeq` | `number` | Always 0 | Web |
 | `sunset` | `string` | Always `""` | Web |
@@ -564,20 +608,22 @@ closes it. On macOS, the default browser opens and the app gets
 `openURL(url)` asks the system to open a link. On the web, it opens
 only `http` and `https` links, from an action that a person starts.
 
-In a standalone iOS app, declare the companion’s scheme in `app.json`,
+In a standalone iOS or macOS app, declare the companion’s scheme in `app.json`,
 for example `"open_url": { "schemes": ["reader"] }`. Call
 `canOpenURL("reader://book/1", "link")` to ask about that URL without
 opening it. The element with `id="link"` receives `"available"` or
 `"unavailable"` in its `change` handler. An undeclared scheme always
 answers `"unavailable"`. To check again when the app returns, run the
 action in a task when `page.visibilityState == "visible"` (see
-[Page fields](#page-fields)).
+[Page fields](#page-fields)). If a Mac window stays visible behind another
+app, macOS checks the last URL again for each mounted receiver when
+your app becomes active.
 
 On a press, call `openURL("reader://book/1", "link")`. The same handler
-receives `"opened"` when iOS accepts the handoff or `"failed"` if it
+receives `"opened"` when the system accepts the handoff or `"failed"` if it
 refuses. Offer the web link on failure even after a positive check.
 The companion may have been removed. Keep the receiving element mounted
-until the reply arrives. Canvas and collection apps cannot use these forms.
+until the reply arrives. Collections and UIKit Canvas apps cannot use these forms.
 
 On Android, `openURL` and `share` need a standalone hybrid app.
 `exact check android` refuses both if the app declares an origin
@@ -614,15 +660,24 @@ component App:
   action send:
     share(title="Weekly report", files=["#report"], preview="#chart")
   view:
-    column id="report" background-color="-exact-secondary-grouped-background":
-      view id="chart" width=120 height=120 background-color="AccentColor"
-      text "12 reviewed"
+    column:
+      column id="report" padding=12:
+        view id="chart" width=120 height=120 background-color="AccentColor"
+        text "12 reviewed"
       button "Share" press=send
 ```
 
-Both elements must be on screen, and each needs something of its own to draw,
-such as a `background-color`. The web and Android refuse `preview=` in a
-call that can run there.
+In this example both elements must be on screen. On iOS and macOS, a column can be the
+picture or the preview even without a background. The report includes its
+12 points of transparent padding. The Share button sits outside the report,
+so it stays out of the picture. The web and Android refuse `preview=` in
+a call that can run there.
+
+In a standalone iOS app, either ID can name a
+[`template`](../contract/cli/src/vocab/concepts.md#share-share-text-a-link-a-file-or-a-picture-of-an-element) outside the window.
+For example, `template id="report" width=360 scale=2:` around a report
+component produces a picture 720 pixels wide at the full height of its content.
+Other hosts require a visible element for a picture.
 
 Android links picture sharing when a `share` call with `files=` can run
 on Android, including inside `if page.canSharePictures`. An app that shares
@@ -657,10 +712,55 @@ out of view, or if a text field, video, frame or native view that the canvas
 cannot draw is visible in the picture. The app sends none of the
 accompanying text either.
 
-On iOS, macOS and Android, `exactPage().canShareFiles` is false even with an
-`fs.read` grant. The host check rejects a literal `app:/` path in `files=`
-outside `if page.canShareFiles`. If a computed value produces a path at run
-time, all three refuse the whole request, including any text or pictures.
+In a standalone **iOS or macOS** app, share an export by its path. Add
+`"grants": ["fs.read app:/data/words.csv"]` to `app.json` and finish writing
+the CSV before enabling the button. A grant for `app:/data` covers the whole
+folder.
+
+```contract
+type Page = { canShareFiles: bool }
+component App:
+  resource page = exactPage() as shape Page
+  state csv = "word,count\u000d\ncafé,3\u000d\n海,1\u000d\n"
+  action export:
+    if page.canShareFiles:
+      share(files=["app:/data/words.csv"])
+    else:
+      share(text=csv)
+  view:
+    button "Share" press=export
+```
+
+The receiver gets `words.csv` with the type indicated by `.csv`. Exact
+copies the file before opening the sheet, so edits and replacements leave
+the export intact. It keeps the copy until the activity or service finishes,
+fails or is cancelled. List up to 20 files totalling at most 16 MiB.
+You can put `"#id"` pictures between them.
+
+Use regular files under `app:/data/`, `app:/cache/` or `app:/tmp/`. A Swift
+provider can write the export as follows, passing the app's bundle identifier
+on macOS and `nil` on iOS. [`local/storage`](AUTHORING.md#keep-files-between-launches)
+keeps its files in a separate folder. Write the export to the app’s data folder.
+
+```swift
+import Foundation
+
+func saveWords(_ csv: String, macBundleID: String?) throws {
+  let manager = FileManager.default
+  var root = try manager.url(
+    for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+  if let macBundleID { root.appendPathComponent(macBundleID) }
+  let folder = root.appendingPathComponent("data")
+  try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+  try Data(csv.utf8).write(to: folder.appendingPathComponent("words.csv"), options: .atomic)
+}
+```
+
+`canShareFiles` is true when the app links file sharing and has an app file
+read grant. Apps with a collection cannot share app files. `exact check` checks literal paths.
+Exact checks every file again when you share. A missing file, a link or an
+ungranted path keeps the whole sheet closed, including any text. Android
+takes the text branch. Linux and Windows have no share sheet.
 
 A browser can lack a share sheet. Show the button where the `canShare` field
 of `exactPage()` is true, and a `copyText` button elsewhere. When a host
@@ -707,8 +807,7 @@ component App:
     button "Open the plan" press=open
 ```
 
-On Android, the file opens in the app that the person has for its type. If there is none,
-Android says so and your app stays open. Add a grant to `app.json` for the folder of the file:
+On iOS, macOS, Android and Windows, add a read grant to `app.json` for the folder of the file.
 
 ```json
 {
@@ -717,18 +816,58 @@ Android says so and your app stays open. Add a grant to `app.json` for the folde
 }
 ```
 
-`exact check android` refuses a path in the source that no grant covers, and one with `%`, `\` or
-an empty, `.` or `..` part. At run time, Exact also refuses such a computed path, a missing file,
-a symbolic link, a file that is still being written and a file over 16 MiB. Nothing opens then,
-and the log says why.
-`showFile` needs a standalone app, as `openURL` does. A copy stays in the app's private cache
-for at least a day, because Android does not report when the other app is done with it.
+On these hosts, `exact check` refuses a literal path that
+no grant covers or that contains `%`, `\` or an empty, `.` or `..` part. Exact checks computed
+paths when the action runs. It refuses missing files and symbolic links, and logs the refusal.
+
+On iOS and macOS, use a standalone app without a Rust world or surface, and on iOS
+without a Canvas drawer. Quick Look reads a private copy and Exact removes it on close.
+The file can be under `app:/data/`, `app:/cache/` or `app:/tmp/`. On iOS the preview
+opens over the page or sheet.
+
+On macOS, `showFile` opens Quick Look. A second call changes the document and title in the
+same window. The arrow keys go to the control that had focus when the preview opened. If you
+open a preview from a sheet, that sheet receives the arrows until you dismiss it. Space and
+Escape close the preview and return focus to the control if its window is still open.
+
+For example, to preview each new selection, put `bind=selected keydown=pressed` on a
+[list](../docs/site/pages/interactions.md#long-and-grouped-lists) whose row keys are filenames.
+Space opens the current file. A change of selection also opens a preview, even if the last
+one was closed.
+
+```contract
+component App:
+  state files = ["plan.pdf", "budget.pdf"]
+  state selected: string? = none
+  derive name = selected ?? ""
+  task follow key=name:
+    change(preview)
+  action preview:
+    if name != "":
+      showFile(`app:/data/${name}`)
+  action pressed(key: string):
+    if key == " ":
+      preview()
+  view:
+    list virtualized=true bind=selected keydown=pressed height=240:
+      for file in files key=file:
+        button file height=48
+```
+
+On Android, the file opens in the app that the person has for its type. If there is none,
+Android says so and your app stays open. Exact refuses a file still being written or over
+16 MiB. The copy stays in the app's private cache for at least a day because Android does
+not report when the other app is done with it.
 
 On the web, [your `app.ts` answers with the file](../web/DATA.md#show-a-file). A PDF, a plain
 text, a picture, audio or video opens in a new tab. Other types are saved as a download.
 
-`exact check` refuses `showFile` on iOS, macOS, Linux and Windows. On iOS and macOS, a module of
-your app can [open Quick Look](../docs/site/pages/platforms/macos.md#preview-a-document).
+On Windows, call `showFile` from a press for a PDF, plain text, raster picture,
+audio or video under `app:/data/`. Windows keeps the copy until the app window closes.
+On iOS and Windows the limit is 16 MiB. If the title cannot name a file, Exact tries
+the original filename.
+
+Linux and the terminal refuse `showFile`.
 
 ## Copy text
 
@@ -748,12 +887,14 @@ iOS refuses `copyText` with
 `surfaces`, `worlds` or a `canvas` drawer, and macOS refuses it with a
 `collection`. On Linux, an app that uses `copyText` can have
 plain views, text fields, HTTP requests, context menus, a status item,
-`local/*` modules and `app.ts`. With `app.ts` it can have no HTTP requests or
-remote images. It can also have a device-local `collection`, but then no HTTP
-requests, remote images or `local/*` modules. `exact check linux` refuses
-`copyText` beside an account collection, Rust queries, reminders, motion,
-`openWindow`, `exactPage()`, live activities, signed updates and games.
-Without a collection it also refuses controls such as `select` or a checkbox.
+`local/*` modules, [live Rust queries](https://exact.expo.dev/docs/learn/rust-data),
+reminders and `app.ts`. With Rust queries it can have no reminders, `app.ts` or
+`collection`. With `app.ts` it can have no HTTP
+requests or remote images. It can also have a `collection`, but then no HTTP
+requests of its own, remote images or `local/*` modules. `exact check linux`
+refuses `copyText` beside motion, `openWindow`, live activities,
+signed updates and games. Beside reminders it also refuses controls such as
+`select` or a checkbox, and beside reminders or a collection `exactPage()`.
 
 On the web, `copyText` in a
 [`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the
@@ -777,7 +918,7 @@ component App:
 
 ## Copy a picture
 
-To copy an image file on Android, Linux or the web, use
+To copy an image file on any of the six hosts, use
 [`writeImage`](PACKAGES.md#copy-a-picture-by-its-address).
 
 On iOS and macOS, `copyImage("#chart")` copies the same picture as
@@ -978,14 +1119,33 @@ text. The magnifier shows some of that text.
 
 The web, iOS, macOS, Linux and Windows refuse the attribute, so an app for
 them too keeps it under `if page.platform == "android":`. There, show the
-private value only after a press.
+private value only after a press. On macOS, the window's sharing setting
+cannot guarantee that a recording leaves the window out.
+
+In a standalone iOS app, hide a private value while the scene is being
+recorded or mirrored. On iOS 17 and later, `screenCaptured` is true when
+the scene reports an active capture. It is false without a reading.
+This cannot prevent a screenshot or hide the first frame of a recording.
+
+```contract
+type Page = { screenCaptured: bool }
+
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.screenCaptured:
+        text "Hidden"
+      else:
+        text "Card number"
+```
 
 ## Set the brightness of the screen
 
-On Android, set `screenbrightness` on an element to show the window at that
-brightness while the element is displayed on a visible route. Use it for a
-barcode or a ticket that a scanner reads. `0` is the dimmest and `1` the
-brightest.
+On Android and in a standalone iOS app, set `screenbrightness` on an
+element to request a brightness while it is displayed on a visible route.
+Use it for a barcode or a ticket that a scanner reads. `0` is the dimmest
+and `1` the brightest.
 
 ```contract
 type Page = { platform: string }
@@ -997,6 +1157,8 @@ component App:
       text "TICKET 4821"
       if page.platform == "android":
         column screenbrightness=1
+      if page.platform == "ios":
+        column screenbrightness=1
 ```
 
 If several displayed elements ask, the brightest wins. Android sets the
@@ -1006,8 +1168,13 @@ and leaves the person's own setting alone. The screen returns to that
 setting when the last such element leaves or is hidden, or when another app
 is in front. No permission is needed.
 
-The web, iOS, macOS, Linux and Windows refuse the attribute, so an app for
-them too keeps it under `if page.platform == "android":`, as here.
+On iOS the setting changes the device’s main display. Exact restores the
+previous brightness when the last request ends, when the app enters the
+background or when it quits normally. If the person moved the brightness
+slider, their choice stays. Returning to the ticket asks again.
+
+The web, macOS, Linux and Windows refuse the attribute. Keep it inside
+the platform checks above when building for them too.
 
 ## Lock the screen orientation
 
@@ -1164,32 +1331,17 @@ Between your own changes, the player keeps what the viewer chose. A new
 The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
 `playbackVisibilityThreshold` on `video`. Of these, iOS, macOS and Android
-accept `disablepictureinpicture`, and Android also accepts `poster`.
+accept `disablepictureinpicture` and `poster`.
 
-On Android, the `poster` picture shows until the video first plays or moves
-to another time and its player has drawn a frame. A new `src` shows it again
-until then.
-
-iOS and macOS refuse `poster`. In a standalone iOS or Mac app, lay an
-`image` over the video and hide it when `play` arrives. The image also covers
-the playback controls, so add a button that starts the video:
+On Android and in standalone iOS and Mac apps, the poster uses the video's
+`object-fit`. It stays until the video first plays or moves to another time
+and the player has a frame to show. Changing `src` restores the poster.
+If the picture fails to load, the video plays without it.
 
 ```contract
 component App:
-  state paused = true
-  state waits = true
-  action start:
-    paused = false
-  action ran:
-    waits = false
   view:
-    column:
-      box width=320 height=180 position="relative":
-        video src="https://example.com/movie.mp4" controls=true paused=paused width=320 height=180 play=ran
-        if waits:
-          image "https://example.com/cover.jpg" alt="" position="absolute" top=0 left=0 width=320 height=180 pointer-events="none"
-      if waits:
-        button "Play" press=start
+    video "assets/clip.mp4" poster="assets/cover.jpg" controls=true width=320 height=180
 ```
 
 `startTime` and `endTime` play one part of a video on the web and in a
@@ -1580,8 +1732,10 @@ component FastActivity:
 - An update of the app that changes the `state` type cannot draw an older
   activity. It shows the app's name until the next `updateActivity`.
 
-Build the iPhone app from source with `exact build ios --sdk simulator`, or
-with `--sdk device --unsigned` and sign it yourself. `exact dev` shows no
+Build the iPhone app from source with `exact build ios --sdk simulator`.
+For a device, [sign the development build](AUTHORING.md#sign-a-development-build-for-your-iphone)
+with profiles for the app and its `.widgets` extension, or use
+`--sdk device --unsigned` for external signing. `exact dev` shows no
 activity. An iOS app that declares an origin collection cannot start one yet.
 
 ### Put a button in an activity on iOS

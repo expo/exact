@@ -15,27 +15,48 @@ pub(crate) mod fields;
 pub(crate) mod frames;
 mod host_commands;
 #[cfg(exact_native)]
+mod keys;
+#[cfg(exact_native)]
 mod kinds;
 #[cfg(all(
     exact_native,
     any(not(exact_core_product), exact_audio_reports, exact_video_picture)
 ))]
 mod media;
+#[cfg(exact_native)]
+mod native_control;
 #[cfg(exact_geometry_observers)]
 pub(crate) mod observations;
+#[cfg(any(
+    exact_native,
+    exact_engine_development,
+    feature = "pointer-events",
+    feature = "contact-input"
+))]
+mod pointers;
 mod secure;
 #[cfg(not(exact_core_no_std))]
 mod values;
 mod windows;
 #[cfg(exact_native)]
 pub(crate) use kinds::native_kind;
+#[cfg(any(
+    exact_engine_development,
+    feature = "pointer-events",
+    feature = "contact-input",
+    all(
+        exact_native,
+        any(exact_host_appkit, exact_context_events, exact_pointer_events)
+    )
+))]
+pub(crate) use pointers::pointer_record;
 pub(crate) use secure::MASKED;
 #[cfg(any(exact_native, exact_engine_development))]
 pub(crate) use secure::{mask, SecureEdit};
+#[cfg(not(exact_core_no_std))]
+pub(crate) use values::field_kind;
 #[cfg(all(feature = "contact-input", not(exact_core_no_std)))]
 pub(crate) use values::markdown_selection;
-#[cfg(not(exact_core_no_std))]
-pub(crate) use values::{field_kind, mouse_hover};
 pub(crate) use windows::WindowCommit;
 
 /// Bound the key before decoding it, even in a session without a key receiver.
@@ -186,26 +207,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             })
     }
 
-    /// The owner of a held key hears its release also when a sheet covers it or it is disabled.
-    #[cfg(exact_native)]
-    pub(super) fn key_slot(&self, target: Target, up: bool) -> Option<SlotId> {
-        if !up {
-            return self.live_native_slot(target, true);
-        }
-        let session = self.session.as_ref()?;
-        session.shown_target(&self.view.numbers, target.node, target.generation)
-    }
-
-    #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
-    pub(super) fn admits_release(&self, target: Target, value: &str) -> bool {
-        let mounted = |scene: &Snapshot, t: &Target| Self::mounted_item(scene, t).is_some();
-        crate::carried::released_key(value).is_some()
-            && self
-                .unshown_end(target)
-                .or_else(|| self.displayed(target, mounted))
-                .is_some()
-    }
-
     /// A navigation's target: as a shown input's, but a link need not take input.
     #[cfg(exact_native)]
     pub(super) fn navigable(
@@ -331,7 +332,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         | E::FileError
                 )
                 || kind == E::Navigate && scene.row::<exact_scene::Href>(t.node).is_some()
-                || field_event && node.kind == Kind::Field as u32;
+                || field_event && node.kind == Kind::Field as u32
+                || crate::native::TITLE_EDITOR
+                    && kind == E::ControlChange
+                    && node.kind == Kind::Field as u32
+                    && scene.row::<exact_scene::ChromeItem>(t.node)
+                        .is_some_and(|(row, _)| row.flags & crate::native::TITLE_FIELD_FLAG != 0);
             // A view reports on its own, so another page over it does not stop the report.
             // A search can also close after its field was disabled.
             (node.flags & exact_scene::flag::DISABLED == 0 || kind == E::Toggle)
@@ -377,7 +383,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 FieldAction::Intersect { .. } | FieldAction::Resize => None,
                 #[cfg(feature = "context-input")]
                 FieldAction::ContextMenu => None,
-                FieldAction::Hover(_) => None,
+                FieldAction::Hover(..) => None,
                 FieldAction::Control(ControlEdit::Adjust { .. } | ControlEdit::Commit(_)) => {
                     Some(Kind::Range)
                 }
@@ -437,7 +443,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let base = s.core().scene_base();
                 if !self.view.status.routed()
                     && (base.head == base.frozen.unwrap_or(base.acknowledged)
-                        || self.pending_preserves_published_input(s, base.head))
+                        || self.pending_preserves_published_input(s, base.head, Some(target.node)))
                 {
                     return Some(id);
                 }
@@ -537,6 +543,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::Touch(touch) => self.authored_touch(*touch, writes),
             #[cfg(exact_engine_development)]
             Event::View(sent) => self.authored_view_event(sent, writes),
+            #[cfg(exact_engine_development)]
+            Event::Module { event, payload } => self.authored_module_event(event, payload, writes),
             #[cfg(all(not(exact_core_no_std), not(exact_engine_development)))]
             Event::Pick { .. } => Verdict::AppRefused,
             #[cfg(not(any(exact_core_product, exact_core_no_std, exact_engine_development)))]
@@ -544,7 +552,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | Event::Reveal { .. }
             | Event::Pan { .. }
             | Event::Touch(_)
-            | Event::View(_) => Verdict::AppRefused,
+            | Event::View(_)
+            | Event::Module { .. } => Verdict::AppRefused,
             Event::Clock { by_ms } => {
                 if by_ms.is_none() && self.timing.clock.is_some() {
                     return Verdict::AppRefused;
@@ -684,33 +693,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     {
                         return Verdict::Dropped;
                     }
+                    #[cfg(all(
+                        exact_dynamic_host,
+                        not(any(exact_core_no_std, target_os = "android", target_os = "ios"))
+                    ))]
+                    if self.admitted.links().windows_events()
+                        && (session.handler(id, EventKind::Press).is_some()
+                            || matches!(
+                                self.view.sites.site(session.core(), id),
+                                Some((Kind::Button | Kind::Pressable, _))
+                            ))
+                    {
+                        return self.display_press(id, event, writes);
+                    }
                     if session.handler(id, EventKind::Press).is_none() {
-                        let href_and_target = session.reader().get(id).and_then(|row| {
-                            let target = carried::target_prop(&row.properties).unwrap_or_default();
-                            let href = row.properties.owned(StringProperty::Href).ok().flatten()?;
-                            Some((href, target))
-                        });
-                        let empty_link =
-                            matches!(&href_and_target, Some((href, _)) if href.is_empty());
-                        if let Some((href, link_target)) = href_and_target.filter(|_| !empty_link) {
-                            if let Some(verdict) = self.open_link_target(&href, &link_target) {
-                                return verdict;
-                            }
-                            // A target that opens no window here navigates in place.
-                            if href.starts_with('/') && !href.starts_with("//") {
-                                return self.navigate_link(id, &href, None, writes);
-                            }
-                        }
-                        #[cfg(all(exact_native, exact_invokers, not(exact_core_no_std)))]
-                        if !self.authored_test() && self.idle_invoker(id).is_some() {
-                            return Verdict::Accepted;
-                        }
-                        #[cfg(not(exact_core_no_std))]
-                        if SELECT & exact_core_plan::CARRIED != 0 {
-                            let session = self.session.as_mut().expect("mounted target");
-                            if let Some((cmd, id)) = carried::dialog_command_of(session, id) {
-                                return carried::run_dialog_command_button(session, &cmd, &id);
-                            }
+                        if let Some(verdict) = self.press_default(id, writes) {
+                            return verdict;
                         }
                         #[cfg(not(exact_core_product))]
                         if let Some(verdict) = self.dispatch_hostless_control(
@@ -722,13 +720,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         ) {
                             return verdict;
                         }
-                        if empty_link {
+                        if self.leads_nowhere(id) {
                             return Verdict::Dropped;
                         }
                     }
                     #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
                     if let Event::MousePress { release, .. } = *event {
-                        return self.deliver_mouse(id, release, writes);
+                        return self.deliver_press(id, id, Some(release), writes);
                     }
                     (EventKind::Press, None)
                 };
@@ -767,6 +765,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 result.map_or_else(|v| v, |_| Verdict::Accepted)
             }
             Event::Shown { .. } => Verdict::Dropped,
+            #[cfg(feature = "motion-results")]
+            Event::MotionEnd {
+                revision,
+                ticket,
+                finished,
+            } => {
+                let outcome = if *finished { "finished" } else { "cancelled" };
+                let ran = self.finish_motion(*revision, (*ticket).into(), outcome, writes);
+                ran.unwrap_or(Verdict::Dropped)
+            }
             Event::Observed { record, .. } if record.session != self.view.scene.session() => {
                 Verdict::WrongSession
             }
@@ -784,6 +792,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_native)]
             Event::Submit { target } => self.submit_field(*target, writes),
         }
+    }
+
+    #[cfg(all(
+        exact_native,
+        any(exact_android_frames, exact_reader_links, exact_reader_lost)
+    ))]
+    fn deliver_reader_action(
+        &mut self,
+        id: SlotId,
+        event: EventKind,
+        record: Value,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        // The host already decided the navigation. Spend only this action's veto.
+        let prior = self.session.as_mut().unwrap().drain_commands();
+        let result = self.deliver_action(id, event, Some(record), writes);
+        let session = self.session.as_mut().unwrap();
+        session.drain_named_commands("preventDefault");
+        session.restore_commands(prior);
+        result
     }
 
     #[cfg(exact_native)]
@@ -927,13 +955,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     {
                         return Verdict::Dropped;
                     }
-                    // The sandbox already cancelled this request. Spend only this action's veto.
-                    let prior = self.session.as_mut().unwrap().drain_commands();
-                    let result = self.deliver_action(id, event_kind, Some(record), writes);
-                    let session = self.session.as_mut().unwrap();
-                    session.drain_named_commands("preventDefault");
-                    session.restore_commands(prior);
-                    return result;
+                    return self.deliver_reader_action(id, event_kind, record, writes);
                 }
                 let link_target = session
                     .reader()
@@ -1181,7 +1203,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 all(exact_host_appkit, exact_mac_file_drops)
             ))]
             NativeEvent::FileError => {
-                if request != 0 || !value.is_empty() {
+                #[cfg(any(not(exact_core_product), all(exact_file_folders, exact_file_error)))]
+                let reason = controls::import_failure(value);
+                #[cfg(all(exact_core_product, not(all(exact_file_folders, exact_file_error))))]
+                let reason = value.is_empty().then_some(controls::COPY_FAILED);
+                let Some(reason) = reason else {
+                    return Verdict::AppRefused;
+                };
+                if request != 0 {
                     return Verdict::AppRefused;
                 }
                 let Some(id) = listener(event_kind) else {
@@ -1200,12 +1229,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if !file && !finder {
                     return Verdict::Dropped;
                 }
-                self.deliver_action(
-                    id,
-                    event_kind,
-                    Some(Value::str(controls::COPY_FAILED)),
-                    writes,
-                )
+                if !file && !value.is_empty() {
+                    return Verdict::AppRefused;
+                }
+                self.deliver_action_args(id, event_kind, &[Value::str(reason)], writes)
             }
             #[cfg(any(not(exact_core_product), exact_file_cancel))]
             NativeEvent::FileCancel => {
@@ -1239,46 +1266,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 self.deliver_action(id, event_kind, Some(Value::str(value)), writes)
             }
             NativeEvent::Contextmenu | NativeEvent::ControlInput | NativeEvent::ControlChange => {
-                let Some(id) = self.live_native_slot(target, true) else {
-                    return Verdict::Dropped;
-                };
-                if kind != NativeEvent::Contextmenu && self.locked_control(id) {
-                    return Verdict::Dropped;
-                }
-                #[cfg(all(exact_list_selection, not(exact_core_no_std)))]
-                if let (true, NativeEvent::ControlChange, Ok(key)) =
-                    (cfg!(exact_host_appkit), kind, value.parse())
-                {
-                    if let Some(verdict) = self.move_list_selection(id, key, writes) {
-                        return verdict;
-                    }
-                }
-                let session = self.session.as_ref().expect("mounted target");
-                if session.handler(id, event_kind).is_none() {
-                    #[cfg(exact_list_selection)]
-                    if let (NativeEvent::ControlChange, Ok(selected)) = (kind, value.parse()) {
-                        let sample = self.prepare_input(Some(id));
-                        let session = self.session.as_mut().expect("mounted target");
-                        if let Some(result) = session.set_row_selected(id, selected, sample) {
-                            return self.finish_input(id, event_kind, None, result, writes);
-                        }
-                    }
-                    return Verdict::Accepted;
-                }
-                if kind == NativeEvent::Contextmenu {
-                    #[cfg(any(exact_host_appkit, exact_context_events))]
-                    return match self.gesture_args(target, kind, value, [0.; 2]) {
-                        Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
-                        None => Verdict::AppRefused,
-                    };
-                    #[cfg(not(any(exact_host_appkit, exact_context_events)))]
-                    return self.deliver_action(id, event_kind, None, writes);
-                }
-                let (payload, input_record) = match self.control_value(id, value) {
-                    Ok(args) => args,
-                    Err(verdict) => return verdict,
-                };
-                self.deliver_action_args(id, event_kind, &[payload, input_record], writes)
+                self.dispatch_native_control(target, kind, event_kind, value, writes)
             }
             #[cfg(exact_host_appkit)]
             NativeEvent::HistorySwipe => self.history_swipe(target, request, value, writes),
@@ -1303,92 +1291,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     None => Verdict::Dropped,
                 }
             }
-            NativeEvent::Key => {
-                #[cfg(any(exact_host_appkit, exact_key_routes))]
-                let released = crate::carried::released_key(value);
-                #[cfg(not(any(exact_host_appkit, exact_key_routes)))]
-                let released: Option<&str> = None;
-                let up = released.is_some();
-                let Some(id) = self.key_slot(target, up) else {
-                    return Verdict::Dropped;
-                };
-                let record = released.unwrap_or(value);
-                // The listener can be a page or an ancestor of the focused control.
-                let mut focus = Some(target.node);
-                let mut record = record;
-                if exact_core_plan::EVENT_FACTS {
-                    if let Some(rest) = record.strip_prefix("\n@") {
-                        let Some((node, chord)) = rest.split_once('\n') else {
-                            return Verdict::AppRefused;
-                        };
-                        focus = match node {
-                            "" => None,
-                            _ => match node.parse::<u32>() {
-                                Ok(id) => Some(id),
-                                Err(_) => return Verdict::AppRefused,
-                            },
-                        };
-                        record = chord;
-                    }
-                }
-                let (locks, record) = crate::carried::split_locks(record);
-                let Some(mut event) = crate::carried::parse_keyboard_event(record) else {
-                    return Verdict::AppRefused;
-                };
-                value.clear();
-                // A veto belongs to the entire key route, including capture handlers.
-                #[cfg(any(exact_host_appkit, all(exact_android_canvas, exact_key_routes)))]
-                let prior = self.session.as_mut().unwrap().drain_commands();
-                if exact_core_plan::EVENT_FACTS {
-                    let session = self.session.as_mut().unwrap();
-                    // The answer to an earlier event says nothing about this key.
-                    session.drain_named_commands("preventDefault");
-                    let focused =
-                        focus.and_then(|n| self.view.numbers.resolve(&session.reader(), n));
-                    event.1 =
-                        exact_core_plan::with_facts(event.1, session.key_facts(focused, locks));
-                }
-                let deliver = |engine: &mut Self| {
-                    #[cfg(any(exact_host_appkit, exact_key_routes))]
-                    if engine.view.sites.key_capture
-                        || engine.view.sites.key_release
-                        || !engine.view.sites.bubbling_keys.is_empty()
-                    {
-                        return engine.dispatch_routed_key(target, id, up, event, writes);
-                    }
-                    engine.deliver_key(id, EventKind::Key, event, writes)
-                };
-                let verdict = deliver(self);
-                #[cfg(any(exact_host_appkit, all(exact_android_canvas, exact_key_routes)))]
-                {
-                    let session = self.session.as_mut().unwrap();
-                    let allowed = session.drain_named_commands("preventDefault").is_empty();
-                    if request == 0 {
-                        // The host reads the decision before it does what the platform does with the key.
-                        self.view.native_decision = NativeDecision::new(
-                            request,
-                            target.node,
-                            target.generation,
-                            u32::from(allowed),
-                        );
-                    }
-                    #[cfg(exact_host_appkit)]
-                    if request != 0 && !allowed {
-                        self.window.prevented_key = Some(request);
-                    }
-                    session.restore_commands(prior);
-                }
-                verdict
-            }
+            NativeEvent::Key => self.dispatch_native_key(target, request, value, writes),
             NativeEvent::HoverEnter | NativeEvent::HoverLeave => {
                 let Some(id) = listener(event_kind) else {
                     return Verdict::Dropped;
                 };
-                let entered = kind == NativeEvent::HoverEnter;
-                match gesture_commit::hover_args(entered, value) {
-                    Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
-                    None => Verdict::AppRefused,
-                }
+                self.dispatch_hover(target, id, kind, value, writes)
             }
             NativeEvent::ReorderDrop => self.dispatch_native_reorder_drop(target, value, writes),
             // Only the gesture parser admits the remaining native records.
@@ -1433,34 +1341,5 @@ mod selection;
 
 #[cfg(feature = "contact-input")]
 mod contact;
-
-#[cfg(any(
-    exact_engine_development,
-    feature = "pointer-events",
-    feature = "contact-input",
-    all(
-        exact_native,
-        any(exact_host_appkit, exact_context_events, exact_pointer_events)
-    )
-))]
-pub(super) fn pointer_record(
-    (pointer, id): (&str, f64),
-    [x, y]: [f64; 2],
-    [client_x, client_y]: [f64; 2],
-    button: f64,
-    buttons: f64,
-    pressure: f64,
-    flags: u8,
-    optional: impl IntoIterator<Item = Value>,
-) -> Value {
-    // PointerEvent fields follow the Contract declaration order.
-    let mut fields = Vec::with_capacity(13);
-    fields.extend([x, y, button, buttons, pressure].map(Value::Number));
-    fields.push(Value::str(pointer));
-    fields.extend([id, client_x, client_y].map(Value::Number));
-    fields.extend([1, 2, 4, 8].map(|mask| Value::Bool(flags & mask != 0)));
-    fields.extend(optional);
-    Value::record(fields)
-}
 
 mod native_dialog;

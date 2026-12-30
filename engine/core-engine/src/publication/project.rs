@@ -82,14 +82,14 @@ impl<const SELECT: u32> Sites<SELECT> {
                     }
                 }
             }
-            let site_pair = self.site(core, host.row.id).ok_or("missing mounted site")?;
+            let site_pair = self.row_site(core, &host)?;
             #[cfg(exact_native)]
             if let Some(tree) = crate::native::with_bar::<SELECT, _>(navigation.as_mut()) {
                 tree.node(&host, site_pair, &self.plan)?;
             }
             #[cfg(exact_native)]
-            if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-                dialogs.apply(host.node, self.dialog_entry(core, &host)?);
+            if self.has_dialogs() {
+                dialogs.apply(host.node, self.dialog_entry(core, &host, site_pair.1)?);
             }
             if SELECT & exact_core_plan::PAINT_ORDER != 0 {
                 if let Some(stacking) = &mut stacking {
@@ -196,14 +196,12 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
     }
 
-    /// One node's item and side rows.
-    pub(super) fn row(
+    pub(super) fn row_site(
         &self,
-        core: &exact_core_plan::paint::Reader<'_>,
-        host: HostRow,
-        sides: &mut exact_scene::Sides,
-    ) -> Result<Item, String> {
-        let site_pair = self.site(core, host.row.id).ok_or("missing mounted site")?;
-        self.row_with_site(core, host, site_pair, sides)
+        core: &exact_core::CoreSession,
+        host: &HostRow,
+    ) -> Result<(Kind, Site), String> {
+        self.site(core, host.row.id)
+            .ok_or_else(|| "missing mounted site".into())
     }
 }

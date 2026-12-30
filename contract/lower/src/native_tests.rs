@@ -43,6 +43,7 @@ fn a_text_or_control_row_on_a_module_tag_is_refused_by_name() {
         "white-space",
         "text-decoration-line",
         "text-decoration-color",
+        "text-underline-offset",
         "value",
         "placeholder",
         "autofocus",

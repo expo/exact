@@ -4,7 +4,12 @@ use exact_macos::{build::preview_recipe_args, MacosAppConfig};
 #[test]
 fn standalone_appkit_links_root_settings_only_for_persisted_slots() {
     let config = MacosAppConfig::defaults_for("units");
-    for (marker, expected) in [(" persist", true), (" restore", false), ("", false)] {
+    for (marker, expected) in [
+        (" persist", true),
+        (" persist\n  action clear\n    forget units", true),
+        (" restore", false),
+        ("", false),
+    ] {
         let plan = contract::compile(&format!(
             "component App\n  state units = \"cm\"{marker}\n  view\n    text units\n"
         ))
@@ -15,6 +20,10 @@ fn standalone_appkit_links_root_settings_only_for_persisted_slots() {
                 args.iter().any(|a| a.contains("exact_root_settings")),
                 expected
             );
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_forget")),
+                marker.contains("forget")
+            );
             let restore = marker == " restore";
             assert_eq!(
                 args.iter().any(|a| a.contains("exact_restoration_state")),
@@ -23,6 +32,35 @@ fn standalone_appkit_links_root_settings_only_for_persisted_slots() {
             assert_eq!(selection.no_std, release && !expected && !restore);
             let (_, swift) = exact_macos::links::emit_links(&selection);
             assert_eq!(swift.contains("--exact-settings-dir"), expected);
+        }
+    }
+}
+
+#[test]
+fn splits_use_the_contract_probe_entry_only_with_persisted_slots() {
+    let config = MacosAppConfig::defaults_for("panes");
+    for persist in [false, true] {
+        let marker = if persist { " persist" } else { "" };
+        let source = include_str!("../panes/app.contract")
+            .replace("state owns = false", &format!("state owns = false{marker}"));
+        let plan = contract::compile(&source).unwrap();
+        for release in [true, false] {
+            let (selection, args) = preview_recipe_args(&plan, &config, release).unwrap();
+            let (header, swift) = exact_macos::links::emit_links(&selection);
+            assert!(swift.contains("struct MacSplitSetting"));
+            assert!(swift.contains("class ProbeFailure"));
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_root_settings")),
+                persist
+            );
+            assert_eq!(
+                header.contains("void exact_mac_prepare_probe_settings"),
+                persist
+            );
+            assert_eq!(
+                swift.contains("func exact_mac_prepare_probe_settings"),
+                !persist
+            );
         }
     }
 }

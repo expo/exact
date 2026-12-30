@@ -23,6 +23,7 @@ extension ExactMacAppDelegate {
     guard let window, let host = sessionView, macCoreOffMain == expectsWorker else {
       fatalError("wrong session owner")
     }
+    window.colorSpace = .sRGB
     func find(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
     func until(_ label: String, _ ready: () -> Bool) {
       let deadline = Date().addingTimeInterval(10)
@@ -73,7 +74,19 @@ extension ExactMacAppDelegate {
     let chosen = press("chosen").items
     let shown = chosen.first as? NSPreviewRepresentingActivityItem
     precondition(chosen.count == 1 && shown?.title == "Report")
-    precondition((shown?.item as? NSImage)?.size == NSSize(width: 80, height: 20))
+    let summary = shown!.item as! NSImage
+    let bitmap = summary.representations.first as! NSBitmapImageRep
+    let scale = window.backingScaleFactor
+    precondition(summary.size.width > 150 && summary.size.height > 24)
+    precondition(bitmap.pixelsWide == Int(summary.size.width * scale))
+    var lines = Set<Int>()
+    for y in 0..<bitmap.pixelsHigh {
+      for x in 0..<bitmap.pixelsWide where bitmap.colorAt(x: x, y: y)!.alphaComponent > 0 {
+        precondition(min(x, y, bitmap.pixelsWide - x, bitmap.pixelsHigh - y) >= Int(10 * scale))
+        lines.insert(y < bitmap.pixelsHigh / 2 ? 0 : 1)
+      }
+    }
+    precondition(lines.count == 2, "both labels must draw inside the padding")
     var preview: NSSize?
     _ = shown?.imageProvider?.loadObject(ofClass: NSImage.self) { image, _ in
       let size = (image as? NSImage)?.size ?? .zero
@@ -81,11 +94,43 @@ extension ExactMacAppDelegate {
     }
     until("preview") { preview != nil }
     precondition(preview == NSSize(width: 20, height: 20), "\(preview!)")
+    checkCard(host, find, until) { press("card", from: $0, rect: $1).items }
     let quote = press("excerpt").items
     until("next quote") { host.snapshot!.text(find("quote")!) == "Quote 次" }
     checkExcerpt(quote, ["<meta charset=\"utf-8\"><meta name=a content=charset><b>日本</b>", "日本"])
     checkExcerpt(
       press("excerpt").items, ["<meta charset=\"utf-8\"><meta charset=UTF-8><b>次</b>", "次"])
+    // No bitmap stands in for a picture that is still loading.
+    let broken = host.views[find("broken")!] as! SceneImageView
+    broken.resetForRecycle(newId: broken.nodeId)
+    guard !broken.hasPicture else { fatalError("the picture stayed") }
+    let csv = Data("word,count\r\ncafé,3\r\n海,1\r\n".utf8)
+    let data = URL(fileURLWithPath: NSHomeDirectory())
+      .appendingPathComponent("Library/Application Support")
+      .appendingPathComponent(Bundle.main.bundleIdentifier!)
+      .appendingPathComponent("data")
+    try! FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+    let original = data.appendingPathComponent("words.csv")
+    try! csv.write(to: original)
+    let cache = URL(fileURLWithPath: NSHomeDirectory())
+      .appendingPathComponent("Library/Caches")
+      .appendingPathComponent(Bundle.main.bundleIdentifier!)
+      .appendingPathComponent("cache")
+    try! FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+    try! csv.write(to: cache.appendingPathComponent("words.csv"))
+    precondition(host.performAccessiblePress(find("export")!))
+    until("CSV") { host.sharing.picker != nil }
+    let exported = host.sharing.picker!
+    guard let snapshotURL = exported.items.first as? URL,
+      snapshotURL.lastPathComponent == "words.csv"
+    else {
+      fatalError("the granted share must offer words.csv")
+    }
+    try! Data("edited".utf8).write(to: original)
+    precondition(try! Data(contentsOf: snapshotURL) == csv)
+    exported.delegate!.sharingServicePicker?(exported, didChoose: nil)
+    precondition(!FileManager.default.fileExists(atPath: snapshotURL.path))
+    try! csv.write(to: data.appendingPathComponent("unseen.csv"))
     let last = press("invalid").items
     precondition(last as? [String] == ["After"])
 
@@ -111,6 +156,21 @@ extension ExactMacAppDelegate {
     result("1 failed")
 
     let service = NSSharingService(title: "Copy", image: image, alternateImage: nil) {}
+    try! csv.write(to: original)
+    ask("pair")
+    until("two files") { host.sharing.picker != nil }
+    let pair = host.sharing.picker!
+    let urls = pair.items.compactMap { $0 as? URL }
+    precondition(pair.items.count == 3 && pair.items[1] is NSImage)
+    precondition(urls.count == 2 && urls[0] != urls[1])
+    pair.delegate!.sharingServicePicker?(pair, didChoose: service)
+    try! Data("replaced".utf8).write(to: original, options: .atomic)
+    for url in urls {
+      precondition(url.lastPathComponent == "words.csv")
+      precondition(try! Data(contentsOf: url) == csv)
+    }
+    service.delegate!.sharingService?(service, didShareItems: pair.items)
+    precondition(urls.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
     func choose(_ answers: Int) -> NSSharingServiceDelegate {
       let picker = open(answers)
       let observer = picker.delegate!
@@ -139,6 +199,26 @@ extension ExactMacAppDelegate {
     error.sharingService?(service, didShareItems: [])
     result("3 failed")
 
+    // A service may already have a delegate, or disappear without calling back.
+    try! csv.write(to: original)
+    func transfer(to receiver: NSSharingService) -> URL {
+      ask("export")
+      until("file transfer") { host.sharing.picker != nil }
+      let picker = host.sharing.picker!
+      picker.delegate!.sharingServicePicker?(picker, didChoose: receiver)
+      let url = picker.items[0] as! URL
+      precondition(try! Data(contentsOf: url) == csv)
+      return url
+    }
+    for owner in [copy, nil] {
+      let file = autoreleasepool {
+        let silent = NSSharingService(title: "Silent", image: image, alternateImage: nil) {}
+        silent.delegate = owner
+        return withExtendedLifetime(silent) { transfer(to: silent) }
+      }
+      if FileManager.default.fileExists(atPath: file.path) { fatalError("service left a copy") }
+    }
+
     let actions = host.views[find("actions")!] as! NSScrollView
     let send = host.views[find("send")!]!
     let hero = host.views[find("hero")!]!
@@ -164,10 +244,69 @@ extension ExactMacAppDelegate {
     precondition(!exposed.isEmpty && exposed.height < frame.height)
     _ = press("send", rect: send.convert(exposed, from: nil))
     _ = choose(3)
+    let receiver = NSSharingService(title: "Compose", image: image, alternateImage: nil) {}
+    let file = transfer(to: receiver)
     precondition(host.sharing.results.pending.count == 1)
     host.retireWindow()
     precondition(host.sharing.results.pending.isEmpty, "retired window kept the share delegate")
+    precondition(try! Data(contentsOf: file) == csv)
+    receiver.delegate!.sharingService?(
+      receiver, didFailToShareItems: [file], error: CocoaError(.userCancelled))
+    precondition(!FileManager.default.fileExists(atPath: file.path))
   }
+}
+
+/// A box without a view, in a document whose rows have moved together.
+@MainActor private func checkCard(
+  _ host: SessionView, _ find: (String) -> UInt32?, _ until: (String, () -> Bool) -> Void,
+  _ share: (NSView, NSRect) -> [Any]
+) {
+  func expect(_ holds: Bool, _ what: String) { if !holds { fatalError(what) } }
+  let deck = host.views[find("deck")!] as! NSScrollView
+  let document = host.views[find("first")!]!.superview!
+  expect(host.performAccessiblePress(find("move")!), "move")
+  until("moved document") { document.bounds.minY != 0 }
+  expect(host.performAccessiblePress(find("deal")!), "deal")
+  until("card") { host.testIds.values.contains("title") }
+  let field = find("title")!
+  expect(host.fieldMaterials[field]?.superview === document, "the field has a sibling backdrop")
+  // The control is scrolled away, so the picker points at the card.
+  let card = NSRect(x: 0, y: 26 + document.bounds.minY, width: 100, height: 20)
+  // A legacy scroll bar can clip the anchor. The picture still includes the whole card.
+  let anchor = card.intersection(deck.documentVisibleRect)
+  expect(!anchor.isEmpty, "the card is visible")
+  let item = share(document, anchor)[0] as! NSPreviewRepresentingActivityItem
+  var preview: NSImage?
+  _ = item.imageProvider?.loadObject(ofClass: NSImage.self) { image, _ in
+    let image = image as? NSImage
+    DispatchQueue.main.async { preview = image }
+  }
+  until("card preview") { preview != nil }
+  for image in [item.item as! NSImage, preview!] {
+    expect(image.size == card.size, "card size \(image.size)")
+    let bitmap = NSBitmapImageRep(data: image.tiffRepresentation!)!
+    let scale = CGFloat(bitmap.pixelsWide) / card.width
+    func color(_ x: CGFloat, _ y: CGFloat) -> [CGFloat] {
+      let color = bitmap.colorAt(x: Int(x * scale), y: Int(y * scale))!
+      let alpha = color.alphaComponent
+      return [color.redComponent * alpha, color.blueComponent * alpha, alpha].map {
+        ($0 * 10).rounded() / 10
+      }
+    }
+    expect(color(5, 10) == [0, 0, 0] && color(25, 2) == [0, 0, 0], "clear padding")
+    expect(color(15, 10) == [0, 1, 1], "blue at its place: \(color(15, 10))")
+    expect(color(11, 10) == [0, 0, 1], "black border: \(color(11, 10))")
+    expect(color(25, 10) == [0, 1, 1], "the higher z-index is on top: \(color(25, 10))")
+    expect(color(35, 10) == [1, 0, 1], "red at its place: \(color(35, 10))")
+    expect(color(50, 17) == [0, 0, 0.5], "half shadow: \(color(50, 17))")
+    expect(color(80, 10)[2] > 0, "field backdrop: \(color(80, 10))")
+    expect(color(50, 10) == [0.5, 0, 0.5], "half red: \(color(50, 10))")
+  }
+  deck.contentView.scroll(to: NSPoint(x: 0, y: document.bounds.minY + 100))
+  until("card scrolled away") { !document.visibleRect.intersects(card) }
+  let content = host.window!.contentView!
+  let middle = NSRect(x: content.bounds.midX, y: content.bounds.midY, width: 1, height: 1)
+  _ = share(content, middle)
 }
 
 /// A receiver finds one item and asks it for each version, after the page has moved on.
@@ -191,4 +330,10 @@ extension ExactMacAppDelegate {
     return version
   }
   precondition(versions == expected, "\(versions)")
+}
+
+// Intercept the file operation in this executable. An unavailable preview must stop the capture.
+func fclonefileat(_ fd: Int32, _ folder: Int32, _ path: String, _ flags: UInt32) -> Int32 {
+  if path.hasSuffix("/unseen.csv") { fatalError("cloned before checking the preview") }
+  return Darwin.fclonefileat(fd, folder, path, flags)
 }

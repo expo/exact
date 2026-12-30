@@ -645,7 +645,7 @@ pub(crate) fn finish(census: &mut Census, page: &mut crate::projection::Page) {
     let data = tables(census);
     if !data.is_empty() {
         let start = crate::expr::SCRIPT_START.len();
-        page.activation.insert_str(start, &data);
+        std::sync::Arc::make_mut(&mut page.activation).insert_str(start, &data);
         page.shift_activation_view(data.len());
         if let Some(script) = &mut page.edit_activation {
             script.insert_str(start, &data);

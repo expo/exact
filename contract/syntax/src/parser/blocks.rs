@@ -124,6 +124,7 @@ impl Parser<'_> {
         let saved_methods = std::mem::take(&mut self.methods);
         let saved_recovered = std::mem::take(&mut self.recovered);
         let saved_hidden = std::mem::take(&mut self.hidden);
+        let saved_namespaces = self.namespaces.clone();
         let saved_opt_seq = self.opt_seq;
 
         let res = f(self);
@@ -137,6 +138,7 @@ impl Parser<'_> {
         self.methods = saved_methods;
         self.recovered = saved_recovered;
         self.hidden = saved_hidden;
+        self.namespaces = saved_namespaces;
         self.opt_seq = saved_opt_seq;
         res
     }

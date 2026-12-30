@@ -78,6 +78,7 @@ fn the_shared_host_restores_persisted_state() {
         "exact_mac_paragraph_menus",
         "exact_mac_selection",
         "exact_mac_focus",
+        "exact_focus_pairs",
         "exact_mac_characters",
         "exact_selection_events",
         "exact_composition",
@@ -85,6 +86,8 @@ fn the_shared_host_restores_persisted_state() {
         "exact_date_input",
         "exact_color_input",
         "exact_file_input",
+        "exact_file_folders",
+        "exact_file_photos",
         "exact_file_cancel",
         "exact_file_error",
         "exact_interest",
@@ -170,8 +173,8 @@ component App:
     assert!(compatible, "{}", report["missing"]);
     // Its worker and player find out from the bundle whether the app has code and sounds.
     let (_, swift) = emit_links(&dynamic_dev_selection(&config.minimum_os));
-    assert!(swift.contains("macDeliveryIbc == nil { return true }"));
-    assert!(swift.contains("macDeliveryIbc == nil { return macEditsSettled(host) }"));
+    assert!(swift.contains("macDeliveryIbc == nil && !hasAppCode { return true }"));
+    assert!(swift.contains("macDeliveryIbc == nil && !hasAppCode { return macEditsSettled(host) }"));
     assert!(swift.contains("forResource: \"sounds\""));
     let (_, release) = emit_links(&select_for_plan(&app.plan, &config, true));
     assert!(!release.contains("macDeliveryIbc == nil") && !release.contains("\"sounds\""));
@@ -355,7 +358,7 @@ fn a_development_host_of_its_own_refuses_what_check_refuses() {
 #[test]
 #[ignore = "typechecks all the Swift of the shared development host"]
 fn the_shared_host_typechecks() {
-    typechecks(&dynamic_dev_selection(crate::DEFAULT_MIN_OS));
+    typechecks(&dynamic_dev_selection(crate::DEFAULT_MIN_OS), true);
 }
 
 #[cfg(target_os = "macos")]
@@ -365,11 +368,21 @@ fn the_host_of_an_app_with_the_full_text_engine_typechecks() {
     let view = "text \"unbreakable\" overflow-wrap=\"anywhere\" width=40";
     let mut host = select("", view);
     assert!(host.tier2 && host.widen(&MacosAppConfig::defaults_for("trial")));
-    typechecks(&host);
+    typechecks(&host, true);
 }
 
 #[cfg(target_os = "macos")]
-fn typechecks(host: &SelectedPlan) {
+#[test]
+#[ignore = "typechecks all the Swift of a small app that the uniform renderer draws"]
+fn the_host_of_a_small_app_with_the_uniform_renderer_typechecks() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Hi\"\n").unwrap();
+    let mut config = MacosAppConfig::defaults_for("trial");
+    config.uniform = true;
+    typechecks(&select_for_plan(&plan, &config, true), false);
+}
+
+#[cfg(target_os = "macos")]
+fn typechecks(host: &SelectedPlan, calls: bool) {
     let work = tempfile::tempdir().unwrap();
     let work = work.path();
     super::write_host_headers(work, host, emit_links(host), true).unwrap();
@@ -377,14 +390,16 @@ fn typechecks(host: &SelectedPlan) {
     let sdk = super::sdk_tool("xcrun", &sdk).unwrap();
     let triple = super::swift_target_triple(crate::DEFAULT_MIN_OS);
     let mut args = super::swift_driver(&triple, &sdk);
-    super::clipboard::attach(work, &sdk, &triple, work, &mut args, None).unwrap();
-    args.extend(super::path_args([
-        super::root().join("apple/clipboard/ClipboardCommands.swift")
-    ]));
+    if host.archive_plan.clipboard_writer {
+        super::clipboard::attach(work, &sdk, &triple, work, &mut args, None).unwrap();
+        args.extend(super::path_args([
+            super::root().join("apple/clipboard/ClipboardCommands.swift")
+        ]));
+    }
     args.extend(super::swift_imports(work));
     args.extend(super::strings(&["-typecheck", "-suppress-warnings"]));
     args.extend(super::swift_defines(host));
-    args.extend(super::path_args(super::host_sources(host, work, true)));
+    args.extend(super::path_args(super::host_sources(host, work, calls)));
     super::run_swift(&args, work).unwrap();
 }
 
@@ -392,4 +407,48 @@ fn typechecks(host: &SelectedPlan) {
 fn the_shared_host_of_this_mac_skips_whole_program_optimization() {
     let host = dynamic_dev_selection(crate::DEFAULT_MIN_OS);
     assert!(host.archive_plan.development && host.archive_plan.quick);
+}
+
+#[test]
+fn only_lists_with_rotors_link_the_appkit_search_delegate() {
+    let source = include_str!("../../../apps/apple-list/a-rotor.contract");
+    let plain = source.replace(
+        r#" -exact-rotor=Rotor(name="Missed answers", keys=missedIds)"#,
+        "",
+    );
+    for (source, expected) in [(source, true), (plain.as_str(), false)] {
+        let plan = contract::compile(source).unwrap();
+        let app = select_for_plan(&plan, &MacosAppConfig::defaults_for("trial"), true);
+        assert_eq!(app.archive_plan.list_rotors, expected);
+        assert_eq!(
+            emit_links(&app)
+                .1
+                .contains("NSAccessibilityCustomRotorItemSearchDelegate"),
+            expected
+        );
+    }
+}
+
+#[test]
+fn a_view_timeline_waits_for_a_scroller_in_a_dedicated_host() {
+    let config = MacosAppConfig::defaults_for("Cards");
+    let source = r#"keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    box height=100 animation="fade 1s linear both" animation-timeline="view()"
+"#;
+    let plan = contract::compile(source).unwrap();
+    for release in [true, false] {
+        let mut host = select_for_plan(&plan, &config, release);
+        if !release {
+            // Widening adds scroll views, but the plan still has no scroll clock.
+            assert!(host.widen(&config));
+        }
+        let swift = emit_links(&host).1;
+        assert!(!host.scroll_timelines);
+        assert!(!swift.contains("struct ViewTimeline {"));
+        assert!(!swift.contains("view = MotionViewSource("));
+    }
 }

@@ -1,17 +1,45 @@
-//! An app's SwiftUI WidgetBundle (LLP 1126.000 D11).
+//! A Mac app's own or Contract WidgetKit extension (LLP 1126.000 D11, LLP 1126.001 WP16).
 use super::*;
 use crate::plist::string_entry;
 use std::process::Command;
 
+/// The extension only needs its own group. A team-prefixed group uses the
+/// same signature as the app. A group. identifier needs two profiles.
+pub(super) fn group(
+    manifest: &contract::Manifest,
+    packages: &local::Packages,
+    id: &str,
+) -> Option<String> {
+    packages.declared_widgets().filter(|w| w.saves_values())?;
+    let groups = plan::app_groups(manifest, None);
+    let prefix = groups
+        .iter()
+        .find_map(|g| g.split_once('.').filter(|(team, _)| *team != "group"))
+        .map_or("group", |(team, _)| team);
+    Some(format!("{prefix}.{id}.widgets"))
+}
+
+pub(super) fn app_links(packages: &local::Packages, group: Option<&str>, swift: &mut String) {
+    if let (Some(declared), Some(group)) = (packages.declared_widgets(), group) {
+        swift.push_str(declared.app_swift());
+        swift.push_str(&format!("let macWidgetGroup = {group:?}\n"));
+    }
+}
+
 pub(super) fn embed(
-    files: &local::WidgetFiles,
+    packages: &local::Packages,
     contents: &Path,
     config: &MacosAppConfig,
-    groups: &[&str],
-    driver: &[String],
+    (groups, group): (&[&str], Option<&str>),
+    sdk: &str,
     (work, stage): (&Path, &Path),
     options: &MacosBuildOptions,
-) -> Result<(), String> {
+) -> Result<Option<PathBuf>, String> {
+    let Some(widgets) = packages.mac_widgets.as_deref() else {
+        return Ok(None);
+    };
+    let triple = swift_target_triple(&config.minimum_os);
+    let driver = swift_driver(&triple, sdk);
     let bundle = contents.join("PlugIns/ExactWidgets.appex");
     let root = bundle.join("Contents");
     let resources = root.join("Resources");
@@ -27,6 +55,7 @@ pub(super) fn embed(
         ("CFBundleExecutable", "ExactWidgets"),
         ("CFBundlePackageType", "XPC!"),
         ("CFBundleName", &config.name),
+        ("CFBundleDisplayName", &config.name),
         ("CFBundleVersion", &config.build_number),
         ("CFBundleShortVersionString", &config.version),
         ("LSMinimumSystemVersion", &config.minimum_os),
@@ -35,66 +64,162 @@ pub(super) fn embed(
     }
     info.push_str("<key>NSExtension</key><dict><key>NSExtensionPointIdentifier</key><string>com.apple.widgetkit-extension</string></dict></dict></plist>");
     fs::write(root.join("Info.plist"), info).map_err(|e| e.to_string())?;
-    files
-        .copy_resources(&resources)
-        .map_err(|e| e.to_string())?;
-    if !files.catalogs.is_empty() {
-        package::checked(
-            Command::new("/usr/bin/xcrun")
-                .args([
-                    "actool",
-                    "--platform",
-                    "macosx",
-                    "--target-device",
-                    "mac",
-                    "--minimum-deployment-target",
-                    &config.minimum_os,
-                    "--compile",
-                ])
-                .arg(&resources)
-                .args(&files.catalogs),
-            "compile Mac widget assets",
-        )?;
-    }
-    let mut args = driver.to_vec();
-    args.extend(strings(&[
-        "-O",
-        "-parse-as-library",
-        "-application-extension",
-        "-module-name",
-        "ExactWidgets",
-    ]));
+    let generated = work.join("widgets");
+    let (mut args, choices, groups) = match widgets {
+        local::MacWidgets::Own(files) => {
+            files
+                .copy_resources(&resources)
+                .map_err(|e| e.to_string())?;
+            if !files.catalogs.is_empty() {
+                package::checked(
+                    Command::new("/usr/bin/xcrun")
+                        .args([
+                            "actool",
+                            "--platform",
+                            "macosx",
+                            "--target-device",
+                            "mac",
+                            "--minimum-deployment-target",
+                            &config.minimum_os,
+                            "--compile",
+                        ])
+                        .arg(&resources)
+                        .args(&files.catalogs),
+                    "compile Mac widget assets",
+                )?;
+            }
+            let mut args = driver;
+            args.extend(strings(&[
+                "-O",
+                "-parse-as-library",
+                "-module-name",
+                "ExactWidgets",
+            ]));
+            args.extend(path_args(files.swift.clone()));
+            (args, false, groups)
+        }
+        local::MacWidgets::Declared(declared) => {
+            let (mut args, choices) = declared.module(&generated, &resources, sdk, &triple)?;
+            let settings = generated.join("WidgetGroup.swift");
+            let value = group.map_or("nil".into(), |id| format!("{id:?}"));
+            let mut swift = format!("let macWidgetGroup: String? = {value}\n");
+            // The AppKit style reader shares the app's measurement ABI. A widget
+            // contains no native form controls, so there are no samples to supply.
+            swift.push_str(crate::links::CONTROL_METRICS);
+            swift.push_str("}\n");
+            if declared.requires_secrets() {
+                args.extend(strings(&["-D", "EXACT_WIDGET_AUTH"]));
+                args.extend(path_args([
+                    exact_apple_tool::root().join("apple/native-views/HttpSender.swift")
+                ]));
+                swift.push_str(exact_apple_tool::build::http_reader_link(false));
+            }
+            if declared.has_refresh() {
+                args.extend(path_args([
+                    exact_apple_tool::root().join("apple/widget/WidgetRefresh.swift")
+                ]));
+            } else {
+                swift.push_str("import Foundation\nfunc refreshWidget(_: String, at: Date) -> String? { nil }\n");
+            }
+            fs::write(&settings, swift).map_err(|e| e.to_string())?;
+            let archive = exact_apple_tool::build::mac_widget_archive(
+                macos_target_triple(),
+                &config.minimum_os,
+                options.release,
+                declared.has_refresh(),
+                declared.requires_secrets(),
+            )
+            .map_err(|e| e.to_string())?;
+            args.extend(path_args([settings, archive]));
+            args.extend(strings(&["-Xlinker", "-dead_strip"]));
+            if group.is_some() {
+                reload_library(contents, driver, work)?;
+            }
+            (args, choices, group.as_slice())
+        }
+    };
+    args.push("-application-extension".into());
     if options.release {
-        args.push("-g".into());
+        args.extend(strings(&["-g", "-emit-executable", "-emit-module-path"]));
+        args.push(work.join("ExactWidgets.swiftmodule").display().to_string());
     }
-    args.extend(path_args(files.swift.clone()));
     args.extend(["-o".into(), bin.join("ExactWidgets").display().to_string()]);
     run_swift(&args, work).map_err(|e| e.to_string())?;
 
+    if choices {
+        exact_apple_tool::mac_widgets::extract(
+            &generated,
+            &resources,
+            sdk,
+            &triple,
+            &config.minimum_os,
+        )?;
+    }
     if options.release {
         let symbols = stage.join("symbols");
         fs::create_dir_all(&symbols).map_err(|e| e.to_string())?;
-        symbols::extract(
-            &bin.join("ExactWidgets"),
-            &symbols.join("ExactWidgets.dSYM"),
-        )?;
+        fs::rename(
+            bin.join("ExactWidgets.dSYM"),
+            symbols.join("ExactWidgets.dSYM"),
+        )
+        .map_err(|e| format!("collect widget symbols: {e}"))?;
+        run_tool!("strip", "-S", "-x", bin.join("ExactWidgets") => "strip widget extension")?;
     }
     let mut grants = local::Packages::default();
     grants.entitlements.insert("com.apple.security.app-sandbox");
-    let plist = crate::plist::module_entitlements(&grants, &id, !options.release, groups);
-    if options.unsigned {
-        let path = resources.join("ExactWidgets.entitlements");
-        fs::write(path, plist).map_err(|e| e.to_string())?;
-    } else {
-        let path = work.join("ExactWidgets.entitlements");
-        fs::write(&path, plist).map_err(|e| e.to_string())?;
-        package::sign_app(
-            &bundle,
-            &id,
-            None,
-            package::identity(options.signing_identity.as_deref()),
-            Some(&path),
-        )?;
+    let authenticated = packages
+        .declared_widgets()
+        .is_some_and(|w| w.requires_secrets());
+    if authenticated {
+        grants
+            .entitlements
+            .insert("com.apple.security.network.client");
+        // The Apple HTTP sender connects URLSession to a single-use loopback relay.
+        grants
+            .entitlements
+            .insert("com.apple.security.network.server");
     }
-    Ok(())
+    let plist = crate::plist::bundle_entitlements(
+        &grants,
+        &id,
+        !options.release,
+        groups,
+        authenticated.then_some(config.bundle_id.as_str()),
+    );
+    let path = if options.unsigned {
+        resources.join("ExactWidgets.entitlements")
+    } else {
+        work.join("ExactWidgets.entitlements")
+    };
+    fs::write(&path, plist).map_err(|e| e.to_string())?;
+    Ok((!options.unsigned).then_some(path))
+}
+
+fn reload_library(contents: &Path, mut args: Vec<String>, work: &Path) -> Result<(), String> {
+    let frameworks = contents.join("Frameworks");
+    fs::create_dir_all(&frameworks).map_err(|e| e.to_string())?;
+    args.extend(strings(&[
+        "-emit-library",
+        "-Osize",
+        "-module-name",
+        "ExactWidgetReload",
+        "-Xlinker",
+        "-install_name",
+        "-Xlinker",
+        "@rpath/ExactWidgetReload.dylib",
+    ]));
+    args.push(
+        root()
+            .join("apple/widgets/MacReload.swift")
+            .display()
+            .to_string(),
+    );
+    args.push("-o".into());
+    args.push(
+        frameworks
+            .join("ExactWidgetReload.dylib")
+            .display()
+            .to_string(),
+    );
+    run_swift(&args, work).map(drop).map_err(|e| e.to_string())
 }

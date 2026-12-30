@@ -48,6 +48,11 @@ component App:
       button press=thaw testId="thaw":
         text "Thaw"
       row height=48:
+        video(src="PLAYLIST_BASE/mount/master.m3u8", muted=true, paused=true, width=96, height=54, testId="playlist")
+        video(
+          src="assets/clip.mp4", muted=true, paused=true, startTime=1, poster="assets/cover.png",
+          width=64, height=48, testId="part"
+        )
         video(
           src="assets/clip.mp4", muted=true, controls=true, pointer-events="none",
           width=64, height=48, testId="untouchable"
@@ -61,11 +66,11 @@ component App:
         column aria-hidden=frozen:
           video(src="assets/clip.mp4", muted=true, controls=true, width=64, height=48, testId="hidden")
       video(
-        src="assets/clip.mp4", muted=true, controls=false, volume=0.5, playbackRate=2, currentTime=3,
+        src="assets/clip.mp4", -exact-video-start="best", muted=true, controls=false, volume=0.5, playbackRate=2, currentTime=3,
         width=160, height=90, testId="plain"
       )
       video(
-        src="assets/clip.mp4", paused=(!playing), muted=quiet, loop=looping, controls=shown,
+        src="assets/clip.mp4", poster="assets/cover.png", paused=(!playing), muted=quiet, loop=looping, controls=shown,
         volume=loud, playbackRate=speed, currentTime=at,
         object-fit="cover",
         width=160, height=90, testId="bound"

@@ -10,7 +10,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Text field (`input`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Text area (`textarea`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Switch (`input type="checkbox" switch`) | Yes | Yes | Yes | Yes | Yes | Yes |
-| Checkbox (`input type="checkbox"`) | Yes | Refused | Yes | Yes | Yes | Yes |
+| Checkbox (`input type="checkbox"`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Radio button (`input type="radio"`) | Refused | Refused | Refused | Refused | Refused | Yes |
 | Picker (`select`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Wheel (`select appearance="-exact-wheel"`) | Refused | Yes | Refused | Refused | Refused | Refused |
@@ -28,8 +28,8 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 "Refused" means `exact check` refuses the control. Each host draws these controls where the table says "Yes":
 
 - **Web:** `<button>`, `<input>`, `<textarea>`, `<input role="switch">`, `<select>`, and `<progress>`.
-- **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with `UIMenu` (picker), `UIPickerView` (wheel), `UISlider`, `UIStepper`, `UIDatePicker`, `UIColorWell` with `UIColorPickerViewController`, `UIDocumentPickerViewController`, `UIProgressView`, and `UIActivityIndicatorView`.
-- **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSStepper`, `NSDatePicker` (date, time or both), `NSColorWell`, `NSOpenPanel` behind an `NSButton` (file), a drawn bar (progress), and `NSProgressIndicator` (spinner).
+- **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with a square symbol (checkbox), `UIButton` with `UIMenu` (picker), `UIPickerView` (wheel), `UISlider`, `UIStepper`, `UIDatePicker`, `UIColorWell` with `UIColorPickerViewController`, `UIDocumentPickerViewController` (files and folders), `PHPickerViewController` (photos and videos), `UIProgressView`, and `UIActivityIndicatorView`.
+- **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSStepper`, `NSDatePicker` (date, time or both), `NSColorWell`, `NSOpenPanel` (files and folders), `PHPickerViewController` (photos and videos), a drawn bar (progress), and `NSProgressIndicator` (spinner).
 - **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker (a `ListPopupWindow` when an option has a second line), a `DatePickerDialog` for a date, a `TimePickerDialog` for a time, both in turn for a date with a time, the system’s document picker for a file, and a canvas for buttons, switches, checkboxes, sliders, progress bars and spinners. [What Android shows](platforms/android.md#what-android-shows) names what to use instead of a radio button or a colour input, both of which Android refuses.
 - **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A colour button opens a `GtkColorDialog`. A file button opens a `GtkFileDialog`.
 - **Windows:** drawn by Exact, with a system menu for a `select` and a native text editor over the focused field. A spinner is a still ring.
@@ -52,7 +52,9 @@ component App:
       text status
 ```
 
-For a file input, call `showPicker` within five seconds of a press, key down or menu choice. Each can open one picker. A disabled or inert input opens nothing. When you choose files, `input` and then `change` receive them. On Cancel, only `cancel` runs. On iOS, macOS and Linux, focus returns to the button if it’s still visible and enabled. For the other pickers, call `showPicker` directly in the press handler. On Linux, use a press or a menu choice, because [an ordinary window sends no `keydown`](interactions.md#keyboard).
+For a file input, call `showPicker` within five seconds of a press, key down or menu choice. Each can open one picker. A disabled or inert input opens nothing. When you choose files, `input` and then `change` receive them. On Cancel, only `cancel` runs. On iOS, macOS and Linux, focus returns to the button if it’s still visible and enabled. For the other pickers, call `showPicker` directly in the press handler. On Linux, a key down does not count, so use a press or a menu choice. Enter or Space on the focused button counts as a press, and so does a shortcut in the button's `aria-keyshortcuts`.
+
+On the web, Linux, iOS and macOS, [set `accept` from state or use `webkitdirectory=true` to choose a folder](contract-grammar.md#records-and-lists).
 
 On macOS, `showPicker` opens only file inputs. The panel opens as a sheet on the input’s window. A second call while the sheet is open does nothing.
 
@@ -78,7 +80,7 @@ component App:
       text (sent ? "Sent" : "Send times")
 ```
 
-Add `flex-direction="column"` to center the icon over the label. Without `display="flex"`, `flex-direction`, `gap` and `align-items` do nothing, and `exact check` says so (`lower-flex-on-block`). It also warns about an icon and a label with no layout at all (`lower-button-stacks`).
+Add `flex-direction="column"` to center the icon over the label. Without `display="flex"`, `flex-direction`, `gap` and `align-items` do nothing, and `exact check` says so (`lower-flex-on-block`). It also warns about an icon and a label with no layout at all (`lower-button-stacks`). A `width` or `height` on the icon makes a default button a plain box too, so a tab with `image "symbol:home" width=22 height=22` needs a layout. Without them the button stays the platform's, with the symbol beside the caption.
 
 A plain box fades to 45% while it is `disabled`. To draw your own disabled look, write an `opacity`, or read the same state in the button's `background-color`, `color`, border or `filter`, directly or through a `derive`. `opacity=1` keeps full strength. In a Windows contrast theme, the box keeps full strength and its text takes the theme's disabled color.
 
@@ -102,6 +104,23 @@ component App:
 This app passes `exact check` on the web, iOS, Android, macOS and Linux. "Add one" and "Reset" use the host's buttons, and "Add five" is a plain box.
 
 `destructive=true` marks a button that deletes or discards. On iOS and macOS the native button takes the platform’s destructive role. The platform chooses how to show it. For example, a plain iOS button outside a list can keep its accent color when the role changes. An authored color or tint keeps the role. The web draws its text in the system red, and Linux gives the button GTK's `destructive-action` style. An alert's action on iOS, macOS and Android, and a menu item on iOS, take the platform's destructive style. In a grouped list, the title of a `button` row is red. The value can change while the app runs: with `destructive=archived`, an enabled row turns red when `archived` becomes true.
+
+On iOS and macOS, set `-exact-control-size` once on a row or column of native controls. The nearest size reaches buttons, single-line text inputs and menu pickers (`select`) through child components. A control can choose its own size. If a conditional class or optional size leaves one arm unset, that arm inherits the surrounding size. With no size, the control keeps the host default.
+
+If a size depends on a resource or local state that a child with `key=` cannot read, the compiler reports `lower-component-style`. Pass the choice as a prop, such as `Edit(compact=(host.platform == "ios")) key=1`, and set the size inside the child.
+
+```contract
+component App:
+  view:
+    row -exact-control-size="mini":
+      button "Edit" buttonStyle="bordered"
+      button "Save" -exact-control-size="small regular"
+      button "Done" -exact-control-size="regular"
+```
+
+Choose `mini`, `small`, `regular` (also called `medium`), `large` or `extra-large`. A pair gives the smallest and largest sizes that fit. Here Save uses small. If the row changes to large, Save uses regular. A pair on a container limits the size it passes down. An explicit size inside still wins.
+
+Each Apple host measures its own controls. UIKit keeps Dynamic Type for text fields and uses large for extra-large buttons. The size leaves switches, wheel pickers and date pickers alone. Buttons drawn by the uniform renderer take a single literal size directly on the button. They ignore inherited sizes and ranges. Other hosts do not provide Apple control sizing.
 
 Set `buttonStyle` to `plain`, `gray`, `tinted`, `filled`, `borderless`, `bordered`, `bordered-tinted`, `bordered-prominent`, `glass`, `prominent-glass`, `clear-glass` or `prominent-clear-glass`. iOS draws all twelve. Before iOS 26, the four glass styles draw as `bordered` or `bordered-prominent`.
 
@@ -309,6 +328,26 @@ On iOS, give each editing role a stable name so UIKit can remember the keyboard 
 
 On iOS, write `-exact-keyboard-accessory="done"` on a `textarea` to put a Done button above the keyboard. Return still inserts a line break. Done ends editing. With `keyboardDismissMode="interactive"`, the button follows the keyboard as you drag and stays if you reverse the drag. A field without the attribute does not inherit the button.
 
+On iOS, buttons directly after a plain `input` or `textarea` can act on that field. Give the field a literal `id`, and name it in `aria-controls` for a keyboard button or in `commandfor` for Scan Text:
+
+```contract
+component App:
+  state sentence = "a red book"
+  action clear:
+    sentence = ""
+  view:
+    column:
+      textarea id="sentence" bind=sentence aria-label="Sentence"
+      button "Clear" aria-controls="sentence" toolbarPlacement="keyboard" press=clear
+      button "Scan Text" commandfor="sentence" command="capture-text-from-camera"
+```
+
+- `toolbarPlacement="keyboard"` needs a `press` and keeps the button in the page. On iPad the button also shows in the keyboard's shortcuts bar while the field has focus and accepts edits.
+- `command="capture-text-from-camera"` opens the system's Scan Text camera. Accepted text replaces the selection or goes in at the caret. Leave off `press`. The button is disabled when the device cannot scan or the field does not accept edits.
+- Write both values as literals. Password, search and `multiple` inputs cannot have either button.
+
+`exact check` refuses both for the web, Android, macOS, Linux and Windows. For an app that also runs there, put the field and its buttons under `if page.platform == "ios":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md). In the `else:`, write the field with an ordinary Clear button and let the person type or paste. An `if` around the buttons alone is refused, because the field has to come directly before them.
+
 iOS and macOS can turn a typed straight quote into a curly one and two hyphens into a dash. Where the text must stay as typed, as in a tag, a code or a search, write `-exact-smart-quotes=false` or `-exact-smart-dashes=false` on the `input` or `textarea`. With `markup="markdown"` both are off unless you write `true`. On macOS, `-exact-text-replacement=false` also keeps the person's own text replacements out of the field. iOS cannot turn these off for one field and ignores that attribute. On the web, the browser decides.
 
 iOS and macOS also add spaces around a pasted word and take the extra space away with a cut one. Where each character counts, as in an answer that is compared or annotated by position, write `-exact-smart-insert-delete=false` on the `input` or `textarea`. That field then inserts exactly what was copied and removes exactly what was selected. Its smart quotes, dashes and correction stay as they are. On the web, the browser decides. Android ignores the attribute, Linux accepts only `false`, and `exact check` refuses it for Windows.
@@ -352,6 +391,19 @@ component App:
 
 For text that has line breaks of its own, use a `textarea`.
 
+On macOS, write `textarea bind=note -exact-find=true aria-label="Note"` to search a long note. With the editor focused, press ⌘F to open Find, ⌘G for the next match and ⇧⌘G for the previous one. Press Escape to return to the editor with the match selected. Typing replaces it. When focus moves to the list, the page’s ⌘F shortcut works again.
+
+Omit `-exact-find` on iOS, the web, Android, Linux and Windows. On macOS it takes a literal `true` or `false` and defaults to `false`.
+
+With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. On iOS and macOS, a plain text area in a custom font with a line gap keeps the font’s line height throughout a paragraph that wraps. A paragraph that fits on one line can grow. Set `line-height` to reserve the same height for every line.
+
+On iOS and macOS, `textarea markup="markdown" bind=body` keeps the Markdown source in `body`. The editor shows syntax in a secondary color in the caret’s paragraph. For a selection, it shows syntax from the first selected paragraph through the last. With separate selection ranges, iOS also reveals the paragraphs between them, while macOS reveals only the first range. When the editor loses focus, it hides the marks throughout the draft. Some stay visible, such as the numbers of a numbered list and the `|` of a table.
+
+The editor draws these in place of the marks on iOS and macOS:
+
+- **Bulleted lists** show a dot for each item, and **quotes** show a bar for each `>` before text. The caret or a selection in the paragraph brings back its `-`, `*`, `+` or `>`.
+- **Tasks** such as `- [ ] Milk` show a checkbox (a circle on iOS), also while the caret is in the paragraph. A press on it writes `[x]` or `[ ]` in `body`. A checked box takes `accent-color`. On iOS, `accent-color` (or an explicit `caret-color`, when set) tints the circle in both states. The box is disabled while the field is not editable.
+
 ### Format a Markdown draft with a toolbar
 
 On the web and Linux, a Markdown editor's `select` event tells a toolbar which formats are active and which commands cannot run. The parent keeps the draft and both lists. The toolbar receives the lists and sends back the command that a person chooses, so any editor can use it.
@@ -391,7 +443,7 @@ See [Events](contract-grammar.md#events) for the names in `formats` and the othe
 
 ### Choose the keyboard type
 
-Set `inputmode` on an `input` to choose the on-screen keyboard: `"numeric"` for a number pad, `"decimal"` for a number pad with a decimal separator, `"tel"`, `"email"`, `"url"` or `"search"`. A string binding keeps the text as typed. `type="email"`, `type="tel"` and `type="url"` choose their keyboard themselves. See the [number field recipe](../../@main/contract/reference/docs/recipes/number-field.md) for a number pad with a **Done** button.
+Set `inputmode` on an `input` to choose the on-screen keyboard: `"numeric"` for a number pad, `"decimal"` for a number pad with a decimal separator, `"tel"`, `"email"`, `"url"` or `"search"`. A string binding keeps the text as typed. `type="email"`, `type="tel"` and `type="url"` choose their keyboard themselves. On iOS, an editable `type="number"` input without `inputmode` requests the decimal pad, with a minus key above it unless `min` is zero or more. See the [number field recipe](../../@main/contract/reference/docs/recipes/number-field.md) for a number pad with a **Done** button.
 
 To edit a number, bind a text input with `inputmode="decimal"` to a state initialized with a number literal or declared as `number`. For a numeric field such as `bind=settings.speed`, initialize the record with its constructor or declare its type, as in `state settings: Settings = makeSettings()`.
 
@@ -496,6 +548,8 @@ On iOS and macOS, `option "東京" value="東京" title="とうきょう"` shows
 
 On the web, `list` also works with `type="date"`, `"time"`, `"datetime-local"` and `"color"`. The browser's picker then offers the options. Write each `value` as the field holds it, such as `option "Christmas Eve" value="2026-12-24"`. Android, Linux and Windows refuse `list` on a text or date field. macOS also refuses it on a date field. Show a `button` for each suggestion below the field there.
 
+In an iOS source build, the date button fits the localized date or the calendar symbol for an empty value. For example, `input type="date" bind=day -exact-max-text-size="large" aria-label="Day"` limits both the title and the space it takes. You can also put the limit on the enclosing group. An explicit width or height still applies.
+
 On iOS, add `multiple` to a date input to show an inline calendar. Bind a `string[]` of local days in `YYYY-MM-DD` form. Each tap adds or removes one day. Paging keeps the selection, and changing time zones keeps the same day keys.
 
 ```contract
@@ -553,9 +607,11 @@ A component can declare one pair. To validate an edit or handle an optional reco
 
 ## Switches, pickers and radio buttons
 
-Use a switch for a setting that is on or off. iOS refuses a plain checkbox. For one choice among several, use a `select` on any host.
+Use a switch for a setting that is on or off. Use a checkbox to mark an item, such as a completed task. For one choice among several, use a `select` on any host.
 
 On Windows, you can also use `input type="radio"`. Give all choices in a group the same nonempty `name`. Give each choice a distinct `value` and set `checked` by comparing that value with the current choice. Tab visits the group once. The arrow keys select the next or previous enabled choice unless a `keydown` handler calls `preventDefault()`.
+
+On iOS, a source build sizes `input type="checkbox" bind=done aria-label="Done"` to the system button with a square symbol. Checking it leaves its size unchanged. Omit `width` and `height` to let it grow with Dynamic Type. Tapping the surrounding `label` or activating the checkbox with VoiceOver also runs its `press` handler once. The embedded UIKit session builder has no checkbox presenter. Use a standalone app for this control.
 
 On iOS and macOS a switch takes the size that the system draws, which is wider than on the web: 63 by 28 on iOS 27 and 54 by 24 on macOS 27. Leave its `width` out, so the text beside it starts after it. On Android a switch is 52 by 32 and a checkbox 18 by 18, the sizes of Material 3, unless you give it a size of its own. When it is on, it is drawn in the nearest `accent-color`. A tap on the `label` around it, or in the 48 by 48 area around its middle, changes it as well. On Android 11 and later, TalkBack says its state in the same words as for a system control.
 
@@ -579,6 +635,10 @@ component App:
 This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. A `select` holds only `option` and `optgroup` elements, and each `option` belongs in one of them or in a `datalist` (`lower-option-parent`).
 
 Use `for`, `if` or `match` to change the list of options. Give each option a stable value so a choice survives a change in order. The picker stays blank until an option matches the bound value.
+
+An option can have an empty value, as in `option "All rooms" value=""`, and a person can choose it again after another. On the web, the blank is a hidden, disabled `option` in front of yours, also with an empty value. A browser test that selects by the value `""` finds the blank and cannot choose it, so select your option by its label.
+
+In an iOS source build, a pop-up `select` reserves the width and height of its largest choices before the first frame. UIKit measures each title in the menu’s text size and layout direction. A second line appears only in the open menu. With a custom font size or a title that comes from live data, Exact estimates the size from the text. A wheel or a separate page of choices keeps its own layout.
 
 The closed `select` shows its choice on one line. If the choice is too wide, iOS makes it smaller at the accessibility text sizes, down to half, and then ends it with “…”. At the other sizes it ends with “…” at once. Keep the choices short, or put a longer explanation in a text below.
 
@@ -669,7 +729,7 @@ component App:
 
 Give each option its own `value`. Labels can repeat. If the action leaves the state as it was, the browser's selection goes back to it. On the web, a `select` without `value` or `bind` starts at its first enabled option and keeps what a person chooses, also when the action changes something else. `select multiple` takes no `value`, `input` or `bind`. For an `Id<T>`, write `value=formatId(id)`.
 
-On iOS, put `select multiple change=choose aria-controls="q" toolbarPlacement="search"` beside an `input id="q" type="search"` in a header or inline. Give every option a distinct ID without a NUL character, including options the person has yet to choose. Each chosen option appears as a removable token. Removing a token or undoing a removal sends the chosen IDs to `choose`. The input keeps its query. If the keyboard is composing text, changes to `selected` appear when composition ends.
+On iOS and macOS, put `select multiple change=choose aria-controls="q" toolbarPlacement="search"` beside an `input id="q" type="search"` in a header or inline. Give every option a distinct ID without a NUL character, including options the person has yet to choose. Each chosen option appears as a removable token. Removing a token or undoing a removal sends the chosen IDs to `choose`. The input keeps its query. On Mac, scroll across the tokens to see any that do not fit. Click a token to remove it, or press Delete at the start of the query to remove the last token. Undo restores a removal that the app accepted. On iOS, changes to `selected` wait for composition to end. On Mac the tokens can change while the text stays marked. Android, Linux, Windows and the web do not support this pairing.
 
 For a list on a native host, write a switch (`input type="checkbox" switch`) for each choice, or a `select` of one value.
 
@@ -782,9 +842,9 @@ Android's clock shows every minute and has no limits. When you confirm a time ou
 
 The iOS and macOS pickers count minutes from the hour, so a `step` has to divide the hour into whole minutes and a `min` has to be a literal on a step. Without `step`, the pickers offer every minute. `exact check` refuses any other step (`host.ios.time-step`, `host.macos.time-step`).
 
-On iOS, `input type="date" min="2026-12-07" step="7"` offers Mondays starting on December 7. The calendar counts days from `min`, or from 1970-01-01 without it. Use a literal whole number from 1 to 16,777,216 (`host.ios.date-step`).
+On iOS and macOS, `input type="date" min="2026-12-07" step="7"` accepts Mondays starting on December 7. The calendar counts days from `min`, or from 1970-01-01 without it. Use a literal whole number from 1 to 16,777,216 (`host.ios.date-step`, `host.macos.date-step`). On macOS, the calendar shows every day and enables Done only on a step. In a filled field, the up and down arrows on the day move by one step. Typing a date between steps leaves the bound value unchanged.
 
-The macOS and Android pickers offer every day. `exact check` refuses a date `step` other than `"1"` there (`host.macos.date-step`, `host.android.date-step`). For Mondays only, use a `select` with those days, or check the day in the action.
+The Android picker offers every day. `exact check` refuses a date `step` other than `"1"` there (`host.android.date-step`). For Mondays only, use a `select` with those days, or check the day in the action.
 
 A browser accepts a typed time between two steps, so check the value in the action there. The Linux picker lists every minute and every day, names the step above them, and lets a person apply only a time or a date on a step. It takes a date `step` in days, so `min="2026-12-07" step="7"` allows Mondays. Without a `min`, the days count from 1970-01-01.
 
@@ -848,7 +908,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 - On the web, the arrow keys move focus between the tabs of a `tablist`: left and right, or up and down with `aria-orientation="vertical"`.
 - On Linux, the arrow keys move to the next or previous `tab` or `radio` button in its group and press it.
 - On iOS, a `row role="radiogroup"` of two or more plain native `radio` buttons is a segmented control. A tap on the selected segment runs its `press` again, for example to scroll the shown list back to its start.
-- On macOS, a `tablist` or `radiogroup` is an `NSSegmentedControl` when it holds two or more native buttons with the matching role and only text inside, one of them is selected, and they stand in one row with no gap between them. A `radio` button can instead hold a single `symbol:` image, and its `aria-label` then names the segment. Neither the group nor its buttons have a background or border of their own, the buttons have no key or hover action, and a symbol has no tint. Each group counts for itself: one with a `tab` or `radio` button of your own drawing, or with `appearance="none"`, stays a row of single buttons beside others that are segmented controls.
+- On macOS, a `tablist` or `radiogroup` is an `NSSegmentedControl` when it holds two or more native buttons with the matching role and only text inside, one of them is selected, and they stand in one row with no gap between them. With `direction="rtl"` the first segment is at the right, and the arrow keys still move to the side they point to. A `radio` button can instead hold a single `symbol:` image, and its `aria-label` then names the segment. Neither the group nor its buttons have a background or border of their own, the buttons have no key or hover action, and a symbol has no tint. Each group counts for itself: one with a `tab` or `radio` button of your own drawing, or with `appearance="none"`, stays a row of single buttons beside others that are segmented controls.
 
 Exact supplies no arrow keys for other group roles, such as `listbox` and `tree`. `exact check` warns `lower-role-keys` unless the group or its members have a `keydown` action.
 
@@ -889,6 +949,8 @@ A `keydown`, `keycapture` or `keyup` action on the group or on an element inside
 
 On macOS, the one stop of a group follows the [Keyboard Navigation setting](accessibility.md#focus) as a single button does. `tabindex=0` on one of its buttons makes the group a stop without that setting.
 
+On Linux desktop, a toolbar or grid keeps each button in the Tab order. Even with a `keydown` action, removing, disabling or setting `aria-hidden=true` on the focused button moves focus to the next available control in the old row, or the preceding one if none follows. If the row disappears, the grid tries the same position in the cell below, then above, then the first surviving control. Calling `focus(id)` in the action overrides this choice when that element is present and enabled. Android, iOS and Windows lack this automatic recovery.
+
 Android, Linux and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. The action of a text field in the group counts only if the field has `aria-activedescendant`. iOS takes `role="grid"` as a named group without these keys. Put each `gridcell` in a plain layout row and omit `role="row"` on iOS. It refuses `role="toolbar"`, except with [`toolbarPlacement`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For an app that also ships on one of these four, write `role=(page.platform == "web" || page.platform == "macos" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`. In a group, each button is a Tab stop as elsewhere on that host.
 
 ## Press a widget on the web
@@ -924,7 +986,7 @@ Enter clicks the focused widget after your `keydown` actions. Space does too unl
 
 `input type="range"` follows HTML's rules. `min` is 0 and `max` is 100 by default, and a `max` below `min` becomes `min`. `step` is 1 by default, and `step="any"` removes it. A value is held between `min` and `max` and moved to the nearest step from `min`. A range with no `value` shows the midpoint.
 
-Give `progress` a `value` for a bar. Its range runs from 0 to `max` (1 by default or if `max` is zero or negative). A plain `progress` shows a spinner. Android uses the nearest `accent-color` for both indicators. With animations off, the spinner shows a still ring.
+Give `progress` a `value` for a bar. Its range runs from 0 to `max` (1 by default or if `max` is zero or negative). A plain `progress` shows a spinner. While a computed `value` is `none`, the bar gives its place to a spinner, or on the web to the browser’s moving bar. Android uses the nearest `accent-color` for both indicators. With animations off, the spinner shows a still ring.
 
 On iOS, macOS and Android, a bar can also show how much of an interval has elapsed. Give it `start` and `end` in Unix milliseconds, with `end` after `start`. Omit `value` and `max`. Add `format="countdown"` to show the fraction left. Use the same end time on a `time` label.
 
@@ -1086,7 +1148,7 @@ These roles pass on every host: `alert`, `dialog`, `grid`, `group`, `heading`, `
 
 ## Accent colour on controls
 
-An `accent-color` on a control or on an element around it, or an `AccentColor` token in the app's [Forma design](forma.md), sets a control's accent colour. Some hosts keep the platform's accent on some controls, such as macOS on a switch or a slider. Linux and Windows draw a checkbox, a switch, a slider and a progress bar in the platform's blue. The text cursor takes the accent on iOS only; elsewhere, set `caret-color`, described below. `exact check` warns `forma-unreachable` for each, but only for the hosts that the app ships: the keys under `host` in `app.json`. `exact check <host>`, such as `exact check macos`, limits this warning to that host. If the platform's look is fine there, leave the warning. To colour only your own boxes and text, name the token otherwise in the design, as in `brand.accent`, because only `AccentColor` reaches the controls.
+An `accent-color` on a control or on an element around it, or an `AccentColor` token in the app's [Forma design](forma.md), sets a control's accent colour. Some hosts keep the platform's accent on some controls, such as macOS on a switch or a slider. Without an accent from the app, Linux and Windows draw a checkbox, a switch, a slider and a progress bar in the platform's blue. The text cursor takes the accent on iOS only; elsewhere, set `caret-color`, described below. `exact check` warns `forma-unreachable` for each, but only for the hosts that the app ships: the keys under `host` in `app.json`. `exact check <host>`, such as `exact check macos`, limits this warning to that host. If the platform's look is fine there, leave the warning. If the warning says to keep the token, controls of the app take it on the hosts that it names, and go back to the platform's colour without it. To colour only your own boxes and text, name the token otherwise in the design, as in `brand.accent`, because only `AccentColor` reaches the controls.
 
 Text, fills, borders, symbols and SVG shapes in the system colour `AccentColor` take the nearest `accent-color` too. `AccentColorText` is then black or white, whichever has more contrast with it.
 
@@ -1136,7 +1198,7 @@ Wrap an optional value in `some`, as in `tint=some("AccentColor")`. The last col
 | Part | Props | Passes `exact check` on |
 | --- | --- | --- |
 | `Badge` | `label: string`, `tint: string?`, `ink: string? = none` | All six |
-| `Count` | `value: number` | Web, Android, iOS, macOS; [only in a `link` of a grouped list](interactions.md#show-a-count-on-a-link) |
+| `Count` | `value: number` | All six; [only in a `link` of a grouped list](interactions.md#show-a-count-on-a-link) |
 | `RowText` | `title: string`, `detail: string`, `value: string?` | Web, Android, macOS, Linux, Windows |
 | `StatBar` | `label: string`, `value: string`, `fraction: number`, `tint: string?` | Web, Android, macOS |
 | `AnswerTile` | `label: string`, `status: string`, `press: action`, `testId: string` | Web, iOS, Android, macOS, Windows |

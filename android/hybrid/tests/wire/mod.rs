@@ -102,6 +102,8 @@ pub struct Node {
     pub language: String,
     /// The colours of the underline and of the line through a text.
     pub line_inks: Option<[u32; 2]>,
+    /// How far the underline is below the baseline, where the font does not decide it.
+    pub underline_offset: Option<f32>,
     /// How far a scroller draws past its edges, sideways and up and down.
     pub clip_past: Option<[f32; 2]>,
     /// Whether a line that is too long keeps both of its ends.
@@ -185,6 +187,8 @@ pub struct Applied {
     pub captures: Vec<(u32, String, Option<[f32; 4]>, bool)>,
     pub pickers: Vec<u32>,
     pub still: bool,
+    /// The tickets of the motions that actions await, each with its element.
+    pub awaited: Vec<(u32, u32)>,
 }
 
 /// The node table built from every delta applied in order.
@@ -318,6 +322,12 @@ impl Mirror {
                 (self.nodes[&id].clone(), r.string())
             })
             .collect();
+        let mut awaited = Vec::new();
+        if bytes[r.at..].starts_with(b"AMXE") {
+            r.u32();
+            awaited.extend((0..r.u32()).map(|_| (r.u32(), r.u32())));
+            assert!(!awaited.is_empty());
+        }
         if frame_kind == 2 {
             assert_eq!(r.u32(), exact_android::POSN_MAGIC, "POSN frame magic");
             let count = r.u32() as usize;
@@ -348,6 +358,7 @@ impl Mirror {
                 captures: Vec::new(),
                 pickers: Vec::new(),
                 still: false,
+                awaited: Vec::new(),
             };
         }
         let whole = frame_kind == 1;
@@ -461,7 +472,9 @@ impl Mirror {
                 } else {
                     String::new()
                 };
-                node.line_inks = (alignment & 0x10 != 0).then(|| [r.u32(), r.u32()]);
+                let look = (alignment & 0x10 != 0).then(|| ([r.u32(), r.u32()], r.f32()));
+                node.line_inks = look.map(|(inks, _)| inks);
+                node.underline_offset = look.map(|(_, at)| at).filter(|at| !at.is_nan());
             }
             if mask & MASK_CLIP != 0 {
                 let bits = r.u8();
@@ -939,7 +952,8 @@ impl Mirror {
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == TRANSFORM_TAIL_MAGIC
         {
             let _ = r.u32();
-            let angles = r.u8() & 2 != 0;
+            let flags = r.u8();
+            assert!(flags <= 7);
             let rems = r.u32() as usize;
             for _ in 0..rems {
                 let _ = r.u32();
@@ -948,8 +962,14 @@ impl Mirror {
             for _ in 0..upserts {
                 let _id = r.u32();
                 let _ = (r.f32(), r.f32(), r.f32(), r.f32(), r.f32());
-                if angles {
+                if flags & 2 != 0 {
                     r.f32();
+                }
+                if flags & 4 != 0 {
+                    assert!(r.u32() <= 1);
+                    for _ in 0..8 {
+                        assert!(r.f32().is_finite());
+                    }
                 }
             }
         }
@@ -1057,6 +1077,7 @@ impl Mirror {
             captures,
             pickers,
             still,
+            awaited,
         }
     }
 

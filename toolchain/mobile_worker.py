@@ -131,8 +131,13 @@ def keychain_request(path, revision):
 def identify_watch(app, meta):
     for path in app.glob("Watch/*.app/Info.plist"):
         watch = plistlib.loads(path.read_bytes())
+        phone = watch.get("WKCompanionAppBundleIdentifier")
+        identifier = watch.get("CFBundleIdentifier")
+        check(isinstance(phone, str) and phone and isinstance(identifier, str)
+              and identifier.startswith(phone + ".") and len(identifier) > len(phone) + 1,
+              "Rebuild the watch app with its companion iPhone bundle identifier.")
         watch.update(CFBundleName=meta["name"], CFBundleDisplayName=meta["name"],
-                     CFBundleIdentifier=meta["id"] + ".watchkitapp",
+                     CFBundleIdentifier=meta["id"] + identifier[len(phone):],
                      WKCompanionAppBundleIdentifier=meta["id"],
                      CFBundleShortVersionString=meta["version"], CFBundleVersion=meta["build"])
         path.write_bytes(plistlib.dumps(watch))

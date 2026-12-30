@@ -174,17 +174,17 @@ component Quote(points: number):
     }
     assert_eq!(
         style("Numeric"),
-        "'font-size:'+(($p[0])===0?'0':($p[0])+'px')+';'"
+        "('font-size:'+((v)=>{if(!Number.isFinite(v)||v<0)throw Error('Invalid font-size');return v})($p[0])+'px;')"
     );
     assert_eq!(
         style("Unitless"),
-        r#"'font-size:'+(((($p[0]>=16)?"0":"-0"))===0?'0':((($p[0]>=16)?"0":"-0"))+'px')+';'"#
+        r#"(($p[0]>=16)?"font-size:0px;":"font-size:0px;")"#
     );
     assert_eq!(style("Template"), "('width:'+((v)=>{if(!Number.isFinite(v)||v<0)throw Error('Invalid width');return v})($p[0])+'px;')");
     assert_eq!(style("Percentage"), "('width:'+((v)=>{if(!Number.isFinite(v)||v<0)throw Error('Invalid width');return v})($p[0])+'%;')");
     assert_eq!(
         style("Padding"),
-        r#"'padding-left:'+(((String($p[0])+"%"))===0?'0':((String($p[0])+"%"))+'px')+';'"#
+        "('padding-left:'+((v)=>{if(!Number.isFinite(v)||v<0)throw Error('Invalid padding-left');return v})($p[0])+'%;')"
     );
 
     let invalid = source.replace(
@@ -669,7 +669,11 @@ component Badge(label: string, count: number):
         .split("function ")
         .find(|f| f.contains("items indices"))
         .unwrap();
-    assert!(row.contains("(_,k){") && !row.contains("env.at("), "{row}");
+    let (_, body) = row.split_once("){").unwrap();
+    assert!(
+        !body.contains("env.at(") && !body.replace("items indices", "").contains("items"),
+        "{row}"
+    );
 }
 
 #[test]
@@ -700,6 +704,9 @@ component Tally(label: string):
     button `${label} ${taps}` press=add
 "#;
     let js = extract_scripts(&crate::expr_tests::build(source).unwrap());
+    // The call outside every row and slot has a constant key. The other three share a definition.
+    assert_eq!(js.matches("k.slice(0,-1)+',':'['").count(), 1);
+    assert_eq!(js.matches("($uk(k,").count(), 3);
     super::component_dom::run(
         &js,
         r#"
@@ -1261,4 +1268,146 @@ component Card(id: string, open: bool):
     for id in ["a", "b"] {
         assert!(page.contains(&format!("id=\"{id}\"")), "{id}");
     }
+}
+
+/// `select` reads nothing of its row, so an unchanged card keeps its bindings when the rows move.
+/// `mark` reads the card that passes it on, so each card gives `Mark` its own function.
+#[test]
+fn a_moved_row_keeps_a_callback_that_reads_no_local_value() {
+    let source = r#"component App:
+  state names = ["a", "b", "c", "d"]
+  state picked = ""
+  action select(name: string):
+    picked = `${picked}${name}`
+  action rotate:
+    names = names.slice(1, names.length).concat(names.slice(0, 1))
+  view:
+    column:
+      button "Next" press=rotate
+      text `picked ${picked}`
+      for name in names key=name:
+        Card(name=name, pick=select)
+        Card(name=name, pick=select)
+component Card(name: string, pick: action(string)):
+  state marked = false
+  action mark:
+    marked = !marked
+    pick(name)
+  view:
+    column:
+      Mark(label=(marked ? "Marked" : name), tap=mark)
+      Mark(label=name, tap=mark)
+component Mark(label: string, tap: action):
+  view:
+    row:
+      button label press=tap
+"#;
+    let page = super::tests::component_page(CALLS, source);
+    let js = super::component_dom::extract_scripts(&page);
+    let patch = "function patch(parent,rows){";
+    assert_eq!(js.matches(patch).count(), 1);
+    super::component_dom::run(
+        &js.replace(patch, &format!("{patch}globalThis.patches++;")),
+        r#"
+const assert = require('node:assert/strict');
+const press = at => { globalThis.patches = 0; buttons(root)[at].onclick(ev()); return patches; };
+press(3);
+assert.deepEqual(walk(root).slice(1, 6), ['picked a', 'a', 'a', 'Marked', 'a']);
+// The root, its column and the scripts of the page. No card is drawn again.
+const moved = press(0);
+assert(moved < 8, `${moved} patches`);
+assert.deepEqual(walk(root).slice(-4), ['a', 'a', 'Marked', 'a']);
+press(1);
+press(16);
+assert.equal(walk(root)[1], 'picked aba');
+"#,
+    );
+}
+
+/// The callbacks bind their own arguments and call one copy of the action. The button that runs
+/// the action itself calls that copy too.
+#[test]
+fn callbacks_with_their_own_arguments_share_the_action() {
+    let source = r#"component App:
+  state names = ["a", "b"]
+  state picked = ""
+  action pick(from: string, name: string):
+    picked = `${picked} picked ${name} from the display case of ${from};`
+  view:
+    column:
+      text picked
+      button "Own" press=pick("App", "own")
+      for name in names key=name:
+        Card(name=name, choose=pick(name))
+        Card(name=name, choose=pick("shop"))
+component Card(name: string, choose: action(string)):
+  view:
+    row:
+      button name press=choose(name)
+"#;
+    for development in [false, true] {
+        let (dir, result) = crate::tests::build_app(CALLS, source, development);
+        assert_eq!(result.exit_code, 0, "{result:?}");
+        let page = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+        let js = super::component_dom::extract_scripts(&page);
+        assert_eq!(js.matches("from the display case of").count(), 1);
+        if development {
+            continue;
+        }
+        super::component_dom::run(
+            &js,
+            r#"
+const assert = require('node:assert/strict');
+for (const at of [0, 3, 4]) buttons(root)[at].onclick(ev());
+const from = (name, place) => ` picked ${name} from the display case of ${place};`;
+assert.equal(walk(root)[0], from('own', 'App') + from('b', 'b') + from('b', 'shop'));
+"#,
+        );
+    }
+}
+
+/// A large callback that reads its row leaves its body outside the view, even with one use. One
+/// that reads nothing of its view is passed by name, with no second function around it.
+#[test]
+fn a_large_callback_stays_out_of_the_view() {
+    let padding = |letter: &str| letter.repeat(crate::chunk_api::HOIST_THRESHOLD_BYTES);
+    let (long, other) = (padding("x"), padding("y"));
+    let source = format!(
+        r#"component App:
+  state names = ["a", "b"]
+  state picked = ""
+  action pick(from: string, name: string):
+    picked = name == "" ? "{long}" : `${{from}}:${{name}}`
+  action only(name: string):
+    picked = name == "" ? "{other}" : `only:${{name}}`
+  view:
+    column:
+      text picked
+      for name in names key=name:
+        Card(name=name, choose=pick(name))
+        Card(name=name, choose=only)
+component Card(name: string, choose: action(string)):
+  view:
+    row:
+      button name press=choose(name)
+"#
+    );
+    let page = super::tests::component_page(CALLS, &source);
+    let js = super::component_dom::extract_scripts(&page);
+    let spans = super::tests::collect_function_spans(&js);
+    crate::chunk_api::check_chunk_ratchets(js.len(), &spans).unwrap();
+    let before = &js[..js.find(&other).unwrap()];
+    let (_, only) = before.rsplit_once("function ").unwrap();
+    let (name, _) = only.split_once('(').unwrap();
+    assert!(js.contains(&format!("[{name}]")), "{name}");
+    super::component_dom::run(
+        &js,
+        r#"
+const assert = require('node:assert/strict');
+for (const [at, text] of [[2, 'b:b'], [3, 'only:b'], [0, 'a:a']]) {
+  buttons(root)[at].onclick(ev());
+  assert.equal(walk(root)[0], text);
+}
+"#,
+    );
 }

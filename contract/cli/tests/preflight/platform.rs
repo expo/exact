@@ -218,6 +218,31 @@ fn called(app: &App, target: &str) -> Vec<String> {
 }
 
 #[test]
+fn an_imported_predicate_selects_package_calls_before_files_merge() {
+    let app = counted("    if onIos(page):\n      setAppBadge(count=left)", "");
+    let source = std::fs::read_to_string(app.0.join("app.contract")).unwrap();
+    app.write(
+        "app.contract",
+        &source.replace(
+            "type Page = { platform: string }",
+            r#"use { Page, apple as onIos } from "./device.contract""#,
+        ),
+    );
+    app.write(
+        "device.contract",
+        r#"type Page = { platform: string }
+fn apple(p: Page) -> bool = p.platform == "ios"
+"#,
+    );
+    assert_eq!(refusals(&app, Some("android")), []);
+    assert!(called(&app, "android").is_empty());
+    assert_eq!(
+        called(&app, "ios"),
+        ["local/@exact/notifications setAppBadge"]
+    );
+}
+
+#[test]
 fn a_call_is_judged_and_linked_only_where_its_arm_runs() {
     let badge = |package: &str| vec![format!("{package} setAppBadge")];
     for (body, more, runs) in [
@@ -355,6 +380,35 @@ component Show(due: number):
 }
 
 #[test]
+fn a_page_predicate_selects_the_package_calls_of_its_body() {
+    let app = App::new();
+    let source = r#"use setAppBadge from "@exact/notifications"
+type Page = { platform: string }
+fn onApple(device: Page) -> bool = device.platform == "ios" || device.platform == "macos"
+component App:
+  resource page = exactPage() as shape Page
+  action show:
+    setAppBadge(count=1)
+  view:
+    column:
+      if onApple(page):
+        button "Show" press=show
+      text "Inbox"
+"#;
+    let mut manifest = listed(&["@exact/notifications"]);
+    manifest["grants"] = json!(["notifications.deliver"]);
+    app.manifest(&manifest);
+    app.write("app.contract", source);
+    for (host, calls) in [("android", 0), ("ios", 1)] {
+        assert_eq!(refusals(&app, Some(host)), [], "{host}");
+        assert_eq!(called(&app, host).len(), calls, "{host}");
+    }
+    let changed = source.replace("ios", "android");
+    app.write("app.contract", &changed);
+    assert_eq!(refusals(&app, Some("android"))[0].0, UNSUPPORTED);
+}
+
+#[test]
 fn a_members_file_and_an_image_follow_the_same_conditions() {
     let app = App::new();
     app.write(
@@ -452,12 +506,12 @@ fn the_package_of_another_arm_is_still_listed() {
 fn a_check_without_a_host_blames_only_the_hosts_that_run_the_call() {
     let ios = "    if page.platform == \"ios\":\n      setAppBadge(count=left)";
     let app = counted(ios, "");
-    // The web refuses these icons for a reason of their own.
+    // tvOS refuses these icons for a reason of their own.
     rewrite(&app, |manifest| {
         manifest["alternate_icons"] =
             json!([{"name": "Night", "icons": [{"src": "assets/night.png"}]}]);
     });
-    assert!(!refusals(&app, Some("web")).is_empty());
+    assert!(!refusals(&app, Some("tvos")).is_empty());
     assert_eq!(refusals(&app, None), []);
 
     let body = "    if page.platform == \"ios\" || page.platform == \"windows\":\n      setAppBadge(count=left)";
@@ -627,4 +681,106 @@ component App:
         &source.replace("!= \"android\"", "== \"ios\""),
     );
     assert_eq!(refusals(&app, Some("linux")), []);
+}
+
+#[test]
+fn apple_and_the_web_hear_that_a_reminder_appeared() {
+    let app = App::new();
+    let source = r#"use scheduleLocal, notificationshow, NotificationEvent from "@exact/notifications"
+component App:
+  state heard = ""
+  action remind:
+    scheduleLocal(id="r", title="Read")
+  action arrived(e: NotificationEvent):
+    heard = e.id + e.title + e.body
+  view:
+    column notificationshow=arrived:
+      text heard
+      button "Remind" press=remind
+"#;
+    app.write("app.contract", source);
+    let mut manifest = listed(&["@exact/notifications"]);
+    manifest["grants"] = json!(["notifications.deliver"]);
+    let asks = json!({"android.permission.POST_NOTIFICATIONS": "Tells you what is due."});
+    manifest["permissions"] = asks;
+    app.manifest(&manifest);
+    let path = app.0.join("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(&path, source).unwrap();
+    assert_eq!(plan.module_events.len(), 1);
+    assert_eq!(refusals(&app, Some("web")), []);
+    contract::check_plan_target(&plan, "web", Some(&map), &path).unwrap();
+    for target in ["windows", "tvos"] {
+        let errors = contract::check_plan_target(&plan, target, Some(&map), &path).unwrap_err();
+        assert_eq!(errors.len(), 2, "{target}: {errors:?}");
+        assert!(errors[0].message.contains("notificationshow"));
+        assert!(errors[1].message.contains("scheduleLocal"), "{errors:?}");
+    }
+    for host in ["ios", "macos"] {
+        assert_eq!(refusals(&app, Some(host)), []);
+        contract::check_plan_target(&plan, host, Some(&map), &path).unwrap();
+    }
+    let does = "iOS, macOS and the web report when a reminder appears.";
+    for host in ["android", "linux"] {
+        let remedy =
+            format!("Remove `notificationshow` from `@exact/notifications` on `{host}`. {does}");
+        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
+        assert_eq!(errors.len(), 1, "{host}: {errors:?}");
+        assert_eq!(errors[0].code, UNSUPPORTED);
+        assert!(errors[0].remedy.starts_with(&remedy), "{errors:?}");
+        // The outermost node is in no branch, so no branch can keep the attribute.
+        assert!(!errors[0].remedy.contains("page.platform"), "{errors:?}");
+        let errors = contract::check_plan_target(&plan, host, Some(&map), &path).unwrap_err();
+        assert!(errors[0].message.starts_with(&remedy), "{host}: {errors:?}");
+    }
+    let errors = contract::preflight(&app.0, Some("windows")).unwrap_err();
+    assert!(errors[0].remedy.contains("notificationshow"), "{errors:?}");
+}
+
+#[test]
+fn a_saved_web_plan_can_hear_that_a_reminder_appeared() {
+    let app = App::new();
+    let source = r#"use scheduleLocal, notificationshow as shown, NotificationEvent from "@exact/notifications"
+fn notificationshow(s: string) -> string = s
+component App:
+  state heard = ""
+  action remind:
+    scheduleLocal(id="r", title="Read")
+  action arrived(e: NotificationEvent):
+    heard = notificationshow(e.id)
+  view:
+    column shown=arrived:
+      text heard
+      button "Remind" press=remind
+"#;
+    app.write("app.contract", source);
+    let mut manifest = listed(&["@exact/notifications"]);
+    manifest["grants"] = json!(["notifications.deliver"]);
+    app.manifest(&manifest);
+    app.run(&[BUILD, &["--target", "web"]].concat(), 0);
+    let path = app.0.join("app.plan");
+    let bytes = std::fs::read(&path).unwrap();
+    let mut plan = exact_plan::Plan::decode(&bytes).unwrap();
+    contract::admit_saved_web_plan(&plan, &bytes, &path, &app.0, None, &[]).unwrap();
+
+    // Another host names the import of the event.
+    let errors = contract::check_plan_target(&plan, "linux", None, &path).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].message.contains("`notificationshow`"),
+        "{errors:?}"
+    );
+    let file = errors[0].file.as_deref();
+    assert_eq!(file, Some(std::path::Path::new("app.contract")));
+    let span = &errors[0].span;
+    assert_eq!((span.line, span.col, span.end_col), (1, 20, 36));
+
+    // A stream event has the declared hold and no activation budget.
+    let admitted = |plan: &exact_plan::Plan| {
+        contract::admit_saved_web_plan(plan, &bytes, &path, &app.0, None, &[]).is_ok()
+    };
+    plan.module_events[0].hold += 1;
+    assert!(!admitted(&plan));
+    plan.module_events[0].hold -= 1;
+    plan.module_events[0].budget = 1;
+    assert!(!admitted(&plan));
 }

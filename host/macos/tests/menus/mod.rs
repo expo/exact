@@ -114,7 +114,11 @@ fn route_panels() {
     let dest = app.path().join(module);
     std::fs::create_dir_all(dest.join("macos")).unwrap();
     let src = ws.join("host/macos/tests/package").join(module);
-    for file in ["module.contract", "macos/DesktopWindow.swift"] {
+    for file in [
+        "module.contract",
+        "macos/DesktopWindow.swift",
+        "macos/PanelEdge.swift",
+    ] {
         std::fs::copy(src.join(file), dest.join(file)).unwrap();
     }
     let (plan, _) = exact_macos::build::compile_app_plan(app.path()).unwrap();
@@ -129,7 +133,10 @@ fn route_panels() {
         app.path(),
         &ws.join("target/macos-meter"),
         "Meter",
-        include_str!("Meter.swift"),
+        concat!(
+            include_str!("../package/modules/desktop-window/macos/PanelEdge.swift"),
+            include_str!("Meter.swift")
+        ),
         false,
     );
 }
@@ -1187,4 +1194,35 @@ fn message_submenu_links_require_a_placed_menu_opener() {
         .replace("text moved", r#"text moved role="group""#);
     assert!(links_for(&both).contains("class MacBarSubmenu"));
     assert!(!links_for(&unrelated).contains("NSMenuItem.sectionHeader"));
+}
+
+#[test]
+#[ignore = "checks a popover's local rectangle in an AppKit window"]
+fn popover_source_rect() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        include_str!("rect.contract"),
+    )
+    .unwrap();
+    for (worker, output) in [(false, "popover-rect"), (true, "popover-rect-worker")] {
+        std::fs::write(
+            app.path().join("app.json"),
+            serde_json::json!({
+                "app":{"name":"WordPopover","id":"org.example.wordpopover"},
+                "host":{"macos":{"workerEngine":worker}}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let home = build_window_fixture(
+            app.path(),
+            &workspace_root().join(format!("target/macos-{output}")),
+            "WordPopover",
+            include_str!("RectWindow.swift"),
+            WindowMode::Visible,
+        );
+        run_window(&home, "WordPopover", ["--exact-background"]);
+        run_window(&home, "WordPopover", []);
+    }
 }

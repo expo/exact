@@ -219,6 +219,10 @@ fn observe(name: &str, contract: &str, test: &str, swift: &str) -> Result<()> {
         reference: false,
     };
     let app = build::build_app_from(options, name, &fixture(name, contract))?;
+    run_ui(name, app, test, swift)
+}
+
+fn run_ui(name: &str, app: build::Product, test: &str, swift: &str) -> Result<()> {
     let swift = swift.replace("PRODUCT_IDENTIFIER", &app.identifier);
     let mut device = Simulator::named_for_automation(&format!("{name}-{}", std::process::id()))?;
     let outcome = device
@@ -326,6 +330,103 @@ fn a_photo_flies_between_its_two_places_with_the_page() -> Result<()> {
     let outcome = device
         .install(&product)
         .and_then(|()| ui::run_xctest(&device, "testSharedElements", &test));
+    let deleted = device.delete();
+    outcome?;
+    deleted
+}
+
+#[test]
+#[ignore = "edits the navigation title on an owned simulator"]
+fn rename_inline_title_keeps_the_deck_across_a_push() -> Result<()> {
+    let name = "b-rename";
+    let source = fixture(
+        name,
+        include_str!("../../../../apps/apple-navigation/title-editor/app.contract"),
+    );
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let app = build::build_app_core_from(options, name, &source)?;
+    let swift = include_str!("TitleRename.swift").replace("PRODUCT_IDENTIFIER", &app.identifier);
+    let mut device = Simulator::named_for_automation(&format!("{name}-{}", std::process::id()))?;
+    let outcome = device
+        .install(&app)
+        .and_then(|_| ui::run_xctest(&device, "testTitleRename", &swift));
+    let deleted = device.delete();
+    outcome?;
+    deleted
+}
+
+#[test]
+#[ignore = "searches a pushed page and taps its bar buttons on an iPhone simulator"]
+fn header_search_keeps_navigation_available() -> Result<()> {
+    let name = "search-bar";
+    let source = fixture(name, include_str!("search_bar.contract"));
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let app = build::build_app_core_from(options, name, &source)?;
+    run_ui(name, app, "testSearchBar", include_str!("SearchBar.swift"))
+}
+
+#[test]
+#[ignore = "chooses a header option and presses a route toolbar under three tabs"]
+fn header_select_and_bottom_toolbar_follow_the_pushed_route() -> Result<()> {
+    let name = "header-select";
+    let source = fixture(name, include_str!("header_select.contract"));
+    let app = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        name,
+        &source,
+    )?;
+    run_ui(
+        name,
+        app,
+        "testHeaderSelect",
+        include_str!("HeaderSelect.swift"),
+    )
+}
+
+#[test]
+#[ignore = "samples a page transition and swipes back on an owned simulator"]
+fn route_motion() -> Result<()> {
+    let name = "d2-route-motion-rest";
+    let source = fixture(name, include_str!("route_motion.contract"));
+    let app = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        name,
+        &source,
+    )?;
+    let swift = include_str!("RouteMotion.swift").replace("PRODUCT_IDENTIFIER", &app.identifier);
+    let mut device = Simulator::named_for_automation(&format!("{name}-{}", std::process::id()))?;
+    let outcome = device
+        .install(&app)
+        .and_then(|()| ui::run_xctest(&device, "testRouteMotion", &swift))
+        .and_then(|()| {
+            exact_apple_tool::simulator::simctl(&[
+                "spawn",
+                &device.id,
+                "defaults",
+                "write",
+                "com.apple.Accessibility",
+                "ReduceMotionEnabled",
+                "-bool",
+                "YES",
+            ])?;
+            ui::run_xctest(&device, "testReducedRouteMotion", &swift)
+        });
     let deleted = device.delete();
     outcome?;
     deleted

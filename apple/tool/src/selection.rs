@@ -1,4 +1,4 @@
-pub use crate::build::sharing::share_html_required;
+pub use crate::build::sharing::{share_files_required, share_html_required};
 use crate::Result;
 pub use exact_apple_stamp::classify::uses_any_prop as native_property;
 use exact_apple_stamp::classify::{self, container_nodes, has_heading};
@@ -360,6 +360,8 @@ pub fn native_hints(plan: &Plan) -> bool {
 /// The local origin archive reports scroll offsets without the native list placement table.
 pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
     shared_hints(plan, list_placement)
+        || exact_apple_stamp::classify::unlinked_template(plan).is_some()
+        || fields::number_field(plan)
         || exact_apple_stamp::classify::url_results(plan)
         || accessibility_focus(plan)
         || exact_core_link::plan_uses_alpha_shadow(plan)
@@ -451,6 +453,10 @@ pub(crate) fn undo_button(plan: &Plan) -> bool {
     })
 }
 
+pub(crate) fn pointer_titles(plan: &Plan) -> bool {
+    native_property(plan, &[PropId::Title])
+}
+
 /// Whether an app reads the texts beside an element's name. Its other spoken names travel
 /// with the description.
 pub(crate) fn control_hints(plan: &Plan) -> bool {
@@ -480,6 +486,7 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
     let mut tabs = plan.routes.iter().filter(|route| route.tab);
     tabs.nth(1).is_some()
         || exact_core_plan::share_results_required(plan)
+        || exact_core_plan::native_tables::editor_find(plan)
         || field_insets(plan)
         || markdown_labels(plan)
         || field_selection(plan)
@@ -535,6 +542,7 @@ pub fn appearance(plan: &Plan) -> bool {
                     StyleId::OutlineStyle
                         | StyleId::PositionArea
                         | StyleId::Resize
+                        | StyleId::TouchCallout
                         | StyleId::ScrollBehavior
                 ))
                 || field.starts_with("border_")
@@ -571,7 +579,7 @@ fn paint_style(style: StyleId) -> bool {
 }
 
 pub(crate) use exact_core_link::plan_uses_background_layers as background_layers;
-pub use exact_core_plan::native_tables::popover_anchor as mac_popover_anchor;
+pub use exact_core_plan::native_tables::{popover_anchor as mac_popover_anchor, popover_rect};
 pub(crate) fn popover_anchor(plan: &Plan) -> bool {
     exact_core_plan::native_tables::uikit_popover_anchor(plan)
         || exact_apple_stamp::popovers::page_menu_anchor(plan, crate::admit::inactive_site)
@@ -584,6 +592,13 @@ pub(crate) fn popover_side(plan: &Plan) -> bool {
 
 pub fn mac_popover_side(plan: &Plan) -> bool {
     mac_popover_anchor(plan) || selects_style(plan, |style| style == StyleId::PositionArea)
+}
+
+pub(crate) fn rounded_clips(plan: &Plan) -> bool {
+    selects_style(plan, |s| s == StyleId::BorderRadiusTopLeft)
+        && selects_style(plan, |s| {
+            matches!(s, StyleId::OverflowX | StyleId::OverflowY)
+        })
 }
 
 pub(crate) fn emits_paint(plan: &Plan) -> bool {
@@ -626,8 +641,12 @@ pub fn inline_paragraphs(plan: &Plan) -> bool {
 
 /// A leaf's authored state is already applied by the accessibility presenter.
 pub(crate) fn accessibility_hidden(plan: &Plan) -> bool {
-    container_nodes(plan)
-        .any(|id| has_prop(plan, &plan.node(id), PropId::AccessibilityElementsHidden))
+    container_nodes(plan).any(|id| {
+        node_bindings(plan, &plan.node(id)).any(|b| {
+            b.is_prop(PropId::AccessibilityElementsHidden)
+                || b.is_style(StyleId::Display) && may_return_word(plan, &b, "none")
+        })
+    })
 }
 
 /// A dynamic role can produce a heading; the property id comes from the kernel table.
@@ -723,11 +742,13 @@ pub use exact_origin_state::time::reads_region;
 pub use fields::{
     alert_default, bare_field, block_handles, block_moves, date_picker, field_graphemes,
     field_submit, field_without_value, growing_textarea, header_default, markdown_editor,
-    password_field, prompt_fields, search_field, spaced_field, textarea, textarea_input,
+    markdown_format, password_field, prompt_fields, search_field, spaced_field, textarea,
+    textarea_input,
 };
 pub(crate) use fields::{
     alert_nodes, caret_color, field_completion, field_handles, field_insets, field_policy,
-    field_refuses, secure_field_text, suggestions, unsupported_keyboard_contexts, DatePickers,
+    field_refuses, number_field, secure_field_text, suggestions, unsupported_keyboard_contexts,
+    DatePickers,
 };
 
 pub(crate) fn keyboard_context(plan: &Plan) -> bool {
@@ -840,7 +861,10 @@ pub(crate) fn listens(plan: &Plan, event: EventKind) -> bool {
 }
 
 pub(crate) fn uses_box_transforms(plan: &Plan) -> bool {
-    if exact_core_link::plan_uses_translate(plan) || presentation::hears_pan(plan) {
+    if exact_core_link::plan_uses_box_lists(plan)
+        || exact_core_link::plan_uses_translate(plan)
+        || presentation::hears_pan(plan)
+    {
         return true;
     }
     let vectors = vector_sites(plan);
@@ -940,6 +964,7 @@ pub(crate) fn style_refusals_for_product(
     let leaf = exact_core_plan::leaf_test(plan);
     let hidden = mounts.hidden_content(&leaf);
     let anchored = exact_apple_stamp::popovers::anchored(mounts, crate::admit::inactive_site);
+    let gaps_lines = &exact_core_plan::gaps_lines(plan);
     classify::uikit_style_nodes(plan, vectors)
         .flat_map(|(i, n, styles)| {
             let gesture = exact_apple_stamp::gesture::has_gesture(plan, &n);
@@ -965,13 +990,14 @@ pub(crate) fn style_refusals_for_product(
                     let conflicts = (id == StyleId::Hyphens as u32
                         || id == StyleId::ContentTransition as u32
                         || id == StyleId::TextBoxTrim as u32
-                        || exact_core_plan::gaps_lines(plan, &b))
+                        || gaps_lines(b))
                         && !promoted.is_empty()
                         && *promoted_here;
                     let (name, carried) = style(&b, conflicts);
                     if canvas
                         && (id == StyleId::BackgroundImage as u32
                             || id == StyleId::Rotate as u32
+                            || id == StyleId::Transform as u32
                             || id == StyleId::LayoutTransition as u32
                             || (!gesture && id == StyleId::Scale as u32)
                             || exact_core_plan::selection_binding(plan, &b))
@@ -1120,6 +1146,7 @@ pub(crate) fn image_control_hit(plan: &Plan) -> bool {
 }
 
 pub mod headers;
+pub use headers::grouped_labels;
 pub(crate) mod symbols;
 pub use symbols::SymbolIndex;
 
@@ -1166,8 +1193,11 @@ pub fn markdown_labels(plan: &Plan) -> bool {
 }
 
 pub fn numerals(plan: &Plan) -> bool {
-    use exact_plan_kernel_helpers::uses::{uses, Capability};
-    uses(plan).has(Capability::Numerals)
+    selects_style(plan, |style| style == StyleId::ContentTransition)
+}
+
+pub(crate) fn vertical_text(plan: &Plan) -> bool {
+    selects_style(plan, |style| style == StyleId::WritingMode)
 }
 
 /// Optional typography fields select a separate catalogue; unused styles change no core records.
@@ -1175,6 +1205,7 @@ pub fn typography(plan: &Plan) -> bool {
     // `-exact-system` counts on the line height that a text style gives a label.
     // Each paragraph passes its language with the attributes of its text.
     if markdown_labels(plan)
+        || grouped_labels(plan)
         || exact_core_plan::needs_system_spacing(plan)
         || exact_core_plan::text_language(plan)
     {
@@ -1203,6 +1234,10 @@ pub fn symbol_value(plan: &Plan) -> bool {
         .any(|b| b.is_style(StyleId::SymbolValue))
 }
 
+pub fn symbol_scale(plan: &Plan) -> bool {
+    selects_style(plan, |style| style == StyleId::SymbolScale)
+}
+
 pub fn symbol_replace(plan: &Plan) -> bool {
     plan.bindings
         .iter()
@@ -1218,9 +1253,7 @@ pub fn symbol_variants(plan: &Plan) -> bool {
 
 /// Whether a text can keep both ends of a line that is too long for its box.
 pub fn middle_ellipsis(plan: &Plan) -> bool {
-    plan.bindings
-        .iter()
-        .any(|b| exact_core_plan::cuts_middle(plan, &b))
+    plan.bindings.iter().any(exact_core_plan::cuts_middle(plan))
 }
 
 pub use exact_core_plan::line_room;
@@ -1335,11 +1368,11 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 
 mod bars;
 pub(crate) use bars::{
-    back_title, clear_bars, context_menu_actions, large_titles, late_bar, leading_titles,
+    back_title, context_menu_actions, large_titles, late_bar, leading_titles,
     prominent_header_button, tab_targets, uikit_navigation_chrome,
 };
 pub use bars::{
-    header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
+    clear_bars, header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
     search_controls, tab_contexts, tab_drops, tab_fade, tab_menus, uikit_search,
 };
 use bars::{is_header, projects_bar};
@@ -1350,6 +1383,12 @@ pub(crate) fn size_classes(plan: &Plan) -> bool {
         .any(|row| exact_core_plan::geometry_size_classes(plan, row))
 }
 
+pub(crate) fn tab_presentation(plan: &Plan) -> bool {
+    plan.resources
+        .iter()
+        .any(|r| exact_core_plan::geometry_tab_presentation(plan, r))
+}
+
 pub(crate) fn accessory_environment(plan: &Plan) -> bool {
     plan.resources
         .iter()
@@ -1358,6 +1397,10 @@ pub(crate) fn accessory_environment(plan: &Plan) -> bool {
 
 pub(crate) fn canvas_traits(plan: &Plan) -> impl Iterator<Item = (&'static str, &'static str)> {
     [
+        tab_presentation(plan).then_some((
+            "resource.exactGeometry.tabBarPlacement",
+            "The iOS Canvas host cannot read `tabBarPlacement` or `isTabBarShowingSections`. Omit these fields and always show the page shortcuts.",
+        )),
         accessory_environment(plan).then_some((
             "resource.exactGeometry.tabAccessoryEnvironment",
             "The iOS Canvas host cannot read `tabAccessoryEnvironment`. Omit this field and use an accessory layout that fits both placements.",
@@ -1371,54 +1414,12 @@ pub(crate) fn canvas_traits(plan: &Plan) -> impl Iterator<Item = (&'static str, 
     .flatten()
 }
 
-pub(crate) fn unlinked_file_drops(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    file_drops(plan).then_some((
-        "dropAccept",
-        "Use dropAccept=\"x-exact/file\" in a standalone UIKit app without Canvas or an origin collection, or remove the file target.",
-    ))
-}
+mod drops;
+pub(crate) use drops::unlinked_file_drops;
+pub use drops::{
+    drag_assets, drag_files, drag_links, drag_results, file_drops, link_moves, local_drops,
+};
 
-pub fn file_drops(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|binding| {
-        binding.is_prop(PropId::DropAccept)
-            && binding
-                .direct_text(plan)
-                .is_some_and(exact_core_plan::file_drop_filter)
-    })
-}
-
-pub fn local_drops(plan: &Plan) -> bool {
-    use EventKind::{Dragenter, Dragleave, Dragover, Drop};
-    native_property(plan, &[PropId::TransferType])
-        && (native_property(plan, &[PropId::DropAccept])
-            || plan
-                .handlers
-                .iter()
-                .any(|h| matches!(h.event, Drop | Dragenter | Dragover | Dragleave)))
-}
-
-pub fn link_moves(plan: &Plan) -> bool {
-    native_property(plan, &[PropId::TransferEffect])
-}
-
-pub fn drag_results(plan: &Plan) -> bool {
-    plan.takes_event_record(EventKind::Dragend, 0)
-}
-
-pub fn drag_links(plan: &Plan) -> bool {
-    native_property(
-        plan,
-        &[
-            PropId::TransferText,
-            PropId::TransferType,
-            PropId::TransferFiles,
-        ],
-    )
-}
-pub use exact_apple_stamp::drag_files::drag_files;
-pub fn drag_assets(plan: &Plan) -> bool {
-    native_property(plan, &[PropId::TransferPictures, PropId::TransferFiles])
-}
 pub fn spring_links(plan: &Plan) -> bool {
     native_property(plan, &[PropId::Springload])
 }
@@ -1430,11 +1431,12 @@ pub mod inset_readers;
 pub(crate) use inset_readers::style_reads;
 
 mod viewport;
+pub use viewport::glass_availability;
 pub use viewport::{
     appkit_viewport, appkit_window_insets, color_differentiation, fold_env, geometry_scroll,
     keyboard_geometry, show_borders, viewport, viewport_preferences,
 };
-pub(crate) use viewport::{keyboard_drag, reads_layout_region, resource_usage};
+pub(crate) use viewport::{keyboard_drag, reads_layout_region, resource_usage, screen_turn};
 
 pub use exact_core_plan::geometry_hierarchy as native_chain;
 pub use exact_core_plan::reads_resource;

@@ -8,6 +8,8 @@ mod shared;
 const LEADING_TITLES: bool = cfg!(any(not(exact_core_product), exact_leading_titles))
     && !cfg!(any(exact_host_appkit, exact_android_canvas));
 
+const TITLE_BUTTON: u32 = 1 << 26;
+
 const TITLE_SEGMENTS: bool =
     cfg!(any(not(exact_core_product), exact_title_segments)) && !cfg!(exact_android_canvas);
 
@@ -29,6 +31,14 @@ pub(crate) struct NavProps {
     readout_kind: bool,
     leading_title: bool,
     symbol: Option<String>,
+}
+
+impl NavProps {
+    /// Outside the subtrees read by native bars, disabled affects only the control.
+    pub(crate) fn keep_disabled(&mut self, shown: &Self) {
+        self.disabled = shown.disabled;
+        self.facts = (self.facts & !fact::DISABLED) | (shown.facts & fact::DISABLED);
+    }
 }
 
 #[derive(Clone, Default)]
@@ -93,6 +103,7 @@ fn node_in_subtree(
 
 struct RouteTree<'a>(&'a BTreeMap<u32, NavNode>, Option<&'a str>);
 impl Tree for RouteTree<'_> {
+    const TITLE_GROUPS: bool = crate::bar::TITLE_GROUPS;
     type Node = u32;
     fn facts(&self, id: u32) -> u32 {
         let node = &self.0[&id];
@@ -136,7 +147,7 @@ impl crate::publication::Projection {
         } else {
             Vec::new()
         };
-        if dialogs {
+        if exact_core_plan::DIALOG_ROWS && dialogs {
             self.dialogs
                 .publish(&mut self.tables, links, numbers, &self.rows, &reader, core)?;
         }
@@ -189,6 +200,13 @@ impl Navigation {
             bar_flags,
             facts,
         } = crate::bar::read(row, site, plan)?;
+        let facts = if TITLE_EDITOR && node_type == NodeType::TextInput && props_read.carried().is_some_and(|c| {
+            matches!(c.get(PropId::ToolbarPlacement as u16), Some(Value::Str(s)) if *s == "title")
+        }) {
+            facts | fact::TITLE_FIELD
+        } else {
+            facts
+        };
         let symbol = owned(StringProperty::ImageSource)?.and_then(|src| {
             src.strip_prefix("symbol:")
                 .map(|rest| exact_schema::apple_symbol_name(rest).to_owned())
@@ -201,7 +219,8 @@ impl Navigation {
         let name = owned(StringProperty::Id)?;
         let key = owned(StringProperty::NavigationKey)?;
         let scroll_selector = owned(StringProperty::NavigationScroll)?;
-        let route = if key.is_some() || bar.is_some() || scroll_selector.is_some() {
+        let detail = cfg!(exact_host_appkit) && crate::publication::is_split_placeholder(row);
+        let route = if key.is_some() || bar.is_some() || scroll_selector.is_some() || detail {
             let mode = bar.as_deref().unwrap_or("auto");
             let mode = Properties::navigation_mode(mode).map_err(|_| {
                 format!("navigationBar `{mode}` is unknown; use auto, none, transparent, clear or opaque")
@@ -209,7 +228,9 @@ impl Navigation {
             let back = owned(StringProperty::NavigationBack)?;
             Some(NavRoute {
                 node,
-                key: key.and_then(|s| s.parse().ok()),
+                key: key
+                    .and_then(|s| s.parse().ok())
+                    .or_else(|| detail.then_some(exact_route::PLACEHOLDER_VISIT_BIT)),
                 back,
                 mode,
                 scroll_selector,
@@ -240,7 +261,9 @@ impl Navigation {
                 scrolls,
                 leading_title,
                 implicit_background,
-                disabled,
+                disabled: disabled
+                    || TITLE_EDITOR && facts & fact::TITLE_FIELD != 0
+                        && props_read.flag(PropId::Editable as u16) == Some(false),
                 readout_kind: matches!(node_type, NodeType::Text | NodeType::Image)
                     || (node_type == NodeType::Control && site.control(plan) == Some("progress")),
                 symbol,
@@ -460,7 +483,17 @@ impl Navigation {
                 .is_none_or(|(entry, _)| {
                     entry.node == r.node || cfg!(exact_host_appkit) && entry.node == 0
                 });
-            let shape = page.then(|| header_bar(&tree, r.node, pushed)).flatten();
+            // The outlet wraps its default page in the box that receives the column bounds.
+            // Keep the box as the toolbar owner, but read the page's own header.
+            let shape =
+                if cfg!(exact_host_appkit) && r.key == Some(exact_route::PLACEHOLDER_VISIT_BIT) {
+                    match self.nodes[&r.node].children.as_slice() {
+                        [child] => header_bar(&tree, *child, false),
+                        _ => None,
+                    }
+                } else {
+                    page.then(|| header_bar(&tree, r.node, pushed)).flatten()
+                };
             let bar = Bar::of(!page || r.mode == 1, shape.is_some(), pushed, true) as u32;
             let header = shape.as_ref().map_or(0, |s| s.header);
             let large = shape.as_ref().is_some_and(|s| s.level == 1);
@@ -471,6 +504,7 @@ impl Navigation {
             } else if LEADING_TITLES
                 // The segments take the title's place.
                 && !(TITLE_SEGMENTS && shape.as_ref().is_some_and(|s| s.segments.is_some()))
+                && shape.as_ref().is_none_or(|s| s.title_group.is_none())
                 && heading.is_some_and(|h| self.nodes[&h].props.leading_title)
             {
                 2
@@ -482,9 +516,17 @@ impl Navigation {
                 .and_then(|slot| reader.get(slot)?.layout)
                 .filter(|l| l.text.own_weight())
                 .map_or(0, |l| u32::from(l.text.start.weight));
+            let editor = heading
+                .filter(|h| TITLE_EDITOR && self.nodes[h].props.facts & fact::TITLE_FIELD != 0);
             let title = heading
                 .and_then(|h| sides.texts.get(&u64::from(h)))
-                .map(|(_, s)| exact_text::whitespace::collapse_normal(s))
+                .map(|(_, s)| {
+                    if editor.is_some() {
+                        s.as_str().into()
+                    } else {
+                        exact_text::whitespace::collapse_normal(s)
+                    }
+                })
                 .filter(|collapsed| !collapsed.is_empty())
                 .map_or_else(String::new, |collapsed| collapsed.into_owned());
             if header != 0 && bar != Bar::Hidden as u32 {
@@ -494,6 +536,15 @@ impl Navigation {
                 if let Some(shape) = &shape {
                     // A field keeps its own value, traits and input target. The bar row
                     // identifies the one header whose cover the native editor can cross.
+                    if let Some(id) = editor {
+                        let flags =
+                            TITLE_FIELD_FLAG | (u32::from(self.nodes[&id].props.disabled) << 1);
+                        insert(
+                            sides,
+                            ChromeItem::new(id, r.node, header, 0, flags, 0),
+                            encode_chrome_spec("", "", ""),
+                        );
+                    }
                     if let Some(id) = shape.search {
                         let disabled = self.nodes[&id].props.disabled;
                         let (flags, results, watched) =
@@ -517,8 +568,24 @@ impl Navigation {
                     if let Some(list) = shape.segments.filter(|_| TITLE_SEGMENTS) {
                         self.publish_segments(sides, list, r.node, header);
                     }
-                    for (ids, flags) in [(&shape.leading, 0), (&shape.trailing, 1)] {
+                    let title = shape
+                        .title_group
+                        .filter(|_| crate::bar::TITLE_GROUPS)
+                        .map(|group| (self.nodes[&group].children.as_slice(), TITLE_BUTTON));
+                    for (ids, flags) in [
+                        (shape.leading.as_slice(), 0),
+                        (shape.trailing.as_slice(), 1),
+                    ]
+                    .into_iter()
+                    .chain(title)
+                    {
                         for (ordinal, &id) in ids.iter().enumerate() {
+                            if crate::bar::TITLE_GROUPS
+                                && flags == TITLE_BUTTON
+                                && !shape.items.contains(&id)
+                            {
+                                continue;
+                            }
                             if let Some((mut item, spec)) =
                                 self.bar_item(sides, id, r.node, header, ordinal, flags)
                             {
@@ -535,6 +602,10 @@ impl Navigation {
                         }
                     }
                 }
+            }
+            #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_bar_placement)))]
+            if !self.drawn_bars {
+                self.publish_window_commands(reader, numbers, sides, r.node);
             }
             if page && !self.drawn_bars {
                 let search =
@@ -679,11 +750,16 @@ impl Navigation {
         let is =
             |id: PropId, word| matches!(props.get(id as u16), Some(Value::Str(s)) if *s == word);
         let stacked = u32::from(is(PropId::SearchBarPlacement, "stacked")) << 16;
+        let keep_bar = matches!(
+            props.get(PropId::HidesNavigationBar as u16),
+            Some(Value::Bool(false))
+        );
         // The resolved field hints alone cannot distinguish inputmode="search"
         // from the implicit keyboard of an ordinary search input.
         let authored = |id: PropId| u32::from(matches!(props.get(id as u16), Some(Value::Str(_))));
         let flags = sticky
             | stacked
+            | (u32::from(keep_bar) << 27)
             | (authored(PropId::InputMode) << 3)
             | (authored(PropId::Autocorrect) << 4);
         if !is(PropId::SearchResultsPlacement, "detail") {

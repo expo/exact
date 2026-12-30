@@ -290,6 +290,8 @@ pub(crate) struct ViewIndex {
         OnceLock<BTreeMap<exact_plan::NodesId, crate::resource::range_rows::ButtonLabel>>,
 }
 
+pub(crate) type NumberChecks = OnceCell<Option<HashSet<crate::visit_writes::finite_writes::Site>>>;
+
 #[derive(Default)]
 pub(crate) struct Facts {
     pub(crate) anchor_rows: OnceCell<Option<BTreeSet<ArmsId>>>,
@@ -312,7 +314,7 @@ pub(crate) struct Facts {
     pub(crate) test_hooks: bool,
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
     pub(crate) grouped_parts: OnceCell<BTreeMap<usize, crate::grouped::Part>>,
-    dialog_arguments: Cell<Option<Box<Facts>>>,
+    argument_proofs: Cell<Option<Box<Facts>>>,
     pub(crate) dialog_copies: OnceCell<Arc<crate::projection::props::idref::ComponentCopies>>,
     pub(crate) part_rules: RefCell<BTreeSet<String>>,
     pub(crate) custom_properties: OnceCell<bool>,
@@ -345,13 +347,17 @@ pub(crate) struct Facts {
     pub(crate) scalar_decoder: Cell<bool>,
     pub(crate) array_decoder: Cell<bool>,
     pub(crate) flat_view: Cell<bool>,
-    pub(crate) outer_item_reads: RefCell<BTreeSet<(exact_plan::RegionsId, exact_plan::RegionsId)>>,
+    pub(crate) parent_keys: RefCell<BTreeSet<RegionsId>>,
+    /// Fields read from each enclosing row. A whole-row read records None.
+    pub(crate) outer_item_reads: RefCell<BTreeMap<(RegionsId, RegionsId), BTreeSet<Option<u64>>>>,
     pub(crate) route_inputs: BTreeSet<usize>,
     pub(crate) view_each: Cell<bool>,
     pub(crate) multiple_lists: OnceCell<bool>,
+    pub(crate) inline_arms: OnceCell<bool>,
     /// Whether `each` takes the start of the row key as its first argument, in every call of a view.
     pub(crate) each_prefix: Cell<bool>,
     pub(crate) indexed_lists: OnceCell<bool>,
+    pub(crate) viewport_lists: OnceCell<bool>,
     pub(crate) compared_rows: RefCell<BTreeMap<usize, Vec<usize>>>,
     pub(crate) display_rows: RefCell<BTreeSet<usize>>,
     pub(crate) filtered_rows: Cell<bool>,
@@ -383,8 +389,11 @@ pub(crate) struct Facts {
     pub(crate) passive_lists: OnceCell<bool>,
     pub(crate) hatch_bindings: OnceCell<Vec<usize>>,
     pub(crate) derive_functions: RefCell<BTreeMap<u32, String>>,
+    pub(crate) shared_derives: RefCell<HashMap<(Code, TypesId, bool), u32>>,
     /// The place among the page's functions of each `fn` body it prints once and calls.
     pub(crate) shared_fns: OnceCell<Vec<Option<usize>>>,
+    /// The constant lists that a page prints once and names, each at its place.
+    pub(crate) shared_lists: OnceCell<Vec<crate::expr::fns::ConstantList>>,
     pub(crate) printed_fns: RefCell<crate::expr::fns::Printed>,
     pub(crate) view: Arc<ViewIndex>,
     #[cfg(test)]
@@ -418,6 +427,7 @@ pub(crate) struct Facts {
     /// Slots a handler's action writes (`active::writable`).
     pub(crate) writable: OnceCell<BTreeSet<u32>>,
     pub(crate) changing_slots: OnceCell<BTreeSet<u32>>,
+    pub(crate) delayed_slots: OnceCell<Vec<bool>>,
     pub(crate) length_stops: OnceCell<crate::bindings::stops::Stops>,
     pub(crate) color_literals: RefCell<BTreeMap<u32, crate::option_color::Literals>>,
     pub(crate) fixed_values: RefCell<BTreeMap<(u32, u32), Option<exact_plan::Value>>>,
@@ -426,8 +436,10 @@ pub(crate) struct Facts {
     pub(crate) derive_checks: OnceCell<Vec<crate::derive::BodyChecks>>,
     pub(crate) validation_writes: OnceCell<BTreeSet<u32>>,
     /// Whether any reachable code does arithmetic (`resource::guarded`).
-    pub(crate) guarded: OnceCell<bool>,
-    pub(crate) finite_writes: OnceCell<Option<HashSet<crate::visit_writes::finite_writes::Site>>>,
+    pub(crate) guarded: Rc<OnceCell<bool>>,
+    /// The same for the whole plan, whatever this page selects. The probes of image sources share it.
+    pub(crate) artwork_guarded: Rc<OnceCell<bool>>,
+    pub(crate) finite_writes: NumberChecks,
     pub(crate) effects: Rc<RefCell<HashMap<exact_plan::Code, crate::derive::Effects>>>,
     pub(crate) app_id: Option<String>,
     pub(crate) commands: OnceCell<crate::commands::Selection>,
@@ -466,6 +478,7 @@ pub(crate) struct Facts {
     pub(crate) split_navigation: bool,
     pub(crate) joined: OnceCell<bool>,
     pub(crate) keyed_stack: OnceCell<bool>,
+    pub(crate) keys_match: OnceCell<bool>,
     pub(crate) has_tabpanel: OnceCell<bool>,
     pub(crate) page_in_flow: OnceCell<bool>,
     pub(crate) pane_frames: OnceCell<bool>,
@@ -494,6 +507,9 @@ pub(crate) struct Facts {
     /// Build-time content-hashed URLs for collected local `assets/*` files (`LLP 1240.006` D1).
     pub(crate) asset_urls: Arc<BTreeMap<String, String>>,
     pub(crate) templates: Arc<BTreeMap<String, crate::projection::props::artwork::Symbol>>,
+    pub(crate) image_sources:
+        RefCell<HashMap<(Option<ArmsId>, Code), crate::projection::props::artwork::Sources>>,
+    pub(crate) live_images: RefCell<HashMap<(Option<ArmsId>, Code), bool>>,
     /// Whether the app's data names a symbol.
     pub(crate) data_symbols: bool,
 }
@@ -537,6 +553,11 @@ impl Deref for ConstantDerives {
 }
 
 impl Facts {
+    /// Whether the documents themselves compile WebAssembly, so that their policy must admit it.
+    pub(crate) fn links_wasm(&self) -> bool {
+        self.motion.links_wasm() || self.app_module.links_wasm() || self.worlds.links_wasm()
+    }
+
     pub(crate) fn worker(&self) -> impl Fn() -> Self + Send + Sync + use<> {
         crate::route_documents::worker_inputs!(
             self,
@@ -678,12 +699,17 @@ impl<'p> Plan<'p> {
 
     /// Argument proofs share slot and arithmetic scans. Their helper selections
     /// must stay out of the script, and each argument keeps its caller's scope.
-    pub(crate) fn with_dialog_arguments<T>(&self, check: impl FnOnce(&Plan) -> T) -> T {
-        let cache = &self.facts.dialog_arguments;
+    pub(crate) fn with_argument_proof<T>(&self, check: impl FnOnce(&Plan) -> T) -> T {
+        let cache = &self.facts.argument_proofs;
         let mut facts = cache.take().unwrap_or_else(|| {
             #[cfg(test)]
-            crate::census::record_visit(&self.facts.publication_work.dialog_argument_plans);
-            Box::default()
+            crate::census::record_visit(&self.facts.publication_work.argument_plans);
+            Box::new(Facts {
+                guarded: self.facts.artwork_guarded.clone(),
+                #[cfg(test)]
+                publication_work: self.facts.publication_work.clone(),
+                ..Facts::default()
+            })
         });
         let proof = Plan::with_facts(self.plan, *facts);
         let result = check(&proof);
@@ -738,6 +764,9 @@ impl<'p> Plan<'p> {
         // These read the plan alone, never what a route selects from it or publishes without.
         out.facts.effects.clone_from(&source.facts.effects);
         out.facts.indexed.clone_from(&source.facts.indexed);
+        out.facts
+            .artwork_guarded
+            .clone_from(&source.facts.artwork_guarded);
         out.facts.url_input.clone_from(&source.facts.url_input);
         out.facts
             .viewport_reads
@@ -768,7 +797,8 @@ impl<'p> Plan<'p> {
     }
 
     /// The actions that a turn runs without an event of the page or a timer: those of the
-    /// mutations' replies, of the commands' results and of the tools that the page offers.
+    /// mutations' replies, of the commands' results, of the tools that the page offers and of the
+    /// events of packages.
     pub(crate) fn eventless_actions(&self) -> impl Iterator<Item = ActionsId> + '_ {
         self.mutations
             .iter()
@@ -776,6 +806,7 @@ impl<'p> Plan<'p> {
             .chain(self.mutation_failures.iter().map(|row| row.action))
             .chain(self.result_actions())
             .chain(crate::webmcp::actions(self))
+            .chain(self.module_events.iter().map(|e| e.action))
     }
 
     pub(crate) fn mutation_arms(&self, index: usize) -> impl Iterator<Item = ActionsId> {
@@ -1072,35 +1103,48 @@ impl<'p> Plan<'p> {
         !self.component_uses.is_empty() && !self.focus_paths().is_empty()
     }
 
-    // An action prop has an empty body. Its callers supply the actions that run,
-    // possibly through another component's prop at the same use site. A component's
-    // own action can call an action prop too.
-    pub(crate) fn action_targets(&self, mut pending: Vec<ActionsId>) -> Vec<ActionsId> {
-        let mut seen = BTreeSet::new();
+    pub(crate) fn action_targets(&self, pending: Vec<ActionsId>) -> Vec<ActionsId> {
         let mut targets = Vec::new();
+        self.visit_actions(pending, |id, _| targets.extend(id));
+        targets
+    }
+
+    /// Visit each action body once, and each argument a caller binds to an action prop.
+    /// The id belongs to the action. Bound arguments have none.
+    pub(crate) fn visit_actions(
+        &self,
+        mut pending: Vec<ActionsId>,
+        mut emit: impl FnMut(Option<ActionsId>, Code),
+    ) {
+        let mut seen = BTreeSet::new();
         while let Some(action) = pending.pop() {
             if !seen.insert(action.0) {
                 continue;
             }
             if let Some((def, slot)) = self.component_action_prop(action) {
-                pending.extend(
-                    self.component_use_frames
-                        .iter()
-                        .filter(|f| self.component_use(f.use_id).def == def)
-                        .filter_map(|f| f.action_args.iter().nth(slot as usize))
-                        .map(|id| self.component_use_action(id).target),
-                );
+                let frames = self
+                    .component_use_frames
+                    .iter()
+                    .filter(|f| self.component_use(f.use_id).def == def);
+                for id in frames.filter_map(|f| f.action_args.iter().nth(slot as usize)) {
+                    let passed = self.component_use_action(id);
+                    for arg in passed.curried.iter() {
+                        emit(None, self.arg(arg).expr);
+                    }
+                    pending.push(passed.target);
+                }
             } else {
-                targets.push(action);
-                pending.extend(
-                    crate::active::walk(self, vec![self.action(action).body])
-                        .into_iter()
-                        .filter(|op| op.op == Opcode::CallActionProp)
-                        .map(|op| ActionsId(op.args[0] as u32)),
-                );
+                let body = self.action(action).body;
+                emit(Some(action), body);
+                if self.component_use_actions.is_empty() {
+                    continue;
+                }
+                crate::active::visit(self, vec![body], |ops, _| {
+                    let calls = ops.iter().filter(|i| i.op == Opcode::CallActionProp);
+                    pending.extend(calls.map(|i| ActionsId(i.args[0] as u32)));
+                });
             }
         }
-        targets
     }
 
     /// Whether the page's markup can hold a popover that hears `toggle`, which a reader can open
@@ -1146,6 +1190,47 @@ impl<'p> Plan<'p> {
         self.conditional_mutations()
             .values()
             .any(|&i| self.mutation_status(i).is_some())
+    }
+
+    /// Earlier slots have known timing. A forward read waits for the declarations
+    /// to finish, except for the router, whose value comes from the opening URL.
+    pub(crate) fn delayed_slot(&self, id: usize) -> bool {
+        self.facts.delayed_slots.get_or_init(|| {
+            let mut delayed = Vec::with_capacity(self.slots.len());
+            for slot in &self.slots {
+                if slot.owner.is_some() || slot.late {
+                    delayed.push(!crate::resource::sources::constant(self, slot));
+                    continue;
+                }
+                let mut waits = false;
+                // The walk enters derives. One that reads only static data is ready at once.
+                crate::active::visit(self, vec![slot.init], |ops, _| {
+                    waits |= ops.iter().any(|op| match op.op {
+                        Opcode::LoadSlot => {
+                            let input = op.args[0] as usize;
+                            self.router.is_none_or(|r| r.0 as usize != input)
+                                && (input >= delayed.len() || delayed[input])
+                        }
+                        // The keyboard has an inline startup value.
+                        Opcode::LoadResource => {
+                            self.str(self.resources[op.args[0] as usize].name)
+                                != exact_plan::page::KEYBOARD
+                        }
+                        op => crate::active::reads_resource(op),
+                    });
+                });
+                delayed.push(waits);
+            }
+            delayed
+        })[id]
+    }
+
+    // In a wide session, materializing read() for each new local copies hundreds
+    // of unrelated values. Only inline defaults where the session owns the slots.
+    pub(crate) fn direct_local_defaults(&self) -> bool {
+        self.facts.release_single_session
+            && !self.facts.tx_split
+            && crate::resource::slots(self).len() >= 512
     }
 
     /// Reached slots in declaration order, with their runtime index and plan id.

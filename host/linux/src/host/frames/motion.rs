@@ -1,6 +1,7 @@
 //! Transitions and keyframes, sampled at the session's own time.
 use super::{Calls, Host, Http};
 use crate::paint::{Effect, Pose};
+use exact_core_plan::paint::Calculation;
 use exact_core_plan::{
     binding_closed_values, literal_value, node_bindings,
     presentation::{planar_degrees, transition_text},
@@ -15,14 +16,14 @@ pub(super) struct Motion {
     engine: Engine,
     /// The transitions of each declaration that has some. `None` follows the state.
     declared: HashMap<u32, Option<Transitions>>,
-    /// The nodes that declare motion, by their engine key.
-    nodes: HashMap<u32, u64>,
+    /// The generation of each node that declares motion, and the calculation of its `translate`.
+    nodes: HashMap<u32, (u32, Calculation)>,
     effects: HashMap<u32, Effect>,
 }
 
 /// Keep the two numbers of a mounted node in one key, so that a reused number starts afresh.
-fn key(node: &exact_scene::Node) -> u64 {
-    u64::from(node.generation) << 32 | u64::from(node.node)
+fn key(node: u32, generation: u32) -> u64 {
+    u64::from(generation) << 32 | u64::from(node)
 }
 
 /// The whole layout pixels that a pose only moves a box by, when they are whole in the frame too.
@@ -146,7 +147,8 @@ impl Motion {
             }
             rest.extend(&item.children);
             let node = &item.node;
-            let (id, key) = (node.node, key(node));
+            let (id, generation) = (node.node, node.generation);
+            let key = key(id, generation);
             let size = [node.width, node.height];
             let Some((declaration, paint)) = host.engine.painted_motion(id, size) else {
                 continue;
@@ -160,10 +162,13 @@ impl Motion {
             let transitions = self.declared.get(&declaration);
             let still = transitions.is_none() && entering.is_empty();
             let at_rest = [px, percent, scale] == [[0.; 2], [0.; 2], [1.; 2]] && degrees == 0.;
-            if still && at_rest && self.nodes.get(&id) != Some(&key) {
+            let before = self.nodes.get(&id).filter(|(held, _)| *held == generation);
+            if still && at_rest && before.is_none() {
                 continue;
             }
-            nodes.insert(id, key);
+            let calculation = paint.calculation();
+            let same = before.is_some_and(|(_, held)| calculation.stays(*held));
+            nodes.insert(id, (generation, calculation));
             let transitions = match transitions {
                 Some(Some(fixed)) => fixed.clone(),
                 Some(None) => host
@@ -207,8 +212,12 @@ impl Motion {
                     value,
                     velocity: None,
                 };
+                // The viewport or the box moved the node, and not the app.
+                let resized = same
+                    && property == Property::Translate
+                    && self.engine.target(key, property) != Some(value);
                 self.engine.observe(change).map_err(refused)?;
-                if at_once {
+                if at_once || resized {
                     // A transition that ran before stops too.
                     (self.engine.snap(key, property, value)).map_err(refused)?;
                 }
@@ -233,9 +242,9 @@ impl Motion {
             };
             effects.insert(id, effect);
         }
-        for (id, key) in &self.nodes {
-            if nodes.get(id) != Some(key) {
-                self.engine.remove(*key);
+        for (&id, &(generation, _)) in &self.nodes {
+            if nodes.get(&id).is_none_or(|(held, _)| *held != generation) {
+                self.engine.remove(key(id, generation));
             }
         }
         self.nodes = nodes;

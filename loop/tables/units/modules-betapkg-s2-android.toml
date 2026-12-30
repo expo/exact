@@ -17,7 +17,6 @@ paths = [
   "modules/packages/oauth/android",
   "modules/packages/photos/android",
   "modules/packages/photos/tests/android",
-  "modules/packages/sign-in/android",
   "modules/packages/webview/android",
   "modules/registry/tests/betapkg_s2_android.rs",
 ]

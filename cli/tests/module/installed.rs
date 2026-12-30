@@ -137,6 +137,45 @@ export async function countFiles(): Promise<number> {
 }
 
 #[test]
+fn seeded_kv_storage_installs_checks_and_requires_storage_files_grant() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let manifest = app.join("app.json");
+    fs::write(&manifest, r#"{"app":{"id":"dev.exact.kv","name":"Kv"}}"#).unwrap();
+    let out = exact_cli::run(
+        &["module".into(), "install".into(), "kv-storage".into()],
+        app,
+    );
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../modules/schema/src/local/install/kv-storage");
+    for file in ["app.contract", "app.ts"] {
+        fs::copy(example.join(file), app.join(file)).unwrap();
+    }
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    assert_eq!(doc["packages"][0], "local/kv-storage");
+    let check = |host: &str| exact_cli::run(&["check".into(), host.into()], app);
+    let hosts = ["ios", "macos", "android", "web"];
+    for host in hosts {
+        let out = check(host);
+        assert_ne!(out.verdict, Verdict::Pass, "{host}");
+        assert!(
+            out.findings
+                .iter()
+                .any(|d| d.message.contains("storage.files")),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+    doc["grants"] = serde_json::json!(["storage.files"]);
+    fs::write(&manifest, doc.to_string()).unwrap();
+    for host in hosts {
+        let out = check(host);
+        assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
+    }
+}
+
+#[test]
 fn seeded_window_capture_requires_its_own_grant_on_macos_and_windows() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
@@ -464,6 +503,12 @@ fn seeded_the_capture_module_checks_for_windows_and_names_its_grant() {
     let page = include_str!("../../../host/windows/app/tests/fixtures/capture.contract");
     let guide = include_str!("../../../docs/site/pages/platforms/windows.md");
     assert!(guide.contains(page), "the guide has another page");
+    assert!(
+        page.contains(
+            "mutation released as shape bool then dismiss on failed(e):\n    hideWindow()"
+        ),
+        "Done and Escape must also hide the overlay if release fails"
+    );
     fs::write(app.join("app.contract"), page).unwrap();
     let (passed, said) = run("check windows");
     assert!(!passed && said.contains("device.screen-capture"), "{said}");
@@ -983,7 +1028,7 @@ test "a folder is listed and kept":
 
 /// The page of the guide. `exact-linux` runs it too.
 #[test]
-fn the_process_module_checks_for_linux_and_compares_each_program_with_the_grant() {
+fn the_process_module_checks_each_program_on_linux_and_macos() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
     let write_for = |hosts: &str, grants: &str| {
@@ -1029,8 +1074,10 @@ fn the_process_module_checks_for_linux_and_compares_each_program_with_the_grant(
         ),
     ] {
         write(grants);
-        let (passed, said) = check(page, "linux");
-        assert!(!passed && said.contains(remedy), "{grants}: {said}");
+        for host in ["linux", "macos"] {
+            let (passed, said) = check(page, host);
+            assert!(!passed && said.contains(remedy), "{host} {grants}: {said}");
+        }
     }
     write(r#""process.run git","process.run node""#);
     let (passed, said) = check(page, "linux");
@@ -1047,8 +1094,18 @@ fn the_process_module_checks_for_linux_and_compares_each_program_with_the_grant(
     assert_ne!(computed, page);
     let (passed, said) = check(&computed, "linux");
     assert!(passed, "{said}");
+    for source in [page, &computed] {
+        let (passed, said) = check(source, "macos");
+        assert!(passed, "{said}");
+    }
+    let (passed, said) = check(page, "macos --profile direct");
+    assert!(passed, "{said}");
+    let (passed, said) = check(page, "macos --profile app-store");
+    assert!(
+        !passed && said.contains("process.run") && said.contains("--profile direct"),
+        "{said}"
+    );
     for (host, instead) in [
-        ("macos", "with `Process`"),
         ("windows", "with `std::process::Command`"),
         ("ios", "on a server"),
         ("android", "on a server"),
@@ -1056,14 +1113,17 @@ fn the_process_module_checks_for_linux_and_compares_each_program_with_the_grant(
     ] {
         let (passed, said) = check(page, host);
         assert!(
-            !passed && said.contains("runs programs on Linux") && said.contains(instead),
+            !passed && said.contains("runs programs on macOS and Linux") && said.contains(instead),
             "{host}: {said}"
         );
         // A host that never runs the module needs no grant for it.
         for grants in ["", r#""process.run git""#] {
             write(grants);
             let (passed, said) = check(page, host);
-            assert!(!passed && said.contains("runs programs on Linux"), "{said}");
+            assert!(
+                !passed && said.contains("runs programs on macOS and Linux"),
+                "{said}"
+            );
             assert!(!said.contains("manifest-grant-missing"), "{host}: {said}");
         }
         write(r#""process.run git","process.run node""#);
@@ -1072,11 +1132,20 @@ fn the_process_module_checks_for_linux_and_compares_each_program_with_the_grant(
     let widens = "Add `node` to `process.run git`";
     write_for(r#""macos":{}"#, r#""process.run git""#);
     let (passed, said) = check(page, "");
-    assert!(!passed && said.contains("runs programs on Linux"), "{said}");
-    assert!(!said.contains(widens), "{said}");
+    assert!(!passed && said.contains(widens), "{said}");
     write_for(r#""linux":{},"macos":{}"#, r#""process.run git""#);
     let (passed, said) = check(page, "");
     assert!(!passed && said.contains(widens), "{said}");
+
+    write(r#""process.run git node""#);
+    let folder = app.join("modules/process/macos");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("Provider.swift"), "").unwrap();
+    let (passed, said) = check(page, "macos");
+    assert!(
+        !passed && said.contains("requires a Rust provider"),
+        "{said}"
+    );
 }
 
 #[test]
@@ -1209,120 +1278,113 @@ fn window_resize_finishes_without_another_size() {
 }
 
 #[test]
-fn seeded_focused_text_needs_both_grants_and_a_mac() {
-    check_mac_shortcut(
-        "desktop-accessibility",
-        "focusedTextContext",
-        include_str!(
-            "../../../modules/schema/src/local/install/desktop-accessibility/example.contract"
-        ),
-        &["device.desktop-accessibility", "device.global-shortcuts"],
-    );
-}
-
-#[test]
-fn seeded_shortcut_holds_need_a_mac_and_a_grant() {
-    check_mac_shortcut(
-        "shortcut-holds",
-        "shortcutHolds",
-        include_str!("../../../modules/schema/src/local/install/shortcut-holds/example.contract"),
-        &["device.global-shortcuts"],
-    );
-}
-
-fn check_mac_shortcut(name: &str, operation: &str, page: &str, grants: &[&str]) {
+fn live_watch_pulse() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let manifest = app.join("app.json");
-    let mut doc = serde_json::json!({"app":{"id":"example.dictation","name":"Dictation"}});
-    fs::write(&manifest, doc.to_string()).unwrap();
-    let install = ["module", "install", name].map(String::from);
-    let out = exact_cli::run(&install, app);
-    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
-    assert!(include_str!("../../../modules/AUTHORING.md").contains(page));
-    fs::write(app.join("app.contract"), page).unwrap();
-    doc = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-    let check = |host: &str| exact_cli::run(&["check".into(), host.into()], app);
-    for &missing in grants {
-        let given: Vec<_> = grants.iter().copied().filter(|&g| g != missing).collect();
-        doc["grants"] = serde_json::json!(given);
-        fs::write(&manifest, doc.to_string()).unwrap();
-        let out = check("macos");
-        assert_ne!(out.verdict, Verdict::Pass);
-        assert!(
-            format!("{:?}", out.findings).contains(missing),
-            "{:?}",
-            out.findings
-        );
+    fs::write(&manifest, r#"{
+      "app":{"id":"org.example.workout","name":"Workout"},
+      "grants":["device.health-read","device.workout-processing"],
+      "apple":{"permissions":{"NSHealthShareUsageDescription":"Show heart rate during your workout."}},
+      "watch":{"source":"watch.contract","component":"Workout"}
+    }"#).unwrap();
+    let run = |args: &str| {
+        exact_cli::run(
+            &args
+                .split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>(),
+            app,
+        )
+    };
+    for module in ["watch-pulse", "watch-workout"] {
+        let result = run(&format!("module install {module}"));
+        assert_eq!(result.verdict, Verdict::Pass, "{result:?}");
     }
-    doc["grants"] = serde_json::json!(grants);
-    fs::write(&manifest, doc.to_string()).unwrap();
-    let out = check("macos");
-    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
-    for host in ["web", "ios", "android", "linux", "windows"] {
-        let out = check(host);
-        let why = format!("{:?}", out.findings);
-        assert_ne!(out.verdict, Verdict::Pass, "{host}");
-        assert!(
-            why.contains(operation) && why.contains("macos"),
-            "{host}: {why}"
-        );
+    let guide = include_str!("../../../modules/AUTHORING.md");
+    for (file, source) in [
+        (
+            "watch.contract",
+            include_str!("../../../modules/schema/src/local/install/watch-workout/watch.contract"),
+        ),
+        (
+            "app.contract",
+            include_str!("../../../modules/schema/src/local/install/watch-pulse/app.contract"),
+        ),
+    ] {
+        assert!(guide.contains(source), "{file}");
+        fs::write(app.join(file), source).unwrap();
     }
+    let check = || run("check ios --strict");
+    let result = check();
+    assert_eq!(result.verdict, Verdict::Pass, "{result:?}");
+    let wrong_host = run("check android --strict");
+    assert!(
+        wrong_host
+            .findings
+            .iter()
+            .any(|f| f.message.contains("watch-pulse")),
+        "{wrong_host:?}"
+    );
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    doc["watch"]["sync"] = serde_json::json!({"state":["saved"]});
+    fs::write(manifest, doc.to_string()).unwrap();
+    let conflict = check();
+    assert!(
+        conflict
+            .findings
+            .iter()
+            .any(|f| f.message.contains("watch.sync") && f.message.contains("WatchConnectivity")),
+        "{conflict:?}"
+    );
 }
 
 #[test]
-fn login_item_installs_a_mac_only_package() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path();
+fn only_ios_accepts_a_speech_audio_session() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
     fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"example.login","name":"Login"}}"#,
+        r#"{"app":{"id":"example.cards","name":"Cards"}}"#,
     )
     .unwrap();
-    fs::write(
-        app.join("app.contract"),
-        include_str!("../../../modules/packages/login-item/tests/app.contract"),
-    )
-    .unwrap();
-    let run = |line: &str| {
-        let args = line
-            .split_whitespace()
-            .map(String::from)
-            .collect::<Vec<_>>();
-        exact_cli::run(&args, app)
-    };
-    for line in ["module install login-item", "check macos"] {
-        let out = run(line);
-        assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
-    }
-    assert!(!app.join("modules").exists());
-    for host in ["ios", "android", "web", "windows", "linux"] {
-        let out = run(&format!("check {host}"));
-        assert_ne!(out.verdict, Verdict::Pass);
-        assert!(
-            format!("{:?}", out.findings).contains("@exact/login-item"),
-            "{host}: {:?}",
-            out.findings
-        );
-    }
-    let typo = run("module install login-typo");
-    assert!(format!("{:?}", typo.findings).contains("login-item"));
-    for version in ["13.0", "12.9"] {
-        let path = app.join("app.json");
-        let mut manifest: serde_json::Value =
-            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        manifest["host"] = serde_json::json!({"macos":{"minimumOS":version}});
-        fs::write(path, manifest.to_string()).unwrap();
-        let out = run("check macos");
-        if version == "13.0" {
-            assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
-        } else {
-            assert_ne!(out.verdict, Verdict::Pass);
-            let error = format!("{:?}", out.findings);
-            assert!(
-                error.contains("@exact/login-item") && error.contains("13.0"),
-                "{error}"
-            );
+    let install = ["module", "install", "speech-synthesis"].map(String::from);
+    let out = exact_cli::run(&install, app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let check = |host: &str, refusal: Option<&str>| {
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        let said = format!("{:?}", out.findings);
+        match refusal {
+            None => assert_eq!(out.verdict, Verdict::Pass, "{host}: {said}"),
+            Some(why) => assert!(
+                out.verdict != Verdict::Pass && said.contains(why),
+                "{host}: {said}"
+            ),
         }
+    };
+    let guide = include_str!("../../../modules/AUTHORING.md");
+    let (_, section) = guide
+        .split_once(r#"pass `audioSession="ambient"`"#)
+        .unwrap();
+    let (_, example) = section.split_once("```contract\n").unwrap();
+    let (page, _) = example.split_once("```").unwrap();
+    let entry = app.join("app.contract");
+    fs::write(&entry, page).unwrap();
+    check("ios", None);
+    for host in ["macos", "android", "web"] {
+        check(host, Some("Omit `audioSession`"));
     }
+    fs::write(&entry, page.replace("ambient", "recording")).unwrap();
+    check("ios", Some("recording"));
+    fs::write(&entry, "component Cards:\n  view:\n    text \"Tea\"\n").unwrap();
+    let ts = app.join("app.ts");
+    let call = r#"import { speak as say } from "local/speech-synthesis"
+async function listen() {
+  return say({ text: "tea", lang: "en-US", rate: null, queue: null, voice: null, audioSession: "voicePrompt" })
+}"#;
+    fs::write(&ts, call).unwrap();
+    check("ios", None);
+    check("web", Some("pass `null` in TypeScript"));
+    fs::write(&ts, call.replace(r#""voicePrompt""#, "null")).unwrap();
+    check("web", None);
 }

@@ -250,7 +250,16 @@ fn paint_rows_reuse_the_operation_range_for_repeated_guards() {
 #[test]
 fn layout_only_rows_do_not_call_the_paint_parser() {
     let p = plan(
-        "component App:\n  state wide = true\n  view:\n    view:\n      if wide:\n        view width=(wide ? 24 : 12) height=16\n",
+        r#"component App:
+  state wide = true
+  state size = "30%"
+  action resize(value: string):
+    size = value
+  view:
+    view:
+      if wide:
+        view width=(wide ? 24 : 12) height=size
+"#,
     );
     let unit = DYNAMIC.styles.unwrap();
     let parsed = (unit.paint.unwrap().prepare)(
@@ -262,7 +271,7 @@ fn layout_only_rows_do_not_call_the_paint_parser() {
     assert!(parsed.is_none());
     const LINKS: Links = Links {
         styles: Some(&StyleUnit {
-            parse: |_, _, _| panic!("scalar widths need no linked parser"),
+            parse: |_, _, _| panic!("numeric widths and open heights need no linked parser"),
             ..*DYNAMIC.styles.unwrap()
         }),
         ..DYNAMIC
@@ -690,7 +699,7 @@ fn optional_display_and_computed_position_select_independent_readers() {
 }
 
 #[test]
-fn unreadable_paint_names_the_binding_at_open_and_on_a_later_mount() {
+fn unreadable_paint_is_left_unset_and_a_shown_style_names_its_binding() {
     let source = r#"keyframes wiggle:
   from rotate="0deg"
   to rotate="10deg"
@@ -763,20 +772,49 @@ component App:
                     "{missing:?}"
                 );
             }
-            let prefix = format!("Invalid `{name}` binding ");
+            let line = format!(": invalid {name} value; unset");
+            let left_unset = |session: &Session| {
+                let lines = session.journal();
+                assert!(
+                    lines.iter().any(|l| l.ends_with(&line)),
+                    "{name}: {lines:?}"
+                );
+            };
             let visible = plan(&source.replace("open = false", "open = true"));
-            let reason = open(&visible).err().expect("first publication must fail");
-            assert!(reason.starts_with(&prefix), "{name}: {reason}");
+            left_unset(&open(&visible).unwrap());
             let mut session = open(&hidden).unwrap();
-            let epoch = session.reader().epoch();
-            for _ in 0..2 {
-                let error = session.action(exact_plan::ActionsId(0), &[]).unwrap_err();
-                let ActionError::MalformedStyle { binding } = error else {
-                    panic!("{name}: {error:?}")
-                };
-                assert!(style_refusal(&hidden, binding).starts_with(&prefix));
-                assert_eq!(session.reader().epoch(), epoch);
-            }
+            assert!(session.journal().is_empty());
+            session.action(exact_plan::ActionsId(0), &[]).unwrap();
+            left_unset(&session);
+        }
+    }
+    for (style, good, name) in [
+        ("z-index", "2", "z-index"),
+        ("border-width", "2px", "border-width-top"),
+    ] {
+        let shown = plan(&format!(
+            r#"component App:
+  state value = "{good}"
+  action spoil(next: string):
+    value = next
+  view:
+    main:
+      if true:
+        view {style}=value
+"#
+        ));
+        let mut session = open(&shown).unwrap();
+        let epoch = session.reader().epoch();
+        for _ in 0..2 {
+            let error = session
+                .action(exact_plan::ActionsId(0), &[Value::str("0.5")])
+                .unwrap_err();
+            let ActionError::MalformedStyle { binding } = error else {
+                panic!("{name}: {error:?}")
+            };
+            let refusal = style_refusal(&shown, binding);
+            assert!(refusal.starts_with(&format!("Invalid `{name}` binding ")));
+            assert_eq!(session.reader().epoch(), epoch);
         }
     }
 }
@@ -809,4 +847,25 @@ fn a_slider_keeps_the_current_symbol_level_inline() {
     for n in [-0.1, 1.1, f64::NAN] {
         assert_eq!(choice(Value::Number(n)), None);
     }
+}
+
+#[test]
+fn touch_callout_is_neither_shared_nor_painted() {
+    let p = plan("component App:\n  view:\n    text \"Hold\" -webkit-touch-callout=\"none\"\n");
+    assert!(rows(&p).is_none());
+    boot(&p, 1, Default::default()).unwrap();
+    let guarded = plan(
+        r#"component App:
+  state on = true
+  view:
+    column:
+      if on:
+        text "Hold" -webkit-touch-callout=(on ? "none" : "default")
+"#,
+    );
+    boot(&guarded, 1, Default::default()).unwrap();
+    assert!(
+        crate::support::binding(exact_plan::BindingKind::Style, StyleId::TouchCallout as u16)
+            .is_none()
+    );
 }

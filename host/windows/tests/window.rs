@@ -2,7 +2,7 @@ use exact_windows::{Display, Frame, Held, Input::*};
 
 #[path = "window/close.rs"]
 mod close;
-#[cfg(feature = "sheet")]
+#[cfg(all(feature = "paired-fields", feature = "range-text"))]
 #[path = "window/fields.rs"]
 mod fields;
 #[cfg(feature = "global-shortcuts")]
@@ -814,6 +814,43 @@ fn seeded_export_expires_and_writes_one_new_file_verbatim() {
     copies::write_new(&json, "json", "{}").unwrap();
     assert!(copies::write_new(&json, "json", "[]").is_err());
     assert_eq!(std::fs::read_to_string(json).unwrap(), "{}");
+}
+
+#[cfg(feature = "outside")]
+#[test]
+fn a_late_preview_expires_and_only_a_live_press_wakes_the_window() {
+    let queue = std::sync::Mutex::new(copies::Pending::default());
+    let press = queue.lock().unwrap().interval();
+    queue.lock().unwrap().cancel();
+    let never = || panic!("launched a stale preview");
+    let error =
+        copies::preview(&queue, press, never, || panic!("woke a stale window")).unwrap_err();
+    assert!(error.contains("expired"));
+    let current = queue.lock().unwrap().interval();
+    assert!(copies::preview(&queue, current, never, || false).is_err());
+    assert!(queue.lock().unwrap().take().is_none());
+    copies::preview(&queue, current, never, || true).unwrap();
+    let ready = queue.lock().unwrap().take().unwrap();
+    assert!(ready.for_window(false).is_none());
+    copies::preview(&queue, current, never, || true).unwrap();
+    queue.lock().unwrap().cancel();
+    assert!(queue.lock().unwrap().take().is_none());
+    let current = queue.lock().unwrap().interval();
+    let (send, receive) = std::sync::mpsc::channel();
+    copies::preview(
+        &queue,
+        current,
+        move || send.send(()).unwrap(),
+        || {
+            let Some(copies::Output::Preview(open)) = queue.try_lock().unwrap().take() else {
+                panic!("woke before the preview was ready");
+            };
+            open();
+            true
+        },
+    )
+    .unwrap();
+    receive.try_recv().unwrap();
 }
 
 #[cfg(feature = "copy-text")]

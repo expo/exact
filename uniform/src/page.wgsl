@@ -26,9 +26,10 @@ struct Quad {
     @location(5) hole_y: vec4f,
     @location(6) colour: vec4f,
     // A glyph's texel for the first pixel, x in the low half and y in the high; or NO_MASK,
-    // PICTURE or DRAWN. A gradient has that of its ramp's first entry, the line of its entries
-    // in hole_x and their number in hole_y.x. A shadow has that of its first cell, the column and
-    // the row that repeat and how often in outer_x, and in outer_y.x the pixels to a cell's side.
+    // PICTURE or DRAWN. A picture to enlarge has the numbers of `enlarged` in hole_x and hole_y. A
+    // gradient has the texel of its ramp's first entry, the line of its entries in hole_x and their
+    // number in hole_y.x. A shadow has that of its first cell, the column and the row that repeat and
+    // how often in outer_x, and in outer_y.x the pixels to a cell's side.
     // Of what has a mask, only a shadow has a hole. One inside its box has none, and has in hole_x
     // what the other has in outer_x, and in hole_y the pixels to a cell's side, where its first
     // cell is from the first pixel, and its mask's width with 4096 times the height.
@@ -147,16 +148,22 @@ fn vs_main(@builtin(vertex_index) vertex: u32, quad: Quad) -> Fragment {
     return exact(quad, span, on_screen(select(span.hull.xy, span.hull.zw, far)));
 }
 
+// One of 24 digits, from the left. In place of an array: the compiler of a PowerVR D-Series (a Pixel 10
+// Pro XL, driver 6794074) reads the wrong stop where one array's element is the index into another.
+fn digit(digits: vec3<u32>, at: u32) -> u32 {
+    return (digits[at / 8u] >> (28u - 4u * (at % 8u))) & 15u;
+}
+
 // The hull without the cross, for `fs_box` and `fs_main`. The cross is that of the hole if there is
 // one. The 26 vertices make a strip around it: each pair is a point of the hull's edge and one of
 // the cross's.
 @vertex
 fn vs_edge(@builtin(vertex_index) vertex: u32, quad: Quad) -> Fragment {
     var span = span(quad);
-    var x = array<u32, 24>(2, 2, 3, 3, 5, 3, 5, 4, 5, 4, 5, 3, 3, 3, 2, 2, 0, 2, 0, 1, 0, 1, 0, 2);
-    var y = array<u32, 24>(0, 1, 0, 1, 0, 2, 2, 2, 3, 3, 5, 3, 5, 4, 5, 4, 5, 3, 3, 3, 2, 2, 0, 2);
     let at = vertex % 24u;
-    return exact(quad, span, on_screen(vec2f(span.x[x[at]], span.y[y[at]])));
+    let x = digit(vec3<u32>(0x22335354u, 0x54533322u, 0x02010102u), at);
+    let y = digit(vec3<u32>(0x01010222u, 0x33535454u, 0x53332202u), at);
+    return exact(quad, span, on_screen(vec2f(span.x[x], span.y[y])));
 }
 
 struct Core {
@@ -173,10 +180,10 @@ struct Core {
 @vertex
 fn vs_core(@builtin(vertex_index) vertex: u32, quad: Quad) -> Core {
     var span = span(quad);
-    var x = array<u32, 14>(1, 4, 1, 4, 2, 3, 2, 3, 3, 2, 2, 3, 2, 3);
-    var y = array<u32, 14>(2, 2, 3, 3, 3, 3, 4, 4, 4, 1, 1, 1, 2, 2);
+    let x = digit(vec3<u32>(0x14142323u, 0x32232300u, 0x00000000u), vertex);
+    let y = digit(vec3<u32>(0x22333344u, 0x41112200u, 0x00000000u), vertex);
     var out: Core;
-    out.position = on_screen(vec2f(span.x[x[vertex]], span.y[y[vertex]]));
+    out.position = on_screen(vec2f(span.x[x], span.y[y]));
     out.mask = quad.mask;
     out.texel = -vec2<i32>(floor(span.outer.xy));
     out.colour = floor(quad.colour * 255.0 + 0.5);
@@ -320,6 +327,22 @@ fn texel_steps(texel: vec2<u32>) -> vec4<u32> {
     return vec4<u32>(textureLoad(texels, texel, 0) * 255.0 + 0.5);
 }
 
+// A pixel of a picture that is smaller than its box, premultiplied: the mean of the two nearest on each
+// axis, in whole numbers. Places in the picture are in parts of 1 << 20, from the pixel before its first.
+// `start` has that of the box's first pixel, the whole pixels in x and y and the parts in z and w. `next`
+// has how far the next one is in x and y, and the picture's size.
+fn enlarged(pixel: vec2<u32>, start: vec4<u32>, next: vec4<u32>) -> vec4<u32> {
+    let place = (start.xy << vec2<u32>(20u)) + start.zw + pixel * next.xy;
+    let second = place >> vec2<u32>(20u);
+    let a = max(second, vec2<u32>(1u)) - 1u;
+    let b = min(second, next.zw - 1u);
+    let part = (place >> vec2<u32>(9u)) & vec2<u32>(2047u);
+    let rest = 2048u - part;
+    let above = texel_steps(a) * rest.x + texel_steps(vec2<u32>(b.x, a.y)) * part.x;
+    let below = texel_steps(vec2<u32>(a.x, b.y)) * rest.x + texel_steps(b) * part.x;
+    return (above * rest.y + below * part.y + (1u << 21u)) >> vec4<u32>(22u);
+}
+
 fn colour_steps(colour: vec4f) -> vec4<u32> {
     return vec4<u32>(vec3<u32>(colour.rgb * 255.0 + 0.5), 255u);
 }
@@ -333,8 +356,8 @@ fn is_inside(in: Fragment) -> bool {
     return all(centre - 0.5 >= in.inner.xy) && all(centre + 0.5 <= in.inner.zw);
 }
 
-// The same as `fs_main` for boxes and pictures. Some GPUs work out every branch of a shader, taken
-// or not, and these are most of what `fs_core` leaves.
+// The same as `fs_main` for boxes, and for pictures that have their box's pixels. Some GPUs work out every
+// branch of a shader, taken or not, and these are most of what `fs_core` leaves.
 @fragment
 fn fs_box(in: Fragment) -> @location(0) vec4f {
     let centre = in.position.xy;
@@ -388,6 +411,7 @@ fn fs_main(in: Fragment) -> @location(0) vec4f {
         let loaded = texel_steps(texel);
         if in.mask == PICTURE {
             ink = loaded;
+            if in.hole_y.x > 0.0 { ink = enlarged(first, vec4<u32>(in.hole_x), vec4<u32>(in.hole_y)); }
             part = 1.0;
         } else if gradient {
             ink = vec4<u32>(

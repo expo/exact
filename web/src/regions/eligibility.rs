@@ -161,6 +161,7 @@ pub(super) fn supports_deferred_regions(plan: &Plan) -> bool {
         && plan.mutations.is_empty()
         && !crate::commands::browser(plan)
         && !crate::webmcp::enabled(plan)
+        && plan.module_events.is_empty()
         // The scalar handoff cannot carry a language choice or a pending table.
         && !crate::commands::selected(plan).locale
         && !crate::window_mode::repaints(plan)

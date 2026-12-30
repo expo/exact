@@ -643,3 +643,277 @@ fn omitted_widget_values_leave_the_snapshot_journal_clear() {
         r.journal().collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn ios_interestfor_leaves_the_row_description_and_press_on_the_button() {
+    let source = r#"component App:
+  state saved = false
+  action save:
+    saved = true
+  view:
+    column:
+      for label in ["Draft", "Report"] key=label:
+        row:
+          button label testId=label press=save interestfor="tip" aria-describedby="tip"
+          text ((saved ? "Saved " : "Save ") + label) id="tip" testId="hint" role="tooltip" popover="hint"
+      Help(label="File")
+      Help(label="Edit")
+      Help(label="View")
+
+component Help(label: string):
+  view:
+    row:
+      button label testId=label interestfor="tip" aria-describedby="tip"
+      text ("Help " + label) id="tip" testId="hint" role="tooltip" popover="hint"
+"#;
+    let mut r = run(hint_plan(source, "ios").unwrap());
+    for label in ["File", "Edit", "View"] {
+        assert_eq!(
+            prop(&r, label, PropId::AccessibilityHint),
+            Some(format!("Help {label}"))
+        );
+    }
+    for verb in ["Save", "Saved"] {
+        assert!(r.kernel().find_by_test_id("hint").is_empty());
+        for label in ["Draft", "Report"] {
+            assert_eq!(
+                prop(&r, label, PropId::AccessibilityHint),
+                Some(format!("{verb} {label}"))
+            );
+            assert_eq!(prop(&r, label, PropId::Interestfor), None);
+        }
+        if verb == "Save" {
+            r.dispatch(view_of(&r, "Report"), Event::Press).unwrap();
+        }
+    }
+}
+
+fn hint_plan(source: &str, host: &str) -> Result<exact_plan::Plan, Vec<contract::CompileError>> {
+    let path = std::path::Path::new("hint.contract");
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(path, source.to_owned());
+    let contract::PortCompiled::Ordinary(plan, _) =
+        session.check_target(path, Some(host), &mut Default::default())?
+    else {
+        panic!("expected an ordinary plan");
+    };
+    Ok(plan)
+}
+
+#[test]
+fn interestfor_describes_boxes_paragraphs_and_inline_runs_in_reading_order() {
+    let source = r#"component App:
+  state saved = false
+  action save:
+    saved = true
+  view:
+    column:
+      button "Save" testId="save" press=save interestfor="tip" aria-describedby="tip"
+      box id="tip" role="tooltip" popover="hint":
+        text "Save the draft"
+      link "Status" href="/status" testId="status" interestfor="status" aria-describedby="status"
+      row id="status" role="tooltip" popover="manual":
+        text "Draft"
+        text "Hidden" display="none"
+        text "Invisible" opacity=0
+        text:
+          text (saved ? "saved" : "pending")
+          strong "!"
+"#;
+    for host in ["ios", "android", "macos"] {
+        let mut r = run(hint_plan(source, host).unwrap());
+        let says = |r: &Runner<NoData>, id| prop(r, id, PropId::AccessibilityHint);
+        assert_eq!(
+            says(&r, "save").as_deref(),
+            Some("Save the draft"),
+            "{host}"
+        );
+        assert_eq!(
+            says(&r, "status").as_deref(),
+            Some("Draft pending!"),
+            "{host}"
+        );
+        r.dispatch(view_of(&r, "save"), Event::Press).unwrap();
+        assert_eq!(
+            says(&r, "status").as_deref(),
+            Some("Draft saved!"),
+            "{host}"
+        );
+    }
+}
+
+#[test]
+fn interestfor_sees_a_hint_across_style_and_let_in_a_row() {
+    let source = r#"component App:
+  view:
+    column:
+      for label in ["Draft", "Report"] key=label:
+        row:
+          button label testId=label interestfor="tip" aria-describedby="tip"
+          let help = "Save " + label
+          with style(color="red"):
+            text help id="tip" role="tooltip" popover="hint"
+"#;
+    let r = run(hint_plan(source, "ios").unwrap());
+    for label in ["Draft", "Report"] {
+        assert_eq!(
+            prop(&r, label, PropId::AccessibilityHint),
+            Some(format!("Save {label}"))
+        );
+    }
+}
+
+#[test]
+fn interestfor_reports_an_empty_or_stateful_hint_at_the_popover() {
+    let source = r#"type Saved = { ok: bool }
+component App:
+  state on = true
+  view:
+    column:
+      button "Save" interestfor="tip" aria-describedby="tip"
+      box id="tip" role="tooltip" popover="hint":
+        if on:
+          Detail()
+component Detail:
+  state note = "Draft"
+  view:
+    text note
+"#;
+    let mutation = source
+        .replace(
+            "state note = \"Draft\"",
+            "mutation saved as shape Saved\n  action save:\n    send saved = write()",
+        )
+        .replace("text note", "text \"Draft\"");
+    let empty =
+        source.split_once("        if on:").unwrap().0.to_owned() + "        box width=20\n";
+    for (app, reason) in [(source, "note"), (&mutation, "saved"), (&empty, "text")] {
+        let errors = hint_plan(app, "ios").err().expect(reason);
+        assert!(
+            errors.iter().any(|e| e.id == "lower-attr-value"
+                && e.span.line == 7
+                && e.message.contains("interestfor")
+                && e.message.contains(reason)),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn interestfor_does_not_hide_a_repeated_id_in_one_instance() {
+    let source = r#"component App:
+  view:
+    column:
+      button "Save" interestfor="tip" aria-describedby="tip"
+      text "Draft" id="tip" popover="hint"
+      text "Other" id="tip" popover="auto"
+"#;
+    let (plan, warnings) = contract::compile_warned(source);
+    assert_eq!(plan.err().unwrap().id, "lower-attr-value");
+    let lines: Vec<_> = warnings
+        .iter()
+        .filter(|w| w.id == "lower-repeated-id")
+        .map(|w| w.span.line)
+        .collect();
+    assert_eq!(lines, [5, 6]);
+}
+
+#[test]
+fn an_omitted_interestfor_hint_leaves_the_header_first() {
+    let source = r#"routes nav:
+  home "/"
+component App:
+  state saved = false
+  action save:
+    saved = true
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          text "Save the draft" id="tip" popover="hint"
+          header requires="navigation-bar":
+            h1 "Editor"
+            button "Save" press=save -exact-return-presses="default" interestfor="tip" aria-describedby="tip"
+"#;
+    hint_plan(source, "ios").unwrap();
+    let nested = source.replace(
+        r#"text "Save the draft" id="tip" popover="hint""#,
+        "box id=\"tip\" popover=\"hint\":\n            header:\n              h1 \"Save the draft\"",
+    );
+    let report = contract::CompileSession::new().check_path_source_for_target(
+        std::path::Path::new("app.contract"),
+        &nested,
+        Some("ios"),
+    );
+    assert!(
+        report.ok
+            && !report
+                .diagnostics
+                .iter()
+                .any(|d| d.error.id == "lower-header-nested"),
+        "{:?}",
+        report.diagnostics
+    );
+    let earlier = source.replace(
+        "          text",
+        "          text \"Before\"\n          text",
+    );
+    assert!(hint_plan(&earlier, "ios").is_err());
+}
+
+#[test]
+fn an_empty_hint_label_falls_back_to_the_visible_text() {
+    let source = r#"component App:
+  state label = ""
+  action save:
+    label = "Saved"
+  view:
+    column:
+      button "Save" testId="save" press=save aria-describedby="tip"
+      text "Save draft" aria-label=label id="tip" role="tooltip" popover="hint"
+"#;
+    for host in ["ios", "macos", "android"] {
+        let mut r = run(hint_plan(source, host).unwrap());
+        let description = |r: &Runner<NoData>| prop(r, "save", PropId::AccessibilityHint);
+        assert_eq!(description(&r).as_deref(), Some("Save draft"), "{host}");
+        r.dispatch(view_of(&r, "save"), Event::Press).unwrap();
+        assert_eq!(description(&r).as_deref(), Some("Saved"), "{host}");
+    }
+}
+
+#[test]
+fn macos_interestfor_can_show_a_picture_or_a_list_without_a_description() {
+    let source = r#"component App:
+  view:
+    column:
+      button "Save" interestfor="tip"
+      box id="tip" popover="hint":
+        for word in ["Save", "Draft"] key=word:
+          text word
+"#;
+    hint_plan(source, "macos").unwrap();
+    let picture = source.split_once("        for").unwrap().0.to_owned()
+        + "        image \"sf:star\" alt=\"\"\n";
+    hint_plan(&picture, "macos").unwrap();
+    let described = source.replace("button", "button aria-describedby=\"tip\"");
+    let errors = hint_plan(&described, "macos").err().unwrap();
+    assert!(errors
+        .iter()
+        .any(|e| e.message.contains("`for`") && e.message.contains("aria-label")));
+}
+
+#[test]
+fn ios_names_the_hint_that_hide_popover_cannot_close() {
+    let source = r#"component App:
+  action closeIt:
+    hidePopover("tip")
+  view:
+    column:
+      button "Save" interestfor="tip" press=closeIt
+      text "Draft" id="tip" popover="hint"
+"#;
+    let errors = hint_plan(source, "ios").err().unwrap();
+    assert!(errors.iter().any(|e| e.span.line == 7
+        && e.message.contains("hidePopover")
+        && e.message.contains("tip")));
+}

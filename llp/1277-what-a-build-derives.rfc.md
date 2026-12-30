@@ -95,7 +95,7 @@ The others stay at "z", and each can be changed on its own if its price becomes 
 
 ## D4. Read the bounds from the recipe that ships
 
-`core-cost-deciding-hourly` compiles its test with `--config toolchain/device/release.toml`, and the row's paths include `toolchain/device`. Each bound is set again to 5 % above its reading under that recipe, as LLP 1190 C9.1 sets them. The growth laws do not change. The readings are up to 21 % above those recorded for the workspace's profile. An installed app already pays that difference. The test refuses to run when the recipe did not compile it, since the new bounds would hide a slower path in a faster build.
+`core-cost-deciding-hourly` compiles its test with `--config toolchain/device/release.toml`, through the snapshot of `remap-rustc` that the Apple tool publishes for every device build, and the row's paths include `toolchain/device`. Each bound is set again to 5 % above its reading under that recipe, as LLP 1190 C9.1 sets them. The growth laws do not change. The readings are up to 21 % above those recorded for the workspace's profile. An installed app already pays that difference. The test refuses to run when the recipe did not compile it, since the new bounds would hide a slower path in a faster build.
 
 This is what keeps D3 true. When hot code moves to a crate that the recipe compiles for size, a bound fails and names the operation. No crate list has to be reviewed by hand, and no profile has to be stored or kept current.
 
@@ -106,6 +106,10 @@ It adds no check. One hourly row measures the recipe people install instead of o
 ## D5. One sort for every element type
 
 The standard library compiles its sort again for every element type and comparison, at 2 to 12 KB each. `apps/notes` linked 210,880 B of these copies for 65 element types, most of them on paths that sort a few rows. The engine, the layout and the plan sort through `kernel/sort` instead. `exact-core` depends on no crate, so it compiles the same file as a module. The sort has one body, which reaches the elements through an indirect call, and adds two short functions for each type. `collect` into an ordered map or set sorts too, so where the entries are few, `small_map` and `small_set` insert them.
+
+A map or set built directly by insertion needs no sort. Nested row writes,
+sibling positions and scene entry keys use that path so that each iterator
+does not bring its own sort into the product.
 
 The sort is stable. It inserts up to 16 elements in place. It merges a longer slice from the runs already in order, because the engine sorts long lists that have a few rows out of place. That merge makes one allocation of three words for each element.
 

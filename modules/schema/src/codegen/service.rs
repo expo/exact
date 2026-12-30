@@ -90,6 +90,7 @@ pub(super) fn operations(
     enums: &[EnumDecl],
     operations: &[&OperationDecl],
     streams: &[StreamDecl],
+    programs: &[&str],
     out: &mut String,
 ) -> Result<(), String> {
     let streams: BTreeSet<_> = streams.iter().map(|stream| &stream.name).collect();
@@ -118,9 +119,13 @@ pub(super) fn operations(
         "context"
     };
     let fields = fields_parameter(operations);
-    writeln!(out, "}}\nimpl Service for Provider {{\nfn invoke(&mut self, {context}:&Context, method:&str, {fields}:&Fields) -> Result<Json,String> {{\nmatch method {{").unwrap();
+    writeln!(out, "}}\nimpl Service for Provider {{\nfn invoke(&mut self, {context}:&Context, method:&str, {fields}:&_Fields) -> Result<Json,String> {{\nmatch method {{").unwrap();
     for op in operations {
         arguments(host, enums, out, op)?;
+        out.push_str("}; args.validate()?; ");
+        if !programs.is_empty() {
+            writeln!(out, r#"if !{programs:?}.contains(&args.command.as_str()) {{ return Err(format!("process.run does not grant {{}}",args.command)); }}"#).unwrap();
+        }
         let sender = match streams.contains(&op.name) {
             true => ",context.sender()?",
             false => "",
@@ -128,7 +133,7 @@ pub(super) fn operations(
         let name = snake_ident(&op.name);
         writeln!(
             out,
-            "}}; args.validate()?; Operations::{name}(self,context,args{sender}).map(Json::from) }}"
+            "Operations::{name}(self,context,args{sender}).map(Json::from) }}"
         )
         .unwrap();
     }

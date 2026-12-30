@@ -17,6 +17,17 @@ pub(crate) fn phase(action: i32) -> Phase {
     }
 }
 
+/// The modifiers of an Android event's meta state.
+#[cfg(any(test, target_os = "android"))]
+pub(crate) fn modifiers(meta: i32) -> exact_gpu_surface::Modifiers {
+    exact_gpu_surface::Modifiers {
+        shift: meta & 1 != 0,
+        control: meta & 0x1000 != 0,
+        alt: meta & 2 != 0,
+        meta: meta & 0x1_0000 != 0,
+    }
+}
+
 type Ask = Box<dyn Fn() + Send + Sync>;
 
 /// The link of one mounted surface, and the way to ask it for a frame.
@@ -52,6 +63,13 @@ impl Drawn {
     pub fn step(&self, input: exact_gpu_surface::Input<'_>) {
         self.link.step(input);
         self.request_if(true);
+    }
+
+    /// Whether the surface hears the key.
+    pub fn key(&self, key: exact_gpu_surface::Key<'_>) -> bool {
+        let accepted = self.link.key(key);
+        self.request_if(accepted);
+        accepted
     }
 
     #[cfg(feature = "surface-ime")]

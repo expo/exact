@@ -46,12 +46,19 @@ impl Row {
     }
 }
 
+#[cfg(windows)]
+#[path = "files.rs"]
+mod files;
+
 /// How a surface reaches the window that shows it.
 #[repr(C)]
 pub struct Host {
     pub context: *mut c_void,
     /// Asks for a frame, from any thread.
     pub signal: extern "C" fn(*mut c_void),
+    /// Transfers one owned read handle, INVALID_HANDLE_VALUE for a missing grant, or null on other failures.
+    #[cfg(windows)]
+    pub open_file: extern "C" fn(*mut c_void, *const u8, usize) -> *mut c_void,
     /// Gives the context back once no thread of the app can call `signal`.
     pub release: extern "C" fn(*mut c_void),
 }
@@ -125,11 +132,23 @@ fn utf8(bytes: &[u8]) -> Result<&str, String> {
 pub unsafe fn open(rows: &'static [Row], name: *const u8, len: usize, host: Host) -> *mut Session {
     // SAFETY: The caller keeps the name readable.
     let name = unsafe { bytes(name, len) };
+    #[cfg(windows)]
+    let host = Arc::new(host);
+    #[cfg(windows)]
+    let files = host.clone();
     let signal = Arc::new(move || {
         let host = &host;
         (host.signal)(host.context)
     });
-    let opened = guard(|| Canvas::open(rows, utf8(name)?, signal));
+    let link = Link::new(signal.clone());
+    #[cfg(windows)]
+    // SAFETY: The window transfers one owned read handle on success.
+    unsafe {
+        files::install(&link, move |name, len| {
+            (files.open_file)(files.context, name, len)
+        })
+    };
+    let opened = guard(|| Canvas::open_link(rows, utf8(name)?, link, signal));
     let (canvas, error) = match opened {
         Ok(canvas) => (Some(canvas), None),
         Err(why) => (None, Some(why)),
@@ -164,7 +183,7 @@ pub unsafe extern "C" fn exact_linux_surface_pass_v1(
         1 => canvas.post(at, utf8(bytes)?),
         _ => {
             let (code, down) = (utf8(bytes)?, kind == 2);
-            canvas.input(at, Input::Key(Key { code, down }))
+            canvas.input(at, Input::Key(Key::new(code, down)))
         }
     });
 }
@@ -224,6 +243,7 @@ pub unsafe extern "C" fn exact_linux_surface_point_v1(
             precise: flag(4),
             phase,
             momentum: false,
+            modifiers: Modifiers::default(),
         }),
         (2, Some(phase)) => Input::Pinch(Pinch {
             at: place,

@@ -7,6 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+pub mod capture;
+pub mod shader;
+
 pub type Result<T> = std::result::Result<T, String>;
 /// The Rust type, or the world's package, of each canvas surface.
 pub type Rows = BTreeMap<String, String>;

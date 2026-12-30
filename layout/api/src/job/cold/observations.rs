@@ -72,6 +72,14 @@ impl<T: LayoutTree> Asking<'_, T> {
             self.keep_records(root, (layout, serial), base, (records, measured));
         } else {
             self.apply_records(&records, shared, measures);
+            // The next layout of the box cannot keep an earlier run, whose questions these replaced.
+            // Where edits and resizes take turns it can: no edit reads the records before a resize
+            // replaces them, and an incomplete one only sends an edit further up.
+            if let Some(node) = measures.filter(|_| !self.state.deferred.edits.alternate()) {
+                if let Some(obs) = self.state.caches.observation_mut(&node) {
+                    obs.set_left();
+                }
+            }
             records.clear();
             if records.capacity() <= 64 {
                 work.cold_obs.records = records;
@@ -118,6 +126,7 @@ impl<T: LayoutTree> Asking<'_, T> {
         let mut last_parent: Option<(NodeKey, Epoch)> = None;
         let mut gaps = Vec::new();
         let mut lack_height = Vec::new();
+        let mut unmatched = Vec::new();
         // A later run's record of a height takes the place of an earlier one's.
         #[cfg(debug_assertions)]
         let mut heights = crate::no_std_collections::HashMap::new();
@@ -178,6 +187,11 @@ impl<T: LayoutTree> Asking<'_, T> {
                     },
                     orthogonal_flow: space.orthogonal_flow,
                     epoch: info.epoch,
+                    // A row shrinks a box to the least width of its content, which the answer for
+                    // a box of `max-content` does not show.
+                    ignore_preferred_inline_size: rec.parent_solver == Solver::Flex
+                        && !rec.max_content_only
+                        && info.style.size[0] == LengthValue::Keyword(SizeKeyword::MaxContent),
                     max_content_only: rec.max_content_only,
                     ..IntrinsicInput::new(HeightKnown::First)
                 }
@@ -227,8 +241,10 @@ impl<T: LayoutTree> Asking<'_, T> {
                 cache.store(rec.child_solver, CacheKind::Layout, rec.fragment);
             }
             let ineligible = rec.ineligible || matches!(measured, Some((_, None)));
-            if ineligible {
+            if rec.ineligible {
                 gaps.push(rec.parent);
+            } else if ineligible {
+                unmatched.push(rec.child);
             }
             let child_epoch = info.epoch;
             let reads = match ineligible {
@@ -290,6 +306,15 @@ impl<T: LayoutTree> Asking<'_, T> {
             if let Some(obs) = self.state.caches.observation_mut(&node) {
                 if obs.missed == Missed::Nothing {
                     obs.missed = Missed::Height;
+                }
+            }
+        }
+        // A later record of the same pass can have completed one. `Standing` outlives the next run of
+        // the turn, which `Unmatched` does not, and questions of a measuring frame rest on that.
+        for node in unmatched {
+            if let Some(obs) = self.state.caches.observation_mut(&node) {
+                if obs.missed == Missed::Asked {
+                    obs.missed = Missed::Unmatched;
                 }
             }
         }

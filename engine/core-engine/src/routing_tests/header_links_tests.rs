@@ -586,7 +586,8 @@ component App:
                 .row::<exact_scene::TextColour>(id)
                 .map(|(v, _)| (v.light, v.dark));
             if spec.ends_with("Delete") {
-                #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
+                // AppKit gets the pair of the role. Only its drawings keep the role itself.
+                #[cfg(not(any(target_os = "ios", exact_host_appkit, exact_no_scene_colours)))]
                 if turn != 1 {
                     let role = h.scene.row::<exact_scene::ColourRoles>(id).unwrap().0.text;
                     assert_eq!(role, exact_scene::ColourRole::SystemRed);

@@ -30,6 +30,28 @@ impl<E: Carries + crate::Resolved + crate::Provenance> crate::scripts::Door for 
         self.test_live(ticket)
     }
 
+    fn publish(&mut self, ticket: Ticket, read: exact_js_ibex::actor::ActorRead) -> bool {
+        use exact_core_engine::StreamTurn;
+        use exact_js_ibex::actor::ActorRead;
+        let (cap, _) = &self.books.held[&ticket];
+        let event = match read {
+            ActorRead::Open => StreamTurn::ActorRead,
+            ActorRead::Value(bytes) => {
+                let Ok(value) = exact_plan::Value::from_bytes(&bytes) else {
+                    return false;
+                };
+                StreamTurn::Sample(value)
+            }
+            ActorRead::End => StreamTurn::End(None, None),
+        };
+        let verdict = self.engine.test_stream(cap, &event);
+        if matches!(event, StreamTurn::End(..)) && verdict == Verdict::Accepted {
+            self.books.outstanding.remove(&ticket);
+        }
+        self.absorb(Some((ticket, Entry::Stream(ticket, event))));
+        verdict == Verdict::Accepted
+    }
+
     fn epoch(&self) -> u64 {
         self.engine.read_engine().navigation_epoch()
     }
@@ -127,10 +149,22 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         }
         let epoch = self.engine.read_engine().navigation_epoch();
         let reply = match self.actor_calls.remove(&ticket) {
-            // A reset can overtake an answer of the actor, and it fails the call.
-            Some((asked, source)) if asked != epoch => crate::carried::retired(&source),
+            Some((asked, source)) if asked != epoch => {
+                let event = exact_core_engine::StreamTurn::RetryActorRead;
+                if self.engine.test_stream(&held, &event) == Verdict::Accepted {
+                    self.absorb(Some((ticket, Entry::Stream(ticket, event))));
+                    return Verdict::Accepted;
+                }
+                crate::carried::retired(&source)
+            }
             _ => reply,
         };
+        self.name_window_account(ticket, &reply);
+        let changes_account = self.test_work.is_some()
+            && matches!(
+                self.books.held[&ticket].1.url.as_str(),
+                "exactSignIn" | "exactSignOut"
+            );
         let mut saved = None;
         let landed = self
             .engine
@@ -145,8 +179,21 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Ok(verdict) => {
                 self.books.outstanding.remove(&ticket);
                 let reply = saved.expect("admitted reply has no journal record");
+                let answered = matches!(&reply, Reply::Called(Ok(_)));
+                if changes_account {
+                    let source = &self.books.held[&ticket].1.url;
+                    let plan = self.engine.read_engine().plan();
+                    let change = super::account_change(plan, source, &reply);
+                    self.account_change = change.or(self.account_change);
+                }
                 self.absorb(Some((ticket, Entry::Deliver(ticket, Some(reply)))));
                 self.record_test_failure(ticket, verdict);
+                if changes_account {
+                    self.reread_account();
+                }
+                if answered {
+                    self.post_reminder(ticket);
+                }
                 verdict
             }
         }
@@ -156,6 +203,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.deferred = table.before_data.then(Deferred::default);
         self.pending_failures = Some(Ok(Vec::new()));
         self.test_work = Some(std::mem::take(&mut self.work));
+    }
+
+    /// Give the test's credentials the sign-in or sign-out that landed since the last call.
+    pub fn follow_account(&mut self, faults: &Faults) {
+        faults.lock().follow_account(self.account_change.take());
     }
 
     /// Tell the test which deferrals have held a reply.
@@ -207,7 +259,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             self.work.push(work);
         }
         self.subscribe_asked(faults);
-        served | self.serve_stream(&mut faults.lock())
+        let mut table = faults.lock();
+        served | self.serve_stream(&mut table) | self.show_reminder(&mut table)
     }
 
     /// Start the schedules of the streams that the engine asked for, and leave other calls. An
@@ -390,8 +443,12 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     }
 
     pub fn land_released(&mut self, ready: Ready, faults: Option<&Faults>) {
-        if let (Err(why), Some(faults)) = (self.land_held(vec![ready]), faults) {
-            faults.lock().error(why);
+        let landed = self.land_held(vec![ready]);
+        if let Some(faults) = faults {
+            self.follow_account(faults);
+            if let Err(why) = landed {
+                faults.lock().error(why);
+            }
         }
     }
 
@@ -440,6 +497,20 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                     && !self.sends.holds(&self.books.held[t].1)
                     && !self.held_replies.holds(t)
             })
+    }
+
+    /// Whether the session still waits for a call. The carrier does not finish one that it no
+    /// longer waits for, so a reopen of a checkpoint that waits for it asks it again.
+    pub fn awaits(&mut self, epoch: u64, ticket: Ticket) -> bool {
+        let held = self.books.held.get(&ticket);
+        if held.is_none_or(|(_, seen)| seen.capability.generation != epoch) {
+            return false;
+        }
+        let live = self.books.outstanding.contains(&ticket);
+        if !live {
+            self.dispatched_calls.remove(&ticket);
+        }
+        live
     }
 
     /// Deliver only to the verified release the carrier was asked for.

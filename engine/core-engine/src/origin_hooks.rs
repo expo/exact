@@ -126,6 +126,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     pub(super) fn sync_input_frames(&mut self, origin: Option<SlotId>) {
+        if !exact_core_plan::LayoutReads::LINKED {
+            return;
+        }
         self.refresh_input_frames(origin);
         #[cfg(any(exact_point_reads, not(exact_core_product)))]
         self.sync_points();
@@ -175,7 +178,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let reader = session.reader();
         let mut geometry = exact_core_plan::Geometry::default();
-        (geometry.frames, geometry.transformed) = tables.action_frames(|node| {
+        #[cfg(not(exact_core_product))]
+        let page = view.measured.as_ref().map_or([0.; 2], |m| m.page);
+        #[cfg(exact_core_product)]
+        let page = [0_f32; 2];
+        #[cfg(not(any(exact_native, exact_core_product)))]
+        let poses = {
+            #[cfg(exact_engine_development)]
+            let authored = _inspect.dev.as_ref().is_some_and(|dev| dev.authored);
+            #[cfg(not(exact_engine_development))]
+            let authored = false;
+            point_reads::DRAWS_POSES || authored
+        };
+        const LAYERS: bool = cfg!(any(exact_point_reads, not(exact_core_product)));
+        let read = |node: &exact_scene::Node| {
             let row = reader.get(reader.resolve(node.node)?)?;
             let name = row
                 .properties
@@ -218,8 +234,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     .fields
                     .insert(id.clone(), [node.node, node.generation]);
             }
-            Some((row.id, row.layout.and_then(|l| l.parent), name, travel))
-        });
+            Some(exact_scene::Mounted {
+                key: row.id,
+                parent: row.layout.and_then(|l| l.parent),
+                name,
+                travel,
+                #[cfg(any(exact_point_reads, not(exact_core_product)))]
+                stand: view.stand(node, &row),
+                #[cfg(not(any(exact_point_reads, not(exact_core_product))))]
+                stand: exact_scene::Stand::Parent,
+                #[cfg(not(any(exact_native, exact_core_product)))]
+                pose: poses
+                    .then(|| terminal_motion::pose(session, view, node, &row))
+                    .flatten(),
+            })
+        };
+        (geometry.frames, geometry.transformed) =
+            tables.action_frames::<LAYERS, _>(page.map(f64::from), read);
         #[cfg(any(exact_range_frames, not(exact_core_product)))]
         {
             geometry.ranges = view.measured.as_ref().and_then(|m| m.ranges.clone());
@@ -238,13 +269,35 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         view: &PublicationState<SELECT>,
         session: &Session<DATA, SELECT>,
         node: u32,
+        current: u32,
         release: exact_engine_api::MouseRelease,
     ) -> Value {
         let [x, y] = release.client.map(f64::from);
-        let offset = Self::release_offset(view, session, node, release);
+        let target_offset = Self::release_offset(view, session, node, release);
+        // The painted border belongs to the target. An ancestor has its own padding box.
+        let offset = if current == node {
+            target_offset
+        } else {
+            Self::release_offset(
+                view,
+                session,
+                current,
+                exact_engine_api::MouseRelease {
+                    border: None,
+                    ..release
+                },
+            )
+        };
         let record =
             exact_core_plan::mouse_record(release.modifiers, x, y, release.detail.into(), offset);
-        Self::press_facts(view, session, node, release.modifiers, Some(offset), record)
+        Self::press_facts(
+            view,
+            session,
+            node,
+            release.modifiers,
+            Some(target_offset),
+            record,
+        )
     }
 
     /// Adds the fields that this app reads to the record of a press with a pointer. `at` is
@@ -260,7 +313,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !exact_core_plan::EVENT_FACTS {
             return record;
         }
-        let [left, top] = view.scene.snapshot().padding_edge(node);
+        let [left, top] = Self::padding_edge(view, session, node);
         let point = at.map(|[x, y]| [x + left, y + top]);
         match Self::event_target(view, session, node, point) {
             Some(inner) => {
@@ -289,6 +342,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         slot(inner).or_else(|| slot(node))
     }
 
+    /// The padding edge of an element in its border box. Native widgets take their borders from the
+    /// styles, so the scene of their window has no paint to read.
+    fn padding_edge(
+        view: &PublicationState<SELECT>,
+        session: &Session<DATA, SELECT>,
+        node: u32,
+    ) -> [f64; 2] {
+        if cfg!(feature = "placed-boxes") {
+            let id = view.numbers.resolve(&session.reader(), node);
+            let row = id.and_then(|id| session.core().reader_extended(id));
+            let [top, _, _, left] = row.map_or([0; 4], |row| row.border.widths);
+            return [left, top].map(|width| f32::from_bits(width).into());
+        }
+        view.scene.snapshot().padding_edge(node)
+    }
+
     /// The place of a pointer in the padding box of an element.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub(super) fn release_offset(
@@ -297,13 +366,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         node: u32,
         release: exact_engine_api::MouseRelease,
     ) -> [f64; 2] {
-        let scene = view.scene.snapshot();
         if let Some([u, v]) = release.border {
-            let [left, top] = scene.padding_edge(node);
+            let [left, top] = Self::padding_edge(view, session, node);
             [f64::from(u) - left, f64::from(v) - top]
         } else {
             let reader = session.reader();
-            scene
+            view.scene
+                .snapshot()
                 .press_offset(node, release.client.map(f64::from), |port| {
                     view.numbers
                         .resolve(&reader, port)

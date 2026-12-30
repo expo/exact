@@ -116,7 +116,8 @@ fn a_proxy_far_above_earlier_readings_passes_and_remains_in_the_result() {
             "ledger": {(ledger::UNOWNED): 1},
         });
     }
-    check(&mut evidence, &["hello", "reference"]).unwrap();
+    let files = LINKED.map(|name| (name.to_owned(), String::new())).into();
+    check_with_sources(&mut evidence, &["hello", "reference"], &files).unwrap();
     assert_eq!(evidence["ratchets"]["pass"], true);
     let outcome = crate::qualification_outcome(evidence, vec![]);
     assert!(outcome.findings.is_empty());

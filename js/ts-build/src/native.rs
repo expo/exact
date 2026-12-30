@@ -6,8 +6,24 @@ use std::io;
 #[derive(Clone, Copy, PartialEq, Serialize)]
 pub(super) enum Publication {
     Shared,
+    SharedActor,
     Actor,
     Stateless,
+}
+
+impl Publication {
+    pub(super) fn confined(self) -> bool {
+        matches!(self, Self::Actor | Self::Stateless)
+    }
+
+    pub(super) fn actor(self) -> bool {
+        matches!(self, Self::Actor | Self::SharedActor)
+    }
+}
+
+/// A session actor and the other sources of its app share one native artifact.
+pub fn actor_product(req: &BuildRequest<'_>, env: &PublicEnv) -> Result<Product, BuildError> {
+    product(req, env, Publication::Actor, None, None)
 }
 
 /// Omit ESM when admission relies on the native carrier.
@@ -37,7 +53,7 @@ pub fn native_product(
 
 fn raw_publication(actor: bool) -> Publication {
     if actor {
-        Publication::Actor
+        Publication::SharedActor
     } else {
         Publication::Shared
     }
@@ -77,7 +93,7 @@ pub(super) fn product(
             &snapshot,
             publication,
         )?;
-        let actor = publication == Publication::Actor;
+        let actor = publication.actor();
         if b.fetch.as_ref().is_some_and(|lines| {
             lines.is_empty() || exact_grants::GrantSet::parse(&lines.join("\n")).is_err()
         }) {
@@ -105,9 +121,12 @@ pub(super) fn product(
             exact_js_admit::check_actor_globals(&b.bundle_mjs)
                 .map_err(|why| BuildError::new("contract-ts-admission", why))?;
         }
-        let bytes = match kept {
-            Some(reserved) => crate::compile_with_reservations(&b, reserved)?,
-            None => compile_to_ibc(&b)?,
+        let bytes = if actor {
+            compile_ibc(&b, &Default::default(), true)?
+        } else if let Some(reserved) = kept {
+            compile_with_reservations(&b, reserved)?
+        } else {
+            compile_to_ibc(&b)?
         };
         let manifest = if let Some(map) = map {
             let stage = snapshot.path();
@@ -196,8 +215,8 @@ fn key(
     ] {
         file(&mut h, &path)?;
     }
-    let dir = tools.checker.parent().ok_or(io::ErrorKind::NotFound)?;
-    for path in children(dir)? {
+    let library = check::library_dir(&tools.checker);
+    for path in library.map(children).transpose()?.unwrap_or_default() {
         if path
             .file_name()
             .and_then(|n| n.to_str())

@@ -67,19 +67,18 @@ impl Service for Provider {
                 let started = STARTED.lock().unwrap().take().unwrap();
                 started.send(()).unwrap();
                 self.started = Some(started);
-                context.later(|cancelled| {
-                    while !cancelled() {
-                        std::thread::yield_now();
-                    }
-                    Err("stopped".into())
-                })
+                while !context.cancelled() {
+                    std::thread::yield_now();
+                }
+                Err("stopped".into())
             }
             "list" => Ok(vec![Some(self.calls.to_string()), None].into()),
             "infinite" => Ok(f64::INFINITY.into()),
             "later" => {
                 let caller = std::thread::current().id();
                 context.later(move |cancelled| {
-                    Ok((!cancelled() && std::thread::current().id() == caller).into())
+                    let moved = std::thread::current().id() != caller;
+                    Ok((!cancelled() && moved == cfg!(target_os = "macos")).into())
                 })
             }
             "later panic" => context.later(|_| panic!("a call's bug")),
@@ -206,7 +205,7 @@ module:
     fs::write(dir.join("rust/lib.rs"), provider).unwrap();
     let schema = local::interface(app, &format!("local/{name}")).unwrap();
     let inputs = local::rust::inputs(&dir).unwrap();
-    Library::new(&schema, Target::Ios, dir.join("rust"), inputs).unwrap()
+    Library::new(&schema, Target::Ios, dir.join("rust"), inputs, &[]).unwrap()
 }
 
 #[test]
@@ -221,7 +220,8 @@ fn an_unsupported_declaration_points_to_a_swift_provider_of_the_host() {
     .unwrap();
     let schema = local::interface(app.path(), "local/meter").unwrap();
     for (host, folder) in [(Target::Ios, "ios/"), (Target::Macos, "macos/")] {
-        let Err(error) = Library::new(&schema, host, module.join("rust"), BTreeSet::new()) else {
+        let Err(error) = Library::new(&schema, host, module.join("rust"), BTreeSet::new(), &[])
+        else {
             panic!("a Rust provider accepted a published value");
         };
         for part in ["published values", "local/meter", "Swift", folder] {
@@ -491,7 +491,7 @@ rustflags = [\"-Cpanic=abort\"]
         let library = library_with_streams(app, name, &source, name == "first");
         let (archive, libraries) = library.archive(module, app, target, "13.0").unwrap();
         let object = app.join(name).with_extension("o");
-        isolate(&archive, target, "13.0", module, &object, name == "first").unwrap();
+        isolate(&archive, target, "13.0", &library.calls(module), &object).unwrap();
         // The app's own Rust core brings a third standard library.
         let core = ["-u", UNWINDER, "-exported_symbol", UNWINDER];
         world::prelink(&archive, target, Some("13.0"), &core, &app.join("core.o")).unwrap();
@@ -847,6 +847,134 @@ component App:
 "#,
     )
     .unwrap();
+    build_probe(app, host, SWIFT_HOST)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links and runs the installed process module through Swift"]
+fn mac_process_checks_the_program_before_calls_and_streams() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    for (name, text) in local::install::files("process").unwrap() {
+        let path = app.join("modules/process").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    write(
+        app,
+        &[
+            (
+                "app.json",
+                r#"{"app":{"id":"org.example.site","name":"Site"},"packages":["local/process"],"grants":["process.run git node echo sh"]}"#,
+            ),
+            (
+                "app.contract",
+                include_str!(
+                    "../../../../../modules/schema/src/local/install/process/build.contract"
+                ),
+            ),
+        ],
+    );
+    let source = r##"
+import Foundation
+import ExactModules
+import ExactAppModules
+
+extension ExactSDKHost: ModuleServiceLifetime {}
+
+@main @MainActor struct Host {
+  static func main() async throws {
+    alarm(30)
+    let owner = NSObject()
+    let host = AppModuleHost.owned(by: owner)
+    let (events, output) = AsyncStream<String>.makeStream()
+    var lines = events.makeAsyncIterator()
+    @MainActor func expect(_ text: String) async {
+      FileHandle.standardError.write(Data("Waiting for \(text)\n".utf8))
+      let got = await lines.next()
+      precondition(got == text, "expected \(text), got \(String(describing: got))")
+    }
+    @MainActor func invoke(_ id: UInt64, _ method: String, _ command: String,
+                           _ fields: [String: Any]) async throws -> Data {
+      let context = CallContext(sessionId: 1, generation: 1, owner: 1, requestId: id,
+        origin: .app, userActivation: false, foreground: true)
+      var args = fields
+      args["command"] = command
+      if method == "start" || method == "run" {
+        args["cwd"] = NSNull()
+        args["env"] = NSNull()
+        if method == "start" && args["input"] == nil { args["input"] = NSNull() }
+      }
+      let input = try JSONSerialization.data(withJSONObject: args)
+      return try await invokeAppModule(host, "local/process." + method, context, input) { data in
+        let line = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+        output.yield("\(id) \(line["stream"] as! String) \(line["text"] as! String)")
+        return true
+      }
+    }
+    let echo = ["args": ["one", "two"]]
+    let result = try await invoke(1, "run", "echo", echo)
+    let value = try JSONSerialization.jsonObject(with: result) as! [String: Any]
+    precondition(value["stdout"] as? String == "one two\n")
+
+    // The first line proves that the writer has reached the pipe. Leave the rest unread.
+    let slow = Task {
+      try await invoke(2, "start", "sh",
+        ["args": ["-c", "echo ready; read first; echo $first; exec sleep 60"], "input": "slow"])
+    }
+    await expect("2 stdout ready")
+    let writer = Task {
+      try await invoke(3, "writeInput", "sh",
+        ["input": "slow", "text": "writing\n" + String(repeating: "x", count: 1 << 20)])
+    }
+    await expect("2 stdout writing")
+    let fast = Task {
+      try await invoke(4, "start", "sh", ["args": ["-c", "echo ready; exec cat"], "input": "fast"])
+    }
+    await expect("4 stdout ready")
+    let write = ["input": "fast", "text": "hello\n"]
+    let close = ["input": "fast"]
+    let denied: [(String, [String: Any])] = [
+      ("run", echo), ("start", echo), ("writeInput", write), ("closeInput", close)
+    ]
+    for (index, call) in denied.enumerated() {
+      do {
+        _ = try await invoke(UInt64(index + 5), call.0, "/bin/echo", call.1)
+        fatalError("ungranted path accepted for \(call.0)")
+      } catch ModuleCallError.declaredRefusal(let reason) {
+        precondition(reason.contains("process.run"), reason)
+      }
+    }
+    let written = try await invoke(9, "writeInput", "sh", write)
+    precondition(written == Data("true".utf8))
+    _ = try await invoke(10, "closeInput", "sh", close)
+    await expect("4 stdout hello")
+    await expect("4 exit 0")
+    _ = try await fast.value
+    writer.cancel()
+    do {
+      _ = try await writer.value
+      fatalError("the full pipe accepted the write")
+    } catch ModuleCallError.declaredRefusal(let reason) {
+      precondition(reason.contains("cancelled"), reason)
+    }
+    slow.cancel()
+    _ = await slow.result
+    print("passed")
+  }
+}
+"##;
+    let probe = build_probe(app, Target::Macos, source);
+    assert_eq!(
+        crate::run(probe.to_str().unwrap(), &[]).unwrap().trim(),
+        "passed"
+    );
+}
+
+#[cfg(target_os = "macos")]
+fn build_probe(app: &Path, host: Target, source: &str) -> PathBuf {
+    let entry = app.join("app.contract");
     let plan = contract::compile_path(&entry).unwrap();
     let mac = host == Target::Macos;
     let packages = super::super::local::check(&plan, app, host).ok().unwrap();
@@ -889,7 +1017,7 @@ component App:
     }
     let probe = public.join("Probe");
     let main = public.join("Host.swift");
-    let mut source = SWIFT_HOST.to_owned();
+    let mut source = source.to_owned();
     if mac && packages.rust_streams() {
         source.push_str(super::super::calls::FINISH_MAC_STREAMS);
     }
@@ -1195,9 +1323,8 @@ static OPEN: extern \"C\" fn() = open;
         &archive,
         target,
         "13.0",
-        "LocalNotes",
+        &library.calls("LocalNotes"),
         &app.join("notes.o"),
-        false,
     )
     .unwrap();
     let mut args = strings(&["clang", "-Wl,-dead_strip", "-o", &path("host")]);
@@ -1239,4 +1366,36 @@ fn a_rust_provider_cannot_handle_launch_or_spotlight() {
         let error = super::super::local::ios(&plan, app.path()).err().unwrap();
         assert_eq!(error, expected);
     }
+}
+
+#[test]
+fn a_reader_takes_pictures_from_a_swift_provider_on_the_mac() {
+    let app = tempfile::tempdir().unwrap();
+    write(
+        app.path(),
+        &[
+            (
+                "app.json",
+                r#"{"app":{"name":"Book","id":"org.example.book"},"packages":["local/notes"]}"#,
+            ),
+            (
+                "app.contract",
+                "use picture from \"local/notes\"\n\ncomponent App:\n  view:\n    iframe \"data:text/html,Book\" sandbox=\"\" fetch=picture()\n",
+            ),
+            (
+                "modules/notes/module.contract",
+                "type Picture = { type: string, body: bytes }\nmodule:\n  async picture(entry: string) -> Picture\n",
+            ),
+            ("modules/notes/rust/lib.rs", PROVIDER),
+        ],
+    );
+    let plan = contract::compile_path(&app.path().join("app.contract")).unwrap();
+    let error = super::super::local::macos(&plan, app.path()).err().unwrap();
+    assert_eq!(error, "Use a Swift provider for `fetch=` in local/notes.");
+    let refusals = crate::admit_ios_plan(&plan, app.path(), false).unwrap_err();
+    let remedy = "Put the pictures into the page as data: addresses on this host";
+    assert!(
+        refusals.iter().any(|r| r.message.contains(remedy)),
+        "{refusals:?}"
+    );
 }

@@ -104,7 +104,8 @@ final class SessionView: UIView {
   func nativeSearchField(_: UIView) -> Bool { false }
   func frameView(_ view: UIView, _ frame: CGRect) { view.frame = frame }
   func frameLayer(_ layer: CALayer, _ frame: CGRect) { layer.frame = frame }
-  func applyPaintOrder(_: UInt32, _: Snapshot) {}
+  var ordered: UInt32?
+  func applyPaintOrder(_ id: UInt32, _: Snapshot) { ordered = id }
   func locateScrollInset(_: UInt32, under _: UIView) {}
   func paintChildren(_ id: UInt32, in snapshot: Snapshot) -> [UInt32] { snapshot.children(id) }
   func placeLayer(_ layer: CALayer, below other: CALayer, in parent: CALayer) {
@@ -128,6 +129,28 @@ func groupedPaint(_: SessionView, _: UInt32) -> Bool { false }
 @main
 struct ArrangementChecks {
   @MainActor static func main() {
+    do {
+      let host = SessionView()
+      host.snapshot = Snapshot()
+      let target = UIView()
+      host.views[10] = target
+      let paint = CALayer()
+      paint.addSublayer(target.layer)
+      host.layers[11] = paint
+      var views = [ObjectIdentifier: UIView]()
+      var layers = [ObjectIdentifier: CALayer]()
+      func mount() -> UIView? {
+        host.mount(
+          11, ordering: true, tail: false, framing: true, lastView: &views, lastLayer: &layers)
+      }
+      precondition(mount() == nil && paint.superlayer == nil)
+      let view = UIView()
+      host.views[11] = view
+      precondition(mount() === target && view.superview === target && host.ordered == 11)
+      precondition(paint.frame == .zero)
+      target.layer.removeFromSuperlayer()
+      precondition(mount() === target && paint.superlayer === target.layer)
+    }
     let prefix = "navigation-bar\0"
     let options = ArrangementSettings.decode(
       prefix + #"{"vertical-bar":"disabled","vertical-bar-compression":"prefers-tab-bar"}"#,

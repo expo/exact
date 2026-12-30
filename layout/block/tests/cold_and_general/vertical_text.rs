@@ -369,6 +369,55 @@ fn a_grid_at_its_maximum_wraps_vertical_text_in_its_items() {
     }
 }
 
+/// They do so too where another height leaves every width as it is: around text of a given width in
+/// a grid, text at its maximum width, or a column that wraps. They keep their height if the item is
+/// not asked for that width. The boxes are Chromium's.
+#[test]
+fn a_grid_at_its_maximum_shrinks_its_rows_where_no_width_changes() {
+    let item = |display| {
+        let mut item = style(display);
+        item.min_size[1] = px(30.);
+        item
+    };
+    let of_width = |width| vertical(|words| words.size[1] = px(width));
+    let mut given_column = item(Display::Grid);
+    given_column.grid.columns = vec![GridTrackSize::Length(px(40.))];
+    let mut wrapping = column();
+    wrapping.flex_wrap = FlexWrap::Wrap;
+    wrapping.max_size[0] = px(30.);
+    let mut part = style(Display::Block);
+    part.size = [px(20.), px(50.)];
+    let parts = [0., 20., 40.].map(|x| [x, 0., 20., 50.]);
+    let limited = vertical(|words| words.max_size[1] = px(16.));
+    let of_height = || vertical(|words| words.size = [px(80.), px(30.)]);
+    let cases = [
+        (item(Display::Grid), of_width(20.), 60., [20., 60.], &[][..]),
+        (given_column, of_width(20.), 200., [20., 200.], &[]),
+        (item(Display::Grid), of_height(), 60., [30., 80.], &[]),
+        (item(Display::Block), of_height(), 80., [30., 80.], &[]),
+        (item(Display::Block), limited, 60., [16., 60.], &[]),
+        (item(Display::Block), of_width(30.), 200., [30., 200.], &[]),
+        (
+            item(Display::Flex),
+            node(wrapping, parts.map(|_| node(part.clone(), vec![])).into()),
+            60.,
+            [30., 60.],
+            &parts,
+        ),
+    ];
+    for (item, content, height, [width, content_height], inside) in cases {
+        let mut grid = style(Display::Grid);
+        grid.max_size[1] = px(60.);
+        let page = node(grid, vec![node(item, vec![content])]);
+        let boxes = [
+            [0., 0., 320., 60.],
+            [0., 0., 320., height],
+            [0., 0., width, content_height],
+        ];
+        assert_boxes(page, &[&boxes, inside].concat());
+    }
+}
+
 /// A percentage can make an item lower than what is in it. Its text wraps in that height, whether
 /// the grid has a maximum, a height or neither. The boxes are Chromium's.
 #[test]
@@ -401,5 +450,57 @@ fn a_percentage_height_wraps_vertical_text_in_an_item() {
             ];
             assert_boxes(page, &boxes);
         }
+    }
+}
+
+/// The content of a stretched box with a ratio is measured at the height that its row gives it. In
+/// that height of 40px the text needs 80px, which is the least width of the box unless it has a
+/// minimum of its own. The boxes are Chromium's.
+#[test]
+fn a_row_gives_vertical_text_in_a_box_with_a_ratio_its_height() {
+    type Change = fn(&mut BoxStyle);
+    let cases: [(f32, Change, [f32; 2], [f32; 2], [f32; 2]); 6] = [
+        (1., |_| {}, [80., 80.], [80., 80.], [48., 80.]),
+        (0.5, |_| {}, [80., 160.], [80., 160.], [32., 160.]),
+        (
+            1.,
+            |s| s.min_size[1] = px(0.),
+            [80., 80.],
+            [80., 80.],
+            [48., 80.],
+        ),
+        (
+            1.,
+            |s| s.min_size[0] = px(0.),
+            [40., 40.],
+            [40., 40.],
+            [80., 40.],
+        ),
+        (
+            1.,
+            |s| s.align_self = AlignSelf::Start,
+            [16., 40.],
+            [16., 40.],
+            [80., 40.],
+        ),
+        (
+            1.,
+            |s| s.grid_item.justify_self = GridAlignment::Standard(AlignSelf::Start),
+            [80., 40.],
+            [40., 40.],
+            [80., 40.],
+        ),
+    ];
+    for (ratio, change, grid, tile, words) in cases {
+        let mut style_of = style(Display::Block);
+        style_of.aspect_ratio = Some(AspectRatio::new(ratio, 1.));
+        change(&mut style_of);
+        let item = node(style_of, vec![vertical(|_| {})]);
+        let page = node(
+            style(Display::Flex),
+            vec![node(style(Display::Grid), vec![item])],
+        );
+        let boxes = [[320., grid[1]], grid, tile, words].map(|[w, h]| [0., 0., w, h]);
+        assert_boxes(page, &boxes);
     }
 }

@@ -68,6 +68,11 @@ pub struct Members {
 }
 
 impl Members {
+    /// Whether the component's other files give it a prop or a member `name`.
+    pub fn binds(&self, name: &str) -> bool {
+        self.props.iter().any(|prop| prop == name) || self.outer.iter().any(|(n, _)| n == name)
+    }
+
     pub(crate) fn outer_names(&self, actions: bool) -> impl Iterator<Item = String> + '_ {
         self.outer
             .iter()

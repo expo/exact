@@ -4,6 +4,13 @@ use exact_windows_api::{admit, decode, describe, encode, keeps, App, Art, Runner
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+#[path = "admit/events.rs"]
+mod events;
+#[path = "admit/fields.rs"]
+mod fields;
+#[path = "admit/motion.rs"]
+mod motion;
+
 fn plan(source: &str) -> Plan {
     contract::compile(source).unwrap_or_else(|e| panic!("{e}\n{source}"))
 }
@@ -33,6 +40,26 @@ fn hello() -> (exact_windows_api::App, Plan) {
         Err(errors) => panic!("{}", contract::format_compile_errors(&errors)),
     };
     (describe(&root, false).unwrap(), plan)
+}
+
+/// Only a compile for Windows judged that no request of Windows needs the page's server.
+#[test]
+fn a_plan_for_windows_can_keep_a_path_of_the_web_page() {
+    let mut p = plan(
+        r#"type Page = { platform: string }
+source items() -> string:
+  origin serving
+  url "/items"
+component App:
+  resource page = exactPage() as shape Page
+  resource value = items() when page.platform == "web" as shape string else empty()
+  view:
+    text value
+"#,
+    );
+    assert!(refused(&p).contains("Windows cannot send `GET /items`"));
+    p.bind_page_target("windows").unwrap();
+    assert_eq!(refused(&p), "");
 }
 
 #[test]
@@ -65,7 +92,11 @@ fn seeded_a_textarea_accepts_rows() {
 
 #[test]
 fn a_text_app_uses_the_smallest_program() {
-    assert_eq!(admit(&hello().1, &hello().0).unwrap(), Runner::Plain);
+    let (mut app, plan) = hello();
+    assert_eq!(admit(&plan, &app).unwrap(), Runner::Plain);
+    // The program that is compiled for such an app is the standard one with the renderer.
+    app.uniform = true;
+    assert_eq!(admit(&plan, &app).unwrap(), Runner::Standard);
 }
 
 /// The plain program never asks Windows for the person's languages.
@@ -293,6 +324,10 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
             r#"image "symbol:play-fill" -exact-symbol-effect="replace""#,
             "Remove `-exact-symbol-effect`",
         ),
+        (
+            r#"image "symbol:star" -exact-symbol-scale="small""#,
+            "Remove `-exact-symbol-scale`",
+        ),
         ("text \"Photo\" rotate=5", "Remove `rotate`"),
         (
             "row -exact-max-text-size=\"xxx-large\"",
@@ -476,7 +511,7 @@ fn a_pinch_is_refused_with_what_windows_has() {
 #[test]
 fn local_traits_are_refused_with_alternatives() {
     let why = refused(&plan(
-        r#"type Box = { horizontalSizeClass: string?, verticalSizeClass: string?, tabAccessoryEnvironment: string? }
+        r#"type Box = { horizontalSizeClass: string?, verticalSizeClass: string?, tabAccessoryEnvironment: string?, isTabBarShowingSections: bool? }
 component App
   resource box = exactGeometry("review") as shape Box
   view
@@ -488,6 +523,8 @@ component App
         "horizontalSizeClass",
         "verticalSizeClass",
         "tabAccessoryEnvironment",
+        "isTabBarShowingSections",
+        "page shortcuts",
         "both placements",
         "exactViewport()",
     ] {
@@ -521,7 +558,7 @@ component App:
     extra.types[port.0 as usize].fields.len = 2;
     assert!(refused(&extra).contains("exactGeometry"));
     let mixed = source.replace("scroll: Port?", "scroll: Port?, available: bool");
-    assert!(refused(&plan(&mixed)).contains("exactGeometry"));
+    assert!(refused(&plan(&mixed)).contains("only `scroll.visibleKeys`"));
 }
 
 #[test]
@@ -597,6 +634,8 @@ fn seeded_an_iframe_shows_a_web_page_that_the_app_names() {
         r#""https://example.com/a?b#c" sandbox="allow-scripts" load=hear("loaded")"#,
         r#""https://example.com" sandbox="" navigate=went currententrychange=went navigatesuccess=went navigateerror=went"#,
         r#"src=(first ? "https://example.com/a" : "https://example.com/b") sandbox="""#,
+        r#""data:text/html,A" sandbox="" navigate=went"#,
+        r#""data:text/html,A" sandbox="" navigate=stays"#,
     ] {
         packed(frame).unwrap_or_else(|e| panic!("{frame}: {e}"));
     }
@@ -631,8 +670,8 @@ fn seeded_an_iframe_shows_a_web_page_that_the_app_names() {
             "reports `navigateerror=` only of a web page",
         ),
         (
-            r#""data:text/html,A" sandbox="" navigate=went"#,
-            "reports `navigate=` only of a web page",
+            r#""data:text/html,A" sandbox="" currententrychange=went"#,
+            "reports `currententrychange=` only of a web page",
         ),
     ] {
         let found = packed(frame).unwrap_err();
@@ -809,7 +848,14 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
         let page = format!("component App:\n  action go:\n    {call}\n  view:\n    button press=go id=\"a\":\n      text \"Go\"\n");
         admit(&plan(&page), &App::default()).unwrap()
     };
-    assert_eq!(runner("focus(\"a\")"), Runner::Plain);
+    for call in [
+        "focus(\"a\")",
+        "scrollBy(0, 40)",
+        "scrollBy(\"a\", 0, 40)",
+        "let m = scrollMetrics(\"a\")",
+    ] {
+        assert_eq!(runner(call), Runner::Plain, "{call}");
+    }
     for call in [
         "blur()",
         "focus()",
@@ -1126,6 +1172,20 @@ fn a_canvas_needs_its_own_drawer() {
     let canvas = view(r#"canvas surface=meter() width=320 height=200 aria-label="Surface""#);
     assert_eq!(admit(&canvas, &app).unwrap(), Runner::Standard);
     assert!(refused(&canvas).contains("meter"));
+    let keyboard = |mode| {
+        let page = plan(&format!(
+            r#"component App:
+  state typing = false
+  view:
+    canvas surface=meter() inputmode=(typing ? "{mode}" : "none") aria-label="Meter"
+"#
+        ));
+        admit(&page, &app)
+    };
+    assert_eq!(keyboard("text").unwrap(), Runner::Standard);
+    let errors = keyboard("email").unwrap_err();
+    assert!(errors.iter().any(|r| r.message.contains("inputmode")));
+    assert!(refused(&view(r#"view inputmode="text""#)).contains("InputMode"));
     let canvas = plan(
         r#"component App:
   state failure = ""
@@ -1385,66 +1445,18 @@ fn only_an_app_with_a_stream_needs_the_streams_program() {
 }
 
 #[test]
-fn field_range_in_an_action() {
-    for tag in ["textarea", "input"] {
-        let source = format!(
-            r#"component App:
-  state draft = "😀猫B"
-  action choose:
-    focus("draft")
-    setSelectionRange("draft", 2, 3)
-  view:
-    column:
-      {tag} id="draft" bind=draft aria-label="Draft"
-      button "Select word" press=choose
-"#
-        );
-        assert_eq!(
-            admit(&plan(&source), &App::default()).unwrap(),
-            Runner::Standard
-        );
-        let answer = source.replace("2, 3)", "2, 3, then=selected)\n  action selected(outcome: string, start: number, end: number):\n    draft = outcome");
-        let refusal = refused(&plan(&answer));
-        assert!(
-            refusal.contains("setSelectionRange") && refusal.contains("then="),
-            "{refusal}"
-        );
-    }
-}
-
-#[test]
-fn a_password_cannot_start_a_composition() {
-    let field = plan(
-        r#"component App:
-  state count = 0
-  action begin(value: string):
-    count = count + 1
-  view:
-    input type="password" compositionstart=begin aria-label="Secret"
-"#,
-    );
-    let message = refused(&field);
-    assert!(
-        message.contains("compositionstart") && message.contains("password"),
-        "{message}"
-    );
-}
-
-#[test]
-fn a_range_needs_a_field() {
-    let page = plan(
-        r#"component App:
-  action choose:
-    setSelectionRange("draft", 2, 3)
-  view:
-    button "Select word" press=choose
-"#,
-    );
-    let message = refused(&page);
-    assert!(
-        message.contains("setSelectionRange") && message.contains("input"),
-        "{message}"
-    );
+fn a_picture_source_sends_its_header() {
+    let photo = |shape: &str, value: &str| {
+        plan(&format!(
+            "source thumb(token: string) -> {shape}:\n  url \"https://photos.example/a\"\n  header \"Authorization\" \"{value}\"\ncomponent App:\n  resource picture = thumb(\"t\")\n  view:\n    text \"Photo\"\n"
+        ))
+    };
+    let (app, _) = hello();
+    let image = photo("Image", "Bearer {token}");
+    assert_eq!(admit(&image, &app).unwrap(), Runner::Standard);
+    assert!(refused(&photo("string", "Bearer {token}")).contains("Windows cannot send"));
+    let secret = photo("Image", "Bearer {secret:token}");
+    assert!(admit(&secret, &app).is_err());
 }
 
 #[test]

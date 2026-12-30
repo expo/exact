@@ -1,4 +1,5 @@
 use super::*;
+use crate::host::reveal::Edge;
 use exact_engine_api::ScrollPosition;
 use unicode_segmentation::GraphemeCursor;
 
@@ -194,6 +195,14 @@ fn word(text: &str, i: usize) -> (usize, usize) {
 }
 
 impl Control {
+    // This display does not scroll sideways. Leftward content starts at its right end.
+    pub(in crate::desktop) fn content_left(&self, left: i32) -> i32 {
+        match &self.port {
+            Some(port) if port.leftward => left - (port.extent.0 - self.rect.w).max(0),
+            _ => left,
+        }
+    }
+
     pub(super) fn interactive(&self) -> bool {
         matches!(self.kind, Kind::Button | Kind::Field | Kind::Pressable)
     }
@@ -267,21 +276,27 @@ impl Model {
         // A button that survives a change of page or tab keeps the keyboard.
         let focused = self.focused;
         self.focused = self.focused.and_then(|hit| match hit {
-            Hit::Control(t) => controls
-                .iter()
-                .find(|c| {
+            Hit::Control(t) => {
+                let kept = controls.iter().find(|c| {
                     (c.target.node, c.target.generation) == (t.node, t.generation)
                         && c.enabled
                         && (c.target == t || c.kind != Kind::Field)
-                })
-                .or_else(|| {
+                });
+                let survivor = kept.or_else(|| {
                     // Content that closes gives the focus to the button that opens it again.
                     let opener = self.frame.folded.get(&t.node)?;
                     controls
                         .iter()
                         .find(|c| c.target.node == *opener && c.enabled)
-                })
-                .map(|c| Hit::Control(c.target)),
+                });
+                let recover = survivor.is_none_or(|c| c.hidden)
+                    && recovery::allowed(self.window_active, &self.frame.aim, controls);
+                recover
+                    .then(|| recovery::direct(&old.controls, t, controls))
+                    .flatten()
+                    .or(survivor.map(|c| c.target))
+                    .map(Hit::Control)
+            }
             hit => Some(hit).filter(retained),
         });
         for c in controls {
@@ -344,7 +359,19 @@ impl Model {
         if let Some(Hit::Control(t)) = self.focused.filter(|_| self.focused != focused) {
             self.reveal(t);
         }
+        self.tell_page();
         self.follow_handlers();
+    }
+    /// Tell an app that reads places how far its page has scrolled, when that changes.
+    fn tell_page(&mut self) {
+        let root = self.frame.controls.first();
+        let Some(root) = root.filter(|c| self.frame.observed && c.kind != Kind::Scroll) else {
+            return;
+        };
+        let top = self.top(root.target);
+        if std::mem::replace(&mut self.told_top, top) != top {
+            let _ = self.input.send(Action::Page([0., top as f32]));
+        }
     }
     /// A page taller than its window scrolls as a whole.
     fn hold_page(&mut self) {
@@ -398,6 +425,25 @@ impl Model {
                 self.scroll_to(target, to + f64::from(f32::from_bits(y)));
                 continue;
             }
+            if let Aimed::ScrollWithin(aim) = aim {
+                self.stop_fling(target);
+                let [least, greatest] = aim.within.map(f64::from_bits);
+                let at = self.offsets.get(&target).copied().unwrap_or(0.);
+                self.scroll_to(target, at.clamp(least, greatest));
+                self.settle();
+                if let Some(list) = self.placement(target) {
+                    let shown = |edge| {
+                        let edge = f64::from_bits(edge).round() as i32 - list.top;
+                        edge.clamp(0, list.rect.h)
+                    };
+                    self.show(target, Some(aim.row.map(shown)), Some(aim.around.block));
+                }
+                continue;
+            }
+            if let Aimed::Reveal(align) = aim {
+                self.show(target, None, Some(align.block));
+                continue;
+            }
             if takes_focus && matches!(aim, Aimed::Focus) {
                 self.focus(Some(Hit::Control(target)));
             }
@@ -445,11 +491,10 @@ impl Model {
             if let Some(at) = under {
                 let parent: &Placed = &self.placed[at];
                 let owner = &self.frame.controls[parent.index];
-                origin = (parent.rect.x, parent.rect.y - parent.top);
-                // This display does not scroll sideways. Such content starts at its right end.
-                if let Some(port) = owner.port.as_ref().filter(|port| port.leftward) {
-                    origin.0 -= (port.extent.0 - owner.rect.w).max(0);
-                }
+                origin = (
+                    owner.content_left(parent.rect.x),
+                    parent.rect.y - parent.top,
+                );
                 (within, round) = (parent.within, parent.round);
                 let edges = owner.inner.as_ref().and_then(|i| i.clip);
                 if let Some(edges) = edges.or(owner.port.as_ref().map(|_| [0; 4])) {
@@ -798,7 +843,7 @@ impl Model {
                 }
             }
         }
-        inline::crossing(&self.input, &mut self.hovered, next);
+        inline::crossing(&self.input, &mut self.hovered, next, |_, _, _| None);
     }
     /// Whether the pointer at a point would edit or select text, or open a link.
     pub(super) fn aims(&self, x: f32, y: f32) -> Aim {
@@ -939,6 +984,7 @@ impl Model {
                 let _ = self.input.send(Action::Scroll(t, pos));
             }
         }
+        self.tell_page();
         self.moved = true;
         self.show_bar(t);
     }
@@ -1089,6 +1135,11 @@ impl Model {
     // A Tab into an overscan row must expose it and ask the worker
     // for the next window before traversal reaches the last mount.
     fn reveal(&mut self, target: Target) {
+        self.show(target, None, None);
+    }
+    /// Scroll the ports around a target, or around the part of it between two heights, to where
+    /// `edge` puts it. Without one, each moves the least that shows it.
+    fn show(&mut self, target: Target, part: Option<[i32; 2]>, edge: Option<Edge>) {
         self.settle();
         let Some(p) = self.placement(target) else {
             return;
@@ -1099,9 +1150,14 @@ impl Model {
             .map(|p| &self.frame.controls[p.index]);
         let ports = around.filter(|c| c.port.is_some()).map(|c| c.target);
         for port in ports.collect::<Vec<_>>() {
+            if edge.is_some() {
+                self.stop_fling(port);
+            }
             let ends = self.placement(target).zip(self.placement(port));
             let Some((field, p)) = ends else { return };
-            let (y, view, shown) = (field.rect.y, p.rect, p.top);
+            let [from, to] = part.unwrap_or([0, field.rect.h]);
+            let (y, height) = (field.rect.y + from, to - from);
+            let (view, shown) = (p.rect, p.top);
             // Keep clear of a heading pinned over this part of the content.
             let top = y - view.y + shown;
             let pinned = self.placed.iter().filter_map(|h| {
@@ -1113,8 +1169,11 @@ impl Model {
                 (across && past >= 0. && past < sticky.travel).then_some(h.rect.h)
             });
             let start = view.y + pinned.max().unwrap_or(0);
-            let below = y + field.rect.h - view.y - view.h;
-            let dy = (y - start).min(below.max(0));
+            let below = y + height - view.y - view.h;
+            let dy = match edge {
+                Some(edge) => edge.rest([y - start, below].map(f64::from), 0.).round() as i32,
+                None => (y - start).min(below.max(0)),
+            };
             if dy != 0 {
                 self.scroll_to(port, f64::from(shown + dy));
                 self.settle();

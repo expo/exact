@@ -145,6 +145,16 @@ fn push_names_what_is_missing_in_the_firebase_settings() {
         std::fs::write(app.join("app.json"), config.to_string()).unwrap();
         assert_eq!(record(&good) != default, quiet);
     }
+    let rows = |url: &str| serde_json::json!({"swap": {"url": url}});
+    let mut records = vec![default];
+    for url in ["https://a.example", "https://b.example"] {
+        config["quiet_push_when_shown"] = false.into();
+        config["notification_actions"] = rows(url);
+        std::fs::write(app.join("app.json"), config.to_string()).unwrap();
+        let next = record(&good);
+        assert!(!records.contains(&next), "{url}");
+        records.push(next);
+    }
 }
 
 #[test]
@@ -317,6 +327,7 @@ fn an_app_links_only_the_part_of_the_device_that_it_reads() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("exits");
     // The app explains no permission, which the calls of the network need.
+    assert!(!crate::command::shares_streams(&android_plan(&exits)));
     stage_package(&exits, &out);
     assert!(out.join("ExitReasons.kt").exists());
     for unused in ["ExactDevice.kt", "DeviceProvider.kt", "ModuleRuntime.kt"] {
@@ -325,6 +336,7 @@ fn an_app_links_only_the_part_of_the_device_that_it_reads() {
 
     let network = exits.with_file_name("reconnect");
     let out = dir.path().join("network");
+    assert!(crate::command::shares_streams(&android_plan(&network)));
     stage_package(&network, &out);
     assert!(!out.join("ExitReasons.kt").exists());
 
@@ -343,6 +355,7 @@ component App:
     )
     .unwrap();
     let out = dir.path().join("both");
+    assert!(crate::command::shares_streams(&android_plan(&both)));
     stage_package(&both, &out);
     let calls = std::fs::read_to_string(out.join("calls.kt")).unwrap();
     assert!(calls
@@ -769,4 +782,47 @@ component App:
     let calls = read("calls.kt");
     let prompt = r#""local/camera/requestCamera" -> setOf<String>("android.permission.CAMERA")"#;
     assert!(calls.contains(prompt), "{calls}");
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn widgets_and_live_activities_compile_together() {
+    use super::tools;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let app = root.join("apps/caltrain");
+    let plan = android_plan(&app);
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    super::stage_android_native_views(&plan, &app, &out).unwrap();
+    crate::stage_widgets(&app, &plan, &out.join("widgets")).unwrap();
+    let widget = out.join("Widget.kt");
+    std::fs::write(
+        &widget,
+        r#"package exact.android
+open class ExactWidget(kind: String, slug: String)
+class WidgetConfiguration(kind: String, title: String, parameters: List<WidgetParameter>)
+class WidgetParameter(name: String, title: String, rows: List<WidgetRow>, default: String)
+class WidgetRow(value: String, title: String)
+"#,
+    )
+    .unwrap();
+    let jdk = tools::Jdk::resolve(&["java"]);
+    let (kotlinc, stdlib) = tools::kotlin(&jdk);
+    let result = kotlinc()
+        .args(["-no-stdlib", "-no-reflect", "-cp"])
+        .arg(std::env::join_paths([stdlib, tools::android_jar(36, false)]).unwrap())
+        .arg("-d")
+        .arg(out.join("classes"))
+        .arg(root.join("android/hybrid/tests/jvm/live_updates/Host.kt"))
+        .arg(root.join("android/hybrid/app/src/main/java/exact/android/activities/LiveUpdate.kt"))
+        .arg(widget)
+        .arg(out.join("widgets/Declared.kt"))
+        .arg(out.join("activities/Declared.kt"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        tools::diagnostic(&result.stderr)
+    );
 }

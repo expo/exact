@@ -235,6 +235,7 @@ fn sample_media_schema() -> ModuleSchema {
             doc: "Normalized microphone meter.".into(),
         }],
         views: vec![ViewDecl {
+            slot: false,
             name: "viewfinder".into(),
             slice: "camera".into(),
             props: vec![],
@@ -303,6 +304,7 @@ fn sample_maps_schema() -> ModuleSchema {
         published_values: vec![],
         streams: vec![],
         views: vec![ViewDecl {
+            slot: false,
             name: "map".into(),
             slice: "core".into(),
             props: vec![],
@@ -862,6 +864,32 @@ fn swift_initializers_default_only_fields_the_schema_allows_callers_to_omit() {
 }
 
 #[test]
+fn swift_record_fields_require_and_copy_even_the_last_optional_field() {
+    let schema = two_slice_schema();
+    let records = BTreeMap::from([
+        ("LeftResult".into(), "os(iOS)".into()),
+        ("RightEvent".into(), String::new()),
+    ]);
+    let files =
+        codegen::generate_swift6_provider(&schema, &["left"], "ExactModules", &records).unwrap();
+    let types = &files[0].content;
+    let projection = "    #if os(iOS)
+    public protocol Fields {
+        var items: [Inner] { get }
+        var tag: LeftOnly? { get }
+    }
+    public init(_ fields: some Fields) {
+        self.items = fields.items
+        self.tag = fields.tag
+    }
+    #endif";
+    assert!(types.contains(projection), "{types}");
+    let missing = types.replace("        var tag: LeftOnly? { get }\n", "");
+    assert!(!missing.contains(projection));
+    assert_eq!(types.matches("public protocol Fields").count(), 1);
+}
+
+#[test]
 fn package_files_declare_each_type_once_and_each_slice_its_own_interface() {
     let schema = two_slice_schema();
     let kotlin = codegen::generate_kotlin_package(&schema, &["left", "right"]).unwrap();
@@ -1126,4 +1154,84 @@ fn seeded_types_in_every_slice_file_are_refused_as_duplicates() {
         duplicates,
         ["Shared in generated/kotlin/ExactPair_left.kt, generated/kotlin/ExactPair_right.kt"]
     );
+}
+
+#[test]
+fn moving_a_symbol_free_slice_changes_only_the_two_extension_requirements() {
+    let mut schema = sample_media_schema();
+    let mut preferences = schema.slices[0].clone();
+    preferences.name = "preferences".into();
+    preferences.link_unit = "preferences".into();
+    preferences.grants = vec![GrantSpec::Capability {
+        name: "preferences".into(),
+    }];
+    preferences.contributions = vec![
+        BundleContribution::AppGroup {
+            group_id: "group.example.editor".into(),
+        },
+        BundleContribution::Entitlement {
+            key: "example".into(),
+            value: "true".into(),
+            privileged: false,
+        },
+        BundleContribution::InfoPlist {
+            key: "Preferences".into(),
+            value: "shared".into(),
+        },
+    ];
+    schema.slices.push(preferences.clone());
+    let resolve = |selected: &str| {
+        let artifacts = ["editor", "widget", "keyboard"].map(|id| ArtifactPlan {
+            kind: if id == "editor" {
+                ArtifactKind::MainExecutable
+            } else {
+                ArtifactKind::Extension
+            },
+            id: id.into(),
+            reached_symbols: vec![SymbolRef::Operation {
+                package_id: schema.package_id.clone(),
+                name: "startRecording".into(),
+            }],
+            link_ahead_slices: (id == "editor" || id == selected)
+                .then(|| (schema.package_id.clone(), preferences.name.clone()))
+                .into_iter()
+                .collect(),
+            opted_in_activation_roots: vec![],
+        });
+        solve_closure(
+            &[&schema],
+            &AppModulePlan {
+                app_id: "com.example.editor".into(),
+                target: Target::Ios,
+                profile: DistributionProfile::AppStore,
+                embed_mode: EmbedMode::Standalone,
+                selected_providers: BTreeMap::new(),
+                config_values: BTreeMap::new(),
+                acknowledged_privileged: BTreeSet::new(),
+                artifacts: artifacts.into(),
+            },
+        )
+        .unwrap()
+    };
+    let widget = resolve("widget");
+    let keyboard = resolve("keyboard");
+    assert_eq!(widget.grants, keyboard.grants);
+    assert_eq!(widget.contributions, keyboard.contributions);
+    assert_eq!(widget.artifact_surfaces, keyboard.artifact_surfaces);
+    for (plan, selected) in [(widget, "widget"), (keyboard, "keyboard")] {
+        assert_eq!(plan.artifact_requirements.len(), 3);
+        for (bundle, surface) in plan
+            .artifact_requirements
+            .iter()
+            .zip(&plan.artifact_surfaces)
+        {
+            assert_eq!(bundle.artifact_id, surface.artifact_id);
+            assert_eq!(bundle.artifact_kind, surface.artifact_kind);
+            let shared = bundle.artifact_id == "editor" || bundle.artifact_id == selected;
+            assert_eq!(bundle.grants.contains(&preferences.grants[0]), shared);
+            for declaration in &preferences.contributions {
+                assert_eq!(bundle.contributions.contains(declaration), shared);
+            }
+        }
+    }
 }

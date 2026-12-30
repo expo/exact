@@ -3,7 +3,7 @@ async function filesToShare(paths){
   if(paths.some(path=>path[0]==='#'))throw Error('The web cannot share a picture of an element.');
   /*login{*/if(accountHold)throw Error('login changed');
   const gen=accountGen,still=()=>{if(gen!==accountGen)throw Error('login changed')};
-  /*}else{*//*}login*/const app=await(await $modReady).dataSources();
+  /*}else{*//*}login*/const app=await/*client{*/ $pageSources()/*}else{*/(await $modReady).dataSources()/*}client*/;
   /*login{*/still();
   /*}else{*//*}login*/if(!app.shareFiles)throw Error('Provide shareFiles on app-sources.');
   const files=await app.shareFiles(paths);

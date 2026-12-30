@@ -240,7 +240,13 @@ fn only_possible_toolbars_and_grids_link_group_keys() {
         ))
         .unwrap();
         let selected = select_for_plan(&plan, &config, true);
-        let (_, swift) = emit_links(&selected);
+        let (header, swift) = emit_links(&selected);
+        assert_eq!(header.contains("ExactFocusCell"), linked, "{attr}");
+        assert_eq!(
+            header.contains("exact_mac_recovery_order"),
+            linked,
+            "{attr}"
+        );
         assert_eq!(selected.archive_plan.mac_key_groups, linked, "{attr}");
         assert_eq!(
             swift.contains(include_str!("../swift/GroupKeys.swift").trim()),
@@ -393,6 +399,7 @@ fn element_reveal_only_links_with_a_scroll_command() {
         ("n = n + 1", false),
         (r#"scrollIntoView("end")"#, true),
         (r#"scrollBy("port", 0, -20.5)"#, true),
+        ("scrollBy(0, 120)", true),
     ] {
         let plan = contract::compile(&format!(
             r#"component App
@@ -411,6 +418,10 @@ fn element_reveal_only_links_with_a_scroll_command() {
         assert!(selected.scroll);
         assert_eq!(selected.host_commands, enabled);
         assert_eq!(selected.reveal, enabled);
+        assert_eq!(
+            selected.archive_plan.page_scroll,
+            action == "scrollBy(0, 120)"
+        );
         let (_, swift) = emit_links(&selected);
         assert_eq!(swift.contains("func revealOffset("), enabled);
         let product =
@@ -457,18 +468,37 @@ fn a_reveal_that_names_an_action_is_answered_where_nothing_scrolls() {
 #[test]
 fn open_url_links_independently_of_anchors_and_window_controls() {
     let config = MacosAppConfig::defaults_for("Links");
-    for (action, enabled) in [
-        (r#"openURL("https://example.test/")"#, true),
-        ("blur()", false),
+    for (action, enabled, answers, queries) in [
+        (r#"openURL("https://example.test/")"#, true, false, false),
+        (r#"openURL("reader:1", "link")"#, true, true, false),
+        (r#"canOpenURL("reader:1", "link")"#, true, true, true),
+        ("blur()", false, false, false),
     ] {
         let plan = contract::compile(&format!(
-            "component App:\n  action run:\n    {action}\n  view:\n    button press=run:\n      text \"Run\"\n"
+            "component App:\n  action run:\n    {action}\n  view:\n    button id=\"link\" press=run:\n      text \"Run\"\n"
         )).unwrap();
         let selected = select_for_plan(&plan, &config, true);
         assert!(selected.host_commands && !selected.no_std);
         assert!(!selected.hrefs && !selected.window_commands);
         let (_, swift) = emit_links(&selected);
-        assert_eq!(swift.contains("NSWorkspace.shared.open("), enabled);
+        assert_eq!(
+            swift.contains("NSWorkspace.shared.open("),
+            enabled && !queries
+        );
+        assert_eq!(
+            swift.contains("NSWorkspace.OpenConfiguration()"),
+            answers && !queries
+        );
+        assert_eq!(swift.contains("SceneNativeEvent.urlresult"), answers);
+        assert_eq!(swift.contains("class MacWindowPage"), queries);
+        assert!(!swift.contains("window_page("));
+        assert_eq!(
+            swift.contains("NSWorkspace.shared.urlForApplication"),
+            queries
+        );
+        if answers {
+            assert!(selected.captured.unwrap().shown && selected.native_events);
+        }
         assert_eq!(swift.contains("text.unicodeScalars.append("), enabled);
         assert!(swift.contains("mutating func consume(_ host: SessionView"));
         assert!(!swift.contains("func appHrefValue("));
@@ -484,6 +514,8 @@ fn window_commands_link_without_a_field_or_a_sibling() {
         ("exitFullscreen()", true),
         ("requestFullscreen()", true),
         ("setWindowOpacity(0.25)", true),
+        ("setWindowAlwaysOnTop(true)", true),
+        ("setWindowIgnoreMouseEvents(false)", true),
         (r#"focus("editor")"#, false),
         ("blur()", false),
         (r#"setScheme("dark")"#, false),
@@ -833,7 +865,7 @@ fn only_virtualized_local_lists_select_the_worker_without_a_store() {
         let (_, links) = emit_links(&selected);
         assert!(links.contains("resolveWorkerCustomFontHook("));
         assert_eq!(
-            links.contains("MacCustomFontRegistry"),
+            links.contains("MacCustomFontRegistry.sharedReadOnly.resolve"),
             selected.custom_fonts
         );
         if family == "ui-rounded" {
@@ -1120,6 +1152,10 @@ fn inset_reads_select_appkit_samples_without_changing_window_style() {
     assert_eq!(source.matches("STYLE").count(), 3);
     for (style, reads) in [
         (
+            r#"padding-inline-start="var(--exact-container-margins-inset-start, 16px)""#,
+            true,
+        ),
+        (
             r#"padding-right="var(--exact-safe-area-inset-right)""#,
             true,
         ),
@@ -1178,7 +1214,9 @@ fn inset_reads_select_appkit_samples_without_changing_window_style() {
             let (header, swift) = emit_links(&selected);
             assert_eq!(swift.contains("class AppViewport"), reads, "{style}");
             assert_eq!(swift.contains(r"view.observe(\.safeAreaInsets)"), reads);
-            let extra = selected.screen_insets || selected.window_content_insets;
+            let margins = style.contains("--exact-container-margins-");
+            assert_eq!(swift.contains("layoutMarginsGuide"), margins);
+            let extra = margins || selected.screen_insets || selected.window_content_insets;
             assert_eq!(header.contains("resize_with_window_insets"), extra);
             assert_eq!(
                 swift.contains(r#"window.observe(\.contentLayoutRect)"#),

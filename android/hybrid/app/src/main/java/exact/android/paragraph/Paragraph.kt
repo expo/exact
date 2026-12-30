@@ -233,7 +233,7 @@ internal fun CanvasPrimitives.drawParagraph(
                 val paint = measurer.drawPaintFor(run, letters)
                 text.append(node.layoutText(run.text), InlineStyle(paint, background), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
-            if (LINE_INKS) text.inkLines(run, start, background)
+            if (LINE_INKS) text.inkLines(run, start, background, density)
         }
         text
     }

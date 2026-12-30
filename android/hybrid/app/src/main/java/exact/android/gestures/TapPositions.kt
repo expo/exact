@@ -86,13 +86,10 @@ internal fun SceneState.tapPositions(
             y -= node.shownY + transforms.dy(node)
         }
         val gt = transformFor(node.id)
-        if (gt != null && gt.hasNonIdentity()) {
-            if (gt.collapsed) break
-            gt.localPoint(x, y, node.shownWidth, gt.heightOr(node.shownHeight)) { nx, ny ->
-                x = nx
-                y = ny
-            }
-        }
+        if (!transforms.unmap(node, gt, x, y, gt.heightOr(node.shownHeight)) { nx, ny ->
+            x = nx
+            y = ny
+        }) break
         if (node.id.toLong() == chain[index]) {
             positions[index * 3] = chain[index]
             positions[index * 3 + 1] = x.toDouble().toBits()
@@ -100,7 +97,7 @@ internal fun SceneState.tapPositions(
             if (--index < 0) return positions
         }
         if (node.isScrollable) {
-            x += node.scrollX
+            x += shownScrollX(node)
             y += shownScrollY(node)
         }
     }

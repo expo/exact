@@ -113,6 +113,15 @@ const VIEW_CLASSES: u16 = 1 << 8;
 
 const VIEW_ACCESSORY: u16 = 1 << 9;
 
+const VIEW_TABS: u16 = 1 << 10;
+
+pub fn geometry_tab_presentation(plan: &Plan, row: &ResourcesRow) -> bool {
+    plan.str(row.source) == "exactGeometry"
+        && ["tabBarPlacement", "isTabBarShowingSections"]
+            .iter()
+            .any(|name| plan.field_index(row.ty, name).is_some())
+}
+
 pub fn geometry_tab_accessory(plan: &Plan, row: &ResourcesRow) -> bool {
     plan.str(row.source) == "exactGeometry"
         && plan
@@ -135,6 +144,7 @@ fn measurement_fields(plan: &Plan, row: &ResourcesRow, family: &str) -> u16 {
     }
     let own = |name| family == "observations" && plan.field_index(row.ty, name).is_some();
     let view = u16::from(own("arrangement")) * VIEW_ARRANGEMENT
+        | u16::from(family == "observations" && geometry_tab_presentation(plan, row)) * VIEW_TABS
         | u16::from(own("tabAccessoryEnvironment")) * VIEW_ACCESSORY
         | u16::from(family == "observations" && geometry_size_classes(plan, row)) * VIEW_CLASSES;
     let Some(ty) = named_fields(plan, row.ty)
@@ -387,6 +397,19 @@ pub(crate) fn project(plan: &Plan, row: &ResourcesRow, reading: Option<&Reading>
     let frame = reading.frame.unwrap_or_default();
     project_record::<4>(plan, ty, |name, ty| match name {
         "available" => Some(Value::Bool(available)),
+        "tabBarPlacement" | "isTabBarShowingSections" => {
+            let placement = (reading.arrangement >> 4) & 7;
+            fields.optional(ty, placement != 0, |_| {
+                if name == "isTabBarShowingSections" {
+                    Some(Value::Bool(reading.arrangement & 128 != 0))
+                } else {
+                    Some(Value::str(
+                        ["", "top", "bottom", "leading", "trailing", "sidebar"]
+                            .get(placement as usize)?,
+                    ))
+                }
+            })
+        }
         "tabAccessoryEnvironment" => {
             let environment = reading.classes >> 6;
             fields.optional(ty, environment != 0, |_| {
@@ -437,12 +460,12 @@ pub(crate) fn project(plan: &Plan, row: &ResourcesRow, reading: Option<&Reading>
             })
         }),
         // Bit zero says that an arrangement holds the box, bit one that its pane lies in front of
-        // the other. The bits above are the axis of a split.
-        "arrangement" => fields.optional(ty, reading.arrangement != 0, |ty| {
+        // the other. Bits 2–3 give the split axis, 4–6 the tab placement and 7 section visibility.
+        "arrangement" => fields.optional(ty, reading.arrangement & 15 != 0, |ty| {
             project_record::<4>(plan, ty, |field, ty| match field {
                 "inFront" => Some(Value::Bool(reading.arrangement & 2 != 0)),
                 "axis" => {
-                    let axis = usize::from(reading.arrangement >> 2);
+                    let axis = usize::from((reading.arrangement >> 2) & 3);
                     fields.optional(ty, axis != 0, |_| {
                         Some(Value::str(["", "horizontal", "vertical"].get(axis)?))
                     })
@@ -922,10 +945,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         });
         let guide = sample.guide.filter(|_| view.fields & 2 != 0);
         let bar = sample.bar.filter(|_| view.fields & VIEW_BAR != 0);
-        let arrangement = match view.fields & VIEW_ARRANGEMENT {
-            0 => 0,
-            _ => sample.arrangement,
-        };
+        let mut arrangement = 0;
+        if view.fields & VIEW_ARRANGEMENT != 0 {
+            arrangement |= sample.arrangement & 15;
+        }
+        if view.fields & VIEW_TABS != 0 {
+            arrangement |= sample.arrangement & 0xf0;
+        }
         let mut classes = 0;
         if view.fields & VIEW_CLASSES != 0 {
             classes |= sample.classes & 0x3f;

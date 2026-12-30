@@ -485,6 +485,21 @@ fn a_location_request_ends_with_its_deadline_or_its_last_caller() {
 
 #[test]
 #[ignore = "needs the macOS SDK"]
+fn exit_diagnostics_refresh_without_repeating_past_reports() {
+    let package = modules_root().join("packages/device");
+    mac_probe(
+        "exits",
+        &exact_pkg_device::schema(),
+        &[
+            package.join("swift/DeviceModule.swift"),
+            package.join("swift/ExitReasons.swift"),
+            package.join("tests/Exits.swift"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "needs the macOS SDK"]
 fn network_changes_tell_a_reconnect_from_no_change_and_end_with_their_reader() {
     let package = modules_root().join("packages/device");
     mac_probe(
@@ -595,7 +610,7 @@ fn mac_probe(name: &str, schema: &exact_module_schema::ModuleSchema, sources: &[
     let sdk = modules_root().join("apple-runtime");
     let app = out.join("libExactAppModules.a");
     let mut build = swift();
-    if name == "photos" {
+    if matches!(name, "photos" | "clipboard-picture") {
         build
             .arg(sdk.join("ExactFileSnapshot.swift"))
             .arg(sdk.join("ExactPickedFiles.swift"))
@@ -701,6 +716,29 @@ fn ordered_clipboard_items() {
             package.join("swift/ClipboardItems.swift"),
             package.join("swift/Write.swift"),
             package.join("tests/Items.swift"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "needs Xcode and a named macOS pasteboard"]
+fn clipboard_picture_by_address() {
+    let package = modules_root().join("packages/clipboard");
+    mac_probe(
+        "clipboard-picture",
+        &exact_pkg_clipboard::schema(),
+        &[
+            "-I".into(),
+            package.join("swift/include"),
+            rust_static_library(),
+            modules_root().join("../apple/image-pipeline/ExactAppFiles.swift"),
+            package.join("swift/ClipboardItems.swift"),
+            package.join("swift/Write.swift"),
+            package.join("swift/Sanitizer.swift"),
+            package.join("swift/PicturePNG.swift"),
+            package.join("swift/ReadImage.swift"),
+            package.join("swift/WriteImage.swift"),
+            package.join("tests/Picture.swift"),
         ],
     );
 }

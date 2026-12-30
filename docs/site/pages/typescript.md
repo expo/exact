@@ -4,7 +4,7 @@ An app's `app.ts` holds functions that Contract calls by name, for work that is 
 
 By default, a function in `app.ts` computes its answer from its arguments or awaits an operation from an [app-owned module](../../@main/modules/AUTHORING.md). For a network request, declare a `source` in Contract (see [Data on the web](../../@main/web/DATA.md)).
 
-This guide covers that default and [session state on Apple platforms](#share-typescript-state-across-calls). For browser APIs, shared module state or dynamic imports on the web, see [Trusted browser sources](../../@main/web/DATA.md#trusted-browser-sources). With `"modules": ["app-sources"]` in `app.json` and no `modules/web` directory, the web build uses the TypeScript tools to bundle `app.ts` with the page's full privileges.
+This guide covers that default and [session state](#share-typescript-state-across-calls). For browser APIs, shared module state or dynamic imports on the web, see [Trusted browser sources](../../@main/web/DATA.md#trusted-browser-sources). With `"modules": ["app-sources"]` in `app.json` and no `modules/web` directory, the web build uses the TypeScript tools to bundle `app.ts` with the page's full privileges.
 
 ## Export a function
 
@@ -137,7 +137,7 @@ Contract checks each answer against the type that the resource or mutation names
 | A list, `T[]` | An array, `T[]` |
 | An option, `T?` | `T \| null` |
 
-A function can return its answer or a promise of it. Contract has no bytes type, so a function cannot return an `ArrayBuffer` or a `Uint8Array`. The web refuses TypeScript `enum` declarations, so use a string literal union for a Contract string enum. A declaration such as `enum Level = Low | High` defines cases and has a different type.
+A function can return its answer or a promise of it. Contract has no bytes type, so a function cannot return an `ArrayBuffer` or a `Uint8Array`. Without [`app-sources`](#keep-a-client-on-the-web), the web refuses TypeScript `enum` declarations, so use a string literal union for a Contract string enum. A declaration such as `enum Level = Low | High` defines cases and has a different type.
 
 With the TypeScript tools installed (see [Check your code](#check-your-code)), a build also checks each function's signature against the call. A call such as `greet(name)` cannot use an export that requires both `name` and `suffix`.
 
@@ -163,9 +163,9 @@ A [session actor](#share-typescript-state-across-calls) can also await a request
 
 ## Share TypeScript state across calls
 
-**Only development builds support this declaration. Release builds refuse it.** With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos` for the Mac. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
+The web, iOS and macOS support this declaration. **On iOS and macOS only development builds do. Their release builds refuse it.** For the web, run `exact dev web` or `exact build web`, and read [what differs there](#keep-a-client-on-the-web). With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos` for the Mac. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
-Add this field to `app.json` to keep one TypeScript client in memory between calls. Name every Contract app source that uses the client. Export each one from `app.ts`.
+Add this field to `app.json` to keep one TypeScript client in memory between calls. List every Contract app source that uses the client. The list takes 1 to 32 distinct names. Export each one from `app.ts`.
 
 ```json
 {
@@ -230,7 +230,7 @@ With `exact:http`, use `await fetch(url, {})` for a GET. The options also accept
 
 The client can answer other calls while it waits. Resetting navigation, closing the session or replacing the code cancels its requests. Losing one caller leaves a shared refresh running. A cancelled write may already have reached the server.
 
-The actor returns one answer per call. Save anything you need after a restart separately.
+Save anything you need after a restart separately.
 
 A source that `dataActor` names can call `setTimeout`, `setInterval`, `clearTimeout` and `clearInterval`. Use them to try a request again after a pause or to refresh a token before it expires, here with a `refresh` function of your own:
 
@@ -267,20 +267,128 @@ export function latest(): string {
 Name `latest` in `dataActor.sources`. The socket is the one of the web, with its events, `readyState`, `bufferedAmount`, `send` and `close`:
 
 - A message is text or an `ArrayBuffer`, never a `Blob`, and takes at most 1 MiB. A longer one from the server ends the connection.
-- Each event is one turn, in the order it arrived. A new message changes the screen when a source next returns it, so ask again, for example with a [task](contract-grammar.md#tasks).
+- Each event is one turn, in the order it arrived. For a source like `latest`, ask again to show a new message, for example with a [task](contract-grammar.md#tasks).
 - An actor can have eight sockets open. The next `new WebSocket` throws a `RangeError`.
 - Without a grant for the origin, the socket fires `error` and `close`, and nothing leaves the device. The `message` of the `error` event names the grant to add.
 - Everything that discards the client closes its sockets with code 1000, and no handler runs for what arrives later. The system can close a socket while the app is suspended. Its `close` event then runs when the app returns.
 
-In a function that `dataActor` does not name, `new WebSocket` throws a `ReferenceError`. A package that opens sockets must also pass [the check for computed keys](#split-code-into-files) of an app with `dataActor`. To show a feed without code of your own, [declare the socket](../../@main/contract/reference/docs/recipes/socket-ticket.md) in `app.json`.
+In a function that `dataActor` does not name, `new WebSocket` throws a `ReferenceError`. To show a feed without code of your own, [declare the socket](../../@main/contract/reference/docs/recipes/socket-ticket.md) in `app.json`.
 
-**Reset navigation on sign-out and every account switch.** Run `nav = reset(nav, path("home"))` with your own route name. Changing only the user ID in state or letting a guard redirect to the login page leaves the previous user’s client in memory. Neither `exact check` nor `exact build` can detect an account change without a reset. For that reason, release builds stay closed until the owner decides whether this contract protects users.
+**Reset navigation on sign-out and every account switch.** Run `nav = reset(nav, path("home"))` with your own route name. Changing only the user ID in state leaves the previous user’s client in memory. A guard can redirect to the login page without resetting navigation. Neither `exact check` nor `exact build` can detect an account change without a reset. For that reason, iOS and macOS release builds stay closed until the owner decides whether this contract protects users.
 
 Every reset discards the client, even when returning home for another reason. Calls sent in the same action as the reset run on the new client. Push and back keep the client. Each window has its own client. An unguarded reset affects only that window. In an app with route guards, a reset discards the client in every window.
 
-A reset fails outstanding actor calls. Ordinary calls still deliver their replies. Clear any private values already displayed by your app. Closing the session or replacing code on reload, update or rollback also discards the client. A thrown error fails one call. A timeout or memory limit ends the actor and fails all its pending calls.
+In standalone iOS and macOS development apps and in `exact test`, a reset discards pending replies from the old actor. A resource still waiting for an answer asks the new client again if it stays open, even if the first call was still queued. Pending mutations, pages and members of a resource declared with `for` fail without a retry. Calls outside the actor still deliver their replies.
 
-Run `exact check ios` or `exact check macos` first. For the unsigned device build, run `exact check ios --sdk device --unsigned`. Add `--release` to check release eligibility. [Test the client](testing.md#test-a-session-actor) with `exact test`, then exercise it in the built app. `exact open`, `exact verify`, shared development hosts, account and collection apps, Canvas products, web, Android, Linux, Windows and `render=build` refuse this declaration.
+A reset clears the last value of an active iterator even if its `when` condition becomes false in the same action.
+
+In a standalone iOS or macOS window, use [`restartSession(path("login"))`](platforms/macos.md#check-the-window-lifetimes) after revoking the account to discard pending replies and replace the Swift providers. Clear any private values already displayed by your app. Closing the session or replacing code on reload, update or rollback also discards the client. A thrown error fails one call. A timeout or memory limit ends the actor and fails all its pending calls.
+
+Run `exact check ios` or `exact check macos` first. For the unsigned device build, run `exact check ios --sdk device --unsigned`. Add `--release` to check release eligibility. [Test the client](testing.md#test-a-session-actor) with `exact test`, then exercise it in the built app. `exact open`, `exact verify`, shared development hosts, account and collection apps, Canvas products, Android, Linux, Windows and `render=build` refuse this declaration.
+
+### Keep a client on the web
+
+A page starts the client at the first call to a source that `dataActor` names. Push and back keep it. A reset, a reload and leaving the page end it. Tabs do not share a client. A guarded reset ends the client in every tab.
+
+The limits, events and grants of timers and sockets are those above, with these differences:
+
+- When the person leaves the page, its sockets close. If the browser kept the page and shows it again, each open socket fires `error` and `close` with code 1006, so a client that connects again after a drop has one connection.
+- A hidden tab keeps its sockets. The browser can delay its timers.
+- If `app.json` lists origins under [`host.web.csp.connect-src`](../../@main/contract/reference/APP-JSON.md#add-tags-to-every-page), the `net.websocket` origins join the list.
+- The build refuses `net.websocket local-network`, `auth` and `rust.module` beside `dataActor`.
+
+In the browser, `app.ts` cannot import npm packages or send HTTP requests unless `app.json` has `"modules": ["app-sources"]`. That line gives the module the [privileges of the page](../../@main/web/DATA.md#trusted-browser-sources), with the browser's `fetch`. Then `pickFiles`, `shareFiles`, `saveFile` and the functions that `dataActor` does not name share one other instance until the page reloads. Without that line, each call of a function that `dataActor` does not name gets an instance of its own.
+
+Those instances also run the top level of `app.ts`, but they have no timers and no `WebSocket`: `new WebSocket` or `setTimeout` at the top level makes their functions fail with a `ReferenceError`. If `app.ts` has such functions, open the connection in the first call of a source that `dataActor` names.
+
+On the web, in standalone iOS and macOS development apps and in `exact test`, a resource can keep receiving answers from a source in `dataActor.sources`. Return an async iterator directly. Each value must match the resource shape. Exact waits for one value at a time and keeps the last one when the iterator finishes. An empty iterator or a rejected read sets `failure`. Each mutation, page of results or member of an `each` resource takes one answer.
+
+A mutation ends after the values that the iterators had ready when its source returned, so its `then` action reads the new list.
+
+When the resource leaves the page, its arguments change or navigation resets, Exact calls `return()` even if `next()` is waiting. If the resource stays on screen after a reset, Exact subscribes again on the new client even when the arguments are unchanged. Unsubscribe before the first `await` in `return()`. An async generator waiting for a message can delay its `finally` block until that message arrives.
+
+For example, install `convex` in the app. Set `CONVEX_URL` to your deployment URL before building and grant the matching WebSocket origin in `app.ts`. This setting is public. Keep credentials out of it.
+
+```json
+{
+  "app": { "id": "com.example.messages", "name": "Messages" },
+  "modules": ["app-sources"],
+  "env": ["CONVEX_URL"],
+  "dataActor": { "scope": "session-reset", "sources": ["messages", "send"] }
+}
+```
+
+Here `messages.list` returns an array of strings. Both the query and the mutation take a channel. Use your generated API in `app.ts`.
+
+```ts
+import { ConvexClient } from "convex/browser"
+import { api } from "./convex/_generated/api"
+
+export const grants = `net.websocket wss://happy-animal-123.convex.cloud
+clock
+crypto.random`
+
+const url = import.meta.env.CONVEX_URL
+if (!url) throw Error("Set CONVEX_URL before building")
+const client = new ConvexClient(url, { unsavedChangesWarning: false })
+
+export function messages(channel: string): AsyncIterator<string[]> {
+  let latest: string[] | undefined
+  let wake: (() => void) | undefined
+  let failure: Error | undefined
+  let closed = false
+  const stop = client.onUpdate(api.messages.list, { channel },
+    (rows: string[]) => { latest = rows; wake?.() },
+    error => { failure = error; wake?.() })
+  return {
+    async next(): Promise<IteratorResult<string[]>> {
+      while (!closed && !failure && latest === undefined) {
+        await new Promise<void>(resolve => { wake = resolve })
+      }
+      wake = undefined
+      if (closed) return { done: true, value: undefined }
+      if (failure) throw failure
+      const value = latest!
+      latest = undefined
+      return { done: false, value }
+    },
+    async return() {
+      closed = true
+      stop()
+      wake?.()
+      return { done: true, value: undefined }
+    }
+  }
+}
+
+export async function send(channel: string) {
+  await client.mutation(api.messages.send, { channel })
+  // Wait for the list if the client has just connected again.
+  await client.query(api.messages.list, { channel }).catch(() => {})
+  return "ok"
+}
+```
+
+After a reconnect with a token, the client can end a mutation when the deployment confirms the token, before any query has its results. `client.query` returns at once when the client holds the answer, and otherwise waits for it. Its error is ignored because the write has already happened. Do the same for each query on screen that the mutation changes.
+
+In `app.contract`, a change from another window updates `list` without a `refresh`.
+
+```contract
+component App:
+  state channel = "general"
+  resource list = messages(channel) as shape string[] else empty()
+  mutation sent as shape string
+  action post:
+    send sent = send(channel)
+  view:
+    column:
+      text `rows=${list.length}` testId="rows"
+      button("Send", press=post, testId="post")
+```
+
+With `unsavedChangesWarning: false`, the client skips a page listener that a reset cannot remove. The client connects again after a drop.
+
+In standalone iOS and macOS development apps, omit `app-sources`. The same client uses the clock for timeouts and randomness for its session ID and retry delays. Leave `reportDebugInfoToConvex` off. Its HTTP fallback would call global `fetch`, which the native actor cannot use.
 
 ### Read a reply as it arrives
 
@@ -312,7 +420,7 @@ export function soFar(): string {
 }
 ```
 
-Each source call still returns one answer. To show the text while it grows, refresh a resource over `soFar` from an [`every` task](contract.md#timers). Send one question at a time, because two calls to `ask` would mix their replies in `text`. For a mutation named `answer`, put `disabled=pending(answer)` on the button that sends it.
+In this example, each call to `soFar` returns one answer. To show the text while it grows, refresh a resource over `soFar` from an [`every` task](contract.md#timers). Send one question at a time, because two calls to `ask` would mix their replies in `text`. For a mutation named `answer`, put `disabled=pending(answer)` on the button that sends it.
 
 - Each part is a `Uint8Array` of up to 64 KiB. `{ stream: true }` keeps a UTF-8 character that is split between two parts whole.
 - A body takes one reader. In place of `for await`, you can call `reply.body.getReader()`, then `read()` and `cancel()` on the reader.
@@ -323,7 +431,7 @@ Each source call still returns one answer. To show the text while it grows, refr
 
 ## Keep a client for one iOS session
 
-For a release app or a client that publishes a stream to Contract, keep the client in an instance property of an [app-owned Swift module](../../@main/modules/AUTHORING.md). Exact creates one instance per session on first use. A second session starts fresh, even in the same process.
+In a standalone development app, return an [async iterator](#keep-a-client-on-the-web) from a session actor to keep a resource live. For a release app, keep the client in an instance property of an [app-owned Swift module](../../@main/modules/AUTHORING.md). Exact creates one instance per session on first use. A second session starts fresh, even in the same process.
 
 On macOS, two windows can [share a Swift store](platforms/macos.md#share-a-swift-store-across-mac-windows). Open one SQLiteData database per login and keep each window’s subscription on its own module.
 
@@ -433,11 +541,13 @@ For a web-only cache, queue or image, enable `"modules": ["app-sources"]` in `ap
 `app.ts` imports other files of the app by relative path, with named imports, such as `import { words } from "./text"`. The path can also end in `.ts`, as in `"./text.ts"`, on every host.
 
 - To run on every host, import only `.ts` files inside the app folder with named imports.
-- The web refuses packages from `node_modules`, default exports, re-exports and `import()`. Native builds can bundle pure packages from `node_modules` and accept default exports and re-exports inside imported files.
+- Without `app-sources`, the web refuses packages from `node_modules`, default exports, re-exports and `import()`. Native builds can bundle pure packages from `node_modules` and accept default exports and re-exports inside imported files.
 - If a package's default entry point cannot be bundled for iOS, macOS, Android, `exact open`, `exact test` or `exact verify`, for example because it imports `node:path`, the build tries again with the `browser` condition in the `exports` of every package. If that fails too, the error describes the default entry point. A package that bundles but uses a refused global, such as `window`, gets no second try.
-- Linux and Windows builds, and builds of an app with `dataActor`, never try the `browser` condition and refuse a package that writes a key it computes, as `table[key] = value` does in Zod 4. `exact test` builds an app with `dataActor` the same way. For other apps, such a package can run in `exact test` and still fail on Linux or Windows. To avoid the difference, copy the function you need into a file beside `app.ts`.
+- With [`app-sources`](#keep-a-client-on-the-web), the web build bundles packages for the browser, with or without `dataActor`. It uses the `browser` condition and accepts a package that writes a key it computes, as `table[key] = value` does. `exact test web` runs this build.
+- A package in a standalone iOS or macOS development app with `dataActor` can read and write computed keys, such as `table[key] = value`. This also works in `exact test`. The rules for the app's own files stay the same.
+- Linux and Windows builds never try the `browser` condition and refuse a package that writes a key it computes, as Zod 4 does. Such a package can run in `exact test` and still fail on Linux or Windows.
 - A file that `app.ts` imports only for its types, with `import type`, is checked but not published.
-- On the web, each file can be at most 256 KiB.
+- Without `app-sources`, each file can be at most 256 KiB on the web.
 - Native hosts refuse an export of `app.ts` that Contract does not call, other than `grants` (`contract-ts-exports`). Keep helpers in another file, as `words` is in `text.ts`. They leave out `pickFiles`, `saveFile` and `shareFiles`, which [only a page calls](../../@main/web/DATA.md#share-a-file), with the code that nothing else uses.
 - `app.ts` can import operations and types from an app-owned `local/<slug>` module listed in `app.json` (on the web, iOS, macOS, Android and Linux).
 - `app.ts` can also import operations and types from a [standard package](../../@main/modules/PACKAGES.md#call-a-package-from-typescript) listed in `app.json`, such as `import { getCurrentPosition } from "@exact/location"`. Operations that need a press stay in Contract.
@@ -486,10 +596,10 @@ The web and ibex give `app.ts` different sets of globals. This table lists what 
 | `crypto.randomUUID()` | With `crypto.random`, on a page from HTTPS or `localhost` | With `crypto.random` |
 | `crypto.getRandomValues()`, `crypto.subtle.digest()` | No | With the `crypto.random` grant |
 | `Math.random()` | No | No |
-| `fetch`, `setTimeout` and `WebSocket` | No | No. A [session actor](#share-typescript-state-across-calls) has `setTimeout` and `WebSocket` |
+| `fetch`, `setTimeout` and `WebSocket` | No. A [session actor](#keep-a-client-on-the-web) has `setTimeout` and `WebSocket` | No. A [session actor](#share-typescript-state-across-calls) has `setTimeout` and `WebSocket` |
 | `window`, `document`, `navigator`, `self` | No | No |
 
-The web refuses each "No" when it builds the app, with `web.static-required`. The native build refuses `Math.random()`, `setTimeout`, and `Date` and `crypto` without their grants, with `contract-ts-admission`, and `window`, `document`, `navigator` and `self` as forbidden globals. ibex has no global `fetch` or `Intl`. In an ordinary app a call that uses either fails. If the app declares `dataActor`, the build rejects global `fetch`. Use the [granted import](#share-typescript-state-across-calls) inside the actor.
+Without [`app-sources`](#keep-a-client-on-the-web), the web refuses each "No" when it builds the app, with `web.static-required`. The native build refuses `Math.random()`, `setTimeout`, and `Date` and `crypto` without their grants, with `contract-ts-admission`, and `window`, `document`, `navigator` and `self` as forbidden globals. ibex has no global `fetch` or `Intl`. In an ordinary app a call that uses either fails. If the app declares `dataActor`, both app code and packages can test for global `fetch` with `typeof fetch` or `typeof (fetch)`. Both return `"undefined"`. The build rejects reads of global `fetch` in app code and at package load. A package function that reads it later throws when it does. Use the [granted import](#share-typescript-state-across-calls) inside the actor.
 
 For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, a standalone iOS or macOS app without a collection, or an Android, Linux or Windows app, you can use `import { fetch } from "exact:http"` for a mutation. In an app with `dataActor`, the [session actor](#share-typescript-state-across-calls) can also use it to answer a resource. In `exact test`, [the test answers the request](testing.md#answer-a-request-from-typescript).
 
@@ -615,7 +725,7 @@ While an ordinary function sends a file, the other functions in `app.ts` wait fo
 
 In an app with `dataActor`, the other functions keep running. While `await fetch(…)` sends a file, `uploadProgress()` from `exact:http` returns `{ loaded, total }` in bytes of the part. When several files are on their way, it adds them up. Return it from another source of the actor, and refresh that resource from an [`every` task](contract.md#timers).
 
-In `exact test`, a [`pick` step](testing.md#steps) supplies the file, and `expect request` can compare the bytes that went out. `exact open` has no app files to send. On the web, [trusted TypeScript sources](../../@main/web/DATA.md) can save a picked `File` with `await import.meta.storage.fs.writeFile(path, file)` and use `await fetch(url, { method: "PUT", exactBodyFrom: { path, start, end } })` from `exact:http`. The web import returns a browser `Response`. It supports file uploads from `app:/data` and `app:/cache` and has no upload progress counter.
+In `exact test`, a [`pick` step](testing.md#steps) supplies the file, and `expect request` can compare the bytes that went out. `exact open` has no app files to send. On the web, [trusted TypeScript sources](../../@main/web/DATA.md) can save a picked `File` with `await import.meta.storage.fs.writeFile(path, file)` and use `await fetch(url, { method: "PUT", exactBodyFrom: { path, start, end } })` from `exact:http`. The web import returns a browser `Response`. It supports file uploads from `app:/data` and `app:/cache` and has no upload progress counter. In the same app, [a Rust source can send the part](../../@main/web/DATA.md#send-the-parts-from-rust) on the web.
 
 ### Save a reply to an app file
 
@@ -647,7 +757,7 @@ The native build admits one use of a forbidden global: a single property read di
 
 A package from `node_modules` gets one more allowance. Inside its functions the native build replaces each read it would refuse with a throw, so the package builds. It does the same for `typeof navigator.userAgent` anywhere in a package, including outside a function, where a package may keep it behind a test the build does not recognize, such as an `if` block. Code that reaches such a throw fails with a `ReferenceError` whose message names the global. If a line in `grants` would admit the call, as `clock` does for `Date.now()`, the message names that grant too. The build still refuses a read that is certain to run while the package loads, such as `(() => window.name)()` outside other functions, and gives its place in the package.
 
-Builds for iOS, macOS and Android, `exact open`, `exact test` and `exact verify` let a package call `Math.random()` when `app.ts` declares the `crypto.random` grant. Some packages, such as `bignumber.js`, make this call while they load, so they need the grant even if your code uses no random numbers. Linux and Windows builds, and builds of an app with `dataActor`, do not allow the call, and they refuse `bignumber.js`.
+A package can call `Math.random()` directly when `app.ts` declares `crypto.random`. With `dataActor`, this works in standalone iOS and macOS development apps and in `exact test`. Without `dataActor`, it works in iOS, macOS and Android builds and in `exact open`, `exact test` and `exact verify`. Some packages, such as `bignumber.js`, make this call while they load, so they need the grant even if your code uses no random numbers. Linux and Windows builds do not allow the call, and they refuse `bignumber.js`. With [`app-sources`](#keep-a-client-on-the-web), the web build lets a package make the call with or without the grant.
 
 `app.ts` declares grants in one export, one grant on each line:
 
@@ -669,7 +779,7 @@ Named sources receive no `Storage` object. Native builds and the hostless runner
 
 On the web, call the clock and UUID functions directly inside a function. The grants in `app.ts` apply to its imports too. Avoid generating IDs inside a resource that may refresh.
 
-Write functions that use only their arguments and constants, so they behave the same on every host. The web refuses state outside a function, and more of TypeScript than the native build does:
+Write functions that use only their arguments and constants, so they behave the same on every host. Without [`app-sources`](#keep-a-client-on-the-web), the web refuses more of TypeScript than the native build does, and without `dataActor` it also refuses state outside a function:
 
 | The web refuses | Write |
 | --- | --- |
@@ -678,9 +788,8 @@ Write functions that use only their arguments and constants, so they behave the 
 | A top-level `const` made by a call, `new`, a spread or a member, as in `new Map()`, `[...A]` or `SIZES.length` | The value itself, one computed from the constants above it, as in `WIDTH * HEIGHT`, or a function |
 | Two indexes in a row, as in `rows[i][j]`, also with `!` between them | `const row = rows[i]`, then `row[j]` |
 | A call through an index, as in `steps[0]()` | `const step = steps[0]`, then `step()` |
-| An `interface` or a `type` inside a function | The same at the top of the file |
-| `enum`, `namespace`, `abstract`, `declare`, overloads, a `this` parameter, `let x!: T` | A string literal union, a function with one signature, a plain declaration |
-| `private`, `readonly` and the like in a class, also on a parameter of its constructor | `#name`, or a plain field that the constructor sets |
+| `enum`, `namespace`, `declare const`, a `this` parameter | A string literal union, a plain declaration, an ordinary parameter |
+| `private`, `readonly` and the like on a parameter of a constructor | A field that the constructor sets |
 | A computed name when taking an object apart, as in `const { [key]: value } = table` | A `Map`, and `table.get(key)` |
 
 Casts, `!`, `satisfies` and generic functions work on every host. The native build refuses [a text key in brackets](#check-your-code), which the web accepts. To hear of both, run `exact check web` and `exact check ios` early.
@@ -693,7 +802,13 @@ ibex gives a call two seconds to run, with a [fresh deadline after a local opera
 
 `exact check web`, `exact check macos`, `exact check linux` and `exact check windows` also compile `app.ts`. The preview check in `exact check --strict` validates the `grants` export and flags `sqlite.open` without compiling TypeScript.
 
+Before a release build, add `--release`, as in `exact check ios --release`. For iOS, Android and macOS, the check then compiles `app.ts` with `process.env.NODE_ENV` set to `"production"`. It finds errors in code that a plain check leaves out, such as a call to `eval` behind `process.env.NODE_ENV !== "development"`. For an iOS app with a collection, `exact check ios` does not compile `app.ts`, with or without `--release`.
+
+In an app with no `app.ts` (and on iOS, no collection), `exact check ios --release` and `exact check android --release` also refuse a Contract call to a function that nothing answers. A plain check accepts it. Export the function from `app.ts`, or answer it in Rust with [live queries](rust-data.md#live-queries). [Fixed answers](rust-data.md#fixed-answers) work on iOS but not on Android.
+
 [Install the TypeScript tools](start.md#typescript-tools) in the cache. Exact looks for `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` under `$XDG_CACHE_HOME` and then `$HOME/.cache`. If you set `EXACT_TS_TOOLS_DIR`, Exact looks only there. Set it to the folder that holds `esbuild-0.28.2-tsc-7.0.2`, with `bin/exact-ts-build` beside it for Android.
+
+To check types with another program than the pinned `tsc`, set `EXACT_TS_CHECKER` to its path or to its name on `PATH`. `EXACT_TS_CHECKER=bun` runs `bun check` and needs Bun 1.4.5 or later. On Windows, a name finds only an `.exe` file. The pinned tools must still be installed, because they include esbuild. A web build whose toolchain includes TypeScript uses that copy and ignores the variable.
 
 Without the tools, `exact check ios` and `exact check android` still check the Contract and grants. They warn that they skipped `app.ts` and exit 0 if there are no errors. `exact check android` also warns when `bin/exact-ts-build` is missing, because the build needs it. With `--strict`, these warnings fail the check. An app with `dataActor` requires the tools even without `--strict`.
 
@@ -712,6 +827,11 @@ The build uses the first value it finds in the process environment, `.env.local`
 - A request to a server: a `source` in Contract.
 - A platform feature, such as the camera or a file: a standard package or an [app-owned module](../../@main/modules/AUTHORING.md).
 
-Put logic that every host runs in `app.ts`. [Data answered in Rust](rust-data.md) reaches only some hosts: fixed answers run on the web, iOS and Linux, and live queries on Linux. macOS reads live data from `store.rs`.
+Put logic that every host runs in `app.ts`. [Data answered in Rust](rust-data.md) reaches only some hosts:
+
+- **Fixed answers** run on the web, iOS and Linux.
+- **Live queries** run on iOS, macOS, Android and Linux. On iOS, macOS and Android they need a standalone app built from a clone of the Exact repository. Build the Android app on macOS or Linux.
+
+Windows runs neither, so export the function from `app.ts` there. For local writes on macOS, `host.macos.store` selects [`store.rs`](rust-data.md#what-a-query-can-do).
 
 An app-owned module can answer its `async` and `read` operations [in Rust](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) on iOS, macOS, Android, Linux, Windows and the web. On Linux, `app.ts` can await the module's `async` operations, within the limits listed under [Wait for a promise](#wait-for-a-promise). Request a `read` operation from a Contract resource, not from `app.ts`. On Windows, an app can have both, but `app.ts` cannot call the module.

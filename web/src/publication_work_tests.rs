@@ -380,7 +380,7 @@ component App:
         let site = crate::prepare_recorded(&request, &mut census).unwrap();
         let work = &census.publication_work;
         let scans = work.dialog_row_scans.get();
-        let plans = work.dialog_argument_plans.get();
+        let plans = work.argument_plans.get();
         (site.files, scans, plans)
     };
     let (files, scans, plans) = publish(false);
@@ -447,4 +447,35 @@ component App:
                 && d.range.as_ref().is_some_and(|r| r.line == 3)),
         "{errors:?}"
     );
+}
+
+#[test]
+fn rows_with_their_own_subjects_share_the_scan_of_the_plan() {
+    let scans = |groups: usize| {
+        let mut source = String::from(
+            r#"type Row = { id: number, size: number }
+component App:
+  state factor = 1
+  state rows = [Row(id=1, size=23), Row(id=2, size=17)]
+"#,
+        );
+        for i in 0..groups {
+            source.push_str(&format!(
+                "  derive scores{i} = rows.map(row => row with {{ size: row.size * factor + {i} }})\n"
+            ));
+        }
+        source.push_str(
+            "  action change:\n    factor = factor + 1\n  view:\n    column:\n      button \"Update\" press=change\n",
+        );
+        for i in 0..groups {
+            source.push_str(&format!(
+                "      for item in scores{i} key=item.id:\n        row width=item.size:\n          text \"Score\"\n"
+            ));
+        }
+        let (_temp, request) = crate::regressions_tests::fixture(&source);
+        let mut census = Census::default();
+        crate::prepare_recorded(&request, &mut census).unwrap();
+        census.publication_work.reach_walks.get()
+    };
+    assert_eq!(scans(2), scans(8));
 }

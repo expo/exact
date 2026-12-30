@@ -105,6 +105,36 @@ fn a_call_in_a_nested_derive_can_rule_out_sharing() {
 }
 
 #[test]
+fn a_repeated_body_counts_each_reader() {
+    for repeated in [false, true] {
+        let mut b = PlanBuilder::new(0, 1);
+        let ty = b.primitive(TypeKind::Number);
+        let mut floor = Asm::new();
+        floor.number(1.).call(Stdlib::Floor);
+        let body = b.code(floor);
+        let value = b.derive("value", ty, body);
+        b.set_derive_unsettled(value, None);
+        let mut reader = Asm::new();
+        reader.load_derive(value);
+        for _ in 0..410 {
+            reader.number(1.).simple(Opcode::Add);
+        }
+        let expr = b.code(reader);
+        let style = exact_plan::BindingsRow {
+            kind: exact_plan::BindingKind::Style,
+            id: 0,
+            expr,
+            written: true,
+        };
+        b.node(0, None, None, 0, &[style], &[], None);
+        if repeated {
+            b.derive("another", ty, expr);
+        }
+        assert_eq!(exact_core_eval::shares(&b.finish().unwrap()), repeated);
+    }
+}
+
+#[test]
 fn fixed_rounds_the_binary_value_and_decimal_places_whole_units() {
     use exact_plan::Stdlib::{FormatDecimal, ToFixed};
 
@@ -499,6 +529,51 @@ fn a_filter_copies_the_kept_prefix_only_at_the_first_rejection() {
 }
 
 #[test]
+fn field_callbacks_share_the_native_loop_and_preserve_traps() {
+    let plan = contract::compile(
+        r#"type Zone = { enabled: bool }
+type Station = { zone: Zone, nearby: Zone[] }
+component App:
+  state rows: Station[] = []
+  derive active = rows.filter(r => r.zone.enabled)
+  derive zones = rows.map(r => r.zone)
+  derive captured = rows.map(r => r.nearby.map(n => r.zone))
+  view:
+    text (active.length + zones.length + captured.length).toString()
+"#,
+    )
+    .unwrap();
+    let zone = |enabled| Value::record(vec![Value::Bool(enabled)]);
+    let row = Value::record(vec![zone(true), Value::list(vec![zone(false)])]);
+    for derive in plan.derives.iter() {
+        let code = plan.code_at(derive.body);
+        let steps = lower(&code).unwrap();
+        let plain = exact_core_eval::lower_linked(&code, |op, call| match call {
+            Some(f) => exact_core_eval::calls::handler(f),
+            None => exact_core_eval::handler(op),
+        })
+        .unwrap();
+        let mut scope = TestScope::new(vec![Value::list(vec![row.clone(); 16])]);
+        let mut scratch = Scratch::default();
+        scratch.run(&steps, &plan, &mut scope).unwrap();
+        let (answer, count, _, _) =
+            allocations::measure(|| scratch.run(&steps, &plan, &mut scope).unwrap());
+        assert_eq!(answer, run(&plain, &plan, &mut scope).unwrap());
+        // An all-kept filter returns the input. A map allocates its buffer and result.
+        // A captured row leaves its list to the ordinary callback.
+        let limit = match plan.str(derive.name) {
+            "active" => 0,
+            "zones" => 2,
+            _ => usize::MAX,
+        };
+        assert!(count <= limit, "{count} allocations");
+        scope.slots[0] = Value::list(vec![row.clone(), Value::record(vec![])]);
+        let expected = run(&plain, &plan, &mut scope).unwrap_err();
+        assert_eq!(run(&steps, &plan, &mut scope), Err(expected));
+    }
+}
+
+#[test]
 fn selection_count_uses_includes_equality_and_charges_each_visited_item_once() {
     let source = r#"component App:
   state visible: number[] = []
@@ -532,4 +607,104 @@ fn selection_count_uses_includes_equality_and_charges_each_visited_item_once() {
         count(vec![Number(0.); 3], first()),
         Err(Trap::IterationLimit { .. })
     ));
+}
+
+#[test]
+fn short_circuit_reads_only_the_needed_slots_without_binding_a_local() {
+    let plan = contract::compile(
+        r#"component App:
+  state a = false
+  state b = false
+  derive both = a && b
+  derive either = a || b
+  view:
+    text "Ready"
+"#,
+    )
+    .unwrap();
+    for (index, decisive) in [(0, false), (1, true)] {
+        let code = plan.code(plan.derives[index].body);
+        assert!(
+            exact_plan::bytecode::instructions(code).all(|op| op.unwrap().op != Opcode::BindLocal)
+        );
+        let steps = lower(code).unwrap();
+        let check = |slots| run(&steps, &plan, &mut TestScope::new(slots));
+        use Value::Bool;
+        assert_eq!(check(vec![Bool(decisive)]), Ok(Bool(decisive)));
+        for b in [false, true] {
+            assert_eq!(check(vec![Bool(!decisive), Bool(b)]), Ok(Bool(b)));
+        }
+    }
+}
+
+#[test]
+fn map_measures_a_shared_row_once_and_charges_every_copy() {
+    let (plan, ids, data) = test_plan();
+    let mut wire = Asm::new();
+    let end = wire.label();
+    wire.load_slot(ids);
+    let pc = wire.position() as usize;
+    wire.each_item(Opcode::Map, end).load_slot(data).place(end);
+    let steps = lower(&wire.finish()).unwrap();
+
+    // Each row contributes 512 KiB of text, so 128 reach the 64 MiB limit.
+    let page = Value::list(vec![Value::str(&"x".repeat(4096)); 64]);
+    let row = Value::list(vec![page.clone(), page]);
+    let map = |n| {
+        let mut scope = TestScope::new(vec![Value::list(vec![Value::Unit; n]), row.clone()]);
+        allocations::measure(|| run(&steps, &plan, &mut scope))
+    };
+    let (_, one, _, _) = map(1);
+    let (result, many, _, _) = map(128);
+    let Value::List(rows) = result.unwrap() else {
+        panic!()
+    };
+    assert_eq!(rows.len(), 128);
+    assert!(rows.iter().all(|v| exact_core_eval::same(v, &row)));
+    assert_eq!(many, one);
+    assert!(matches!(map(129).0, Err(Trap::ValueTooLarge {pc: at}) if at == pc));
+}
+
+#[test]
+fn reusing_a_row_preserves_which_limit_fails_first() {
+    let (plan, row, tail) = test_plan();
+    let mut wire = Asm::new();
+    wire.load_slot(row).list(1).load_slot(tail);
+    let pc = wire.position() as usize;
+    wire.call(Stdlib::Concat);
+
+    // Three copies exceed the text limit inside a value that is also too deep.
+    let shared = Value::list(vec![Value::str(&"x".repeat(512 * 1024)); 64]);
+    let mut nested = Value::list(vec![shared.clone(); 3]);
+    for _ in 0..62 {
+        nested = Value::some(nested);
+    }
+    let mut scope = TestScope::new(vec![shared, Value::list(vec![nested])]);
+    assert_eq!(
+        run(&lower(&wire.finish()).unwrap(), &plan, &mut scope),
+        Err(Trap::ValueTooLarge { pc })
+    );
+}
+
+#[test]
+fn retention_checks_numbers_inside_and_beside_a_measured_list() {
+    let (plan, a, b) = test_plan();
+    let mut wire = Asm::new();
+    wire.load_slot(a).list(1).load_slot(b).list(2);
+    let steps = lower(&wire.finish()).unwrap();
+    let mut scratch = Scratch::default();
+    let number = Value::Number(f64::from_bits(0xfff8_0000_0000_0001));
+    let option = Value::some(number.clone());
+    let zero = Value::Number(-0.0);
+    for (inside, beside) in [
+        (number, zero.clone()),
+        (option.clone(), zero.clone()),
+        (zero, option),
+    ] {
+        let mut scope = TestScope::new(vec![Value::list(vec![inside; 64]), beside]);
+        let raw = scratch.run(&steps, &plan, &mut scope).unwrap();
+        let retained = scratch.run_retained(&steps, &plan, &mut scope).unwrap();
+        assert!(!equivalent(&raw, &retained));
+        assert!(equivalent(&exact_core_eval::one_nan(raw), &retained));
+    }
 }

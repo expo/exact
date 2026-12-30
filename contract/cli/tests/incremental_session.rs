@@ -1359,3 +1359,97 @@ component App:
                 .any(|d| d.error.message.contains(reason))
     );
 }
+
+#[test]
+fn seeded_push_buttons_need_a_push_a_kept_login_and_a_phone() {
+    let dir = TempDir::new("push-buttons");
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/notifications/tests/push-answer");
+    let read = |file: &str| fs::read_to_string(fixture.join(file)).unwrap();
+    let (page, script, manifest) = (read("app.contract"), read("app.ts"), read("app.json"));
+    let path = dir.path().join("app.contract");
+    let check = |page: &str, script: &str, manifest: &str, host| {
+        fs::write(dir.path().join("app.ts"), script).unwrap();
+        fs::write(dir.path().join("app.json"), manifest).unwrap();
+        // A session keeps what it read, and each case changes the files.
+        CompileSession::new().check_path_source_for_target(&path, page, host)
+    };
+    for host in ["ios", "android"] {
+        let report = check(&page, &script, &manifest, Some(host));
+        assert!(
+            report.ok && report.diagnostics.is_empty(),
+            "{host}: {:?}",
+            report.diagnostics
+        );
+    }
+    // Only the Apple and Android hosts load `exact:secrets`, so the web case keeps no login.
+    let open = manifest.replace("Bearer {secret:session}", "Bearer open");
+    for host in ["macos", "web"] {
+        let report = check(
+            &page.replace("    send login = signIn()\n", "    send login = other()\n"),
+            "export function other(): boolean { return true }\n",
+            &open,
+            Some(host),
+        );
+        let warned = report.diagnostics.iter().find(|d| {
+            d.error.is_warning()
+                && d.error
+                    .message
+                    .contains(&format!("On {host} a notification"))
+        });
+        assert!(warned.is_some(), "{host}: {:?}", report.diagnostics);
+    }
+    let silent = page.replace("send phone = subscribePush()", "send login = signIn()");
+    let title = r#""id": "refuse""#;
+    for (page, script, manifest, reason) in [
+        (
+            &silent,
+            &script,
+            &manifest,
+            "needs routes and a call of subscribePush()",
+        ),
+        (
+            &page,
+            &script.replace("keep session", "keep session user-presence"),
+            &manifest,
+            "Add `secret.keep session`",
+        ),
+        (
+            &page,
+            &script,
+            &manifest.replace(title, r#""id": "accept""#),
+            "declares the button \"accept\" twice",
+        ),
+        (
+            &page,
+            &script,
+            &manifest.replace("http://127.0.0.1:8787", "http://example.com"),
+            "url",
+        ),
+        (
+            &page,
+            &script,
+            &manifest.replace("/answers", "/{answer}"),
+            "url",
+        ),
+        (
+            &page,
+            &script,
+            &manifest.replace("Bearer {secret", "Bearer\\n{secret"),
+            "value",
+        ),
+    ] {
+        // Android refuses the presence policy of a grant before it looks at the buttons.
+        let hosts = &["ios", "android"][..if reason.starts_with("Add") { 1 } else { 2 }];
+        for host in hosts.iter().copied() {
+            let report = check(page, script, manifest, Some(host));
+            let mut found = report.diagnostics.iter();
+            let found = found.any(|d| d.error.message.contains(reason));
+            assert!(
+                !report.ok && found,
+                "{host}: {reason}: {:?}",
+                report.diagnostics
+            );
+        }
+    }
+}

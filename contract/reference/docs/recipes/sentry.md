@@ -119,12 +119,12 @@ component App:
     send saved = saveOrder()
   view:
     column padding=20 gap=16 max-width="26rem" margin-left="auto" margin-right="auto":
-      text "Checkout" font-size=26 font-weight=600
+      text "Checkout" font-size="max(26px, 1.625rem)" font-weight=600
       button(
         "Save order", press=save, disabled=pending(saved), testId="save",
         height=46, border-radius=10, border-width=0, appearance="none",
         display="flex", align-items="center", justify-content="center",
-        font-size=16, font-weight=600, color="light-dark(#ffffff, #17142e)",
+        font-size="max(16px, 1rem)", font-weight=600, color="light-dark(#ffffff, #17142e)",
         background-color="light-dark(#5342bd, #bcafff)"
       )
       if failed(saved):

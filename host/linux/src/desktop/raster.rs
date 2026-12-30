@@ -39,6 +39,9 @@ pub(super) enum Loaded {
     /// The pixels, the upright size of the file they come from, and the file when a larger
     /// box would get more pixels.
     Ready(api::Raster, (u32, u32), Option<Arc<Vec<u8>>>),
+    /// A file that the uniform renderer decodes, and its upright size.
+    #[cfg(feature = "uniform")]
+    File(Arc<Vec<u8>>, (u32, u32)),
     Failed(String),
     Undecoded(String),
     /// The box in device pixels that a reduced picture no longer covers.
@@ -140,6 +143,9 @@ impl Opening {
 
         let mut opening = Self::from(images);
         opening.scale = scale.max(1) as u32;
+        if cfg!(feature = "uniform") {
+            return opening;
+        }
         // A command window can revoke its entire cache and restart.
         let single =
             !cfg!(feature = "commands") && plan.router.is_none() && plan.component_uses.is_empty();
@@ -377,6 +383,8 @@ impl Cache {
                 Loaded::Ready(raster, natural, file) => {
                     self.remote(&url, serial, raster, natural, file)
                 }
+                #[cfg(feature = "uniform")]
+                Loaded::File(file, natural) => encoded(file, natural),
                 Loaded::Failed(error) => State::Failed(error),
                 Loaded::Undecoded(error) => State::Undecoded(error),
                 Loaded::Small(_) => return,
@@ -430,7 +438,7 @@ impl Cache {
         if url.starts_with("app:/") {
             return self.imports.previews.contains_key(url);
         }
-        self.opening.inputs.permits(url)
+        url.starts_with(api::SOURCE_PICTURE) || self.opening.inputs.permits(url)
     }
 
     /// Load `url` for a box of `cover` device pixels, or load it again for a larger box.
@@ -456,6 +464,19 @@ impl Cache {
                 .map(|pixels| Decoded::native(pixels, self.opening.inputs.natural.get(url)))
         });
         let packaged = self.opening.inputs.files.get(url);
+        #[cfg(feature = "uniform")]
+        let whole = packaged.filter(|file| !api::svg(url) && !api::heif(file));
+        #[cfg(feature = "uniform")]
+        if let Some(file) = whole {
+            let natural = self.opening.inputs.natural.get(url).copied();
+            let natural = natural.map_or_else(|| api::still_size(file), Ok);
+            let state = match natural {
+                Ok(natural) => encoded(Arc::new(file.clone()), natural),
+                Err(error) => State::Failed(error),
+            };
+            self.current.insert(key.to_owned(), state);
+            return;
+        }
         let state = if let Some(image) = initial {
             let state = self.decoded(Some(image));
             if let (true, State::Ready(Asset::Pixels(p))) = (self.opening.fixed_tree, &state) {
@@ -516,6 +537,11 @@ impl Cache {
                     Box::new(move || preview.read().map(Arc::new)) as _,
                 ))
             });
+            #[cfg(feature = "reads")]
+            let held = held.or_else(|| {
+                let file = http.pictures()?.get(url)?;
+                Some((heif::EDGE, Box::new(move || Some(file)) as heif::Read))
+            });
             #[cfg(feature = "providers")]
             let held = held.or_else(|| {
                 let folder = self.opening.inputs.folder.clone()?;
@@ -549,6 +575,18 @@ impl Cache {
             State::Failed(UNREAD.into())
         };
         self.current.insert(key.to_owned(), state);
+    }
+
+    /// The file of the picture that `source` names, and its upright size.
+    #[cfg(feature = "uniform")]
+    pub fn file(&self, source: &str) -> Option<(&Arc<Vec<u8>>, (u32, u32))> {
+        let State::Ready(Asset::Pixels(p)) = self
+            .current
+            .get(raster_key(&self.opening.aliases, source))?
+        else {
+            return None;
+        };
+        Some((p.encoded.as_ref()?, p.natural))
     }
 
     /// Whether the picture of `row` itself is ready.
@@ -591,6 +629,7 @@ impl Cache {
         let mut photos = HashMap::new();
         let mut sizes = Vec::new();
         let mut scratch = None;
+        let mut retired = Vec::new();
         for row in rows {
             let Some(item) = scene.item(row.node) else {
                 continue;
@@ -621,7 +660,16 @@ impl Cache {
                 };
                 let asset = ready(source)
                     .or_else(|| ready(raster_key(&self.opening.aliases, stand_in)))
-                    .or_else(|| ready(self.displayed.get(&key)?));
+                    .or_else(|| {
+                        let last = self.displayed.get(&key)?;
+                        // Only a replacement on its way keeps a source's picture on screen.
+                        let waiting = matches!(state, None | Some(State::Pending(_)));
+                        if last.starts_with(api::SOURCE_PICTURE) && !waiting {
+                            retired.push(last.clone());
+                            return None;
+                        }
+                        ready(last)
+                    });
                 photos.insert(
                     row.node,
                     Photo {
@@ -648,6 +696,11 @@ impl Cache {
         self.opening.inputs.finish_initial();
         self.opening.items = HashMap::new();
         self.displayed = displayed;
+        for url in retired {
+            if rows.iter().all(|row| row.source != url) {
+                self.current.remove(&url);
+            }
+        }
         (photos, sizes)
     }
 }
@@ -663,6 +716,17 @@ fn saved(folder: &std::path::Path, source: &str) -> Result<Vec<u8>, String> {
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     Ok(bytes)
+}
+
+#[cfg(feature = "uniform")]
+fn encoded(file: Arc<Vec<u8>>, natural: (u32, u32)) -> State {
+    State::Ready(Asset::Pixels(Arc::new(Decoded {
+        width: natural.0,
+        height: natural.1,
+        natural,
+        encoded: Some(file),
+        ..Decoded::default()
+    })))
 }
 
 /// The pixels of a file that a box of `w` by `h` device pixels can show.

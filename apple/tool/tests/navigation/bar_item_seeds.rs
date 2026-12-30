@@ -1,6 +1,16 @@
 //! Single changes that the bar item walk must detect.
 pub(super) const SEEDS: &[(&str, &str, &str)] = &[
         (
+            "projectTitleGroup(self, controller, titleGroup, s)",
+            "",
+            "missing title group",
+        ),
+        (
+            "if row.flags & chromeTitleButton != 0, let group",
+            "if false, let group",
+            "missing title group",
+        ),
+        (
             "badge.title = change.fallback",
             "",
             "removed badge retained a stale image",
@@ -104,6 +114,11 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "large, index == 2 { opaque = false }",
             "large, index == 2 {}",
             "an opaque bar must not cover a large title",
+        ),
+        (
+            "projectTitleEditor(self, controller, routeNode, hasHeader ? chrome?.header : nil, in: s)",
+            "",
+            "missing Rename menu",
         ),
         (
             "projectWordmark(self, controller, chrome)",
@@ -241,17 +256,17 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "scoped update lost a trailing menu",
         ),
         (
-            "replacingProjectedButtons(bar.leftBarButtonItems, with: leftItems)",
-            "(projecting ? replacingProjectedButtons(bar.leftBarButtonItems, with: leftItems) : nil)",
+            "replacingProjectedButtons(left, with: leftItems, grouped: grouped)",
+            "(projecting ? replacingProjectedButtons(left, with: leftItems, grouped: grouped) : nil)",
             "withdrawing a header must leave module items in place",
         ),
         (
-            "bar.rightBarButtonItems, with: sig.trailing.reversed()",
+            "right, with: sig.trailing.reversed()",
             "nil, with: sig.trailing.reversed()",
             "scoped update lost a trailing menu",
         ),
         (
-            "bar.leftBarButtonItems, with: leftItems",
+            "left, with: leftItems",
             "nil, with: leftItems",
             "scoped update lost a leading menu",
         ),

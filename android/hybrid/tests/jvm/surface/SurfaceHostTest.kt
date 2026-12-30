@@ -380,7 +380,11 @@ class SurfaceHostTest {
         touch(3)
         expect(listOf("3/0 10.0,25.0", "3/1 50.0,25.0", "pinch 0 30.0 1.0", "pinch 2 30.0 2.0", "pinch 3 30.0 1.0"), events.drop(2))
         check(page.dispatchGenericMotionEvent(android.view.MotionEvent(8, 0 to 40f)))
-        expect("wheel 10.0 -40.0", events.last())
+        expect("wheel 10.0 0.0,-40.0 0", events.last())
+        val turned = android.view.MotionEvent(8, 0 to 40f)
+        turned.metaState = 0x1001
+        check(page.dispatchGenericMotionEvent(turned))
+        expect("wheel 10.0 -40.0,0.0 4097", events.last())
         page.topId = 7
         check(!touch(0, 1 to 40f))
         page.topId = 4
@@ -450,6 +454,12 @@ class SurfaceHostTest {
         check(connection.sendKeyEvent(android.view.KeyEvent(0, 112)))
         check(connection.sendKeyEvent(android.view.KeyEvent(0, 67)))
         expect(listOf("[0,1]a", ""), mounted().edits.takeLast(2))
+        mounted().events.clear()
+        check(connection.sendKeyEvent(android.view.KeyEvent(0, 29)) && connection.sendKeyEvent(android.view.KeyEvent(1, 29)))
+        expect(listOf("down KeyA a 0", "up KeyA a 0"), mounted().events)
+        // Android gets a chord with Meta, and the window then gives it to the surface.
+        check(!connection.sendKeyEvent(android.view.KeyEvent(0, 31, metaState = 0x10000)))
+        expect(2, mounted().events.size)
         check(connection.setComposingText("🙂🙂", 1))
         check(connection.setSelection(2, 2))
         check(connection.deleteSurroundingText(1, 1))
@@ -664,14 +674,14 @@ class SurfaceHostTest {
     fun aHeldKeyIsReleasedOnce() {
         shows(row(4, "meter", ""))
         val events = mounted().events
-        fun key(action: Int, code: Int = 29) = host.dispatchKeyEvent(android.view.KeyEvent(action, code))
+        fun key(action: Int, repeat: Int = 0) =
+            host.dispatchKeyEvent(android.view.KeyEvent(action, 29, repeatCount = repeat))
         check(!key(0) && !key(1))
         touch(0, 8 to 40f)
         touch(1, 8 to 40f)
         events.clear()
-        check(!key(0, ExactAppSurface.UNCLAIMED) && !key(1, ExactAppSurface.UNCLAIMED))
-        check(key(0) && key(0) && key(1) && !key(1))
-        expect(listOf("key 0 29", "key 0 29", "key 1 29"), events)
+        check(key(0) && key(0, repeat = 1) && key(1) && !key(1))
+        expect(listOf("down KeyA a 0", "down KeyA a 0", "up KeyA a 0"), events)
         fun leaves(name: String, by: () -> Unit) {
             touch(0, 8 to 40f)
             touch(1, 8 to 40f)
@@ -679,7 +689,7 @@ class SurfaceHostTest {
             check(key(0)) { name }
             by()
             check(!key(1)) { name }
-            check(events == listOf("key 0 29", "key 1 29")) { "$name: $events" }
+            check(events == listOf("down KeyA a 0", "up KeyA a 0")) { "$name: $events" }
         }
         leaves("a press elsewhere") {
             page.topId = 7
@@ -694,6 +704,99 @@ class SurfaceHostTest {
             page.recheckSurfaces()
             page.scene.covered = false
         }
+    }
+
+    /** A terminal that has the keys, and the events of a keyboard for it. */
+    private fun typing(): (Int, Int, Int) -> Boolean {
+        shows(row(4, "terminal", ""))
+        touch(0, 8 to 40f)
+        touch(1, 8 to 40f)
+        mounted().events.clear()
+        return { action, code, meta -> host.dispatchKeyEvent(android.view.KeyEvent(action, code, metaState = meta)) }
+    }
+
+    fun aKeyHasItsLayoutTextAndModifiers() {
+        val send = typing()
+        val shift = 1
+        val alt = 2
+        val control = 0x1000
+        fun hears(event: String, code: Int, meta: Int = 0) {
+            check(send(0, code, meta)) { event }
+            check(send(1, code, meta)) { event }
+            expect(listOf("down $event $meta", "up $event $meta"), mounted().events)
+            mounted().events.clear()
+        }
+        hears("KeyE E", 33, shift)
+        hears("KeyC c", 31, control)
+        hears("KeyF f", 34, alt)
+        hears("Enter Enter", 66)
+        hears("Delete Delete", 112)
+        hears("F5 F5", 135)
+        hears("ShiftLeft Shift", 59, shift)
+        // AltGr chose the character, so the surface hears no Alt with it.
+        check(send(0, 33, alt) && send(1, 33, alt))
+        expect(listOf("down KeyE € 0", "up KeyE € 0"), mounted().events)
+        mounted().events.clear()
+        hears("Quote Dead", 75)
+        hears("KeyE é", 33)
+        hears("KeyE e", 33)
+        // The accent goes to the next character that is typed: not to a chord or a refused press.
+        hears("Quote Dead", 75)
+        hears("KeyE e", 33, control)
+        mounted().isFull = true
+        check(!send(0, 33, 0))
+        mounted().isFull = false
+        hears("KeyE é", 33)
+    }
+
+    fun androidKeepsItsKeys() {
+        val send = typing()
+        for (code in listOf(4, 24)) check(!send(0, code, 0) && !send(1, code, 0))
+        // Nobody can name this key for the surface.
+        check(!send(0, 200, 0) && !send(1, 200, 0))
+        expect(emptyList<String>(), mounted().events)
+        val meta = 0x10000
+        check(!send(0, 117, meta) && !send(0, 31, meta) && !send(1, 31, meta) && send(1, 117, 0))
+        expect(
+            listOf("down MetaLeft Meta $meta", "down KeyC c $meta", "up KeyC c $meta", "up MetaLeft Meta 0"),
+            mounted().events,
+        )
+        mounted().events.clear()
+        // A key without room for its press goes on, and has no release.
+        mounted().isFull = true
+        check(!send(0, 29, 0))
+        mounted().isFull = false
+        check(!send(1, 29, 0))
+        // A press without the release of the one before ends that one first.
+        check(send(0, 29, 0) && send(0, 29, 0) && send(1, 29, 0))
+        expect(listOf("down KeyA a 0", "up KeyA a 0", "down KeyA a 0", "up KeyA a 0"), mounted().events)
+    }
+
+    fun controlAndTabLeaveTheCanvas() {
+        val send = typing()
+        val control = 0x1000
+        check(send(0, 61, 0) && send(1, 61, 0))
+        expect(listOf("down Tab Tab 0", "up Tab Tab 0"), mounted().events)
+        mounted().events.clear()
+        check(!send(0, 61, control)) { "there is nowhere to go" }
+        var button = 0
+        // An element of the page keeps Android's focus on the page.
+        page.stops[2] = object : android.view.View(page.context) {
+            override fun requestFocus(direction: Int) = true.also { button++ }
+        }
+        // A field takes it.
+        page.stops[1] = object : android.view.View(page.context) {
+            override fun requestFocus(direction: Int) = true.also { page.clearFocus() }
+        }
+        check(send(0, 113, control) && send(0, 61, control) && !send(1, 61, control))
+        expect(1, button)
+        expect(listOf("down ControlLeft Control $control", "up ControlLeft Control 0"), mounted().events)
+        check(!send(0, 29, 0)) { "the button has the focus" }
+        touch(0, 8 to 40f)
+        touch(1, 8 to 40f)
+        check(send(0, 29, 0) && send(0, 61, control or 1))
+        expect("up KeyA a 0", mounted().events.last())
+        check(!page.isFocused && !send(0, 29, 0))
     }
 
     fun mouseHoverFollowsTheTopCanvasWithoutTakingKeys() {
@@ -712,7 +815,7 @@ class SurfaceHostTest {
         page.topId = 7
         check(!hover(7, 70f))
         check(!hover(10, 80f))
-        expect(listOf("key 0 29", "7/0 10.0,25.0", "10/0 10.0,25.0"), log)
+        expect(listOf("down KeyA a 0", "7/0 10.0,25.0", "10/0 10.0,25.0"), log)
         log.clear()
         page.topId = 4
         check(hover(7, 40f))
@@ -734,8 +837,8 @@ class SurfaceHostTest {
         check(page.dispatchGenericMotionEvent(android.view.MotionEvent(8, 0 to 40f)))
         check(host.dispatchKeyEvent(down))
         val tap = listOf("0/0 10.0,25.0", "1/0 10.0,25.0")
-        expect(tap + listOf("key 0 29", "key 1 29"), terminal)
-        expect(tap + listOf("wheel 10.0 -40.0", "key 0 29"), log)
+        expect(tap + listOf("down KeyA a 0", "up KeyA a 0"), terminal)
+        expect(tap + listOf("wheel 10.0 0.0,-40.0 0", "down KeyA a 0"), log)
     }
 
     /** A shader canvas whose own arguments are `args`, in the encoding of the engine. */
@@ -900,6 +1003,9 @@ fun main() {
     SurfaceHostTest().theCanvasKeepsContactsUntilThePageTakesThem()
     SurfaceHostTest().whatTakesTheTouchCancelsItOnce()
     SurfaceHostTest().aHeldKeyIsReleasedOnce()
+    SurfaceHostTest().aKeyHasItsLayoutTextAndModifiers()
+    SurfaceHostTest().androidKeepsItsKeys()
+    SurfaceHostTest().controlAndTabLeaveTheCanvas()
     SurfaceHostTest().mouseHoverFollowsTheTopCanvasWithoutTakingKeys()
     SurfaceHostTest().aTouchAndItsKeysReachOnePane()
     SurfaceHostTest().onlyTheVisibleMountAnnouncesChangedText()

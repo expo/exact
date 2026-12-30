@@ -30,7 +30,7 @@ struct Framework<'a> {
     dependencies: Vec<String>,
 }
 
-fn check_tree(root: &Path, dir: &Path, version: Option<&str>) -> Result<(), String> {
+fn check_tree(root: &Path, dir: &Path, version: Option<&str>, mac: bool) -> Result<(), String> {
     for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
         let path = entry.map_err(|e| e.to_string())?.path();
         let member = path
@@ -46,13 +46,12 @@ fn check_tree(root: &Path, dir: &Path, version: Option<&str>) -> Result<(), Stri
             mac_framework_alias(&path)?;
             continue;
         }
-        reject_if!(matches!(
-            path.extension().and_then(|ext| ext.to_str()),
-            Some("framework" | "dylib" | "appex" | "xpc" | "app")
-        ) =>
+        let ext = path.extension().and_then(|ext| ext.to_str());
+        reject_if!(matches!(ext, Some("framework" | "dylib" | "appex"))
+            || (matches!(ext, Some("xpc" | "app")) && !(mac && path.is_dir())) =>
             format!("nested component {} must be a separate SDK input", path.display()));
         if path.is_dir() {
-            check_tree(root, &path, version)?;
+            check_tree(root, &path, version, mac)?;
         } else if !path.is_file() {
             return Err(format!("expected a file in {}", path.display()));
         }
@@ -93,7 +92,7 @@ impl<'a> Framework<'a> {
         } else {
             None
         };
-        check_tree(path, path, current.as_deref())?;
+        check_tree(path, path, current.as_deref(), platform == "MACOS")?;
         let binary = path.join(name);
         let mut prefix = [0; 8];
         fs::File::open(&binary)
@@ -181,7 +180,8 @@ impl<'a> Framework<'a> {
         }))
     }
 
-    fn stage(&self, root: &Path) -> Result<(), String> {
+    fn stage(&self, root: &Path) -> crate::Result<()> {
+        let omitted = ["Headers", "PrivateHeaders", "Modules", "_CodeSignature"];
         let copy = root.join(self.path.file_name().unwrap());
         reject_if!(copy.is_symlink() || copy.exists() =>
             "framework destination already exists: {}",
@@ -191,20 +191,27 @@ impl<'a> Framework<'a> {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::symlink;
-                symlink(v, copy.join("Versions/Current")).map_err(|e| e.to_string())?;
-                for item in [self.name, "Resources"] {
-                    symlink(Path::new("Versions/Current").join(item), copy.join(item))
-                        .map_err(|e| e.to_string())?;
+                symlink(v, copy.join("Versions/Current"))?;
+                for entry in fs::read_dir(self.path)? {
+                    let entry = entry?;
+                    if entry.file_type()?.is_symlink()
+                        && !omitted.iter().any(|name| entry.file_name() == *name)
+                    {
+                        symlink(
+                            mac_framework_alias(&entry.path())?,
+                            copy.join(entry.file_name()),
+                        )?;
+                    }
                 }
             }
             copy.join("Versions").join(v)
         } else {
             copy
         };
-        for item in ["Headers", "PrivateHeaders", "Modules", "_CodeSignature"] {
+        for item in omitted {
             let dir = base.join(item);
             if dir.is_dir() {
-                fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+                fs::remove_dir_all(&dir)?;
             }
         }
         if self.fat {
@@ -353,12 +360,91 @@ fn runtime_path(mac: bool) -> &'static str {
     }
 }
 
+fn is_program(path: &Path) -> crate::Result<bool> {
+    // Avoid launching a process for every resource. Universal images and
+    // thin Mach-O images can both contain libraries as well as programs.
+    let mut magic = [0; 4];
+    if fs::File::open(path)?.read(&mut magic)? != 4
+        || !matches!(
+            u32::from_be_bytes(magic),
+            0xcafebabe | 0xcafebabf | 0xcffaedfe | 0xcefaedfe
+        )
+    {
+        return Ok(false);
+    }
+    let description = run(
+        "/usr/bin/file",
+        &strings(&["-b", path.to_str().ok_or("invalid program path")?]),
+    )?;
+    Ok(description
+        .lines()
+        .any(|line| line.contains("Mach-O") && line.contains(" executable ")))
+}
+
+/// Validate the whole tree before codesign can change any file. Sign each
+/// bundle through its directory so codesign seals its executable and resources together.
+fn collect_programs(dir: &Path, main: Option<&Path>, code: &mut Vec<PathBuf>) -> crate::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            mac_framework_alias(&path)?;
+        } else if kind.is_dir() {
+            if matches!(
+                path.extension().and_then(|s| s.to_str()),
+                Some("app" | "xpc")
+            ) {
+                let plist = path.join("Contents/Info.plist");
+                reject_if!(path.join("Contents").is_symlink() || plist.is_symlink() =>
+                    "expected a regular property list inside {}", path.display());
+                let name = run(
+                    "/usr/bin/plutil",
+                    &strings(&[
+                        "-extract",
+                        "CFBundleExecutable",
+                        "raw",
+                        "-o",
+                        "-",
+                        plist.to_str().ok_or("invalid bundle path")?,
+                    ]),
+                )?;
+                reject_if!(Path::new(&name).file_name() != Some(name.as_ref()) =>
+                    "invalid CFBundleExecutable in {}", plist.display());
+                let executable = path.join("Contents/MacOS").join(name);
+                collect_programs(&path, Some(&executable), code)?;
+                code.push(path);
+            } else {
+                collect_programs(&path, main, code)?;
+            }
+        } else if kind.is_file() && Some(path.as_path()) != main && is_program(&path)? {
+            code.push(path);
+        }
+    }
+    Ok(())
+}
+
+pub fn framework_signing_order(base: &Path, mac: bool) -> Result<Vec<PathBuf>, String> {
+    let mut code = Vec::new();
+    for relative in exact_apple_stamp::stamp::nested_code(base).map_err(|e| e.message)? {
+        let path = base.join(relative);
+        if mac && path.is_dir() {
+            collect_programs(&path, None, &mut code).map_err(String::from)?;
+        }
+        code.push(path);
+    }
+    Ok(code)
+}
+
 /// The app's entitlements apply only to its executable. Each nested image
 /// gets the same signing identity before the outer signature seals it.
 pub fn sign_frameworks(base: &Path, identity: &str, hardened: bool) -> Result<(), String> {
-    for relative in exact_apple_stamp::stamp::nested_code(base).map_err(|e| e.message)? {
-        let path = base.join(relative);
+    let mac = base.ends_with("Contents");
+    for path in framework_signing_order(base, mac)? {
         let mut args = strings(&["--force", "--sign", identity]);
+        if mac {
+            args.push("--preserve-metadata=entitlements".into());
+        }
         if hardened {
             args.extend(strings(&["--options", "runtime", "--timestamp"]));
         }

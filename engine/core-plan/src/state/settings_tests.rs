@@ -52,8 +52,6 @@ impl hooks::RootSettings for Store {
     }
 }
 
-// AppKit refuses `forget` by name.
-#[cfg(not(exact_host_appkit))]
 #[test]
 fn an_accepted_turn_forgets_a_kept_value_unless_it_leaves_another_one() {
     let plan = contract::compile(

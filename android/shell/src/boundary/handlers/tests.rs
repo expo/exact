@@ -1034,6 +1034,12 @@ macro_rules! verify {
         let $arg = 41;
         verify!(nativeTrimMemory, stamp($handler, $edge));
     }};
+    ($name:ident, post($handler:ident, $input:ident)) => {{
+        let (surface, mut frame) = focused();
+        let input = Input::$input { at_ns: STAMP.1 };
+        assert!(surface.main.$handler(input), stringify!($name));
+        assert_eq!(frame.drain().inputs, [input], stringify!($name));
+    }};
     ($name:ident, event($handler:ident, motion)) => {
         event_case(stringify!($name), |main| {
             events::touch(|motion| main.$handler(motion))

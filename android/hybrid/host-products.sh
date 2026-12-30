@@ -40,8 +40,9 @@ else:
     inputs.extend([kotlin, home / "bin" / kotlin.name, *sorted((home / "lib").glob("*.jar"))])
 if kind == "dex":
     inputs.extend([Path(r8), recipe / "app/proguard-rules.pro", recipe / "app/proguard-ibex.pro",
-                   recipe / "app/proguard-hrefs.pro", recipe / "app/proguard-delivery.pro",
-                   recipe / "app/proguard-widgets.pro"])
+                   recipe / "app/proguard-app-code.pro", recipe / "app/proguard-app-code-dev.pro",
+                   recipe / "app/proguard-hrefs.pro",
+                   recipe / "app/proguard-delivery.pro", recipe / "app/proguard-widgets.pro"])
     outputs = [stage / "dex/classes.dex"]
 else:
     outputs = [stage / "app-classes.jar", modules / "exact-native-api.jar"]
@@ -194,7 +195,7 @@ compile_host() {
         mkdir -p "$nv_stage/api/exact/android" "$nv_stage/api/META-INF"
         for cls in \
             ExactActivityResult ExactCallFailure ExactPermissionDenied ExactOperationEntry ExactPromptSlot ExactModule ExactModuleEntry ExactModuleContext ExactTicket ExactFrameTick \
-            ExactNativeEvents ExactNativeInstance ExactNativeFactory ExactNativeApiKt ExactPlaybackLevels QuietPush; do
+            ExactNativeEvents ExactSlotted ExactNativeInstance ExactNativeFactory ExactNativeApiKt ExactPlaybackLevels QuietPush KeptSecret; do
             for cf in "$stage/classes/exact/android/${cls}.class" "$stage/classes/exact/android/${cls}"'$'*.class; do
                 if [ -f "$cf" ]; then
                     cp "$cf" "$nv_stage/api/exact/android/"

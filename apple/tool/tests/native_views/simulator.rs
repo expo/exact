@@ -175,6 +175,61 @@ fn a_reading_keeps_its_base_selectable() -> exact_apple_tool::Result<()> {
 }
 
 #[test]
+#[ignore = "reads the last line under a floating bar in an owned iOS simulator"]
+fn a_reader_keeps_the_last_line_clear_of_a_bar() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "reader-bar",
+        "reader/bar.contract",
+        "testBar",
+        include_str!("../reader/Bar.swift"),
+    )
+}
+
+#[test]
+#[ignore = "checks WebKit viewport units and scroll indicators on an owned iOS simulator"]
+fn a_reader_keeps_its_viewport_range_under_a_bar() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{run_swift, strings};
+    let out = tempfile::tempdir()?;
+    let probe = out.path().join("insets");
+    let view = out.path().join("ExactWebView.swift");
+    let source =
+        fs::read_to_string(repo_root().join("modules/packages/webview/swift/ExactWebView.swift"))?;
+    let mut device = Simulator::named("reader-insets")?;
+    // Exercise the scroll view alone on a simulator that also has obscuredContentInsets.
+    let legacy = source.replace("iOS 26.0", "iOS 99.0");
+    assert_ne!(legacy, source);
+    for code in [source, legacy] {
+        fs::write(&view, code)?;
+        run_swift(
+            &strings(&[
+                "--sdk",
+                "iphonesimulator",
+                "swiftc",
+                "-swift-version",
+                "6",
+                "-target",
+                "arm64-apple-ios17.0-simulator",
+                "-D",
+                "DOCUMENT_READER",
+                "-D",
+                "READER_EDGES",
+                view.to_str().unwrap(),
+                "apple/tool/tests/reader/Insets.swift",
+                "-o",
+                probe.to_str().unwrap(),
+            ]),
+            out.path(),
+        )?;
+        let output = device.run_probe(&probe)?;
+        assert!(
+            output.status.success() && output.stdout.starts_with(b"passed"),
+            "{output:?}"
+        );
+    }
+    device.delete()
+}
+
+#[test]
 #[ignore = "reads the documents of an app in an owned iOS simulator"]
 fn a_reader_shows_the_documents_of_an_app() -> exact_apple_tool::Result<()> {
     check_native_fixture(
@@ -182,6 +237,55 @@ fn a_reader_shows_the_documents_of_an_app() -> exact_apple_tool::Result<()> {
         "reader/app.contract",
         "testReader",
         include_str!("../reader/Observe.swift"),
+    )
+}
+
+#[test]
+#[ignore = "reads a WebKit selection and the clipboard in an owned simulator"]
+fn a_reader_action_reads_the_current_document() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{run_swift, simulator::simctl, strings};
+    let out = tempfile::tempdir()?;
+    let probe = out.path().join("reader");
+    run_swift(
+        &strings(&[
+            "--sdk",
+            "iphonesimulator",
+            "swiftc",
+            "-swift-version",
+            "6",
+            "-target",
+            "arm64-apple-ios17.0-simulator",
+            "-D",
+            "DOCUMENT_READER",
+            "modules/packages/webview/swift/ExactWebView.swift",
+            "apple/reader/ReaderSelection.swift",
+            "apple/tool/tests/reader/Selection.swift",
+            "-o",
+            probe.to_str().unwrap(),
+        ]),
+        out.path(),
+    )?;
+    let mut device = Simulator::named("r1-reader-select")?;
+    let output = device.run_probe(&probe);
+    let copied = simctl(&["pbpaste", &device.id]);
+    device.delete()?;
+    let output = output?;
+    assert!(
+        output.status.success() && output.stdout.starts_with(b"passed"),
+        "{output:?}"
+    );
+    assert_eq!(copied?, "あの本を読む。");
+    Ok(())
+}
+
+#[test]
+#[ignore = "chooses an action from the system selection menu in an owned simulator"]
+fn a_reader_menu_keeps_copy_and_look_up() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "r1-reader-select",
+        "reader/menu.contract",
+        "testReaderSelection",
+        include_str!("../reader/Menu.swift"),
     )
 }
 
@@ -905,4 +1009,26 @@ fn dictionary_is_a_child_of_each_sheet() -> exact_apple_tool::Result<()> {
     let cycle = "adding\nappeared\nadded\nswipe\ndisappeared\nremoving\nremoved\ndestroy\n";
     assert_eq!(log?, format!("book\n{cycle}tree\n{cycle}"));
     Ok(())
+}
+
+#[test]
+#[ignore = "presses Contract buttons in a SwiftUI card on an owned simulator"]
+fn native_slot_card() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "d2-native-children",
+        "native_views/slots/app.contract",
+        "testSlotCard",
+        include_str!("SlotCard.swift"),
+    )
+}
+
+#[test]
+#[ignore = "follows a link and swipes back on an iOS simulator"]
+fn hosted_page_takes_back_while_it_has_history() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "hosted-back",
+        "native_views/hosted/app.contract",
+        "testPageBack",
+        include_str!("hosted/Observe.swift"),
+    )
 }

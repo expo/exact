@@ -180,8 +180,59 @@ component App:
 "#
         );
         let plan = contract::compile(&source).unwrap();
-        let links = emit_links(&select_for_plan(&plan, &cfg, false)).1;
+        let selected = select_for_plan(&plan, &cfg, true);
+        assert!(!selected
+            .archive_plan
+            .product_rustflags()
+            .contains(&"exact_mac_sidebar_sections"));
+        let links = emit_links(&selected).1;
         assert_eq!(links.contains("class MacTabSidebar"), linked, "{placement}");
+        assert!(!links.contains("class SidebarHeading"));
+    }
+    let plan = contract::compile(include_str!("sections/app.contract")).unwrap();
+    let selected = select_for_plan(&plan, &cfg, true);
+    assert!(selected
+        .archive_plan
+        .product_rustflags()
+        .contains(&"exact_mac_sidebar_sections"));
+    let links = emit_links(&selected).1;
+    assert!(links.contains("class SidebarHeading"));
+}
+
+#[test]
+fn only_a_tab_reader_moves_a_sidebar_list_off_the_worker() {
+    let cfg = MacosAppConfig::defaults_for("tabs");
+    let source = concat!(
+        include_str!("sidebar/app.contract"),
+        r#"
+      list virtualized=true width=320 height=80:
+        for i in range(30) key=i:
+          row height=40:
+            text `Entry ${i}`
+"#
+    );
+    let reader = source.replace(
+        "component Sidebar:",
+        r#"type Bars = { tabBarPlacement: string? }
+component Sidebar:
+  resource bars = exactGeometry("panel-library") as shape Bars"#,
+    );
+    for (source, reads) in [(source, false), (reader.as_str(), true)] {
+        let plan = contract::compile(source).unwrap();
+        let selected = select_for_plan(&plan, &cfg, true);
+        assert!(selected.tab_sidebar && selected.virtual_lists);
+        assert_eq!(selected.tab_presentation, reads);
+        assert_eq!(selected.worker_engine, !reads);
+        let (header, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("func sampleTabPresentation("), reads);
+        for entry in ["next_view_geometry", "update_view_geometry"] {
+            assert_eq!(header.contains(entry), reads, "{entry}");
+            assert_eq!(
+                swift.contains(&format!("let exact_session_{entry} =")),
+                reads,
+                "{entry}"
+            );
+        }
     }
 }
 

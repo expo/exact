@@ -3,34 +3,6 @@ use exact_core::layout_seam::LayoutDriver;
 pub use exact_plan::bytecode::direct;
 use exact_plan::{Opcode, Plan};
 
-pub(super) fn event_args(
-    kind: exact_plan::EventKind,
-    args: &[exact_plan::Value],
-    remaining: usize,
-) -> &[exact_plan::Value] {
-    use exact_plan::EventKind::*;
-    // Component arguments are bound first. Reorder always supplies item and
-    // neighbour, and a pan its velocity.
-    let count = match kind {
-        Pointerdown | Pointermove | Pointerup | Pointercancel | Contextmenu | Wheel
-        | Historyswipe
-            if remaining == 0 =>
-        {
-            0
-        }
-        #[cfg(exact_geometry_observers)]
-        Resize | Intersect | Truncationchange => remaining,
-        #[cfg(all(feature = "intersections", not(exact_geometry_observers)))]
-        Resize | Intersect => remaining,
-        Input | Change | Selectionchange | Compositionstart | Compositionend | Dblclick | Hover => {
-            remaining
-        }
-        Reorderdrop | Panrelease => remaining.max(2),
-        _ => args.len(),
-    };
-    &args[..args.len().min(count)]
-}
-
 fn session_tables(p: &Plan) -> bool {
     !p.regions.is_empty()
         || !p.component_defs.is_empty()

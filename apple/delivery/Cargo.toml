@@ -6,6 +6,9 @@ license.workspace = true
 publish = false
 description = "Opt-in signed OTA delivery link unit for Apple hosts, linked beside the app's archive (LLP 1172.014)"
 
+[features]
+refusals = ["exact-delivery/refusals"]
+
 [dependencies]
 exact-delivery = { path = "../../delivery" }
 serde_json = "1"

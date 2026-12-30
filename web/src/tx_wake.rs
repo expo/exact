@@ -181,12 +181,13 @@ pub(crate) const CLOSED: &str = "[inert],:disabled:not(fieldset)";
 /// The same for a press before the page wakes, which leaves a link to the browser.
 pub(crate) const CLOSED_OR_LINK: &str = "a,[inert],:disabled:not(fieldset)";
 
-// Even a pointerdown can replace the form before the browser sends its body, and an Enter in a field
-// can press a button that sets the method. A field with the name `form` hides the property of its
-// form, so test the element itself too.
-pub(crate) const LISTEN: &str = "on=(t,k,f)=>t.addEventListener(k,e=>{\
-const n=e.submitter||e.target.closest?.('button,input,textarea,select,form');\
-if(n?.formMethod!=='post'&&![n,n?.form].some(f=>f?.matches?.('[method=post i],:has([formmethod=post i])')))f(e)},sig)";
+// Activation removes a form that is not the app's, and even a pointerdown can start it before the
+// browser sends the form. So `own` finds the events of such a form, and no listener acts on them.
+// The publisher writes no `method` or `formmethod`. An Enter in a field can press a button that sets
+// the method. A label presses its control, whose form can stand elsewhere. A field with the name
+// `form` hides the property of its form, so look for the form around the target too.
+pub(crate) const LISTEN: &str = "own=(e,c=s=>e.target.closest?.(s),t=e.submitter||c('button,input,textarea,select,label'),n=t?.control||t,f='[method],form:has([formmethod])')=>\
+n?.formMethod||n?.form?.matches?.(f)||c(f),on=(t,k,f)=>t.addEventListener(k,e=>own(e)||f(e),sig)";
 
 /// Restore edits before the actions that read them. An event still on its way to a field
 /// needs no replay. A cancelled click needs the browser to run the button's command too.

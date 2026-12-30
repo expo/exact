@@ -1,11 +1,20 @@
 //! What the embedding gives one window.
 use super::*;
 
+/// Keep the path and the handle that prevents replacement together.
+#[cfg(feature = "surfaces")]
+pub type SurfaceLibrary = Arc<(std::path::PathBuf, std::fs::File)>;
+
 /// The packaged application supplies both the provider and its allowed sources.
 pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
+    #[cfg(feature = "canvas-capture")]
+    fn capture_files(&self) -> Option<([std::path::PathBuf; 3], String)> {
+        None
+    }
+
     /// The app's verified surface library, held open against replacement.
     #[cfg(feature = "surfaces")]
-    fn surface_library(&self) -> Option<Arc<std::fs::File>> {
+    fn surface_library(&self) -> Option<SurfaceLibrary> {
         None
     }
 
@@ -184,6 +193,13 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// or dark. The embedding's links must admit `openURL`.
     #[cfg(feature = "outside")]
     const OUTSIDE: bool = false;
+    #[cfg(feature = "outside")]
+    const FILE_VIEWER: bool = false;
+    /// The app's data directory and manifest read grants for the system viewer.
+    #[cfg(feature = "outside")]
+    fn preview_files(&self) -> Option<(std::path::PathBuf, String)> {
+        None
+    }
     /// Allow an application with a chosen-document write grant to export text.
     #[cfg(feature = "text-export")]
     const TEXT_EXPORT: bool = false;

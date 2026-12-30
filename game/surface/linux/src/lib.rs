@@ -35,7 +35,7 @@ impl HostEvent for DeviceEvent {
     fn input(&self) -> Option<surface::Input<'_>> {
         Some(match self {
             Self::Pointer(pointer) => surface::Input::Pointer(*pointer),
-            Self::Key { code, down } => surface::Input::Key(Key { code, down: *down }),
+            Self::Key { code, down } => surface::Input::Key(Key::new(code, *down)),
         })
     }
 }
@@ -58,7 +58,8 @@ macro_rules! surface_table {
     ($($name:literal => $drawer:path => $shaders:expr),* $(,)?) => {
         /// # Safety
         /// As [`exact_linux_surface::ffi::open`].
-        #[no_mangle]
+        #[cfg_attr(windows, export_name = "exact_windows_surface_open_v2")]
+        #[cfg_attr(not(windows), no_mangle)]
         pub unsafe extern "C" fn exact_linux_surface_open_v1(
             name: *const u8,
             len: usize,
@@ -109,10 +110,18 @@ impl Canvas {
         name: &str,
         signal: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Self, String> {
+        Self::open_link(rows, name, Link::new(signal.clone()), signal)
+    }
+
+    fn open_link(
+        rows: &'static [Row],
+        name: &str,
+        link: Link,
+        signal: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Self, String> {
         let row = rows.iter().find(|row| row.name() == name).ok_or_else(|| {
             format!("surface {name:?} has no drawer. Name its Rust type under \"surfaces\" in app.json.")
         })?;
-        let link = Link::new(signal.clone());
         let wake = NoticeWake::with_signal(move || signal());
         let made = row.make(wake, link.clone()).map_err(why)?;
         let (Made::Ready { mut world, .. }
@@ -154,7 +163,7 @@ impl Canvas {
             surface::Input::Pointer(p) if !matches!(p.phase, Phase::Hover | Phase::Leave) => {
                 DeviceEvent::Pointer(p)
             }
-            surface::Input::Key(Key { code, down }) => DeviceEvent::Key {
+            surface::Input::Key(Key { code, down, .. }) => DeviceEvent::Key {
                 code: code.into(),
                 down,
             },

@@ -2,6 +2,8 @@
 use super::{Trap, Value};
 use alloc::collections::BTreeMap;
 use exact_plan::bytecode::{MAX_STRING, MAX_VALUE_DEPTH, MAX_VALUE_NODES};
+use exact_plan::Items;
+
 #[derive(Clone, Copy)]
 pub struct Size {
     nodes: u64,
@@ -20,7 +22,7 @@ impl Size {
         (MAX_VALUE_NODES - self.nodes, MAX_STRING - self.bytes)
     }
     pub fn add_value(&mut self, child: &Value, pc: usize) -> Result<(), Trap> {
-        self.add(size(child, pc)?, pc)
+        Sizes::default().charge(self, child, pc)
     }
     pub fn add(&mut self, child: Size, pc: usize) -> Result<(), Trap> {
         self.nodes += child.nodes;
@@ -35,21 +37,65 @@ impl Size {
         Ok(())
     }
 }
-fn scalar(v: &Value) -> Size {
-    Size {
-        nodes: 1,
-        bytes: v.text_len(),
-        depth: 0,
-    }
+
+/// Keep the largest shared container measured during one evaluation.
+/// Holding the allocation prevents a later value from reusing its address.
+#[derive(Default)]
+pub(super) struct Sizes {
+    largest: Option<(Items, Size)>,
+    saw_nan: bool,
 }
-pub(crate) fn size(value: &Value, pc: usize) -> Result<Size, Trap> {
-    if !matches!(
-        value,
-        Value::Option(Some(_)) | Value::List(_) | Value::Record(_)
-    ) {
-        return Ok(scalar(value));
+
+impl Sizes {
+    // Every cached measurement came from this evaluation. A NaN anywhere
+    // makes us fall back, even if the result discards that number.
+    pub(super) fn clean(&self) -> Option<&Items> {
+        self.largest
+            .as_ref()
+            .filter(|_| !self.saw_nan)
+            .map(|(items, _)| items)
+    }
+
+    fn scalar(&mut self, v: &Value) -> Size {
+        if let Value::Number(n) = v {
+            self.saw_nan |= n.is_nan();
+        }
+        Size {
+            nodes: 1,
+            bytes: v.text_len(),
+            depth: 0,
+        }
+    }
+
+    pub(super) fn check(&mut self, value: &Value, pc: usize) -> Result<(), Trap> {
+        self.size(value, pc).map(|_| ())
+    }
+    pub(super) fn charge(
+        &mut self,
+        total: &mut Size,
+        value: &Value,
+        pc: usize,
+    ) -> Result<(), Trap> {
+        total.add(self.size(value, pc)?, pc)
+    }
+    fn size(&mut self, value: &Value, pc: usize) -> Result<Size, Trap> {
+        match value {
+            Value::Option(Some(_)) | Value::List(_) | Value::Record(_) => {
+                let warm = self.largest.is_some();
+                let result = self.measure(value, 0, false, &mut BTreeMap::new(), pc);
+                // A hit can skip entries in the local map. If two limits
+                // fail, the original walk determines which one to report.
+                if warm && result.is_err() {
+                    self.largest = None;
+                    return self.measure(value, 0, false, &mut BTreeMap::new(), pc);
+                }
+                result
+            }
+            v => Ok(self.scalar(v)),
+        }
     }
     fn measure(
+        &mut self,
         v: &Value,
         level: usize,
         through_option: bool,
@@ -63,39 +109,59 @@ pub(crate) fn size(value: &Value, pc: usize) -> Result<Size, Trap> {
         match v {
             Value::Option(Some(inner)) => {
                 out.nodes = 0;
-                out.add(measure(inner, level + 1, true, seen, pc)?, pc)?;
+                out.add(self.measure(inner, level + 1, true, seen, pc)?, pc)?;
             }
             Value::List(xs) | Value::Record(xs) => {
+                if let Some((held, size)) = &self.largest {
+                    if Items::ptr_eq(held, xs) && level + size.depth <= MAX_VALUE_DEPTH as usize {
+                        return Ok(*size);
+                    }
+                }
                 if let Some(size) = seen.get(&xs.addr()) {
                     return Ok(*size);
                 }
                 if !xs.is_empty() && level == MAX_VALUE_DEPTH as usize {
                     return Err(Trap::ValueTooDeep { pc });
                 }
+                // Scalar children all have depth zero. Check the byte limit only
+                // where bytes can increase, and keep the original refusal order.
+                out.depth = usize::from(!xs.is_empty());
                 for item in xs.iter() {
-                    let child = match item {
+                    match item {
                         Value::Option(Some(_)) | Value::List(_) | Value::Record(_) => {
-                            measure(item, level + 1, false, seen, pc)?
+                            out.add(self.measure(item, level + 1, false, seen, pc)?, pc)?;
+                            continue;
                         }
-                        v => scalar(v),
-                    };
-                    out.add(child, pc)?;
+                        Value::Number(n) => self.saw_nan |= n.is_nan(),
+                        _ => {
+                            out.bytes = out.bytes.saturating_add(item.text_len());
+                            if out.bytes > MAX_STRING {
+                                return Err(Trap::ValueTooLarge { pc });
+                            }
+                        }
+                    }
+                    out.nodes += 1;
+                    if out.nodes > MAX_VALUE_NODES {
+                        return Err(Trap::ValueTooLarge { pc });
+                    }
                 }
                 // A repeated parent reuses its own size. An option can share
                 // its contents without increasing the child's reference count.
-                if level != 0
-                    && out.nodes >= 64
-                    && (through_option || exact_plan::Items::strong_count(xs) > 1)
-                {
-                    seen.insert(xs.addr(), out);
+                if out.nodes >= 64 && (through_option || Items::strong_count(xs) > 1) {
+                    if self
+                        .largest
+                        .as_ref()
+                        .is_none_or(|(_, old)| old.nodes < out.nodes)
+                    {
+                        self.largest = Some((xs.clone(), out));
+                    }
+                    if level != 0 {
+                        seen.insert(xs.addr(), out);
+                    }
                 }
             }
-            v => out.bytes = v.text_len(),
+            v => return Ok(self.scalar(v)),
         }
         Ok(out)
     }
-    measure(value, 0, false, &mut BTreeMap::new(), pc)
-}
-pub(crate) fn check(value: &Value, pc: usize) -> Result<(), Trap> {
-    size(value, pc).map(|_| ())
 }

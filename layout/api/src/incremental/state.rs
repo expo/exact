@@ -61,6 +61,7 @@ impl LayoutJob {
             deferred,
             any_standing: _, // As conservative: only ever set.
             stands_anew: _,  // Only what is kept longer rests on it.
+            any_widths: _,   // As conservative: only ever set.
             #[cfg(debug_assertions)]
                 forgotten: _,
             #[cfg(debug_assertions)]
@@ -238,8 +239,9 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         scratch_heap,
         scratch_answers: _, // Empty between replays.
         scratch_queued,
-        walked: _,  // Read by the next step of the revalidation that sets it.
-        as_wide: _, // Set before the revalidation reads it.
+        walked: _,   // Read by the next step of the revalidation that sets it.
+        over_gap: _, // Unset when a revalidation begins. It chooses a solver, not an answer.
+        as_wide: _,  // Set before the revalidation reads it.
         spent_alone: _,
         moved,
         framed: _,      // Read by the turn's own edits and passes.

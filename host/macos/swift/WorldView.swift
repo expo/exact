@@ -117,7 +117,11 @@ class MacWorldView: NSView, WorldGamepadHost {
   }
 
   override var isFlipped: Bool { true }
-  override var acceptsFirstResponder: Bool { true }
+  override var acceptsFirstResponder: Bool { !isShader }
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    return isShader && hit === self ? nil : hit
+  }
   override func makeBackingLayer() -> CALayer { CAMetalLayer() }
   private var metalLayer: CAMetalLayer? { layer as? CAMetalLayer }
 
@@ -135,7 +139,7 @@ class MacWorldView: NSView, WorldGamepadHost {
     )
   }
 
-  private var windowVisible: Bool { computedVisible(for: window) }
+  var windowVisible: Bool { computedVisible(for: window) }
 
   private func computedVisible(for window: NSWindow?) -> Bool {
     guard let window else { return false }
@@ -144,9 +148,9 @@ class MacWorldView: NSView, WorldGamepadHost {
 
   func mountIfNeeded() {
     guard !surfaceName.isEmpty, handle == nil, failure == nil,
-      bounds.width > 1, bounds.height > 1, let metalLayer = self.metalLayer
+      !bounds.isEmpty, let metalLayer = self.metalLayer
     else { return }
-    let scale = max(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0, 1.0)
+    let scale = drawableScale
     let (wPx, hPx) = drawablePixels(scale)
     metalLayer.contentsScale = scale
     metalLayer.drawableSize = CGSize(width: CGFloat(wPx), height: CGFloat(hPx))
@@ -194,7 +198,7 @@ class MacWorldView: NSView, WorldGamepadHost {
   private func reportWindow(_ window: NSWindow) {
     visible = computedVisible(for: window)
     guard let handle else { return }
-    exact_world_set_visible(handle, visible)
+    syncVisibility()
     _ = exact_world_set_focus(handle, window.isKeyWindow)
     if suspended { exact_world_set_suspended(handle, true) }
   }
@@ -207,10 +211,17 @@ class MacWorldView: NSView, WorldGamepadHost {
     }
   }
 
-  private func syncDrawableSize() {
-    guard let handle, let metalLayer, bounds.width > 1, bounds.height > 1 else { return }
-    let scale = max(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0, 1.0)
-    guard bounds.size != lastDrawableSize || scale != lastScale else { return }
+  var pictureScale: CGFloat { 1 }
+  var isShader: Bool { false }
+  private var drawableScale: CGFloat {
+    max(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0, 1.0) * pictureScale
+  }
+  var shaderLayer: CAMetalLayer? { metalLayer }
+
+  func updateDrawable(force: Bool = false) {
+    guard let handle, let metalLayer, !bounds.isEmpty else { return }
+    let scale = drawableScale
+    guard force || bounds.size != lastDrawableSize || scale != lastScale else { return }
     lastDrawableSize = bounds.size
     lastScale = scale
     let (wPx, hPx) = drawablePixels(scale)
@@ -239,9 +250,16 @@ class MacWorldView: NSView, WorldGamepadHost {
     audio.setActive(window != nil && !suspended && visible)
   }
 
+  var shaderVisible: Bool { visible && !suspended }
+
+  func syncVisibility() {
+    if let handle { exact_world_set_visible(handle, visible) }
+  }
+
   private func setSuspended(_ next: Bool) {
     guard suspended != next else { return }
     suspended = next
+    if isShader { syncVisibility() }
     if let handle { exact_world_set_suspended(handle, next) }
     syncWorldActivity()
   }
@@ -249,21 +267,17 @@ class MacWorldView: NSView, WorldGamepadHost {
   private func setVisible(_ next: Bool) {
     guard visible != next else { return }
     visible = next
-    if let handle { exact_world_set_visible(handle, next) }
+    syncVisibility()
     syncWorldActivity()
   }
 
   /// Non-polling recovery wake after display sleep or screen change (`LLP 1258.000` D1).
   private func wakeAfterDisplayChange() {
-    guard let window, let handle else { return }
+    guard window != nil, handle != nil else { return }
     visible = windowVisible
-    exact_world_set_visible(handle, visible)
+    syncVisibility()
     syncWorldActivity()
-    if visible, bounds.width > 1, bounds.height > 1 {
-      let scale = max(window.backingScaleFactor, 1.0)
-      let (wPx, hPx) = drawablePixels(scale)
-      exact_world_resize(handle, wPx, hPx, Float(scale))
-    }
+    if visible { updateDrawable(force: true) }
   }
 
   private func removeLifecycleObservers() {
@@ -314,14 +328,14 @@ class MacWorldView: NSView, WorldGamepadHost {
       reportWindow(window)
       installLifecycleObservers(for: window)
       syncWorldActivity()
-      syncDrawableSize()
+      updateDrawable()
     } else {
       removeLifecycleObservers()
       visible = false
       gamepads.input?.setActive(false, running: false)
       audio.setActive(false)
       if let handle {
-        exact_world_set_visible(handle, false)
+        syncVisibility()
         _ = exact_world_set_focus(handle, false)
       }
     }
@@ -329,12 +343,12 @@ class MacWorldView: NSView, WorldGamepadHost {
 
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
-    syncDrawableSize()
+    updateDrawable()
   }
   override func layout() {
     super.layout()
     if handle == nil { return mountIfNeeded() }
-    syncDrawableSize()
+    updateDrawable()
   }
   override func mouseDown(with event: NSEvent) {
     window?.makeFirstResponder(self)
@@ -363,7 +377,9 @@ class MacWorldView: NSView, WorldGamepadHost {
   }
 
   func sendKeyEvent(_ event: NSEvent, down: Bool) -> Bool {
-    guard let handle, case (var w3cCode, let down)? = Self.worldKey(event, down: down) else {
+    guard acceptsFirstResponder, let handle,
+      case (var w3cCode, let down)? = Self.worldKey(event, down: down)
+    else {
       return false
     }
     if event.type == .flagsChanged {

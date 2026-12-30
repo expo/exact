@@ -92,6 +92,7 @@ reason = "Computed style holds authored pixels, binary fractions, flex factors, 
 "default" = "call 3, constant 6"
 "eq" = "local 6, comparison 5, call 3, field 10"
 "fmt" = "local 3, field 6"
+"from_basis_points" = "constant 2"
 "has_nan" = "local 2, call 3, field 2"
 "insert" = "named 1, call 1, constant 1, field 2"
 "is_nonneg_finite_px" = "local 1, call 1"
@@ -164,6 +165,7 @@ reason = "A host's measurement states its ratio as a float. A ratio equal to the
 class = "distribution"
 reason = "The flex factors are tested against zero and one, and an authored percentage against 100%, to find an item that keeps its size or fills its column. A margin in percent is tested for its sign. A grid whose rows are given a height keeps its layout only if no row's flex factor is under 1, so the factors are compared with 1; no share is computed from a float."
 "fills_column" = "comparison 1, constant 1, field 1"
+"grows" = "comparison 1, constant 1, field 1"
 "has_negative_margin" = "local 1, comparison 1, constant 1"
 "is_full_height" = "constant 1"
 "keeps_item_full" = "comparison 1, constant 1, field 1"
@@ -385,11 +387,6 @@ reason = "Inline flex support stores item flex factors from computed style, test
 "reveal_held_bases" = "comparison 4, constant 4, field 4"
 "validate_flex_children" = "comparison 2, constant 2, field 2"
 
-["layout/flex/src/simple_inline/height_readers.rs"]
-class = "distribution"
-reason = "An item's grow factor is tested against zero."
-"grows" = "comparison 1, constant 1, field 1"
-
 ["layout/flex/src/simple_inline/grower.rs"]
 class = "distribution"
 reason = "The flex factors are tested against zero and one to find the one growing item of a column; no share is computed from a float."
@@ -407,11 +404,6 @@ reason = "An edited column of given height keeps its earlier layout only if no i
 class = "distribution"
 reason = "An item's grow factor is tested against zero, one and the sum of its line's, and its shrink factor against zero, to decide what the parent read of it. Its share of the line's room is worked out only to compare it with two units; no size comes from it."
 "record_flex_child_obs" = "named 1, local 2, arithmetic 2, comparison 8, cast 1, call 4, constant 8, field 6"
-
-["layout/grid/src/simple_inline/patch.rs"]
-class = "distribution"
-reason = "An edited grid of automatic height keeps its other rows only if no row's flex factor is under 1, so the factors are compared with 1; no share is computed from a float."
-"try_patch_prev_grid" = "local 1, comparison 1, constant 1"
 
 ["layout/grid/src/simple_inline/support.rs"]
 class = "distribution"

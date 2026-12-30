@@ -27,7 +27,7 @@ describe('covered collection membership', () => {
   beforeAll(async () => {
     if (!process.env.EXACT_TURN_CASES) {
       temp = mkdtempSync(join(tmpdir(), 'exact-covered-'));
-      const build = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'turn-correctness', 'covered_members'], {
+      const build = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all', 'turn_correctness::covered_members'], {
         env: { ...process.env, CARGO_INCREMENTAL: '0', EXACT_TURN_CASES: temp },
         stdout: 'inherit', stderr: 'inherit',
       });
@@ -1014,7 +1014,7 @@ describe('covered collection membership', () => {
         fixture: 'member-owned-version-' + size, counted: true, perVisit: true,
         mutate: source => {
           if (!seed) return source;
-          const read = source.match(/m\?\[bindingVersions\[\d+\](?=[,\]])/);
+          const read = source.match(/m\?\[\$bv\[\d+\](?=[,\]])/);
           expect(read).not.toBeNull();
           return once(source, read[0], 'm?[0');
         },

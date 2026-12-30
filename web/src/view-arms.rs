@@ -14,7 +14,6 @@ pub(super) fn initializers(
     census: &mut Census,
     scope: &Scope,
 ) -> Vec<String> {
-    use super::sources;
     let mut initializers = Vec::new();
     #[cfg(test)]
     crate::census::record_visit(&plan.facts.publication_work.arm_emissions);
@@ -23,9 +22,7 @@ pub(super) fn initializers(
         return initializers;
     }
     if scope.instances
-        || locals
-            .iter()
-            .any(|&(_, id)| sources::delayed(plan, &plan.slots[id as usize]))
+        || locals.iter().any(|&(_, id)| plan.delayed_slot(id as usize))
         || plan
             .component_def_frames
             .iter()
@@ -41,7 +38,7 @@ pub(super) fn initializers(
                 } else {
                     format!("routeLocal({i},k).mutation={index}")
                 }
-            } else if sources::delayed(plan, slot) {
+            } else if plan.delayed_slot(id as usize) {
                 let value = crate::list_maximum::admit(
                     plan,
                     slot.ty,
@@ -49,6 +46,8 @@ pub(super) fn initializers(
                     plan.str(slot.name),
                 );
                 format!("routeLocal({i},k,()=>{value})")
+            } else if plan.direct_local_defaults() {
+                format!("routeLocal({i},k,()=>s{i})")
             } else {
                 format!("routeLocal({i},k)")
             });
@@ -63,7 +62,13 @@ fn unused_tab(plan: &Plan, scope: &Scope, visit: RegionsId) -> bool {
     let Some(tab) = crate::route_scroll::entry_tabs(plan, visit).flatten() else {
         return false;
     };
-    if !scope.only_item_frame(tab) || plan.facts.outer_item_reads.borrow().contains(&(tab, visit)) {
+    if !scope.only_item_frame(tab)
+        || plan
+            .facts
+            .outer_item_reads
+            .borrow()
+            .contains_key(&(tab, visit))
+    {
         return false;
     }
     // A surrounding declaration can read the tab from its own scope even
@@ -73,6 +78,51 @@ fn unused_tab(plan: &Plan, scope: &Scope, visit: RegionsId) -> bool {
     };
     !plan.slots.iter().any(|slot| inherited(slot.owner))
         && !plan.derives.iter().any(|derive| inherited(derive.owner))
+}
+
+// A key and body reading only a group label need not compare the entire
+// list of siblings once per row. Project the group once, outside the loop.
+fn group_inputs(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<String> {
+    use exact_plan::Opcode;
+    let subject = plan.region(row).subject;
+    let (base, offset) = match crate::plan::direct(plan, subject) {
+        Some(op) if op.op == Opcode::LoadDerive => {
+            let d = &plan.derives[op.args[0] as usize];
+            (d.body, scope.owner(plan, d.owner).ok()?.shift())
+        }
+        _ => (subject, 0),
+    };
+    let [load, field] = crate::plan::pair(plan, base)?;
+    if load.op != Opcode::LoadItem || field.op != Opcode::Field {
+        return None;
+    }
+    let depth = load.args[0] + u64::from(offset);
+    let group = scope.frame_region(depth)?;
+    if plan.region(group).kind != RegionKind::Each
+        || crate::route_scroll::visits(plan, row).is_some()
+        || crate::route_scroll::router_tabs(plan, group)
+        || crate::route_scroll::visits(plan, group).is_some()
+        || plan.presenting_stack(group).is_some()
+    {
+        return None;
+    }
+    let value = match plan.facts.outer_item_reads.borrow().get(&(group, row)) {
+        None => "undefined".into(),
+        Some(fields) if fields.contains(&None) || fields.contains(&Some(field.args[0])) => {
+            return None
+        }
+        Some(fields) => {
+            let used = fields
+                .iter()
+                .flatten()
+                .map(|i| format!("j==={i}"))
+                .collect::<Vec<_>>()
+                .join("||");
+            format!("v.map((x,j)=>{used}?x:undefined)")
+        }
+    };
+    let at = scope.frame_offset(plan, depth);
+    Some(format!(",items.map((v,i)=>i==={at}?{value}:v)"))
 }
 
 #[allow(clippy::too_many_arguments, reason = "Grouping adds a one-use type.")]
@@ -94,19 +144,20 @@ pub(super) fn emit(
     let compact = !census.development && plan.router.is_none();
     let env = environment(plan, scope);
     let params: String = env.iter().map(|name| format!(",{name}")).collect();
-    let frame = |value: &str, row_index: &str| {
-        if joined {
-            let indices = index.map_or_else(String::new, |_| format!(",[{row_index},...indices]"));
-            format!(",[{value},...items]{indices}")
-        } else {
-            params.clone()
-        }
-    };
+    // A condition binds no row. Keep short branches in the caller unless the
+    // loader can move views to route modules. Split panes use one document.
+    let inline = kind == RegionKind::When
+        && joined
+        && !scope.root_text
+        && !census.development
+        && *plan.facts.inline_arms.get_or_init(|| {
+            crate::routes::split::selected(plan) || !crate::regions::data_blockers(plan).is_empty()
+        });
     let mut render = |expr: &Option<String>, arm: &Scope, args: &str| {
         let Some(expr) = expr else {
             return "[]".to_owned();
         };
-        if compact && expr == "[]" {
+        if expr == "[]" || (inline && expr.len() <= 128) {
             return expr.clone();
         }
         let names = environment(plan, arm);
@@ -129,28 +180,33 @@ pub(super) fn emit(
     };
     let got = match (kind, arms) {
         (RegionKind::When, arms) => {
-            let args = frame("undefined", "undefined");
             let mut side = |index: usize| match arms.get(index) {
-                Some((arm, scope)) => render(arm, scope, &args),
+                Some((arm, scope)) => render(arm, scope, &params),
                 None => "[]".into(),
             };
             if let Some(&branch) = plan.baked_arms().get(&RegionsId(id as u32)) {
                 side(branch)
             } else {
                 let (yes, no) = (side(0), side(1));
+                if yes == "[]" && no == "[]" {
+                    return Ok("...[]".into());
+                }
                 selects(census, &yes);
                 format!("({subject}?{yes}:{no})")
             }
         }
         (RegionKind::Match, [(some, some_scope), (none, none_scope)]) => {
             let some_args = if joined {
-                frame(item, "undefined")
+                let position = choose(index.is_some(), ",undefined", "");
+                format!(",[{item}{position},...items]")
             } else {
                 format!("{params},{item}")
             };
-            let none_args = frame("undefined", "undefined");
             let some = render(some, some_scope, &some_args);
-            let none = render(none, none_scope, &none_args);
+            let none = render(none, none_scope, &params);
+            if some == "[]" && none == "[]" {
+                return Ok("...[]".into());
+            }
             let select = census.view_functions.declare(
                 &format!("k{params},{item}"),
                 &format!("return {item}===null?{none}:{some}"),
@@ -161,24 +217,37 @@ pub(super) fn emit(
             let item_scope = scope
                 .with(Some(item.into()), index.map(str::to_owned), false)
                 .in_region(id as u32);
-            let key_expr = key(&item_scope)?;
-            let parent =
-                if joined && scope.instances && unused_tab(plan, scope, RegionsId(id as u32)) {
-                    choose(index.is_some(), ",[[],indices]", ",[],").into()
-                } else {
-                    capture(plan, scope)
-                };
+            // In an indexed view each key would copy the parent array.
+            let key_arguments = joined && index.is_some() && !census.development;
+            let key_expr = if key_arguments {
+                key(&item_scope.clone().key_arguments(plan, "a"))?
+            } else {
+                key(&item_scope)?
+            };
+            let row = RegionsId(id as u32);
+            let parent = if joined && scope.instances && unused_tab(plan, scope, row) {
+                // Only the tab index may still be read in this visit.
+                choose(
+                    index.is_some(),
+                    ",items.map((v,i)=>i%2?v:undefined)",
+                    ",[],",
+                )
+                .into()
+            } else if joined && scope.flat && lazy.is_none() {
+                group_inputs(plan, scope, row).unwrap_or_else(|| capture(plan, scope))
+            } else {
+                capture(plan, scope)
+            };
             let pattern = index.map_or_else(|| item.into(), |i| format!("[{item},{i}]"));
             let layout = match (joined, env.as_slice()) {
-                (true, [_, _]) => ",[a,b]".into(),
                 (true, _) => ",a".into(),
                 (false, []) => String::new(),
                 (false, [one]) => format!(",{one}"),
                 (false, many) => format!(",[{}]", many.join(",")),
             };
             let frames = optional(joined, || {
-                let indices = index.map_or_else(String::new, |i| format!(",indices=[{i},...b]"));
-                format!("const items=[{item},...a]{indices};")
+                let position = index.map_or_else(String::new, |i| format!(",{i}"));
+                format!("const items=[{item}{position},...a];")
             });
             // Match the lowered expression so a guard or a projection on an
             // outer frame can never be dropped with the unused parameters.
@@ -208,9 +277,11 @@ pub(super) fn emit(
                     .view_functions
                     .declare("v", &format!("return {value}{path}"))
             } else {
+                // Calls to a derived value can still pass the complete frame.
+                let key_frames = choose(!key_arguments || key_expr.contains("items"), &frames, "");
                 census.view_functions.declare(
                     &format!("{pattern},[k{layout}]"),
-                    &format!("{frames}return {key_expr}"),
+                    &format!("{key_frames}return {key_expr}"),
                 )
             };
             let compared = plan.facts.compared_rows.borrow();
@@ -242,11 +313,16 @@ pub(super) fn emit(
             } else {
                 format!("'r{id}:'+key")
             };
+            let parent_key = choose(
+                joined && plan.facts.parent_keys.borrow().contains(&row),
+                "items.parentKey=parentKey;",
+                "",
+            );
             let arm = arm.as_deref().unwrap_or("[]");
             let mut row_function = |value: &str| {
                 census.view_functions.declare(
                     &format!("{pattern},key,[parentKey{layout}]"),
-                    &format!("const k={instance};{frames}return {value}"),
+                    &format!("const k={instance};{frames}{parent_key}return {value}"),
                 )
             };
             let row = row_function(arm);
@@ -259,14 +335,7 @@ pub(super) fn emit(
                         .facts
                         .binding_graph
                         .get()
-                        .then(|| {
-                            crate::bindings::row_plan(
-                                plan,
-                                window.row_root,
-                                row_scope,
-                                census.development,
-                            )
-                        })
+                        .then(|| crate::bindings::row_plan(plan, window.row_root, row_scope))
                         .transpose()?;
                     match deps {
                         Some(row) => {
@@ -301,7 +370,6 @@ pub(super) fn emit(
                     plan,
                     RegionsId(id as u32),
                     scope,
-                    joined,
                 ) {
                     format!("(({gate})?{subject}:[])")
                 } else {
@@ -351,7 +419,8 @@ pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, census: &Censu
             || plan
                 .slots
                 .iter()
-                .any(|s| s.owner.is_some() && (joined || super::sources::delayed(plan, s)))
+                .enumerate()
+                .any(|(id, s)| s.owner.is_some() && (joined || plan.delayed_slot(id)))
             // Each copy of repeated children finds the state around them by its key.
             || plan.keyed_fill_arms().any(|arm| plan.slots.iter().any(|s| s.owner == Some(arm)))
     }
@@ -458,6 +527,7 @@ pub(super) fn regions(
                 None => {}
             }
         }
+        let inputs = crate::viewport_list::inputs(plan, id, scope)?;
         let mut arms = Vec::with_capacity(region.arms.len as usize);
         for (n, a) in region.arms.iter().enumerate() {
             let skipped = !plan.baked_arm(a)
@@ -474,6 +544,9 @@ pub(super) fn regions(
             };
             let (body, inner) = arms.push_mut(arm());
             if !skipped {
+                if scope.flat && !plan.facts.development && scope.uses_route_frames(plan) {
+                    inner.enclosing_list = inputs.clone();
+                }
                 *body = Some(super::nested(plan, None, Some(a), census, inner, split)?);
             }
         }
@@ -504,14 +577,7 @@ pub(super) fn regions(
                 let key = || key(&scope.with(Some(v.clone()), index.clone(), false));
                 Ok(match (region.kind, arms.as_slice()) {
                     (RegionKind::When, arms) => {
-                        let side = |index: usize| match arms.get(index) {
-                            None => "[]".into(),
-                            Some(a) if indexed => format!(
-                                "((items,indices)=>{a})([undefined,...items],[undefined,...indices])"
-                            ),
-                            Some(a) if joined => format!("((items)=>{a})([undefined,...items])"),
-                            Some(a) => a.clone(),
-                        };
+                        let side = |index: usize| arms.get(index).map_or("[]", String::as_str);
                         match plan.baked_arms().get(&RegionsId(id as u32)) {
                             Some(&branch) => format!("...{}", side(branch)),
                             None => format!("...({subject}?{}:{})", side(0), side(1)),
@@ -519,7 +585,7 @@ pub(super) fn regions(
                     }
                     (RegionKind::Each, [a]) => {
                         let (names, values) = if indexed {
-                            ("items,indices", "[v,...items],[x,...indices]")
+                            ("items", "[v,x,...items]")
                         } else if joined {
                             ("items", "[v,...items]")
                         } else {
@@ -553,7 +619,7 @@ pub(super) fn regions(
                         }
                     }
                     (RegionKind::Match, [a, b]) if indexed => format!(
-                        "...(({v})=>((items,indices)=>{v}===null?{b}:{a})([{v},...items],[undefined,...indices]))({subject})"
+                        "...(({v})=>{v}===null?{b}:((items)=>{a})([{v},undefined,...items]))({subject})"
                     ),
                     (RegionKind::Match, [a, b]) => format!("...(({v})=>{v}===null?{b}:{a})({subject})"),
                     _ => return Err("resource region beyond keyed each and option match".into()),
@@ -569,7 +635,7 @@ pub(super) fn regions(
         }
         rows.push((
             region.order,
-            crate::viewport_list::region(plan, id, scope, value, census)?,
+            crate::viewport_list::region(plan, id, scope, value, census, inputs)?,
         ));
     }
     Ok(None)

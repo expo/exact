@@ -59,7 +59,7 @@ extern "C" {
 }
 
 unsafe fn take_registry(raw: *mut c_void) {
-    drop(Registry::take(raw));
+    let _ = Registry::take(raw);
 }
 
 #[test]

@@ -164,7 +164,8 @@ final class MacDialogHost {
     self.background = background
   }
 
-  private var openSheets: [UInt32: NSWindow] = [:], openBackgroundOverlays: [UInt32: NSView] = [:]
+  private var openSheets: [UInt32: NSWindow] = [:]
+  private(set) var openBackgroundOverlays: [UInt32: NSView] = [:]
   private(set) var openAlerts: [UInt32: MacAlertPresentation] = [:]
   private struct Popover: Equatable {
     let dialog, generation: UInt32, invoker, invokerGeneration: UInt32?
@@ -273,21 +274,24 @@ final class MacDialogHost {
     for command in commands {
       guard let host, !host.retired, let snapshot = host.snapshot else { return }
       let id = command.target
-      if command.action == 4 || command.action == 5 {
-        guard snapshot.node(id)?.generation == command.generation,
+      let action = command.action == 6 ? (isOpenDialog(id) ? UInt32(5) : 4) : command.action
+      if action == 4 || action == 5 {
+        guard openSheets[id] == nil, snapshot.node(id)?.generation == command.generation,
           let row: ExactSceneDialog = snapshot.row(id, .dialog), row.kind == 3, row.commanded != 0
         else { continue }
       }
-      let source = command.action == 4 && command.source != 0 ? command.source : nil
+      let source = action == 4 && command.source != 0 ? command.source : nil
       if let source, snapshot.node(source)?.generation != command.sourceGeneration { continue }
-      runCommand(command.action, id, source, explicit: true)
+      if action == 4, applyMacSourceRect(command, self, host, snapshot) { continue }
+      runCommand(action, id, source, explicit: true)
     }
   }
 
   func retirePresentations() {
-    for id in openAlerts.keys { dismissDialog(id, notifyClose: false) }
+    for opening in stack.reversed() {
+      dismissDialog(opening.node, notifyClose: false, retiring: true)
+    }
     toggles.removeAll()
-    for id in Array(openPopovers.keys) { dismissDialog(id, notifyClose: false, retiring: true) }
     lastDismissal = nil
   }
 
@@ -306,7 +310,14 @@ final class MacDialogHost {
         (host?.dialogHostStorage as? MacDialogHost)?.leavePopover(page)
       }
     }
+    // AppKit owns the popover window, so it bypasses ExactWindow.makeFirstResponder.
+    let focus =
+      macFocusPairs
+      ? window.observe(\.firstResponder) { [weak host] window, _ in
+        MainActor.assumeIsolated { host?.responderChanged(in: window) }
+      } : nil
     opening.detach = { [weak self, weak window] in
+      focus?.invalidate()
       NotificationCenter.default.removeObserver(resigned)
       page.removeTrackingArea(area)
       window?.acceptsMouseMovedEvents = moves
@@ -329,7 +340,7 @@ final class MacDialogHost {
       leavePopover(page)
     } else {
       pointedPopover = (page, window.convertPoint(toScreen: event.locationInWindow))
-      host.updatePointerTarget(windowPoint: event.locationInWindow, in: page)
+      host.updatePointerTarget(windowPoint: event.locationInWindow, entry: event, in: page)
     }
   }
 
@@ -347,7 +358,10 @@ final class MacDialogHost {
     stack.removeAll { !isOpenDialog($0.node) }
     host?.keyViewLoopDirty = true
     guard let host, !host.retired, let session = host.session else { return }
-    MainActor.assumeIsolated { refreshDialogToolbar(host) }
+    MainActor.assumeIsolated {
+      refreshDialogToolbar(host)
+      refreshDialogSections(host)
+    }
     // A revision that opens or closes a dialog compares its own live regions first.
     DispatchQueue.main.async { [weak host] in
       guard let host else { return }
@@ -455,15 +469,19 @@ final class MacDialogHost {
     if let owner = partOwner {
       let popover =
         (opening?.kind ?? (snapshot.row(owner, .dialog) as ExactSceneDialog?)?.kind) == 3
-      if popover && inv?.command == 1 {
+      if popover && inv?.command == 1 && inv?.target != owner {
         // The popover closes before its button's dialog opens. An `NSMenu` is not on the stack.
         if isOpenDialog(owner) { runCommand(5, owner, buttonId, explicit: false) }
       } else {
         // Taking the action can close and reopen this dialog.
         guard let opening, stack.contains(where: { $0 === opening }) else { return true }
-        // A sheet button can edit the open dialog. Only an explicit command closes it.
-        if opening.kind != 1 {
-          runCommand(opening.kind == 3 ? 5 : 2, owner, buttonId, explicit: false)
+        // Ordinary panel buttons can edit the contents without dismissing them.
+        if opening.kind == 0 || opening.kind == 2 {
+          runCommand(2, owner, buttonId, explicit: false)
+          return true
+        }
+        if opening.kind == 3 && snapshot.role(owner) == .menu && inv == nil {
+          runCommand(5, owner, buttonId, explicit: false)
           return true
         }
       }
@@ -481,11 +499,12 @@ final class MacDialogHost {
   private func runCommand(_ cmd: UInt32, _ id: UInt32, _ source: UInt32?, explicit: Bool) {
     guard let host else { return }
     switch cmd {
+    case 2...3 where openPopovers[id] != nil:
+      return
+    case 5 where openSheets[id] != nil:
+      return
     case 1, 4:  // show-modal / show-popover
-      // A hide followed by a show replaces the opening even while a copy is pending.
-      if stack.contains(where: { $0.node == id && $0.hiding }) {
-        dismissDialog(id, notifyClose: true)
-      }
+      finishPendingHide(id)
       showDialog(id, invoker: source, explicit: explicit, modal: cmd == 1)
     case 5 where host.window?.isVisible == false && stack.last?.node == id:
       guard let panel = stack.last, !panel.hiding else { return }
@@ -500,6 +519,13 @@ final class MacDialogHost {
       requestCloseDialog(id)
     default:
       break
+    }
+  }
+
+  // A show after a hide replaces the opening even while a copy is pending.
+  func finishPendingHide(_ id: UInt32) {
+    if stack.contains(where: { $0.node == id && $0.hiding }) {
+      dismissDialog(id, notifyClose: true)
     }
   }
 
@@ -528,8 +554,10 @@ final class MacDialogHost {
     if ownsAlert(presentation) { dismissDialog(id, notifyClose: true) }
   }
 
-  func showDialog(_ dialogId: UInt32, invoker: UInt32?, explicit: Bool = false, modal: Bool = false)
-  {
+  func showDialog(
+    _ dialogId: UInt32, invoker: UInt32?, explicit: Bool = false, modal: Bool = false,
+    at fixed: MacPopoverHost.Anchor? = nil
+  ) {
     guard let host, !host.retired, !isOpenDialog(dialogId), let snapshot = host.snapshot,
       let spec = snapshotDialogSpec(snapshot, dialogId),
       spec.kind != 3 || macDialogCanOpen(snapshot, dialogId, modal),
@@ -594,9 +622,11 @@ final class MacDialogHost {
       var anchor: MacPopoverHost.Anchor = (surface, surface.bounds)
       // A button of the page's header shows as an item in the title bar.
       let item =
-        macosHasNavChrome
-        ? presenter?.toolbar?.items.first { $0.tag != 0 && $0.tag == invoker.map(Int.init) } : nil
-      if let item, let presenter {
+        fixed == nil && macosHasNavChrome
+        ? macToolbarAnchor(presenter?.toolbar, invoker, requireEnabled: explicit) : nil
+      if let fixed {
+        anchor = fixed
+      } else if let item, let presenter {
         guard !explicit || item.isEnabled else { return }
         // The corner of the page under the title bar, at the side of the button.
         let page = surface.convert(presenter.contentLayoutRect, from: nil)
@@ -617,7 +647,7 @@ final class MacDialogHost {
         guard !explicit || (visible && !anchor.rect.isEmpty && !snapshot.inert(id)) else { return }
       }
       let start = anchor
-      let named = macStandsAtBox(host, dialogId, snapshot, &anchor)
+      let named = fixed == nil && macStandsAtBox(host, dialogId, snapshot, &anchor)
       let placer = named ? dialogId : invoker
       lastDismissal = nil
       openPopovers[dialogId] = popover
@@ -657,7 +687,7 @@ final class MacDialogHost {
         opening.movePopover = macNamedMovement(
           host, snapshot, dialogId, invoker, item == nil ? nil : start, anchor,
           openBackgroundOverlays[dialogId], nativePopovers.panel(dialogId))
-      } else if let invoker, item == nil {
+      } else if let invoker, item == nil, fixed == nil {
         opening.movePopover = macPopoverMovement(
           host, snapshot, dialogId, invoker, anchor, openBackgroundOverlays[dialogId],
           nativePopovers.panel(dialogId))
@@ -736,6 +766,12 @@ final class MacDialogHost {
     }
   }
 
+  func retargetPopover(_ command: MacDialogCommand) {
+    openPopovers[command.target] = Popover(
+      dialog: command.target, generation: command.generation, invoker: command.source,
+      invokerGeneration: command.sourceGeneration)
+  }
+
   // AppKit also starts tracking when the app presents its own popover on the button.
   func statusPopover(_ id: UInt32, from invoker: Int) -> MacDialogOpening? {
     guard openPopovers[id]?.invoker == UInt32(exactly: invoker) else { return nil }
@@ -760,6 +796,10 @@ final class MacDialogHost {
       let target = snapshot.dialogTarget(dialogId), isOpenDialog(dialogId)
     else { return false }
     if let spec = snapshotDialogSpec(snapshot, dialogId), spec.closedBy == 0 { return false }
+    if openPopovers[dialogId] != nil {
+      dismissDialog(dialogId, notifyClose: false)
+      return true
+    }
     requestSeq += 1
     let reqId = requestSeq
     // Native event wire: request-close = 2.
@@ -800,6 +840,7 @@ final class MacDialogHost {
     if stack.last?.node == dialogId { cancelPointer() }
     guard alert != nil || sheetWin != nil || popover != nil else { return }
     let opening = stack.first { $0.node == dialogId }
+    opening?.movePopover = nil
     opening?.detach?()
     sheetWin?.makeFirstResponder(nil)
     if sheetWin != nil, !background, let host {
@@ -824,7 +865,7 @@ final class MacDialogHost {
       updateModalPanel(host, snapshot, dialogId, false)
     }
     reportPresentedStack()
-    if notifyClose { notify(dialogId, .close, "") }
+    if notifyClose && popover == nil { notify(dialogId, .close, "") }
   }
 
   // A single turn can close and reopen the same mount. Preserve its first
@@ -948,4 +989,5 @@ private final class AlertEscape: NSView {
   }
 }
 
+@inline(__always) private func refreshDialogSections<T>(_: T) {}
 @inline(__always) private func refreshDialogToolbar<T>(_: T) {}

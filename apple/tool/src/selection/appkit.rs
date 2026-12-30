@@ -9,6 +9,12 @@ use exact_core_plan::{literal_value, presentation};
 use exact_plan::{EventKind, NodesRow, Plan, Value};
 use exact_schema::{NodeType, PropId, StyleId};
 
+pub fn container_margins(plan: &Plan) -> bool {
+    super::style_reads(plan, |_, _, text| {
+        text.contains(exact_kernel_style::style::env::CONTAINER_PREFIX)
+    })
+}
+
 pub fn single_list_reorder(plan: &Plan) -> bool {
     super::native_property(plan, &[PropId::ReorderFor])
         && plan.nodes.iter().any(|node| {
@@ -71,6 +77,7 @@ pub fn motion(plan: &Plan) -> (bool, bool, bool) {
         uses_timing(StyleId::LayoutTransition) || presentation::uses_height_transition(plan);
     let transitions = layout || uses_timing(StyleId::Transition);
     let transform = transitions
+        || exact_core_link::plan_uses_box_lists(plan)
         || exact_core_link::plan_uses_translate(plan)
         || plan.bindings.iter().any(|b| {
             presentation::planar_rotation(plan, &b).map_or_else(

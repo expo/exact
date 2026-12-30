@@ -291,19 +291,36 @@ impl List {
         };
         Ok([index.host_band(at, height)?, shown, other])
     }
+}
 
+impl Options {
     /// Subscribe separately from the keys. A policy-only change must not walk
     /// the membership, and an append must capture its anchor under the new policy.
-    pub(super) fn read_policy(&mut self, p: &Plan, scope: &mut dyn Scope) -> Result<(), Trap> {
-        let Some(reader) = &self.options.policy else {
+    pub(super) fn read_policy(
+        &mut self,
+        site: &SoleSite,
+        p: &Plan,
+        scope: &mut dyn Scope,
+    ) -> Result<(), Trap> {
+        let Some(reader) = &self.policy else {
             return Ok(());
         };
         let earlier = scope.reads().map(core::mem::take);
-        let mut follow = self.options.follow_end;
         let mut next = reader.clone();
-        window_inputs(&self.site.context, scope, &|_| {}, |scope| {
+        window_inputs(&site.context, scope, &|_| {}, |scope| {
+            #[cfg(any(not(exact_core_product), exact_list_strip))]
+            if let Some(body) = &reader.width {
+                let width = exact_core_eval::run(body, p, scope)?
+                    .as_number()
+                    .ok_or(Trap::Malformed { pc: 0 })?;
+                let units = width * 64.;
+                if !(1.0..=f64::from(i32::MAX)).contains(&units) {
+                    return Err(Trap::Malformed { pc: 0 });
+                }
+                self.estimate = f64::from((units + 0.5) as i32) / 64.;
+            }
             if let Some(body) = &reader.follow {
-                follow = exact_core_eval::run(body, p, scope)?
+                self.follow_end = exact_core_eval::run(body, p, scope)?
                     .as_bool()
                     .ok_or(Trap::Malformed { pc: 0 })?;
             }
@@ -323,16 +340,7 @@ impl List {
                 Rc::make_mut(&mut next).reads = reads;
             }
         }
-        self.options.policy = Some(next);
-        if follow != self.options.follow_end {
-            self.options.follow_end = follow;
-            if const { PLACES } {
-                let gap = self
-                    .port
-                    .map(|(h, ..)| self.index.borrow().max_offset(h) - self.offset);
-                self.placement.planner.set_follow_end(follow, gap);
-            }
-        }
+        self.policy = Some(next);
         Ok(())
     }
 }

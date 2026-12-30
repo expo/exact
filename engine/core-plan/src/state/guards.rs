@@ -23,6 +23,8 @@ pub struct RouteOps {
     pub(super) windows: fn(&Routes, &mut [(String, Vec<Value>)]) -> Result<(), super::ActionError>,
     #[cfg(exact_route_results)]
     pub(super) visits: super::results::Visits,
+    #[cfg(exact_visit_visible)]
+    pub(super) covered: super::visible::Covered,
     pub(super) columns: fn(
         &Plan,
         &mut State,
@@ -56,6 +58,8 @@ impl RouteOps {
                 windows: prepare_windows,
                 #[cfg(exact_route_results)]
                 visits: super::results::VISITS,
+                #[cfg(exact_visit_visible)]
+                covered: super::visible::covered,
                 columns: super::splits::route_columns,
                 stage_columns: super::splits::stage_columns,
             }

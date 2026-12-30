@@ -68,6 +68,9 @@ pub(super) fn place_simple_abs_children(
     placed: &mut PlacedChildren<'_>,
     bounds: &mut ScrollContent,
 ) -> Option<()> {
+    if !OUT_OF_FLOW {
+        return None;
+    }
     let tree = ctx.tree;
     let port = parent
         .is_scroll_container()
@@ -124,6 +127,7 @@ pub(super) fn place_simple_abs_children(
                         earlier,
                         budget,
                         depth,
+                        None,
                     );
                     // The width offered is final, though not fixed.
                     let solved = solved.map(|id| (id, cold.last_serial()));
@@ -192,21 +196,23 @@ pub(super) fn solve_abs_only_flex(
     let my_serial = if rec_obs { cold.alloc_serial() } else { 0 };
     let mut placed = PlacedChildren::with_hint(ctx.arena, abs_count);
     let mut bounds = ScrollContent::default();
-    place_simple_abs_children(
-        node,
-        my_serial,
-        s,
-        space.env,
-        size,
-        padding,
-        kids,
-        ctx,
-        cold,
-        budget,
-        depth,
-        &mut placed,
-        &mut bounds,
-    )?;
+    if abs_count != 0 {
+        place_simple_abs_children(
+            node,
+            my_serial,
+            s,
+            space.env,
+            size,
+            padding,
+            kids,
+            ctx,
+            cold,
+            budget,
+            depth,
+            &mut placed,
+            &mut bounds,
+        )?;
+    }
     budget.charge((abs_count as u32) * 3 + 3);
     #[cfg(debug_assertions)]
     {

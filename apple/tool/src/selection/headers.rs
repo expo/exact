@@ -1,42 +1,27 @@
-//! The controls of a page's `header` that the native bar takes.
+//! Section labels and the controls that the native bar takes from a page header.
 
-use super::bars::{bar_disabled, bottom_toolbar, is_header, search_fields};
-use super::{appearance_none, has_prop, literal_string, may_return_word, names_role, node_styles};
+use super::bars::{bottom_toolbar, is_header, search_fields};
+use super::{has_prop, literal_string, may_return_word, names_role, node_styles};
 use exact_apple_stamp::popovers::last_prop;
-use exact_core_plan::{handles, literal_text, literal_value, BindingKey, ComponentCache, Mounts};
+use exact_core_plan::{
+    enclosing_row, handles, literal_text, literal_value, BindingKey, ComponentCache, Mounts,
+};
 use exact_plan::{EventKind, NodesId, NodesRow, Plan, Value};
 use exact_schema::{NodeType, PropId, StyleId};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::iter::successors;
 
-/// The headers that a page can show as its bar, by the rule of `exact_schema::bars::header_shape`.
-pub(super) fn bars(plan: &Plan, mounts: &Mounts) -> BTreeSet<NodesId> {
-    // The first non-metadata child supplies the bar. A conditional child can
-    // disappear, so only an earlier fixed sibling rules out a header.
-    let mut first = vec![u32::MAX; plan.nodes.len()];
-    for node in plan.nodes.iter() {
-        if let Some(parent) = node.parent {
-            if !NodeType::from_wire(node.node_type).is_some_and(NodeType::is_metadata) {
-                let slot = &mut first[parent.0 as usize];
-                *slot = (*slot).min(node.order);
-            }
-        }
-    }
-    let page = |route: &NodesRow| {
-        has_prop(plan, route, PropId::NavigationKey) && !bar_disabled(plan, route)
-    };
-    let mut bars = BTreeSet::new();
-    mounts.visit_child_sites(|id, parent, order| {
-        let header = plan.node(id);
-        if order <= first[parent.0 as usize]
-            && is_header(plan, &header)
-            && !appearance_none(plan, &header)
-            && page(&plan.node(parent))
-        {
-            bars.insert(id);
-        }
-    });
-    bars
+pub(super) use exact_core_plan::native_bars as bars;
+
+pub fn grouped_labels(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        !b.written
+            && b.is_style(StyleId::FontSize)
+            && matches!(
+                b.direct_text(plan),
+                Some("-exact-grouped-header-font" | "-exact-grouped-footer-font")
+            )
+    })
 }
 
 /// The pages that show a header as their bar in every state.
@@ -98,12 +83,23 @@ pub(crate) fn presented(plan: &Plan) -> bool {
 pub struct Controls {
     /// A button or a link.
     pub action: bool,
+    /// A pop-up menu of choices.
+    pub select: bool,
     /// A search field.
     pub search: bool,
     /// A tab list.
     pub segments: bool,
     /// A decorative bundled image beside the heading.
     pub wordmark: bool,
+    /// A heading and buttons in one group.
+    pub title_group: bool,
+}
+
+impl Controls {
+    /// Either title needs the navigation bar even on a page with no other items.
+    pub fn custom_title(&self) -> bool {
+        self.wordmark || self.title_group
+    }
 }
 
 /// The controls that the engine can take out of a page with its header, by the rule of
@@ -164,12 +160,18 @@ pub fn controls(plan: &Plan) -> Controls {
         .flat_map(|node| around(&node))
         .collect();
     let mut groups = BTreeSet::new();
+
     let mut pairs = BTreeSet::new();
+    let mut grouped_selects = BTreeSet::new();
     mounts.visit_child_sites(|id, parent, _| {
         if bars.contains(&parent) {
             groups.insert(id);
         }
         let node = plan.node(id);
+        // A group behind a condition can disappear, leaving a plain pop-up.
+        if is(&node, SemanticTag, "optgroup") && node.arm == plan.node(parent).arm {
+            grouped_selects.insert(parent);
+        }
         if node.node_type == NodeType::Text as u8
             && is(&node, PropId::AccessibilityRole, "heading")
             && !last_prop(plan, &node, PropId::AccessibilityHeadingLevel)
@@ -180,8 +182,17 @@ pub fn controls(plan: &Plan) -> Controls {
         }
     });
     let mut wordmark = false;
+    let mut candidates = BTreeMap::new();
     mounts.visit_child_sites(|id, parent, _| {
         let node = plan.node(id);
+        if groups.contains(&parent) && !never(&node) {
+            let group = plan.node(parent);
+            let optional = node.arm != group.arm || !shown(&node);
+            candidates
+                .entry(parent)
+                .or_insert_with(Vec::new)
+                .push((title_facts(plan, &node, "button"), optional));
+        }
         wordmark |= groups.contains(&parent)
             && pairs.contains(&parent)
             && node.node_type == NodeType::Image as u8
@@ -197,6 +208,11 @@ pub fn controls(plan: &Plan) -> Controls {
     let mut nodes = (0..).map(NodesId).zip(plan.nodes.iter());
     Controls {
         wordmark,
+        title_group: candidates.into_iter().any(|(id, children)| {
+            let group = plan.node(id);
+            !never(&group)
+                && exact_schema::bars::title_group(title_facts(plan, &group, "group"), children)
+        }),
         action: nodes.any(|(id, node)| {
             if keeps(id) {
                 return false;
@@ -208,6 +224,16 @@ pub fn controls(plan: &Plan) -> Controls {
                 return !held.is_empty() && !own || held.into_iter().any(|bar| !tapped.insert(bar));
             }
             !held.is_empty() && bar_action(plan, &node, titles.contains(&id))
+        }),
+        select: (0..).map(NodesId).zip(plan.nodes.iter()).any(|(id, node)| {
+            node.node_type == NodeType::Control as u8
+                && is(&node, PropId::Type, "select")
+                && !is(&node, PropId::ToolbarPlacement, "search")
+                && !last_prop(plan, &node, PropId::Multiple)
+                    .is_some_and(|b| literal_value(plan, &b) == Some(Value::Bool(true)))
+                && !grouped_selects.contains(&id)
+                && !never(&node)
+                && !held(&node).is_empty()
         }),
         search: search_fields(plan).any(|node| !never(&node) && !held(&node).is_empty()),
         segments: plan.nodes.iter().any(|node| {
@@ -235,4 +261,56 @@ fn bar_action(plan: &Plan, node: &NodesRow, title: bool) -> bool {
         || named(Href)
         || role("link")
         || role("button") && prop(Disabled).is_some_and(|b| !off(b))
+}
+
+fn title_facts(plan: &Plan, node: &NodesRow, possible_role: &str) -> u32 {
+    use exact_schema::bars::fact;
+    use PropId::{
+        AccessibilityHeadingLevel, AccessibilityRole, Commandfor, ContextPopover, Disabled, Href,
+        Id, NavigationBack, Popover, Popovertarget, SemanticTag, ToolbarPlacement,
+    };
+    let prop = |key| last_prop(plan, node, key);
+    let word = |key| prop(key).and_then(|b| literal_string(plan, b.expr));
+    let named = |key| word(key).is_some_and(|s| !s.is_empty());
+    let node_type = NodeType::from_wire(node.node_type);
+    // Dynamic values can take the spelling that admits a title.
+    let role = prop(AccessibilityRole).map(|b| {
+        literal_string(plan, b.expr).unwrap_or(match node_type {
+            Some(NodeType::Text) => "heading",
+            _ => possible_role,
+        })
+    });
+    let id = word(Id);
+    let back = id.and_then(|_| {
+        successors(enclosing_row(plan, node), |&id| {
+            enclosing_row(plan, &plan.node(id))
+        })
+        .filter_map(|id| last_prop(plan, &plan.node(id), NavigationBack))
+        .map(|b| literal_string(plan, b.expr))
+        .find(|v| *v != Some(""))
+        .flatten()
+    });
+    fact::from_attrs(fact::BarAttrs {
+        node_type,
+        role,
+        id,
+        back,
+        heading_level: prop(AccessibilityHeadingLevel).and_then(|b| {
+            match literal_value(plan, &b) {
+                Some(Value::Number(n)) => Some(n as i64),
+                _ => None,
+            }
+        }),
+        semantic_tag: word(SemanticTag),
+        has_popover: has_prop(plan, node, Popover),
+        opens: named(Commandfor)
+            || named(Popovertarget)
+            || word(ToolbarPlacement) == Some("search"),
+        context_menu: named(ContextPopover),
+        has_href: named(Href),
+        disabled: prop(Disabled)
+            .is_some_and(|b| literal_value(plan, &b) != Some(Value::Bool(false))),
+        press: handles(plan, node, EventKind::Press),
+        ..Default::default()
+    })
 }

@@ -96,6 +96,7 @@ fn seeded_round_corners_are_smooth_over_any_picture() {
             let [b, g, r, a] = pixel(&frame, x, y);
             assert_eq!([b, g, r], [a; 3], "{x}, {y}");
             assert_eq!(pixel(&frame, 39 - x, y), [a; 4], "{x}, {y}");
+            assert_eq!(pixel(&frame, x, 39 - y), [a; 4], "{x}, {y}");
             assert_eq!(over(x, y, 255), 255, "{x}, {y}");
             let far = (x as f64 - 19.5).hypot(y as f64 - 19.5);
             assert!(a == 255 || far > 19.2, "{x}, {y} is inside with {a}");
@@ -155,15 +156,18 @@ fn seeded_round_corners_are_smooth_over_any_picture() {
     let blue = pixel(&side.frame(), 5, 0)[0];
     assert!((25..45).contains(&blue), "{blue}");
     // The left border ends at its corner, also where a wide right one leaves the row no ground.
+    // There the border covers each pixel once, so it stays half clear.
     let mut sides = open(&view(
-        r##"    box width=3 height=11 border-radius=16 border="2px solid #0000ff" border-top-width=3 border-right="8px solid #00ff00"
+        r##"    box width=3 height=11 border-radius=16 border="2px solid #0000ff80" border-top-width=3 border-right="8px solid #00ff0080"
 "##,
     ));
     let frame = sides.frame();
     assert_eq!(
         [pixel(&frame, 1, 8), pixel(&frame, 5, 3)],
-        [[255, 0, 0, 255], [0, 255, 0, 255]]
+        [[128, 0, 0, 128], [0, 128, 0, 128]]
     );
+    let most = frame.pixels.chunks(4).map(|p| p[3]).max();
+    assert_eq!(most, Some(128));
     // The white ground of a button does not show around its black border.
     let mut button = open(
         r#"component App
@@ -407,6 +411,33 @@ component App
     frames.act("toggle", &[]).unwrap();
     frames.advance(STEP * 25).unwrap();
     assert_eq!(left(frames.frame())[..2], [Some(20), Some(20)]);
+}
+
+#[test]
+fn seeded_calculated_translate_reads_the_frame_and_plays_only_the_apps_changes() {
+    let mut frames = open(
+        r##"component App
+  state away = false
+  state wide = false
+  action toggle
+    away = !away
+  action widen
+    wide = true
+  view
+    column align-items="flex-start"
+      box width=10 height=10 background-color="black" translate=(away ? "calc(100vw - 100%)" : "0px") transition="translate 1s linear"
+      box width=(wide ? 20 : 10) height=10 background-color="black" translate="min(100%, 25vw)" transition="translate 1s linear"
+"##,
+    );
+    let left = |frame: Frame<'_>| [5, 15].map(|y| (0..64).find(|&x| pixel(&frame, x, y)[3] == 255));
+    assert_eq!(left(frames.frame()), [Some(0), Some(10)]);
+    frames.act("widen", &[]).unwrap();
+    assert_eq!(left(frames.frame()), [Some(0), Some(16)]);
+    frames.act("toggle", &[]).unwrap();
+    frames.advance(STEP * 25).unwrap();
+    assert_eq!(left(frames.frame()), [Some(27), Some(16)]);
+    frames.advance(STEP * 30).unwrap();
+    assert_eq!(left(frames.frame()), [Some(54), Some(16)]);
 }
 
 #[test]
@@ -1034,6 +1065,11 @@ fn seeded_app_that_a_frame_cannot_show_is_refused_by_name() {
         let expected = format!("remove {named}(). Frames cannot answer it");
         assert!(error.contains(&expected), "{error}");
     }
+    let error = open_error(
+        "component App\n  state size = 7\n  action grown()\n    size = 9\n  action grow()\n    size = 8\n    motion(\"tile\", then=grown)\n  view\n    button \"Grow\" id=\"tile\" width=size press=grow\n",
+    );
+    let expected = "remove motion(). Frames cannot answer it";
+    assert!(error.contains(expected), "{error}");
 }
 
 fn open_error(source: &str) -> String {
@@ -1137,4 +1173,35 @@ fn seeded_lines_of_a_text_have_the_colour_of_the_box_that_draws_them() {
     let ([red, _, none, _], [no, _, blue, _]) = (paired("light"), paired("dark"));
     assert!(red > 30 && blue > 30, "{red} {blue}");
     assert_eq!([none, no], [0; 2]);
+}
+
+#[test]
+fn a_line_has_its_token_in_the_mode_of_the_box_that_draws_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let design = "forma lines\n\naxes\n  tone = calm | loud\n\ntheme\n  line = #ff0000\n    when tone=loud: #0000ff\n";
+    std::fs::write(dir.path().join("app.forma"), design).unwrap();
+    let shown = |outer: &str, inner: &str| {
+        let source = format!(
+            "component App:\n  view:\n    column width=200 height=40 background-color=\"#ffffff\" color=\"#000000\" font-size=20:\n      text text-decoration=\"underline line\"{outer}:\n        text \"Sale\"{inner}\n"
+        );
+        let app = dir.path().join("app.contract");
+        std::fs::write(&app, source).unwrap();
+        let size = Size {
+            width: 200,
+            height: 40,
+            scale: 1.,
+        };
+        let mut frames = Frames::open(contract::compile_path(&app).unwrap(), size).unwrap();
+        frames.advance(STEP).unwrap();
+        inks(&frames.frame(), 200, 40)
+    };
+    let loud = " -exact-mode=\"tone=loud\"";
+    for (outer, inner, has_blue) in [("", "", false), ("", loud, false), (loud, "", true)] {
+        let [red, _, blue, _] = shown(outer, inner);
+        let (drawn, other) = if has_blue { (blue, red) } else { (red, blue) };
+        assert!(
+            drawn > 30 && other == 0,
+            "{outer:?} {inner:?}: {red} {blue}"
+        );
+    }
 }

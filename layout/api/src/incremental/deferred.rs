@@ -26,6 +26,8 @@ pub(crate) struct Deferred {
     /// later one asked was recorded at once, and stays.
     pub(crate) known: Option<u64>,
     pub(crate) edits: Edits,
+    /// The environment that the leaves answer in, if a driver tells it.
+    env: Option<EnvRevision>,
     /// The root that settles: its pass takes nothing from the layout it replaces.
     pub(crate) settling: Option<NodeKey>,
     /// The boxes that the fast path declined in the first layout of a root that has not settled,
@@ -70,6 +72,10 @@ pub(crate) struct Resize {
     pub(crate) below: Vec<ColdObs>,
     /// Of the last pass.
     pub(crate) records: Vec<ColdObs>,
+    /// The layouts that the last pass reused of those the pass before it can have made or reused,
+    /// each with the place of its record. What `below` holds is below these. A `Vec` would make
+    /// `Resize` larger than 128 bytes, and each move of it a call.
+    reused: Box<[(FragmentId, usize)]>,
     /// The last pass counted its runs on from the start to the end.
     pub(crate) runs: Range<u64>,
     /// Its layouts that measured a box, if it handed one over. Otherwise an edit goes on past only
@@ -296,10 +302,10 @@ impl JobState {
     }
 
     /// Whether the pass that settled `root` laid out each declined box in it, but those that the
-    /// turn hid after its first layout.
+    /// turn hid after its first layout. A box's own text has no record; the box itself has one.
     fn settled_all(&self, tree: &dyn LayoutTree, root: NodeKey) -> bool {
         self.deferred.framed.iter().all(|(&node, &declined)| {
-            let mut at = Some(node).filter(|_| node == declined);
+            let mut at = Some(node).filter(|_| node == declined && !node.is_anonymous_text());
             while let Some(shown) = at.filter(|&at| at != root) {
                 at = tree.parent(shown);
                 if tree.style(shown).display == Display::None {
@@ -342,7 +348,7 @@ impl JobState {
     /// Puts `newer`, the root's next pass, in the place of `older`. A layout that `newer`
     /// reused keeps the run that made it and the records below it. Returns the room of
     /// `older`'s records.
-    fn replace_records(&self, older: Resize, newer: &mut Resize) -> Vec<ColdObs> {
+    fn replace_records(&self, mut older: Resize, newer: &mut Resize) -> Vec<ColdObs> {
         let made = older.records().filter(|rec| rec.child_run.is_some());
         let first = made.map(|rec| rec.fragment).min();
         let mut runs = HashSet::new();
@@ -363,6 +369,28 @@ impl JobState {
         if reused.is_empty() {
             older.release(&self.arena);
             return older.records;
+        }
+        // The two passes kept the same layouts, so the records below them are the same.
+        if *reused == *older.reused && newer.below.is_empty() {
+            for &(fragment, i) in &reused {
+                debug_assert_eq!(older.records[i].fragment, fragment);
+                // One that an edit has written names no run.
+                newer.records[i].child_run = older.records[i].child_run;
+            }
+            for rec in older.records.iter().filter(|rec| rec.held) {
+                self.arena.release(rec.fragment);
+            }
+            self.arena.release(older.layout);
+            if older.edited {
+                older.below.retain(|rec| !rec.is_written());
+            }
+            newer.below = older.below;
+            newer.reused = older.reused;
+            return older.records;
+        }
+        // With records from another pass below it, no single pass before it kept all of them.
+        if newer.below.is_empty() {
+            newer.reused = reused.as_slice().into();
         }
         reused.small_sort();
         // Both lists are nearly in the order the layouts were made in, so the next one asked
@@ -509,6 +537,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             layout,
             below: Vec::new(),
             records,
+            reused: Box::default(),
             runs: base..state.pass_serial,
             measured,
             of_turn: true,
@@ -684,6 +713,12 @@ impl LayoutJob {
         }
     }
 
+    /// The leaves answer in this environment from now on. A first layout of an earlier one does not
+    /// settle, as it would come out as no host shows it. The next turn lays its root out whole.
+    pub fn set_environment(&mut self, env: EnvRevision) {
+        self.state.deferred.env = Some(env);
+    }
+
     /// Lays out again, recording, each root whose accepted layout recorded nothing
     /// below it, and accepts the result without a receipt: the geometry is the same.
     /// A host calls it between turns, as when idle after a first frame; a turn that
@@ -720,7 +755,12 @@ impl LayoutJob {
                 continue;
             }
             self.drop_answers_below(node);
-            let kind = QuestionKind::Layout(self.state.arena.space(space_id));
+            let space = self.state.arena.space(space_id);
+            if self.state.deferred.env.is_some_and(|now| now != space.env) {
+                self.state.deferred.roots.push(node);
+                continue;
+            }
+            let kind = QuestionKind::Layout(space);
             let slices = LayoutCheckpoints::default();
             let mut counts = RevalidationResult::default();
             self.state.deferred.settling = Some(node);

@@ -2,6 +2,7 @@
 //! that layout has placed, so it draws again and takes the pointer there without a layout.
 use super::*;
 use exact_core_engine::{MotionStyle, TerminalCompanion, TimelineStyle};
+use exact_core_plan::paint::Calculation;
 use exact_motion::transform::{invert, Affine, TransformList, IDENTITY};
 use exact_motion::{
     engine::TransformTrack, named_drag, Animations, Change, Engine, NamedTimeline,
@@ -11,12 +12,17 @@ use gtk4::graphene::Point;
 use std::fmt::Write;
 use std::rc::Weak;
 
+mod ends;
+use ends::{tracks, Ends};
+
 /// The values a box is styled with, and how it comes to them.
 #[derive(Clone, PartialEq)]
 pub(super) struct Motion {
     translate: Value,
+    calculation: Calculation,
     scale: Value,
-    rotate: Value,
+    degrees: f64,
+    visible: bool,
     /// `None` where neither the box nor its keyframes have a `transform`.
     list: Option<TransformList>,
     /// From the center: pixels across and down, then percentages of the box.
@@ -156,8 +162,10 @@ impl Motion {
             list: listed.transpose()?.or(moved.then(TransformList::default)),
             origin: style.origin,
             translate: Value::four(x, y, across, down),
+            calculation: style.calculation,
             scale: Value::new(wide, high),
-            rotate: Value::scalar(style.degrees.into()),
+            degrees: style.degrees.into(),
+            visible: style.visible != Some(false),
             transitions: transitions
                 .transpose()
                 .map_err(|e| e.to_string())?
@@ -174,6 +182,8 @@ impl Motion {
 pub(super) trait Play {
     /// Take the box's new values, and draw it where it is on the way there.
     fn place(&self, c: &Control, widget: &Widget);
+    /// Whether the widget shows this box and its `visibility` hides it now.
+    fn hides(&self, target: Target, widget: &Widget) -> bool;
     /// Take the dialog's new opacity, and draw its card on the way there.
     fn fade(&self, dialog: &worker::Modal, card: &Widget);
     /// These elements are gone, and every exit inside them with them.
@@ -183,17 +193,74 @@ pub(super) trait Play {
     /// Play it. `root` is the box, or what a list has around it. It takes no input and stays over
     /// its siblings, with all `parts` in it.
     fn leave(&self, target: Target, root: Widget, parts: Vec<Native>);
-    /// Every box of the frame is placed.
-    fn commit(&self);
+    /// These menus are open, and each hides with the boxes around it.
+    fn lift(&self, menus: Vec<Lifted>, widgets: &HashMap<Target, Native>);
+    /// Every box of the frame is placed. It shows this revision.
+    fn commit(&self, revision: u64);
+    /// Tell the app when what the last frame started on each element has ended. Each ticket comes
+    /// with its element.
+    fn follow(&self, motions: Vec<(u32, u32)>);
     /// What a gesture calls with the translation it gives its element, also when it ends.
     fn dragged(&self) -> Dragged;
 }
 
 pub(super) type Dragged = Rc<dyn Fn(Target, [f64; 2])>;
 
-struct Moved {
+/// An open menu. The window lifts it out of the boxes around it, which can still hide it.
+pub(super) struct Lifted {
+    root: Target,
+    /// Each of these boxes, and whether its style shows it.
+    around: Vec<(u64, bool)>,
+}
+
+impl Lifted {
+    pub fn read(surface: &backend::Surface<'_>, visit: u64) -> Vec<Self> {
+        let (scene, companion) = (surface.view.snapshot, surface.view.companion);
+        let menus = surface.view.menus.into_iter();
+        let open = menus.flat_map(|m| m.stack.iter().chain(m.hint.as_deref()));
+        open.filter_map(|b| {
+            let around = companion.hiders(scene, b.root.node).filter_map(|id| {
+                let style = companion.node(id)?.motion.as_ref()?;
+                let generation = scene.item(id)?.node.generation;
+                Some((numbered(generation, id), style.visible != Some(false)))
+            });
+            let around: Vec<_> = around.collect();
+            let root = Target {
+                visit,
+                node: b.root.node,
+                generation: b.root.generation,
+            };
+            (!around.is_empty()).then_some(Self { root, around })
+        })
+        .collect()
+    }
+}
+
+/// The widget of a menu that a box around it can hide.
+struct Veiled {
+    widget: Widget,
+    around: Vec<(u64, bool)>,
+    /// The app keeps it from a screen reader, also while it is visible.
+    unread: bool,
+}
+
+impl Veiled {
+    /// A frame gives the widget its state again, so what is hidden hides again after each.
+    fn hide(&self, hidden: bool) {
+        if !hidden && self.widget.is_child_visible() {
+            return;
+        }
+        self.widget.set_child_visible(!hidden);
+        self.widget.set_can_focus(!hidden);
+        let state = gtk4::accessible::State::Hidden(hidden || self.unread);
+        native::spoken(&self.widget).update_state(&[state]);
+    }
+}
+
+pub(super) struct Moved {
     widget: Widget,
     size: (i32, i32),
+    calculation: Calculation,
     animations: Animations,
     follows: Option<Follow>,
     paint: exact_scene::Paint,
@@ -208,6 +275,10 @@ struct Moved {
     /// the pointer.
     styled: [Option<Value>; 2],
     cover: native::Background,
+    /// The `can-focus` that the widget gets back when its `visibility` no longer hides it.
+    hidden: Option<bool>,
+    /// The app keeps it from a screen reader, also while it is visible.
+    unread: bool,
     /// GTK last placed the widget away from its layout.
     posed: Cell<bool>,
     kept: bool,
@@ -233,6 +304,7 @@ struct Look {
     ink: Option<Value>,
     styled: [Option<Value>; 2],
     dark: bool,
+    unread: bool,
 }
 
 impl Look {
@@ -249,13 +321,14 @@ fn numbered(generation: u32, node: u32) -> u64 {
     u64::from(generation) << 32 | u64::from(node)
 }
 
-const SLOTS: [Slot; 6] = [
+const SLOTS: [Slot; 7] = [
     Slot::Opacity,
     Slot::Translate,
     Slot::Scale,
     Slot::Rotate,
     Slot::BackgroundColor,
     Slot::Color,
+    Slot::Visibility,
 ];
 
 fn colour(rgba: u32) -> Value {
@@ -282,6 +355,10 @@ impl Moved {
     }
 
     fn show(&mut self, slot: Slot, value: Value) {
+        if slot == Slot::Visibility {
+            self.hide(value == Value::ZERO);
+            return;
+        }
         self.shown[SLOTS.iter().position(|s| *s == slot).unwrap()] = value;
         match slot {
             Slot::Opacity => {
@@ -302,10 +379,37 @@ impl Moved {
         }
     }
 
+    /// GTK can focus and read out a widget that it does not draw.
+    fn hide(&mut self, hidden: bool) {
+        if self.hidden.is_some() == hidden {
+            return;
+        }
+        let can = self.hidden.take().unwrap_or_else(|| {
+            self.hidden = Some(self.widget.can_focus());
+            false
+        });
+        self.reveal();
+        if self.leaving.is_none() {
+            self.take_focus(can);
+            let state = gtk4::accessible::State::Hidden(hidden || self.unread);
+            native::spoken(&self.widget).update_state(&[state]);
+        }
+    }
+
+    /// A label sets its own `can-focus`, and Tab passes over one that is not drawn.
+    fn take_focus(&self, can: bool) {
+        if !self.widget.is::<gtk4::Label>() {
+            self.widget.set_can_focus(can);
+        }
+    }
+
     /// GTK still picks a box that its transform leaves no area.
     fn reveal(&self) {
         let scale = self.scale();
-        let seen = scale.x != 0. && scale.y != 0. && invert(self.matrix).is_some();
+        let seen = self.hidden.is_none()
+            && scale.x != 0.
+            && scale.y != 0.
+            && invert(self.matrix).is_some();
         self.widget.set_child_visible(seen);
     }
 
@@ -427,7 +531,10 @@ struct State {
     boxes: HashMap<u64, Moved>,
     /// The dragged elements that an animation follows.
     sources: std::collections::HashSet<u64>,
+    menus: Vec<Veiled>,
     still: bool,
+    /// Only for an app with an action that awaits a motion.
+    ends: Option<Box<Ends>>,
 }
 
 impl State {
@@ -471,7 +578,19 @@ impl State {
                 moved |= shown.turn(&self.engine, *key);
             }
         }
+        self.veil();
         moved
+    }
+
+    /// Hide each menu that a box around it hides now. The style answers for a box without a record.
+    fn veil(&self) {
+        for menu in &self.menus {
+            let hides = |(key, visible): &(u64, bool)| {
+                let moved = self.boxes.get(key);
+                moved.map_or(!visible, |m| m.hidden.is_some())
+            };
+            menu.hide(menu.around.iter().any(hides));
+        }
     }
 
     fn show(&mut self, key: u64) {
@@ -484,6 +603,28 @@ impl State {
             }
         }
         moved.turn(&self.engine, key);
+    }
+
+    /// What the box plays, if an action can await it.
+    fn tracks(&self, key: u64) -> Vec<ends::Track> {
+        match self.ends {
+            Some(_) => tracks(&self.engine, key, self.boxes.get(&key)),
+            None => Vec::new(),
+        }
+    }
+
+    /// Note what a change of the box started or took over.
+    fn changed(&mut self, key: u64, before: Vec<ends::Track>) {
+        let after = self.tracks(key);
+        if let Some(ends) = &mut self.ends {
+            ends.change(key, before, after);
+        }
+    }
+
+    fn report(&mut self) {
+        if let Some(ends) = &mut self.ends {
+            ends.report(&self.engine, &self.boxes);
+        }
     }
 
     /// When the list of a box can change next.
@@ -533,11 +674,14 @@ pub(super) struct Player {
     settings: Cell<Option<(gtk4::Settings, glib::SignalHandlerId)>>,
 }
 
-pub(super) fn install(window: &Window) -> Box<dyn Play> {
-    Box::new(player(window))
+/// With a sender, the player tells the app when a motion that an action awaits has ended.
+pub(super) type Install = fn(&Window, Option<Sender<Action>>) -> Box<dyn Play>;
+
+pub(super) fn install(window: &Window, ends: Option<Sender<Action>>) -> Box<dyn Play> {
+    Box::new(player(window, ends))
 }
 
-pub(super) fn player(window: &Window) -> Rc<Player> {
+pub(super) fn player(window: &Window, ends: Option<Sender<Action>>) -> Rc<Player> {
     let settings = window.settings();
     let mut engine = Engine::new();
     engine
@@ -551,7 +695,9 @@ pub(super) fn player(window: &Window) -> Rc<Player> {
             engine,
             boxes: HashMap::new(),
             sources: Default::default(),
+            menus: Vec::new(),
             still,
+            ends: ends.map(|input| Box::new(Ends::new(input))),
         }),
         tick: Cell::default(),
         wake: Cell::default(),
@@ -612,13 +758,15 @@ impl Player {
         }
         let end = |engine: &Engine, key, m: &Moved| engine.exit_end(key, m.exit.0.len());
         let gone = state.release(|engine, key, m| end(engine, key, m).is_some_and(|at| at <= now));
+        state.report();
         let leaving = state.boxes.iter().filter(|(_, m)| m.leaving.is_some());
         let ends = leaving.filter_map(|(key, m)| end(&state.engine, *key, m));
         let changes = state
             .engine
             .next_change()
             .into_iter()
-            .chain(state.next_turn());
+            .chain(state.next_turn())
+            .chain(state.ends.as_ref().and_then(|e| e.next(&state.engine)));
         let next = ends.chain(changes).reduce(f64::min);
         drop(borrowed);
         discard(gone);
@@ -682,6 +830,7 @@ impl Player {
             !state.engine.quiescent()
                 || state.boxes.values().any(|m| m.leaving.is_some())
                 || state.next_turn().is_some()
+                || state.ends.as_ref().is_some_and(|e| e.waits())
         };
         let Some(window) = window.filter(|_| busy) else {
             return;
@@ -741,6 +890,8 @@ impl Player {
             state.animate(key);
             state.show(key);
         }
+        state.veil();
+        state.report();
         drop(state);
         discard(gone);
         self.commit_poses();
@@ -759,17 +910,23 @@ impl Player {
             ink,
             styled,
             dark,
+            unread,
         } = look;
         let key = key(target);
         let mut state = self.state.borrow_mut();
         let state = &mut *state;
+        let played = state.tracks(key);
         let mut before = state.boxes.remove(&key).filter(|m| m.widget == *widget);
         let track = before.as_mut().and_then(|m| m.list.take());
+        // The viewport or the box moved it, and not the app.
+        let resized = (before.as_ref()).is_some_and(|m| motion.calculation.stays(m.calculation))
+            && state.engine.target(key, Slot::Translate) != Some(motion.translate);
         state.boxes.insert(
             key,
             Moved {
                 widget: widget.clone(),
                 size,
+                calculation: motion.calculation,
                 animations: motion.animations.clone(),
                 exit: motion.exit.clone(),
                 follows: motion.follows,
@@ -778,6 +935,8 @@ impl Player {
                 paint,
                 styled,
                 ink,
+                hidden: before.as_ref().and_then(|m| m.hidden),
+                unread,
                 posed: Cell::new(before.as_ref().is_some_and(|m| m.posed.get())),
                 list: track,
                 matrix: IDENTITY,
@@ -803,9 +962,10 @@ impl Player {
             opacity,
             motion.translate,
             motion.scale,
-            motion.rotate,
+            Value::scalar(motion.degrees),
             colour(paint.background_light),
             ink.unwrap_or(Value::ZERO),
+            Value::scalar(f64::from(motion.visible)),
         ]) {
             let _ = state.engine.observe(Change {
                 node: key,
@@ -813,6 +973,9 @@ impl Player {
                 value,
                 velocity: None,
             });
+        }
+        if resized {
+            let _ = (state.engine).snap(key, Slot::Translate, motion.translate);
         }
         let moved = state.boxes.get_mut(&key).unwrap();
         match (&motion.list, &mut moved.list) {
@@ -836,6 +999,7 @@ impl Player {
             state.drag(source, rest);
         }
         state.animate(key);
+        state.changed(key, played);
         state.show(key);
     }
 }
@@ -857,8 +1021,15 @@ impl Play for Rc<Player> {
                 ]
             }),
             dark: c.palette.dark,
+            unread: c.hidden,
         };
         self.take(c.target, motion, widget, look);
+    }
+
+    fn hides(&self, target: Target, widget: &Widget) -> bool {
+        let state = self.state.borrow();
+        let moved = state.boxes.get(&key(target));
+        moved.is_some_and(|m| m.hidden.is_some() && m.widget == *widget)
     }
 
     fn fade(&self, dialog: &worker::Modal, card: &Widget) {
@@ -870,18 +1041,23 @@ impl Play for Rc<Player> {
             ink: None,
             styled: [None; 2],
             dark: dialog.dark,
+            unread: false,
         };
         self.take(dialog.target, motion, card, look);
     }
 
     fn lose(&self, gone: &[Element]) {
         let mut state = self.state.borrow_mut();
+        let state = &mut *state;
         let inside = |m: &Moved| m.around.is_some_and(|around| gone.contains(&around));
+        if let Some(ends) = &mut state.ends {
+            let lost = state.boxes.iter().filter(|(_, m)| inside(m));
+            lost.for_each(|(key, _)| ends.cut(*key));
+        }
         for moved in state.boxes.values_mut().filter(|m| inside(m)) {
             moved.exit = Animations::NONE;
         }
         let over = state.release(|_, _, m| inside(m));
-        drop(state);
         discard(over);
     }
 
@@ -893,14 +1069,16 @@ impl Play for Rc<Player> {
 
     fn leave(&self, target: Target, root: Widget, parts: Vec<Native>) {
         let mut state = self.state.borrow_mut();
+        let target = key(target);
+        let played = state.tracks(target);
         let State { engine, boxes, .. } = &mut *state;
-        let Some(moved) = boxes.get_mut(&key(target)) else {
+        let Some(moved) = boxes.get_mut(&target) else {
             return;
         };
         let Some(parent) = root.parent().and_downcast::<Fixed>() else {
             return;
         };
-        let _ = engine.play_exit(key(target), &moved.exit);
+        let _ = engine.play_exit(target, &moved.exit);
         // GTK measures a container up to the far corner of each child, so it counts for nothing
         // out there. `restack` puts the siblings that stay before it, so it is drawn over them.
         let place = parent.child_transform(&root).unwrap_or_default();
@@ -909,14 +1087,42 @@ impl Play for Rc<Player> {
         root.set_can_focus(false);
         root.update_state(&[gtk4::accessible::State::Hidden(true)]);
         moved.leaving = Some(Leaving { parts, root, place });
+        state.changed(target, played);
     }
 
-    fn commit(&self) {
+    fn follow(&self, motions: Vec<(u32, u32)>) {
+        let mut state = self.state.borrow_mut();
+        if let Some(ends) = &mut state.ends {
+            ends.follow(motions);
+        }
+        state.report();
+    }
+
+    fn lift(&self, menus: Vec<Lifted>, widgets: &HashMap<Target, Native>) {
+        let mut state = self.state.borrow_mut();
+        let menus = menus.into_iter().filter_map(|menu| {
+            let native = widgets.get(&menu.root)?;
+            Some(Veiled {
+                widget: native.widget.clone(),
+                around: menu.around,
+                unread: native.unread(),
+            })
+        });
+        let last = std::mem::replace(&mut state.menus, menus.collect());
+        for old in last {
+            if state.menus.iter().all(|menu| menu.widget != old.widget) {
+                old.hide(false);
+            }
+        }
+    }
+
+    fn commit(&self, revision: u64) {
         let mut state = self.state.borrow_mut();
         let State {
             engine,
             boxes,
             sources,
+            ends,
             ..
         } = &mut *state;
         let leaving = boxes.values().filter_map(|m| m.leaving.as_ref());
@@ -927,7 +1133,14 @@ impl Play for Rc<Player> {
                 || moved.widget.root().is_some() && moved.within(&leaving);
             if !kept {
                 engine.remove(*key);
+                if let Some(ends) = ends {
+                    ends.cut(*key);
+                }
                 moved.cover.cover(&moved.widget, String::new());
+                // The frame has set what a screen reader reads.
+                if let Some(can) = moved.hidden {
+                    moved.take_focus(can);
+                }
                 moved.widget.set_child_visible(true);
                 if let Some(parent) = moved.widget.parent().filter(|_| moved.posed.get()) {
                     parent.queue_allocate();
@@ -947,6 +1160,11 @@ impl Play for Rc<Player> {
         });
         // `place` has drawn these values.
         engine.frame();
+        if let Some(ends) = ends {
+            ends.commit(revision);
+        }
+        state.veil();
+        state.report();
         drop(state);
         drop(gone);
         self.commit_poses();

@@ -1,0 +1,14 @@
+font "Code":
+  400 = "assets/Exeter-Regular.ttf"
+  400 italic = "assets/Exeter-Italic.ttf"
+  700 italic = "assets/Exeter-BoldItalic.ttf"
+decoration comment color="#15803d" font-style="italic"
+decoration strong font-weight=700
+component App:
+  state draft = "let x = 1;\n// note"
+  derive start = draft.indexOf("//")
+  derive marks = TextDecorations(value=draft, spans=start < 0 ? [] : [TextDecorationSpan(name="comment", start=start, end=start+7), TextDecorationSpan(name="strong", start=start+3, end=start+7)])
+  action edit(value: string)
+    draft = value
+  view:
+    textarea font-family="Code" testId="source" value=draft input=edit decorations=marks aria-label="Source" height=160

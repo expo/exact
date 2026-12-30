@@ -235,6 +235,29 @@ final class ScrollZoomTest {
         plain.shows("manipulation keeps the pinch", 2, 200, 0);
     }
 
+    private void touchAction(SceneNode node, int policy) {
+        node.setMotion$main(new CanvasMotion(0, 0, policy, 0, 0, 1, null, null, null, 0, 0, 0, null, 0, 1, null));
+    }
+
+    private static void pinchZoomKeepsOnlyThePinch() {
+        for (boolean onPhoto : new boolean[]{true, false}) {
+            var test = new ScrollZoomTest();
+            test.touchAction(onPhoto ? test.photo : test.port, 33);
+            test.drag(300, 300, 100, 300);
+            check(test.pager.getScrollX() == 0, "one finger moves no scroller, on the photo: " + onPhoto);
+            test.pinch(200, 300, 2);
+            test.shows("pinch-zoom on the photo: " + onPhoto, 2, 200, 0);
+            test.lift();
+            float x = test.port.getScrollX();
+            test.drag(300, 300, 250, 300);
+            check(test.port.getScrollX() > x && test.pager.getScrollX() == 0, "one finger moves the enlarged photo");
+        }
+        var none = new ScrollZoomTest();
+        none.touchAction(none.photo, 1);
+        none.pinch(200, 300, 2);
+        none.shows("none closes the pinch", 1, 0, 0);
+    }
+
     private static void startsAgain() {
         var test = new ScrollZoomTest();
         test.pinch(200, 300, 2);
@@ -397,6 +420,7 @@ final class ScrollZoomTest {
         aLongPageKeepsItsPlace();
         pansToItsEdgeBeforeThePager();
         doubleTaps();
+        pinchZoomKeepsOnlyThePinch();
         startsAgain();
         readersZoom();
         sharpens();

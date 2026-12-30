@@ -33,6 +33,9 @@ pub(super) fn android_queries(
     pack: bool,
     origin: bool,
 ) -> Result<bool, String> {
+    if exact_android_tool::app_code::present(ctx.map.compiled_app_root()) {
+        return Ok(false);
+    }
     if let Some((manifest, _)) = ctx.map.admitted_manifest() {
         let standalone = !pack
             && request.flags.get("export-host-pack") != Some(&true)
@@ -79,6 +82,9 @@ pub(super) fn release_inputs(
             message
         }
         "android" if !android_queries => {
+            if exact_android_tool::app_code::present(root) {
+                return None;
+            }
             // The APK stage gets app.ibc only from compiling app.ts.
             let sources = exact_core_plan::app_sources(ctx.plan).join(", ");
             format!("Android app sources require nonempty assets/app.ibc. Export {sources} from app.ts beside app.contract.")
@@ -148,6 +154,10 @@ pub(super) fn app_module(
         return Some(Diagnostic::new(ids::CHECK_WARNING, message).actual(e.code()));
     }
     let release = request.flags.get("release") == Some(&true);
+    if ctx.host == "android" && exact_android_tool::app_code::sources(root).is_err() {
+        // `app_code::check_android` already reports the malformed export line.
+        return None;
+    }
     let message = exact_apple_tool::build::actor::check_module(ctx.plan, ctx.map, release).err()?;
     Some(Diagnostic::new(ids::CHECK_FINDING, message))
 }
@@ -200,12 +210,16 @@ pub(super) fn linux_findings(
     let has_video = exact_core_link::plan_uses_video(plan);
     let mut video = linux::VIDEO_REFUSAL.to_owned();
     if message != video {
-        let links = [
+        let windows = [
             linux::window_links(plan),
             linux::providers::links(plan),
             linux::account::links(plan),
-            linux::delivery::live_links(),
         ];
+        let closed = windows.map(|links| linux::without_browser(plan, links));
+        let links = windows
+            .into_iter()
+            .chain(closed)
+            .chain([linux::delivery::live_links()]);
         let Some((mut missing, mut sites)) = links.into_iter().find_map(|links| {
             let mut sites = Sites::new();
             let missing = links
@@ -266,6 +280,9 @@ pub(super) fn linux_findings(
                 }
                 if key == "command.hideWindow" {
                     return Some(format!("{} {}", remove(), linux::HIDE_REPAIR));
+                }
+                if key == "command.openURL" {
+                    return Some(format!("{} {}", remove(), linux::OPEN_REPAIR));
                 }
                 if key == DROP_ACCEPT {
                     return Some(linux::DROP_REPAIR.into());
@@ -390,6 +407,8 @@ fn omit_call(host: &str) -> String {
 /// A target may supply a more specific repair for the same binding.
 fn binding_repair(key: &str) -> Option<&'static str> {
     Some(match key {
+        "style.view_timeline_name" | "style.view_timeline_axis" | "style.view_timeline_inset" =>
+            exact_apple_tool::admit::VIEW_TIMELINE_HINT,
         "select.options" => "For a changing list, put a button for each choice in a column.",
         "select.child" => "Return only option elements inside a select.",
         _ if picture_in_picture(key) => "Keep the video inline on this host. Remove the picture-in-picture commands and listeners.",
@@ -406,23 +425,28 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.scrolldragend" => "Use `scrollend` when movement stops, including momentum. Only Android, standalone iOS apps and macOS report release or cancellation.",
         "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" => "This host does not report it yet. The web, iOS, macOS, Android, Linux and Windows do. Here use `press` for a tap or `longpress` for a hold.",
         "handlers.event.scrollsnapchange" => "The web, standalone iOS apps, macOS and Android report which element a scroller came to rest on. Here, keep the offset that `scroll` reports and work out the element from the width of a card and the gap in `scrollend`.",
-        "handlers.event.pinch" | "handlers.event.pinchrelease" => "Only the web and Android report a pinch. Here, put buttons beside it that run the same action.",
+        "handlers.event.pinch" | "handlers.event.pinchrelease" => "The web, Android, iOS and macOS report a pinch. Here, put buttons beside it that run the same action.",
         "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => "Only the web, Android and Linux answer what is under a point. Put the handler on each element that can be under it, or compare the point with `frame(id)`.",
         "command.format" => FORMAT_REPAIR,
         "command.motion" => exact_core_link::MOTION_REPAIR,
         "command.motion.then" => exact_core_link::MOTION_THEN_REPAIR,
-        "command.captureScreenshot" | "handlers.event.capture" => "Keep `captureScreenshot` and `capture` in an entry for Android. No other native host saves a picture of a `canvas` yet.",
+        "command.captureScreenshot" | "handlers.event.capture" => "Keep `captureScreenshot` and `capture` in an entry for Android, iOS, macOS or a Windows Rust surface.",
         "command.openFind" => "Remove `openFind` from this entry. Only iOS and macOS open the system's Find bar in an `iframe`.",
         "command.setSelectionRange.then" => "Remove `then=` from this call. Only the web, iOS, macOS and Linux can say what a field has selected.",
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
         "style.content_transition" => "Omit `-exact-content-transition` here. Use `font-variant-numeric=\"tabular-nums\"` for a readout that updates in place.",
         "style.fit" => "Omit `text-fit`. `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"` cuts off a long line at its font size.",
         "value.style.fit" => TEXT_FIT_REPAIR,
+        "style.symbol_scale" => "Omit `-exact-symbol-scale` here. Only iOS and macOS draw a symbol at another scale of its font.",
+        "value.style.symbol_scale" => "Set `-exact-symbol-scale` on each image, not on a box around it.",
         "style.symbol_value" => "Omit `-exact-symbol-value` here. Only iOS and macOS draw variable system symbols.",
         "value.style.symbol_value" => "Set `-exact-symbol-value` on an image to a number from 0 to 1 or `none`.",
         "style.max_text_size" => "Omit `-exact-max-text-size` in this entry. Only iOS stops text from growing in part of a page. Here all text follows the reader's setting, so let the row wrap.",
-        "style.text_decoration_color" => "Omit `text-decoration-color`, or the colour in `text-decoration`, in this entry. The web, Android and Linux draw it. Here `text-decoration` draws the line in the text's own colour.",
-        "style.writing_mode" => "Remove `writing-mode` for horizontal text or target web.",
+        "style.text_decoration_color" => "Omit `text-decoration-color`, or the colour in `text-decoration`, in this entry. The web, iOS, macOS, Android and Linux draw it. Here `text-decoration` draws the line in the text's own colour.",
+        "style.text_underline_offset" => "Omit `text-underline-offset` in this entry. The web and Android draw an underline at a distance. Here it is where the font puts it.",
+        "value.style.text_underline_offset" => "Give `text-underline-offset` a length such as `4px`, `0.2em` or `1vw`, a percentage of the font size, `auto`, or a `calc()`, `min()`, `max()` or `clamp()` of px, rem, viewport units and percentages. It cannot read `env()`.",
+        "value.style.grid_template_columns" | "value.style.grid_template_rows" => "Write at most 4,096 tracks on each axis. A native host sizes a track by a length in px or rem, a percentage, `fr`, `auto`, `min-content`, `max-content`, `minmax()`, `fit-content()` or the `min()` of two lengths.",
+        "style.writing_mode" => contract::WRITING_MODE_REPAIR,
         "layout.position.fixed" => FIXED_REPAIR,
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",
         "value.style.control_size" => exact_apple_tool::admit::CONTROL_SIZE_HINT,
@@ -722,10 +746,7 @@ pub(super) fn push_admission_missing(
         {
             (refusal, None)
         } else if key == "resources.delivery-refusal" {
-            let hint = match host {
-                "ios" => "Read `checkStatus` there, which is `\"failed\"` after a refused update.",
-                _ => "Read `version` and `buildNumber` there, which name the installed app.",
-            };
+            let hint = "Read `version` and `buildNumber` there, which name the installed app.";
             (format!("The `{host}` host does not say why it refused an update, so its `exactDelivery()` has no `refusedReason` and no `refusedSeq` ({uses}). {hint}"), Some(hint.into()))
         } else {
             let computed = key.ends_with(exact_core_link::COMPUTED);
@@ -745,7 +766,10 @@ pub(super) fn push_admission_missing(
                 (audio.or_else(|| guidance_for(key, count, sites)))
                     .or_else(|| binding_repair(key).map(String::from))
             };
-            let elsewhere = !matches!(key.as_str(), "command.requestMIDIAccess" | "command.sendMIDI");
+            let elsewhere = !matches!(
+                key.as_str(),
+                "command.requestMIDIAccess" | "command.sendMIDI" | "command.restartSession"
+            );
             let hint = match key.starts_with("command.") && host != "preview" && elsewhere {
                 true => Some(match hint {
                     Some(hint) => format!("{}. {}", hint.trim_end_matches('.'), omit_call(host)),
@@ -803,20 +827,6 @@ pub(super) fn host_finding(
     diag
 }
 
-/// The warning about a translated app whose session never hears the person's languages. `app` names
-/// the kind of app. A language picker still works there.
-pub(super) fn untold_languages(ctx: &AdmissionContext<'_>, app: &str) -> Option<Diagnostic> {
-    let plan = ctx.plan;
-    if plan.locale.is_none() || plan.locales.len() < 2 || plan.chooses_locale() {
-        return None;
-    }
-    let message = format!("{app} does not read the person's languages, so it starts in the same language for everyone. An action that calls `setLocale` works there: add a language picker, or keep one table in strings/. On Linux, an app with a collection starts in the person's language.");
-    let mut warning = Diagnostic::new(ids::CHECK_WARNING, message).actual("strings");
-    let tables = refusal_ranges(ctx, Some("table.locales"), &BTreeSet::new());
-    warning.range = tables.into_iter().next();
-    Some(warning)
-}
-
 pub(super) fn refusal_ranges(
     ctx: &AdmissionContext<'_>,
     key: Option<&str>,
@@ -828,6 +838,29 @@ pub(super) fn refusal_ranges(
             .unwrap_or_default();
     }
     mapped_ranges(ctx, sites)
+}
+
+/// The pictures and media that the plan names and the app does not hold. The web, Linux and
+/// Windows read each file while they check the plan, and need no such list.
+pub(super) fn missing_files(ctx: &AdmissionContext<'_>) -> Vec<Diagnostic> {
+    let mut missing = BTreeMap::<String, BTreeSet<AdmissionSite>>::new();
+    for (node, binding, name) in exact_static_web::named_files(ctx.plan) {
+        if !ctx.map.compiled_app_root().join(&name).is_file() {
+            let site = AdmissionSite::NodeBinding(node, binding);
+            missing.entry(name).or_default().insert(site);
+        }
+    }
+    let finding = |(name, sites): (String, _)| {
+        let hint = "Add the file to the app or correct its path.";
+        let message = format!("The app has no file `{name}`. {hint}");
+        host_finding(
+            message,
+            Some(name),
+            Some(hint.into()),
+            mapped_ranges(ctx, &sites),
+        )
+    };
+    missing.into_iter().map(finding).collect()
 }
 
 fn host_style(key: &str) -> Option<(usize, &str)> {

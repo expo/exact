@@ -78,6 +78,7 @@ pub(in crate::desktop) struct Target {
 #[derive(Clone, Copy, Default)]
 pub(in crate::desktop) struct Receipt {
     pub id: u64,
+    pub revision: u64,
     pub deliveries: u64,
     #[cfg(feature = "world-trial")]
     pub canvas: Option<world::Key>,
@@ -87,6 +88,26 @@ pub(in crate::desktop) struct Receipt {
 impl Receipt {
     pub fn accepts(self, target: Target, origin: u64) -> bool {
         origin == self.id || self.hold == Some((target, origin))
+    }
+}
+
+/// The end of a motion that an action awaits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::desktop) struct Ended {
+    pub ticket: u32,
+    /// False when another change took the motion over or removed the element.
+    pub finished: bool,
+    /// The revision that the window showed then.
+    pub revision: u64,
+}
+
+impl Ended {
+    pub fn event(self) -> exact_engine_api::Event {
+        exact_engine_api::Event::MotionEnd {
+            revision: self.revision,
+            ticket: self.ticket,
+            finished: self.finished,
+        }
     }
 }
 
@@ -122,7 +143,8 @@ impl Action {
 
 #[cfg(all(feature = "origin", feature = "providers"))]
 impl Action {
-    /// Whether the person pressed something whose action can use the clipboard.
+    /// Whether the person pressed something, or Enter in a field, whose action can use the
+    /// clipboard.
     pub(in crate::desktop) fn presses(&self) -> bool {
         #[cfg(feature = "commands")]
         if matches!(
@@ -137,7 +159,7 @@ impl Action {
         }
         matches!(
             self,
-            Action::Press(_) | Action::Click(..) | Action::Menu(..)
+            Action::Press(_) | Action::Click(..) | Action::Menu(..) | Action::Submit(..)
         )
     }
 }
@@ -181,6 +203,8 @@ pub(in crate::desktop) enum Action {
     Size(i32, i32),
     /// How far the window has scrolled its page to the right and down.
     Page([f32; 2]),
+    /// Where the window shows what is over its page, from the back.
+    Layers(Vec<exact_core_engine::ShownLayer>),
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     CanvasSize(canvas::WindowSample),
     Back(u64),
@@ -242,10 +266,17 @@ pub(in crate::desktop) enum Action {
     #[cfg(feature = "tray")]
     Kept(bool, u16),
     Submit(Target, u64),
-    Hover(Target, Option<[f32; 4]>),
+    /// The box under the pointer, or none once it has left, and the mouse for an action that takes
+    /// its record.
+    Hover(
+        Target,
+        Option<[f32; 4]>,
+        Option<Box<exact_engine_api::Crossing>>,
+    ),
     Intersect(Target, exact_core_engine::Intersection),
     /// An element with a `resize` action has another size.
     Resize(Target),
+    Moved(Ended),
     Height(Target, Box<height::Event>),
     Gesture(Target, u64, exact_motion::gesture::GestureCommitKind),
     /// A key by name, and the lock keys that are on.

@@ -1,0 +1,5 @@
+check = "cargo test -p exact-android-symbols --features cli --test template"
+gate = false
+package = "exact-android-symbols"
+paths = ["android/hybrid/src/symbols.rs", "android/symbols"]
+reason = "Build tools encode Contract templates with the canvas encoder without linking the Android host."

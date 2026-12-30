@@ -68,8 +68,9 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `fold 130` | Splits the long axis into adjacent halves by default. Use `fold 0` or `fold 180` for one pane. Set the display size separately with `size` or `resize`. Run `contract vocab exactViewport` for a complete layout test. |
 | `rotate landscapeLeft` | Turns the viewport and its safe area to `landscapeLeft`, `landscapeRight`, `portrait` or `portraitUpsideDown`. Without a host it also sets the [`orientationType` and `orientationAngle`](../../@main/modules/BUILTINS.md#viewport-fields) of a phone: `landscapeLeft` gives `landscape-primary` and 90. |
 | `tap "id"` | Presses the node. Without a `press` handler, a tap toggles a checkbox or switch or selects a radio. A disabled control fails the step, and so does one with `aria-disabled` or inside an element that has it, although [a person can press it](accessibility.md#aria-disabled-does-not-stop-a-press). |
+| `tap "pad" drag 90 40 from 100 100 release 200 140` | In a hostless test, sends one `pointermove` at (190, 140) and `pointerup` at (200, 140). Both `from` and `release` count from the target’s top left. Omit `release` to lift at the move endpoint. |
 | `tap "id" drag 0 -80` | Drags one finger 80 points up. Without a host it runs the pointer actions of the node and the elements around it, or scrolls a `scroll`, a `list` or a box by its `overflow`. A diagonal drag moves each axis that scrolls and stops each at its end. The step needs a host if a finger in the middle of the box would do more, as with `refresh`, `pan` or `scroll-snap-type`, or would not scroll it, as with `overflow="hidden"`, `touch-action` or an element that covers it. |
-| `tap "qty" action "Reset quantity"` | Runs an action that the element [offers to a screen reader](accessibility.md#offer-a-buttons-press-on-another-element), by the name that it speaks. The focus stays where it was. In a running iOS simulator session, use `exact press ios "qty" --action "Reset quantity"`. |
+| `tap "qty" action "Reset quantity"` | Runs an action that the element [offers to a screen reader](accessibility.md#offer-a-buttons-press-on-another-element), by the name that it speaks. The focus stays where it was. In a running app, use `exact press ios "qty" --action "Reset quantity"`, or `exact press android` with [a development build](platforms/android.md#press-by-testid). |
 | `type "id" "text"` | Sets a field's text or gives a control a value. Add `expect refusal` to check that the app rejects the edit. |
 | `pick "photo" "photo.jpg"` | Selects a nonempty JPEG or PNG for a file input. Give a path under the test file's directory. |
 | `pick "album" "cover.png" "photo.jpg"` | Selects files in the order given. The input must have `multiple=true`. |
@@ -219,6 +220,10 @@ file. The test never shows a system prompt.
 With the `denied` preference, `scheduleLocal` and `setAppBadge` fail
 with `PermissionDenied`, and `clearAppBadge` still succeeds.
 
+An app that hears [`notificationshow`](../../@main/modules/PACKAGES.md#hear-that-a-reminder-appeared)
+hears each granted reminder at once, or when `clock` reaches its `at`. After
+`prefer visibility-state hidden` the reminder appears unheard.
+
 ### Test a local view
 
 Put `views.test.json` beside `modules/sensor/module.contract`. Use the view's
@@ -353,7 +358,8 @@ test "Show the signed-in controls":
 ```
 
 The same test runs in `exact test` and hostless `exact verify`. Each case
-has one isolated partition. Reloading in the case keeps its rows. Use
+has one isolated partition. Reloading in the case keeps its rows and its
+`persist` values. A sign-out keeps them too, so use
 separate cases for different identities. The fixture controls the
 account answer only. It does not contact a provider, switch stores or
 supply a bearer token.
@@ -378,8 +384,27 @@ Use the name in `app.json`’s `auth.secret` or one declared with
 `secret.keep`. In `app.ts`, that takes [grants in one plain literal](typescript.md#what-a-function-can-use).
 Seeding `auth.secret` makes `exactAccount` return
 `signed-in` with subject `fixture`. Otherwise it returns `signed-out`.
-An explicit `answer call` takes precedence. By default `exactSignIn`
-returns cancelled and `exactSignOut` removes the account secret.
+By default `exactSignIn` returns cancelled and `exactSignOut` removes
+the account secret.
+
+After each reply to `exactSignIn` or `exactSignOut` the app asks
+`exactAccount` again, so the test sees the new account without a
+`reload`. To test a sign-in, answer it. The account is then `signed-in`
+with subject `fixture`, and an `auth.secret` that the test did not seed
+holds a made-up value. While `defer send` or `defer call` holds the
+reply, the account stays as it was:
+
+```contract-test
+test "Sign in and out":
+  answer call "exactSignIn" with { "ok": true, "code": "signed_in", "message": "", "retryable": false }
+  tap "sign-in"
+  expect tree has "sign-out"
+  tap "sign-out"
+  expect tree has "sign-in"
+```
+
+An `answer call` for `exactAccount` takes precedence and stays in force,
+so give the next one before the tap that changes the account.
 
 Without the secret, the app sends nothing and its `failed` view appears.
 `expect no failures` accepts this refusal.
@@ -540,7 +565,7 @@ A reply can hold up to 8 MiB, so a test can load as many rows as the app will ha
 
 Each launch, reload or user input starts a new batch of HTTP requests. `expect request` and `expect no requests` read and clear that batch, including requests a fixture answered.
 
-While any `answer fetch` rule is active, every one-shot HTTP request needs a matching `answer fetch` or `fail fetch`. A missing reply fails the test and names the method and URL. To inspect requests without answering them, leave out the replies. Use `pass fetch "prefix"` to clear all rules at that prefix.
+While any `answer fetch` rule is active, every one-shot HTTP request needs a matching `answer fetch` or `fail fetch`. A missing reply fails the test and names the method, the URL and the body. To inspect requests without answering them, leave out the replies. Use `pass fetch "prefix"` to clear all rules at that prefix.
 
 Both forms of `expect fetch` match requests from the first launch through reloads. A request matches as soon as the app sends it, even if it gets no answer, fails or is cancelled. Neither check clears the batch. Clearing the batch leaves both checks unchanged.
 
@@ -595,21 +620,20 @@ The file is a PNG, JPEG, GIF or WebP. In a hostless test `src` is that path, and
 
 ### Tell requests to one URL apart
 
-An `answer fetch` rule matches the URL and the method. It does not read the body, so two requests that differ only in their body get the same answer. Check each body with `expect request`, and put the next answer before the step that sends the next request:
+An app can send several requests to one address and say in the body what it wants, such as the parts of a long list. Put `body` and what the request's JSON has to hold before `with`:
 
 ```contract-test
-test "Each week asks for its own hauls":
-  clock data
-  expect request POST "https://api.example.com/hauls" {"week":1}
+answer fetch "https://api.example.com/hauls" with 200 {"count":0}
+answer fetch "https://api.example.com/hauls" body {"week":1} with 200 {"count":3}
+answer fetch "https://api.example.com/hauls" body {"week":2} with 200 {"count":5}
+
+test "Each week shows its own hauls":
   expect text "hauls" == "3 hauls"
-  answer fetch "https://api.example.com/hauls" method POST with 200 {"count":5}
   tap "next-week"
-  clock data
-  expect request POST "https://api.example.com/hauls" {"week":2}
   expect text "hauls" == "5 hauls"
 ```
 
-Two requests that one step sends to the same URL with the same method cannot get different answers. If they only read, put what differs in the URL.
+Name only the fields that tell the requests apart, at any depth: `body {"args":{"part":2}}` also fits a body with more fields. A list has to be equal. A rule without `body` answers the requests that fit no other rule at the same address. If two bodies fit, the longer one wins.
 
 ### Deliver an old reply late
 
@@ -920,9 +944,11 @@ exact test macos.test.contract --target macos
 macos: 1 tests, 0 failed
 ```
 
+Without `--target`, a step such as `answer call "openBrowser"` is refused if the app makes that call on other platforms only. The refusal names those platforms and the option to add.
+
 The platforms are those of [`by platform`](styles.md#give-a-platform-its-own-styles): `ios`, `macos`, `tvos`, `android`, `web`, `linux` and `windows`. The target also decides `formatShortcut` labels, and the app does not run if it uses an element, attribute or package call that the platform does not support. To check everything that a build for the platform refuses, run `exact check macos`. If `host` in `app.json` names platforms and leaves this one out, a warning says so. Repeat the option to run the files once for each platform, as in `exact test --target ios --target macos`. Each line of the report then starts with its platform.
 
-The run still has no host. No simulator or device starts, and a test marked `on ios` stays `unknown`.
+The run still has no host. No simulator or device starts, and a test marked `on ios` stays `unknown`. On a Mac with Xcode, [`exact test ios`](#run-a-file-on-the-iphone-simulator) runs that test in UIKit if it uses only the steps listed there.
 
 `exact open` and `exact verify` take the same option, for one platform:
 
@@ -935,6 +961,25 @@ exact open / --target macos
 - `exact show`, `exact inspect`, `exact set-token` and the other commands that name no host act on the platform the session opened with.
 - A session keeps its platform. To switch, or to go back to no target, run `exact close` first.
 - `exact open web` and `exact open ios` run on those hosts and refuse `--target`.
+
+### Run a file on the iPhone simulator
+
+On a Mac with Xcode, run `exact test ios phone.test.contract` beside `app.contract` to test the app in UIKit. Omit the file to run `app.test.contract`. Each test without `on`, or with `ios` in its list, starts from a fresh install.
+
+```contract-test
+test "Read the title after scrolling" on ios:
+  tap "list" drag 0 -80 over 300
+  expect text "title" == "Title"
+```
+
+A test can use these steps:
+
+- `at "/notes/1"` chooses the URL that the app opens. Put it before the other steps. The default is `/`.
+- `tap "id"` presses a control, `type "id" "text"` replaces the text of a field, and `back` leaves a screen. A disabled control fails the step, and so does `back` on the first screen.
+- `tap "id" drag 0 -80 over 300` drags a scroll view along the axis that it scrolls. The time is a whole number from 1 to 10,000 milliseconds. Without `over`, it is 300.
+- `expect text "id" == "…"` compares the text that UIKit shows. An element that is hidden or missing fails, even for `""`.
+
+Any other step or form of `tap`, `type` or drag makes the test `unknown`, and the app does not open for it. Keep tests that need `clock`, `answer fetch` or `expect state` in another file, without `on ios`, and run them with plain `exact test`.
 
 ### Run a file in a browser
 
@@ -962,7 +1007,7 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `prefer pointer coarse` | Open the page as on a touch screen, which also matches `hover: none`. `tap` still sends a mouse click. The default is `fine`. |
 | `prefer permission.notifications granted` | Give or refuse (`denied`) the browser’s permission for notifications. |
 | `epoch "2026-03-08T06:59:59Z"`, `time-zone "America/New_York"`, `locale "fr-FR"` | Set the instant at clock zero, time zone and language. The defaults are Unix time zero, UTC and `en-US`. |
-| `stored draft "unfinished"` | Restore a root state declared with `persist` before the app initializes. The value must match the declared type and fit what the page saves: 16,384 bytes of JSON for a state in `web_settings`, 65,536 UTF-16 code units for any other. An app with [web sign-in](sign-in.md#sign-in-on-the-web) keeps these values for the signed-in account, so the line makes its test `unknown`. |
+| `stored draft "unfinished"` | Restore a root state declared with `persist` or `restore` before the app initializes. The value must match the declared type and fit what the page saves: 16,384 bytes of JSON for a `restore` state or one in `web_settings`, 65,536 UTF-16 code units for any other. An app with [web sign-in](sign-in.md#sign-in-on-the-web) keeps these values for the signed-in account, so the line makes its test `unknown`. |
 | `before data` | Hold the responses, the failures from `fail fetch` and the results of calls so you can check the loading screen, as in a hostless test. `clock data` or the first input releases them. `clock +300` does too, after the timers that are due. |
 | `answer fetch "url" with 200 {…}`, `fail fetch "url"`, `pass fetch "url"` | [Answer requests](#answer-requests) as in a hostless test. The page receives the response or the lost connection from the browser’s network, and nothing reaches a server. The response counts as admitted for the page’s origin, so the test does not check the server’s CORS headers. These steps also answer [the requests that `app.ts` makes itself](#answer-the-requests-of-appts-in-a-browser). |
 | `answer events "message" with [at 100 {…}]` | [Give a stream its events](#answer-a-stream) as in a hostless test, for a resource in `event_streams` that reads server-sent events, NDJSON or a WebSocket. The page gets each one at its time on the test’s clock. An `idle_ms` in `app.json` runs on that clock too, so give a silent stream an event before it ends. A stream of a local module or a standard package runs the module’s own browser code, and this step on one gives `unknown`. |
@@ -1092,6 +1137,34 @@ test "Two fingers enlarge the photo" on web:
 - **A pinch uses two fingers.** They spread or close inside the visible part of the element. The element needs room for both.
 - **`into keyboard` needs the focus in a text field.** The finger can then end below the page. The test’s browser shows no keyboard, so the page keeps its size.
 - **Paths of files start at the test file’s directory** and can’t leave it.
+
+## Look inside the app you have open
+
+With `exact dev ios` running, open a second terminal in the same folder. These commands read the app in that Simulator, with your data and your sign-in:
+
+```sh
+exact show ios
+exact inspect ios count
+exact requests ios
+exact wait ios --state 'count == 2' --within 5000
+```
+
+`exact style ios` and `exact lookup ios` read it too. Each command answers from the screen as it is now, and again after a save. `exact requests ios` lists the HTTP requests still waiting for an answer. It leaves out calls to `app.ts`.
+
+To let a command or an agent act in the app, press `a` in the `exact dev` terminal. The terminal prints that agent input is on. Then these commands work, with your account and your data:
+
+```sh
+exact press ios increment
+exact type ios search --text "Milk"
+exact scroll ios list --to end
+exact back ios
+```
+
+Press `a` again to turn input off. Each `exact dev` starts with it off. Without a terminal to press keys in, run `exact dev ios --agent-input`.
+
+Commands that would replace what you have on screen are refused: `open`, `clock`, `reopen`, `answer`, `undo`, `set-style` and `set-token`. To run them, use a copy of the app. `exact close ios` lets go of your app and leaves it open, and `exact open ios /` then starts the copy in a Simulator of its own. When you are done with the copy, run `exact close ios` and press `i` in the `exact dev` terminal. The commands then read your app again.
+
+This works for an app that runs in the prebuilt host of `exact dev ios`. If the app uses something that this host lacks, such as its own Swift code or [`keep-mounted`](platforms/ios.md#link-the-whole-app-from-a-checkout), `exact dev ios` links the whole app. It then prints that `exact show ios` and `exact press ios` cannot reach the app, and those commands refuse with the same reason. Use the app by hand, and run `xcrun simctl io booted screenshot screen.png` for a picture. For commands that read and press, run the app in a browser with `exact open web /`, `exact show web` and `exact press web`.
 
 ## Walk the app with exact verify
 

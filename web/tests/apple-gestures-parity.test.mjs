@@ -9,6 +9,12 @@ beforeAll(() => {
   ({html, wasmBytes, moduleText} = publishGestures());
 }, 60_000);
 
+test('fixed gestures omit the code to retune a swipe', () => {
+  const names = WebAssembly.Module.exports(new WebAssembly.Module(wasmBytes)).map(e => e.name);
+  expect(names).not.toContain('m_gp_retune');
+  expect(moduleText).not.toContain('m_gp_retune');
+});
+
 test('mounted grips cancel, reorder by key, and drag across lists into an empty lane', async () => {
   const browser = await suiteBrowser();
   try {
@@ -39,6 +45,12 @@ test('mounted grips cancel, reorder by key, and drag across lists into an empty 
       for(const lane of board.children)lane.style.flex='0 0 400px';
       return board;
     });
+    // The board follows a card that a key moves to the next lane.
+    await id('board-grip-c1').press('Space');
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(el=>el.scrollLeft>220,board,{timeout:5000});
+    await page.keyboard.press('Escape');
+    await board.evaluate(el=>el.scrollTo(0,0));
     await id('board-grip-c2').hover();
     const edge=await board.evaluate(el=>{
       const rect=el.getBoundingClientRect();

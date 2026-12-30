@@ -500,10 +500,7 @@ impl Renderer {
             };
             #[cfg(not(exact_baked_shaders))]
             let shader = {
-                let mut shader = Shader::assemble(registered.name, &registered.shader);
-                if let Some(time) = registered.time {
-                    (time.shader)(&mut shader.text);
-                }
+                let mut shader = registered.portable();
                 if self.capabilities.contains(Capabilities::SHADER_F16) {
                     if let Some(half) = crate::half_precision(&shader.text) {
                         shader.text = half;
@@ -616,6 +613,12 @@ impl Renderer {
     /// Every shader the renderer can assemble: the core's text, then a producer's.
     pub fn shaders(&self) -> Vec<Shader> {
         self.slots.iter().map(|slot| slot.shader.clone()).collect()
+    }
+
+    /// Whether this renderer selected the half precision form of any shader.
+    pub fn has_half_shader(&self) -> bool {
+        let half = |slot: &Slot| slot.shader.text.starts_with("enable f16;");
+        self.slots.iter().any(half)
     }
 
     /// Whether a fault was injected. A delivery build has none unless it is a

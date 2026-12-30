@@ -3,12 +3,15 @@ import UIKit
 final class SceneHover: UIHoverGestureRecognizer {
   weak var host: SessionView?
   var entered = false
+  var pressed: UInt32 = 0
 }
 
 extension SessionView {
   func resetRecycledHover(_ view: UIView) {
     for case let hover as SceneHover in view.gestureRecognizers ?? [] {
+      drawHover(self, view, false)
       hover.entered = false
+      hover.pressed = 0
       hover.isEnabled = false
       hover.isEnabled = true
     }
@@ -16,13 +19,21 @@ extension SessionView {
 
   func updateHover(_ view: UIView, _ node: ExactSceneNode) {
     let existing = view.gestureRecognizers?.first { $0 is SceneHover }
-    if node.flags & SceneFlag.nativeHover == 0 {
-      if let existing { view.removeGestureRecognizer(existing) }
+    let look = snapshot.map { hasHoverLook($0, node.node) } ?? false
+    if node.flags & SceneFlag.nativeHover == 0 && !look {
+      if let existing {
+        drawHover(self, view, false)
+        view.removeGestureRecognizer(existing)
+      }
     } else if existing == nil {
       let hover = SceneHover(target: self, action: #selector(hoverChanged(_:)))
       hover.host = self
       hover.cancelsTouchesInView = false
       view.addGestureRecognizer(hover)
+    } else if let hover = existing as? SceneHover, hover.entered {
+      drawHover(
+        self, view,
+        look && node.flags & SceneFlag.disabled == 0 && snapshot?.inert(node.node) == false)
     }
   }
 
@@ -44,10 +55,14 @@ extension SessionView {
 
   @discardableResult func deliverHover(_ view: UIView, entered: Bool, _ box: String = "") -> Bool {
     guard let id = UInt32(exactly: view.tag), views[id] === view,
-      let snapshot, let node = snapshot.node(id), !snapshot.inert(id),
-      node.flags & (SceneFlag.disabled | SceneFlag.nativeHover) == SceneFlag.nativeHover,
-      let target = snapshot.nativeTarget(id)
+      let snapshot, let node = snapshot.node(id)
     else { return false }
+    let enabled = !snapshot.inert(id) && node.flags & SceneFlag.disabled == 0
+    let look = hasHoverLook(snapshot, id)
+    if look { drawHover(self, view, entered && enabled) }
+    guard enabled else { return false }
+    guard node.flags & SceneFlag.nativeHover != 0 else { return look }
+    guard let target = snapshot.nativeTarget(id) else { return false }
     return nativeInput(target, entered ? .hoverenter : .hoverleave, value: box)
   }
 }
@@ -61,3 +76,6 @@ extension SessionView {
 @MainActor @inline(__always) private func inlineBox<T: UIView>(
   _: some UIView, _: T, _: UIGestureRecognizer
 ) -> CGRect? { nil }
+
+private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
+@MainActor private func drawHover<T>(_: T, _: UIView, _: Bool) {}

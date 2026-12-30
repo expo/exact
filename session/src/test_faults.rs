@@ -1,4 +1,5 @@
 //! Test-only selectors and the typed replies they deliver to the session.
+use crate::request_json::{holds, Body};
 use contract_syntax::{
     CallFailure as CallFault, CallFailureKind as CallWord, FetchAssertion, FetchCheck,
     FetchFailure as FetchWord, Span, Step,
@@ -7,6 +8,7 @@ use exact_core_plan::clipboard_identity;
 use exact_engine_api::{
     CallFailure, CallFailureKind, CapabilityInfo, FailureKind, Reply, Ticket, Work,
 };
+use exact_engine_carrier::{Files, Folders, Given, Need, Nothing};
 use exact_js_value::Shape;
 use exact_session_api::ReplySelector;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -128,15 +130,19 @@ struct Filter {
     headers: BTreeMap<String, bool>,
 }
 
+/// The length and text of the JSON that a request's body must hold, then the method. The last
+/// filter that matches at a prefix is the most specific.
+type Selector = (Option<(usize, String)>, Option<String>);
+
 /// Fixture changes leave the observations at each prefix intact.
 #[derive(Default)]
 struct Prefixes {
     edges: HashMap<(usize, u8), usize>,
-    entries: Vec<BTreeMap<Option<String>, Filter>>,
+    entries: Vec<BTreeMap<Selector, Filter>>,
 }
 
 impl Prefixes {
-    fn filters(&mut self, prefix: &str) -> &mut BTreeMap<Option<String>, Filter> {
+    fn filters(&mut self, prefix: &str) -> &mut BTreeMap<Selector, Filter> {
         if self.entries.is_empty() {
             self.entries.push(BTreeMap::new());
         }
@@ -151,7 +157,7 @@ impl Prefixes {
     }
 
     fn filter(&mut self, prefix: &str, method: &Option<String>) -> &mut Filter {
-        self.filters(prefix).entry(method.clone()).or_default()
+        (self.filters(prefix).entry((None, method.clone()))).or_default()
     }
 
     /// Every matching filter counts the release.
@@ -178,9 +184,10 @@ impl Prefixes {
                 break;
             };
             node = next;
-            // The wildcard sorts before a method at the same prefix.
-            for (index, (key, filter)) in self.entries[node].iter_mut().enumerate() {
-                if key.as_ref().is_some_and(|m| m != &work.method) {
+            for (index, ((part, method), filter)) in self.entries[node].iter_mut().enumerate() {
+                let other = method.as_ref().is_some_and(|m| m != &work.method);
+                let fits = |(_, part): &(usize, String)| holds(&work.body, part);
+                if other || !part.as_ref().is_none_or(fits) {
                     continue;
                 }
                 visit(filter);
@@ -194,9 +201,21 @@ impl Prefixes {
     }
 }
 
+/// The subject that a test signs in without an answer of its own.
+pub(crate) const SUBJECT: &str = "fixture";
+
 fn call_reply(shape: &Shape, json: &str) -> Result<Reply, String> {
     let value = exact_js_value::from_json_text(json, shape)?;
     Ok(Reply::Called(Ok(value.to_bytes())))
+}
+
+/// The reply of an account source with the fields of `json` that the app declares.
+fn account_reply(shape: &Shape, json: &str) -> Result<Reply, String> {
+    let mut answer: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    if let (Shape::Record(fields), Some(answer)) = (shape, answer.as_object_mut()) {
+        answer.retain(|name, _| fields.iter().any(|(field, _)| field == name));
+    }
+    call_reply(shape, &answer.to_string())
 }
 
 /// What an account source answers in a test, which starts signed out.
@@ -244,7 +263,7 @@ pub fn offline_account(plan: &exact_plan::Plan) -> Result<HashMap<String, Reply>
     let mut replies = HashMap::new();
     for (name, row, json) in account_sources(plan) {
         let shape = Shape::from_plan(plan, row.ty)?;
-        replies.insert(name.to_owned(), call_reply(&shape, json)?);
+        replies.insert(name.to_owned(), account_reply(&shape, json)?);
     }
     Ok(replies)
 }
@@ -286,6 +305,26 @@ pub(super) fn local_stream<'a>(
 pub(super) fn module_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = String> + '_ {
     let answers = |m: &&exact_plan::ModulesRow| local(plan, m) || imported(plan, m);
     calls(plan, plan.modules.iter().filter(answers))
+}
+
+/// The platforms on which the app has the call of `step`, as the remedy for a run without it.
+pub(super) fn platforms_with_call(step: &Step, app: &Path) -> String {
+    let has = |target: &&'static str| {
+        let mode = crate::test_driver::CompileMode::AuthoredFor(target);
+        let compiled = mode.compile_ported(&crate::test_driver::entry(app));
+        compiled.is_ok_and(|compiled| {
+            let plan = crate::test_driver::test_plan(&compiled);
+            let step = std::slice::from_ref(step);
+            crate::test_driver::undeclared_call(step, plan, module_calls(plan)).is_none()
+        })
+    };
+    let on: Vec<_> = (contract::MODULE_TARGETS.iter().copied())
+        .filter(has)
+        .collect();
+    on.first().map_or_else(String::new, |first| {
+        let all = on.join(", ");
+        format!(". The app has this call on {all}: add `--target {first}`")
+    })
 }
 
 /// The same calls in a page's plan, which has the package names without `local/`.
@@ -584,6 +623,8 @@ pub(crate) struct Table {
     accounts: HashMap<String, Reply>,
     signed_in: Option<Reply>,
     pub secrets: crate::test_driver::secrets::Secrets,
+    /// The folder for the files of a Rust data source, once it asks.
+    files: Option<tempfile::TempDir>,
     /// Each armed `fail secret` by name, and its line.
     secret_faults: BTreeMap<String, Span>,
     pub secret_headers: BTreeMap<Ticket, String>,
@@ -726,7 +767,10 @@ impl Table {
 
     pub fn missing_reply(&mut self, work: &Work<CapabilityInfo>) -> String {
         let (method, url) = (&work.method, &work.url);
-        let why = format!("No reply for {method} {url}. Add `answer fetch` or `fail fetch`.");
+        let sent = std::str::from_utf8(&work.body).unwrap_or_default();
+        let request = format!("{method} {url} {sent}");
+        let request = request.trim_end();
+        let why = format!("No reply for {request}. Add `answer fetch` or `fail fetch`.");
         self.error(why.clone());
         why
     }
@@ -754,7 +798,7 @@ impl Table {
     pub fn check_fetch(&mut self, assertion: &FetchAssertion) -> Option<String> {
         let unsent = self.unsent();
         let prefix = &assertion.prefix;
-        let filter = &self.fetch.filters(prefix)[&assertion.method];
+        let filter = &self.fetch.filters(prefix)[&(None, assertion.method.clone())];
         let actual = filter.releases;
         let target = || fetch_word(prefix, &assertion.method);
         match &assertion.check {
@@ -816,11 +860,9 @@ impl Table {
         self.answers.clear();
         let mut sources = plan.sources.iter();
         if let Some(row) = sources.find(|row| plan.str(row.name) == "exactAccount") {
-            if self.secrets.signed_in()? {
-                let shape = Shape::from_plan(plan, row.ty)?;
-                let json = r#"{"state":"signed-in","subject":"fixture","error":""}"#;
-                self.signed_in = Some(call_reply(&shape, json)?);
-            }
+            let shape = Shape::from_plan(plan, row.ty)?;
+            let json = format!(r#"{{"state":"signed-in","subject":"{SUBJECT}","error":""}}"#);
+            self.signed_in = Some(account_reply(&shape, &json)?);
         }
         for (name, shape) in &mut self.call_shapes {
             let source = renamed.get(name.as_str()).copied().unwrap_or(name);
@@ -837,6 +879,14 @@ impl Table {
     /// The plan's name of the call that a test names.
     pub fn plan_name(&self, call: &str) -> String {
         plan_name(&self.renamed, call)
+    }
+
+    /// Sign in or out, as a reply that reached the app says.
+    pub fn follow_account(&mut self, change: Option<bool>) {
+        let done = change.map_or(Ok(()), |signed_in| self.secrets.set_signed_in(signed_in));
+        if let Err(why) = done {
+            self.error(why);
+        }
     }
 
     pub fn arm(&mut self, step: &Step) -> bool {
@@ -907,18 +957,26 @@ impl Table {
             Step::AnswerFetch {
                 prefix,
                 method,
+                request,
                 status,
                 headers,
                 body,
-                ..
+                span,
             } => {
+                if let Some(Err(why)) = request.as_deref().map(Body::parse) {
+                    self.error(format!("{span}: answer fetch {prefix:?}: {why}"));
+                    return true;
+                }
                 let reply = Reply::Response {
                     status: *status,
                     headers: headers.clone(),
                     body: body.as_bytes().to_vec(),
                 };
                 let rule = armed(format!("answer fetch {prefix:?}"), Ok(reply), None);
-                self.fetch.filter(prefix, method).rule.replace(rule)
+                let request = request.clone().map(|text| (text.len(), text));
+                let filters = self.fetch.filters(prefix);
+                let filter = filters.entry((request, method.clone())).or_default();
+                filter.rule.replace(rule)
             }
             Step::FailFetch {
                 prefix,
@@ -1023,12 +1081,7 @@ impl Table {
             return Ok(None);
         };
         let reply = match source {
-            "exactAccount" => self.signed_in.as_ref().unwrap_or(reply),
-            "exactSignOut" => {
-                self.secrets.sign_out()?;
-                self.signed_in = None;
-                reply
-            }
+            "exactAccount" if self.secrets.signed_in()? => self.signed_in.as_ref().unwrap_or(reply),
             _ => reply,
         };
         Ok(Some(reply.clone()))
@@ -1180,7 +1233,8 @@ fn secret_unmet(name: &str, span: Span) -> (Span, String) {
     (span, why)
 }
 
-/// The store the app's `exact:secrets` import reaches in a hostless test. A `fail secret`
+/// The store that the app's `exact:secrets` import or its Rust data source reaches in a
+/// hostless test. A `fail secret`
 /// fails the next operation on its name and leaves the value as it is. The verifier's walk
 /// has no table: it asks for each call once, so its store is always empty and keeps no write.
 pub(crate) struct KeptSecrets(pub(crate) Option<Faults>);
@@ -1211,6 +1265,47 @@ impl exact_js_ibex::capsec_secrets::SecretStore for KeptSecrets {
     ) -> Result<bool, String> {
         let table = self.table(name)?;
         Ok(table.is_none_or(|mut t| t.secrets.write(name, seen, value)))
+    }
+}
+
+/// What the Rust data source of `app` may ask for in a hostless test: its secrets, and files in a
+/// folder that ends with the test. The verifier's walk has a folder of its own.
+pub(crate) fn served(app: &Path, faults: Option<&Faults>) -> Files {
+    let secrets = KeptSecrets(faults.cloned());
+    let (app, faults, mut own) = (app.to_owned(), faults.cloned(), None);
+    Files::new(Box::new(secrets), move || {
+        let mut table = faults.as_ref().map(Faults::lock);
+        let kept = table.as_mut().map_or(&mut own, |table| &mut table.files);
+        let folder = match kept {
+            Some(folder) => folder,
+            none => none.insert(tempfile::tempdir().map_err(|e| e.to_string())?),
+        };
+        let below = |name| folder.path().join(name);
+        Ok(Folders {
+            grants: contract::data_grants(&app)?,
+            data: below("data"),
+            cache: below("cache"),
+            tmp: below("tmp"),
+        })
+    })
+}
+
+impl exact_engine_carrier::SourceHost for KeptSecrets {
+    fn give(&mut self, need: Need) -> Given {
+        use exact_js_ibex::capsec_secrets::SecretStore;
+        let given = match need {
+            Need::Read(names) => names
+                .into_iter()
+                .filter_map(|name| Some(self.read(&name).transpose()?.map(|value| (name, value))))
+                .collect::<Result<_, _>>()
+                .map(Given::Secrets),
+            Need::Keep(writes) => writes
+                .iter()
+                .try_for_each(|(name, value)| self.write(name, None, value.as_deref()).map(drop))
+                .map(|()| Given::Kept),
+            Need::Storage(_) => return Nothing.give(need),
+        };
+        given.unwrap_or_else(Given::Refused)
     }
 }
 

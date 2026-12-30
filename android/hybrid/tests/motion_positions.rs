@@ -863,3 +863,73 @@ fn an_update_without_transitions_marks_its_own_scene_alone() {
         assert!(!mirror.apply(&frame).still, "after {id}");
     }
 }
+
+#[cfg(all(exact_native, exact_transforms, exact_android_canvas))]
+#[test]
+fn box_list_wire_and_boot() {
+    use exact_android::transforms::{decode_transform_tail, TRANSFORM_TAIL_MAGIC};
+    let plan = compile_plan(
+        r#"component App:
+  state flat = false
+  action clear:
+    flat = true
+  view:
+    column:
+      box width=40 height=20 transform=(flat ? "none" : "matrix(1,0,1,1,2,3)") transform-origin="50% 0" testId="box"
+      button "Clear" press=clear testId="clear"
+"#,
+    );
+    let boot = Session::boot(
+        &plan,
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    );
+    if !cfg!(exact_box_transforms) {
+        assert!(boot
+            .err()
+            .is_some_and(|e| e.to_string().contains("exact_box_transforms")));
+        return;
+    }
+    let mut session = boot.unwrap();
+    let mut mirror = Mirror::default();
+    let delta = session.take_and_acknowledge_delta().unwrap();
+    let tail = |bytes: &[u8]| {
+        bytes
+            .windows(4)
+            .rposition(|w| w == TRANSFORM_TAIL_MAGIC.to_le_bytes())
+            .unwrap()
+    };
+    let bytes = &delta[tail(&delta)..];
+    let row = decode_transform_tail(bytes).unwrap();
+    mirror.apply(&delta);
+    let id = mirror.by_test_id("box").unwrap();
+    assert_eq!(row.lists, [(id, [1., 0., 1., 1., 2., 3., 0., -10.])]);
+    for (offset, bad) in [
+        (36, 2u32),
+        (32, f32::NAN.to_bits()),
+        (4, f32::INFINITY.to_bits()),
+    ] {
+        let mut invalid = bytes.to_vec();
+        let at = bytes.len() - offset;
+        invalid[at..at + 4].copy_from_slice(&bad.to_le_bytes());
+        assert!(decode_transform_tail(&invalid).is_none());
+    }
+    let button = mirror.by_test_id("clear").unwrap();
+    assert!(session.press(
+        mirror.revision,
+        button,
+        mirror.nodes[&button].generation,
+        10
+    ));
+    let clear = session.take_and_acknowledge_delta().unwrap();
+    mirror.apply(&clear);
+    let row = decode_transform_tail(&clear[tail(&clear)..]).unwrap();
+    // `none` keeps the shared pivot for individual rotation and scale.
+    assert_eq!(row.lists, [(id, [1., 0., 0., 1., 0., 0., 0., -10.])]);
+    let mut absent = clear[tail(&clear)..].to_vec();
+    let marker = absent.len() - 36;
+    absent[marker..marker + 4].fill(0);
+    assert!(decode_transform_tail(&absent).unwrap().lists.is_empty());
+}

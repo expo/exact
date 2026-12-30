@@ -108,6 +108,7 @@ impl Service for Meter {
         assert_eq!(operation, "read");
         assert_eq!(ctx.call.session_id, 1);
         assert!(!ctx.cancelled());
+        assert_eq!(ctx.app_data_dir()?, self.0);
         assert_eq!(ctx.data_dir()?, self.0.join("modules/meter"));
         assert!(!ctx.data_dir()?.exists());
         let name = args["value"].as_str().unwrap();
@@ -808,6 +809,47 @@ pub(super) fn appears(name: String, cancelled: &dyn Fn() -> bool) -> Result<Stri
     Ok(name)
 }
 
+/// Write a query worker to `file`: a script that gives every call the text `words`.
+#[cfg(all(feature = "queries", feature = "providers"))]
+pub(crate) fn query_worker(file: &Path, words: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let reply = exact_engine_carrier::Answered {
+        key: 77,
+        reply: exact_engine_api::Reply::Called(Ok(Value::str(words).to_bytes())),
+    };
+    let reply = serde_json::to_string(&reply).unwrap();
+    let reply = reply.replace("77", "'\"$key\"'");
+    let script = format!(
+        r#"#!/bin/sh
+while read -r call; do
+    key=${{call#*'"key":'}}
+    key=${{key%%,*}}
+    echo 'exact-carrier {reply}'
+done
+"#
+    );
+    fs::write(file, script).unwrap();
+    fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[cfg(all(feature = "queries", feature = "providers"))]
+#[test]
+fn a_module_and_the_query_worker_each_answer_their_own_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("app.queries");
+    query_worker(&file, "from the worker");
+    let mut calls = Driver::new();
+    let supervisor = calls.services.run_queries(file).unwrap();
+    calls.release.send(()).unwrap();
+    calls.send(1, "from the module");
+    assert_eq!(calls.reply(1), Ok(Value::str("from the module")));
+    let answer = Answer::to(2, calls.mail.clone());
+    calls.services.call("note", &[], answer);
+    assert_eq!(calls.reply(2), Ok(Value::str("from the worker")));
+    drop(calls);
+    supervisor.join().unwrap();
+}
+
 /// In the program itself, and from the library of a module.
 #[test]
 fn a_later_answer_leaves_the_module_free_and_comes_once() {
@@ -1109,4 +1151,121 @@ component App:
     let duplicate = mounts.register(&tag, "field");
     take(None, Some("targetGone"));
     drop(duplicate);
+}
+
+#[test]
+fn a_windows_image_copy_reports_the_worker_result() {
+    struct Copy;
+    impl Service for Copy {
+        fn invoke(&mut self, _: &Context, name: &str, args: &Fields) -> Result<Json, String> {
+            assert_eq!(name, "writeImage");
+            match args["source"].as_str().unwrap() {
+                "assets/badge.png" => Ok(Json::Null),
+                "app:/data/bad.png" => Err("INVALID_IMAGE".into()),
+                path => panic!("unexpected picture {path}"),
+            }
+        }
+    }
+    let root = contract::root::checkout().join("modules/packages/clipboard/tests/image");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&root.join("app.contract"), "windows").unwrap()
+    else {
+        panic!()
+    };
+    let id = local::provider_ids(&plan).next().unwrap();
+    let schema =
+        local::clipboard_provider(&plan, id, exact_pkg_clipboard::schema(), Target::Windows)
+            .unwrap();
+    let package = Package {
+        schema,
+        open: Box::new(|| Box::new(Copy)),
+    };
+    let mut grants = SessionGrants::default();
+    grants.allow_capability("clipboard.write");
+    let mut services =
+        Services::start(&plan, vec![package], grants, None, Target::Windows).unwrap();
+    services.foreground.set(true);
+    let source = services.gate.exports.keys().next().unwrap().clone();
+    let mail = Arc::new(Mailbox::default());
+    let (tx, rx) = mpsc::channel();
+    mail.wake_with(Box::new(move || {
+        let _ = tx.send(());
+    }));
+    let mut copy = |key, path: &str| {
+        let args = Value::record(vec![Value::str(path)]);
+        services.call(&source, &[args], Answer::to(key, mail.clone()));
+        rx.recv_timeout(LIMIT).unwrap();
+        let Some(Mail::Called(_, result)) = mail.take(true).pop() else {
+            panic!()
+        };
+        result.map(|bytes| Value::from_bytes(&bytes).unwrap())
+    };
+    assert!(copy(1, "app:/data/bad.png").is_err());
+    assert_eq!(copy(2, "assets/badge.png").unwrap(), Value::Unit);
+}
+
+#[test]
+fn app_icon_answers_on_both_desktops_and_refuses_a_change() {
+    mod fixed {
+        use crate::providers as host;
+        include!("../../../../modules/packages/app-icon/src/desktop.rs");
+    }
+    let root = contract::root::checkout().join("modules/packages/app-icon/tests/settings");
+    for target in [Target::Linux, Target::Windows] {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&root.join("app.contract"), target.as_str())
+                .unwrap()
+        else {
+            panic!()
+        };
+        let id = local::provider_ids(&plan).next().unwrap();
+        let schema = local::app_icon::desktop_provider(&plan, id).unwrap();
+        let package = fixed::package(&serde_json::to_vec(&schema).unwrap()).unwrap();
+        let mut calls =
+            Services::start(&plan, vec![package], Default::default(), None, target).unwrap();
+        calls.foreground.set(true);
+        let mail = Arc::new(Mailbox::default());
+        let (tx, rx) = mpsc::channel();
+        mail.wake_with(Box::new(move || {
+            let _ = tx.send(());
+        }));
+        let mut call = |key, operation, args: &[Value]| {
+            let mut answer = Answer::to(key, mail.clone());
+            answer.activated = key == 2;
+            let source = calls
+                .gate
+                .exports
+                .iter()
+                .find(|(_, e)| e.operation == operation)
+                .unwrap()
+                .0
+                .clone();
+            calls.call(&source, args, answer);
+            rx.recv_timeout(LIMIT).unwrap();
+            let Some(Mail::Called(_, result)) = mail.take(true).pop() else {
+                panic!()
+            };
+            result.map(|bytes| Value::from_bytes(&bytes).unwrap())
+        };
+        let read = call(1, "appIcon", &[]).unwrap();
+        assert_eq!(
+            read,
+            Value::record(vec![
+                Value::Bool(false),
+                Value::Option(None),
+                Value::list(vec![])
+            ])
+        );
+        let change = Value::record(vec![Value::Option(None)]);
+        assert_eq!(
+            call(3, "setAppIcon", std::slice::from_ref(&change))
+                .unwrap_err()
+                .message,
+            "Presentation needs a foreground user action"
+        );
+        assert!(call(2, "setAppIcon", &[change])
+            .unwrap_err()
+            .message
+            .contains("unavailable"));
+    }
 }

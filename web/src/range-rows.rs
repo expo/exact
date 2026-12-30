@@ -107,7 +107,17 @@ pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<Str
         each.patch(emit, prefixed)?;
         emit = prefixed;
     }
-    if scoped {
+    if scoped && crate::projection::props::idref::shared_suffix(plan) {
+        // The suffix belongs to the current row. A handler can keep its own copy of the keys.
+        each.before(
+            "function each(",
+            "const $ids=[],$rowId=keys=>keys.suffix??=encodeURIComponent(JSON.stringify(keys));",
+        )?;
+        each.patch(
+            emit,
+            &format!("const outer=$ids.suffix;$ids.suffix=null;$ids.push(id+':'+ordinal);try{{{emit}}}finally{{$ids.pop();$ids.suffix=outer;}}"),
+        )?;
+    } else if scoped {
         each.before("function each(", "const $ids=[];")?;
         each.patch(
             emit,
@@ -773,7 +783,8 @@ pub(super) fn emit(
             let render = census.view_functions.declare("v", &body);
             plan.facts.display_rows.borrow_mut().insert(id);
             let rows = format!("...{subject}.map({render})");
-            let entry = crate::viewport_list::region(plan, id, scope, rows, census)?;
+            let inputs = crate::viewport_list::inputs(plan, id, scope)?;
+            let entry = crate::viewport_list::region(plan, id, scope, rows, census, inputs)?;
             return Ok(Some(Output::Entry(entry)));
         }
         Rows::Text(codes) => {
@@ -834,7 +845,8 @@ pub(super) fn emit(
                 None,
             )?;
             if matches!(range, Rows::Compared(_)) {
-                let entry = crate::viewport_list::region(plan, id, scope, rows, census)?;
+                let inputs = crate::viewport_list::inputs(plan, id, scope)?;
+                let entry = crate::viewport_list::region(plan, id, scope, rows, census, inputs)?;
                 return Ok(Some(Output::Entry(entry)));
             }
             plan.facts.filtered_text.set(true);

@@ -773,7 +773,7 @@ fn check_unreplayed(app: Fixture, drained: bool) -> Result<(), String> {
         let problems = synchronous.problems();
         assert!(problems.is_empty(), "{app:?} {command:?}: {problems:?}");
     }
-    if support::replayed(&harness, &commands) {
+    if support::replayed_on(&|mode| harness.subject(mode), &commands) {
         return Err("the posted host replayed it".into());
     }
     let mut posted = harness.subject(PressMode::Posted);

@@ -297,7 +297,7 @@ fn formatting_work(n: usize, seed: Seed) -> Result<(usize, usize), String> {
         &plan,
         (None, None),
         sites,
-        false,
+        true,
         |_, finding| warnings.push(finding.error),
         &mut visits,
         seed,

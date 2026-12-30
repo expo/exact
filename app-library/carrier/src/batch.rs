@@ -1,0 +1,260 @@
+//! The records of a batch (LLP 1279.000 D3).
+use crate::{Reply, Request, Table};
+use exact_library_abi::{self as abi, event, limit, work};
+use exact_plan::Value;
+
+/// The tag of a list in the plan's value encoding.
+const LIST: u8 = 6;
+
+/// A batch of events, encoded as they arrive.
+#[derive(Default)]
+pub(crate) struct Events {
+    count: u32,
+    records: Vec<u8>,
+    views: Vec<(u64, Table)>,
+}
+
+impl Events {
+    fn begin(&mut self, kind: u8, fields: u32) {
+        self.count += 1;
+        self.list(fields + 1);
+        self.put(Value::Number(f64::from(kind)));
+    }
+
+    fn list(&mut self, length: u32) {
+        self.records.push(LIST);
+        self.records.extend(length.to_le_bytes());
+    }
+
+    fn put(&mut self, value: Value) {
+        self.records.extend(value.to_bytes());
+    }
+
+    fn whole(&mut self, n: u64) {
+        self.put(Value::Number(n as f64));
+    }
+
+    /// Writes the place of a view.
+    fn view(&mut self, handle: u64, table: Table) {
+        self.whole(self.views.len() as u64);
+        self.views.push((handle, table));
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.count as usize >= limit::RECORDS
+    }
+
+    pub fn opened(&mut self, after_failure: bool) {
+        self.begin(event::OPENED, 1);
+        self.put(Value::Bool(after_failure));
+    }
+
+    /// `args` is one encoded list.
+    pub fn call(&mut self, id: u64, source: &str, args: &[u8], tables: Vec<(u64, Table)>) {
+        self.begin(event::CALL, 4);
+        self.whole(id);
+        self.put(Value::str(source));
+        self.records.extend(args);
+        self.list(tables.len() as u32);
+        for (handle, table) in tables {
+            self.view(handle, table);
+        }
+    }
+
+    pub fn dropped(&mut self, id: u64) {
+        self.begin(event::DROPPED, 1);
+        self.whole(id);
+    }
+
+    pub fn reply(&mut self, request: u64, reply: Result<Reply, String>, handle: u64) {
+        match reply {
+            Ok(Reply {
+                status,
+                headers,
+                body,
+            }) => {
+                self.begin(event::REPLY, 4);
+                self.whole(request);
+                self.whole(u64::from(status));
+                self.list(headers.len() as u32);
+                for (name, value) in &headers {
+                    self.list(2);
+                    self.put(Value::str(name));
+                    self.put(Value::str(value));
+                }
+                self.view(handle, body);
+            }
+            Err(reason) => {
+                self.begin(event::REPLY_FAILED, 2);
+                self.whole(request);
+                self.put(Value::str(&reason));
+            }
+        }
+    }
+
+    pub fn kept(&mut self, handle: u64, kept: bool) {
+        self.begin(event::KEPT, 2);
+        self.whole(handle);
+        self.put(Value::Bool(kept));
+    }
+
+    pub fn viewed(&self, handle: u64) -> Option<&Table> {
+        // A later view has a higher handle.
+        let at = self.views.binary_search_by_key(&handle, |view| view.0);
+        at.ok().map(|at| &self.views[at].1)
+    }
+
+    /// Run `turn` with the batch, which is valid until it returns.
+    pub fn with<T>(&self, turn: impl FnOnce(&abi::Batch) -> T) -> T {
+        let mut records = Vec::with_capacity(5 + self.records.len());
+        records.push(LIST);
+        records.extend(self.count.to_le_bytes());
+        records.extend(&self.records);
+        let views: Vec<_> = (self.views.iter())
+            .map(|(handle, table)| abi::View {
+                handle: *handle,
+                bytes: bytes(table.bytes()),
+            })
+            .collect();
+        turn(&abi::Batch {
+            records: bytes(&records),
+            views: views.as_ptr(),
+            view_count: views.len(),
+        })
+    }
+}
+
+fn bytes(bytes: &[u8]) -> abi::Bytes {
+    abi::Bytes {
+        data: bytes.as_ptr(),
+        length: bytes.len(),
+    }
+}
+
+pub(crate) enum Work {
+    /// The value is encoded.
+    Answer(u64, Vec<u8>),
+    Fail(u64, String, String),
+    Send(u64, u64, Request),
+    Keep(u64),
+    Release(u64),
+    Again,
+    Reopen,
+}
+
+/// Copies the batch of a turn, so that the library can take it back before anything is checked.
+///
+/// # Safety
+/// Each address in `batch` holds as many bytes as it says, or is refused for its length.
+pub(crate) unsafe fn copied(batch: &abi::Batch) -> Result<(Vec<u8>, Vec<Table>), &'static str> {
+    let mut room = limit::BYTES;
+    let mut copy = |from: &abi::Bytes| -> Result<&[u8], &'static str> {
+        room = room.checked_sub(from.length).ok_or("too many bytes")?;
+        match (from.length, from.data.is_null()) {
+            (0, _) => Ok(&[]),
+            (_, true) => Err("bytes without an address"),
+            // SAFETY: the caller's.
+            (length, false) => Ok(unsafe { std::slice::from_raw_parts(from.data, length) }),
+        }
+    };
+    let records = copy(&batch.records)?.to_vec();
+    if batch.view_count > limit::RECORDS {
+        return Err("too many views");
+    }
+    if batch.view_count > 0 && (batch.views.is_null() || !batch.views.is_aligned()) {
+        return Err("views without an address");
+    }
+    let mut views = Vec::with_capacity(batch.view_count);
+    for at in 0..batch.view_count {
+        // SAFETY: the caller's; the address is aligned.
+        let view = unsafe { &*batch.views.add(at) };
+        if view.handle != 0 {
+            return Err("a view in work with a handle");
+        }
+        views.push(Table::new(copy(&view.bytes)?));
+    }
+    Ok((records, views))
+}
+
+/// Reads the records of a turn's work.
+pub(crate) fn work(records: &[u8], views: &[Table]) -> Result<Vec<Work>, String> {
+    if records.is_empty() {
+        return Ok(Vec::new());
+    }
+    let batch = Value::from_bytes(records).map_err(|error| format!("{error:?}"))?;
+    let Value::List(records) = batch else {
+        return Err("the work is not a list".into());
+    };
+    if records.len() > limit::RECORDS {
+        return Err("too many records".into());
+    }
+    let read = |record| one(record, views).ok_or_else(|| format!("a record is wrong: {record:?}"));
+    records.iter().map(read).collect()
+}
+
+fn whole(value: &Value) -> Option<u64> {
+    match value {
+        Value::Number(n) if *n >= 0.0 && *n < 9e15 && n.fract() == 0.0 => Some(*n as u64),
+        _ => None,
+    }
+}
+
+fn headers_of(value: &Value) -> Option<Vec<(String, String)>> {
+    let Value::List(pairs) = value else {
+        return None;
+    };
+    let pair = |entry: &Value| match entry {
+        Value::List(fields) => match &fields[..] {
+            [name, value] => Some((name.as_str()?.to_owned(), value.as_str()?.to_owned())),
+            _ => None,
+        },
+        _ => None,
+    };
+    pairs.iter().map(pair).collect()
+}
+
+fn one(record: &Value, views: &[Table]) -> Option<Work> {
+    let Value::List(record) = record else {
+        return None;
+    };
+    let [kind, fields @ ..] = &record[..] else {
+        return None;
+    };
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    Some(match (u8::try_from(whole(kind)?).ok()?, fields) {
+        (work::ANSWER, [call, value]) => Work::Answer(whole(call)?, value.to_bytes()),
+        (work::FAIL, [call, code, message]) => {
+            Work::Fail(whole(call)?, text(code)?, text(message)?)
+        }
+        (work::SEND, [call, request, method, url, headers, body]) => {
+            let headers = headers_of(headers)?;
+            let body = match body {
+                Value::Option(None) => None,
+                Value::Option(Some(at)) => {
+                    Some(views.get(usize::try_from(whole(at)?).ok()?)?.clone())
+                }
+                _ => return None,
+            };
+            let (method, url) = (text(method)?, text(url)?);
+            Work::Send(
+                whole(call)?,
+                whole(request)?,
+                Request {
+                    method,
+                    url,
+                    headers,
+                    body,
+                },
+            )
+        }
+        (work::KEEP, [handle]) => Work::Keep(whole(handle)?),
+        (work::RELEASE, [handle]) => Work::Release(whole(handle)?),
+        (work::AGAIN, []) => Work::Again,
+        (work::REOPEN, []) => Work::Reopen,
+        _ => return None,
+    })
+}

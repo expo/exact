@@ -111,6 +111,46 @@ fn drift_and_greybox_bake_and_verify_end_to_end() {
     }
 }
 
+/// Android recognizes a shake and draws with baked shaders.
+#[test]
+fn a_game_whose_bindings_name_shake_bakes() {
+    use exact_game_greybox as greybox;
+    use exact_game_session::{core::data, core::Player, Origin, Session};
+    let spec = BakeSpec {
+        make_world: |caps, eager| {
+            let refused = |why: exact_game_session::Refusal| Refusal(why.to_string());
+            let mut session = Session::new(0, 0);
+            session
+                .make_with(
+                    || {
+                        let args = data::encode(&greybox::Args::default());
+                        let producers = greybox::host::producers;
+                        Ok(Origin::of::<greybox::Greybox>(
+                            greybox::IDENTITY,
+                            args,
+                            greybox::SEED,
+                            producers,
+                        ))
+                    },
+                    move |generation, lifetime| {
+                        let mut renderer = Renderer::for_post(caps, generation, lifetime);
+                        if eager {
+                            renderer.materialize_pipelines();
+                        }
+                        renderer
+                    },
+                )
+                .map_err(refused)?;
+            let mut bindings = greybox::bindings();
+            bindings.bind_action(Player(0), "act", "Shake").unwrap();
+            session.devices(bindings).map_err(refused)?;
+            HostedWorld::new(session, None)
+        },
+        ..greybox_spec()
+    };
+    capture_shaders(&spec, TargetKind::Vulkan).expect("the bake draws the world");
+}
+
 /// W1 seed 2(a): Swapped two row values in EXGSKEY1 with an intact pinned manifest
 /// must be refused by verify_bundle.
 #[test]
@@ -889,7 +929,7 @@ fn shading_keeps_a_portable_key_and_the_same_bindings() {
         layouts: vec![vec![]],
         wgsl: "alias shading = f32;
 @vertex fn v() -> @builtin(position) vec4f { return vec4f(0.0); }
-@fragment fn f() -> @location(0) vec4f { return vec4f(f32(shading(0.5))); }"
+@fragment fn f(@builtin(position) p: vec4f) -> @location(0) vec4f { return vec4f(f32(shading(p.x))); }"
             .into(),
     };
     let capture = |d: &RenderShaderDecl| capture_render_decls("sky", std::slice::from_ref(d));
@@ -981,4 +1021,47 @@ fn standalone_shading_bakes_only_the_portable_form_for_gles() {
     assert_eq!((verified.key_rows, verified.shader_count), (1, 1));
     let (keys, _) = ShaderKeys::decode(&report.bundle).unwrap();
     assert_eq!(keys.0.values().next().unwrap().key, portable);
+}
+
+#[test]
+fn an_unused_shading_alias_bakes_one_form() {
+    let rows = |body: &str| {
+        let decl = RenderShaderDecl {
+            name: "tint".into(),
+            words: vec![],
+            layouts: vec![vec![]],
+            wgsl: format!(
+                "alias shading = f32;
+                override lift: f32 = 0.5;
+                override gain: f32 = f32(shading(lift));
+                @vertex fn v(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {{ {body} }}"
+            ),
+        };
+        let captured = capture_render_decls("sky", &[decl]).unwrap();
+        (captured.table.0.len(), captured.modules.len())
+    };
+    assert_eq!(rows("return vec4f(f32(i));"), (1, 1));
+    assert_eq!(rows("return vec4f(f32(shading(0.5)));"), (1, 1));
+    assert_eq!(rows("return vec4f(gain);"), (1, 1));
+    assert_eq!(rows("return vec4f(f32(shading(i)));"), (2, 2));
+    assert_eq!(rows("var x: shading; return vec4f(f32(x));"), (2, 2));
+}
+
+#[test]
+fn every_target_refuses_what_the_shading_alias_may_not_declare() {
+    let source = "alias shading = f32;
+        @vertex fn v(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(shading(i))); }";
+    for name in ["vulkan", "gles", "macos", "ios", "ios-sim"] {
+        let variants = TargetKind::parse(name).unwrap().half_variants();
+        let half = shading("tint", source, variants).unwrap();
+        assert_eq!(half.is_some(), variants, "{name}");
+        for bad in [
+            "@group(0) @binding(0) var<uniform> gain: vec4<shading>;\n",
+            "override gain: shading = 0.5;\n",
+            "@fragment fn f(@location(0) c: shading) -> @location(0) vec4f { return vec4f(f32(c)); }\n",
+        ] {
+            let reason = shading("tint", &format!("{bad}{source}"), variants).unwrap_err();
+            assert!(reason.contains("tint"), "{name}: {reason}");
+        }
+    }
 }

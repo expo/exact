@@ -18,6 +18,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-backdrop-blur", link::plan_uses_progressive_blur),
     ("--has-background-layers", link::plan_uses_background_layers),
     ("--has-border-patterns", link::plan_uses_border_patterns),
+    ("--has-box-lists", link::plan_uses_box_lists),
     ("--has-box-shadows", link::plan_uses_canvas_shadow),
     (
         "--has-bundle-version",
@@ -62,6 +63,9 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-focus-stops", features::has_focus_stops),
     ("--has-font-typography", link::plan_uses_android_typography),
     ("--has-fonts", link::plan_uses_custom_fonts),
+    ("--has-forget", |plan| {
+        features::calls_command(plan, exact_plan::FORGET)
+    }),
     ("--has-frame-counts", features::host_facts::reads_frames),
     ("--has-frame-tabs", link::reader::tabs),
     ("--has-frames", link::reader::selected),
@@ -93,6 +97,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-link-role", link::plan_uses_link_role),
     ("--has-list-placement", features::lists::places),
     ("--has-list-reveals", link::plan_uses_element_scroll),
+    ("--has-list-strip", features::lists::uses_strip),
     ("--has-live-options", |plan| {
         features::select_mounts(plan).next().is_some()
     }),
@@ -101,10 +106,12 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-markdown-field", link::plan_uses_markdown_field),
     ("--has-media-artwork", link::plan_uses_media_artwork),
     ("--has-media-seek", features::uses_media_seek),
+    ("--has-motion-results", features::uses_motion_results),
     (
         "--has-motion-transaction",
         features::uses_motion_transaction,
     ),
+    ("--has-native-slots", link::plan_uses_native_slots),
     ("--has-option-groups", |plan| {
         features::option_groups(plan).next().is_some()
     }),
@@ -118,9 +125,7 @@ const FLAGS: &[(&str, Predicate)] = &[
         "--has-page-keyframes",
         features::page_motion::has_page_motion,
     ),
-    ("--has-page-scroll", |plan| {
-        exact_core_plan::any_command(plan, |name, n| name == "scrollBy" && n == 2)
-    }),
+    ("--has-page-scroll", link::plan_uses_page_scroll),
     ("--has-pan", features::presentation::hears_pan),
     ("--has-paragraphs", link::plan_uses_paragraphs),
     ("--has-pinch", features::pinches),
@@ -132,8 +137,12 @@ const FLAGS: &[(&str, Predicate)] = &[
         resources.any(|row| features::reads_pointers(plan, &row))
     }),
     ("--has-popover-anchor", |plan| {
-        // A context menu opens at a point, as another menu opens at its anchor.
+        // A context menu opens at a point, as another menu opens at its anchor or its button.
         native_tables::popover_anchor(plan)
+            || plan
+                .bindings
+                .iter()
+                .any(|b| b.is_style(StyleId::PositionArea))
             || plan
                 .bindings
                 .iter()
@@ -189,6 +198,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-sizing-titles", features::sizing_titles),
     ("--has-slider", features::needs_slider),
     ("--has-snap-changes", features::snap_changes),
+    ("--has-source-pictures", exact_plan::Plan::has_pictures),
     ("--has-status-bar-style", link::plan_uses_status_bar_style),
     ("--has-swipe-rows", features::swipes::has_delete_rows),
     (
@@ -247,13 +257,27 @@ pub fn answer(plan: &exact_plan::Plan, query: &str) -> Option<bool> {
     Some(FLAGS[row].1(plan))
 }
 
+type ValueQuery = fn(&exact_plan::Plan) -> String;
+
+const VALUES: &[(&str, ValueQuery)] = &[
+    ("--material-sp", material_sp),
+    ("--plan-summary", |plan| plan_summary(plan, false)),
+    ("--plan-summary-names", |plan| plan_summary(plan, true)),
+];
+
+fn value_query(name: &str) -> Option<ValueQuery> {
+    VALUES
+        .iter()
+        .find_map(|&(key, query)| (key == name).then_some(query))
+}
+
 fn queries() -> String {
     let mut names: Vec<_> = FLAGS.iter().map(|&(name, _)| name).collect();
+    names.extend(VALUES.iter().map(|&(name, _)| name));
     names.extend([
         "--has-background-playback=<app.json>",
         "--has-clipboard-writer=<app.json>",
         "--has-sounds=<app.json>",
-        "--material-sp",
     ]);
     names.sort_unstable();
     names.join(" ")
@@ -268,11 +292,15 @@ pub fn run(args: Vec<String>) -> ExitCode {
         );
         process::exit(2);
     }
-    if args[1].starts_with("--has-") || matches!(args[1].as_str(), "--tier2-text" | "--material-sp")
+    if args[1].starts_with("--has-") || args[1] == "--tier2-text" || value_query(&args[1]).is_some()
     {
         let plan = read_plan(args.last().unwrap());
         let mut answers = Vec::new();
         for query in &args[1..args.len() - 1] {
+            if let Some(render) = value_query(query) {
+                answers.push(render(&plan));
+                continue;
+            }
             let flag = match query.as_str() {
                 flag if flag.starts_with("--has-background-playback=") => {
                     let path = std::path::Path::new(flag.split_once('=').unwrap().1);
@@ -286,10 +314,6 @@ pub fn run(args: Vec<String>) -> ExitCode {
                     let path = std::path::Path::new(flag.split_once('=').unwrap().1);
                     let session = link::app_sound_session(&plan, path);
                     answers.push(session.unwrap_or_else(|e| fail(e)).unwrap_or("0".into()));
-                    continue;
-                }
-                "--material-sp" => {
-                    answers.push(material_sp(&plan));
                     continue;
                 }
                 name => answer(&plan, name).unwrap_or_else(|| {
@@ -343,6 +367,26 @@ fn read_plan(input: &str) -> exact_plan::Plan {
 
 fn material_sp(plan: &exact_plan::Plan) -> String {
     link::material_sp(plan).unwrap_or_else(|| "0".into())
+}
+
+fn plan_summary(plan: &exact_plan::Plan, include_names: bool) -> String {
+    let mut summary = serde_json::json!({
+        "appId": plan.app_id,
+        "nodes": plan.nodes.len(),
+        "bindings": plan.bindings.len(),
+        "componentDefs": plan.component_defs.len(),
+        "componentUses": plan.component_uses.len(),
+    });
+    if include_names {
+        let mut names: Vec<_> = plan
+            .component_defs
+            .iter()
+            .map(|d| plan.str(d.name))
+            .collect();
+        names.sort_unstable();
+        summary["componentDefNames"] = names.into();
+    }
+    summary.to_string()
 }
 
 #[cfg(test)]

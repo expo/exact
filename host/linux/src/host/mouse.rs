@@ -2,6 +2,7 @@
 //! (LLP 1271.005 D12).
 use super::*;
 use crate::keys::Held;
+use crate::paint::{Corner, Target};
 use exact_core_engine::{PointerHandlers, PointerSample};
 use exact_plan::EventKind;
 
@@ -29,8 +30,8 @@ pub(super) struct Mouse {
 struct Hold {
     node: u32,
     generation: u32,
-    /// The box painted last. An element can leave the frame during a drag.
-    rect: Rect,
+    /// The corner painted last. An element can leave the frame during a drag.
+    corner: Corner,
     at: (f32, f32),
     keys: Held,
     dragged: bool,
@@ -40,7 +41,12 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     Host<C, H, D, E, R, S>
 {
     /// The primary button went down with these keys held.
-    pub fn pointer_down_with(&mut self, x: f32, y: f32, keys: Held) -> Result<(), String> {
+    pub fn pointer_down_with(
+        &mut self,
+        (x, y): (f32, f32),
+        at: (f32, f32),
+        keys: Held,
+    ) -> Result<(), String> {
         self.end_hold(None)?;
         let bar = self.bar_at(x, y).is_some();
         self.pointer_down(x, y)?;
@@ -51,17 +57,23 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         }
         // A press on a slider is the slider's alone.
         let slider = self.slider_position().map(|(node, _)| node);
-        if let Some((node, rect)) = self
+        if let Some((node, corner)) = self
             .pointer_target(x, y, |_| true)
             .filter(|(node, _)| slider.is_none_or(|s| s == *node))
         {
-            self.hold(node, rect, (x, y), keys)?;
+            self.hold(node, corner, at, keys)?;
         }
         self.offer_slider()?;
         self.end_lost()
     }
 
-    fn hold(&mut self, node: u32, rect: Rect, at: (f32, f32), keys: Held) -> Result<(), String> {
+    fn hold(
+        &mut self,
+        node: u32,
+        corner: Corner,
+        at: (f32, f32),
+        keys: Held,
+    ) -> Result<(), String> {
         let Some(generation) = self.snapshot.item(node).map(|n| n.node.generation) else {
             return Ok(());
         };
@@ -69,25 +81,25 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         self.mouse.held = Some(Hold {
             node,
             generation,
-            rect,
+            corner,
             at,
             keys,
             dragged: false,
         });
-        self.point_at(node, rect, EventKind::Pointerdown, at, keys, true)
+        self.point_at(node, corner, EventKind::Pointerdown, at, keys, true)
     }
 
     /// The pointer moved. The window follows `button`, because it sees every move.
     pub fn pointer_move_with(
         &mut self,
-        x: f32,
-        y: f32,
+        (x, y): (f32, f32),
+        at: (f32, f32),
         keys: Held,
         button: Button,
     ) -> Result<(), String> {
         self.end_lost()?;
         self.pointer_move(x, y)?;
-        self.tell_move((x, y), keys, button)?;
+        self.tell_move((x, y), at, keys, button)?;
         self.offer_slider()?;
         self.end_lost()
     }
@@ -100,7 +112,13 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         Ok(())
     }
 
-    fn tell_move(&mut self, at: (f32, f32), keys: Held, button: Button) -> Result<(), String> {
+    fn tell_move(
+        &mut self,
+        hit: (f32, f32),
+        at: (f32, f32),
+        keys: Held,
+        button: Button,
+    ) -> Result<(), String> {
         if let Some(hold) = &mut self.mouse.held {
             hold.dragged |= button == Button::Dragged;
         }
@@ -109,7 +127,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         }
         if self.mouse.held.is_some() {
             return match self.follow_hold(at, keys) {
-                Some(c) => self.point_at(c.node, c.rect, EventKind::Pointermove, at, keys, true),
+                Some(c) => self.point_at(c.node, c.corner, EventKind::Pointermove, at, keys, true),
                 None => Ok(()),
             };
         }
@@ -117,17 +135,17 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         if button != Button::Up {
             return Ok(());
         }
-        match self.pointer_target(at.0, at.1, |p| p.moves) {
-            Some((node, rect)) => {
-                self.point_at(node, rect, EventKind::Pointermove, at, keys, false)
+        match self.pointer_target(hit.0, hit.1, |p| p.moves) {
+            Some((node, corner)) => {
+                self.point_at(node, corner, EventKind::Pointermove, at, keys, false)
             }
             None => Ok(()),
         }
     }
 
     /// The primary button came up. The element hears it before its `press`, and a drag has none.
-    pub(super) fn release_hold(&mut self, x: f32, y: f32, keys: Held) -> Result<(), String> {
-        let dragged = self.end_hold(Some(((x, y), keys)))?;
+    pub(super) fn release_hold(&mut self, at: (f32, f32), keys: Held) -> Result<(), String> {
+        let dragged = self.end_hold(Some((at, keys)))?;
         if dragged {
             self.pointer_leave();
         }
@@ -136,11 +154,16 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
 
     /// The primary button came up over a page that moved since the press, or from a slider.
     /// Neither presses anything.
-    pub fn pointer_lift(&mut self, x: f32, y: f32, keys: Held) -> Result<(), String> {
+    pub fn pointer_lift(
+        &mut self,
+        (x, _): (f32, f32),
+        at: (f32, f32),
+        keys: Held,
+    ) -> Result<(), String> {
         self.drag_slider(x);
         self.offer_slider()?;
         self.end_lost()?;
-        self.end_hold(Some(((x, y), keys)))?;
+        self.end_hold(Some((at, keys)))?;
         self.end_slider()
     }
 
@@ -166,7 +189,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             _ => EventKind::Pointerup,
         };
         if self.lives(&c) {
-            self.point_at(c.node, c.rect, event, c.at, c.keys, false)?;
+            self.point_at(c.node, c.corner, event, c.at, c.keys, false)?;
         }
         Ok(drags)
     }
@@ -176,10 +199,11 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         let mut c = self.mouse.held?;
         let live = self.lives(&c);
         let painted = self.presented().and_then(|f| {
-            let shown = f.pointers.iter().find(|(p, _)| p.node == c.node)?;
-            Some(shown.0.rect)
+            let mut shown = f.pointers.iter().enumerate();
+            let (at, (target, _)) = shown.find(|(_, (p, _))| p.node == c.node)?;
+            Some(f.corner(Target::Pointer(at), target.rect))
         });
-        c.rect = painted.unwrap_or(c.rect);
+        c.corner = painted.unwrap_or(c.corner);
         (c.at, c.keys) = (at, keys);
         self.mouse.held = Some(c);
         live.then_some(c)
@@ -202,10 +226,11 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         x: f32,
         y: f32,
         hears: impl Fn(PointerHandlers) -> bool,
-    ) -> Option<(u32, Rect)> {
+    ) -> Option<(u32, Corner)> {
         let (px, py) = (x.floor() as i32, y.floor() as i32);
         let frame = self.presented()?;
-        let (target, before) = frame.pointers.iter().rfind(|(p, _)| {
+        let mut pointers = frame.pointers.iter().enumerate();
+        let (at, (target, before)) = pointers.rfind(|(_, (p, _))| {
             p.covers(px, py)
                 && self.enabled(p.node)
                 && !self.inert(p.node)
@@ -215,13 +240,16 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         let covered = over
             .filter(|c| c.covers(px, py))
             .any(|c| c.node != target.node && !self.inside(c.node, target.node));
-        (!covered).then_some((target.node, target.rect))
+        (!covered).then(|| {
+            let corner = frame.corner(Target::Pointer(at), target.rect);
+            (target.node, corner)
+        })
     }
 
     fn point_at(
         &mut self,
         node: u32,
-        rect: Rect,
+        corner: Corner,
         event: EventKind,
         (x, y): (f32, f32),
         keys: Held,
@@ -238,7 +266,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             return Ok(());
         }
         let sample = PointerSample {
-            border: [x - rect.x as f32, y - rect.y as f32],
+            border: corner.offset(x, y),
             client: [x, y],
             pressed,
             modifiers: keys.bits(),

@@ -1,6 +1,7 @@
 //! Typed trampolines live in the provider target with its internal provider class.
 use exact_module_schema::{codegen, FieldDecl, ModuleSchema, StreamContract, TypeRef};
 use exact_plan::Plan;
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
 
@@ -20,6 +21,8 @@ void exact_ibex_local_bridge_free(void *);\n\
 bool exact_ibex_carrier_call_local(void *, void *, const uint8_t *, size_t, const uint8_t *, size_t, void *, void (*)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t), const uint8_t **, size_t *);\n";
 
 pub const HEADER: &str = "\
+bool exact_app_module_activation(void *, const char *, const char *, const uint8_t *, size_t);\n\
+bool exact_app_module_emit(void *, const char *, const char *, const uint8_t *, size_t);\n\
 void exact_app_modules_take(void *, void *, bool, void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, bool, uint32_t, uint32_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *, uint64_t));\n\
 bool exact_app_modules_live(void *, uint64_t);\n\
 const uint8_t *exact_app_modules_issuer(void *, uint64_t, size_t *);\n\
@@ -154,6 +157,16 @@ pub(in crate::build) fn adapter(
     provider_type: &str,
     out: &mut String,
 ) {
+    adapter_for(schema, module, provider_type, &[], out)
+}
+
+pub(super) fn adapter_for(
+    schema: &ModuleSchema,
+    module: &str,
+    provider_type: &str,
+    images: &[String],
+    out: &mut String,
+) {
     let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
     let types = codegen::reachable_types(schema, &slices);
     for shape in types.shapes {
@@ -212,10 +225,40 @@ pub(in crate::build) fn adapter(
         } else {
             ""
         };
+        writeln!(out, "  case {name:?}:").unwrap();
+        if images
+            .iter()
+            .any(|key| *key == format!("{}.{name}", schema.package_id))
+        {
+            // A reader consumes bytes directly. Avoid an array of JSON numbers on the main actor.
+            // Swift can silently erase @MainActor from an async function type. Resolve the
+            // overload before calling it so an isolated method gets a build diagnostic.
+            writeln!(out, r#"    if context.origin == .internal {{
+      @concurrent func image() async throws -> Data {{
+        struct _MainActorRead {{
+          @available(*, unavailable, message: "Declare `nonisolated func {method}` to read pictures off the main thread.")
+          func callAsFunction(_ context: CallContext, _ args: {arg}) async throws -> {result} {{ throw CancellationError() }}
+        }}
+        typealias _Read = (CallContext, {arg}) async throws -> {result}
+        func background(_ read: @escaping _Read) -> _Read {{ read }}
+        func background(_ read: @MainActor (CallContext, {arg}) async throws -> {result}) -> _MainActorRead {{ _MainActorRead() }}
+        let read = background(provider.{method}(context:args:))
+        let args = {decode}
+        try args.validate()
+        let value = try await read(context, args)
+        try Swift.Task.checkCancellation()
+        guard value.body.count <= 32 * 1024 * 1024, !value.type.utf8.contains(0) else {{ throw URLError(.cannotDecodeContentData) }}
+        var reply = Data(value.type.utf8)
+        reply.append(0)
+        reply.append(contentsOf: value.body)
+        return reply
+      }}
+      return try await image()
+    }}"#).unwrap();
+        }
         writeln!(
             out,
-            r#"  case {name:?}:
-{guard}    let args = {decode}
+            r#"{guard}    let args = {decode}
     try args.validate()
     let call: (CallContext, {arg}) async throws -> {result} = provider.{method}(context:args:)"#
         )
@@ -329,9 +372,53 @@ pub(super) fn swift_errors(text: String, lock: &Path) -> String {
     errors.join("\n")
 }
 
+// A bare slash after an operand is division. In expression position a bare
+// regex ends on the same line. Only a hash-delimited regex can span lines.
+fn starts_regex(code: &str) -> bool {
+    let before = code.trim_end_matches([' ', '\t', '\r']);
+    before.is_empty()
+        || before.ends_with(|c: char| "\n([{,:;=+-*%&|<>".contains(c))
+        || matches!(
+            before
+                .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
+                .next(),
+            Some("return" | "throw" | "case" | "in" | "try" | "await" | "yield")
+        )
+        || (before.ends_with(['?', '!']) && before.len() < code.len())
+}
+
+fn regex_end<'a>(body: &'a str, hashes: &str) -> Option<&'a str> {
+    let multiline = !hashes.is_empty()
+        && body
+            .trim_start_matches([' ', '\t'])
+            .starts_with(['\r', '\n']);
+    let mut escaped = false;
+    for (at, ch) in body.char_indices() {
+        if !multiline && matches!(ch, '\n' | '\r') {
+            break;
+        }
+        if !escaped && ch == '/' {
+            if let Some(after) = body[at + 1..].strip_prefix(hashes) {
+                return Some(after);
+            }
+        }
+        escaped = !escaped && ch == '\\';
+    }
+    None
+}
+
 /// Read provider declarations without mistaking examples in comments or strings for code.
 /// Keep line breaks so a diagnostic still points to the original declaration.
-fn swift_code(text: &str) -> String {
+fn swift_code(text: &str, path: Option<&Path>) -> String {
+    let warn = |rest: &str| {
+        if let Some(path) = path {
+            let line = text[..text.len() - rest.len()].matches('\n').count() + 1;
+            eprintln!(
+                "{}:{line}: warning: could not read the Swift literal. Check its delimiters. Record scanning resumes on the next line.",
+                path.display()
+            );
+        }
+    };
     enum Skip<'a> {
         Comment,
         Quoted { end: String, hashes: &'a str },
@@ -348,12 +435,14 @@ fn swift_code(text: &str) -> String {
         }
         match stack.last() {
             Some(Quoted { end, hashes }) => {
-                if let Some(after) = rest.strip_prefix(end) {
+                if ch == '\n' && !end.starts_with("\"\"\"") {
+                    warn(rest);
+                    stack.pop();
+                } else if let Some(after) = rest.strip_prefix(end) {
                     stack.pop();
                     rest = after;
                     continue;
-                }
-                if ch == '\\' {
+                } else if ch == '\\' {
                     if let Some(escaped) = tail.strip_prefix(hashes) {
                         let mut chars = escaped.chars();
                         match chars.next() {
@@ -382,6 +471,22 @@ fn swift_code(text: &str) -> String {
                 rest = rest.trim_start_matches(|c| c != '\n');
                 continue;
             }
+            _ if ch == '#' && rest.trim_start_matches('#').starts_with('/')
+                || ch == '/'
+                    && !tail.starts_with(|c: char| c.is_whitespace() || c == ')')
+                    && starts_regex(&code) =>
+            {
+                let slash = rest.trim_start_matches('#');
+                let hashes = &rest[..rest.len() - slash.len()];
+                let after = regex_end(&slash[1..], hashes).unwrap_or_else(|| {
+                    warn(rest);
+                    rest.trim_start_matches(|c| c != '\n')
+                });
+                code.push('0');
+                code.extend(rest[..rest.len() - after.len()].matches('\n').map(|_| '\n'));
+                rest = after;
+                continue;
+            }
             _ if ch == '"' || ch == '#' && rest.trim_start_matches('#').starts_with('"') => {
                 let quoted = rest.trim_start_matches('#');
                 let hashes = &rest[..rest.len() - quoted.len()];
@@ -389,7 +494,8 @@ fn swift_code(text: &str) -> String {
                 let end = format!("{}{hashes}", &quoted[..quotes]);
                 stack.push(Quoted { end, hashes });
                 rest = &quoted[quotes..];
-                code.push(' ');
+                // Keep an operand so a following slash still means division.
+                code.push('0');
                 continue;
             }
             Some(Parenthesis) if ch == '(' => stack.push(Parenthesis),
@@ -405,12 +511,18 @@ fn swift_code(text: &str) -> String {
     code
 }
 
+pub(super) fn declares_history(text: &str) -> bool {
+    const NAME: &str = "ExactNavigationHistory";
+    text.contains(NAME)
+        && swift_words(&swift_code(text, None)).any(|word| word.trim_matches('`') == NAME)
+}
+
 pub(super) fn declares_controller(text: &str) -> bool {
     if !text.contains("viewController") {
         return false;
     }
     let mut scopes = Vec::new();
-    let code = swift_code(text);
+    let code = swift_code(text, None);
     for section in code.split_inclusive(['{', '}']) {
         let mut class = false;
         let mut variable = false;
@@ -435,13 +547,175 @@ pub(super) fn declares_controller(text: &str) -> bool {
     false
 }
 
+/// Leave Swift in charge of evaluating build conditions. Each branch requires
+/// all earlier branches in the same chain to be false.
+fn swift_condition(line: &str, stack: &mut Vec<Vec<String>>) {
+    if let Some(test) = line.strip_prefix("#if") {
+        stack.push(vec![format!("({})", test.trim())]);
+    } else if line.starts_with("#endif") {
+        stack.pop();
+    } else if let Some(rest) = line.strip_prefix("#else") {
+        if let Some(branch) = stack.last_mut() {
+            branch.last_mut().unwrap().insert(0, '!');
+            if let Some(test) = rest.strip_prefix("if") {
+                branch.push(format!("({})", test.trim()));
+            }
+        }
+    }
+}
+
+fn swift_words(mut line: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        line = line.trim_start();
+        let first = line.chars().next()?;
+        let ident = |ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '`');
+        let len = if ident(first) {
+            line.find(|c| !ident(c)).unwrap_or(line.len())
+        } else {
+            first.len_utf8()
+        };
+        let (word, rest) = line.split_at(len);
+        line = rest;
+        Some(word)
+    })
+}
+
+#[derive(Default)]
+pub(super) struct RecordProtocols {
+    requested: BTreeMap<String, String>,
+    declared: BTreeMap<String, String>,
+}
+
+fn add_condition(records: &mut BTreeMap<String, String>, name: &str, stack: &[Vec<String>]) {
+    let condition = stack.concat().join(" && ");
+    records
+        .entry(name.trim_matches('`').to_owned())
+        .and_modify(|old| {
+            if condition.is_empty() {
+                old.clear();
+            } else if !old.is_empty() && *old != condition {
+                write!(old, " || {condition}").unwrap();
+            }
+        })
+        .or_insert(condition);
+}
+
+impl RecordProtocols {
+    pub(super) fn read(&mut self, module: &str, path: &Path, text: &str) {
+        if !text.contains("Fields") {
+            return;
+        }
+        let code = swift_code(text, Some(path));
+        let mut stack = Vec::new();
+        let mut scopes = Vec::new();
+        let mut header = Vec::new();
+        let mut previous = "";
+        for line in code.lines() {
+            let line = line.trim_start();
+            if line.starts_with('#') {
+                swift_condition(line, &mut stack);
+                continue;
+            }
+            for word in swift_words(line) {
+                match word {
+                    "{" => {
+                        let owner = self.header(module, &header, &stack);
+                        scopes.push(owner);
+                        header.clear();
+                    }
+                    "}" => {
+                        scopes.pop();
+                        header.clear();
+                    }
+                    ";" | "func" | "let" | "var" => header.clear(),
+                    "extension" | "struct" | "class" | "enum" | "actor" | "protocol"
+                    | "typealias"
+                        if previous != "import" =>
+                    {
+                        header.clear();
+                        header.push(word);
+                    }
+                    _ if header.is_empty() => {}
+                    _ => {
+                        if let ([kind], Some(Some(record)), "Fields" | "`Fields`") =
+                            (header.as_slice(), scopes.last(), word)
+                        {
+                            if *kind != "extension" {
+                                add_condition(&mut self.declared, record, &stack);
+                            }
+                        }
+                        header.push(word);
+                    }
+                }
+                previous = word;
+            }
+        }
+    }
+
+    // Read only the inheritance clause. A key path such as \Reply.Fields
+    // can name a stored property. Only the provider module owns this reply.
+    fn header<'a>(
+        &mut self,
+        module: &str,
+        words: &[&'a str],
+        stack: &[Vec<String>],
+    ) -> Option<&'a str> {
+        let (kind, rest) = words.split_first()?;
+        if *kind == "typealias" {
+            return None;
+        }
+        let rest = rest.split(|w| *w == "where").next()?;
+        let mut clauses = rest.split(|w| matches!(*w, ":" | "," | "&"));
+        let target = clauses.next()?;
+        let local = |path: &[&'a str]| match path {
+            [name] => Some(*name),
+            [prefix, ".", name] if prefix.trim_matches('`') == module => Some(*name),
+            _ => None,
+        };
+        for mut parent in clauses {
+            while let ["@", _, more @ ..] = parent {
+                parent = more;
+            }
+            if let [record @ .., ".", "Fields" | "`Fields`"] = parent {
+                if let Some(record) = local(record) {
+                    add_condition(&mut self.requested, record, stack);
+                }
+            }
+        }
+        if *kind == "extension" {
+            local(target)
+        } else {
+            None
+        }
+    }
+
+    // A provider can supply its own nested type in another file or only on one host.
+    pub(super) fn selected(mut self) -> BTreeMap<String, String> {
+        self.requested.retain(|record, condition| {
+            let Some(own) = self.declared.get(record) else {
+                return true;
+            };
+            if own.is_empty() || own == condition {
+                return false;
+            }
+            *condition = if condition.is_empty() {
+                format!("!({own})")
+            } else {
+                format!("({condition}) && !({own})")
+            };
+            true
+        });
+        self.requested
+    }
+}
+
 /// An error in the generated calls comes from a method that the module's class lacks. Move it to
 /// that class, with the declaration that the calls need.
 pub(super) fn at_class(error: String, provider: &super::local::Provider) -> String {
     let class = provider.sources.iter().find_map(|path| {
         let text = std::fs::read_to_string(path).ok()?;
         let is_class = |line: &str| line.contains("class ") && line.contains(": ExactModule");
-        let at = swift_code(&text).lines().position(is_class)?;
+        let at = swift_code(&text, None).lines().position(is_class)?;
         Some(format!("{}:{}:1", path.display(), at + 1))
     });
     let generated = format!("{}Bindings.swift:", provider.module);
@@ -454,7 +728,12 @@ pub(super) fn at_class(error: String, provider: &super::local::Provider) -> Stri
             .and_then(|(args, rest)| Some((args, rest.split_once(" = provider.")?)))
             .map(|(args, (result, method))| {
                 let name = method.split('(').next().unwrap_or(method);
-                format!(". Declare `func {name}(context: CallContext, args: {args}) async throws -> {result}`")
+                let isolation = if provider.bindings.contains(&format!("background(provider.{method})")) {
+                    "nonisolated "
+                } else {
+                    ""
+                };
+                format!(". Declare `{isolation}func {name}(context: CallContext, args: {args}) async throws -> {result}`")
             });
         let class = class.as_ref()?;
         Some(format!(
@@ -604,13 +883,12 @@ pub(crate) fn pump(
     }
 
     if queries {
-        // Admission refuses module calls here, so no query waits for a module.
-        let first = if modules {
-            "view.pumpAppModules(); "
+        out.push_str(if modules {
+            // An answer can lead to a call, which the second pass sends.
+            "@MainActor func pumpIbexCarrier(_ view: SessionView) -> Bool {\n  for _ in 0..<2 {\n    view.pumpAppModules()\n    _ = pumpQueries(view)\n  }\n  return false\n}\n"
         } else {
-            ""
-        };
-        out.push_str(&format!("@MainActor func pumpIbexCarrier(_ view: SessionView) -> Bool {{ {first}return pumpQueries(view) }}\n"));
+            "@MainActor func pumpIbexCarrier(_ view: SessionView) -> Bool { pumpQueries(view) }\n"
+        });
         return;
     }
     match (modules,js) {

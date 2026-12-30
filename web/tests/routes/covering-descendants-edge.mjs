@@ -213,8 +213,15 @@ const foldedLinks = readFileSync(new URL('./split-widths.contract', import.meta.
   .replace('text "Shelf"', 'link "Shelf" href="/shelf"')
   .replace('text "Book"', 'link "Book" href="/book"');
 
+const foldedEmpty = foldedLinks
+  .replace('split Home width=200 minWidth=350', 'split Home width=200 minWidth=350 empty=Nothing')
+  .replace('split Shelf width=200 minWidth=700', 'split Shelf width=200 minWidth=700 empty=Nothing')
+  .replace('  notfound', '      sheet "/sheet" modal Book render=build\n    note "/note" modal Book render=build\n  notfound')
+  .replace('component Missing:', 'component Nothing:\n  view:\n    text "Nothing"\ncomponent Missing:');
+
 export const coveringDescendantEdgeFixtures = [
   { id: 'folded-links', entries: ['/book'], source: foldedLinks },
+  { id: 'folded-empty', entries: ['/shelf', '/sheet', '/note'], source: foldedEmpty },
   { id: 'split-roots', entries: ['/item', '/form'], source: splitRoots },
   { id: 'resized-detail', entries: ['/item'], source: resizedDetail },
   { id: 'fixed-split-discrete', entries: ['/'], source: fixedSplitDiscreteSource },
@@ -303,6 +310,43 @@ export function coveringDescendantEdgeTests({
     }
   }
 
+  test('a list stays interactive on push and the measured detail keeps its style on update', async () => {
+    await observe('decl-split-discrete', 'release', '/', {
+      prepare: page => size(page, 1024),
+      check: async page => {
+        const changes = await page.evaluate(`(() => {
+          const list = ${node('home-btn')}.closest('[data-exact-visit]');
+          const observer = new MutationObserver(() => {});
+          observer.observe(list, { attributeFilter: ['inert'] });
+          ${node('push-detail')}.click();
+          const writes = observer.takeRecords().length;
+          observer.disconnect();
+          return [list.hasAttribute('data-route-list'), writes];
+        })()`);
+        assert.deepEqual(changes, [true, 0]);
+        await fixtureReady(page, 'push-detail', 'location.pathname==="/detail"');
+        await page.evaluate(settle);
+        const result = await page.evaluate(`(() => {
+          const pane = ${node('strip')}.closest('[data-route-top=true]');
+          const bump = () => ${node('home-btn')}.click();
+          bump();
+          bump();
+          const changed = getComputedStyle(pane).opacity;
+          bump();
+          const observer = new MutationObserver(() => {});
+          observer.observe(pane, { attributeFilter: ['style'] });
+          bump();
+          const writes = observer.takeRecords().length;
+          observer.disconnect();
+          pane.style.opacity = '0.25';
+          bump();
+          return [changed, writes, getComputedStyle(pane).opacity, ${node('home-hits')}.textContent];
+        })()`);
+        assert.deepEqual(result, ['0.5', 0, '1', '5']);
+      },
+    });
+  });
+
   for (const mode of modes) {
     test(`Tab skips the column behind a fold until it reopens (${mode})`, async () => {
       for (const cold of [true, false]) await observe('folded-links', mode, '/book', {
@@ -332,6 +376,34 @@ export function coveringDescendantEdgeTests({
             assert.deepEqual(nodes.filter(n => n.role.value === 'link').map(n => n.name.value).sort(), expected);
             if (cold) break;
           }
+        },
+      });
+    }, 180_000);
+
+    test(`a list and its empty detail each fill a side of the fold (${mode})`, async () => {
+      for (const path of ['/shelf', '/sheet', '/note']) for (const cold of [true, false]) await observe('folded-empty', mode, path, {
+        cold,
+        prepare: page => size(page, 900),
+        check: async page => {
+          const panes = () => page.evaluate(`['[data-route-col="0"]', '[data-route-col="1"][data-route-list]', '[data-route-split-empty]'].map(selector => {
+            const pane = document.querySelector(selector);
+            if (!pane) return null;
+            const {x, width} = pane.getBoundingClientRect();
+            return getComputedStyle(pane).visibility === 'visible' && getComputedStyle(pane).clipPath === 'none' ? [x, width] : null;
+          })`);
+          const folded = direction => page.evaluate(`document.documentElement.dir = '${direction}'`).then(() => page.evaluate(settle));
+          // The first of three columns is hidden. With one list on the stack it takes the first side.
+          const lists = pane => path === '/note' ? [pane, null] : [null, pane];
+          assert.deepEqual(await panes(), path === '/note' ? [[0, 200], null, [200, 700]] : [[0, 200], [200, 200], [400, 500]], path);
+          // The two sides differ in width, so that a pane on the wrong side shows.
+          await page.call('Emulation.setDeviceMetricsOverride', {
+            width: 900, height: 480, deviceScaleFactor: 1, mobile: true,
+            displayFeature: {orientation: 'vertical', offset: 400, maskLength: 20},
+          });
+          await folded('ltr');
+          assert.deepEqual(await panes(), [...lists([0, 400]), [420, 480]], `${path} folded`);
+          await folded('rtl');
+          assert.deepEqual(await panes(), [...lists([420, 480]), [0, 400]], `${path} folded, right to left`);
         },
       });
     }, 180_000);
@@ -381,12 +453,18 @@ export function coveringDescendantEdgeTests({
             displayFeature: {orientation: 'vertical', offset: 512, maskLength: 1},
           });
           await page.evaluate(settle);
-          assert.deepEqual((await read()).slice(1), [1024, 0, true], 'fold releases the saved offset');
+          const panes = async () => {
+            const list = await page.evaluate(`(({x, width}) => [x, width])(document.querySelector('[data-route-list]').getBoundingClientRect())`);
+            return [list, (await read()).slice(1)];
+          };
+          assert.deepEqual(await panes(), [[0, 512], [511, 513, true]], 'each pane fills its side of the fold under a sheet');
+          await visit(page, 'back', '/item');
+          assert.deepEqual(await panes(), [[0, 512], [511, 513, false]], 'each pane fills its side of the fold');
         },
       });
     }, 180_000);
 
-    test(`a compact primary defers binding updates until the split opens (${mode})`, async () => {
+    test(`a primary defers binding updates while it is hidden and takes them while it shows (${mode})`, async () => {
       await observe('resized-detail', mode, '/item', {
         prepare: page => size(page, 640),
         check: async page => {
@@ -401,9 +479,15 @@ export function coveringDescendantEdgeTests({
           await visit(page, 'sheet', '/sheet');
           await page.evaluate(`${node('bump')}.click()`);
           await fixtureReady(page, 'counter changed again', `${node('count')}.textContent === 'Count 2'`);
-          assert.equal(await label(), 'List 1');
-          await visit(page, 'back', '/item');
+          assert.equal(await label(), 'List 2', 'the list shows beside the sheet');
+          await size(page, 640);
+          await page.evaluate(settle);
+          await page.evaluate(`${node('bump')}.click()`);
+          await fixtureReady(page, 'counter changed under the sheet', `${node('count')}.textContent === 'Count 3'`);
           assert.equal(await label(), 'List 2');
+          await size(page, 1024);
+          await page.evaluate(settle);
+          assert.equal(await label(), 'List 3');
         },
       });
     }, 180_000);

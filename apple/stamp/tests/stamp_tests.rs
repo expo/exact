@@ -35,6 +35,8 @@ mod info_keys;
 mod materials;
 #[path = "stamp_tests/module_link.rs"]
 mod module_link;
+#[path = "stamp_tests/music.rs"]
+mod music;
 #[path = "stamp_tests/popovers.rs"]
 mod popovers;
 #[path = "stamp_tests/rotation.rs"]
@@ -164,13 +166,17 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
                 .then(|| exact_apple_stamp::manifest_impact::CORE_ADMISSION_DIGEST.to_string()),
             materials: false,
             scroll_policy: false,
+            split_presenter: false,
             view_margins: false,
             system_bars: false,
             clipboard_writer: false,
             clipboard_pictures: false,
             show_picker: false,
+            date_metrics: false,
             url_results: false,
             scroll_phase_and_flash: false,
+            vertical_text: false,
+            vertical_selection: false,
             gesture_bridge: false,
             svg_vectors: false,
             images: false,
@@ -381,36 +387,6 @@ fn seeded_native_blockers_and_raw_entitlements_refused() {
 }
 
 #[test]
-fn only_a_date_button_needs_a_date_snapshot() {
-    let app = TempDir::new().unwrap();
-    write_hello_app(
-        app.path(),
-        serde_json::json!({"name":"Hello","app":{"id":"com.exact.hello","name":"Hello"}}),
-    );
-    let host = HostPackManifest::default_for(SdkTarget::Device);
-    for (attributes, needs_metrics) in [
-        (r#"type="date""#, true),
-        (r#"type="date" multiple=true"#, false),
-        (r#"type="time""#, false),
-    ] {
-        fs::write(
-            app.path().join("app.contract"),
-            format!("component App:\n  view:\n    input {attributes} aria-label=\"When\"\n"),
-        )
-        .unwrap();
-        let report = classify_template(app.path(), SdkTarget::Device, &host);
-        assert_eq!(
-            report
-                .native_reasons
-                .iter()
-                .any(|r| r.kind == "date_metrics_required"),
-            needs_metrics,
-            "{attributes}"
-        );
-    }
-}
-
-#[test]
 fn settings_need_the_typescript_runtime_only_beside_app_ts() {
     let app = TempDir::new().unwrap();
     write_hello_app(
@@ -528,76 +504,8 @@ fn classify_template(
     .unwrap()
 }
 
-#[test]
-fn loaded_scroll_policies_require_a_capable_template() {
-    let app = TempDir::new().unwrap();
-    write_hello_app(
-        app.path(),
-        serde_json::json!({"app":{"id":"com.example.ports","name":"Ports"}}),
-    );
-    let scroll = "scroll_policy";
-    let margins = "view_margins";
-    let bars = "system_bars";
-    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
-        let current = HostPackManifest::default_for(sdk);
-        for missing in [None, Some(scroll), Some(margins), Some(bars)] {
-            let mut data = serde_json::to_value(&current).unwrap();
-            if let Some(key) = missing {
-                data["hosts"][0].as_object_mut().unwrap().remove(key);
-            }
-            let manifest = &serde_json::from_value(data).unwrap();
-            for (required, declaration) in [
-                ("", ""),
-                ("", r#"status-bar-animation="fade""#),
-                (bars, r#"status-bar-style="auto""#),
-                (bars, "system-bars-hidden=false"),
-                (bars, r#"-exact-defer-system-gestures="bottom""#),
-                (scroll, r#"-exact-scroll-content-inset="12px 0 -3px""#),
-                (scroll, r#"-exact-scroll-inset-adjustment="never""#),
-                (scroll, r#"-exact-scroll-indicator-adjustment="none""#),
-                (
-                    scroll,
-                    r#"-exact-scroll-vertical-indicator-insets="1px 2px""#,
-                ),
-                (
-                    scroll,
-                    r#"-exact-scroll-horizontal-indicator-insets="3px 4px""#,
-                ),
-                (margins, r#"-exact-layout-margins="12""#),
-                (margins, r#"-exact-directional-layout-margins="0 30 0 5""#),
-                (
-                    margins,
-                    r#"-exact-preserves-superview-layout-margins="true""#,
-                ),
-                (
-                    margins,
-                    r#"-exact-insets-layout-margins-from-safe-area="false""#,
-                ),
-                (
-                    margins,
-                    r#"-exact-respects-system-minimum-layout-margins="false""#,
-                ),
-            ] {
-                let source = format!("component App\n  view\n    scroll height=200 {declaration}\n      text \"Row\"\n");
-                fs::write(app.path().join("app.contract"), source).unwrap();
-                let result = classify_template(app.path(), sdk, manifest);
-                let accepted = missing != Some(required);
-                assert_eq!(
-                    result.stampable, accepted,
-                    "{sdk:?} {declaration} {:?}",
-                    result.native_reasons
-                );
-                assert_eq!(
-                    result
-                        .native_reasons
-                        .iter()
-                        .any(|r| r.kind == format!("{required}_unlinked")),
-                    !accepted
-                );
-            }
-        }
-    }
-}
+#[path = "stamp_tests/layout.rs"]
+mod layout;
 
 #[test]
 fn development_hosts_refuse_unlinked_features() {
@@ -610,15 +518,48 @@ fn development_hosts_refuse_unlinked_features() {
         let manifest = HostPackManifest::default_for(sdk);
         fs::write(
             app.path().join("app.contract"),
-            include_str!("../../../host/linux/tests/split.contract"),
-        )
-        .unwrap();
-        let split = classify_template(app.path(), sdk, &manifest);
-        assert!(!split.stampable, "{sdk:?}");
-        assert!(split
-            .native_reasons
-            .iter()
-            .any(|r| r.kind == "split_reader_unlinked" && r.detail.contains("splitCollapsed")));
+            "component App:\n  view:\n    template id=\"report\" width=360:\n      text \"Today\"\n",
+        ).unwrap();
+        let report = classify_template(app.path(), sdk, &manifest);
+        assert!(!report.stampable && report.native_reasons.iter().any(|r|
+            r.kind == "share_template_unlinked" && r.detail.contains("standalone")
+        ), "{sdk:?} {:?}", report.native_reasons);
+        let split = r#"routes nav:
+  library "/" split Library:
+    deck "/deck" Deck
+component App:
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      outlet
+component Library:
+  view:
+    column navigationScroll="decks":
+      list id="decks" listStyle="sidebar":
+        section:
+          link "Study" href="/deck"
+component Deck:
+  view:
+    text "Study"
+"#;
+        for (style, allowed) in [("sidebar", false), ("inset-grouped", true)] {
+            fs::write(
+                app.path().join("app.contract"),
+                split.replace("sidebar", style),
+            )
+            .unwrap();
+            let result = classify_template(app.path(), sdk, &manifest);
+            assert_eq!(
+                result.stampable, allowed,
+                "{sdk:?} {:?}",
+                result.native_reasons
+            );
+            if !allowed {
+                assert!(result
+                    .native_reasons
+                    .iter()
+                    .any(|r| r.kind == "sidebar_unlinked" && r.detail.contains("standalone")));
+            }
+        }
         for (start, extra, refusal) in [
             ("start", "", None),
             ("end", "", Some("list_placement_unlinked")),
@@ -668,6 +609,16 @@ fn development_hosts_refuse_unlinked_features() {
         for (command, event, refusal) in [
             ("fastSeek(\"clip\", 3)", "", Some("video_seek_unlinked")),
             ("paused = true", "pause=back", Some("video_events_unlinked")),
+            (
+                "paused = true",
+                r#"poster="assets/cover.jpg""#,
+                Some("video_poster_unlinked"),
+            ),
+            (
+                "paused = true",
+                r#"-exact-video-start="best""#,
+                Some("video_start_unlinked"),
+            ),
             ("paused = true", "startTime=2", Some("video_part_unlinked")),
             ("paused = true", "endTime=2", Some("video_part_unlinked")),
             (
@@ -1343,46 +1294,4 @@ fn a_package_of_another_platform_leaves_the_template_unchanged() {
     assert_eq!(inspect().native_reasons, before.native_reasons);
     write("copy.ios.contract", web);
     assert_ne!(inspect().native_reasons, before.native_reasons);
-}
-
-#[test]
-fn seeded_shared_hosts_require_a_standalone_link_for_geometry_events() {
-    let app = TempDir::new().unwrap();
-    write_hello_app(
-        app.path(),
-        serde_json::json!({"app":{"id":"com.example.rows","name":"Rows"}}),
-    );
-    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
-        let manifest = HostPackManifest::default_for(sdk);
-        for (binding, observed) in [
-            ("", false),
-            ("intersect=seen", true),
-            ("resize=sized", true),
-            ("truncationchange=clipped", true),
-        ] {
-            let source = format!(
-                r#"component App:
-  state visible = false
-  action seen(e: IntersectionObserverEntry):
-    visible = e.isIntersecting
-  action sized(width: number, height: number):
-    visible = width > 0
-  action clipped(truncated: bool):
-    visible = !truncated
-  view:
-    text "Row" height=40 {binding}
-"#
-            );
-            fs::write(app.path().join("app.contract"), source).unwrap();
-            let result = classify_template(app.path(), sdk, &manifest);
-            assert_eq!(result.stampable, !observed, "{:?}", result.native_reasons);
-            assert_eq!(
-                result
-                    .native_reasons
-                    .iter()
-                    .any(|r| r.kind == "geometry_unlinked"),
-                observed
-            );
-        }
-    }
 }

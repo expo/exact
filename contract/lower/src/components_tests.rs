@@ -1419,6 +1419,22 @@ component Icon(tint: string):
 }
 
 #[test]
+fn literal_helper_calls_keep_only_the_chosen_text() {
+    let source = r#"fn label(n: number) -> string = n < 0 ? "Below" : "Above"
+component App:
+  view:
+    text label(-2)
+"#;
+    let (plan, _) = lower_with_census(source, None, crate::ComponentTier::Inline, false);
+    let labels: Vec<_> = plan
+        .strings
+        .iter()
+        .filter(|s| matches!(*s, "Below" | "Above"))
+        .collect();
+    assert_eq!(labels, ["Below"]);
+}
+
+#[test]
 fn settled_grouped_labels_keep_the_else_text() {
     for (condition, written) in [
         ("flag", "false"),
@@ -1465,3 +1481,9 @@ component Labels(flag: bool, enabled: bool, name: string):
         }
     }
 }
+
+#[path = "components_forwarded.rs"]
+mod forwarded_actions;
+
+#[path = "components_sizes.rs"]
+mod sizes;

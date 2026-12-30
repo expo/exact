@@ -107,6 +107,9 @@ as soon as the new request starts.
 
 ## Wait for a live read
 
+For a read that is declared `live` in an `api` block, [Show a change before the server has it](../../../../docs/site/pages/contract.md#show-a-change-before-the-server-has-it)
+needs no revision. The rest of this section is for a stream or an observed list.
+
 For an observed list, keep the existing subscription. A successful write
 can arrive before or after the observation. `current(page)` checks the
 request arguments. To tell which writes the rows include, advance a counter

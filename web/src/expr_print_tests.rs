@@ -2,14 +2,32 @@ use super::*;
 
 #[test]
 fn short_circuit_chains_print_each_operand_once() {
+    assert_eq!(conditional("ready", "true", "false"), "ready");
+    assert_eq!(conditional("ready", "allow", "false"), "(ready&&allow)");
+    assert_eq!(conditional("ready", "true", "allow"), "(ready||allow)");
     let mut js = "(start)".to_owned();
     for _ in 0..6 {
-        js = conditional(&format!("(!{js})"), "allow", &js);
         js = conditional(&js, "ready", &js);
+        js = conditional(&format!("(!{js})"), "allow", &js);
     }
     assert_eq!(js.matches("start").count(), 1);
     assert_eq!(js.matches("||").count(), 6);
     assert_eq!(js.matches("&&").count(), 6);
+}
+
+#[test]
+fn mutation_pages_compare_lengths_directly_and_lists_by_value() {
+    let source = include_str!("../../apps/web-fixture/requests/scalar.contract").replace(
+        "  action save:",
+        r#"  derive unchanged = answers == [Answer(title="First")]
+  derive ready = answers.length != 0
+  action save:"#,
+    );
+    let compiled = contract::compile(&source).unwrap();
+    let plan = Plan::new(&compiled);
+    let read = |i: usize| crate::expr::expr(&plan, plan.derives[i].body).unwrap();
+    assert!(read(0).contains("equal("));
+    assert!(read(1).contains("!=="));
 }
 
 #[test]
@@ -30,6 +48,51 @@ fn badge_ink_tests_presence_without_structural_equality() {
     assert!(html.contains("color-scheme:light;"));
     assert!(!html.contains("color-scheme:dark;"));
     assert!(!html.contains("const equal="));
+}
+
+#[test]
+fn bounded_lists_count_each_occurrence_in_utf8_bytes() {
+    let chunk = Value::str(&"é".repeat(32_768));
+    let mut list = vec![
+        Entry {
+            value: Some(chunk),
+            ..Default::default()
+        };
+        (MAX_VALUE_BYTES / 65_536) as usize
+    ];
+    assert!(bounded_list(&list));
+    list.push(known(Value::str("x")).unwrap());
+    assert!(!bounded_list(&list));
+    list[0].value = None;
+    assert!(!bounded_list(&list));
+    list[0].value = Some(Value::Option(None));
+    assert!(!bounded_list(&list));
+}
+
+#[test]
+fn joining_a_literal_list_checks_the_result_and_keeps_dynamic_list_checks() {
+    let compiled = contract::compile(
+        r#"component App:
+  state result = ""
+  action update(v: string):
+    let label = ["茶", "柿"].join(v)
+    result = [label, v].join("/")
+  view:
+    main:
+      input input=update aria-label="Separator"
+      text result
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let scope = Scope {
+        turns: true,
+        ..Scope::default()
+    };
+    let js = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    assert!(js.contains(r#"$checkedJoin(["茶","柿"],"#), "{js}");
+    assert_eq!(js.matches("$checkedJoin(").count(), 2, "{js}");
+    assert_eq!(js.matches("$checkedList(").count(), 1, "{js}");
 }
 
 #[test]
@@ -95,4 +158,162 @@ for (const [s0, first, rest, count, label, picked] of [
 }}"#
     );
     crate::tests::run_js(&probe);
+}
+
+#[test]
+fn large_statement_arms_keep_the_turn_and_the_join() {
+    let text = "x".repeat(16 * 1024);
+    let compiled = contract::compile(&format!(
+        r#"component App:
+  state take = false
+  state label = ""
+  state end = ""
+  state count = 0
+  action pick:
+    let first = label
+    count = count + 1
+    if take:
+      if take:
+        label = first + "{text}"
+    else:
+      label = "skip"
+    end = take ? "yes" : first + "{text}"
+  view:
+    button press=pick:
+      text `${{label}}${{end}}${{count}}`
+"#
+    ))
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    let action = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    assert_eq!(action.matches("const $arm=").count(), 1);
+    assert!(!action.contains("else{}"));
+    crate::tests::run_js(&format!(
+        r#"const finite = n => n, s1 = "first", s3 = 4, text = s1 + "x".repeat(16384);
+for (const s0 of [false, true]) {{
+    const writes = [], write = (slot, value) => writes.push([slot, value]);
+    const run = $concat => {{ {action} }};
+    try {{
+        run(() => {{ throw Error("refused"); }});
+        throw Error("missing refusal");
+    }} catch (e) {{
+        if (e.message !== "refused" || writes.length) throw e;
+    }}
+    run((a, b) => a + b);
+    const expected = [[3, 5], [1, s0 ? text : "skip"], [2, s0 ? "yes" : text]];
+    if (JSON.stringify(writes) !== JSON.stringify(expected)) throw Error("wrong writes");
+}}"#
+    ));
+}
+
+#[test]
+fn an_actions_arguments_are_bound_in_one_declaration() {
+    let html = crate::expr_tests::build(
+        r#"source save() -> string:
+  url "https://expr.example/save"
+  method "POST"
+component App:
+  state first = "a"
+  state seen = ""
+  derive joined = first + "!"
+  mutation saved as shape string
+  action edit(value: string):
+    first = value
+  action pick(left: string, right: string):
+    seen = left + right
+  action submit:
+    send saved = save()
+  view:
+    column:
+      input value=first input=edit aria-label="First"
+      button "Pick" press=pick(first, joined)
+      button "Save" press=submit
+      text seen
+"#,
+    )
+    .unwrap();
+    let values = html
+        .split("const p0=")
+        .skip(1)
+        .filter_map(|rest| rest.split_once(';'))
+        .map(|(values, _)| values)
+        .find(|values| values.contains(",p1="))
+        .expect("both arguments in one declaration");
+    assert!(!values.contains("=>"), "{values}");
+}
+
+#[test]
+fn a_checked_choice_runs_only_the_selected_initializer_before_writing() {
+    let compiled = contract::compile(
+        r#"component App:
+  state name = "item"
+  state first = true
+  action pick:
+    name = first ? name + "!" : (name + "?").trim()
+  view:
+    button press=pick:
+      text name
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    let pick = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    assert_eq!(pick.matches("var ").count(), 1, "{pick}");
+    crate::tests::run_js(&format!(
+        r#"for (const s1 of [true, false]) {{
+    const s0 = " item", trace = [];
+    const $concat = (a,b) => {{ trace.push(b); return a+b; }};
+    const write = (id, value) => trace.push(value);
+    {pick}
+    if (trace.join() !== (s1 ? "!, item!" : "?,item?")) throw Error(trace);
+}}"#
+    ));
+}
+
+#[test]
+fn nested_choices_keep_their_results_until_the_writes_run() {
+    let compiled = contract::compile(
+        r#"component App:
+  state price = 12
+  state total = 0
+  state first = true
+  state second = false
+  state label = ""
+  action adjust:
+    let old = price
+    price = first ? (second ? old / 3 : old / 6) : old / 2
+    total = second ? old / 4 : (first ? old / 3 : old / 6)
+    label = label + "!"
+  view:
+    button press=adjust:
+      text `${price}:${total}:${label}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    let body = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    // Each choice declares its result in both arms. The label takes one more name.
+    assert_eq!(body.matches("var ").count(), 5, "{body}");
+    crate::tests::run_js(&format!(
+        r#"const s0 = 12, s4 = "", finite = x => x;
+for (const s2 of [true, false]) for (const s3 of [true, false]) {{
+    const writes = [], write = (slot, value) => writes.push([slot, value]);
+    const run = $concat => {{ {body} }};
+    try {{
+        run(() => {{ throw Error("stop"); }});
+        throw Error("missing refusal");
+    }} catch (e) {{
+        if (e.message !== "stop" || writes.length) throw e;
+    }}
+    run((a,b) => a+b);
+    const expected = [[0, s2 ? (s3 ? 4 : 2) : 6], [1, s3 ? 3 : (s2 ? 4 : 2)], [4, "!"]];
+    if (JSON.stringify(writes) !== JSON.stringify(expected)) throw Error(writes);
+}}"#
+    ));
 }

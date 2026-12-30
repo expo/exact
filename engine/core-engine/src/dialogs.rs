@@ -2,6 +2,15 @@
 //! Compiled only under `#[cfg(all(exact_native, not(exact_core_no_std)))]`.
 use super::*;
 
+/// Hosts with modal panel reporting distinguish the two ways a panel can open.
+/// Native alerts keep their own dismissal policy even with a popover attribute.
+fn is_panel(scene: &exact_scene::Snapshot, node: Node) -> bool {
+    cfg!(any(
+        exact_popovers,
+        all(exact_android_canvas, exact_dialogs, not(exact_core_product))
+    )) && matches!(scene.row::<exact_scene::Dialog>(node), Some((d, _)) if d.kind == 3)
+}
+
 #[cfg(exact_invokers)]
 pub(super) struct Opener {
     source: (u32, u32),
@@ -135,8 +144,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return;
         };
         let commands = session.drain_command_overloads(|name, argc| {
-            matches!(name, "showModal" | "showPopover" | "hidePopover")
-                || (name == "close" && argc != 0)
+            matches!(
+                name,
+                "showModal" | "showPopover" | "togglePopover" | "hidePopover"
+            ) || (name == "close" && argc != 0)
         });
         if commands.is_empty() {
             return;
@@ -151,21 +162,50 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let row = || reader.get(slot).map(|row| row.mount_generation);
             Some((target.node, style.list_generation(slot).or_else(row)?))
         };
-        use DialogAction::{Close, Hide, Show, ShowModal};
+        use DialogAction::{Close, Hide, Show, ShowModal, Toggle};
         let parsed = commands.into_iter().filter_map(|(name, args)| {
+            #[cfg(any(not(exact_core_product), exact_popover_rect))]
+            let (args, source_rect) = match args.as_slice() {
+                [start, end, _, _] if name == "showPopover" => (
+                    &args[2..],
+                    Some(PopoverTarget::selection(
+                        start.as_number()?,
+                        end.as_number()?,
+                    )),
+                ),
+                [exact_plan::Value::Record(rect), _, _]
+                    if matches!(name.as_str(), "showPopover" | "togglePopover") =>
+                {
+                    let mut bits = [0; 4];
+                    for (i, side) in bits.iter_mut().enumerate() {
+                        *side = rect.get(i)?.as_number()?.to_bits();
+                    }
+                    // Reserve the range tag even for a computed, invalid DOMRect.
+                    if bits[2] == f64::NEG_INFINITY.to_bits() {
+                        bits = [0; 4];
+                    }
+                    (&args[1..], Some(bits))
+                }
+                args => (args, None),
+            };
             let (target, generation) = resolve(args.first()?)?;
             let action = match name.as_str() {
                 "showModal" => ShowModal,
                 "showPopover" => Show,
+                "togglePopover" => Toggle,
                 "hidePopover" => Hide,
                 _ => Close,
             };
             let source = match (action, args.get(1)) {
-                (Show, Some(arg)) if arg.as_str().is_some() => Some(resolve(arg)?),
+                (Show | Toggle, Some(arg)) if arg.as_str().is_some() => Some(resolve(arg)?),
                 _ => None,
             };
-            let popover =
-                matches!(action, Show | Hide).then_some(PopoverTarget { generation, source });
+            let popover = matches!(action, Show | Hide | Toggle).then_some(PopoverTarget {
+                generation,
+                source,
+                #[cfg(any(not(exact_core_product), exact_popover_rect))]
+                source_rect,
+            });
             Some(DialogCommand {
                 target,
                 action,
@@ -238,6 +278,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         popover: (!is(ShowModal)).then_some(PopoverTarget {
                             generation: target.node.generation,
                             source: Some(source),
+                            #[cfg(any(not(exact_core_product), exact_popover_rect))]
+                            source_rect: None,
                         }),
                     },
                 );
@@ -258,7 +300,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let is_sheet = |id| {
             cfg!(exact_host_appkit)
-                && matches!(scene.row::<exact_scene::Dialog>(id), Some((r, _)) if r.kind == 1)
+                && matches!(scene.row::<exact_scene::Dialog>(id), Some((r, _)) if matches!(r.kind, 1 | 3))
         };
         let mut bound = Vec::new();
         // An opening that a later one replaces in the same batch is never sent. Its `close`
@@ -273,17 +315,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let openings = dialogs.pending.iter().filter(modal).map(|c| c.target);
             shows.extend(openings.filter(|node| bound.contains(node)));
         }
-        let presented = self.view.dialogs.presented.iter().copied();
-        let popovers: Vec<_> = presented.filter(|&id| self.is_open_popover(id)).collect();
         let dialogs = &mut self.view.dialogs;
         let turnovers = &mut dialogs.turnovers;
         turnovers.retain(|(node, _)| bound.contains(node));
         // Only the host can tell whether a named anchor is visible and attached.
         // Keep a distinct fallback until a window show or a confirmed presentation.
-        let mut open: Vec<_> = dialogs.presented.iter().map(|&id| (id, None)).collect();
+        let mut open: Vec<_> = dialogs
+            .presented
+            .iter()
+            .map(|&id| (id, None, None))
+            .collect();
         // A close also withdraws an opening that the host still holds back.
         let waiting = turnovers.iter().filter(|(_, t)| *t == Turnover::Opening);
-        open.extend(waiting.map(|&(id, _)| (id, None)));
+        open.extend(waiting.map(|&(id, _)| (id, None, Some(true))));
         dialogs.pending.retain(|command| {
             let id = command.target;
             let dead = |p: PopoverTarget| !live((id, p.generation)) || !p.source.is_none_or(live);
@@ -298,12 +342,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                 }
             }
-            // The host leaves the popover open, so nothing closes for the rules below.
-            if command.action == Close && popovers.contains(&id) {
-                return false;
-            }
             let source = command.popover.and_then(|p| p.source);
-            let pos = open.iter().position(|&(node, _)| node == id);
+            let pos = open.iter().position(|&(node, ..)| node == id);
+            // A preceding command can reopen the same node in the other mode.
+            if let Some(i) = pos.filter(|_| is_panel(scene, id)) {
+                let modal = open[i].2.unwrap_or_else(|| scene.modal_dialog(id));
+                if modal && command.popover.is_some() || !modal && command.action == Close {
+                    return false;
+                }
+            }
             let closing = turnovers.contains(&(id, Turnover::Closing));
             match (command.action, pos) {
                 (DialogAction::ShowModal, _)
@@ -321,9 +368,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             match (command.action, pos) {
                 (Close, None) if closing || is_search(id) => {}
                 (Close | Hide, None) => return false,
+                (DialogAction::Toggle, Some(i)) => _ = open.remove(i),
+                #[cfg(any(not(exact_core_product), exact_popover_rect))]
+                (Show, Some(i)) if command.popover.is_some_and(|p| p.source_rect.is_some()) => {
+                    open[i].1 = source
+                }
                 (Show, Some(i)) if open[i].1.is_none() || open[i].1 == source => return false,
                 (Show, Some(i)) => open[i].1 = source,
-                (_, None) => open.push((id, source)),
+                (_, None) => {
+                    open.push((id, source, Some(command.action == DialogAction::ShowModal)))
+                }
                 // AppKit dismisses every presentation above a closing sheet.
                 (Close, Some(i)) if is_sheet(id) => open.truncate(i),
                 (Close | Hide, Some(i)) => _ = open.remove(i),
@@ -514,19 +568,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .any(|&(id, modal)| self.dialog_can_open(id, false, modal))
     }
 
-    /// Whether the Android host presents this open dialog as a popover. HTML sends a popover no
-    /// `cancel`, and `close()` leaves it open.
     pub(super) fn is_open_popover(&self, node: Node) -> bool {
-        // A build without popovers does not report which panels are modal.
-        let reported = cfg!(all(
-            exact_android_canvas,
-            exact_dialogs,
-            any(exact_popovers, not(exact_core_product))
-        ));
         let scene = self.view.scene.snapshot();
-        reported
-            && matches!(scene.row::<exact_scene::Dialog>(node), Some((d, _)) if d.kind == 3)
-            && !scene.modal_dialog(node)
+        is_panel(scene, node) && !scene.modal_dialog(node)
     }
 
     /// Whether an item opens the dialog (LLP 1259.003).

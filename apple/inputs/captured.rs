@@ -635,7 +635,10 @@ macro_rules! host_entries {
     }
 }
 
-#[cfg(all(not(exact_apple_canvas), any(exact_core_product, test)))]
+#[cfg(all(
+    not(exact_apple_canvas),
+    any(exact_core_product, all(exact_native, test))
+))]
 pub(crate) fn prepare_window(
     engine: exact_apple_session::CoreEngine,
     initial: Option<&str>,

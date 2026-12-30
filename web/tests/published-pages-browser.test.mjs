@@ -1,6 +1,7 @@
 import {expect, test} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {foreignForms} from './support/foreign-forms.mjs';
 import {doubled, heading, press, prose, publishedPages, requested, rows, sections, tabbed} from './support/published-pages.mjs';
 
 const {publish, published, holdScripts, newPage} = publishedPages();
@@ -930,17 +931,29 @@ component Detail:
 
 const storefront = readFileSync(join(import.meta.dir, 'fixtures/storefront/app.contract'), 'utf8');
 for (const path of ['/', '/order']) {
-  published(`a form can post before the first action on ${path}`, 'post-form', storefront, path, async page => {
-    const posted = page.waitForRequest(request => request.method() === 'POST');
-    await page.evaluate(() => {
-      const form = document.createElement('form');
-      form.action = '/catering';
-      form.innerHTML = '<button formmethod="post" name="order" value="one">Send</button>';
-      document.body.append(form);
+  published(`a press posts a form of another script before the first action on ${path}`, 'post-foreign-form',
+    storefront, path, async page => {
+      const address = page.url();
+      for (const {press, markup} of foreignForms) {
+        await page.goto(address);
+        const posts = [], posted = page.waitForRequest(request => request.method() === 'POST');
+        page.on('request', request => request.method() === 'POST' && posts.push(request.postData()));
+        await page.evaluate(markup => document.body.insertAdjacentHTML('beforeend', markup), markup);
+        await page.getByText(press, {exact: press === 'Send'}).click({position: {x: 2, y: 2}});
+        await posted;
+        await page.waitForLoadState();
+        expect(posts, markup).toEqual(['order=one']);
+        page.removeAllListeners('request');
+      }
     });
-    await page.getByRole('button', {name: 'Send', exact: true}).click();
-    expect((await posted).postData()).toBe('order=one');
-  });
+  published(`a form that names the GET method opens its address before the first action on ${path}`, 'get-form',
+    storefront, path, async page => {
+      await page.evaluate(() => document.body.insertAdjacentHTML('beforeend',
+        '<form action="/catering" method="get"><button>Send</button></form>'));
+      await page.getByRole('button', {name: 'Send', exact: true}).click({noWaitAfter: true});
+      await page.getByText('Catering Packages', {exact: true}).waitFor();
+      expect(new URL(page.url()).pathname).toBe('/catering');
+    });
   published(`Enter in a field can post through a button before the first action on ${path}`, 'post-field-form',
     storefront, path, async page => {
       const requests = [], posted = page.waitForRequest(request => request.method() === 'POST');

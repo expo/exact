@@ -88,7 +88,7 @@ fn commands(view: &ViewDecl) -> Result<Commands, String> {
             .push_str("fn command(&mut self, command: Command);\n");
     }
     out.dispatch = format!(
-        r#"fn dispatch(&mut self, name: &str, fields: &super::Fields) -> Result<super::Json, String> {{
+        r#"fn dispatch(&mut self, name: &str, fields: &super::_Fields) -> Result<super::Json, String> {{
             Ok(match name {{
                 {cases}
                 _ => return Err("invalid Linux view command".into()),
@@ -246,7 +246,7 @@ pub(super) fn operations(
         .operations
         .iter()
         .partition(|op| op.affinity == ExecutionAffinity::Pool);
-    service::operations(HOST, &schema.enums, &pool, streams, out)?;
+    service::operations(HOST, &schema.enums, &pool, streams, &[], out)?;
     let presenter = if main.is_empty() {
         "None"
     } else {
@@ -256,7 +256,7 @@ pub(super) fn operations(
             signature(out, op, access)?;
         }
         let fields = service::fields_parameter(&main);
-        writeln!(out, "}}\nfn present(session:&str,method:&str,{fields}:&Fields) -> Result<exact_linux::desktop::editor::Action,String> {{\nmatch method {{").unwrap();
+        writeln!(out, "}}\nfn present(session:&str,method:&str,{fields}:&_Fields) -> Result<exact_linux::desktop::editor::Action,String> {{\nmatch method {{").unwrap();
         for op in main {
             service::arguments(HOST, &schema.enums, out, op)?;
             writeln!(

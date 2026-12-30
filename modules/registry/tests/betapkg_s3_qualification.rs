@@ -48,7 +48,7 @@ struct BetaSlice3Spec {
     web_declared_refusal: Option<&'static str>,
 }
 
-const MEDIA_WEB_REFUSAL: &str = "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web.";
+const MEDIA_WEB_REFUSAL: &str = "Use startVideoRecording and stopVideoRecording on iOS, macOS or Android. Use setVideoRecordingMuted on iOS or macOS. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web.";
 
 const SLICE3_SPECS: &[BetaSlice3Spec] = &[
     BetaSlice3Spec {
@@ -102,10 +102,10 @@ const SLICE3_SPECS: &[BetaSlice3Spec] = &[
         slice: "google",
         swift_protocol: Some("ExactSignInGoogleSlice"),
         kotlin_package: "exact.modules.exact_sign_in",
-        kotlin_interface: Some("ExactSignInGoogleSlice"),
+        kotlin_interface: None,
         rust_native_rel: "src/native.rs",
         swift_rel: Some("swift/ExactSignInGoogle.swift"),
-        kotlin_rel: Some("android/ExactSignIn.kt"),
+        kotlin_rel: Some("android/GoogleSignIn.kt"),
         web_rel: Some("web/google.mjs"),
         web_test_rel: "web/sign-in.test.mjs",
         web_forbidden_symbol: Some("signInWithApple"),

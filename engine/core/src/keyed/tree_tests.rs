@@ -415,6 +415,10 @@ fn check_declared_order(count: usize) {
             Ok(p)
         })
         .unwrap();
+    let KeyedRows::Small(rows) = &s.collection(parent).unwrap().rows else {
+        panic!("short list mounted as a directory")
+    };
+    assert_eq!(rows.capacity(), count);
     let held = s.reader();
     let a = held.child_order(parent).get(0).unwrap();
     let b = held.child_order(parent).get(1);

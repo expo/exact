@@ -151,6 +151,32 @@ pub(super) struct CollectionCalls<C> {
     next: u64,
 }
 
+/// A text that an action copies.
+#[cfg(all(feature = "origin", feature = "clipboard", feature = "clipboard-read"))]
+pub(super) type Copied = exact_core_engine::ClipboardWrite;
+#[cfg(all(
+    feature = "origin",
+    feature = "providers",
+    not(all(feature = "clipboard", feature = "clipboard-read"))
+))]
+pub(super) type Copied = String;
+
+/// Take the texts that the actions of `engine` copied.
+#[cfg(all(feature = "origin", feature = "providers"))]
+#[cfg_attr(not(feature = "clipboard"), allow(unused_variables))]
+pub(super) fn copied(engine: &mut exact_engine_origin::Collecting) -> Vec<Copied> {
+    #[cfg(all(feature = "clipboard", feature = "clipboard-read"))]
+    return engine.take_ordered_clipboard_writes();
+    #[cfg(all(feature = "clipboard", not(feature = "clipboard-read")))]
+    {
+        let mut texts = Vec::new();
+        engine.take_clipboard_writes(|text| texts.push(text.to_owned()));
+        texts
+    }
+    #[cfg(not(feature = "clipboard"))]
+    Vec::new()
+}
+
 #[cfg(feature = "origin")]
 impl<C: Clone> CollectionCalls<C> {
     #[cfg(feature = "providers")]
@@ -193,17 +219,18 @@ impl<C: Clone> CollectionCalls<C> {
     }
 
     /// Only a call that `kind` says is a mutation's can send requests, and only one that a press
-    /// has `activated` can read the clipboard.
+    /// has `activated` can use the clipboard.
     pub(super) fn dispatch(
         &mut self,
         calls: Vec<exact_engine_api::Call<C>>,
-        activated: bool,
+        activated: impl Fn(&C) -> bool,
         kind: impl Fn(&C) -> Option<exact_engine_api::Kind>,
     ) {
         for call in calls {
             let id = self.next;
             self.next = id.checked_add(1).expect("application call id exhausted");
             let kind = kind(&call.capability);
+            let activated = activated(&call.capability);
             self.pending.insert(id, call.capability);
             let answer = Answer::to(id, self.replies.clone());
             #[cfg(feature = "script-worker")]
@@ -248,8 +275,35 @@ impl<C: Clone> CollectionCalls<C> {
         }
     }
 
+    /// Send `calls` with the texts that their actions copy between them. Only `activated` calls
+    /// can use the clipboard.
+    #[cfg(feature = "providers")]
+    #[cfg_attr(not(feature = "clipboard"), allow(unused_variables))]
+    #[cfg_attr(
+        not(all(feature = "clipboard", feature = "clipboard-read")),
+        allow(unused_mut)
+    )]
+    pub(super) fn send(
+        &mut self,
+        copied: Vec<Copied>,
+        mut calls: Vec<exact_engine_api::Call<C>>,
+        activated: impl Fn(&C) -> bool + Copy,
+        kind: impl Fn(&C) -> Option<exact_engine_api::Kind> + Copy,
+    ) {
+        #[cfg(feature = "clipboard")]
+        for text in copied {
+            #[cfg(feature = "clipboard-read")]
+            let text = {
+                self.dispatch(text.take_earlier(&mut calls), activated, kind);
+                text.text
+            };
+            self.write_text(&text);
+        }
+        self.dispatch(calls, activated, kind);
+    }
+
     #[cfg(feature = "clipboard")]
-    pub(super) fn write_text(&self, text: &str) {
+    fn write_text(&self, text: &str) {
         match &self.worker {
             Destination::Linked(services) => crate::Calls::write_text(&**services, text),
             #[cfg(feature = "script")]

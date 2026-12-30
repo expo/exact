@@ -389,6 +389,11 @@ mod launch_link;
 
 #[test]
 fn carrier_close_and_url_validation() {
+    carrier_probe(false);
+    carrier_probe(true);
+}
+
+fn carrier_probe(data_only: bool) {
     use std::io::Read;
     use std::net::TcpListener;
     use std::sync::{
@@ -690,6 +695,7 @@ for told in [false, true] {{
     c.close()
 }}
 
+#if !CARRIER_DATA_ONLY
 // A picture is identified once, even when a later chunk crosses the ceiling.
 probe_reset()
 do {{
@@ -720,6 +726,7 @@ do {{
     c.close()
 }}
 
+#endif
 print("CARRIER PROBE OK")
 "#
     );
@@ -762,6 +769,12 @@ print("CARRIER PROBE OK")
             "5".into(),
             "-D".into(),
             "CARRIER_CHECK".into(),
+            if data_only {
+                "-DCARRIER_DATA_ONLY"
+            } else {
+                "-Onone"
+            }
+            .into(),
             "-import-objc-header".into(),
             dir.join("ProbeStubs.h").display().to_string(),
             "-I".into(),

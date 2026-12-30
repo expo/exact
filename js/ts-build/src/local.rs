@@ -4,9 +4,11 @@
 use crate::{bundle_error, BuildError};
 use exact_module_schema::codegen::{declared_ids, id_type, typescript_id};
 use exact_module_schema::{FieldDecl, ModuleSchema, TypeRef};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 mod bytes;
 mod standard;
@@ -30,16 +32,30 @@ pub(super) fn enabled(stage: &Path) -> bool {
     stage.join(BRIDGE).is_file()
 }
 
-pub(super) fn stage(app: &Path, stage: &Path, id: &str, runtime: bool) -> Result<(), BuildError> {
+pub(super) fn stage(
+    app: &Path,
+    stage: &Path,
+    id: &str,
+    runtime: bool,
+    mut digests: Option<&mut BTreeMap<PathBuf, [u8; 32]>>,
+) -> Result<(), BuildError> {
     let schema = standard::interface(app, id).map_err(bundle_error)?;
-    let file = stage.join(format!("node_modules/{id}.ts"));
-    fs::create_dir_all(file.parent().expect("a package import has a scope"))?;
+    let mut write = |rel: PathBuf, text: String| -> std::io::Result<()> {
+        let file = stage.join(&rel);
+        fs::create_dir_all(file.parent().expect("a package import has a scope"))?;
+        fs::write(file, &text)?;
+        if let Some(map) = &mut digests {
+            map.insert(rel, Sha256::digest(text.as_bytes()).into());
+        }
+        Ok(())
+    };
     if runtime {
-        let bridge = stage.join(BRIDGE);
-        fs::create_dir_all(bridge.parent().expect("the bridge has a folder"))?;
-        fs::write(bridge, format!("{BRIDGE_TS}{CODEC}"))?;
+        write(BRIDGE.into(), format!("{BRIDGE_TS}{CODEC}"))?;
     }
-    fs::write(file, module(&schema, runtime, true))?;
+    write(
+        format!("node_modules/{id}.ts").into(),
+        module(&schema, runtime, true),
+    )?;
     Ok(())
 }
 

@@ -19,16 +19,16 @@ use crate::{
     census::Census,
     expr::{self, Scope},
     plan::Plan,
-    projection::styles::{css_name, disposition, Disposition, Printer},
     resource::quote,
+    routes::InstanceSlots,
     visit_writes::finite_writes,
 };
 use exact_core_engine::style_snapshot::SsrOccurrence;
 use exact_kernel_style::StyleId;
-use exact_plan::{BindingsRow, Code, ComponentUsesId, DerivesId, Opcode, TypeKind};
+use exact_plan::{BindingsRow, ComponentUsesId, DerivesId, Opcode, TypeKind};
 
-/// Format a numeric or tint binding that reads a component prop.
-pub(crate) fn dynamic_style(
+/// Format a text color that reads a component's string prop.
+pub(crate) fn prop_tint(
     plan: &Plan,
     b: &BindingsRow,
     scope: &Scope,
@@ -37,60 +37,18 @@ pub(crate) fn dynamic_style(
     let Some((def, start, len, _)) = scope.component_def else {
         return Ok(None);
     };
-    let Some(style_id) = StyleId::from_bit(u32::from(b.id)) else {
-        return Ok(None);
-    };
-    let Disposition::Print(printer) = disposition(style_id) else {
-        return Ok(None);
-    };
-    match printer {
-        // A numeric prop can feed a string like `25%`. Let the checked length
-        // printer keep the expression's unit, just as it does for an inline use.
-        Printer::Length if crate::bindings::styles::numeric(b).is_some() => return Ok(None),
-        Printer::Px | Printer::Length | Printer::Number | Printer::Percent => {}
-        _ if style_id == StyleId::TextColor => {}
-        _ => return Ok(None),
-    }
-    let ops = crate::plan::decode(plan, b.expr).map_err(|e| format!("{e:?}"))?;
-    if style_id == StyleId::TextColor {
-        let [load, ret] = ops.as_slice() else {
-            return Ok(None);
-        };
-        if load.op != Opcode::LoadDerive || ret.op != Opcode::Return {
-            return Ok(None);
-        }
-        let prop = load.args[0] as u32;
-        if !(start..start + len).contains(&prop)
-            || plan.type_(plan.derive(DerivesId(prop)).ty).kind != TypeKind::String
-        {
-            return Ok(None);
-        }
-        return svg_tint_style(plan, def, prop - start, leaf);
-    }
-    let reads_numeric_prop = ops.iter().any(|i| {
-        i.op == Opcode::LoadDerive
-            && plan
-                .derives
-                .get(i.args[0] as usize)
-                .is_some_and(|d| plan.type_(d.ty).kind == TypeKind::Number)
-    });
-    if !reads_numeric_prop {
+    if b.id != StyleId::TextColor as u16 {
         return Ok(None);
     }
-    let (value, literal_length_arms) = expr::lower_with_literal_length_arms(plan, b.expr, scope)?;
-    if matches!(printer, Printer::Px | Printer::Length) && literal_length_arms {
-        return expr::finite(plan, b.expr, scope, leaf).map(|(css, _)| Some(css));
-    }
-    let prop = css_name(style_id);
-    let expr = match printer {
-        Printer::Px | Printer::Length => {
-            format!("'{prop}:'+(({value})===0?'0':({value})+'px')+';'")
-        }
-        Printer::Percent => format!("'{prop}:'+({value})+'%;'"),
-        Printer::Number => format!("'{prop}:'+({value})+';'"),
-        _ => unreachable!(),
+    let Some((Opcode::LoadDerive, prop)) = crate::bindings::stops::direct_read(plan, b.expr) else {
+        return Ok(None);
     };
-    Ok(Some(expr))
+    if !(start..start + len).contains(&prop)
+        || plan.type_(plan.derive(DerivesId(prop)).ty).kind != TypeKind::String
+    {
+        return Ok(None);
+    }
+    svg_tint_style(plan, def, prop - start, leaf)
 }
 
 /// Format each possible tint once. The caller still passes the original string
@@ -132,6 +90,20 @@ fn svg_tint_style(
     })
 }
 
+/// Whether the page keeps the reached slot `index` with its visit, and not with its instance.
+fn kept_apart(plan: &Plan, index: usize) -> Result<bool, String> {
+    let slots = InstanceSlots::select(plan, plan.facts.development, true)?;
+    Ok(slots.kept_depth(index).is_some())
+}
+
+/// Whether a task needs a mount that ends with its component, since the visit keeps the state.
+pub(crate) fn mounts_tasks(plan: &Plan, slots: &InstanceSlots) -> bool {
+    plan.component_def_timers.iter().any(|row| {
+        let mut own = plan.local_slots(plan.component_def(row.def).arm).iter();
+        plan.visit_timers(row.def) || own.any(|slot| slots.kept_depth(slot.0).is_some())
+    })
+}
+
 /// Each render of an instance registers its def's timers with the page clock
 /// (`component_def_timers`, `clock-instances.js`): the clock reads each gate, key and
 /// delay before the turn commits and arms the instance's row as it arms the root's.
@@ -142,13 +114,56 @@ fn def_timers(
     scope: &Scope,
     census: &mut Census,
 ) -> Result<String, String> {
-    let Some(row) = plan.component_def_timers.iter().find(|r| r.def == def) else {
+    let Some((places, tasks)) = clock_tasks(plan, def, scope, census) else {
         return Ok(format!("return {body}"));
     };
     let &(owner, _) = plan
         .local_slots(plan.component_def(def).arm)
         .first()
         .ok_or("a def's timers need its local state")?;
+    // The clock looks for an instance's row in its frame, and kept state is outside of it.
+    let mount = if kept_apart(plan, owner)? {
+        clock_mount(def)
+    } else {
+        format!("routeLocal({owner},k).identity")
+    };
+    // The body initializes local state, including initializers that read props.
+    Ok(format!(
+        "{places}const $view={body};const $o={mount};{tasks}return $view"
+    ))
+}
+
+fn clock_mount(def: exact_plan::ComponentDefsId) -> String {
+    format!("clockMount('t{}|'+k)", def.0)
+}
+
+/// Registers the tasks of a screen where its view is made, since they read what the screen reads.
+fn screen_timers(
+    plan: &Plan,
+    def: exact_plan::ComponentDefsId,
+    scope: &Scope,
+    census: &mut Census,
+) -> String {
+    let (places, tasks) = clock_tasks(plan, def, scope, census).unwrap_or_default();
+    let body = format!("{places}const $o={};{tasks}return []", clock_mount(def));
+    if !scope.flat {
+        return format!("...(()=>{{{body}}})()");
+    }
+    let env = crate::shapes::environment(plan, scope);
+    let names = std::iter::once("k").chain(env.iter().map(String::as_str));
+    let params = crate::resource::comma(names);
+    let helper = census.view_functions.declare(&params, &body);
+    format!("...{helper}({params})")
+}
+
+/// The code that holds the places of a def's tasks, and the code that registers them for `$o`.
+fn clock_tasks(
+    plan: &Plan,
+    def: exact_plan::ComponentDefsId,
+    scope: &Scope,
+    census: &mut Census,
+) -> Option<(String, String)> {
+    let row = plan.component_def_timers.iter().find(|r| r.def == def)?;
     let mut out = String::new();
     let mut places = String::new();
     for index in row.timers.start..row.timers.start + row.timers.len {
@@ -199,10 +214,7 @@ fn def_timers(
             t.frame
         ));
     }
-    // The body initializes local state, including initializers that read props.
-    Ok(format!(
-        "{places}const $view={body};const $o=routeLocal({owner},k).identity;{out}return $view"
-    ))
+    Some((places, out))
 }
 
 /// Emit one curried action-prop callback for a `component_use_actions` row.
@@ -237,42 +249,24 @@ fn emit_action_prop_arg(
         .map(|frame| exact_plan::ActionsId(frame.action_props.start + index as u32));
     let stops = acts.is_none() && prop.and_then(event).is_some();
     let event = acts.clone().or_else(|| stops.then(|| "e".to_owned()));
-    let mut curried_vals = Vec::with_capacity(curried_count);
-    // The caller evaluates every argument before it checks one.
-    let mut checks = String::new();
-    for (ci, arg_id) in ua.curried.iter().enumerate() {
-        let expr: Code = plan.arg(arg_id).expr;
-        let arg_site = format!("{site}:c{ci}");
-        let mut expr_scope = scope.clone();
-        expr_scope.ordered = true;
-        let mut val = census.expression(plan, expr, &expr_scope, &arg_site);
-        if let Some(param) = target.params.iter().nth(ci) {
-            let place = finite_writes::Site::Argument(expr);
-            if let Some(check) = finite_writes::argument_check(plan, ua.target, param, place) {
-                let name = quote(plan.str(plan.param(param).name));
-                if curried_count == 1 {
-                    val = format!("{check}({val},{name})");
-                } else {
-                    checks.push_str(&format!("{check}(p{ci},{name});"));
-                }
-            }
+    let mut action_scope = scope.clone();
+    action_scope.ordered = true;
+    let (bindings, mut checks, end) =
+        expr::action_arguments(plan, ua.target, ua.curried, |ci, code| {
+            census.expression(plan, code, &action_scope, &format!("{site}:c{ci}"))
+        });
+    let forwarded = plan.component_action_prop(ua.target);
+    let mut call_body = if let Some((_caller_def, caller_action_idx)) = forwarded {
+        let mut passed = Vec::with_capacity(curried_count + remaining);
+        for ci in 0..curried_count {
+            passed.push(format!("p{ci}"));
         }
-        curried_vals.push(val);
-    }
-    let call_body =
-        if let Some((_caller_def, caller_action_idx)) = plan.component_action_prop(ua.target) {
-            let mut passed = Vec::with_capacity(curried_count + remaining);
-            for ci in 0..curried_count {
-                passed.push(format!("p{ci}"));
-            }
-            passed.extend(rem_params.iter().cloned().chain(acts));
-            format!("$f[{caller_action_idx}]({});", passed.join(","))
-        } else {
-            let mut action_scope = scope.clone();
-            action_scope.ordered = true;
-            action_scope.callback_event = acts.is_some();
-            census.action_expression(plan, ua.target, &action_scope, &site)
-        };
+        passed.extend(rem_params.iter().cloned().chain(acts));
+        format!("$f[{caller_action_idx}]({});", passed.join(","))
+    } else {
+        action_scope.callback_event = acts.is_some();
+        census.action_expression(plan, ua.target, &action_scope, &site)
+    };
     for (index, param) in target.params.iter().enumerate().skip(curried_count) {
         let place = finite_writes::Site::Passed(act_id.0, index);
         if let Some(check) = finite_writes::argument_check(plan, ua.target, param, place) {
@@ -280,7 +274,6 @@ fn emit_action_prop_arg(
             checks.push_str(&format!("{check}(p{index},{name});"));
         }
     }
-    let mut inner = checks + &call_body;
     if stops {
         let targets = plan.action_targets(vec![ua.target]);
         let runs = |handler: exact_plan::HandlersId| {
@@ -299,17 +292,34 @@ fn emit_action_prop_arg(
         } else {
             "e?.stopPropagation();"
         };
-        inner.insert_str(0, stop);
+        checks.insert_str(0, stop);
     }
-    for (ci, val) in curried_vals.into_iter().enumerate().rev() {
-        inner = format!("((p{ci})=>{{{inner}}})({val});");
+    let params = crate::resource::comma(rem_params.into_iter().chain(event));
+    let callback = |body: &str| format!("({params})=>{{{bindings}{checks}{body}{end}}}");
+    let within = plan.event_field_read(ua.target, crate::events::WITHIN);
+    if within.is_none()
+        && scope.flat
+        && !census.development
+        && plan.facts.binding_graph.get()
+        && curried_count == 0
+        && crate::shapes::action_inputs(plan, scope, target, &callback(&call_body))
+            .is_ok_and(|v| v.is_empty())
+    {
+        // A fresh closure would invalidate bindings even when the row has not changed.
+        return census
+            .view_functions
+            .declare(&params, &format!("{checks}{call_body}"));
     }
-    let params: Vec<_> = rem_params.into_iter().chain(event).collect();
-    let callback = format!("({})=>{{{inner}}}", params.join(","));
-    if let Some(test) = plan.event_field_read(ua.target, crate::events::WITHIN) {
-        format!("Object.assign({callback},{{within:{test}}})")
-    } else {
-        callback
+    if forwarded.is_none() {
+        let shared = census
+            .view_functions
+            .hoist_action(plan, &action_scope, ua.target, call_body);
+        call_body = census.take(site, shared, String::new());
+    }
+    let callback = callback(&call_body);
+    match within {
+        Some(test) => format!("Object.assign({callback},{{within:{test}}})"),
+        None => callback,
     }
 }
 
@@ -376,6 +386,9 @@ pub(crate) fn emit_use_call(
     ) -> Result<String, String>,
 ) -> Result<String, String> {
     let u = plan.component_use(use_id);
+    if plan.visit_timers(u.def) {
+        return Ok(screen_timers(plan, u.def, scope, census));
+    }
     let def = plan.component_def(u.def);
     let df = plan.def_frame(u.def);
     let uf = plan.use_frame(use_id);
@@ -388,6 +401,7 @@ pub(crate) fn emit_use_call(
     if census.emitted_component_defs.insert(idx) {
         let carrier_region = plan.arm(def.arm).region.0;
         let mut def_scope = Scope::default();
+        def_scope.shares_fns = scope.shares_fns;
         def_scope.turns = scope.turns;
         def_scope.flat = scope.flat;
         def_scope.instances = scope.instances || df.is_some_and(|f| f.slots.len > 0);
@@ -415,19 +429,18 @@ pub(crate) fn emit_use_call(
             .view_functions
             .declare_named(&factory, &params, &body);
     }
+    let id = use_id.0;
     let key_expr = if !scope.qualified_keys {
-        format!("k+':u{}'", use_id.0)
+        format!("k+':u{id}'")
     } else if !census.development
         && plan.router.is_none()
         && plan.caller_arm(u).is_none()
         && plan.keyed_fills().is_empty()
     {
-        format!(r#"'[["u",{}]]'"#, use_id.0)
+        format!(r#"'[["u",{id}]]'"#)
     } else {
-        format!(
-            "JSON.stringify([...JSON.parse(k||'[]'),['u',{}]])",
-            use_id.0
-        )
+        crate::expr::Helper::UseKey.require(plan);
+        format!("$uk(k,{id})")
     };
     let mut call_args = vec![key_expr];
     if has_props {

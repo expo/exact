@@ -169,6 +169,8 @@ pub struct HostTemplate {
     #[serde(default)]
     pub scroll_policy: bool,
     #[serde(default)]
+    pub split_presenter: bool,
+    #[serde(default)]
     pub view_margins: bool,
     #[serde(default)]
     pub system_bars: bool,
@@ -180,9 +182,15 @@ pub struct HostTemplate {
     #[serde(default)]
     pub show_picker: bool,
     #[serde(default)]
+    pub date_metrics: bool,
+    #[serde(default)]
     pub url_results: bool,
     #[serde(default)]
     pub scroll_phase_and_flash: bool,
+    #[serde(default)]
+    pub vertical_text: bool,
+    #[serde(default)]
+    pub vertical_selection: bool,
     #[serde(default)]
     pub gesture_bridge: bool,
     #[serde(default)]
@@ -515,13 +523,17 @@ impl HostPackManifest {
                 core_admission_digest: admission,
                 materials: true,
                 scroll_policy: true,
+                split_presenter: true,
                 view_margins: true,
                 system_bars: true,
                 clipboard_writer: true,
                 clipboard_pictures: true,
                 show_picker: true,
+                date_metrics: true,
                 url_results: true,
                 scroll_phase_and_flash: true,
+                vertical_text: true,
+                vertical_selection: true,
                 gesture_bridge: true,
                 svg_vectors: true,
                 images: true,

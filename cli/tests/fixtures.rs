@@ -6,7 +6,7 @@
 #[path = "support/android.rs"]
 mod android;
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 use std::process::Command;
@@ -283,11 +283,11 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
     // from the attribute edit in the check.finding fixture.
     let extra = (name == "check.finding").then(|| [
         run("exact migrate --write", &[]),
-        run("exact module inspect ios", &[
+        run("exact module inspect macos", &[
             ("app.json", br#"{"app":{"id":"com.example.probe","name":"Probe"},"packages":["local/probe"],"grants":["notifications.push"]}"#),
             ("app.contract", b"use probe-view from \"local/probe\"\ncomponent App:\n  view:\n    probe-view(width=350, height=140)\n"),
             ("modules/probe/module.contract", b"module:\n  requires notifications.push\n  view probe-view:\n    prop title: string = \"APNs\"\n"),
-            ("modules/probe/ios/Probe.swift", b""),
+            ("modules/probe/macos/Probe.swift", b""),
         ]),
     ]);
     // These verbs start a session, which is a process of the built binary.
@@ -424,6 +424,7 @@ fn explain_lists_each_id_once_in_text_and_json() {
         .iter()
         .map(|entry| entry.id.name)
         .chain(compiler_ids())
+        .chain(web_ids())
         .collect();
     let entries = list.result["entries"].as_array().unwrap();
     assert_eq!(entries.len(), expected.len());
@@ -491,6 +492,71 @@ fn explain_answers_every_compiler_id_within_its_schema() {
     assert!(answered >= 1000, "{answered} compiler ids");
 }
 
+/// Each `"web.<id>"` in the source of the web build and of the tool that runs its Rust sources.
+fn web_ids() -> BTreeSet<&'static str> {
+    fn read(dir: &std::path::Path, ids: &mut BTreeSet<&'static str>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if path.is_dir() {
+                read(&path, ids);
+            } else if name.ends_with(".rs") && !name.contains("test") {
+                let source: &'static str = std::fs::read_to_string(&path).unwrap().leak();
+                let quoted = source.split('"').filter(|text| {
+                    let id = text.strip_prefix("web.").unwrap_or_default();
+                    let kebab = |c: char| c.is_ascii_lowercase() || c == '-';
+                    !id.is_empty() && id.chars().all(kebab)
+                });
+                ids.extend(quoted);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut ids = BTreeSet::new();
+    for dir in ["web/src", "toolchain/web-bake/src"] {
+        read(&root.join(dir), &mut ids);
+    }
+    // A name that the build replaces with the ID of the cause.
+    assert!(ids.remove("web.rust-bake"));
+    ids
+}
+
+#[test]
+fn explain_answers_every_id_of_the_web_build_within_its_schema() {
+    let schema = exact_cli::schema::output(exact_cli::operation("explain").unwrap());
+    let ids = web_ids();
+    assert!(ids.len() >= 30, "{ids:?}");
+    for id in ids {
+        let envelope = explain(id);
+        assert_eq!(
+            envelope.verdict,
+            Verdict::Pass,
+            "{id} has no row in web/REFERENCE.md"
+        );
+        let json = serde_json::to_value(&envelope).unwrap();
+        let errors = validate(&schema, &json);
+        assert!(errors.is_empty(), "{id}: {errors:?}");
+    }
+    let kept = explain("web.kept-values-disabled");
+    assert_eq!(kept.result["entries"][0]["severity"], "warning");
+    assert!(
+        kept.text
+            .contains("\n\nA routed publication with a sensitive field"),
+        "{}",
+        kept.text
+    );
+    let usage = explain("web.usage");
+    assert_eq!(usage.result["entries"][0]["class"], "usage");
+    let causes = explain("web.environment").text;
+    for cause in [
+        "\n\ninputs: Supply",
+        "\noutput: Move",
+        "\n\nReference: web/REFERENCE.md#refusals\n",
+    ] {
+        assert!(causes.contains(cause), "{causes}");
+    }
+}
+
 #[test]
 fn explain_refuses_an_unknown_id_and_names_the_nearest() {
     for (id, expected, nearest) in [
@@ -504,7 +570,11 @@ fn explain_refuses_an_unknown_id_and_names_the_nearest() {
             "a diagnostic id",
             Some("cli.unknown-verb"),
         ),
-        ("web.static-required", "web/REFERENCE.md#refusals", None),
+        (
+            "web.static-requird",
+            "a diagnostic id",
+            Some("web.static-required"),
+        ),
         ("type-projection-fallback", "a diagnostic id", None),
     ] {
         let envelope = explain(id);

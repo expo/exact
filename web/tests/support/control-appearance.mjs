@@ -1,7 +1,47 @@
 import {decodePng} from '../../../tools/browser/png.mjs';
 import {expect, test} from 'bun:test';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
 
-export function controlAppearance(publish,visit){
+export function controlAppearance(publish,visit,build){
+  test('a number of the design scales a held button', async () => {
+    const button = (name, scale, own = '') => `      button appearance="none"${own} press=flip testId="${name}" width=80 height=40:
+        :active:
+          scale=${scale}
+        text "Hold"
+`;
+    const source = `component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column gap=20 padding=20:
+${button('number', '0.8')}${button('token', '"shrink"')}${button('alias', '"held"', ' scale=1')}${button('choice', '(on ? "shrink" : "less")')}`;
+    const {result, out} = build('press-scale', source, false, {
+      'app.forma': 'forma press\n\ntheme\n  less = 0.9\n  shrink = 0.8\n  held = shrink\n',
+    });
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    await visit(readFileSync(join(out, 'index.html'), 'utf8'), async (page, url) => {
+      await page.emulateMedia({reducedMotion:'reduce'});
+      await page.goto(url.href);
+      const held = async name => {
+        const target = page.getByTestId(name);
+        const scale = () => target.evaluate(node => getComputedStyle(node).scale);
+        const rest = await scale();
+        await target.hover();
+        await page.mouse.down();
+        const pressed = [await scale(), (await target.boundingBox()).width];
+        await page.mouse.up();
+        expect(await scale()).toBe(rest);
+        return pressed;
+      };
+      for (const name of ['number', 'token', 'alias']) expect(await held(name)).toEqual(['0.8', 64]);
+      // Three presses left `on` true.
+      expect(await held('choice')).toEqual(['0.8', 64]);
+      expect(await held('choice')).toEqual(['0.9', 72]);
+    });
+  }, 15000);
+
   test('only explicitly stepper-free number inputs hide the native spin buttons', async () => {
     const html = publish('numeric-steppers', `component App:
     view:
@@ -10,17 +50,17 @@ export function controlAppearance(publish,visit){
         input type="number" aria-label="Count" value="3" width=64 height=30 appearance="textfield"
         input type="number" aria-label="Custom" value="3" width=64 height=30 appearance="none" background-color="#eeeeee"
   `, false);
-    // One rule can name both fields.
+    // The two fields share one control number.
     const hidden = part => [...html.matchAll(new RegExp(`input([^{}]*)\\[type=number\\]::-webkit-${part}-spin-button\\{`, 'g'))]
       .flatMap(([, fields]) => fields.match(/\[data-exact-control="\d+"\]/g));
-    expect(hidden('inner')).toHaveLength(2);
+    expect(hidden('inner')).toHaveLength(1);
     expect(hidden('outer')).toEqual(hidden('inner'));
     await visit(html, async (page, url) => {
       await page.goto(url.href);
       for (const name of ['Default','Count','Custom']) {
         const field = page.getByRole('spinbutton', {name});
         expect(await field.evaluate(n=>getComputedStyle(n).width)).toBe('64px');
-        expect(await field.getAttribute('data-exact-control') === null).toBe(name === 'Default');
+        expect(await field.evaluate((el, selector) => el.matches(selector), hidden('inner')[0])).toBe(name !== 'Default');
         await field.hover({position:{x:56,y:15}});
         await page.keyboard.press('Tab');
         expect(await field.evaluate(n=>n.matches(':focus-visible'))).toBe(true);

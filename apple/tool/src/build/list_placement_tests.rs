@@ -121,6 +121,31 @@ fn resident_and_origin_lists_can_follow_but_cannot_open_at_the_end() {
     }
 }
 
+#[test]
+fn an_origin_reports_both_unavailable_list_features() {
+    let app = list_app();
+    let plan = contract::compile(
+        r#"component App
+  view
+    column
+      list virtualized=true display="flex" height=96 estimated-item-width=96
+        for i in range(2000) key=i
+          text `${i}` width=96
+      list virtualized=true height=200 scroll-start="end"
+        for i in range(40) key=i
+          text `${i}` height=40
+"#,
+    )
+    .unwrap();
+    let errors = crate::admit_ios_plan(&plan, app.path(), true).unwrap_err();
+    let keys: Vec<_> = errors.iter().filter_map(|e| e.key.as_deref()).collect();
+    assert_eq!(keys, ["list.window-axis", "list.window-policy"]);
+    let build = super::select(&plan, false, false, &mut Vec::new()).unwrap_err();
+    for key in keys {
+        assert!(build.to_string().contains(key), "{build}");
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn seeded_late_gesture_callbacks_cannot_move_a_recycled_list() {

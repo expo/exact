@@ -12,7 +12,7 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
             let Some(id) = node.bindings.iter().find(shared) else {
                 continue;
             };
-            if node.node_type == NodeType::Text as u8
+            if [NodeType::Text as u8, NodeType::Image as u8].contains(&node.node_type)
                 && exact_core_plan::node_bindings(plan, &node).any(|b| {
                     b.is_style(StyleId::LayoutTransition)
                         && b.direct_text(plan).is_none_or(|text| {
@@ -46,7 +46,7 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
             let instead = if node.node_type == NodeType::Text as u8 {
                 " To move a label on one screen, give both texts the same name and an `-exact-layout-transition`."
             } else if node.node_type == NodeType::Image as u8 {
-                " To grow a picture on one screen, keep one `image` mounted with `-exact-layout-transition` and change its `width` and `height`."
+                " To grow a picture on one screen, give both images the same name and an `-exact-layout-transition`."
             } else {
                 ""
             };

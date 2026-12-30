@@ -365,7 +365,7 @@ fn a_smooth_reveal_can_be_followed_to_a_row_that_its_estimates_misplace() {
     // So does the row when the reveal stops on its way, as for a `scrollBy` or behind a dialog.
     let (mut s, id) = boot(0.);
     let max = s.window_position(id).unwrap().1;
-    let mut report = |s: &mut Session, at, live| {
+    let report = |s: &mut Session, at, live| {
         s.report_list(id, at, max, live, crate::PLACEMENT_PIXEL);
         settle(s, id, at);
     };

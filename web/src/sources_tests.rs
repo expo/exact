@@ -1,3 +1,117 @@
+/// Static data lowers to a derive in a component. The first request needs its value before the
+/// first view.
+#[test]
+fn a_request_starts_with_state_from_static_data() {
+    let source = r#"data steps: number[] = [4, 8]
+source loadRows(page: number) -> number:
+  url "https://initializers.example/rows?page={page}"
+component App:
+  view:
+    Rows()
+component Rows:
+  state page = steps.length
+  resource rows = loadRows(page) as shape number else empty()
+  action next:
+    page = page + 1
+  view:
+    column:
+      text rows.toString()
+      button "Next" press=next
+"#;
+    let compiled = contract::compile(source).unwrap();
+    assert!(!compiled.slots[0].late && !compiled.derives.is_empty());
+    let plan = crate::plan::Plan::new(&compiled);
+    let mut census = crate::census::Census::default();
+    let init = super::initial(&plan, 0, &mut census);
+    assert!(census.refusals.is_empty(), "{:?}", census.refusals);
+    let output = crate::tests::run_js(&format!("console.log({init})"));
+    assert_eq!(String::from_utf8(output).unwrap().trim(), "2");
+    assert!(super::root_initializers(&plan, &mut census).is_none());
+}
+
+#[test]
+fn root_initializers_read_ready_inputs_once_in_declaration_order() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, TypeKind, Value};
+
+    let mut b = PlanBuilder::new(0, 1);
+    let number = b.primitive(TypeKind::Number);
+    let source = b.resource("answer", "load", &[], number, None);
+    let mut read = Asm::new();
+    read.load_resource(source);
+    let answer = b.code(read);
+    let snapshot = b.slot("snapshot", number, answer);
+    let mut read = Asm::new();
+    read.load_slot(snapshot);
+    let copy = b.code(read);
+    b.slot("copy", number, copy);
+    let derive = b.derive("current", number, answer);
+    let mut read = Asm::new();
+    read.load_derive(derive);
+    let derived = b.code(read);
+    b.slot("derived", number, derived);
+    let literal = b.constant(&Value::Number(7.0));
+    let forward = b.slot("forward", number, literal);
+    let later = b.slot("later", number, literal);
+    b.set_slot_persist(later, true);
+    let mut read = Asm::new();
+    read.load_slot(later);
+    let read = b.code(read);
+    b.set_slot_init(forward, read);
+    b.resource("asked", "load", &[read], number, None);
+
+    let mut compiled = b.finish().unwrap();
+    let unused = crate::plan::Plan::new(&compiled);
+    let mut census = crate::census::Census::default();
+    assert!(super::root_initializers(&unused, &mut census).is_none());
+    let view = crate::resource::view(&unused, None, None, &mut census, false).unwrap();
+    assert!(!view.contains("initialize()"), "{view}");
+
+    // Test hooks make all root slots visible on the same page.
+    let mut plan = crate::plan::Plan::new(&compiled);
+    plan.facts.test_hooks = true;
+    // Adoption restores the published default of `later`. The view computes `forward`.
+    let adoption = crate::viewport_list::select(&plan, true, false);
+    assert!(adoption.initialize);
+    assert_eq!(adoption.defaults, [later.0].into());
+    let mut census = crate::census::Census::default();
+    let reached = crate::resource::slots(&plan);
+    let mut js = String::new();
+    for (i, &id) in reached.iter().enumerate() {
+        let init = super::initial(&plan, id, &mut census);
+        js.push_str(&format!("let s{i}={init};"));
+    }
+    assert!(census.refusals.is_empty(), "{:?}", census.refusals);
+    js.push_str(&super::root_initializers(&plan, &mut census).unwrap());
+    let view = crate::resource::view(&plan, None, None, &mut census, false).unwrap();
+    assert!(census.refusals.is_empty(), "{:?}", census.refusals);
+    js.push_str(&format!(
+        "const resources=[{{value:42}}],view=()=>{view};
+         view();
+         resources[0].value=9;
+         view();
+         console.log(JSON.stringify([s0,s1,s2,s3,s4]));"
+    ));
+    let output = String::from_utf8(crate::tests::run_js(&js)).unwrap();
+    assert_eq!(output.trim(), "[42,42,42,7,7]");
+
+    let mut saved = compiled.clone();
+    saved.slots[snapshot.0 as usize].persist = true;
+    let saved = crate::plan::Plan::new(&saved);
+    let refusal = super::state(&saved, snapshot.0).unwrap_err();
+    assert!(refusal.contains("`snapshot` persists"), "{refusal}");
+
+    compiled.slots[later.0 as usize].persist = false;
+    compiled.slots[later.0 as usize].init = answer;
+    let invalid = crate::plan::Plan::new(&compiled);
+    let refusal = super::state(&invalid, forward.0).unwrap_err();
+    assert!(refusal.contains("reads state `later`"), "{refusal}");
+    let refusal = super::state(&invalid, later.0).unwrap_err();
+    assert!(
+        refusal.contains("`later` is read by a request"),
+        "{refusal}"
+    );
+}
+
 #[test]
 fn seeded_keyed_resource_hooks_require_exactly_one_anchor() {
     let plan = contract::compile(include_str!(
@@ -9,6 +123,7 @@ fn seeded_keyed_resource_hooks_require_exactly_one_anchor() {
     let wire = |runtime| super::wire(&plan, runtime, &Default::default(), false, false);
     let wired = wire(runtime.clone()).unwrap();
     assert!(wired.contains("familyRows(resources[row?.family])"));
+    assert!(!wired.contains("before=state()"));
     assert!(!wired.contains("mutation.due=sample()"));
     assert!(!wired.contains("scan("));
     for anchor in [
@@ -134,6 +249,8 @@ component App:
     let plan = crate::plan::Plan::new(&compiled);
     let ty = plan.resources[0].ty;
     let decoder = super::decode_app(&plan, ty, "item", Some("app")).unwrap();
+    // Required scalars share the validator even beside an optional field and a default.
+    assert!(!decoder.contains("v=>$scalar("), "{decoder}");
     let json = super::decode(&plan, ty, "v", None).unwrap();
     let script = format!(
         r#"{}{}
@@ -289,4 +406,54 @@ component App:
         try{{decode([true])}}catch(e){{error=e.message}}
         if(error!=='expected an object, got a bool')throw Error(error);"#
     ));
+}
+
+#[test]
+fn a_gate_that_reads_an_item_answer_through_a_derive_checks_for_changes() {
+    let source = include_str!("../../apps/web-fixture/src3-items/app.contract").replace(
+        "  action remove:",
+        "  derive joined = answers.join(\",\")\n  resource next = read(joined) as shape string\n  action remove:",
+    );
+    let compiled = contract::compile(&source).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let runtime = crate::mutation::plan_transaction(&plan);
+    let wired = super::wire(&plan, runtime, &Default::default(), false, false).unwrap();
+    assert!(wired.contains("before=state()"));
+}
+
+#[test]
+fn bindings_keep_a_keyed_answer_until_its_values_change() {
+    let compiled = contract::compile(include_str!(
+        "../../apps/web-fixture/src3-items/app.contract"
+    ))
+    .unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    plan.facts.binding_graph.set(true);
+    let runtime = crate::mutation::plan_transaction(&plan);
+    let wired = super::wire(&plan, runtime, &Default::default(), false, false).unwrap();
+    let gates = &wired
+        [wired.find("function resourceKey(").unwrap()..wired.find("function commitView(").unwrap()];
+    let check = r#"
+const keys=['a','b','a'],forced=new Set();
+const family={members:[],each:true,value:[],initial:()=>0,entries:()=>keys.map(k=>[k,k]),
+  gate:()=>true,args:k=>[k],request:args=>args};
+const resources=[family];
+gates();
+const [a,b]=family.members.map(i=>resources[i]);
+a.value=1;
+gates();
+const answer=family.value;
+a.pending=b.pending=false;
+b.failed=true;
+b.failure=['offline'];
+gates();
+if(family.pending||family.failure!==b.failure||family.value!==answer)throw Error('status');
+keys.pop();
+gates();
+if(String(family.value)!=='1,0'||String(answer)!=='1,0,1')throw Error('length');
+b.value=-0;
+gates();
+if(!Object.is(family.value[1],-0))throw Error('changed answer');
+"#;
+    crate::tests::run_js(&format!("{gates}{check}"));
 }

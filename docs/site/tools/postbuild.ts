@@ -58,7 +58,7 @@ const tokensCss = readFileSync(join(SITE, 'tokens.css'), 'utf8').replace(/\/\*[\
 let inlineSiteCss = readFileSync(join(SITE, 'assets/site.css'), 'utf8');
 const fontsDistDir = join(DIST, 'assets/fonts');
 if (existsSync(fontsDistDir)) {
-  for (const name of readdirSync(fontsDistDir, { encoding: 'utf8' }).filter(f => f.endsWith('.woff2') && !/-[0-9a-f]{12}\.woff2$/.test(f))) {
+  for (const name of readdirSync(fontsDistDir, { encoding: 'utf8' }).filter(f => f.endsWith('.woff2') && !/-[0-9a-f]{12}\.woff2$/.test(f)).sort()) {
     const bytes = readFileSync(join(fontsDistDir, name));
     const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
     const stem = name.slice(0, -'.woff2'.length);

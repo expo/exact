@@ -122,7 +122,7 @@ entry!(exact_origin_view_take | exact_account_view_take(s) -> *mut c_void {
         .map_or(ptr::null_mut(), |revision| Box::into_raw(Box::new(revision)).cast())
 });
 
-entry!(exact_origin_view_delivery_checked | exact_account_view_delivery_checked(s, status: u8, seq: u64, staged: bool) -> bool {
+entry!(exact_origin_view_delivery_checked | exact_account_view_delivery_checked(s, status: exact_apple_session::DeliveryStatus, seq: u64, staged: bool) -> bool {
     s.verdict("check the delivery state", |engine| engine.delivery_checked(status, seq, staged), &[Verdict::Accepted])
 });
 

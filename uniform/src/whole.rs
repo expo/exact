@@ -6,7 +6,7 @@ use crate::{
     copy::{Copier, Pull},
     lower::{Placed, base, placed_in},
     quick::QuickSet,
-    render::{Chunk, Renderer, Shown},
+    render::{Chunk, Draws, Renderer, Shown},
     tiles::{Place, Port, SPARE, Tiles},
 };
 use exact_gpu_device::*;
@@ -24,7 +24,8 @@ pub struct Whole {
     size: Size,
     frame: Frame,
     clear: [u8; 3],
-    drawn: Drawn,
+    /// What is drawn in each box of the frame: in all of it, or in those around what is copied.
+    drawn: Vec<([i32; 4], Drawn)>,
     /// The scroller that is stretched, what is drawn of it, and how much of `drawn` is under it.
     pull: Option<Pull>,
     /// What the frame before has, and the texture that has it.
@@ -42,7 +43,7 @@ impl Whole {
             size,
             frame: page.renderer.memory(),
             clear: background,
-            drawn: Drawn::default(),
+            drawn: vec![(all(size), Drawn::default())],
             pull: None,
             again: None,
             held: Drawn::default(),
@@ -57,8 +58,10 @@ impl Whole {
     }
 
     /// Copies what the frame before has, whose texture and view are `from` and which [`Copier::bind`] was
-    /// given.
+    /// given. To be called before anything is drawn.
     pub fn copy(&mut self, again: Again, from: u32) {
+        let around = around(again.clip, self.size);
+        self.drawn = around.map(|edges| (edges, Drawn::default())).collect();
         self.again = Some((again, from));
     }
 
@@ -67,19 +70,33 @@ impl Whole {
         self.holds = holds;
     }
 
-    fn into(&mut self, held: bool) -> &mut Drawn {
+    /// Draws, in what is stretched if they are `held`, and otherwise in each box that they touch.
+    fn add(&mut self, renderer: &Renderer, draws: &Draws, held: bool) {
         if !held && !self.holds {
-            return &mut self.drawn;
+            for (edges, Drawn { commands, reads }) in &mut self.drawn {
+                let edges = edges.map(|edge| edge as f32);
+                renderer.add(draws, Some(edges), commands, reads);
+            }
+            return;
         }
         if self.held.commands.is_empty() {
-            self.under = self.drawn.commands.len();
+            self.under = self.drawn[0].1.commands.len();
         }
-        &mut self.held
+        let Drawn { commands, reads } = &mut self.held;
+        renderer.add(draws, None, commands, reads);
     }
 
     /// The frame that draws it all into `target`.
     pub fn finish(self, target: Handle<TextureView>, copier: &mut Copier) -> Frame {
-        let (mut frame, mut drawn) = (self.frame, self.drawn);
+        let mut frame = self.frame;
+        let mut drawn = Drawn::default();
+        for (edges, mut part) in self.drawn {
+            if self.again.is_some() && !part.commands.is_empty() {
+                drawn.commands.push(Command::SetScissor(rect(edges)));
+            }
+            drawn.commands.append(&mut part.commands);
+            drawn.reads.append(&mut part.reads);
+        }
         match self.pull.filter(|_| !self.held.commands.is_empty()) {
             Some(pull) => {
                 let (texture, draw) = copier.stretch(&mut frame, self.size, &pull);
@@ -92,14 +109,7 @@ impl Whole {
             None => copier.rest(&mut frame),
         }
         if let Some((again, from)) = self.again {
-            let around = around(again.clip, self.size);
-            let commands = std::mem::take(&mut drawn.commands);
-            for part in around {
-                drawn.commands.push(Command::SetScissor(part));
-                drawn.commands.extend_from_slice(&commands);
-            }
-            let [width, height] = [self.size.width, self.size.height];
-            let all = rect([0, 0, width as i32, height as i32]);
+            let all = rect(all(self.size));
             drawn.commands.push(Command::SetScissor(all));
             let copy = copier.again(&mut frame, self.size, &again, from);
             drawn.commands.extend(copy);
@@ -120,19 +130,22 @@ fn rect([left, top, right, bottom]: [i32; 4]) -> Rect {
     }
 }
 
+fn all(size: Size) -> [i32; 4] {
+    [0, 0, size.width as i32, size.height as i32]
+}
+
 /// What of a frame is around a box in it: above, below, left and right.
-fn around([left, top, right, bottom]: [i32; 4], size: Size) -> impl Iterator<Item = Rect> {
-    let [width, height] = [size.width as i32, size.height as i32];
+fn around([left, top, right, bottom]: [i32; 4], size: Size) -> impl Iterator<Item = [i32; 4]> {
+    let [_, _, width, height] = all(size);
     let parts = [
         [0, 0, width, top],
         [0, bottom, width, height],
         [0, top, left, bottom],
         [right, top, width, bottom],
     ];
-    let parts = parts
+    parts
         .into_iter()
-        .filter(|part| part[0] < part[2] && part[1] < part[3]);
-    parts.map(rect)
+        .filter(|part| part[0] < part[2] && part[1] < part[3])
 }
 
 fn pass(frame: &mut Frame, target: Handle<TextureView>, clear: [f32; 4], mut drawn: Drawn) {
@@ -290,13 +303,14 @@ impl Tiles {
     /// Adds the draws that are over `over` of the page's parts and under the others.
     pub fn draw(&self, whole: &mut Whole, spans: &mut Spans, over: usize) {
         if let Some((_, colour)) = spans.cover.take_if(|(at, _)| *at == over) {
-            (whole.drawn, whole.held) = Default::default();
+            for (_, drawn) in &mut whole.drawn {
+                *drawn = Drawn::default();
+            }
+            whole.held = Drawn::default();
             whole.clear = colour;
         }
         for shown in spans.draws.extract_if(.., |shown| shown.over == over) {
-            let into = whole.into(shown.held);
-            let Drawn { commands, reads } = into;
-            self.renderer.add(shown.draws, commands, reads);
+            whole.add(&self.renderer, &shown.draws, shown.held);
         }
     }
 }
@@ -322,7 +336,14 @@ impl Renderer {
             .flatten();
         let cover = cover.map(|cover| (cover.end, cover.colour));
         let from = cover.map_or(0, |(end, _)| end);
-        let (draws, sheets) = self.visible(screen, placed, from..u32::MAX, held, copied);
+        let (draws, sheets) = self.visible(
+            screen,
+            placed,
+            from..u32::MAX,
+            0..self.chunks.len(),
+            held,
+            copied,
+        );
         self.place(frame, screen, placed);
         self.draw_sheets(frame, screen, sheets);
         let over = |end: u32| {

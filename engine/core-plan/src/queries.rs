@@ -11,36 +11,70 @@ pub fn any_command(plan: &Plan, mut pred: impl FnMut(&str, u64) -> bool) -> bool
     })
 }
 
+/// Whether the plan calls the named command with any number of arguments.
+pub fn calls_command(plan: &Plan, name: &str) -> bool {
+    command_with(plan, name, |_| true)
+}
+
+// A command always names a pooled string. If even the number of strings
+// exceeds the bytecode length, prefer reading the code directly.
+fn possible_name(plan: &Plan, matches: impl Fn(&str) -> bool) -> bool {
+    plan.strings.len() > plan.code_len() || plan.strings.iter().any(matches)
+}
+
+fn command_with(plan: &Plan, wanted: &str, arity: impl Fn(u64) -> bool) -> bool {
+    possible_name(plan, |word| word == wanted)
+        && any_command(plan, |name, n| name == wanted && arity(n))
+}
+
 /// Whether an action moves a video or an audio with `fastSeek`, or an audio binds `currentTime`.
 pub fn uses_media_seek(plan: &Plan) -> bool {
-    any_command(plan, |name, _| name == "fastSeek") || crate::native_tables::moves_audio(plan)
+    calls_command(plan, "fastSeek") || crate::native_tables::moves_audio(plan)
+}
+
+pub fn music_without_host(plan: &Plan) -> impl Iterator<Item = &'static str> + '_ {
+    let host =
+        move |name: &str| plan.module_named(name).is_none() && plan.fetch_named(name).is_none();
+    let sources = ["exactTransport", "exactMIDI"]
+        .into_iter()
+        .filter(move |&name| {
+            host(name) && plan.resources.iter().any(|r| plan.str(r.source) == name)
+        });
+    let commands = ["requestMIDIAccess", "sendMIDI"]
+        .into_iter()
+        .filter(move |&name| host(name) && any_command(plan, |c, _| c == name));
+    (!plan.sequences.is_empty())
+        .then_some("sequence")
+        .into_iter()
+        .chain(sources)
+        .chain(commands)
 }
 
 /// Whether an action writes a file of what a canvas shows with `captureScreenshot`.
 pub fn uses_canvas_capture(plan: &Plan) -> bool {
-    any_command(plan, |name, _| name == "captureScreenshot")
+    calls_command(plan, "captureScreenshot")
 }
 
 /// Whether an action opens the picker of an input with `showPicker`.
 pub fn uses_show_picker(plan: &Plan) -> bool {
-    any_command(plan, |name, _| name == "showPicker")
+    calls_command(plan, "showPicker")
 }
 
 /// Whether an action skips the transitions of its update with `motion(transition="none")`.
 pub fn uses_motion_transaction(plan: &Plan) -> bool {
-    any_command(plan, |name, _| name == "motion")
+    calls_command(plan, "motion")
 }
 
 /// Whether an action awaits the motion of a named element.
 pub fn uses_motion_results(plan: &Plan) -> bool {
-    any_command(plan, |name, _| name.starts_with(exact_plan::MOTION_THEN))
+    let result = |name: &str| name.starts_with(exact_plan::MOTION_THEN);
+    possible_name(plan, result) && any_command(plan, |name, _| result(name))
 }
 
 /// Whether an Android host links the key route and the elements that take keys.
 pub fn routes_keys(p: &Plan) -> bool {
     use EventKind::{Key, Keycapture, Keyup};
-    if crate::key_surfaces(p, &[Key, Keyup]).next().is_some()
-        || any_command(p, |name, _| name == "stopPropagation")
+    if crate::key_surfaces(p, &[Key, Keyup]).next().is_some() || calls_command(p, "stopPropagation")
     {
         return true;
     }
@@ -74,6 +108,25 @@ pub const FRAME_EVENTS: [EventKind; 5] = [
     EventKind::Navigateerror,
 ];
 
+/// A posted action can stop a link only when the host knows its answer in advance.
+pub fn frame_veto(plan: &Plan, node: exact_plan::NodesRow) -> Option<bool> {
+    node.handlers
+        .iter()
+        .map(|id| plan.handler(id))
+        .find(|h| h.event == EventKind::Navigate)
+        .map_or(Some(false), |h| crate::wheel_consumption(plan, h.action))
+}
+
+/// The name of a partition that outlives the app. AndroidX WebKit writes every profile to storage.
+pub fn frame_partition(partition: &str) -> Option<&str> {
+    partition.strip_prefix("persist:").filter(|name| {
+        matches!(name.len(), 1..=64)
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    })
+}
+
 /// Whether the name and argument count are those of a command to the page of an `iframe`.
 pub fn frame_command(name: &str, arity: usize) -> bool {
     matches!(
@@ -100,7 +153,7 @@ pub fn document_commands_required(plan: &Plan) -> bool {
 
 /// Whether an action opens the system's Find bar over a document.
 pub fn opens_find(plan: &Plan) -> bool {
-    any_command(plan, |name, _| name == "openFind")
+    calls_command(plan, "openFind")
 }
 
 pub fn uses_range_frame(plan: &Plan) -> bool {
@@ -151,16 +204,16 @@ pub fn paste_html_required(plan: &Plan) -> bool {
 /// Whether an action can write `html=` for `share`, the fifth argument. A call with a `preview=`
 /// after it counts too, because it always has the place of `html`.
 pub fn share_html_required(plan: &Plan) -> bool {
-    any_command(plan, |name, n| name == "share" && n >= 5)
+    command_with(plan, "share", |n| n >= 5)
 }
 
 /// Whether an action writes `preview=` for `share`, the only call with a sixth argument.
 pub fn share_preview_required(plan: &Plan) -> bool {
-    any_command(plan, |name, n| name == "share" && n == 6)
+    command_with(plan, "share", |n| n == 6)
 }
 
 pub fn open_url_required(plan: &Plan) -> bool {
-    any_command(plan, |name, n| name == "openURL" && n == 1)
+    command_with(plan, "openURL", |n| n == 1)
 }
 
 pub fn share_results_required(plan: &Plan) -> bool {
@@ -170,14 +223,12 @@ pub fn share_results_required(plan: &Plan) -> bool {
 }
 
 pub fn share_required(plan: &Plan) -> bool {
-    share_results_required(plan)
-        || plan.strings.iter().any(|name| name == "share")
-            && any_command(plan, |name, _| name == "share")
+    share_results_required(plan) || calls_command(plan, "share")
 }
 
 /// Whether an action shows a file in another app (LLP 1069.012).
 pub fn show_file_required(plan: &Plan) -> bool {
-    any_command(plan, |name, _| name == "showFile")
+    calls_command(plan, "showFile")
 }
 
 /// Whether `plan` declares any native dialog / alertdialog / popover / commandfor bindings.
@@ -223,7 +274,7 @@ pub fn route_sheets(plan: &Plan) -> bool {
 
 /// Name the command or status field that requires a linked update checker.
 pub fn delivery_check_key(plan: &Plan) -> Option<&'static str> {
-    if any_command(plan, |name, _| name == crate::DELIVERY_CHECK) {
+    if calls_command(plan, crate::DELIVERY_CHECK) {
         return Some(crate::DELIVERY_CHECK_KEY);
     }
     plan.resources.iter().find(|row| {
@@ -233,7 +284,7 @@ pub fn delivery_check_key(plan: &Plan) -> Option<&'static str> {
 }
 
 pub fn root_font_command_required(plan: &Plan) -> bool {
-    any_command(plan, |name, _| name == crate::support::ROOT_FONT_COMMAND)
+    calls_command(plan, crate::support::ROOT_FONT_COMMAND)
 }
 
 /// Select the native dialog action carrier from executable plan rows.
@@ -252,8 +303,12 @@ pub fn direct_dialog_commands_required(plan: &Plan) -> bool {
     {
         return true;
     }
-    let candidate =
-        |name: &str| matches!(name, "showModal" | "showPopover" | "hidePopover" | "close");
+    let candidate = |name: &str| {
+        matches!(
+            name,
+            "showModal" | "showPopover" | "togglePopover" | "hidePopover" | "close"
+        )
+    };
     plan.strings.iter().any(candidate)
         && any_command(plan, |name, argc| {
             candidate(name) && (name != "close" || argc != 0)
@@ -352,8 +407,9 @@ pub fn shares_streams(plan: &Plan) -> bool {
 
 /// Whether an app declares or commands short sounds (LLP 1096).
 pub fn sounds_required(plan: &Plan) -> bool {
+    let sound = |name: &str| exact_plan::SOUND_COMMANDS.contains(&name);
     !plan.sounds.is_empty()
-        || any_command(plan, |name, _| exact_plan::SOUND_COMMANDS.contains(&name))
+        || possible_name(plan, sound) && any_command(plan, |name, _| sound(name))
 }
 
 /// Select the native feedback carrier only when a native host can run a `haptic(kind)` call.
@@ -365,7 +421,7 @@ pub fn haptic_commands_required(plan: &Plan) -> bool {
 
 /// Whether `plan` declares a virtualized list seek (`scrollIntoView` with 7 arguments).
 pub fn list_seek_required(plan: &Plan) -> bool {
-    any_command(plan, |name, argc| name == "scrollIntoView" && argc == 7)
+    command_with(plan, "scrollIntoView", |argc| argc == 7)
 }
 
 /// Select the Back reader from the route plan's authored bindings.

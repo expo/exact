@@ -416,6 +416,21 @@ fn auditing_more_translations_reuses_the_placeholder_buffer() {
 }
 
 #[test]
+fn adding_distinct_bodies_keeps_no_allocation_per_body() {
+    let mut builder = PlanBuilder::new(0, 0);
+    let (_, stats) = measure(|| {
+        for i in 0..1024 {
+            let mut body = Asm::new();
+            body.number(f64::from(i));
+            let code = builder.code(body);
+            assert_eq!(code.offset, i * code.len);
+        }
+    });
+    assert!(stats.retained_allocs <= 2, "{stats:?}");
+    assert_eq!(builder.constant(&Value::Number(0.0)).offset, 0);
+}
+
+#[test]
 fn forward_jumps_patch_inline_and_spilled_labels_in_order() {
     use exact_plan::asm::Arg;
     fn check<const N: usize>() {
@@ -500,4 +515,28 @@ fn an_action_prop_call_requires_a_framed_binding() {
         b.finish(),
         Err(exact_plan::PlanError::BadCode { .. })
     ));
+}
+
+#[test]
+fn validating_a_shared_body_again_fetches_no_page() {
+    let allocations = |count: usize| {
+        let mut b = PlanBuilder::new(1, 1);
+        // Each body fills pages of its own, so fetching one after the other decompresses them.
+        let bodies = [1.0, 2.0].map(|n| {
+            let mut a = Asm::new();
+            for _ in 0..4096 {
+                a.number(n).simple(Opcode::Pop);
+            }
+            a.simple(Opcode::Unit);
+            b.code(a)
+        });
+        for i in 0..count {
+            b.action(&format!("choose{i}"), &[], &[], bodies[i % 2]);
+        }
+        let bytes = b.finish().unwrap().encode();
+        let plan = Plan::decode_admitted::<ALL_MASK>(&bytes).unwrap();
+        assert!(plan.is_code_paged());
+        measure(|| plan.validate().unwrap()).1.total_allocs
+    };
+    assert_eq!(allocations(2), allocations(64));
 }

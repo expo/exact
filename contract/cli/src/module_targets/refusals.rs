@@ -10,13 +10,17 @@ const IOS_AND_WEB: Hosts = (&["ios", "web"], "an iOS or web");
 const APPLE: Hosts = (&["ios", "macos"], "an iOS or macOS");
 const APPLE_AND_WEB: Hosts = (&["ios", "macos", "web"], "an iOS, macOS or web");
 
-const SPOKEN_LISTS: Hosts = (
+const APPLE_WEB_LINUX: Hosts = (
     &["ios", "macos", "web", "linux"],
     "an iOS, macOS, Linux or web",
 );
 const APPLE_AND_ANDROID: Hosts = (&["ios", "macos", "android"], "an iOS, macOS or Android");
 
-const WEB_AND_LINUX: Hosts = (&["web", "linux"], "a web or Linux");
+/// The hosts that know which pages are on screen.
+const PAGES: Hosts = (
+    &["ios", "macos", "android", "linux", "windows", "web"],
+    "an iOS, macOS, Android, Linux, Windows or web",
+);
 
 /// What the UIKit and AppKit hosts do, some of it also in a browser or on Android.
 pub(crate) struct AppleOnly {
@@ -36,7 +40,7 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot present `-exact-confirm-leave`. Keep the pending move in root state and apply it on Discard",
     },
     AppleOnly {
-        hosts: IOS,
+        hosts: APPLE,
         used: exact_core_plan::list_rotors,
         site: |sites| sites.list_rotors,
         message: "cannot offer a VoiceOver rotor. Remove `-exact-rotor` to keep ordinary row navigation",
@@ -56,16 +60,28 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot select several dates in one calendar. Remove `multiple` and bind each date input to one string",
     },
     AppleOnly {
-        hosts: WEB_AND_LINUX,
+        hosts: APPLE_WEB_LINUX,
         used: exact_core_plan::folder_input,
         site: |sites| sites.folder_input,
-        message: "cannot choose a folder in a file input. On Android, iOS and macOS, replace `webkitdirectory` with `multiple` so that a person can choose the files",
+        message: "cannot choose a folder in a file input. On Android, replace `webkitdirectory` with `multiple` so that a person can choose the files",
     },
     AppleOnly {
-        hosts: WEB_AND_LINUX,
+        hosts: APPLE_WEB_LINUX,
         used: exact_core_plan::computed_accept,
         site: |sites| sites.computed_accept,
-        message: "cannot read a computed `accept` in a file input. On Android, iOS and macOS, write one list, or put a file input with its own list in each branch of an `if`",
+        message: "cannot read a computed `accept` in a file input. On Android, write one list, or put a file input with its own list in each branch of an `if`",
+    },
+    AppleOnly {
+        hosts: APPLE,
+        used: |plan| exact_core_plan::bar_groups(plan, true),
+        site: |sites| sites.compact_group,
+        message: r#"cannot use toolbarPlacement="menu". Use a button with a popovertarget that opens a menu"#,
+    },
+    AppleOnly {
+        hosts: IOS,
+        used: exact_core_plan::title_editor,
+        site: |sites| sites.title_editor,
+        message: r#"cannot use toolbarPlacement="title". Remove toolbarPlacement and put the input in the page below the header"#,
     },
     AppleOnly {
         hosts: IOS,
@@ -149,6 +165,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         used: |plan| exact_core_plan::has_accessibility_action(plan, exact_kernel_style::AccessibilityAction::MagicTap),
         site: |sites| sites.magic_tap,
         message: "cannot handle Magic Tap. Remove `-exact-accessibility-action=\"magic-tap\"` and keep the visible button",
+    },
+    AppleOnly {
+        hosts: IOS,
+        used: |plan| exact_core_plan::has_accessibility_action(plan, exact_kernel_style::AccessibilityAction::PageNext),
+        site: |sites| sites.page_next,
+        message: "cannot turn pages during continuous reading. Remove `-exact-accessibility-action=\"page-next\"` and keep the visible button",
     },
     AppleOnly {
         hosts: APPLE,
@@ -235,13 +257,13 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot choose whether the click that activates a window presses a button. Remove `-exact-accepts-first-click`",
     },
     AppleOnly {
-        hosts: APPLE_AND_WEB,
+        hosts: (&["ios", "macos", "android", "web"], "an iOS, macOS, Android or web"),
         used: exact_core_plan::app_region,
         site: |sites| sites.app_region,
         message: "moves a window by its title bar alone. Remove `app-region`",
     },
     AppleOnly {
-        hosts: SPOKEN_LISTS,
+        hosts: APPLE_WEB_LINUX,
         used: exact_core_plan::access_details,
         site: |sites| sites.access_details,
         message: "cannot offer a list as the details of an element. Remove `aria-details`, and keep the list where a screen reader reaches it",
@@ -252,6 +274,19 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         used: exact_core_plan::native_tables::textarea_dismissal,
         site: |sites| sites.textarea_dismissal,
         message: "cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode` and call `blur()` from a Done button",
+    },
+    AppleOnly {
+        hosts: PAGES,
+        used: |plan| plan.covered_slot().is_some(),
+        site: |sites| sites.visit_visible,
+        message: "cannot tell with `visitVisible()` whether a page is on screen. Move the task or request to the root component and compare `top(nav).name` in its `when`",
+    },
+    // For a child on the page, only the source map identifies its placement.
+    AppleOnly {
+        hosts: PAGES,
+        used: |plan| plan.component_def_timers.iter().any(|row| plan.visit_timers(row.def)),
+        site: |sites| sites.page_task,
+        message: "cannot run a task in a component on a route screen. Move the task and the state that it uses to the root component, `provide` them there and take them with `inject` (`contract vocab task`)",
     },
 ];
 
@@ -346,7 +381,23 @@ pub(crate) fn saved_suggestions_refusal(plan: &Plan, target: &str) -> Option<Com
 }
 
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
-    let message = if !matches!(target, "ios" | "macos" | "android" | "linux")
+    let clicks = local::notification_clicks(plan);
+    let message = if clicks && !matches!(target, "ios" | "macos") {
+        format!("Remove notificationclick on {target}. Only iOS and macOS deliver reminder clicks.")
+    } else if (clicks
+        || matches!(target, "ios" | "macos") && local::hears_reminders(plan).is_some())
+        && !plan.modules.iter().any(|m| {
+            local::provider_interface(plan.str(m.package)) == local::NOTIFICATIONS
+                && plan.str(m.declared) == local::SCHEDULE
+        })
+    {
+        let name = if clicks {
+            local::NOTIFICATION_CLICK
+        } else {
+            local::NOTIFICATION_SHOW
+        };
+        format!("Use {name} with scheduleLocal in the same app.")
+    } else if !matches!(target, "ios" | "macos" | "android" | "linux")
         && local::routed_reminders(plan)
     {
         format!("Remove tapUrl from scheduleLocal on {target}. Only iOS, macOS, Android and Linux open reminder paths.")
@@ -366,7 +417,7 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
 
 /// The remedy for a call on a host that answers other calls of its package or slice.
 pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Option<String> {
-    use local::clipboard::{CHANGES, HAS_WEB_URL, READ_TEXT, WRITE_HTML, WRITE_IMAGE, WRITE_URL};
+    use local::clipboard::{CHANGES, HAS_WEB_URL, READ_TEXT, WRITE_HTML, WRITE_URL};
     if (package, operation, target)
         == (
             local::media::PACKAGE_ID,
@@ -374,7 +425,7 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
             "android",
         )
     {
-        return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS. On `android`, `startVideoRecording` records with sound from start to end."));
+        return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS and macOS. On `android`, `startVideoRecording` records with sound from start to end."));
     }
     if package == local::background::PACKAGE_ID
         && local::background::CALLS.contains(&operation)
@@ -385,16 +436,11 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     if package != CLIPBOARD {
         return None;
     }
+    if operation == local::clipboard::READ_IMAGE && !matches!(target, "ios" | "macos") {
+        return Some(local::clipboard_image_refusal(target));
+    }
     if operation == local::clipboard::WRITE_ITEMS && !matches!(target, "ios" | "macos") {
         return Some(local::clipboard_items_refusal(target));
-    }
-    if operation == WRITE_IMAGE {
-        let instead = match target {
-            "ios" | "macos" => "show the picture in an `image` with an `id` and copy it with `copyImage(\"#picture\")`",
-            "windows" => "copy text with `copyText`, or write the picture from a Rust file of the app",
-            _ => return None,
-        };
-        return Some(format!("`{operation}` from `{package}` is not available on `{target}` yet. It works on Android, Linux and the web. On `{target}`, {instead}."));
     }
     let paste = match target {
         "windows" => "let a person paste into a text field",
@@ -432,25 +478,21 @@ pub(crate) fn option_refusals<'a>(
     plan: &'a Plan,
     target: &'a str,
 ) -> impl Iterator<Item = (&'a str, String)> {
-    use local::clipboard::{EXPIRES_IN, SENSITIVE};
-    let calls = plan.modules.iter().flat_map(move |row| {
-        let call = plan.str(row.declared);
-        let options = match local::provider_interface(plan.str(row.package)) {
-            CLIPBOARD => &local::CLIPBOARD_OPTIONS[..],
-            _ => &[],
+    use local::clipboard::EXPIRES_IN;
+    let calls = plan.modules.iter().filter_map(move |row| {
+        if target == "ios"
+            || local::provider_interface(plan.str(row.package)) != CLIPBOARD
+            || !local::passes(plan.str(row.substitute), EXPIRES_IN)
+        {
+            return None;
+        }
+        let why = match target {
+            "android" => "Android has no expiry to set. From Android 13 the system clears the clipboard by itself after about an hour".into(),
+            _ => format!("the clipboard of `{target}` has no expiry"),
         };
-        let passed = options.iter().copied().filter(|option| local::passes(plan.str(row.substitute), option));
-        passed.filter_map(move |option| {
-            let why = match (option, target) {
-                (EXPIRES_IN, "android") => "Android has no expiry to set. From Android 13 the system clears the clipboard by itself after about an hour".into(),
-                (EXPIRES_IN, "ios") => return None,
-                (EXPIRES_IN, _) => format!("the clipboard of `{target}` has no expiry"),
-                (SENSITIVE, "ios" | "macos") => format!("Exact cannot mark a copy as sensitive on `{target}` yet. It works on Android. It has no effect on Linux, Windows and the web"),
-                _ => return None,
-            };
-            let name = plan.str(plan.source(row.source).name);
-            Some((name, format!("Remove `{option}` from `{call}` on `{target}`: {why}.")))
-        })
+        let call = plan.str(row.declared);
+        let name = plan.str(plan.source(row.source).name);
+        Some((name, format!("Remove `{EXPIRES_IN}` from `{call}` on `{target}`: {why}.")))
     });
     let preview = plan.views.iter().find(|v| {
         matches!(target, "ios" | "android") && plan.str(v.package) == local::MEDIA_PROVIDER
@@ -560,19 +602,13 @@ pub(crate) fn max_zoom_refusal(target: &str, span: Span) -> Option<CompileError>
 }
 
 pub(crate) fn image_fade_refusal(target: &str, span: Span) -> Option<CompileError> {
-    if matches!(target, "web" | "android" | "linux") {
+    if matches!(target, "web" | "android" | "linux" | "ios" | "macos") {
         return None;
     }
-    let fade = match target {
-        "ios" | "macos" => {
-            " To fade the picture in, give it a `transition` and set its `opacity` from its `load`."
-        }
-        _ => "",
-    };
     Some(contract_lower::LowerError {
         id: "lower-attr-tag",
         span,
-        message: format!("`{target}` does not show a stand-in for an `image` or fade its picture in yet. Remove `placeholder` and `fadeDuration` from this entry, and put a smaller `image` under this one.{fade} The web and Android do both, and Linux shows the stand-in."),
+        message: format!("`{target}` does not show a stand-in for an `image` or fade its picture in yet. Remove `placeholder` and `fadeDuration` from this entry, and put a smaller `image` under this one. The web, Android, iOS and macOS do both, and Linux shows the stand-in."),
     }.into())
 }
 
@@ -611,15 +647,6 @@ pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
         message: format!("List `bind` is unavailable on `{target}`. Remove `bind`, keep selected IDs in app state and use a button to toggle each row."),
         span,
     }.into()
-}
-
-/// `list_selection_refusal` already answers for a host whose lists have no selection.
-pub(crate) fn list_menu_refusal(target: &str, span: Span) -> Option<CompileError> {
-    (can_select_rows(target) && target != "macos").then(|| name_error(
-        "lower-handler-type",
-        format!("On `{target}`, a menu cannot take the selection of a list. Put the `ListActionEvent` button into the keyed row, or pass the row key explicitly."),
-        span,
-    ))
 }
 
 /// Only the Apple hosts hide a split's pane and hear the system hide it.
@@ -678,7 +705,7 @@ pub(crate) fn refusal_for_calls<'a>(
 ) -> String {
     use local::device::{pin_refusal, EXIT_REASONS, PACKAGE_ID, REQUEST_PIN_WIDGET};
     let names: BTreeSet<_> = names.collect();
-    let exits = "exitReasons works on Android; this platform keeps no such record for an app.";
+    let exits = "exitReasons works on Android, iOS and macOS. This platform keeps no such record for an app.";
     let own = [
         (EXIT_REASONS, exits.to_owned()),
         (REQUEST_PIN_WIDGET, pin_refusal(target)),

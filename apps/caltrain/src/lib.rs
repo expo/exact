@@ -53,7 +53,7 @@ pub fn compile() -> Result<Plan, contract::CompileError> {
     )))
 }
 
-/// Compile and bake: every resource's boot value becomes compiled data.
+/// Compile the app and bake the resources for its first frame.
 pub fn build() -> Result<Plan, Box<dyn std::error::Error>> {
     let plan = compile()?;
     let entries = contract::snapshot::entries(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))?;

@@ -886,6 +886,38 @@ fn seeded_template_refuses_unlisted_code_before_publication() {
     assert_eq!(admission::check(|name| ROWS.contains(&name)), ROWS.len());
 }
 
+#[cfg(any(target_os = "linux", target_vendor = "apple"))]
+#[test]
+fn a_signed_link_replaces_the_recorded_name_and_keeps_unrelated_files() {
+    use exact_apple_stamp::stamp::Staged;
+    let root = TempDir::new().unwrap();
+    let out = root.path().join("signed");
+    let stage = |name: &str| {
+        let stage = Staged::new(&out, SdkTarget::Device, true).unwrap();
+        let app = stage.path().join(name);
+        fs::create_dir(&app).unwrap();
+        fs::write(app.join("embedded.mobileprovision"), b"profile").unwrap();
+        let receipt = serde_json::json!({
+            "bundle": out.join(name), "signed": true, "distributable": false
+        });
+        fs::write(stage.path().join("product.json"), receipt.to_string()).unwrap();
+        stage
+    };
+    stage("Old.app").publish().unwrap();
+    let replacement = stage("New.app");
+    // Only stamped builds own this name. A file added during the link must survive.
+    let extra = out.join("build-record.json");
+    fs::write(&extra, b"keep").unwrap();
+    assert!(replacement.publish().is_err());
+    assert!(Staged::new(&out, SdkTarget::Device, true).is_err());
+    assert!(out.join("Old.app").is_dir());
+    assert_eq!(fs::read(&extra).unwrap(), b"keep");
+    fs::rename(extra, root.path().join("saved")).unwrap();
+    stage("New.app").publish().unwrap();
+    assert!(out.join("New.app/embedded.mobileprovision").is_file());
+    assert!(!out.join("Old.app").exists());
+}
+
 #[test]
 fn restamping_publishes_bundle_and_receipts_after_signing_succeeds() {
     use exact_apple_stamp::stamp::{assemble, Tools};
@@ -1189,4 +1221,26 @@ component App:
     );
     json["config"][SIGN_IN]["apple.clientId"] = dev.into();
     assert!(run(&json, Some(dev)).unwrap());
+}
+
+#[test]
+fn only_the_mac_widget_reload_library_joins_the_frameworks() {
+    use exact_apple_stamp::stamp::nested_code;
+    let dir = TempDir::new().unwrap();
+    for bundle in [
+        dir.path().join("App.app"),
+        dir.path().join("App.app/Contents"),
+    ] {
+        let library = Path::new("Frameworks/ExactWidgetReload.dylib");
+        fs::create_dir_all(bundle.join("Frameworks")).unwrap();
+        fs::write(bundle.join(library), b"").unwrap();
+        if bundle.ends_with("Contents") {
+            assert_eq!(nested_code(&bundle).unwrap(), [library]);
+            fs::write(bundle.join("Frameworks/Other.dylib"), b"").unwrap();
+        }
+        assert_eq!(
+            nested_code(&bundle).unwrap_err().code,
+            "stamp.unexpected-code"
+        );
+    }
 }

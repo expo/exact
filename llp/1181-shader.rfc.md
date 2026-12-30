@@ -2,8 +2,8 @@
 
 **Type:** RFC
 **Status:** Draft, 2026-12-26
-**Systems:** `modules/packages/shader/` (the package and its web canvas), `contract/cli/` (its canvas), `gpu/bake/` (reading the WGSL), `toolchain/shader/` (reading a canvas and holding its arguments to the WGSL), `gpu/ring/` (the web executor), `web/` (mounting it there), `gpu/shader/` (the native canvas), `android/tool/` and `android/hybrid/` (building and mounting it on Android)
-**Governs:** `modules/packages/shader/`, `contract/cli/src/shader.rs`, `gpu/bake/src/canvas.rs`, `gpu/shader/`, `toolchain/shader/`, `web/src/world_shader.rs`
+**Systems:** `modules/packages/shader/` (the package and its web canvas), `contract/cli/` (its canvas), `gpu/bake/` (reading the WGSL), `toolchain/shader/` (reading a canvas and holding its arguments to the WGSL), `gpu/ring/` (the web executor), `web/` (mounting it there), `gpu/shader/` (the native canvas), `android/tool/` and `android/hybrid/` (building and mounting it on Android), `toolchain/surfaces/` (native shader types), `apple/tool/` and `apple/surface/` (Metal surfaces on iOS and macOS)
+**Governs:** `modules/packages/shader/`, `contract/cli/src/shader.rs`, `gpu/bake/src/canvas.rs`, `gpu/shader/`, `toolchain/shader/`, `toolchain/surfaces/src/shader.rs`, `apple/surface/swift/Shader.swift`, `web/src/world_shader.rs`
 **Related:** LLP 1185.004 (D2: one GPU runtime); LLP 1172.008.000 (the package's row); LLP 1009 (GPU canvases); LLP 1187 (the shader bake)
 
 ## Properties
@@ -14,9 +14,11 @@
 | `1181/rate-does-not-jump` | A changed `playbackRate` goes on from the `time` the shader has reached (D4). | `bun test modules/packages/shader/tests/shader-browser.test.mjs -t "time goes on"` | holds |
 | `1181/still-shader-rests` | A shader without `time` draws one frame until something it reads changes (D5). | `bun test modules/packages/shader/tests/shader-browser.test.mjs -t "a still shader draws once"` | holds |
 | `1181/uniforms-checked-at-build` | A build refuses a missing or unknown uniform and a second entry at the canvas's line (D2). | `cargo test -p exact-static-web --lib world::shader::tests::a_shaders_uniforms_are_held_to_the_canvas_arguments_at_its_line` | holds |
-| `1181/other-hosts-refuse` | A host that cannot draw a shader canvas refuses it by name when the app is checked (D7). | `cargo test -p contract --test it shader::a_shader_canvas_is_named_by_its_id_and_drawn_on_the_web_and_android_only` | holds |
+| `1181/other-hosts-refuse` | A host that cannot draw a shader canvas refuses it by name when the app is checked (D7). | `cargo test -p contract --test it shader::a_shader_canvas_is_named_by_its_id_and_needs_a_supported_host` | holds |
 | `1181/native-time-and-frames` | The native canvas keeps `time` through a changed rate, a hidden view and removed animations, and draws a still shader once (D4, D5). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-shader` | holds |
 | `1181/android-host` | The Android page gives a shader its buffer at `renderScale`, runs it only while the page shows it and the activity is started, and reports a failure in its state (D3, D4, D7). | `cargo test -p exact-android --test jvm_regressions -- --include-ignored an_app_surface` | holds |
+| `1181/apple-host` | Standalone Apple builds accept moving and still shaders and refuse a missing argument (D7). | `cargo test -p exact-cli --lib apple_bakes_shader_canvases_in_standalone_apps` | holds |
+| `1181/apple-scale` | A changed scale resizes the picture and a refused value keeps the last scale (D3). | `cargo test -p exact-macos --test surface_panes canvases_of_one_name_are_apart_and_a_fifth_is_refused` | holds |
 
 ## D1. A canvas names the shader
 
@@ -97,12 +99,27 @@ without WebGPU, the canvas's `background-color` shows.
 
 ## D7. Hosts
 
-The web and Android draw shader canvases. iOS, macOS, tvOS, Linux and Windows refuse
+The web, Android and standalone iOS and macOS apps draw shader canvases. tvOS, Linux and Windows refuse
 `@exact/shader` when the app is checked, and refuse a compiled plan that places
 one.
 
-On Android a shader canvas is a surface of LLP 1009 that the build writes. For each
-canvas the build adds a type to the app's `libexact_surface.so` that holds the names,
+On iOS, macOS and Android a shader canvas is a surface of LLP 1009 that the build writes.
+The Apple build bakes each pipeline to a Metal library for its target. The frame
+thread draws into the canvas's `CAMetalLayer`. Its drawable size is the box times
+the display scale times `renderScale`, rounded to the nearest pixel with at least
+one pixel on each axis. The layer fills the original box even when rounding
+changes the aspect ratio. The canvas leaves pointer input and scrolling to
+the page. A terminal failure publishes its reason as `error`. Up to four
+surfaces can be mounted at once. Apple builds refuse signed updates.
+
+The Apple view sums elapsed seconds at the old rate on each binding change.
+It sends the sum, the display clock reading and the new rate together. A frame
+can then use the latest binding even when several changes fell between frames.
+The view sets the effective rate to zero under Reduce Motion, while the app is
+inactive and while the canvas is outside the visible part of its ancestors.
+The frame thread uses the display link only while another frame is due.
+
+On Android the build adds a type for each canvas to the app's `libexact_surface.so` that holds the names,
 kinds and offsets of its uniforms, over the one `Surface` in `gpu/shader`, and bakes
 the WGSL to SPIR-V. The library holds no WGSL. An app without a shader canvas or a
 surface of its own has no such library.

@@ -63,6 +63,20 @@ pub(super) fn lookup_memo(
     Some(out)
 }
 
+/// Whether the source of an image, or of another replaced box, answers with its natural height when
+/// it is given one. It measures nothing, so a development build can ask it twice.
+pub(super) fn keeps_natural_height(
+    style: &BoxStyle,
+    source: &dyn MeasureLeaf,
+    known: [Option<U>; 2],
+    answer: &LeafMetrics,
+) -> bool {
+    known[1].is_none()
+        || !style.leaf_sizing.is_replaced()
+        || (source.measure([known[0], None]))
+            .is_ok_and(|free| free.contributions[1] == answer.contributions[1])
+}
+
 #[inline]
 pub(super) fn record_memo(
     memo: &mut LeafMemo,
@@ -102,6 +116,18 @@ pub(super) fn record_memo(
     memo.nat_h = nat_h;
     memo.nat_baseline = baseline;
     memo.nat_block_cap = cap;
+}
+
+/// Whether the text had one line at the last width, as far as its height and baseline tell, and no
+/// answer holds for other widths. Where this is wrong, only a question is lost.
+#[inline]
+pub(super) fn had_one_line(memo: &LeafMemo) -> bool {
+    const HOST_ROUNDING: i32 = 2 * U::SCALE;
+    memo.max_w == NO_LEAF_UNIT
+        && memo.invariant_from == NO_LEAF_UNIT
+        && memo.last_baseline != NO_LEAF_UNIT
+        // Two lines are at least twice as high as the first baseline.
+        && memo.last_h + HOST_ROUNDING <= 2 * memo.last_baseline
 }
 
 impl Pages<LeafMemo> {
@@ -149,7 +175,8 @@ pub fn measure_leaf_over(
         }
     } else if let Some(text) = unwrapped(src).ok()? {
         if text[0] <= enough {
-            record_unwrapped(tree, node, src, epoch, env, text, leaf_memos);
+            let memo = leaf_memos.current(node, epoch, env);
+            record_unwrapped(tree, node, src, text, memo);
             return Some((text[0], text[0]));
         }
     }
@@ -172,12 +199,9 @@ pub(super) fn record_unwrapped(
     tree: &dyn LayoutTree,
     node: NodeKey,
     src: &dyn MeasureLeaf,
-    epoch: Epoch,
-    env: EnvRevision,
     [w, h, b]: [U; 3],
-    leaf_memos: &mut Pages<LeafMemo>,
+    memo: &mut LeafMemo,
 ) {
-    let memo = leaf_memos.current(node, epoch, env);
     (
         memo.max_w,
         memo.nat_h,

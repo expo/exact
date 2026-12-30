@@ -1,0 +1,23 @@
+component App:
+  state rows = ["A", "B"]
+  state log = ""
+  action record(key: string):
+    log = log + key
+  action remove:
+    rows = rows.slice(1)
+  view:
+    column:
+      button "Remove first" press=remove testId="remove"
+      text log testId="log"
+      for key in rows key=key:
+        Reminder(identity=key, deliver=record)
+
+component Reminder(identity: string, deliver: action(string)):
+  state fired = false
+  action tell:
+    fired = true
+    deliver(identity)
+  task alert mount:
+    after(20, tell)
+  view:
+    text (fired ? "Done" : "Pending") testId=identity

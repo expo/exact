@@ -275,11 +275,17 @@ component App:
         ("", late, [0, 1 << 15]),
         (stacked, "", [1 << 16, 0]),
         (automatic, "", [0, 0]),
+        ("hidesNavigationBar=false", "", [1 << 27, 0]),
+        (
+            r#"position="sticky" top=0 hidesNavigationBar=true"#,
+            "",
+            [1 << 8, 0],
+        ),
     ] {
         let mut host = presented(&source(field, scopes));
         let flags = ["find", "scopes"].map(|id| {
             let node = host.node(id);
-            host.scene.row::<ChromeItem>(node).unwrap().0.flags & (3 << 15)
+            host.scene.row::<ChromeItem>(node).unwrap().0.flags & ((3 << 15) | (1 << 8) | (1 << 27))
         });
         assert_eq!(flags, bits);
     }
@@ -811,4 +817,152 @@ component App:
             assert_eq!(title(&mut host), expected, "{press}");
         }
     }
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn hidden_window_commands_leave_the_native_toolbar() {
+    let mut host = presented(
+        r#"component App:
+  state step = 0
+  action next:
+    step = step + 1
+  view:
+    main:
+      row role="toolbar" toolbarPlacement="window" id="mail" display=(step == 2 ? "none" : "flex") testId="bar":
+        button "Archive" id="archive" press=next
+        button "Share" id="share" press=next display=(step == 1 ? "none" : "flex")
+      button "Next" press=next testId="next"
+"#,
+    );
+    let bar = host.node("bar");
+    let mut states = Vec::new();
+    for step in 0..4 {
+        if step != 0 {
+            assert!(host.apply(&Op::Press("next")).contains("Accepted"));
+            host.apply(&Op::Present);
+        }
+        states.push((
+            host.scene.rows::<ChromeItem>().len(),
+            host.scene.row::<exact_scene::Covered>(bar).is_some(),
+        ));
+    }
+    assert_eq!(states, [(2, true), (1, true), (0, false), (2, true)]);
+}
+
+#[test]
+fn named_bar_actions_keep_their_group_and_disabled_state() {
+    use exact_scene::{state, Authored, Label};
+    for compact in [false, true] {
+        let source = r#"routes nav:
+  home "/"
+component App:
+  state size = 12
+  action reset:
+    size = 16
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Reader"
+            row role="group" aria-label="Text size" testId="group" PLACEMENT:
+              button "Smaller" testId="small" disabled=(size <= 12) press=reset
+              button "Reset" testId="reset" press=reset
+              button "Larger" testId="large" press=reset
+"#
+        .replace(
+            "PLACEMENT",
+            if compact {
+                r#"toolbarPlacement="menu""#
+            } else {
+                ""
+            },
+        );
+        let mut host = presented(&source);
+        let group = host.node("group");
+        let bits = host.scene.row::<Authored>(group).unwrap().0.state;
+        assert_ne!(bits & state::HORIZONTALGROUP, 0);
+        assert_eq!(bits & state::COMPACTGROUP != 0, compact);
+        assert_eq!(
+            host.scene.row::<Label>(group).unwrap().1.as_str(),
+            "Text size"
+        );
+        for id in ["small", "reset", "large"] {
+            let node = host.node(id);
+            assert_eq!(host.scene.parent(node), Some(group));
+            assert_eq!(
+                host.scene.row::<ChromeItem>(node).unwrap().0.flags & 2 != 0,
+                id == "small"
+            );
+        }
+        assert!(host.apply(&Op::Press("reset")).contains("Accepted"));
+        host.apply(&Op::Present);
+        let small = host.node("small");
+        assert_eq!(host.scene.row::<ChromeItem>(small).unwrap().0.flags & 2, 0);
+    }
+}
+
+#[test]
+fn title_buttons_follow_the_heading_in_the_native_bar() {
+    let mut host = presented(
+        r#"routes nav:
+  home "/"
+component App:
+  state day = "Today"
+  action next:
+    day = "Tomorrow"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            row role="group" align-items="center":
+              text day role="heading" aria-level=2 testId="heading"
+              button press=next testId="next" aria-label="Next":
+                image "symbol:sf/chevron.right"
+"#,
+    );
+    let arrow = host.node("next");
+    let item = host.scene.row::<ChromeItem>(arrow).unwrap().0;
+    if cfg!(any(exact_host_appkit, exact_android_canvas)) {
+        assert_eq!(item.flags & ((1 << 26) | 1), 1);
+    } else {
+        assert_ne!(item.flags & (1 << 26), 0);
+        let group = host.scene.parent(arrow).unwrap();
+        assert_eq!(host.scene.role(group), Some(exact_scene::Role::Group));
+        let title = host.node("heading");
+        assert_eq!(host.scene.parent(title), Some(group));
+        assert!(host.scene.row::<exact_scene::Heading>(title).is_some());
+    }
+    assert_eq!(host.apply(&Op::Press("next")), "(Queued, Accepted)");
+    host.apply(&Op::Present);
+    assert_eq!(
+        host.scene.row::<Chrome>(item.route).unwrap().1.as_str(),
+        "Tomorrow"
+    );
+}
+
+#[path = "../../../kernel/schema/tests/support/title_groups.rs"]
+mod title_groups;
+
+#[test]
+fn title_buttons_match_the_release_selector() {
+    title_groups::cases(|source, selected| {
+        let mut host = if source.contains(r#"popovertarget="""#) {
+            // Exercise the bar without asking UIKit to open an empty target.
+            let mut host = Host::new(&contract::compile(source).unwrap());
+            host.apply(&Op::Open("/"));
+            host.apply(&Op::Present);
+            host
+        } else {
+            presented(source)
+        };
+        let arrow = host.node("next");
+        let grouped = host
+            .scene
+            .row::<ChromeItem>(arrow)
+            .is_some_and(|(item, _)| item.flags & (1 << 26) != 0);
+        assert_eq!(grouped, selected && crate::bar::TITLE_GROUPS, "{source}");
+    });
 }

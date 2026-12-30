@@ -733,9 +733,14 @@ fn imported(
             }
             direct = site;
             if let Some(host) = target {
-                refusal = passkey_names(program, host);
+                refusal = crate::modules::HOST_OPTIONS
+                    .iter()
+                    .find_map(|rule| host_option(program, host, rule));
             }
         });
+        if let Some(grants) = grants.as_mut().filter(|_| file == module) {
+            grants.exports.clone_from(&own.names);
+        }
         if let Some((message, at)) = refusal {
             let mut error = super::name_error(
                 "contract-module-target-unsupported",
@@ -1131,11 +1136,11 @@ impl<'a> Visit<'a> for Imports {
 }
 
 #[cfg(feature = "ts-imports")]
-fn passkey_names<'a>(
+fn host_option<'a>(
     program: &'a oxc_ast::ast::Program<'a>,
     host: &str,
+    rule: &crate::modules::HostOption,
 ) -> Option<(String, oxc_span::Span)> {
-    use exact_module_schema::local::passkeys;
     use oxc_ast::ast::{ObjectPropertyKind, Statement};
     let bindings = program
         .body
@@ -1144,12 +1149,12 @@ fn passkey_names<'a>(
             let Statement::ImportDeclaration(import) = stmt else {
                 return None;
             };
-            (import.source.value.as_str() == Some(passkeys::PACKAGE_ID)).then_some(import)
+            (import.source.value.as_str() == Some(rule.package)).then_some(import)
         })
         .flat_map(|import| import.specifiers.iter().flatten())
         .filter_map(|spec| match spec {
             ImportDeclarationSpecifier::ImportSpecifier(row)
-                if row.imported.name() == passkeys::SIGNAL =>
+                if row.imported.name() == rule.operation =>
             {
                 Some((row.local.name, false))
             }
@@ -1171,7 +1176,7 @@ fn passkey_names<'a>(
                 let AstKind::StaticMemberExpression(member) = nodes.parent_kind(id) else {
                     continue;
                 };
-                if member.property.name != passkeys::SIGNAL {
+                if member.property.name != rule.operation {
                     continue;
                 }
                 id = nodes.parent_id(id);
@@ -1188,7 +1193,7 @@ fn passkey_names<'a>(
                 continue;
             };
             let mut known = Some(false);
-            // A later spread or computed key can override an earlier display name.
+            // A later spread or computed key can override an earlier option.
             for field in obj.properties.iter().rev() {
                 let ObjectPropertyKind::ObjectProperty(p) = field else {
                     known = None;
@@ -1198,7 +1203,7 @@ fn passkey_names<'a>(
                     known = None;
                     break;
                 }
-                if p.key.static_name().is_some_and(|key| key == "displayName") {
+                if p.key.static_name().is_some_and(|key| key == rule.field) {
                     let value = p.value.get_inner_expression();
                     let absent = value.is_null()
                         || value.is_void()
@@ -1215,7 +1220,7 @@ fn passkey_names<'a>(
                     break;
                 }
             }
-            if let Some(message) = known.and_then(|present| passkeys::name_refusal(host, present)) {
+            if let Some(message) = known.and_then(|present| (rule.refusal)(host, present)) {
                 return Some((message, call.span));
             }
         }

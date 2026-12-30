@@ -99,7 +99,7 @@ fn seeded_browser_resolves_against_the_workspace_and_must_be_a_file() {
 #[cfg(test)]
 mod seeds {
     use super::*;
-    use crate::{evaluate, Font};
+    use crate::{evaluate, Font, Outcome};
 
     const HARNESS: &str = concat!(
         r#"<script src="/resources/testharness.js"></script>"#,
@@ -170,6 +170,7 @@ mod seeds {
             </div>"#
         );
         let area = simple("", crate::findings::grid_position::AREA);
+        let digits = simple("", crate::findings::wrapping::DIGITS);
         let aligned = page("", AHEM, crate::findings::grid_position::ALIGNED, READY);
         let clamped = page(
             "",
@@ -323,6 +324,25 @@ mod seeds {
         let pair = r#"<div class="t" style="height:10px" data-expected-height="10"></div><div class="t" id="u" data-expected-height="0"></div>"#;
         vec![
             same("control", control.clone(), "pass"),
+            same("serif-digits", digits.clone(), "pass"),
+            same(
+                "five-digit-line",
+                simple("", &crate::findings::wrapping::ten_digits("5ch", 32)),
+                "pass",
+            ),
+            same(
+                "four-digit-line",
+                simple("", &crate::findings::wrapping::ten_digits("39px", 48)),
+                "pass",
+            ),
+            Seed {
+                edit: Some(("overflow-wrap:anywhere", "overflow-wrap:normal")),
+                ..same("lost-word-wrap", digits.clone(), "reading-differs")
+            },
+            Seed {
+                edit: Some(("width:24px", "width:48px")),
+                ..same("full-em-digit", digits, "reading-differs")
+            },
             same(
                 "late-body",
                 format!("<!doctype html>{HARNESS}{}", crate::findings::LATE_BODY),
@@ -1030,9 +1050,47 @@ mod seeds {
         ]
     }
 
-    /// Each reader's example is admitted by a converter that misreads it, and
-    /// the replay refuses it: the browser computes other boxes for the
-    /// converter's reading, drops a declaration of it, or fails the original.
+    fn digit_pages() -> Vec<String> {
+        let mut pages: Vec<(i32, String)> = Vec::new();
+        for size in (6..=64).rev() {
+            let mut check = |text: &str, width: i32, offer: &str, lines| {
+                let block = lines * size;
+                let html = format!(
+                    r#"<div class="digits" style="font:{size}px/1 serif;width:{offer};overflow-wrap:anywhere"
+                       data-expected-width="{width}" data-expected-height="{block}">{text}</div>"#
+                );
+                // Smaller runs fill gaps left by taller ones. Body margins
+                // leave 584 px per page in the pinned viewport.
+                if let Some((height, body)) = pages.iter_mut().find(|(h, _)| h + block <= 584) {
+                    *height += block;
+                    body.push_str(&html);
+                } else {
+                    pages.push((block, html));
+                }
+            };
+            let digits = "0123456789";
+            for offer in ["10ch", "max-content"] {
+                check(digits, size * 5, offer, 1);
+            }
+            // A line can exceed its offer by one layout unit. Pair each
+            // digit with zero so two different advances cannot cancel.
+            for (units, lines) in [(1, 1), (2, 2)] {
+                let delta = exact_layout::LayoutUnit::from_raw(units).to_f64();
+                let offer = |width| format!("{}px", f64::from(width) - delta);
+                check(digits, size * 5, &offer(size * 5), lines);
+                for digit in digits.chars() {
+                    check(&format!("0{digit}"), size, &offer(size), lines);
+                }
+            }
+        }
+        pages
+            .into_iter()
+            .map(|(_, body)| page("", "", &body, "checkLayout('.digits')"))
+            .collect()
+    }
+
+    /// A bad reading must change the browser's boxes, drop a declaration
+    /// or fail the original. Positive controls must also match in layout.
     #[test]
     #[ignore = "requires the pinned checkout in EXACT_WPT_DIR and EXACT_WPT_BROWSER"]
     fn seeded_reading_replay_refuses_each_misreading() {
@@ -1053,7 +1111,13 @@ mod seeds {
         for seed in seeds() {
             let path = format!("css/exact-seed/{}.html", seed.name);
             let run = evaluate(&seed.believed, &path, &files, &font, |_| true);
-            assert!(run.outcome.state() <= 1, "{}: {:?}", seed.name, run.outcome);
+            assert!(
+                matches!(run.outcome, Outcome::Matched)
+                    || seed.status != "pass" && matches!(run.outcome, Outcome::Differs(_)),
+                "{}: {:?}",
+                seed.name,
+                run.outcome
+            );
             let mut html = run.html.unwrap();
             if let Some((from, to)) = seed.edit {
                 assert_eq!(html.matches(from).count(), 1, "{}: edit anchor", seed.name);
@@ -1066,6 +1130,20 @@ mod seeds {
             expected.push_str(&format!("{path}\t{}\t{tests}\t{calls}\n", seed.status));
             files.insert(path.clone(), seed.original.into_bytes());
             pages.push((path, html, run.check_ahem_at_load));
+        }
+        for (i, original) in digit_pages().into_iter().enumerate() {
+            let path = format!("css/exact-seed/digits-{i}.html");
+            let run = evaluate(&original, &path, &files, &font, |_| true);
+            assert!(
+                matches!(run.outcome, Outcome::Matched),
+                "{path}: {:?}",
+                run.outcome
+            );
+            let tests = run.reading.harness_tests;
+            assert_eq!(run.reading.expectations, 2 * tests, "{path}");
+            expected.push_str(&format!("{path}\tpass\t{tests}\t1\n"));
+            files.insert(path.clone(), original.into_bytes());
+            pages.push((path, run.html.unwrap(), run.check_ahem_at_load));
         }
         let pages: Vec<_> = pages
             .iter()

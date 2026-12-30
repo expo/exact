@@ -28,6 +28,33 @@ fn an_aligned_box_is_no_narrower_than_its_content() {
     );
 }
 
+/// So it is for a float, and the columns of an empty grid are content too. Firefox does not align
+/// blocks; both browsers give these sizes.
+#[test]
+fn a_float_and_an_empty_grid_are_no_narrower_than_their_content() {
+    let mut float = ratio(Display::Block, 1., 2.);
+    float.float = FloatSide::Left;
+    float.size[1] = px(40.);
+    let mut small = style(Display::Block);
+    small.size = [px(30.), px(15.)];
+    let mut page = style(Display::Block);
+    page.size[1] = px(50.);
+    let root = [0., 0., 320., 50.];
+    for (minimum, width) in [(LengthValue::Auto, 30.), (px(0.), 20.)] {
+        float.min_size[0] = minimum;
+        let around = node(float.clone(), vec![node(small.clone(), vec![])]);
+        assert_boxes(
+            node(page.clone(), vec![around]),
+            &[root, [0., 0., width, 40.], [0., 0., 30., 15.]],
+        );
+    }
+    let mut grid = columns(Display::Grid, &[24.]);
+    grid.aspect_ratio = Some(AspectRatio::new(1., 2.));
+    grid.size[1] = px(20.);
+    let centred = node(justify(grid, AlignSelf::Center), vec![]);
+    assert_boxes(node(page, vec![centred]), &[root, [148., 0., 24., 20.]]);
+}
+
 /// `justify-self` fits a text with a ratio to its content also under a keyword limit, as in
 /// Chromium. Firefox does not align blocks.
 #[test]
@@ -83,19 +110,24 @@ fn a_texts_keyword_height_limit_is_the_height_from_its_ratio() {
 
 /// The limits pass through the ratio to the content width, and a given height replaces it.
 #[test]
-fn a_texts_min_content_width_reads_its_ratio() {
-    let of = |sizes: fn(&mut BoxStyle), ratio_of: (f32, f32), size: [f32; 2]| {
+fn a_texts_content_width_reads_its_ratio() {
+    let of = |width, sizes: fn(&mut BoxStyle), ratio_of: (f32, f32), size: [f32; 2]| {
         let mut s = ratio(Display::Block, ratio_of.0, ratio_of.1);
-        s.size[0] = MIN_CONTENT;
+        s.size[0] = LengthValue::Keyword(width);
         sizes(&mut s);
         assert_boxes(
             block(text(s)),
             &[[0., 0., 320., size[1]], [0., 0., size[0], size[1]]],
         );
     };
-    of(|s| s.min_size[1] = px(67.), (3., 2.), [100.5, 67.]);
-    of(|s| s.max_size[1] = px(20.), (1., 3.), [6.65625, 20.]);
-    of(|s| s.size[1] = px(34.), (1., 2.), [40., 34.]);
+    let [min, max] = [SizeKeyword::MinContent, SizeKeyword::MaxContent];
+    of(min, |s| s.min_size[1] = px(67.), (3., 2.), [100.5, 67.]);
+    of(max, |s| s.min_size[1] = px(67.), (4., 1.), [268., 67.]);
+    of(max, |s| s.size[1] = px(70.), (4., 1.), [280., 70.]);
+    for width in [min, max] {
+        of(width, |s| s.max_size[1] = px(20.), (1., 3.), [6.65625, 20.]);
+        of(width, |s| s.size[1] = px(34.), (1., 2.), [40., 34.]);
+    }
 }
 
 /// A percentage inside waits for the width that its box takes from its content.

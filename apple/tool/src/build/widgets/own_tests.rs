@@ -237,5 +237,6 @@ fn mac_widgets_register_the_launch_scheme_and_require_sources() {
         r#"{"app":{"name":"Shelf","id":"org.example.shelf"},"host":{"macos":{"widgetBundle":""}}}"#,
     )
     .unwrap();
-    assert!(resolve().unwrap_err().contains("/host/macos/widgetBundle"));
+    let error = resolve().unwrap_err();
+    assert!(error.contains("/host/macos/widgetBundle"), "{error}");
 }

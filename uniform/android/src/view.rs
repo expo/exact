@@ -2,19 +2,22 @@
 use crate::{
     bitmap::Bitmap,
     letters::{Drawn, Font},
+    pace::Due,
     screen::Screen,
     surface::{Gpu, Look, Surface},
 };
 use exact_gpu_device::Size;
 use exact_gpu_vulkan::LayerMemory;
 use exact_painted::{APART, Part};
-use exact_scene::{KeyframeAnim, Kind, Revision, Snapshot, Transform, exgl};
+use exact_scene::{KeyframeAnim, Kind, Placed, Revision, Snapshot, Transform, exgl};
 use exact_uniform::{
-    Again, Encoded, Face, Letter, LetterKey, Picture, Pictures, Port, Pull, QuickMap, QuickSet,
-    RasterKey, Scheme, Stand, Stood, Vectors, Whole, Workers, again, lower_rest,
+    Again, Bytes, Encoded, Face, Letter, LetterKey, Manner, Picture, Pictures, Port, Pull,
+    QuickMap, QuickSet, RasterKey, Scheme, Stand, Stood, Texts, Vectors, Whole, Workers, again,
+    lower_rest,
 };
 use exact_vector::shapes;
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     ffi::{CString, c_char, c_int},
     path::PathBuf,
@@ -56,10 +59,15 @@ enum Kept {
 impl Encoded for Kept {
     fn decode(&self) -> Picture {
         match self {
-            Self::Bitmap(bitmap) => Picture::from_premultiplied(bitmap.size, bitmap.pixels()),
+            Self::Bitmap(bitmap) => {
+                Picture::from_premultiplied(bitmap.size, bitmap.pixels().into())
+            }
             Self::Png(size, file) => Picture {
                 size: *size,
-                pixels: png(file).unwrap_or_else(|| vec![0; (size[0] * size[1] * 4) as usize]),
+                pixels: match png(file) {
+                    Some(pixels) => pixels.into(),
+                    None => Bytes::zeros((size[0] * size[1] * 4) as usize),
+                },
             },
         }
     }
@@ -108,6 +116,7 @@ pub struct View {
     scene: Snapshot,
     vectors: Vectors,
     pictures: Pictures,
+    texts: Texts,
     workers: Workers<Kept>,
     /// The sources of the pictures that the host can give again, by their numbers.
     given: QuickMap<u32, String>,
@@ -154,6 +163,7 @@ impl View {
             scene: Snapshot::default(),
             vectors: Vectors::default(),
             pictures: Pictures::default(),
+            texts: Texts::default(),
             workers: Workers::start(|| ()),
             given: QuickMap::default(),
             faces: vec![],
@@ -301,6 +311,18 @@ impl View {
         self.changed();
     }
 
+    /// Shows boxes where the host has them now, which can be between two layouts. The host gives each one
+    /// again after a revision, and once more where the layout has it.
+    pub fn place(&mut self, boxes: impl IntoIterator<Item = Placed>) {
+        let mut moved = false;
+        for placed in boxes {
+            moved |= self.scene.place(placed);
+        }
+        if moved {
+            self.changed();
+        }
+    }
+
     /// Gives the app's vector drawings, as the build encodes them for Android.
     pub fn drawings(&mut self, catalogue: &[u8]) {
         match shapes::Drawing::read_catalogue(catalogue) {
@@ -323,16 +345,20 @@ impl View {
             self.workers.waits(*number) && self.pictures.size(source) == Some(bitmap.size)
         });
         let number = same.unwrap_or_else(|| {
-            self.forget(source);
-            self.again();
+            // A surface lowers its page again for one that it lacks.
+            if before.is_some() {
+                self.forget(source);
+                self.again();
+            }
             self.pictures.insert(source, bitmap.size)
         });
         self.given.insert(number, source.into());
         self.workers.insert(number, Kept::Bitmap(bitmap));
     }
 
-    /// Lets go of what only the next scroll could use, once nothing was drawn for a while.
-    pub fn rest(&mut self) {
+    /// Lets go of what only the next scroll could use, once nothing was drawn for a while. Says whether
+    /// a whole frame is on the screen, so that the host's window shows nothing.
+    pub fn rest(&mut self) -> bool {
         match self.wholes {
             0 => self.gpu.end_ring(),
             _ => {
@@ -348,6 +374,7 @@ impl View {
         let surfaces = self.surfaces.values_mut();
         let ended = self.ended.iter_mut().map(|(_, surface)| surface);
         surfaces.chain(ended).for_each(|it| self.gpu.rest(it));
+        self.wholes > 0 && self.gpu.is_shown()
     }
 
     /// Lets go of a picture that all was made of that is wanted, and gives its source, so that the host
@@ -444,12 +471,12 @@ impl View {
         scheme: Scheme,
         ground: [u8; 3],
         Acts { moves, pulled }: Acts,
-        due: i64,
+        due: Due,
     ) -> Option<bool> {
         if self.scene.header.revision == 0 || !self.gpu.has_window() {
             return None;
         }
-        if due != 0 && self.gpu.is_behind() {
+        if due.from != 0 && self.gpu.is_behind() {
             return Some(true);
         }
         if self.roots.insert(PAGE, moves).is_none() {
@@ -540,7 +567,7 @@ impl View {
         let Some(mut surface) = self.surfaces.remove(&node) else {
             return true;
         };
-        self.update(node, &mut surface, look);
+        self.update(node, &mut surface, look, size, at);
         let scrolled = self.scrolled(look.scale);
         let shows = node == PAGE || meets(surface.extent, at, clip);
         let places = shows.then(|| surface.tiles.places(at, clip, &scrolled));
@@ -564,7 +591,7 @@ impl View {
             let Some(mut surface) = self.surfaces.remove(&place.node) else {
                 return true;
             };
-            self.update(place.node, &mut surface, look);
+            self.update(place.node, &mut surface, look, size, at);
             // A turn or a scale can take it as far as its own size beyond its edges.
             let [left, top, right, bottom] = surface.extent;
             let (width, height) = (right - left, bottom - top);
@@ -701,7 +728,7 @@ impl View {
     /// Takes the pictures that the workers have made.
     fn take(&mut self) {
         let surfaces = &mut self.surfaces;
-        self.workers.give(|key, pixels| {
+        self.workers.give(usize::MAX, |key, pixels| {
             let asked = surfaces.values_mut();
             let mut asked = asked.filter_map(|it| it.asked.remove(&key).then_some(&mut it.tiles));
             let Some(first) = asked.next() else { return };
@@ -751,9 +778,11 @@ impl View {
     }
 
     fn finish(&mut self, node: u32) {
-        let Some(surface) = self.surfaces.remove(&node) else {
+        let Some(mut surface) = self.surfaces.remove(&node) else {
             return;
         };
+        // A worker can finish while this surface is absent. Its next draw asks again for what it needs.
+        surface.asked.clear();
         self.ended.push((node, surface));
         if let Some(at) = self.ended.len().checked_sub(ENDED + 1) {
             self.gpu.clear(&mut self.ended[at].1);
@@ -773,7 +802,7 @@ impl View {
         let Some(mut surface) = self.surfaces.remove(&node) else {
             return false;
         };
-        self.update(node, &mut surface, look);
+        self.update(node, &mut surface, look, size, at);
         let scrolled = self.scrolled(look.scale);
         let mut busy = false;
         if self.roots.contains_key(&node) || reaches(surface.extent, at, size) {
@@ -815,20 +844,26 @@ impl View {
     }
 
     /// Reads and lowers a surface again if the scene or its look has changed.
-    fn update(&mut self, node: u32, surface: &mut Surface, look: Look) {
+    fn update(&mut self, node: u32, surface: &mut Surface, look: Look, size: Size, at: [i32; 2]) {
         if surface.changed {
             let others = self.surfaces.keys().copied().filter(|&other| other != PAGE);
             let part = Part {
                 top: (node != PAGE).then_some(node),
                 apart: &others.collect::<Vec<_>>(),
+                ..Part::default()
             };
-            match exact_painted::read_part(&self.scene, part) {
+            match self.texts.read(&self.scene, part) {
                 Ok(read) => surface.read = Some(read),
                 Err(why) => self.say(why),
             }
             (surface.changed, surface.lowered) = (false, None);
         }
-        if surface.lowered != Some(look) {
+        let scrolled = |node: u32| {
+            let by = self.scrolled.get(&node).copied().unwrap_or_default();
+            by.map(|by| -(by * look.scale).round() as i32)
+        };
+        if surface.lowered != Some(look) || surface.tiles.lacks(size, at, &self.pictures, scrolled)
+        {
             self.lower(node, surface, look);
         }
     }
@@ -838,35 +873,41 @@ impl View {
         let Some(read) = &surface.read else {
             return;
         };
-        let (mut display, mut clippers) = (read.display.clone(), read.clippers.clone());
-        for drawing in &mut display {
-            drawing.rectangle.0 += look.by[0];
-            drawing.rectangle.1 += look.by[1];
-            if let Some(fill) = look.fill.filter(|_| drawing.node == node) {
-                let paint = drawing.paint.get_or_insert_default();
-                (paint.background_light, paint.background_dark) = (fill, fill);
-            }
+        let mut clippers = read.clippers.clone();
+        for clipper in &mut clippers {
+            clipper.clip.0 += look.by[0];
+            clipper.clip.1 += look.by[1];
+        }
+        for drawing in &read.display {
             if drawing.unread == Some(APART) {
                 let around = drawing.faded.as_deref();
                 let faded = std::iter::successors(around, |faded| faded.around.as_deref());
                 self.faded.extend(faded.map(|faded| faded.node));
             }
         }
-        for clipper in &mut clippers {
-            clipper.clip.0 += look.by[0];
-            clipper.clip.1 += look.by[1];
-        }
         let (pictures, vectors) = (&self.pictures, &self.vectors);
+        let mut display = Cow::Borrowed(&read.display);
+        if let Some(fill) = look.fill {
+            let own = display.to_mut().iter_mut().filter(|it| it.node == node);
+            for drawing in own {
+                let paint = drawing.paint.get_or_insert_default();
+                (paint.background_light, paint.background_dark) = (fill, fill);
+            }
+        }
         let (page, refused) = lower_rest(
-            display,
+            &display,
             &clippers,
             pictures,
             vectors,
-            look.scheme,
-            look.scale,
+            Manner {
+                scheme: look.scheme,
+                scale: look.scale,
+                by: look.by,
+                looks: &[],
+            },
         );
         refused.into_iter().for_each(|why| self.say(why));
-        if let Some(Err(why)) = page.map(|page| surface.tiles.show(&page)) {
+        if let Err(why) = surface.tiles.show(&page) {
             self.say(why);
         }
         surface.extent = surface.tiles.extent();

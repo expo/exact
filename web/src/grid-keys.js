@@ -1,39 +1,47 @@
-const line=row=>row.flatMap(cell=>cell.stops);
 function rows(p){
-    return [...p.querySelectorAll('[role=row],tr')].filter(r=>group(r)===p).map(r=>{
+    const all=[];
+    const lines=[...p.querySelectorAll('[role=row],tr')].filter(r=>group(r)===p).map(r=>{
         let next=1;
-        return [...r.querySelectorAll(rules.grid.selector)].filter(c=>c.closest('[role=row],tr')===r).map(c=>{
+        const start=all.length;
+        const cells=[...r.querySelectorAll(rules.grid.selector)].filter(c=>c.closest('[role=row],tr')===r).map(c=>{
             const col=+c.ariaColIndex||next,held=inside(c,p);
             next=col+(c.colSpan||1);
-            return {col,end:next,stops:c.matches(widgets)||!held.length?[c,...held]:held};
+            const stops=c.matches(widgets)||!held.length?[c,...held]:held;
+            for(const stop of stops)all.push(stop);
+            return {col,end:next,stops};
         });
+        return {start,end:all.length,cells};
     });
+    return {lines,all};
 }
-function around(all,n){
-    const r=all.findIndex(row=>line(row).includes(n));
-    if(r<0)return;
-    const row=line(all[r]),c=row.indexOf(n);
-    const {col,stops}=all[r].find(cell=>cell.stops.includes(n)),k=stops.indexOf(n);
-    const column=rows=>rows.map(row=>{
-        const found=row.find(cell=>cell.col<=col&&col<cell.end)?.stops;
-        return found?.[k]??found?.[0];
-    });
-    return {row,left:row.slice(0,c).reverse(),right:row.slice(c+1),
-        up:column(all.slice(0,r).reverse()),down:column(all.slice(r+1))};
+function around({lines,all},n,take){
+    const i=all.indexOf(n);
+    if(i<0)return;
+    const r=lines.findIndex(row=>i<row.end),{start,end,cells}=lines[r];
+    function column(step){
+        const {col,stops}=cells.find(cell=>cell.stops.includes(n)),k=stops.indexOf(n);
+        for(let j=r+step;lines[j];j+=step){
+            const held=lines[j].cells.find(cell=>cell.col<=col&&col<cell.end)?.stops;
+            const stop=held?.[k]??held?.[0];
+            if(stop&&take(stop))return stop;
+        }
+    }
+    return {row:()=>all.slice(start,end),left:()=>all.slice(start,i).findLast(take),
+        right:()=>all.slice(i+1,end).find(take),up:()=>column(-1),down:()=>column(1)};
 }
-function beside(all,n){
-    const at=around(all,n);
-    return at?[...at.right,...at.left,...at.down,...at.up]:[];
+function beside(grid,n,kept){
+    const at=around(grid,n,kept);
+    return at&&(at.right()||at.left()||at.down()||at.up());
 }
 function reach(p,n,i,whole){
-    const all=state.get(p)?.grid??rows(p),at=around(all,n);
-    if(!at)return [];
+    const grid=state.get(p)?.grid||rows(p),at=around(grid,n,eligible);
+    if(!at)return;
     if(i>3){
-        const stops=whole?all.flatMap(line):at.row;
-        return i<5?stops:stops.toReversed();
+        const stops=whole?grid.all:at.row();
+        return i<5?stops.find(eligible):stops.findLast(eligible);
     }
-    if(i%2)return i<2===(getComputedStyle(p).direction==='rtl')?at.right:at.left;
-    return i?at.down:at.up;
+    if(i%2)return i<2===(getComputedStyle(p).direction==='rtl')?at.right():at.left();
+    return i?at.down():at.up();
 }
 function moved(p,n){
     const at=p?.role==='grid'&&state.get(p);

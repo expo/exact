@@ -25,27 +25,32 @@ private struct Part {
 }
 
 private struct Document {
-  var text = ""
+  let text: String
   var bases: [Part] = []
   var spans: [Part] = []
   var readings: [(Part, String)] = []
 
   init(_ runs: [ReadingRun]) throws {
+    text = runs.map(\.base).joined()
+    var edges = Set(text.indices.map { $0.utf16Offset(in: text) })
+    edges.insert(text.utf16.count)
     var start = 0
     for run in runs {
       let length = run.base.utf16.count
-      text += run.base
+      guard edges.contains(start + length) else {
+        throw ModuleCallError.invalidArgument(
+          field: "runs",
+          detail: "Run \(run.id) ends inside a character. Keep the whole character in one run.")
+      }
       let base = Part(id: run.id, range: NSRange(location: start, length: length))
       bases.append(base)
       if let ruby = run.reading, !ruby.isEmpty, length > 0 { readings.append((base, ruby)) }
       defer { start += length }
       guard !run.spans.isEmpty else { continue }
-      var edges = Set(run.base.indices.map { $0.utf16Offset(in: run.base) })
-      edges.insert(length)
       var last = 0
       for span in run.spans.sorted(by: { $0.start < $1.start }) {
         guard let a = Int(exactly: span.start), let b = Int(exactly: span.end),
-          a >= last, b > a, edges.contains(a), edges.contains(b)
+          a >= last, b > a, b <= length, edges.contains(start + a), edges.contains(start + b)
         else {
           throw ModuleCallError.invalidArgument(
             field: "spans",
@@ -65,12 +70,13 @@ final class Sentence: LocalReadingText_ReadingText {
   private var props: Props?
   private var document: Document?
   private var body: BodyFont?
+  private var label: (line: NSAttributedString, visible: Int)?
   private var reported = CGSize.zero
   private var marks: [Part] = []
   private var color: Ink?
   override var view: ExactNativeView { page }
   #if os(macOS)
-    override var keyView: NSView? { page.text }
+    override var keyView: NSView? { page.text.isSelectable ? page.text : nil }
   #endif
 
   override init(events: ExactNativeEvents) {
@@ -84,7 +90,11 @@ final class Sentence: LocalReadingText_ReadingText {
         field: "scale", detail: "Use a number above 0 and up to 1.")
     }
     let fill = try next.highlightColor.map(highlight)
-    let replace = props?.runs != next.runs
+    // Canonically equivalent bases can have different span offsets.
+    let sameRuns = props?.runs.elementsEqual(next.runs) {
+      $0 == $1 && $0.base.utf16.elementsEqual($1.base.utf16)
+    }
+    let replace = sameRuns != true || props?.singleLine != next.singleLine
     if replace { document = try Document(next.runs) }
     let restyle = replace || props?.scale != next.scale
     let reveal = restyle || props?.revealed != next.revealed
@@ -93,7 +103,11 @@ final class Sentence: LocalReadingText_ReadingText {
     let marked = Set(next.highlighted ?? [])
     marks = (document.bases + document.spans).filter { marked.contains($0.id) }
     color = fill
-    if restyle { style(replace: replace) } else if reveal { annotate() }
+    if restyle || (reveal && next.singleLine) {
+      style(replace: replace)
+    } else if reveal {
+      annotate()
+    }
     page.refresh()
   }
 
@@ -108,13 +122,28 @@ final class Sentence: LocalReadingText_ReadingText {
     page.inset(room)
     let storage = page.storage
     if replace { page.clearSelection() }
+    page.setSingleLine(props.singleLine)
     storage.beginEditing()
-    if replace { storage.mutableString.setString(document.text) }
+    if props.singleLine {
+      // Keep UTF-16 offsets intact when flattening hard line breaks.
+      storage.mutableString.setString(
+        String(
+          decoding: document.text.utf16.map { unit in
+            if let scalar = UnicodeScalar(unit), CharacterSet.newlines.contains(scalar) {
+              return 32
+            }
+            return unit
+          }, as: UTF16.self))
+    } else if replace {
+      storage.mutableString.setString(document.text)
+    }
     storage.setAttributes(
       [.font: font, .foregroundColor: page.ink, .paragraphStyle: paragraph],
       range: NSRange(location: 0, length: storage.length))
     annotate()
     storage.endEditing()
+    label = props.singleLine ? (NSAttributedString(attributedString: storage), storage.length) : nil
+    if props.singleLine { reported.width = 0 }
   }
 
   private func annotate() {
@@ -126,12 +155,15 @@ final class Sentence: LocalReadingText_ReadingText {
     for (base, reading) in document.readings {
       var attributes: [CFString: Any] = [kCTRubyAnnotationSizeFactorAttributeName: props.scale]
       if visible.contains(base.id) {
-        spoken.append("\((document.text as NSString).substring(with: base.range)) \(reading)")
+        if !props.singleLine {
+          spoken.append("\((document.text as NSString).substring(with: base.range)) \(reading)")
+        }
       } else {
         attributes[kCTForegroundColorAttributeName] = Ink.clear.cgColor
       }
       let ruby = CTRubyAnnotationCreateWithAttributes(
-        .auto, .auto, .before, reading as CFString, attributes as CFDictionary)
+        .auto, props.singleLine ? .none : .auto, .before, reading as CFString,
+        attributes as CFDictionary)
       storage.addAttribute(
         NSAttributedString.Key(kCTRubyAnnotationAttributeName as String),
         value: ruby, range: base.range)
@@ -140,9 +172,56 @@ final class Sentence: LocalReadingText_ReadingText {
     page.describe(spoken.isEmpty ? nil : spoken.joined(separator: ", "))
   }
 
+  // Measure the ellipsis with the prefix. A break may divide plain text, never a ruby base.
+  private func fit(_ line: NSAttributedString, document: Document, width: CGFloat) -> Int {
+    func fits(_ value: NSAttributedString) -> Bool {
+      CTLineGetTypographicBounds(CTLineCreateWithAttributedString(value), nil, nil, nil) <= width
+    }
+    let storage = page.storage
+    if fits(line) {
+      storage.setAttributedString(line)
+      return line.length
+    }
+    var attributes = line.attributes(at: 0, effectiveRange: nil)
+    attributes.removeValue(forKey: NSAttributedString.Key(kCTRubyAnnotationAttributeName as String))
+    let ellipsis = NSAttributedString(string: "…", attributes: attributes)
+    let text = line.string
+    var readings = document.readings[...]
+    let cuts = text.indices.compactMap { index -> Int? in
+      let offset = index.utf16Offset(in: text)
+      while let first = readings.first, NSMaxRange(first.0.range) <= offset {
+        readings.removeFirst()
+      }
+      if let first = readings.first, first.0.range.location < offset { return nil }
+      return offset
+    }
+    var low = 0
+    var high = cuts.count
+    // Preserve a line fragment even when the ellipsis itself cannot fit.
+    var best = NSAttributedString(string: "\u{200B}", attributes: attributes)
+    while low < high {
+      let mid = (low + high) / 2
+      let candidate = NSMutableAttributedString(
+        attributedString: line.attributedSubstring(from: NSRange(0..<cuts[mid])))
+      candidate.append(ellipsis)
+      if fits(candidate) {
+        best = candidate
+        low = mid + 1
+      } else {
+        high = mid
+      }
+    }
+    storage.setAttributedString(best)
+    return max(0, best.length - 1)
+  }
+
   func layout() {
     guard page.bounds.width > 0 else { return }
     if body != page.bodyFont { style(replace: false) }
+    if let line = label?.line, let document, reported.width != page.bounds.width {
+      let visible = fit(line, document: document, width: page.bounds.width)
+      label?.visible = visible
+    }
     let size = CGSize(width: page.bounds.width, height: max(1, ceil(page.measuredHeight)))
     if reported != size {
       reported = size
@@ -151,9 +230,10 @@ final class Sentence: LocalReadingText_ReadingText {
   }
 
   private func boxes(_ part: Part, _ visit: (CGRect) -> Void) {
-    guard let manager = page.text.textLayoutManager,
+    let end = label?.visible ?? page.storage.length
+    guard part.range.location < end, let manager = page.text.textLayoutManager,
       let a = manager.location(manager.documentRange.location, offsetBy: part.range.location),
-      let b = manager.location(a, offsetBy: part.range.length),
+      let b = manager.location(a, offsetBy: min(part.range.length, end - part.range.location)),
       let range = NSTextRange(location: a, end: b)
     else { return }
     manager.enumerateTextSegments(in: range, type: .standard, options: .rangeNotRequired) {

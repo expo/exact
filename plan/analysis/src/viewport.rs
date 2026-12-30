@@ -36,6 +36,7 @@ pub const FIELDS: &[&str] = &[
     "displayMode",
     "fullscreen",
     "arrangementAvailable",
+    "liquidGlassAvailable",
     "devicePosture",
     "horizontalViewportSegments",
     "verticalViewportSegments",
@@ -52,9 +53,10 @@ pub const FIELDS: &[&str] = &[
 ];
 
 /// The boolean fields that no browser reports. A document reads each as `false`.
-pub const NOT_IN_A_BROWSER: [&str; 4] = [
+pub const NOT_IN_A_BROWSER: [&str; 5] = [
     "accessibilityTextSize",
     "arrangementAvailable",
+    "liquidGlassAvailable",
     "differentiateWithoutColor",
     "showBorders",
 ];
@@ -639,7 +641,7 @@ impl Viewport {
             "fullscreen" => Some(Value::Bool(
                 self.preferences.display_mode == DisplayMode::Fullscreen,
             )),
-            "arrangementAvailable" => Some(Value::Bool(false)),
+            "arrangementAvailable" | "liquidGlassAvailable" => Some(Value::Bool(false)),
             "devicePosture" => Some(Value::str(self.fold.posture.keyword())),
             "horizontalViewportSegments" => Some(Value::Number(f64::from(self.fold.cols))),
             "verticalViewportSegments" => Some(Value::Number(f64::from(self.fold.rows))),
@@ -692,9 +694,6 @@ mod tests {
     fn fold_fields_fill_by_name_and_default_flat() {
         use exact_plan::Value;
 
-        /// Refusal returned when a viewport or fold fact is non-finite or out of range.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub struct InvalidViewport;
         let v = Viewport::default();
         assert_eq!(v.fold, Fold::FLAT);
         assert_eq!(v.field("devicePosture"), Some(Value::str("continuous")));

@@ -21,6 +21,7 @@ pub(super) fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'stat
         dev,
         name,
         plan,
+        hint_delays,
         file,
         drawers,
         providers,
@@ -69,6 +70,7 @@ pub(super) fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'stat
         ))]
         live_queries: active.as_ref().and(probe.clone()),
         entry,
+        hint_delays,
         #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
         witness,
         dev,
@@ -87,7 +89,9 @@ pub(super) fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'stat
             .map(|p| crate::live::Queries::observed(file.clone(), p));
         #[cfg(not(all(feature = "signed-network", feature = "vulkan-canvas")))]
         let observed = None;
-        observed.unwrap_or_else(|| crate::live::Queries::start(file))?
+        observed.unwrap_or_else(|| {
+            crate::live::Queries::start(file, Box::new(exact_engine_carrier::Nothing))
+        })?
     };
     let result = window(name, options, move |font, channels| {
         let (size, scale) = match (scale, channels.events.recv()) {
@@ -198,6 +202,8 @@ pub(super) fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'stat
             display: Default::default(),
             media,
             nav: Default::default(),
+            menus: Default::default(),
+            asked: None,
             fields: FieldEvents::default(),
             typed: HashMap::new(),
             scroll: HashMap::new(),

@@ -34,7 +34,7 @@ admission! {
         // Screen requests stay refused unless the target links their respective consumers.
         Wakelock,
         Orientationlock,
-        // Android sets them on the window (`lookup_for`).
+        // Android sets both on the window. UIKit sets only brightness.
         Screencapture,
         Screenbrightness,
         // Only the selected UIKit player has a background policy reader.
@@ -170,6 +170,7 @@ admission! {
         ("table.writes", Metadata),
         ("table.timers", Metadata),
         ("table.modules", Metadata),
+        ("table.module_events", Metadata),
         ("modules.live", Metadata),
         ("modules.request", Metadata),
         ("modules.substitute", Metadata),
@@ -286,6 +287,7 @@ admission! {
         ("style.text_overflow", Style(P::TEXT_OVERFLOW)),
         ("style.text_decoration_line", Style(P::TEXT_DECORATION)),
         ("style.text_decoration_color", Style(P::TEXT_DECORATION_COLOR)),
+        ("style.text_underline_offset", Style(P::TEXT_UNDERLINE_OFFSET)),
         ("style.overflow_wrap", Style(P::OVERFLOW_WRAP)),
         ("style.hyphens", Style(P::HYPHENS)),
         ("style.content_transition", Style(P::CONTENT_TRANSITION)),
@@ -415,6 +417,7 @@ admission! {
         ("handlers.event.panrelease", Metadata),
         ("command.showModal", Metadata),
         ("command.showPopover", Metadata),
+        ("command.togglePopover", Metadata),
         ("command.hidePopover", Metadata),
         ("command.close", Metadata),
         ("command.focus", Metadata),

@@ -101,6 +101,33 @@ component Twice:
     expect(await counts()).toEqual(['0', '0', '0', '0']);
   });
 
+const meters = 300;
+published('a large action adds to each counter of its own instance',
+  'large-action', `component App:
+  view:
+    column:
+      for id in ["a", "b"] key=id:
+        Meter(id=id)
+
+component Meter(id: string):
+${Array.from({length: meters}, (_, i) => `  state n${i} = ${i}`).join('\n')}
+  action add:
+${Array.from({length: meters}, (_, i) => `    n${i} = n${i} + 1`).join('\n')}
+  view:
+    column:
+      button \`Add \${id}\` press=add
+      text \`${Array.from({length: meters}, (_, i) => `\${n${i}}`).join(' ')}\` testId=id
+`, '/',
+  async page => {
+    const counts = async id => (await text(page, id)).split(' ').map(Number);
+    const after = presses => Array.from({length: meters}, (_, i) => i + presses);
+    for (const [name, a, b] of [['a', 1, 0], ['a', 2, 0], ['b', 2, 1], ['a', 3, 1], ['b', 3, 2]]) {
+      await press(page, `Add ${name}`);
+      expect(await counts('a')).toEqual(after(a));
+      expect(await counts('b')).toEqual(after(b));
+    }
+  });
+
 published('a text in a grouped list with a changing role follows its state',
   'grouped-text', `component App:
   state word = "a"
@@ -1077,7 +1104,7 @@ for (const [direction, sign] of [['ltr', 1], ['rtl', -1]])
     column width=390:
       list height=100 virtualized=true display="flex" flex-direction="row" align-items="flex-start" gap=8 scroll-snap-type="x proximity" estimated-item-width=guess testId="list":
         for i in range(count) key=i:
-          column testId="row":
+          column testId="row" scroll-snap-align="center":
             button \`Card \${i}\` width=(i == 1 ? 300 : 80) press=more
 `, '/',
     async page => {

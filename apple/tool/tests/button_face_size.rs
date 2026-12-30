@@ -130,6 +130,7 @@ func cacheOnlyImage(_ kind: UInt32) -> Bool { false }
 final class ImageLoader {
   var flights: [Int: Int] = [:]
   var priorityRebalancePending = false
+  let waiting = NSHashTable<UIView>.weakObjects()
   weak var landing: UIScrollView?
   var landingBounds = CGRect.zero
 }
@@ -152,11 +153,11 @@ final class SceneImageView: UIView {
   var displayedImage: UIImage?
   func resetRecycledImage() {}
   func keepRecycledSymbol() {}
-  func shows(symbol: String, _ font: UIFont?) -> Bool { false }
+  func shows(symbol: String, _ font: UIFont?, _ scale: UInt32) -> Bool { false }
   func configure(
     source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,
     loader: ImageLoader, initialSize: CGSize?, lazy: Bool, symbolFont: UIFont?, symbolValue: UInt32,
-    onNatural: @escaping (CGSize?) -> Void
+    symbolScale: UInt32, onNatural: @escaping (CGSize?) -> Void
   ) {
     if symbolFace.superview == nil { addSubview(symbolFace) }
     if symbolSource != source || symbolFont != nil {
@@ -307,6 +308,16 @@ struct ButtonFaceSizeMain {
     prior.imageLoader.flights.removeAll()
     prior.scheduleImagePriorityRebalance()
     check(photo.checks == 0, "repeated scroll scanned a view before its pending update")
+
+    let settled = SessionView()
+    settled.views[1] = photo
+    settled.scheduleImagePriorityRebalance()
+    check(
+      photo.checks == 0 && !settled.imageLoader.priorityRebalancePending,
+      "a scroll looked at a view that waits for no picture")
+    settled.imageLoader.waiting.add(photo)
+    settled.scheduleImagePriorityRebalance()
+    check(settled.imageLoader.priorityRebalancePending, "a waiting picture was not looked at")
 
     // Case 1: padding=0, gap=4, font-size=12 clock.arrow.circlepath + 13.005pt wrapping caption.
     let btn1 = SceneButton(type: .system)

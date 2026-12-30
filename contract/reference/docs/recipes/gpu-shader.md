@@ -2,27 +2,28 @@
 
 # Recipe: a fragment shader in WGSL
 
-Draw fog, a gradient or another moving picture behind your controls from one WGSL file, and change its speed without a jump.
+Animate fog behind your controls from one WGSL file, and change its resolution
+without moving them.
 
-**Targets** Web, Android
+**Targets** Web, Android, iOS, macOS
 
 ```contract
 use shader, ShaderState from "@exact/shader"
 
 component App:
   resource fx = exactSurface("fog") as shape ShaderState
-  state rate = 1
-  action faster:
-    rate = rate == 1 ? 3 : 1
+  state scale = 0.5
+  action resize:
+    scale = scale == 1 ? 0.5 : 1
   view:
     column width="100%":
       canvas id="fog"
-        surface=shader(src="assets/fog.wgsl", renderScale=0.5, maxFps=30, playbackRate=rate, brightness=0.5)
+        surface=shader(src="assets/fog.wgsl", renderScale=scale, brightness=0.5)
         width="100%"
         height=240
         background-color="#20262e"
         aria-hidden=true
-      button (rate == 1 ? "Faster" : "Slower") press=faster
+      button (scale == 1 ? "Half size" : "Full size") press=resize
       if fx.error != "":
         text fx.error role="alert"
 ```
@@ -36,7 +37,6 @@ component App:
 
 ```wgsl assets/fog.wgsl
 struct Uniforms {
-    time: f32,
     resolution: vec2f,
     brightness: f32,
 }
@@ -45,7 +45,7 @@ struct Uniforms {
 @fragment
 fn main(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
     let uv = pixel.xy / u.resolution;
-    let drift = sin(uv.x * 6.0 + u.time) * sin(uv.y * 4.0 - u.time * 0.7);
+    let drift = sin(uv.x * 6.0) * sin(uv.y * 4.0);
     return vec4f(vec3f(0.5 + 0.5 * drift) * u.brightness, 1.0);
 }
 ```
@@ -80,9 +80,13 @@ it changes.
 | `alphaMode` | `"opaque"` ignores the alpha you return. `"premultiplied"` shows the page through it. | `"opaque"` |
 
 `resolution` and `devicePixelRatio` describe the smaller picture, so
-`pixel.xy / u.resolution` works at every scale. If you multiply `u.time` by a
-uniform instead of setting `playbackRate`, the picture jumps when the uniform
-changes.
+`pixel.xy / u.resolution` works at every scale.
+
+To animate the fog, add `time: f32,` to `Uniforms` and
+use `sin(uv.x * 6.0 + u.time) * sin(uv.y * 4.0 - u.time * 0.7)` for `drift`.
+Add `maxFps=30, playbackRate=rate` beside `renderScale` and declare
+`state rate = 1`. Set `rate = 3` in an action to triple the speed. Multiplying
+`u.time` by a changing uniform makes the picture jump.
 
 For a soft edge, set `alphaMode="premultiplied"` and return color that is
 already multiplied by its alpha: `vec4f(color * a, a)`.
@@ -115,4 +119,8 @@ sets `error`. The build refuses a shader canvas in a dialog or a sheet, beside a
 game from `worlds`, or in an app with signed updates. A build on Windows refuses
 every shader canvas.
 
-iOS, macOS, Linux and Windows apps refuse `@exact/shader` when you check the app.
+Standalone iOS and macOS apps without signed updates can draw up to four
+shader canvases. The build compiles the WGSL to Metal. The clock pauses when
+the app becomes inactive or the user turns on Reduce Motion.
+
+Linux and Windows apps refuse `@exact/shader` when you check the app.

@@ -45,13 +45,14 @@ pub(super) struct EntryCalls {
     /// Those that the target runs, if conditions on its platform leave out an arm (LLP 1258.003
     /// D4).
     pub(super) run: Option<Calls>,
+    pub(super) leaves_out_slots: bool,
 }
 
 impl EntryCalls {
     /// Whether the target never runs a call that is written.
     pub(super) fn leaves_out(&self) -> bool {
         let left = |run: &Calls| self.written.keys().any(|call| !run.contains_key(call));
-        self.run.as_ref().is_some_and(left)
+        self.leaves_out_slots || self.run.as_ref().is_some_and(left)
     }
 }
 
@@ -123,7 +124,10 @@ impl Loader<'_, '_> {
         check_watch: bool,
         diagnostics: &mut Vec<PreflightDiagnostic>,
     ) {
-        let of_manifest = |issue: &PreflightDiagnostic| !issue.pointer.is_empty();
+        let of_manifest = |issue: &PreflightDiagnostic| {
+            !issue.pointer.is_empty()
+                || issue.code == "contract-module-target-unsupported" && issue.call_span().is_some()
+        };
         let hosts = selected_targets(&manifest.json, None);
         if hosts.is_empty() || !diagnostics.iter().any(of_manifest) {
             return;
@@ -173,6 +177,7 @@ impl Loader<'_, '_> {
         target: &str,
         whole: &BTreeSet<(usize, usize)>,
         started: &[&str],
+        scopes: &[contract_syntax::scope::Scope],
     ) -> Option<Vec<Declared>> {
         let known = &exact_plan::page::PLATFORMS;
         let files: Vec<_> = self.units.iter().map(|unit| &unit.file).collect();
@@ -189,7 +194,7 @@ impl Loader<'_, '_> {
                 splice(owner, Splice::after(owner), block);
             }
         }
-        if !contract_syntax::select_platform_files(&mut files, target, known, started) {
+        if !contract_syntax::select_platform_scoped(&mut files, target, known, started, scopes) {
             return None;
         }
         // Each block calls by the names of its own file.
@@ -258,7 +263,16 @@ impl Loader<'_, '_> {
         from: &Origin,
         unreadable: &mut Option<Unreadable>,
     ) -> Result<Resolved, Refusal> {
-        resolve_reading_in(
+        let bounded = self.declaration_files.boundary.is_some();
+        let key = (dir.to_path_buf(), spec.to_owned(), from.clone(), bounded);
+        if let Some(resolved) = self.resolved_uses.get(&key) {
+            return Ok(resolved.clone());
+        }
+        #[cfg(test)]
+        {
+            self.sources.resolve_misses += 1;
+        }
+        let resolved = resolve_reading_in(
             ResolveInputs {
                 policy: self.cx.policy.as_mut(),
                 contract_overlays: Some(&self.cx.contract_overlays),
@@ -268,9 +282,11 @@ impl Loader<'_, '_> {
             from,
             self.app_root,
             &mut self.sources.consulted,
-            self.declaration_files.boundary.is_some(),
+            bounded,
             unreadable,
-        )
+        )?;
+        self.resolved_uses.insert(key, resolved.clone());
+        Ok(resolved)
     }
 
     /// Resolve the file `u` names, then its sibling for this target. Only a
@@ -651,4 +667,53 @@ fn differences(
         }
     }
     found
+}
+
+#[cfg(test)]
+mod resolve_cache_tests {
+    use std::fs;
+
+    #[test]
+    fn repeated_use_specifiers_in_same_directory_resolve_once() {
+        let root = std::env::temp_dir().join(format!("exact-resolve-cache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let write = |path: &str, text: &str| {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        let card = |title: &str| format!("component Card:\n  view:\n    text \"{title}\"\n");
+        write("node_modules/ui/package.json", r#"{"name":"ui"}"#);
+        write("node_modules/ui/index.contract", &card("outer"));
+        write("nested/node_modules/ui/package.json", r#"{"name":"ui"}"#);
+        write("nested/node_modules/ui/index.contract", &card("nested"));
+        for (path, name) in [("a", "A"), ("b", "B"), ("nested/c", "C")] {
+            write(
+                &format!("{path}.contract"),
+                &format!("use Card from \"ui\"\ncomponent {name}:\n  view:\n    Card()\n"),
+            );
+        }
+        write(
+            "app.contract",
+            "use A from \"./a.contract\"\nuse B from \"./b.contract\"\nuse C from \"./nested/c.contract\"\ncomponent App:\n  view:\n    column:\n      A()\n      B()\n      C()\n",
+        );
+        let built = crate::compile_path_for_build(
+            &root.join("app.contract"),
+            contract_lower::Profile::Web,
+            None,
+        )
+        .unwrap();
+        let (_, map) = built.compiled.0.unwrap();
+        let (_, sources) = map.as_ref().unwrap().parts();
+        // Six `use` lines: only `ui` from the app's directory repeats, and the
+        // same name leads to another install from `nested`.
+        assert_eq!(sources.resolve_misses, 5);
+        let root_key = root.canonicalize().unwrap();
+        for install in ["node_modules/ui", "nested/node_modules/ui"] {
+            let install = root_key.join(install);
+            assert!(sources.paths.contains(&install.join("index.contract")));
+            assert!(sources.consulted.contains(&install.join("package.json")));
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
 }

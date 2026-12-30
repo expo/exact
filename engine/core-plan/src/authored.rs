@@ -9,7 +9,7 @@ use exact_core::scene_delta::{columns::Kind, Field, TextNode};
 use exact_core::{CoreFault, SlotId, Turn};
 use exact_plan::{Plan, Value};
 
-/// The column that carries `visibility` in an authored test. Style ordinals share their
+/// The column that carries `visibility` where the links ask for it. Style ordinals share their
 /// numbers with properties, so the high bit keeps the two apart.
 pub const VISIBILITY_COLUMN: u16 = 0x8000 | VISIBILITY_ID;
 
@@ -101,11 +101,7 @@ pub(crate) fn settle(
     clear: impl FnOnce(&mut Turn<'_>) -> Result<(), CoreFault>,
 ) -> Result<(), CoreFault> {
     let column = UNREAD | style;
-    let unread = match written {
-        Err(CoreFault::MalformedStyle) => true,
-        Err(CoreFault::InvalidPlan) => matches!(field, Field::HostStyle(_) | Field::Border { .. }),
-        _ => false,
-    };
+    let unread = crate::field::unread(field, written);
     if unread {
         clear(turn)?;
     } else {

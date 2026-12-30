@@ -113,7 +113,7 @@ fn mac_nearest_reveal_keeps_the_clip_covered_when_selection_reverses() {
     for row in (1..=30).chain((22..30).rev()) {
         let key = Value::Number(f64::from(row));
         s.action(ActionsId(0), core::slice::from_ref(&key)).unwrap();
-        s.reveal_row("threads", &key, "nearest", None, None, false)
+        s.reveal_row("threads", &key, ["nearest"; 2], None, None, false)
             .unwrap()
             .unwrap();
         drain(&mut s);
@@ -147,7 +147,7 @@ fn mac_nearest_reveal_preserves_the_reader_across_inbox_edits() {
     let select = |s: &mut Session, key, padding, delivered| {
         let args = [key, padding, delivered].map(Value::Number);
         s.action(ActionsId(0), &args).unwrap();
-        s.reveal_row("threads", &args[0], "nearest", None, None, false)
+        s.reveal_row("threads", &args[0], ["nearest"; 2], None, None, false)
             .unwrap()
             .unwrap();
         s.publish_list(id, PLACEMENT_PIXEL, false);
@@ -430,6 +430,27 @@ pub(super) fn uikit_list(source: &str, height: i32) -> (Session, SlotId) {
     .unwrap();
     let id = s.target("window").unwrap();
     (s, id)
+}
+
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+#[test]
+fn a_jump_to_the_end_measures_the_tall_row_above_the_landing() {
+    let (mut s, id) = uikit_list(
+        r#"component App:
+  view:
+    list virtualized=true listStyle="none" height=100 width=120 estimated-item-height=80 testId="window":
+      for i in range(40) key=i:
+        view height=(i == 37 ? 40 : i > 37 ? 75 : 80)
+"#,
+        100,
+    );
+    drain(&mut s);
+    settle(&mut s, id, 0.);
+    settle(&mut s, id, 3100.);
+    let (top, end) = s.window_position(id).unwrap();
+    assert_eq!((top, end), (3050., 3050.));
+    settle(&mut s, id, top - 60.);
+    assert_eq!(s.window_position(id), Some((2990., 3050.)));
 }
 
 #[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
@@ -1027,4 +1048,35 @@ fn hidden_percentage_rows_leave_no_gap() {
     let id = s.target("window").unwrap();
     settle(&mut s, id, 0.);
     assert_eq!(s.window_extent(id), Some(0.));
+}
+
+#[cfg(all(target_os = "linux", not(any(exact_host_appkit, exact_core_no_std))))]
+#[test]
+fn a_long_step_away_from_either_edge_covers_the_next_step() {
+    let mut s = boot(
+        r#"component App
+  view
+    list listStyle="none" virtualized=true estimated-item-height=5 height=100 width=120 testId="window"
+      for i in range(500) key=i
+        view height=5
+"#,
+    );
+    let id = s.target("window").unwrap();
+    for (start, direction) in [(0., 1.), (2400., -1.)] {
+        settle(&mut s, id, start);
+        let at = start + direction * 270.;
+        settle(&mut s, id, at);
+        let rows = mounted_rows(&s, id);
+        let next = at + direction * 270.;
+        let first = (next / 5.) as usize;
+        assert!((first..first + 20).all(|i| rows.contains(&i)), "{rows:?}");
+        assert_eq!(rows.len(), 94);
+        assert_eq!(
+            s.window_quiet_interval(id),
+            crate::lists::fixed_row_interval(start, at, 100., 2500., 5.)
+        );
+        assert!(s.move_quiet_window(id, at + direction * 204.));
+        settle(&mut s, id, next);
+        assert_eq!(mounted_rows(&s, id).len(), 104);
+    }
 }

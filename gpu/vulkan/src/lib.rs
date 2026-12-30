@@ -24,9 +24,11 @@ mod convert;
 mod encode;
 mod ffi;
 pub use cache::{PIPELINE_CACHE_LIMIT, PipelineCacheReport, read_saved_pipeline_cache};
+#[cfg(target_os = "windows")]
+pub use ffi::OwnedWindow;
 #[cfg(any(feature = "runtime-creation", feature = "borrowed-presentation"))]
 pub use ffi::VulkanBinding;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "linux"))]
 pub use ffi::layer_memory::LayerMemory;
 #[cfg(target_os = "android")]
 pub use ffi::pacing::{AndroidUpdateSource, AndroidWindow};
@@ -187,7 +189,7 @@ pub struct GraphicsQueue<M: Mode> {
     /// The kept compile threads and what warms a thread.
     launch: resources::Launch<M::Warmth>,
     /// The memory of each texture that a later frame creates in memory of its own.
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "linux"))]
     layer_memory: BTreeMap<u32, LayerMemory>,
 }
 
@@ -202,6 +204,11 @@ impl VulkanDevice {
         let mut device = Self::new(requested)?;
         device.belt = Belt::readback();
         Ok(device)
+    }
+
+    /// Prefer coherent host-cached staging from now on, as [`Self::for_readback`] does.
+    pub fn prefer_readback(&mut self) {
+        self.belt.readback = true;
     }
 
     /// Reserve one owned byte vector for the next texture completion with this ID.
@@ -296,7 +303,7 @@ impl<M: Mode> GraphicsQueue<M> {
             counters: Counters::default(),
             cache: Default::default(),
             launch,
-            #[cfg(target_os = "android")]
+            #[cfg(any(target_os = "android", target_os = "linux"))]
             layer_memory: BTreeMap::new(),
         })
     }
@@ -522,10 +529,23 @@ impl<M: Mode> GraphicsQueue<M> {
         self.cx.layer_memory(pixels, alone)
     }
 
+    /// Memory for a picture of this size that the window system shows. `read` are the DRM modifiers
+    /// of `LayerMemory::FOURCC` that it reads, as `gdk_display_get_dmabuf_formats` or
+    /// `zwp_linux_dmabuf_v1` gives them.
+    #[cfg(target_os = "linux")]
+    pub fn layer_memory(
+        &self,
+        pixels: [u32; 2],
+        read: &[u64],
+    ) -> std::result::Result<LayerMemory, String> {
+        let made = self.cx.layer_memory(pixels, read);
+        made.map_err(crate::native_result::Error::reason)
+    }
+
     /// Gives `memory` to the texture that a later frame creates as `texture`, which has its size,
     /// one level and one sample, the format `Rgba8Unorm`, and no use but as an attachment that shaders may
     /// read. Each frame that draws into it clears it first, once nothing of the window system reads it.
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "linux"))]
     pub fn draw_into(&mut self, texture: Handle<Texture>, memory: &LayerMemory) {
         self.layer_memory.insert(texture.index, memory.clone());
     }

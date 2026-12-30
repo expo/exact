@@ -47,6 +47,7 @@ fn a_range_hears_the_start_and_one_end_of_each_press() {
             pointer: exact_engine_api::PointerType::Pen,
             pressure: 0.25,
             moved: [0.; 2],
+            aim: None,
         };
         Action::Contact(target, Box::new(contact))
     };
@@ -90,7 +91,7 @@ fn seeded_pointer_events_require_a_presenter_that_sends_them() {
     let root = tempfile::tempdir().unwrap();
     let app = |attributes: &str| {
         let source = format!(
-            "component App\n  state held = false\n  action hold\n    held = true\n  view\n    box width=40 height=40 {attributes}\n      text \"Hold\"\n"
+            "component App\n  state held = false\n  action hold\n    held = true\n  action over(inside: bool)\n    held = inside\n  action cross(inside: bool, e: PointerEvent)\n    held = inside && e.shiftKey\n  view\n    box width=40 height=40 {attributes}\n      text \"Hold\"\n"
         );
         let plan = contract::compile(&source).unwrap();
         let app = describe(root.path(), &plan, false)?;
@@ -98,7 +99,11 @@ fn seeded_pointer_events_require_a_presenter_that_sends_them() {
         let marked = bytes.windows(9).any(|w| w == b"-pointers");
         Ok::<_, String>((app.provider(&plan), marked))
     };
-    assert_eq!(app("").unwrap(), (Provider::Plain, false));
+    for attributes in ["", "hover=over"] {
+        let heard = app(attributes).unwrap();
+        assert_eq!(heard, (Provider::Plain, false), "{attributes}");
+    }
+    assert_eq!(app("hover=cross").unwrap(), (Provider::Commands, true));
     for event in ["pointerdown", "pointermove", "pointerup", "pointercancel"] {
         let heard = app(&format!("{event}=hold touch-action=\"none\"")).unwrap();
         assert_eq!(heard, (Provider::Commands, true), "{event}");
@@ -144,6 +149,7 @@ fn seeded_a_box_hears_the_moves_of_a_pointer_and_joins_those_that_wait() {
             pointer: exact_engine_api::PointerType::Mouse,
             pressure: 0.,
             moved,
+            aim: None,
         };
         Action::Contact(pad, Box::new(contact))
     };
@@ -180,4 +186,115 @@ fn seeded_a_box_hears_the_moves_of_a_pointer_and_joins_those_that_wait() {
         log.unwrap().title,
         "log: move -1 0 3 3 1 false, down 0 1, move -1 1 9 6 -2 false, move -1 1 10 1 0 true, up 0 0, up 0 0,"
     );
+}
+
+#[cfg(feature = "commands")]
+#[test]
+fn seeded_a_pointer_event_names_its_target_and_a_contact_of_one_pixel() {
+    use exact_engine_api::ContactEdge::{Down, Move, Up};
+    let plan = contract::compile(
+        r#"component App:
+  state log = "log: "
+  action hear(e: PointerEvent):
+    log = log + `${e.target} ${e.width}x${e.height}, `
+  view:
+    column id="page" width=300 height=150:
+      box id="outer" width=80 height=60 pointerdown=hear pointermove=hear pointerup=hear testId="outer":
+        box id="inner" width=40 height=30:
+          box id="_exact_box" width=20 height=20
+      box id="after" width=80 height=20
+      text log
+"#,
+    )
+    .unwrap();
+    let policy = commands::Policy::read(&plan);
+    let mut links = exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::GTK);
+    let host: Host = Host::boot_product(plan, "/", (), (), (320, 200), links).unwrap();
+    let outer = target(&host, "outer");
+    let contact = |edge, at: [f32; 2], aim| {
+        let contact = exact_engine_api::Contact {
+            edge,
+            at: exact_engine_api::MouseRelease {
+                client: at,
+                border: Some(at),
+                modifiers: 0,
+                detail: 1,
+            },
+            pointer: exact_engine_api::PointerType::Mouse,
+            pressure: 0.,
+            moved: [0.; 2],
+            aim,
+        };
+        Action::Contact(outer, Box::new(contact))
+    };
+    let mut steps = Vec::new();
+    for (i, (edge, at, aim)) in [
+        // A box that the build named gives the one around it.
+        (Down, [5., 5.], Some([5., 5.])),
+        (Move, [60., 50.], Some([60., 50.])),
+        (Move, [5., 70.], Some([5., 70.])),
+        (Move, [200., 100.], Some([200., 100.])),
+        (Move, [500., 5.], Some([500., 5.])),
+        // The element holds the pointer, and a finger keeps the point of its press.
+        (Move, [5., 5.], None),
+        (Up, [60., 50.], Some([5., 5.])),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // The last move before the element holds the pointer and the first one after it wait for
+        // the same frame.
+        let shown = match i {
+            4 | 5 => 0..0,
+            6 => 5..8,
+            _ => i as u64 + 1..i as u64 + 2,
+        };
+        steps.extend(shown.map(Action::Presented));
+        steps.push(contact(edge, at, aim));
+    }
+    steps.extend([Action::Presented(8), Action::End]);
+    let frames = replies_with::<true>(
+        host,
+        steps,
+        Options {
+            commands: Some(policy),
+            ..Default::default()
+        },
+    );
+    let last = frames.last().unwrap();
+    let log = last.controls.iter().find(|c| c.title.starts_with("log: "));
+    assert_eq!(
+        log.unwrap().title,
+        "log: inner 1x1, outer 1x1, after 1x1, page 1x1, 1x1, outer 1x1, inner 1x1,"
+    );
+}
+
+#[test]
+fn a_fixed_box_names_the_elements_around_it_that_hear_hover() {
+    let plan = contract::compile(
+        r#"component App:
+  state over = false
+  action hover(on: bool):
+    over = on
+  view:
+    column width=300 height=200:
+      box width=100 height=40 hover=hover testId="outer":
+        box width=100 height=40:
+          box width=100 height=40 hover=hover testId="inner":
+            text "Page"
+            box hover=hover pointer-events="none":
+              box position="fixed" left=200 top=0 width=60 height=60 pointer-events="auto" testId="fixed":
+                text "Fixed"
+"#,
+    )
+    .unwrap();
+    let host: Host =
+        Host::boot_product(plan, "/", (), (), (320, 200), api::desktop_links()).unwrap();
+    let [outer, inner, fixed] = ["outer", "inner", "fixed"].map(|id| target(&host, id));
+    let frames = replies(host, [Action::Presented(1), Action::End]);
+    let controls = &frames[0].controls;
+    let shown = controls.iter().find(|c| c.target == fixed).unwrap();
+    let around = shown.around.as_ref().unwrap();
+    assert_eq!(around.hovers, [(inner, false), (outer, false)]);
 }

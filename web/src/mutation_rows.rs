@@ -80,6 +80,7 @@ pub(super) fn hooks(
     row_hooks.window_items = census.list_windows.patch_items;
     row_hooks.window_reach = census.list_windows.reach;
     row_hooks.window_across = census.list_windows.across;
+    row_hooks.window_snaps = census.list_windows.snaps;
     row_hooks.window_measured_reach = (
         census.list_windows.measured_reach,
         census.list_windows.measured_end,
@@ -140,7 +141,17 @@ pub(super) fn hooks(
             inert.push_str("if(row.sheet)routeSheetMount(node,row);");
         }
     }
+    // Restoring touch-action rewrites the entire attribute in the browser's spelling.
+    if census.motion.surface && !development && !census.sdui_document {
+        row_hooks.attrs.push_str("if(name==='style'&&node.$touchStyle&&!node.$live&&node.$touchStyle[0]===value&&node.$touchStyle[1]===node.getAttribute('style'))continue;");
+    }
     if split {
+        // A pane's inline style also holds its measured widths. Skip the write only while both
+        // the authored style and that result are unchanged.
+        // The development and SDUI writers manage their own styles.
+        if !development && !census.sdui_document && crate::routes::split::has_resizable(plan) {
+            row_hooks.attrs.push_str("if(name==='style'&&node._split?.[0]===value&&node._split[1]===node.getAttribute('style'))continue;");
+        }
         row_hooks.record.push_str("routeSplitRemember(node,row);");
         let runtime = crate::routes::split::runtime_for(
             plan,
@@ -148,6 +159,7 @@ pub(super) fn hooks(
             controls.change,
             census.embed.is_some(),
             census.app_id.as_deref(),
+            census.list_windows,
         );
         if census.split_regions {
             page.region_edits.push(Edit::template(
@@ -173,6 +185,10 @@ pub(super) fn hooks(
     row_hooks.pan_switch = events::pan_switch(plan);
     row_hooks.fieldset = plan.session_fieldset(census);
     row_hooks.source_selection = events::selects_source(plan);
+    let mount = crate::projection::props::idref::field::mount(plan);
+    row_hooks.hosted = mount.hosted;
+    row_hooks.embedded = mount.embedded;
+    row_hooks.pointer_fields = mount.pointer_fields;
     row_hooks.formats = events::selects_formats(plan);
     row_hooks.choices = events::chooses_several(plan);
     row_hooks.field_press = events::presses_field(plan);
@@ -187,11 +203,13 @@ pub(super) fn hooks(
     row_hooks.menu_pointer = plan.view_handlers().any(|h| events::menu_record(plan, &h));
     row_hooks.character = plan.names_character();
     row_hooks.primary = plan.names_primary();
-    row_hooks.pointer_fields = events::optional_fields(plan, "PointerEvent");
     row_hooks.every_pointer = plan.handlers.iter().any(|h| plan.reads_primary(h));
     row_hooks.paste_outside = events::pastes_outside(plan);
     row_hooks.drag_record = events::drag_record(plan);
+    row_hooks.cancel_drag_entry =
+        kinds.contains(&E::Dragenter) && crate::commands::cancels_drag_entry(cap_plan);
     row_hooks.drop_tokens = events::drops::DropTokens::of(plan);
+    row_hooks.hover_pointer = plan.view_handlers().any(|h| plan.hover_pointer(&h));
     row_hooks.hover_record = events::hover_record(plan);
     row_hooks.paste_html = exact_core_plan::paste_html_required(plan);
     row_hooks.route_blur = route_blur;

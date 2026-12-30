@@ -38,7 +38,8 @@ pub struct Runner<S> {
     hover: Option<Pointer>,
     wheel: Option<Wheel>,
     pinch: Option<Pinch>,
-    keys: Vec<String>,
+    /// The code and the key of each press that has no release yet.
+    keys: Vec<[String; 2]>,
 }
 
 impl<S: Surface> Runner<S> {
@@ -93,40 +94,43 @@ impl<S: Surface> Runner<S> {
         self.due |= (self.size, self.scale) != (size, scale);
         (self.size, self.scale) = (size, scale);
     }
+    /// Whether the surface is hidden or has no focus.
+    pub fn away(&self) -> bool {
+        self.hidden || !self.focused
+    }
     /// Delivers one event. A press while the surface is hidden or has no focus is not one,
     /// nor is the move or release of what is not held.
-    pub fn input(&mut self, input: Input<'_>) {
-        let away = self.hidden || !self.focused;
-        match input {
+    pub fn input(&mut self, mut input: Input<'_>) {
+        let away = self.away();
+        match &mut input {
             Input::Key(Key { down: true, .. }) if away => return,
-            Input::Pointer(pointer) if !self.points(pointer, away) => return,
+            Input::Pointer(pointer) if !self.points(*pointer, away) => return,
             Input::Wheel(wheel) if !self.hidden => {
                 if let Some(phase) = wheel.phase
-                    && !gesture(&mut self.wheel, wheel, phase)
+                    && !gesture(&mut self.wheel, *wheel, phase)
                 {
                     return;
                 }
             }
             Input::Pinch(pinch) if !self.hidden => {
-                if !gesture(&mut self.pinch, pinch, pinch.phase) {
+                if !gesture(&mut self.pinch, *pinch, pinch.phase) {
                     return;
                 }
             }
             Input::Wheel(_) | Input::Pinch(_) => return,
             Input::Pointer(_) | Input::Message(_) | Input::Edit(_) => {}
-            Input::Key(Key { code, down: true }) => {
-                if !self.keys.iter().any(|held| held == code) {
-                    self.keys.push(code.into());
+            Input::Key(key) => {
+                let held = self.keys.iter().position(|[code, _]| code == key.code);
+                key.repeat = key.down && held.is_some();
+                match held {
+                    Some(at) if !key.down => drop(self.keys.swap_remove(at)),
+                    None if key.down => self.keys.push([key.code, key.key].map(String::from)),
+                    None => return,
+                    Some(_) => {}
                 }
             }
-            Input::Key(Key { code, down: false }) => {
-                let Some(held) = self.keys.iter().position(|held| held == code) else {
-                    return;
-                };
-                self.keys.swap_remove(held);
-            }
-            Input::Visibility(visible) => return self.hide(!visible),
-            Input::Focus(focused) => {
+            &mut Input::Visibility(visible) => return self.hide(!visible),
+            &mut Input::Focus(focused) => {
                 if focused == self.focused {
                     return;
                 }
@@ -157,9 +161,12 @@ impl<S: Surface> Runner<S> {
         while let Some(&held) = self.contacts.last() {
             self.input(Input::Pointer(Pointer { phase, ..held }));
         }
-        while let Some(code) = self.keys.last().cloned() {
-            let code = code.as_str();
-            self.input(Input::Key(Key { code, down: false }));
+        while let Some([code, key]) = self.keys.last().cloned() {
+            let key = key.as_str();
+            self.input(Input::Key(Key {
+                key,
+                ..Key::new(&code, false)
+            }));
         }
     }
     /// A hidden surface keeps its state and draws nothing.
@@ -194,6 +201,12 @@ impl<S: Surface> Runner<S> {
         self.hidden = hidden;
         self.surface.input(Input::Visibility(!hidden), &mut self.cx);
         self.due = true;
+    }
+    /// The current drawing, even when no new picture needs presenting.
+    #[cfg(feature = "capture")]
+    pub fn texture(&self) -> Option<Handle<Texture>> {
+        let target = self.gpu.as_ref()?.target?;
+        (target.size == self.size).then_some(target.texture)
     }
     /// The last picture did not reach the display, so the next frame presents it again.
     pub fn skipped(&mut self) {
@@ -233,7 +246,11 @@ impl<S: Surface> Runner<S> {
             gpu.finish()?;
             self.made = true;
         }
-        let start = *self.start.get_or_insert(now);
+        let start = *self.start.get_or_insert(if S::DISPLAY_CLOCK {
+            Duration::ZERO
+        } else {
+            now
+        });
         let time = now.saturating_sub(start);
         let asked = match self.next {
             Next::Rest => false,

@@ -291,7 +291,7 @@ fn readout_applier_lifecycle_and_refuses_seeds() -> Result<()> {
             "leave-retired-item",
             1,
             0,
-            "bar.rightBarButtonItems = remaining(right)",
+            "bar.trailingButtons = remaining(right)",
             "_ = right",
             "inactive bar kept an empty item after a role change",
         ),

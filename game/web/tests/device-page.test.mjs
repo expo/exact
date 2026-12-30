@@ -316,7 +316,7 @@ async function unlockedModules(game) {
     './wire.mjs': 'const BRIDGE = false;\n' + wire.replace('function encode(value, shape, bytes)', 'function encode(value, shape)'),
     './record.mjs': await read('game/web/record.mjs'),
     './refusal.mjs': await read('game/web/refusal.mjs'),
-    './ring/ring.mjs': stripRingFixture(await read('gpu/ring/ring.mjs')).replaceAll('EXACT_GPU_TIMESTAMPS', 'false'),
+    './ring/ring.mjs': stripRingFixture(await read('gpu/ring/ring.mjs')).replace(/\/\* EARLY \*\/.*?\/\* EARLY_END \*\//g, '').replaceAll('EXACT_GPU_TIMESTAMPS', 'false'),
     './ring/command-reader.mjs': (await read('gpu/ring/command-reader.mjs'))
       .replaceAll('EXACT_GPU_MIPS', 'false').replaceAll('EXACT_GPU_COMPUTE', 'false'),
     './ring/reply-schema.mjs': await read('gpu/ring/reply-schema.mjs'),

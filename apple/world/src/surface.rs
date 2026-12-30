@@ -38,10 +38,7 @@ impl HostEvent for AppleDeviceEvent {
     fn input(&self) -> Option<Input<'_>> {
         match self {
             Self::Surface(pointer) => Some(Input::Pointer(*pointer)),
-            Self::Action { name, down } => Some(Input::Key(Key {
-                code: name,
-                down: *down,
-            })),
+            Self::Action { name, down } => Some(Input::Key(Key::new(name, *down))),
             _ => None,
         }
     }
@@ -68,6 +65,13 @@ fn glyphs(_fonts: &'static [Face]) -> Box<dyn Glyphs> {
 }
 
 impl WorldSession {
+    /// Reads the texture after applying the arguments already posted to this surface.
+    #[cfg(feature = "capture")]
+    pub fn capture(&self, receive: exact_gpu_surface::Capture) {
+        self.link.capture(receive);
+        self.draw.request_draw();
+    }
+
     /// Passes the arguments that the `canvas` has now, as [`exact_gpu_surface::Args::read`]
     /// takes them. The surface hears them once, before its next draw, if one differs.
     pub fn set_args(&self, args: &[u8]) {

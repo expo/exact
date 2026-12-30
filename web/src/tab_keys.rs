@@ -13,6 +13,8 @@ pub(crate) struct Selection {
     /// The toolbars and grids whose keys Exact supplies.
     supplied: BTreeSet<u32>,
     guarded_openers: BTreeSet<u32>,
+    /// The elements whose keys keep Up and Down for the grid or vertical toolbar around them.
+    group_keys: BTreeSet<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -42,10 +44,12 @@ pub(crate) struct Script {
     /// Exact supplies the keys of a toolbar or a grid.
     pub(crate) widgets: bool,
     pub(crate) grid: bool,
-    /// A grid with authored keys can sit inside a toolbar whose keys Exact supplies.
+    /// A grid with authored keys separates its controls from toolbar and menu keys.
     pub(crate) own_grid: bool,
-    /// The group hears the arrows itself, because an action around it can end their propagation.
+    /// A group or menu button hears arrows before an enclosing action can stop them.
     pub(crate) own_groups: bool,
+    /// A shared menu button leaves the arrows to a group with keys and opens its menu elsewhere.
+    pub(crate) group_keys: bool,
 }
 
 impl Selection {
@@ -75,6 +79,8 @@ impl Selection {
             Some("data-exact-key")
         } else if self.guarded_openers.contains(&site) {
             Some("data-exact-keyup")
+        } else if self.group_keys.contains(&site) {
+            Some("data-exact-group-keys")
         } else if self.supplied.contains(&site) {
             Some("data-exact-arrows")
         } else {
@@ -143,6 +149,13 @@ struct MemberPath {
     varying: bool,
     in_fieldset: bool,
     inherits: bool,
+    wrapped: bool,
+    guarded: bool,
+    /// The nearest element around the button that hears keys.
+    heard: Option<u32>,
+    /// A dialog or popover stands between the button and what is left of the path.
+    apart: bool,
+    enclosing_groups: Vec<u32>,
 }
 
 struct Owner {
@@ -171,6 +184,13 @@ fn grid_cell(plan: &Plan, site: usize, roles: &BTreeSet<String>) -> bool {
         )
 }
 
+/// Whether a dialog or popover separates what it holds from the group around it.
+fn stands_apart(plan: &Plan, site: NodesId) -> bool {
+    props::has_prop(plan, site.0 as usize, PropId::Popover)
+        || crate::projection::nodes::plan_element(plan, &plan.node(site))
+            .is_ok_and(|(tag, _)| tag == "dialog")
+}
+
 /// Whether a control uses the arrows itself or takes no focus, as a select, a slider or a
 /// progress bar does. A toolbar passes these over, as `widgets` in `tab-recovery.js` does.
 fn own_arrows(plan: &Plan, site: usize, node: &NodesRow) -> bool {
@@ -192,6 +212,9 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut automatic = BTreeSet::new();
     let mut keyup_sites = BTreeSet::new();
     let mut keydown_sites = BTreeSet::new();
+    let mut key_sites = BTreeSet::new();
+    // A fixed grid or vertical toolbar reserves Up and Down for the app's own keys.
+    let mut vertical_sites = BTreeSet::new();
     let mut authored = BTreeSet::new();
     // The toolbars and grids whose keys the app writes.
     let mut keyed = BTreeSet::new();
@@ -230,8 +253,19 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 keyup |= row.dom == "keyup";
             }
         }
+        if handles_keys {
+            key_sites.insert(id as u32);
+        }
         if keyup && (button || roles.contains("toolbar")) {
             keyup_sites.insert(id as u32);
+        }
+        if roles.len() == 1
+            && (roles.contains("grid")
+                || roles.contains("toolbar")
+                    && props::direct(plan, id, PropId::AccessibilityOrientation)
+                        == Some("vertical"))
+        {
+            vertical_sites.insert(id as u32);
         }
         if roles.contains("menu")
             && values(&guarded, id, PropId::Popover)
@@ -316,7 +350,10 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut replacing = BTreeSet::new();
     let mut held = BTreeSet::new();
     let mut guarded_openers = BTreeSet::new();
+    let mut group_keys = BTreeSet::new();
     let mut wrapped = BTreeSet::new();
+    let check_openers = !automatic.is_empty() && !key_sites.is_empty();
+    let mut wrapped_openers = BTreeSet::new();
     let mut fieldset = false;
     // A single fixed menu item has no arrow destination.
     let mut seen_menus = BTreeSet::new();
@@ -333,16 +370,20 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         let has = |prop| props::binding(plan, id, prop).is_some();
         let indexed = has(PropId::TabIndex);
         let node = plan.node(NodesId(id as u32));
-        let opener =
-            !automatic.is_empty() && !keyup_sites.is_empty() && opens_menu(plan, id, &automatic);
-        if opener && keyup_sites.contains(&(id as u32)) {
+        let opener = check_openers && opens_menu(plan, id, &automatic);
+        let guarded = opener && keyup_sites.contains(&(id as u32));
+        if guarded {
             guarded_openers.insert(id as u32);
         }
+        // What hears the keys in a group that holds the button, and whether another use of the
+        // button has no such group.
+        let (mut hearing, mut free) = (Vec::new(), false);
         let mut seen = BTreeMap::new();
         paths.push((
             node.parent,
             node.arm,
             MemberPath {
+                guarded,
                 // A field keeps its own keys.
                 owned: !(button
                     || member.stop
@@ -360,17 +401,35 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                         !has(PropId::Href) && child.is_none_or(|id| !legends.contains(&id));
                 }
                 child = Some(parent);
-                if opener && keyup_sites.contains(&parent.0) {
-                    // A shared button can also appear outside this toolbar.
-                    guarded_openers.insert(if arm == node.arm { id as u32 } else { parent.0 });
+                if opener {
+                    // Keys between the button and its group belong to the group too.
+                    if key_sites.contains(&parent.0) {
+                        path.heard.get_or_insert(parent.0);
+                    }
+                    let reserves = path.owners.is_empty() && vertical_sites.contains(&parent.0);
+                    if keyup_sites.contains(&parent.0)
+                        || reserves && keydown_sites.contains(&parent.0)
+                    {
+                        path.guarded = true;
+                        // A shared button can also appear outside this group.
+                        guarded_openers.insert(if arm == node.arm { id as u32 } else { parent.0 });
+                    } else if let Some(heard) = path.heard.filter(|_| reserves && !path.apart) {
+                        path.guarded = true;
+                        hearing.push(heard);
+                    }
+                    path.apart |= stands_apart(plan, parent);
                 }
                 if keydown_sites.contains(&parent.0) {
+                    path.wrapped = opener;
                     wrapped.extend(path.owners.iter().map(|&index| owners[index].site.0));
                 }
                 // Only the nearest group owns the keys. Every surrounding menu holds focus.
                 if let Some(groups) = lists.get(&parent.0) {
                     if member.focusable {
                         held.insert(parent.0);
+                    }
+                    if opener {
+                        path.enclosing_groups.push(parent.0);
                     }
                     if !path.owned {
                         let replaceable = path.varying || arm != plan.node(parent).arm;
@@ -389,10 +448,16 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 owners[index].in_fieldset |= path.in_fieldset;
                 owners[index].changing |= path.inherits;
             }
-            if callers.is_empty() {
-                continue;
-            }
-            let Some((root, _)) = plan.arm_path(arm).last() else {
+            let root = if callers.is_empty() {
+                None
+            } else {
+                plan.arm_path(arm).last()
+            };
+            let Some((root, _)) = root else {
+                free |= !path.guarded;
+                if path.wrapped && !path.guarded {
+                    wrapped_openers.insert((id, path.enclosing_groups));
+                }
                 continue;
             };
             path.varying |= arm != Some(root);
@@ -413,9 +478,22 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             } else {
                 callers.get(&root)
             };
-            for &(at, arm) in next.into_iter().flatten() {
+            let Some(next) = next else {
+                free |= !path.guarded;
+                if path.wrapped && !path.guarded {
+                    wrapped_openers.insert((id, path.enclosing_groups));
+                }
+                continue;
+            };
+            for &(at, arm) in next {
                 paths.push((at, arm, path.clone()));
             }
+        }
+        // A button that keeps the arrows in every use needs no test of its place.
+        if free {
+            group_keys.extend(hearing);
+        } else if !hearing.is_empty() {
+            guarded_openers.insert(id as u32);
         }
         let changing = indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
         for owner in owners.drain(..) {
@@ -455,7 +533,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let supplied = &supplied - &keyed;
     let widgets = !supplied.is_empty();
     let grid = supplied.iter().any(|id| lists[id].contains("grid"));
-    let own_grid = widgets && !grid && keyed.iter().any(|id| lists[id].contains("grid"));
+    let keyed_grid = !grid && keyed.iter().any(|id| lists[id].contains("grid"));
     let mut own_groups = false;
     let dialogs = crate::control::holds_dialog(plan, false, |id| lists.contains_key(&(id as u32)));
     let (mut keys, mut menu_ends) = (None, false);
@@ -480,13 +558,19 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             });
         }
     }
-    if automatic
-        .intersection(&seen_menus)
-        .any(|id| !authored.contains(id))
-    {
+    // A later member can take over the keys of the menu or any enclosing group.
+    automatic.retain(|id| seen_menus.contains(id) && !authored.contains(id));
+    if !automatic.is_empty() {
         keys = Some(Keys::Menus);
+        own_groups |= wrapped_openers.into_iter().any(|(id, groups)| {
+            groups.iter().all(|g| !authored.contains(g)) && opens_menu(plan, id, &automatic)
+        });
     } else {
         guarded_openers.clear();
+    }
+    // With `own_groups`, a grid or vertical toolbar keeps the arrows without a mark.
+    if automatic.is_empty() || own_groups {
+        group_keys.clear();
     }
     let script = (keys.is_some() || menu || press).then_some(Script {
         keys,
@@ -498,8 +582,10 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         menu_ends,
         widgets,
         grid,
-        own_grid,
+        own_grid: keyed_grid
+            && (widgets || !group_keys.is_empty() || own_groups && keys == Some(Keys::Menus)),
         own_groups,
+        group_keys: !group_keys.is_empty(),
         press,
     });
     Selection {
@@ -507,6 +593,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         authored,
         supplied,
         guarded_openers,
+        group_keys,
     }
 }
 
@@ -651,12 +738,17 @@ fn install(script: Script, fragment: bool) -> String {
             "(()=>{{const root={root},rules={};",
             rules(script)
         ));
+        // `left` is the element whose next focusin leaves a menu waiting: a focus action can open the
+        // menu before its own focusin, and a window can return focus to the same button.
+        // Reset the arrow at beforetoggle because a close and reopen can share one toggle event.
+        // An opening that the app cancels puts back what it replaced.
         let mut recovery = include_str!("tab-recovery.js").to_owned();
         for (part, selected) in [
             ("panels", selected == Keys::Panels),
             ("widgets", script.widgets),
             ("grid", script.grid),
             ("bound", script.own_grid),
+            ("fragment", fragment),
         ] {
             recovery = crate::routes::select_template(&recovery, part, selected);
         }
@@ -681,18 +773,22 @@ fn install(script: Script, fragment: bool) -> String {
             )
         ));
     }
+    // Capture can stop before the button. Remove the previous listener so a button
+    // action that loaded between presses gets the first chance to cancel.
     let mut keys = include_str!("tab-keys.js").to_owned();
     for (part, selected) in [
         // These parts hold others in their second half.
         ("pages", script.menu_ends),
-        ("local", script.own_groups),
         ("widgets", script.widgets),
         ("grid", script.grid),
         ("fragment", fragment),
         ("claim", fragment || script.own_groups),
         // This part is also inside the next one, so it is selected first.
         ("ends", script.menu_ends || script.widgets),
+        ("wrapped", script.own_groups),
+        ("group-keys", script.group_keys),
         ("menus", menus),
+        ("local", script.own_groups),
         ("guarded", selected != Keys::Tabs),
         // Inside the next one.
         ("dialogs", script.dialogs),

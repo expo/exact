@@ -1,5 +1,5 @@
 //! Follow the strings that can reach a binding, including through state writes.
-use super::{calc, StyleId};
+use exact_kernel_style::{style::calc, StyleId};
 use exact_plan::{
     bytecode::{
         stack::{Detail, Input, Operand, StackTypes},

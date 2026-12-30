@@ -13,7 +13,7 @@ extension SessionView {
     queueImageSize(applied.header.session, applied.header.revision, id, generation, source, size)
     syncImageLoadSourceHook(self, id, generation, kind, source)
     if let size, size.width > 0, size.height > 0 {
-      notifyImageLoadedHook(self, id, generation, kind, source, nil)
+      notifyImageLoadedHook(self, id, generation, kind, source, nil, size)
     }
   }
 }

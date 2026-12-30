@@ -3,14 +3,16 @@ use crate::plan::Plan;
 use exact_kernel_style::PropId;
 use exact_plan::{
     bytecode::{instructions, MAX_VALUE_DEPTH},
-    ActionsId, ArmsId, BindingKind, Code, ComponentUseActionsId, ComponentUsesId, HandlersId,
-    NodesId, Opcode, RegionKind, Stdlib, StrId, TypesId, Value,
+    ActionsId, ArmsId, BindingKind, BindingsId, BindingsRow, Code, ComponentUseActionsId,
+    ComponentUsesId, HandlersId, NodesId, NodesRow, Opcode, RegionKind, Stdlib, StrId, TypesId,
+    Value,
 };
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 #[path = "app_head.rs"]
@@ -62,11 +64,20 @@ impl Stamp {
 pub(crate) struct Fingerprint {
     stamp: Stamp,
     pub digest: String,
-    woff2_digest: Option<String>,
-    pub published_path: String,
+    /// What the site has for it: one file, or the pieces of a font that is split by script.
+    pub files: Vec<Published>,
+    font: bool,
     pub dims: Option<Option<(u32, u32)>>,
     /// The file was an icon of the app when it was read.
     icon: bool,
+}
+
+#[derive(Clone)]
+pub(crate) struct Published {
+    pub path: String,
+    pub digest: String,
+    /// The `unicode-range` of a piece of a font. Empty for a whole file.
+    pub range: String,
     emitted: Option<Emitted>,
 }
 
@@ -78,10 +89,13 @@ struct Emitted {
 }
 
 impl Fingerprint {
-    pub fn published_digest(&self) -> &str {
-        self.woff2_digest.as_deref().unwrap_or(&self.digest)
+    /// The file that stands for the asset. Of a font, it has the common characters.
+    pub fn published_path(&self) -> &String {
+        &self.files[0].path
     }
+}
 
+impl Published {
     pub fn reuse(&self, to: &Path) -> std::io::Result<(u64, Option<usize>)> {
         let emitted = self
             .emitted
@@ -111,16 +125,30 @@ impl Fingerprint {
 
 pub(crate) type Cache = BTreeMap<String, Fingerprint>;
 
-/// The fonts that one build encoded, by the digest of the source. Each has the digest and the
-/// bytes of its WOFF2 file. A build that emits its page twice encodes each font once.
+pub(crate) fn published(assets: &Cache) -> impl Iterator<Item = &Published> + Clone {
+    assets.values().flat_map(|asset| &asset.files)
+}
+
+/// The fonts that one build encoded, by the digest of the source. A build that emits its page
+/// twice encodes each font once.
 pub(crate) struct Faces {
     quality: brotlic::Quality,
-    encoded: BTreeMap<String, (String, Vec<u8>)>,
+    jobs: crate::CheckJobs,
+    encoded: BTreeMap<String, Vec<Encoded>>,
+}
+
+/// One WOFF2 file: a font, or a piece of it.
+#[derive(Clone)]
+struct Encoded {
+    piece: &'static str,
+    range: String,
+    digest: String,
+    file: Vec<u8>,
 }
 
 impl Faces {
     /// Only a published site needs the smallest files, which take much longer to make.
-    pub fn new(published: bool) -> Self {
+    pub fn new(published: bool, jobs: crate::CheckJobs) -> Self {
         let quality = if published {
             brotlic::Quality::best()
         } else {
@@ -128,6 +156,7 @@ impl Faces {
         };
         Self {
             quality,
+            jobs,
             encoded: BTreeMap::new(),
         }
     }
@@ -137,22 +166,42 @@ impl Faces {
     fn encode(&mut self, fonts: &[(&str, Fingerprint, Vec<u8>)]) -> Result<usize, String> {
         let known = |font: &Fingerprint| self.encoded.contains_key(&font.digest);
         let new: Vec<_> = fonts.iter().filter(|(_, font, _)| !known(font)).collect();
+        let mut pieces = Vec::new();
+        for (name, font, bytes) in new {
+            let whole = || {
+                vec![crate::font_pieces::Piece {
+                    name: "",
+                    range: String::new(),
+                    sfnt: bytes.clone(),
+                }]
+            };
+            let split = crate::font_pieces::split(bytes).unwrap_or_else(whole);
+            pieces.extend(split.into_iter().map(|piece| (name, &font.digest, piece)));
+        }
         let encoded = crate::output_measure::in_parallel(
-            &new,
-            |(_, _, bytes)| bytes.len(),
-            |(_, _, bytes)| {
-                let file = crate::woff2::encode(bytes, self.quality)?;
+            &pieces,
+            &self.jobs,
+            |(_, _, piece)| piece.sfnt.len(),
+            |(_, _, piece)| {
+                let file = crate::woff2::encode(&piece.sfnt, self.quality)?;
                 Ok::<_, String>((format!("{:x}", Sha256::digest(&file)), file))
             },
         );
         let mut size = 0;
-        for ((name, font, _), encoded) in new.into_iter().zip(encoded) {
-            let encoded = encoded.map_err(|why| {
+        let mut fonts = BTreeMap::<_, Vec<_>>::new();
+        for ((name, source, piece), file) in pieces.into_iter().zip(encoded) {
+            let (digest, file) = file.map_err(|why| {
                 format!("Cannot encode the font {name} as WOFF2 because {why}. Use a valid TTF or OTF file")
             })?;
-            size += encoded.1.len();
-            self.encoded.insert(font.digest.clone(), encoded);
+            size += file.len();
+            fonts.entry(source.clone()).or_default().push(Encoded {
+                piece: piece.name,
+                range: piece.range,
+                digest,
+                file,
+            });
         }
+        self.encoded.extend(fonts);
         Ok(size)
     }
 }
@@ -181,7 +230,7 @@ impl Collected {
     pub(crate) fn urls(&self) -> BTreeMap<String, String> {
         self.fingerprints
             .iter()
-            .map(|(name, fp)| (name.clone(), fp.published_path.clone()))
+            .map(|(name, fp)| (name.clone(), fp.published_path().clone()))
             .collect()
     }
 }
@@ -268,11 +317,11 @@ struct AssetFlow {
 }
 
 impl AssetFlow {
-    fn source(source: Source) -> Self {
-        Self {
+    fn source(source: Source) -> Rc<Self> {
+        Rc::new(Self {
             sources: BTreeSet::from([(source, Projection::default())]),
             ..Self::default()
-        }
+        })
     }
 
     fn extend_from(&mut self, other: &Self) {
@@ -341,12 +390,12 @@ impl AssetFlow {
     }
 }
 
-fn call_assets(f: Stdlib, stack: &mut Vec<AssetFlow>) -> AssetFlow {
+fn call_assets(f: Stdlib, stack: &mut Vec<Rc<AssetFlow>>) -> AssetFlow {
     let arity = f.arity();
     let mut args = stack.drain(stack.len().saturating_sub(arity)..);
     // Missing operands precede the values on the stack.
     let mut result = if args.len() == arity {
-        args.next().unwrap_or_default()
+        args.next().map(Rc::unwrap_or_clone).unwrap_or_default()
     } else {
         AssetFlow::default()
     };
@@ -415,16 +464,28 @@ fn analyze_flow(plan: &Plan, code: Code) -> Option<BodyFlow> {
         .map(|(i, ins)| (ins.pc, i))
         .collect();
     let mut stored: BTreeMap<Output, AssetFlow> = BTreeMap::new();
-    let returned = analyze_flow_range(plan, &insns, &pc_map, 0, insns.len(), &[], &mut stored);
+    let returned = analyze_flow_range(
+        plan,
+        &insns,
+        &pc_map,
+        0,
+        insns.len(),
+        Vec::new(),
+        &mut stored,
+    );
     Some(BodyFlow { returned, stored })
 }
 
-fn join_flow_vec(cur: &mut Vec<AssetFlow>, incoming: &[AssetFlow]) {
-    if cur.len() < incoming.len() {
-        cur.resize_with(incoming.len(), AssetFlow::default);
+// Branches share the stack prefix and enclosing locals. Joining a value
+// with itself cannot add a source, even for a deeply nested record.
+fn join_flow_vec(cur: &mut Vec<Rc<AssetFlow>>, incoming: &[Rc<AssetFlow>]) {
+    for (old, new) in cur.iter_mut().zip(incoming) {
+        if !Rc::ptr_eq(old, new) {
+            Rc::make_mut(old).extend_from(new);
+        }
     }
-    for (c, i) in cur.iter_mut().zip(incoming) {
-        c.extend_from(i);
+    if cur.len() < incoming.len() {
+        cur.extend_from_slice(&incoming[cur.len()..]);
     }
 }
 
@@ -434,7 +495,7 @@ fn analyze_flow_range(
     pc_map: &BTreeMap<usize, usize>,
     start: usize,
     end: usize,
-    init_locals: &[AssetFlow],
+    init_locals: Vec<Rc<AssetFlow>>,
     stored: &mut BTreeMap<Output, AssetFlow>,
 ) -> AssetFlow {
     #[cfg(test)]
@@ -444,11 +505,11 @@ fn analyze_flow_range(
     }
     // Plan jumps only go forward. Visit targets in instruction order so every
     // predecessor contributes before we run the shared tail, then drop the join.
-    let mut pending = BTreeMap::from([(start, (Vec::new(), init_locals.to_vec()))]);
+    let mut pending = BTreeMap::from([(start, (Vec::new(), init_locals))]);
     let mut returned = AssetFlow::default();
     while let Some((mut idx, (mut stack, mut locals))) = pending.pop_first() {
         while idx < end {
-            let mut enqueue = |target, stack: Vec<AssetFlow>, locals: Vec<AssetFlow>| {
+            let mut enqueue = |target, stack: Vec<Rc<AssetFlow>>, locals: Vec<Rc<AssetFlow>>| {
                 if target == end {
                     if let Some(top) = stack.last() {
                         returned.extend_from(top);
@@ -478,16 +539,16 @@ fn analyze_flow_range(
                     } else if s.starts_with('?') || s.starts_with('#') {
                         f.url_suffix = true;
                     }
-                    stack.push(f);
+                    stack.push(Rc::new(f));
                 }
                 Opcode::Some | Opcode::Unwrap => {
                     let mut v = stack.pop().unwrap_or_default();
-                    v.clear_url_flags();
+                    Rc::make_mut(&mut v).clear_url_flags();
                     stack.push(v);
                 }
                 Opcode::Field => {
-                    let v = stack.pop().unwrap_or_default();
-                    stack.push(v.select_field(a0 as u16));
+                    let v = stack.pop().map(Rc::unwrap_or_clone).unwrap_or_default();
+                    stack.push(Rc::new(v.select_field(a0 as u16)));
                 }
                 Opcode::LoadSlot => stack.push(AssetFlow::source(Source::Slot(a0 as u32))),
                 Opcode::LoadDerive => stack.push(AssetFlow::source(Source::Derive(a0 as u32))),
@@ -505,25 +566,25 @@ fn analyze_flow_range(
                     let count = plan.type_(TypesId(a0 as u32)).fields.len as usize;
                     let mut fields = BTreeMap::new();
                     for fi in (0..count).rev() {
-                        if let Some(mut v) = stack.pop() {
+                        if let Some(mut v) = stack.pop().map(Rc::unwrap_or_clone) {
                             v.clear_url_flags();
                             fields.insert(fi as u16, v);
                         }
                     }
-                    stack.push(AssetFlow {
+                    stack.push(Rc::new(AssetFlow {
                         fields,
                         ..AssetFlow::default()
-                    });
+                    }));
                 }
                 Opcode::List => {
                     let mut merged = AssetFlow::default();
                     for _ in 0..(a0 as usize) {
-                        if let Some(mut v) = stack.pop() {
-                            v.clear_url_flags();
+                        if let Some(v) = stack.pop() {
                             merged.extend_from(&v);
                         }
                     }
-                    stack.push(merged);
+                    merged.clear_url_flags();
+                    stack.push(Rc::new(merged));
                 }
                 Opcode::Concat => {
                     let rhs = stack.pop().unwrap_or_default();
@@ -531,21 +592,21 @@ fn analyze_flow_range(
                     // A joined value can be both a suffix on one branch and a
                     // complete asset URL on another. Keep both possibilities.
                     if lhs.has_query_or_fragment || (rhs.url_suffix && lhs.has_any_source()) {
-                        lhs.has_query_or_fragment = true;
+                        Rc::make_mut(&mut lhs).has_query_or_fragment = true;
                         stack.push(lhs);
                     } else if lhs.url_suffix {
                         // `"?v=" + version` remains a URL suffix for an outer `${icon}${suffix}`.
-                        stack.push(AssetFlow {
+                        stack.push(Rc::new(AssetFlow {
                             url_suffix: true,
                             ..AssetFlow::default()
-                        });
+                        }));
                     } else {
                         // Keep the folder of a joined path. It names no file to collect.
                         let local = lhs.strings.iter().any(|s| local_asset(s).is_some());
-                        stack.push(AssetFlow {
+                        stack.push(Rc::new(AssetFlow {
                             strings: local.then(|| "assets/".into()).into_iter().collect(),
                             ..AssetFlow::default()
-                        });
+                        }));
                     }
                 }
                 Opcode::StoreSlot => {
@@ -597,20 +658,13 @@ fn analyze_flow_range(
                     let cb_end = pc_map.get(&(a0 as usize)).copied().unwrap_or(end);
                     let mut cb_locals = locals.clone();
                     cb_locals.push(list_flow.clone());
-                    cb_locals.push(AssetFlow::default());
-                    let cb_out = analyze_flow_range(
-                        plan,
-                        insns,
-                        pc_map,
-                        idx + 1,
-                        cb_end,
-                        &cb_locals,
-                        stored,
-                    );
+                    cb_locals.push(Rc::default());
+                    let cb_out =
+                        analyze_flow_range(plan, insns, pc_map, idx + 1, cb_end, cb_locals, stored);
                     stack.push(if ins.op == Opcode::Filter {
                         list_flow
                     } else {
-                        cb_out
+                        Rc::new(cb_out)
                     });
                     next_idx = Some(cb_end);
                 }
@@ -622,22 +676,22 @@ fn analyze_flow_range(
                         stack.pop();
                     }
                     merged.clear_url_flags();
-                    stack.push(merged);
+                    stack.push(Rc::new(merged));
                 }
                 Opcode::Call => {
                     let Some(f) = Stdlib::from_wire(a0 as u8) else {
-                        stack.push(AssetFlow::default());
+                        stack.push(Rc::default());
                         idx += 1;
                         continue;
                     };
                     let out = call_assets(f, &mut stack);
-                    stack.push(out);
+                    stack.push(Rc::new(out));
                 }
                 _ => {
                     let (pop, produces) = plan.stack_effect(&ins).expect("calls handled above");
                     stack.truncate(stack.len().saturating_sub(pop));
                     if produces {
-                        stack.push(AssetFlow::default());
+                        stack.push(Rc::default());
                     }
                 }
             }
@@ -982,6 +1036,44 @@ fn dynamic_asset_sources(plan: &Plan, seeds: &[(Code, Option<ArmsId>)]) -> Vec<S
     sources
 }
 
+/// Whether the binding is the source of a player, or of a `source` in it.
+fn media_source(node: &NodesRow, binding: &BindingsRow) -> bool {
+    binding.id == PropId::Src as u16
+        && node.node_type != exact_kernel_style::NodeType::WebView as u8
+}
+
+/// The files under `assets/` that the pictures and players of a plan name, each with the node
+/// and the binding that names it.
+pub fn named_files(plan: &exact_plan::Plan) -> Vec<(NodesId, BindingsId, String)> {
+    let plan = &Plan::new(plan);
+    let mut files = Vec::new();
+    for (id, node) in (0..).map(NodesId).zip(plan.nodes.iter()) {
+        for at in node.bindings.iter() {
+            let binding = plan.binding(at);
+            let shown = [
+                PropId::ImageSource,
+                PropId::ImagePlaceholder,
+                PropId::Poster,
+                PropId::MediaArtwork,
+            ];
+            if binding.kind != BindingKind::Prop
+                || !(shown.iter().any(|&prop| binding.id == prop as u16)
+                    || media_source(&node, &binding))
+            {
+                continue;
+            }
+            let names = dynamic_asset_sources(plan, &[(binding.expr, node.arm)]);
+            let names = names.iter().filter_map(|name| Some(local_asset(name)?.0));
+            files.extend(
+                BTreeSet::from_iter(names)
+                    .into_iter()
+                    .map(|name| (id, at, name.into())),
+            );
+        }
+    }
+    files
+}
+
 /// Every string literal that can become the value of an expression read in `arm`.
 pub(crate) fn literals(plan: &Plan, code: Code, arm: Option<ArmsId>) -> BTreeSet<String> {
     AssetWalker::new(plan, &[(code, arm)])
@@ -1035,9 +1127,7 @@ pub(crate) fn collect(
     let mut dynamic_seeds: [Vec<(Code, Option<ArmsId>)>; 2] = Default::default();
     for (_, node) in plan.view_nodes() {
         for binding in crate::plan::bindings(plan, &node) {
-            // A player's own, or that of a `source` in it.
-            let is_media_src = binding.id == PropId::Src as u16
-                && node.node_type != exact_kernel_style::NodeType::WebView as u8;
+            let is_media_src = media_source(&node, &binding);
             if binding.kind != BindingKind::Prop
                 || !(binding.id == PropId::ImageSource as u16
                     || binding.id == PropId::HeadImage as u16 && manifest.is_some()
@@ -1158,12 +1248,15 @@ pub(crate) fn collect(
         let (font, icon) = (fonts.contains(name), icons.contains(name));
         let prior = installed
             .and_then(|assets| assets.get(name))
-            .filter(|asset| asset.woff2_digest.is_some() == font);
+            .filter(|asset| asset.font == font);
         if let Some(previous) = prior.filter(|asset| {
-            let kept = || asset.emitted.as_ref().is_some_and(|e| e.path.exists());
+            let kept = |file: &Published| file.emitted.as_ref().is_some_and(|e| e.path.exists());
             // The icons are decoded only after a read, so an image that becomes one is read again.
             let checked = asset.icon || !icon;
-            asset.stamp == stamp && asset.dims.is_some() && checked && (!emit || kept())
+            asset.stamp == stamp
+                && asset.dims.is_some()
+                && checked
+                && (!emit || asset.files.iter().all(kept))
         }) {
             result.fingerprints.insert(name.into(), previous.clone());
             return Ok(None);
@@ -1177,23 +1270,32 @@ pub(crate) fn collect(
         result.reads += 1;
         result.hashed += bytes.len();
         let digest = format!("{:x}", Sha256::digest(&bytes));
-        let emitted = prior
-            .filter(|asset| asset.digest == digest)
-            .and_then(|asset| asset.emitted.clone());
+        let same = prior.filter(|asset| asset.digest == digest);
+        let files = same.map_or_else(
+            || {
+                vec![Published {
+                    path: hashed_path(name, &digest),
+                    digest: digest.clone(),
+                    range: String::new(),
+                    emitted: None,
+                }]
+            },
+            |asset| asset.files.clone(),
+        );
         let file = Fingerprint {
             stamp,
-            published_path: hashed_path(name, &digest),
             digest,
-            woff2_digest: None,
+            files,
+            font,
             dims: Some(crate::img_dims::decode(&bytes)),
             icon,
-            emitted,
         };
         Ok(Some((file, bytes)))
     };
-    let publish = |result: &mut Collected, name: &str, file: Fingerprint, bytes: Vec<u8>| {
+    let publish = |result: &mut Collected, name: &str, file: Fingerprint, bytes: Vec<Vec<u8>>| {
         if emit {
-            result.files.insert(file.published_path.clone(), bytes);
+            let files = file.files.iter().map(|file| file.path.clone());
+            result.files.extend(files.zip(bytes));
         }
         result.fingerprints.insert(name.into(), file);
     };
@@ -1205,15 +1307,28 @@ pub(crate) fn collect(
     result.hashed += faces.encode(&pending)?;
     for (name, mut font, _) in pending {
         // The build record tracks the source. The URL and artifact identify the served bytes.
-        let (digest, encoded) = &faces.encoded[&font.digest];
+        let encoded = &faces.encoded[&font.digest];
         let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-        font.published_path = hashed_path(&format!("{stem}.woff2"), digest);
-        font.woff2_digest = Some(digest.clone());
-        publish(&mut result, name, font, encoded.clone());
+        let installed = std::mem::take(&mut font.files);
+        let files = encoded.iter().map(|encoded| {
+            let piece = if encoded.piece.is_empty() { "" } else { "." };
+            let file = format!("{stem}{piece}{}.woff2", encoded.piece);
+            let path = hashed_path(&file, &encoded.digest);
+            let before = installed.iter().find(|file| file.path == path);
+            Published {
+                emitted: before.and_then(|file| file.emitted.clone()),
+                path,
+                digest: encoded.digest.clone(),
+                range: encoded.range.clone(),
+            }
+        });
+        font.files = files.collect();
+        let bytes = encoded.iter().map(|encoded| encoded.file.clone());
+        publish(&mut result, name, font, bytes.collect());
     }
     let mut collect = |result: &mut Collected, name: &str, required: bool| {
         if let Some((file, bytes)) = read(result, name, required)? {
-            publish(result, name, file, bytes);
+            publish(result, name, file, vec![bytes]);
         }
         Ok::<_, String>(())
     };
@@ -1231,7 +1346,7 @@ pub(crate) fn collect(
             .dims
             .flatten()
             .ok_or_else(|| format!("Image template {file} needs a width and height in pixels"))?;
-        let art = crate::projection::props::artwork::template(&asset.published_path, dims);
+        let art = crate::projection::props::artwork::template(asset.published_path(), dims);
         result.templates.insert(name.clone(), art);
     }
     for file in icon_files(plan) {

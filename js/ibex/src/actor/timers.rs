@@ -51,7 +51,7 @@ impl Timers {
     }
 
     fn set(&mut self, delay_ms: f64, repeats: bool) -> Result<u64, String> {
-        if self.waiting.len() == LIMIT {
+        if self.waiting.len() >= LIMIT {
             return Err(format!(
                 "dataActor has {LIMIT} timers waiting. Clear one before setting another"
             ));

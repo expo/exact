@@ -296,6 +296,8 @@ pub(super) struct SimpleLine {
     pub(super) reads_height: bool,
     /// Whether the height of the growing item's content was read from the layout that it keeps.
     pub(super) settled: bool,
+    /// Whether that content has the height of what is in an item of its own.
+    pub(super) reads_inside: bool,
     pub(super) auto_main_margins: usize,
     pub(super) cross: U,
     /// Where the items that share a baseline have it.
@@ -403,8 +405,8 @@ pub(super) fn reveal_held_bases(
             continue;
         }
         let info = ctx.tree.node_info(it.node);
-        // The offer of the row limits the base size of a `fit-content` item too.
-        if m.a == 1 || over && is_fit_content(info.style.size[0]) {
+        // The row's width limits the base size of a `fit-content` item too.
+        if m.a == 1 || is_fit_content(info.style.size[0]) {
             return None;
         }
         let input = IntrinsicInput {
@@ -616,7 +618,7 @@ impl Drop for PrebuiltGuard<'_> {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub(super) struct SimpleBox {
     pub(super) padding: [U; 4],
     pub(super) edges: [U; 2],
@@ -641,6 +643,30 @@ impl SimpleBox {
             space.ignore_own_bounds,
             calc,
         )
+    }
+
+    /// [`Self::resolve_container`] from the box of the item that the container is.
+    #[inline(always)]
+    pub(super) fn take_item(
+        &mut self,
+        it: &SimpleItem,
+        s: &BoxStyle,
+        space: &ConstraintSpace,
+        calc: &CalcTable,
+    ) {
+        self.padding = side_array(it.padding);
+        self.edges = it.edges;
+        self.min = it.min;
+        self.max = it.max.map(OptU::get);
+        self.size = it.size.map(OptU::get);
+        debug_assert!(
+            {
+                let mut own = Self::default();
+                own.resolve_container(s, space, calc).is_some() && own == *self
+            },
+            "the box of {:?}",
+            it.node
+        );
     }
 
     #[inline(always)]
@@ -837,7 +863,7 @@ fn only_stretches_ratios(ctx: &StepContext<'_>, id: FragmentId) -> bool {
         // Lanes stretch and align their last items to it.
         style.display == Display::GridLanes
             || own_reads_block_basis(style, false, tree.calc_table())
-            || (tree.children(node).iter()).any(|&child| tree.deps(child).reads_basis(1, false))
+            || holds_percentage_height(tree, node)
     };
     let stands = |child: &PlacedChild| {
         let (node, proof) = ctx.arena.with(child.fragment, |f| (f.node, f.proof));
@@ -858,6 +884,7 @@ fn any_answer_stands(
     cx: &StepContext<'_>,
     cold: &ColdContext<'_>,
 ) -> bool {
+    cold.look_for_changes(cx.tree, it.node);
     stands_at_content_height(cx.tree, cx.arena, it.node, a == 1)
         && !cold.may_change(cx.tree, it.node)
         && !(it.child_display.child_solver() == Solver::Grid

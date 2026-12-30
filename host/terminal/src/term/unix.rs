@@ -9,7 +9,6 @@ use crate::host::{After, CallHandler, Host, HttpHandler, Mode};
 use crate::image::Protocol;
 use crate::inline::Inline;
 use crate::keys::{Decoder, Key, TermInput};
-use exact_core_engine::CoreEngine;
 use rustix::event::{poll, PollFd, PollFlags};
 use rustix::termios::{self, InputModes, LocalModes, OptionalActions, Termios};
 use std::fs::File;

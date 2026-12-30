@@ -7,14 +7,16 @@ fn every_session_target_is_in_the_selected_compiled_route() {
     let session = manifest("forma-workload", "session.toml");
     let path = apps().join("duo-lab/app.contract");
     let lab = contract::compile_path_mapped(&path).unwrap();
-    // This engine has no pointer events. Without them the button keeps its place in the plan.
+    // This engine has no pointer events and no popover command. Without them every other
+    // element keeps its place in the plan.
     let mut source = read("duo-lab", "app.contract");
-    for event in [
+    for unsupported in [
         " pointerdown=reportHold(\"Holding\")",
         " pointerup=reportHold(\"Released\")",
         " pointercancel=reportHold(\"Cancelled\")",
+        "      SentencePanel()\n",
     ] {
-        source = source.replacen(event, "", 1);
+        source = source.replacen(unsupported, "", 1);
     }
     let shown = contract::compile_path_source(&path, &source).unwrap();
     let map: serde_json::Value = serde_json::from_str(&lab.1.json(&lab.0.encode())).unwrap();

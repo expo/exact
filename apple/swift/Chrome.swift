@@ -2,16 +2,26 @@ import ObjectiveC
 import UIKit
 
 let chromeReadoutFlag: UInt32 = 1 << 5
+/// A button inside the inline title.
+let chromeTitleButton: UInt32 = 1 << 26
 /// A tab of the header’s tab list. The title view shows it.
 let chromeSegmentFlag: UInt32 = 1 << 17
 /// A tap opens the item's menu, so the item has no action of its own.
 let barMenuTap: UInt32 = 1 << 30
 
-@MainActor private func projectedOverflow(_: some UINavigationItem) -> [UIBarButtonItem] { [] }
+@MainActor private func layoutTabBarHostHook(_: UIView) {}
+@MainActor private func makeBarSelect(_: some UIView, _: UInt32, _: Snapshot) -> ProjectedBarButton?
+{ nil }
+@MainActor private func refreshBarSelects(
+  _: some UIView, _: Snapshot, _: Set<UInt32>, _: Set<UInt32>, _: Set<UInt32>
+) {}
+
+@MainActor func projectedOverflow(_: some UINavigationItem) -> [UIBarButtonItem] { [] }
 
 // A module can install a menu anywhere in the navigation item. Replace
 // only the buttons created here, in UIKit order from the outside edge.
 class ProjectedBarButton: UIBarButtonItem {
+  func represents(_ item: UIBarButtonItem) -> Bool { self === item }
   var toolbarGroup: UInt32?
   weak var owner: UIViewController?
 
@@ -19,14 +29,24 @@ class ProjectedBarButton: UIBarButtonItem {
   func detachReadout() {
     guard customView != nil else { return }
     if let bar = owner?.navigationItem {
+      // Readouts occupy singleton groups. Removing the item alone leaves a gap.
       func remaining(_ items: [UIBarButtonItem]) -> [UIBarButtonItem]? {
         groupedBarItems(items.filter { $0 !== self && !($0 is ProjectedBarSpace) })
       }
-      if let left = bar.leftBarButtonItems, left.contains(self) {
-        bar.installLeadingItems(remaining(left) ?? [])
+      if let left = bar.leadingButtons, left.contains(self) {
+        if bar.leadingItemGroups.isEmpty {
+          bar.installLeadingItems(remaining(left) ?? [])
+        } else {
+          let groups = bar.leadingItemGroups.filter { !$0.barButtonItems.contains(self) }
+          bar.installLeadingItems(groups.flatMap(\.barButtonItems), groups: groups)
+        }
       }
-      if let right = bar.rightBarButtonItems, right.contains(self) {
-        bar.rightBarButtonItems = remaining(right)
+      if let right = bar.trailingButtons, right.contains(self) {
+        if bar.trailingItemGroups.isEmpty {
+          bar.trailingButtons = remaining(right)
+        } else {
+          bar.trailingItemGroups.removeAll { $0.barButtonItems.contains(self) }
+        }
       }
     }
     customView = nil
@@ -50,7 +70,7 @@ class ProjectedBarButton: UIBarButtonItem {
   }
 }
 
-private final class ProjectedBarSpace: ProjectedBarButton {}
+final class ProjectedBarSpace: ProjectedBarButton {}
 
 @MainActor
 private func groupedBarItems(_ items: [UIBarButtonItem]) -> [UIBarButtonItem]? {
@@ -71,10 +91,15 @@ private func groupedBarItems(_ items: [UIBarButtonItem]) -> [UIBarButtonItem]? {
 
 @MainActor
 private func replacingProjectedButtons(
-  _ current: [UIBarButtonItem]?, with buttons: [UIBarButtonItem]
+  _ current: [UIBarButtonItem]?, with buttons: [UIBarButtonItem], grouped: Bool
 ) -> [UIBarButtonItem]? {
   guard let current, current.contains(where: { !($0 is ProjectedBarButton) }) else {
-    return groupedBarItems(buttons)
+    return grouped ? buttons : groupedBarItems(buttons)
+  }
+  if grouped {
+    var result = replaceGroupSlots(current, with: buttons)
+    if let back = buttons.first as? BoundBackItem { moveBackFirst(back, in: &result) }
+    return result
   }
   var replacements = buttons.makeIterator()
   var result = current.compactMap { item -> UIBarButtonItem? in
@@ -100,8 +125,55 @@ private struct WeakViewRef: Equatable {
   static func == (lhs: Self, rhs: Self) -> Bool { lhs.view === rhs.view }
 }
 
+struct BarGroup: Equatable {
+  let title: String
+  let compact: Bool
+}
+
+@MainActor private func namedBarGroup<T>(_: T, _: UInt32?) -> BarGroup? { nil }
+@MainActor private func replaceGroupSlots<T>(_: T, with items: [UIBarButtonItem])
+  -> [UIBarButtonItem]
+{ items }
+@MainActor private func preserveBarGroups<T>(_: T) -> (() -> Void)? { nil }
+@MainActor private func barGroups<T>(_: T, _: [UIBarButtonItem]) -> [UIBarButtonItemGroup] { [] }
+
+extension UINavigationItem {
+  // Read either representation in outside-edge order. Assign only for flat presentation.
+  fileprivate(set) var leadingButtons: [UIBarButtonItem]? {
+    get { leftBarButtonItems ?? leadingItemGroups.flatMap(\.barButtonItems) }
+    set {
+      if !leadingItemGroups.isEmpty { leadingItemGroups = [] }
+      leftBarButtonItems = newValue
+    }
+  }
+
+  fileprivate(set) var trailingButtons: [UIBarButtonItem]? {
+    get {
+      rightBarButtonItems ?? trailingItemGroups.reversed().flatMap { $0.barButtonItems.reversed() }
+    }
+    set {
+      if !trailingItemGroups.isEmpty { trailingItemGroups = [] }
+      rightBarButtonItems = newValue
+    }
+  }
+
+  func anchor(for item: UIBarButtonItem) -> UIBarButtonItem? {
+    for group in leadingItemGroups + trailingItemGroups {
+      if group.barButtonItems.contains(item) {
+        return group.isDisplayingRepresentativeItem ? group.representativeItem : item
+      }
+      if let button = group.barButtonItems.first as? ProjectedBarButton, button.represents(item) {
+        return button
+      }
+    }
+    return leadingButtons?.contains(item) == true || trailingButtons?.contains(item) == true
+      ? item : nil
+  }
+}
+
 private struct ChromeBarItemKey: Equatable {
   let group: UInt32?
+  let named: BarGroup?
   let id, generation, flags: UInt32
   var spec: String
   let readout: WeakViewRef?
@@ -122,7 +194,7 @@ private struct ChromeBarItemKey: Equatable {
   static func == (a: Self, b: Self) -> Bool {
     (a.group, a.id, a.generation, a.flags, a.search)
       == (b.group, b.id, b.generation, b.flags, b.search)
-      && a.readout == b.readout && a.spec.utf8.elementsEqual(b.spec.utf8)
+      && a.named == b.named && a.readout == b.readout && a.spec.utf8.elementsEqual(b.spec.utf8)
   }
 }
 
@@ -143,9 +215,9 @@ extension UINavigationItem {
   // UIKit synthesizes another Back button if backAction stays set while a
   // custom item hides the system button. Keep the guard on the visible item.
   var routeBackAction: UIAction? {
-    get { (leftBarButtonItem as? BoundBackItem)?.guardAction ?? backAction }
+    get { (leadingButtons?.first as? BoundBackItem)?.guardAction ?? backAction }
     set {
-      if let bound = leftBarButtonItem as? BoundBackItem {
+      if let bound = leadingButtons?.first as? BoundBackItem {
         bound.guardAction = newValue
       } else {
         backAction = newValue
@@ -153,15 +225,21 @@ extension UINavigationItem {
     }
   }
 
-  fileprivate func installLeadingItems(_ items: [UIBarButtonItem]) {
-    let previous = leftBarButtonItem as? BoundBackItem
+  fileprivate func installLeadingItems(
+    _ items: [UIBarButtonItem], groups: [UIBarButtonItemGroup]? = nil
+  ) {
+    let previous = leadingButtons?.first as? BoundBackItem
     let bound = items.first as? BoundBackItem
     let action = routeBackAction
     bound?.guardAction = action
     if bound != nil && backAction != nil { backAction = nil }
     hidesBackButton = bound != nil
     leftItemsSupplementBackButton = bound == nil && !items.isEmpty
-    leftBarButtonItems = items.isEmpty ? nil : items
+    if let groups {
+      leadingItemGroups = groups
+    } else {
+      leadingButtons = items.isEmpty ? nil : items
+    }
     if previous != nil && bound == nil { backAction = action }
     if previous !== bound { previous?.guardAction = nil }
   }
@@ -305,6 +383,7 @@ private final class ChromeTitle {
     item.scrollEdgeAppearance = face(2, bar.scrollEdgeAppearance)
     item.compactScrollEdgeAppearance = face(3, bar.compactScrollEdgeAppearance)
     updateLeadingTitleStyle(item)
+    updateTitleGroupStyle(item)
   }
 }
 
@@ -367,7 +446,7 @@ final class ChromeBarCache {
           continue
         }
         if buttons[item.id] == item { continue }
-        if let next = buttons[item.id],
+        if item.named == nil, let next = buttons[item.id],
           relabelBadge(itemsByNode[item.id], item.changedLabel(to: next))
         {
           continue
@@ -528,7 +607,9 @@ extension SessionView {
   private func showToolbar(_ nav: UINavigationController, _ page: UIViewController, animated: Bool)
   {
     let hidden = page.toolbarItems?.isEmpty != false
-    if nav.isToolbarHidden != hidden { nav.setToolbarHidden(hidden, animated: animated) }
+    guard nav.isToolbarHidden != hidden else { return }
+    nav.setToolbarHidden(hidden, animated: animated)
+    layoutTabBarHostHook(self)
   }
 
   func preparePopChrome(
@@ -626,8 +707,7 @@ extension SessionView {
     let bar = controller.navigationItem
     return barPlacementMask != 0 && bar.pinnedTrailingGroup?.barButtonItems.contains(item) == true
       || barPlacementMask != 0 && projectedOverflow(bar).contains(item)
-      || bar.leftBarButtonItems?.contains(item) == true
-      || bar.rightBarButtonItems?.contains(item) == true ? (controller, item) : nil
+      || bar.anchor(for: item) != nil ? (controller, item) : nil
   }
 
   var projectedBarItems: [UInt32: UIBarButtonItem] {
@@ -639,6 +719,7 @@ extension SessionView {
   func updateChromeBarItemTestIdentifier(_ id: UInt32, _ identifier: String?) {
     guard let cache = ChromeBarCache.attached(to: self) else { return }
     let next = barIdentifier(identifier)
+    updateTitleButtonIdentifier(self, id, next)
     if let item = cache.itemsByNode[id], item.accessibilityIdentifier != next {
       item.accessibilityIdentifier = next
     }
@@ -677,6 +758,7 @@ extension SessionView {
     let toolbar = bottomToolbar(routeNode, chrome, in: s)
     let projecting = hasHeader || backKey != nil || toolbar != nil
     var rows: [(UInt32, ChromeBarItemKey)] = []
+    var titleGroup: UInt32?
     var segments: [UInt32] = []
     func collect(_ root: UInt32) {
       var stack = s.children(root).reversed().map { ($0, UInt32?.none) }
@@ -691,6 +773,10 @@ extension SessionView {
           for child in s.children(id).reversed() { stack.append((child, enclosing)) }
           continue
         }
+        if row.flags & chromeTitleButton != 0, let group {
+          titleGroup = group
+          continue
+        }
         if row.flags & chromeSegmentFlag != 0 { segments.append(id) }
         guard row.flags & (2048 | chromeSegmentFlag) == 0, let node = s.node(id) else { continue }
         let search = node.kind == SceneKind.field.rawValue
@@ -699,7 +785,7 @@ extension SessionView {
         if readout && views[id] == nil { continue }
         let raw = chromeSideText(.chromeitem, id)
         let key = ChromeBarItemKey(
-          group: group, id: id, generation: node.generation,
+          group: group, named: namedBarGroup(s, group), id: id, generation: node.generation,
           flags: search ? 1 << 6 : row.flags | barMenuFlag(self, id),
           spec: readout ? decodeChromeItemSpec(raw).2 : raw,
           readout: readout ? WeakViewRef(view: views[id]) : nil, search: search)
@@ -710,6 +796,8 @@ extension SessionView {
     if let toolbar { collect(toolbar) }
     projectTitleSegments(self, controller, segments, in: s)
     projectWordmark(self, controller, chrome)
+    projectTitleGroup(self, controller, titleGroup, s)
+    projectTitleEditor(self, controller, routeNode, hasHeader ? chrome?.header : nil, in: s)
     rows.sort { $0.0 < $1.0 }
     let bottom: UInt32 = 1 << 6
     var bottomKeys = rows.compactMap { $0.1.flags & bottom != 0 ? $0.1 : nil }
@@ -722,7 +810,7 @@ extension SessionView {
     let sig = ChromeBarSignature(
       route: routeNode, back: backKey,
       leading: rows.compactMap { $0.1.flags & (bottom | 1) == 0 ? $0.1 : nil },
-      trailing: rows.compactMap { $0.1.flags & 1 != 0 ? $0.1 : nil },
+      trailing: rows.compactMap { $0.1.flags & (bottom | 1) == 1 ? $0.1 : nil },
       tools: bottomKeys)
     let title = leadingTitleItem(bar)
     guard cache.updateSignature(projecting ? sig : nil, for: controller) || title.changed else {
@@ -746,6 +834,9 @@ extension SessionView {
         view.isUserInteractionEnabled = false
         if #available(iOS 26, *) { barButton.hidesSharedBackground = true }
         if !item.spec.isEmpty { barButton.accessibilityLabel = item.spec }
+      } else if let select = makeBarSelect(self, id, s) {
+        barButton = select
+        barButton.toolbarGroup = item.group
       } else {
         let (title, symbol, label) = decodeChromeItemSpec(item.spec)
         let image = symbolImage(symbol, points: 22)
@@ -796,7 +887,7 @@ extension SessionView {
       backButton.primaryAction = UIAction(title: back.title ?? "", image: chevron) {
         [weak controller, weak backButton] _ in
         guard let controller, let backButton, backButton.isEnabled,
-          controller.navigationItem.leftBarButtonItem === backButton,
+          controller.navigationItem.leadingButtons?.first === backButton,
           controller.navigationController?.topViewController === controller
         else { return }
         if let backAction = backButton.guardAction {
@@ -835,18 +926,33 @@ extension SessionView {
     }
     leftItems.append(contentsOf: sig.leading.compactMap(ordinary))
     if let button = title.button { leftItems.append(button) }
-    if projecting || bar.hidesBackButton
-      || bar.leftBarButtonItems?.contains(where: { $0 is ProjectedBarButton }) == true
+    func named(_ key: ChromeBarItemKey) -> Bool {
+      key.named != nil && key.flags & barPlacementMask == 0
+    }
+    let grouped = sig.leading.contains(where: named) || sig.trailing.contains(where: named)
+    let left = bar.leadingButtons
+    let right = bar.trailingButtons
+    let hadGroups = (bar.leadingItemGroups + bar.trailingItemGroups).contains {
+      $0.barButtonItems.first is ProjectedBarButton
+    }
+    if projecting || bar.hidesBackButton || hadGroups
+      || left?.contains(where: { $0 is ProjectedBarButton }) == true
     {
-      bar.installLeadingItems(
-        replacingProjectedButtons(bar.leftBarButtonItems, with: leftItems) ?? [])
+      let items = replacingProjectedButtons(left, with: leftItems, grouped: grouped) ?? []
+      bar.installLeadingItems(items, groups: grouped ? barGroups(s, items) : nil)
       refreshPopGuard(controller)
     }
-    if projecting || bar.rightBarButtonItems?.contains(where: { $0 is ProjectedBarButton }) == true
+    if projecting || hadGroups
+      || right?.contains(where: { $0 is ProjectedBarButton }) == true
     {
-      // UIKit puts the first trailing item at the outside edge.
-      bar.rightBarButtonItems = replacingProjectedButtons(
-        bar.rightBarButtonItems, with: sig.trailing.reversed().compactMap(ordinary))
+      // Only the item array counts from the outside edge. Groups follow reading order.
+      let items = replacingProjectedButtons(
+        right, with: sig.trailing.reversed().compactMap(ordinary), grouped: grouped)
+      if grouped {
+        bar.trailingItemGroups = barGroups(s, Array((items ?? []).reversed()))
+      } else {
+        bar.trailingButtons = items
+      }
     }
     return true
   }
@@ -911,15 +1017,25 @@ extension SessionView {
     _ controller: UIViewController, preparing route: UInt32? = nil, itemsOnly: Bool = false
   ) {
     let item = controller.navigationItem
-    let back = item.leftBarButtonItem as? BoundBackItem
+    let back = item.leadingButtons?.first as? BoundBackItem
+    let restore = preserveBarGroups(item)
     projectNativeViewItems(self, controller, preparing: route)
     if !itemsOnly { projectNativeNavigationItem(self, controller) }
+    restore?()
     // A module menu must supplement system Back or follow the host's bound Back.
     if let back {
-      var items = item.leftBarButtonItems ?? []
-      if moveBackFirst(back, in: &items) { item.leftBarButtonItems = items }
+      var items = item.leadingButtons ?? []
+      if moveBackFirst(back, in: &items) {
+        if item.leadingItemGroups.isEmpty {
+          item.leadingButtons = items
+        } else {
+          let groups = item.leadingItemGroups.filter { !$0.barButtonItems.contains(back) }
+          item.leadingItemGroups =
+            [UIBarButtonItemGroup(barButtonItems: [back], representativeItem: nil)] + groups
+        }
+      }
     }
-    item.leftItemsSupplementBackButton = !item.hidesBackButton && item.leftBarButtonItem != nil
+    item.leftItemsSupplementBackButton = !item.hidesBackButton && item.leadingButtons?.first != nil
   }
 
   func refreshChromeTitles(_ touched: Set<UInt32>?, restored nav: UINavigationController? = nil) {
@@ -1075,6 +1191,7 @@ extension SessionView {
     if changed || nodesRemoved || !itemRoutes.isEmpty {
       ChromeBarCache.attached(to: self)?.prune(liveControllers: controllers, in: s, on: self)
     }
+    refreshBarSelects(self, s, touched, ancestors, gates)
     if !changed && !touched.isEmpty { refreshChromeTitles(touched) }
     remountReleasedReadoutsHook(self, s)
   }
@@ -1109,8 +1226,15 @@ private func searchDetailRoot(_: some UINavigationController) -> UIViewControlle
 func syncBlankLargeTitle(_ host: SessionView, _ c: UIViewController, _ node: UInt32) {
   setPageTitle(host, c, node)
   projectWordmark(host, c, host.chrome(node))
+  syncTitleGroup(host, c, node)
 }
 
+@MainActor private func updateTitleGroupStyle(_: some UINavigationItem) {}
+@MainActor private func updateTitleButtonIdentifier(_: some UIView, _: UInt32, _: String?) {}
+@MainActor private func syncTitleGroup(_: some UIView, _: UIViewController, _: UInt32) {}
+@MainActor private func projectTitleGroup(
+  _: some UIView, _: UIViewController, _: UInt32?, _: Snapshot
+) {}
 @MainActor private func refreshWordmarks(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}
 
 @MainActor private func projectWordmark(_: some UIView, _: UIViewController, _: ExactSceneChrome?) {
@@ -1153,4 +1277,7 @@ private func titleScroll(_: some UIView, _: UInt32, _: UIViewController) -> UISc
 @MainActor @inline(__always) private func isBarSpinner<T: UIBarButtonItem>(_: T) -> Bool { false }
 @MainActor @inline(__always) private func showBarSpinner<T: UIView>(
   _: T, in _: UIBarButtonItem
+) {}
+@MainActor private func projectTitleEditor(
+  _: some UIView, _: UIViewController, _: UInt32, _: UInt32?, in _: Snapshot
 ) {}

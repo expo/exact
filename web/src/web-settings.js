@@ -106,16 +106,23 @@ addEventListener('storage', persistChange);
 /*}else{*//*}origin*/
 /*hears{*/// The restored states belong to the person before the `reset` of another tab. The history entry
 // takes the number of that reset, so that `past-page.js` keeps what is chosen from here on.
-function persistHearReset() {
-  const gen = routeAfRead()?.g;
-  if (!published || !gen || routeAfNum(gen) <= routeAfNum(routeAuthGen)) return;
+// Clearing the storage is a reset too. It takes the number away, so the count starts again at 0.
+function persistHearReset(cleared) {
+  // A page that cannot read the storage would take it for cleared.
+  try { globalThis.localStorage.length; } catch { return; }
+  const gen = routeAfRead()?.g ?? '0', next = routeAfNum(gen), now = routeAfNum(routeAuthGen);
+  if (!published || !cleared && (next ? next <= now : !now)) return;
   routeEndRestored();
   routeAuthGen = gen;
   routeAfTab();
   turn(() => {});
   writeRecord({});
 }
-addEventListener('storage', ({key}) => { if (key === routeAfKey) persistHearReset(); });
+addEventListener('storage', ({key, storageArea}) => {
+  if (key === routeAfKey) persistHearReset();
+  else if (key === null && storageArea !== globalThis.sessionStorage) persistHearReset(true);
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) persistHearReset(); });
 addEventListener('pageshow', ({persisted}) => { if (persisted) persistHearReset(); });
 /*}else{*//*}hears*/
 /*forgets{*/// The initial value that the turn stores. Its key goes once the turn stands.

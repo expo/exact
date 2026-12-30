@@ -465,6 +465,7 @@ pub(super) fn compile_icon(
         "info":{"author":"xcode","version":1}
     });
     let mut args = icon_args(sdk, &plist.minimum_os, &plist.device_family);
+    let mut inputs = format!("{args:?}{launch:?}");
     if let Some(colours) = &launch {
         let name = exact_apple_stamp::icons::LAUNCH_COLOUR;
         let set = catalog.join(format!("{name}.colorset"));
@@ -481,6 +482,7 @@ pub(super) fn compile_icon(
             args.extend(strings(&["--alternate-app-icon", name]));
             plist.alternate_icons.push(name.into());
         }
+        inputs += &format!("{name}{}", sha256_hex(&png));
         let icons = catalog.join(format!("{name}.appiconset"));
         fs::create_dir(&icons)?;
         fs::write(icons.join("Icon.png"), png)?;
@@ -501,6 +503,9 @@ pub(super) fn compile_icon(
     run_in(app, "xcrun", &args)?;
     reject_if!(!compiled.join("Assets.car").is_file() =>
         "asset compiler did not produce an app icon or launch colour catalogue");
+    if sdk == "iphonesimulator" {
+        keep_first(app, &compiled.join("Assets.car"), &inputs)?;
+    }
     for file in fs::read_dir(compiled)? {
         let file = file?;
         let dest = bundle.join(file.file_name());
@@ -508,6 +513,21 @@ pub(super) fn compile_icon(
         fs::rename(file.path(), dest)?;
     }
     plist.asset_icon = app_icon.then(|| "AppIcon".into());
+    Ok(())
+}
+
+/// `actool` can write different bytes for the same catalog. `exact dev ios` compares bundles,
+/// so a catalog that did not change keeps the bytes of its first build.
+fn keep_first(app: &Path, car: &Path, inputs: &str) -> Result<()> {
+    let dir = app.join(".exact/ios-cache/icons");
+    let kept = dir.join(sha256_hex(inputs.as_bytes()));
+    if !kept.is_file() {
+        fs::create_dir_all(&dir)?;
+        let staged = tempfile::NamedTempFile::new_in(&dir)?;
+        fs::copy(car, staged.path())?;
+        staged.persist(&kept).map_err(|e| e.error)?;
+    }
+    fs::copy(kept, car)?;
     Ok(())
 }
 

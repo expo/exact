@@ -82,19 +82,23 @@ impl LinkedValues {
                 .binary_search_by(|b| b.as_slice().cmp(body))
                 .is_ok();
         };
-        exact_plan::bytecode::instructions(body).all(|step| {
-            step.is_ok_and(|step| {
-                let call = (step.op == exact_plan::Opcode::Call)
-                    .then(|| exact_plan::Stdlib::from_wire(step.args[0] as u8));
-                let name = match call {
-                    None => exact_core_link::instruction(step.op, None),
-                    Some(None) => return false,
-                    Some(f) => exact_core_link::instruction(step.op, f),
-                };
-                instructions.binary_search(&name).is_ok()
-            })
-        })
+        expression_instructions(body)
+            .all(|name| name.is_some_and(|name| instructions.binary_search(&name).is_ok()))
     }
+}
+
+/// The same wire names identify a candidate's instructions on both Apple hosts.
+/// An unknown instruction or function cannot qualify for an update.
+pub fn expression_instructions(body: &[u8]) -> impl Iterator<Item = Option<String>> + '_ {
+    exact_plan::bytecode::instructions(body).map(|step| {
+        let step = step.ok()?;
+        let call = if step.op == exact_plan::Opcode::Call {
+            Some(exact_plan::Stdlib::from_wire(step.args[0] as u8)?)
+        } else {
+            None
+        };
+        Some(exact_core_link::instruction(step.op, call))
+    })
 }
 
 fn each_style(
@@ -327,6 +331,7 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .filter_map(|row| exact_core_plan::host_facts::literal_target(plan, row))
         .map(|kind| format!("{PLACED_KIND}{kind}"));
     let routes = route_settings(plan);
+    let screen = selection::screen_turn(plan).then(|| SCREEN_TURN.to_owned());
     let controls = exact_core_plan::native_controls(plan).map(|kind| match kind {
         "handlers.swipe-toggle" => SWIPE_TOGGLES.to_owned(),
         _ => format!("{CONTROL}{kind}"),
@@ -335,7 +340,19 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(fonts)
         .chain(placed)
         .chain(routes)
+        .chain(selection::glass_availability(plan).then(|| GLASS_AVAILABILITY.to_owned()))
+        .chain(screen)
         .chain(controls)
+        .chain(
+            exact_apple_stamp::classify::unlinked_template(plan).map(|_| SHARE_TEMPLATE.to_owned()),
+        )
+        .chain(selection::share_files_required(plan, "ios").then(|| SHARE_FILES.to_owned()))
+        .chain(exact_core_plan::host_facts::reads_frames(plan).then(|| FRAME_COUNTS.into()))
+        .chain(exact_core_plan::show_file_required(plan).then(|| SHOW_FILE.to_owned()))
+        .chain(
+            exact_core_plan::host_facts::reads_delivery_refusal(plan)
+                .then(|| DELIVERY_REFUSALS.into()),
+        )
         .collect()
 }
 
@@ -383,6 +400,10 @@ pub fn font_table(table: &[u8]) -> String {
     format!("file:font-stacks.json#{:x}", Sha256::digest(table))
 }
 
+const SHARE_TEMPLATE: &str = "host.ios.v1.share_template";
+const SHARE_FILES: &str = "host.ios.v1.share_files";
+const SHOW_FILE: &str = "host.ios.v1.show_file";
+const SHARE_READS: &str = "file:ExactShareReads.json#";
 const DRAG_READS: &str = "file:ExactDragReads.json#";
 
 fn file_grants(
@@ -397,17 +418,18 @@ fn file_grants(
     }
     let share = bundle.join("ExactShareReads.json");
     if share.try_exists()? {
-        caps.insert(format!(
-            "{host}.file:ExactShareReads.json#{}",
-            digest(fs::read(share)?)
-        ));
+        caps.insert(format!("{host}.{SHARE_READS}{}", digest(fs::read(share)?)));
     }
     Ok(())
 }
 
 const CONTROL: &str = "host.ios.v1.control:";
 const SECRET_STORE: &str = "host.ios.v1.exact:secrets";
+const GLASS_AVAILABILITY: &str = "host.ios.v1.glass_availability";
+const SCREEN_TURN: &str = "host.ios.v1.screen_turn";
+const DELIVERY_REFUSALS: &str = "host.ios.v1.delivery-refusals";
 const SWIPE_TOGGLES: &str = "host.ios.v1.swipe_toggles";
+const FRAME_COUNTS: &str = "host.ios.v1.frame_counts";
 const PLACED_KIND: &str = "host.ios.v1.placed:";
 
 pub(super) fn record_ios_needs(
@@ -426,7 +448,7 @@ pub(super) fn record_ios_needs(
     }
     file_grants(&mut cfg.linked_capabilities, "host.ios.v1", bundle, plan)?;
     let worlds = publication::worlds(&manifest.json)?;
-    let shown = worlds.keys().next();
+    let shown = super::default_world(&worlds);
     let shown = shown.and_then(|first| world_table_name(exact_delivery::IOS_WORLDS, plan, first));
     cfg.linked_capabilities.extend(shown);
     let widgets = super::widgets::declared::digests(app_dir, manifest, plan)?;
@@ -464,12 +486,36 @@ pub fn check_ios_update(
     const COPY: &str = "Copy linked_capabilities from delivery.json and the assets from delivery-assets.json, both in the app that the candidate was built as.";
     let needs = ios_needs(plan);
     let listed = &manifest.linked_capabilities;
-    if needs_drag_reads(plan)
-        && !listed.iter().any(|name| {
+    let has_table = |prefix: &str| {
+        listed.iter().any(|name| {
             name.strip_prefix("host.ios.v1.")
-                .is_some_and(|file| file.starts_with(DRAG_READS))
+                .is_some_and(|file| file.starts_with(prefix))
         })
-    {
+    };
+    if needs.contains(SHARE_TEMPLATE) && !listed.contains(SHARE_TEMPLATE) {
+        return Err(format!(
+            "The update uses a share `template`. Ship a binary with the template renderer. {COPY}"
+        ));
+    }
+    if needs.contains(SHARE_FILES) {
+        if !listed.contains(SHARE_FILES) {
+            return Err(format!("The update uses `share(files=...)` without listing file sharing. Ship a binary with file sharing. {COPY}"));
+        }
+        if !has_table(SHARE_READS) && sharing::shares_files(plan, "ios", false) {
+            return Err(format!("The update uses `share(files=...)` but lists no digest for ExactShareReads.json. Grant read access in the binary or guard the share with `canShareFiles`. {COPY}"));
+        }
+    }
+    if needs.contains(SHOW_FILE) {
+        if !listed.contains(SHOW_FILE) {
+            return Err(format!("The update uses `showFile` without listing Quick Look. Ship a binary with `showFile`. {COPY}"));
+        }
+        if !has_table(SHARE_READS) {
+            return Err(format!(
+                "The update uses `showFile` but lists no digest for ExactShareReads.json. {COPY}"
+            ));
+        }
+    }
+    if needs_drag_reads(plan) && !has_table(DRAG_READS) {
         return Err(format!("The update needs the installed app’s readable folders for file drags but lists no digest for ExactDragReads.json. {COPY}"));
     }
     let vectors = needs
@@ -518,8 +564,20 @@ pub fn check_ios_update(
         Some(name) if name.starts_with(CONTROL) => Err(format!(
             "plan.kind-unlinked: {} needs a native control absent from the recovery release. Ship a new binary. {COPY}", &name[CONTROL.len()..]
         )),
+        Some(name) if name == GLASS_AVAILABILITY => Err(format!(
+            "The update reads liquidGlassAvailable. Ship a binary that reads this field from exactViewport(). {COPY}"
+        )),
+        Some(name) if name == SCREEN_TURN => Err(format!(
+            "The update reads orientationType or orientationAngle. Ship a binary that reads either field from exactViewport(). {COPY}"
+        )),
+        Some(name) if name == DELIVERY_REFUSALS => Err(format!(
+            "The update reads refusedReason or refusedSeq but does not list {name}. Ship a binary with the update refusal reader. {COPY}"
+        )),
         Some(name) if name == SWIPE_TOGGLES => Err(format!(
             "The update needs handlers.swipe-toggle to report row gestures. Ship a binary with swipe reporting. {COPY}"
+        )),
+        Some(name) if name == FRAME_COUNTS => Err(format!(
+            "The update reads exactFrames(). Ship a binary that links the window counter. {COPY}"
         )),
         Some(name) if name.starts_with(PLACED_KIND) => Err(format!(
             "The update reads a widget without listing {name}. {COPY}"
@@ -584,24 +642,32 @@ pub(crate) fn configured(app_dir: &Path) -> Result<bool> {
     read(app_dir).map(|cfg| cfg.is_some())
 }
 
-pub(super) fn link_checks(prefix: &str, header: &mut String, swift: &mut String) {
-    use std::fmt::Write;
-    let _ = write!(
-        header,
-        "bool {prefix}take_delivery_check(void *);\nbool {prefix}delivery_checked(void *, uint8_t, uint64_t, bool);\n"
-    );
-    let _ = write!(
-        swift,
-        "let takeDeliveryCheck = {prefix}take_delivery_check\nlet deliveryChecked = {prefix}delivery_checked\nextension DeliveryHost.CheckStatus {{ var code: UInt8 {{ switch self {{\n"
-    );
-    for (code, name) in exact_core_plan::host_facts::DELIVERY_CHECK_STATES
-        .iter()
-        .enumerate()
-    {
-        let _ = writeln!(swift, "case .{name}: return {code}");
+impl core_archive::UIKitFeatures {
+    pub(super) fn link_checks(&self, prefix: &str, header: &mut String, swift: &mut String) {
+        use std::fmt::Write;
+        let status = if self.update_refusals {
+            header.push_str("typedef struct { uint64_t sequence; uint8_t code; uint8_t reason[12]; } ExactDeliveryStatus;\n");
+            "ExactDeliveryStatus"
+        } else {
+            "uint8_t"
+        };
+        let _ = write!(
+            header,
+            "bool {prefix}take_delivery_check(void *);\nbool {prefix}delivery_checked(void *, {status}, uint64_t, bool);\n"
+        );
+        let _ = write!(
+            swift,
+            "let takeDeliveryCheck = {prefix}take_delivery_check\nlet deliveryChecked = {prefix}delivery_checked\nextension DeliveryHost.CheckStatus {{ var code: UInt8 {{ switch self {{\n"
+        );
+        for (code, name) in exact_core_plan::host_facts::DELIVERY_CHECK_STATES
+            .iter()
+            .enumerate()
+        {
+            let _ = writeln!(swift, "case .{name}: return {code}");
+        }
+        swift.push_str("} } }\n");
+        swift.push_str(include_str!("../../../delivery/swift/Checks.swift"));
     }
-    swift.push_str("} } }\n");
-    swift.push_str(include_str!("../../../delivery/swift/Checks.swift"));
 }
 
 /// The delivery hooks a build's `Links.swift` carries: none without `delivery.json`, the
@@ -709,9 +775,21 @@ pub fn record(
 
 /// Appends the delivery link unit beside the archive the app already selected, so delivery
 /// adds only its own code and replaces nothing the app links (P9).
-pub(super) fn link(args: &mut Vec<String>, delivery: bool, simulator: bool) -> Result<()> {
+pub(super) fn link(
+    args: &mut Vec<String>,
+    delivery: bool,
+    simulator: bool,
+    refusals: bool,
+) -> Result<()> {
     if delivery {
-        let archive = build_archive(catalogue::target(simulator), "delivery", None, false)?;
+        let (cargo, flags) = archive_variant(
+            catalogue::target(simulator),
+            "delivery",
+            None,
+            false,
+            refusals,
+        )?;
+        let archive = core_product::run_archive(cargo, &flags, "exact_apple_delivery")?;
         args.push(archive.display().to_string());
     }
     Ok(())
@@ -729,10 +807,13 @@ pub(super) struct AccountArchive<'a> {
     pub origin: &'a origin::Origin,
     pub update_script: bool,
     pub button_hints: bool,
+    pub pointer_titles: bool,
     pub access_options: bool,
     pub list_rotors: bool,
+    pub route_motion: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
+    pub focus_pairs: bool,
     pub access_disabled: bool,
     pub link_moves: bool,
     pub drag_results: bool,
@@ -743,6 +824,8 @@ pub(super) struct AccountArchive<'a> {
     pub apple_backdrop: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
+    pub popover_rect: bool,
+    pub box_transforms: bool,
     pub background_layers: bool,
     pub live_options: bool,
     pub search_tokens: bool,
@@ -769,10 +852,24 @@ pub(super) fn archive_command(
     account: Option<AccountArchive<'_>>,
     development: bool,
 ) -> Result<(std::process::Command, Vec<String>)> {
+    archive_variant(target, unit, account, development, false)
+}
+
+fn archive_variant(
+    target: &str,
+    unit: &str,
+    account: Option<AccountArchive<'_>>,
+    development: bool,
+    refusals: bool,
+) -> Result<(std::process::Command, Vec<String>)> {
     let root = root();
     let package = format!("exact-apple-{unit}");
     let suffix: String = selected([
         (development, "-development"),
+        (
+            refusals || account.is_some_and(|a| a.archive.update_refusals),
+            "-refusals",
+        ),
         (account.is_some_and(|a| a.update_script), "-update-script"),
         (account.is_some_and(|a| a.link_moves), "-link-moves"),
         (account.is_some_and(|a| a.drag_results), "-drag-results"),
@@ -780,8 +877,11 @@ pub(super) fn archive_command(
         (account.is_some_and(|a| a.pointer_events), "-pointer"),
         (account.is_some_and(|a| a.pointer_samples), "-samples"),
         (account.is_some_and(|a| a.context_events), "-context"),
+        (account.is_some_and(|a| a.pointer_titles), "-titles"),
         (account.is_some_and(|a| a.access_focus), "-access-focus"),
+        (account.is_some_and(|a| a.focus_pairs), "-focus-pairs"),
         (account.is_some_and(|a| a.list_rotors), "-list-rotors"),
+        (account.is_some_and(|a| a.route_motion), "-route-motion"),
         (
             account.is_some_and(|a| a.access_disabled),
             "-access-disabled",
@@ -797,7 +897,9 @@ pub(super) fn archive_command(
         ),
         (account.is_some_and(|a| a.popover_side), "-popover-side"),
         (account.is_some_and(|a| a.popover_anchor), "-popover-anchor"),
+        (account.is_some_and(|a| a.popover_rect), "-popover-rect"),
         (account.is_some_and(|a| a.search_tokens), "-tokens"),
+        (account.is_some_and(|a| a.box_transforms), "-box-transforms"),
         (
             account.is_some_and(|a| a.background_layers),
             "-background-layers",
@@ -808,6 +910,10 @@ pub(super) fn archive_command(
         ),
         (account.is_some_and(|a| a.archive.wall_clock), "-clock"),
         (account.is_some_and(|a| a.archive.page), "-page"),
+        (
+            account.is_some_and(|a| a.archive.frame_counts),
+            "-frame-counts",
+        ),
         (
             account.is_some_and(|a| a.origin.account_secrets),
             "-secrets",
@@ -833,12 +939,18 @@ pub(super) fn archive_command(
             account.is_some_and(|a| a.archive.shared_labels),
             "-shared-labels",
         ),
+        (
+            account.is_some_and(|a| a.archive.text_line_ink),
+            "-line-ink",
+        ),
         (account.is_some_and(|a| a.archive.inset_clip), "-inset-clip"),
         (account.is_some_and(|a| a.archive.box_edges), "-box-edges"),
+        (account.is_some_and(|a| a.archive.image_fade), "-image-fade"),
         (
             account.is_some_and(|a| a.archive.scroll_clip),
             "-scroll-clip",
         ),
+        (account.is_some_and(|a| a.archive.hover_look), "-hover-look"),
         (
             account.is_some_and(|a| a.archive.scroll_zoom),
             "-scroll-zoom",
@@ -892,17 +1004,26 @@ pub(super) fn archive_command(
         .unwrap_or_else(|| root.join("target/skelios").join(&name));
     let directory = target_dir.to_str().ok_or("the archive path is not UTF-8")?;
     let mut args = rust_archive_in(target, directory, &package);
+    if refusals {
+        args.extend(strings(&["--features", "refusals"]));
+    }
     let mut flags = Vec::new();
     if let Some(account) = account {
         let app = account.origin;
         super::streams::archive(&app.account_streams, &mut args, &mut flags);
         catalogue_flags(&mut flags, catalogue, app.account_images);
         flags.extend(cfgs([
-            (account.button_hints, "exact_advisory"),
+            (
+                account.button_hints || account.pointer_titles,
+                "exact_advisory",
+            ),
+            (account.pointer_titles, "exact_pointer_titles"),
             (account.access_options, "exact_access_options"),
             (account.list_rotors, "exact_list_rotors"),
+            (account.route_motion, "exact_route_motion"),
             (account.accessibility_actions, "exact_accessibility_actions"),
             (account.access_focus, "exact_access_focus"),
+            (account.focus_pairs, "exact_focus_pairs"),
             (account.access_disabled, "exact_access_disabled"),
             (account.link_moves, "exact_link_drags"),
             (account.drag_results, "exact_drag_results"),
@@ -914,22 +1035,31 @@ pub(super) fn archive_command(
             (app.account_modal_panels, "exact_popovers"),
             (account.popover_side, "exact_popover_side"),
             (account.popover_anchor, "exact_popover_anchor"),
+            (account.popover_rect, "exact_popover_rect"),
+            (account.box_transforms, "exact_box_transforms"),
             (account.background_layers, "exact_background_layers"),
             (account.live_options, "exact_live_options"),
             (account.search_tokens, "exact_search_tokens"),
             (account.archive.root_settings, "exact_root_settings"),
             (account.archive.wall_clock, "exact_wall_clock"),
-            (account.archive.page, "exact_page"),
+            (
+                account.archive.page || account.archive.frame_counts,
+                "exact_page",
+            ),
+            (account.archive.frame_counts, "exact_frame_counts"),
             (account.update_script, "exact_update_script"),
             (app.account_secrets, "exact_app_secrets"),
             (account.archive.localized, "exact_localized"),
             (account.archive.text_language, "exact_text_language"),
             (account.archive.box_edges, "exact_box_edges"),
+            (account.archive.image_fade, "exact_image_fade"),
             (account.archive.scroll_clip, "exact_scroll_clip"),
+            (account.archive.hover_look, "exact_hover_look"),
             (account.archive.scroll_zoom, "exact_scroll_zoom"),
             (account.archive.inset_clip, "exact_inset_clip"),
             (account.archive.button_subtitles, "exact_button_subtitles"),
             (account.archive.text_size_limit, "exact_text_size_limit"),
+            (account.archive.text_line_ink, "exact_text_line_ink"),
             (
                 account.archive.conditional_pan || development,
                 "exact_layout_pan",
@@ -938,6 +1068,7 @@ pub(super) fn archive_command(
             (account.archive.keyboard_context, "exact_keyboard_context"),
             (account.archive.shared_labels, "exact_shared_labels"),
             (account.archive.suggestions, "exact_suggestions"),
+            (account.archive.update_refusals, "exact_update_refusals"),
             (account.archive.bundle_version, "exact_bundle_version"),
             (
                 !(account.archive.system_spacing || development),

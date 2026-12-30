@@ -4,6 +4,10 @@ use exact_core::SmallSort;
 use exact_core_data::cell;
 use exact_core_eval::ResourcePart;
 
+mod bindings;
+use bindings::{check_derive, region_fault};
+pub(super) use bindings::{mode_pin, region_refusal};
+
 // One reply or clock sample can commit several actions before the two host drains.
 #[cfg(any(exact_modal_blur, not(exact_core_product)))]
 fn pair_modal_blurs(commands: &mut [(String, Vec<Value>)]) {
@@ -20,133 +24,6 @@ fn pair_modal_blurs(commands: &mut [(String, Vec<Value>)]) {
             }
             _ => {}
         }
-    }
-}
-
-pub(super) fn mode_pin(field: Field) -> bool {
-    matches!(
-        field,
-        Field::Style(exact_core::style_ir::StylePropId::MODE, _)
-    )
-}
-
-impl StyleTarget {
-    pub(super) fn publish(
-        &self,
-        plan: &Plan,
-        paint: Option<&crate::paint::PaintRows>,
-        turn: &mut Turn<'_>,
-        value: Option<&Value>,
-        journal: &mut Vec<String>,
-        refused: &crate::field::RefusedStyle,
-    ) -> Result<(), CoreFault> {
-        let Self(site, field, forms, view, binding) = self;
-        // A refused pin inherits the enclosing mode, even when every
-        // authored alternative pins an axis.
-        if value.is_none() && mode_pin(*field) {
-            return turn.set_style_value(*site, exact_core::style_ir::StylePropId::MODE, None);
-        }
-        let value = value.ok_or(CoreFault::TypeMismatch)?;
-        let result = forms.publish(
-            value,
-            crate::StyleWrite {
-                plan,
-                paint,
-                turn,
-                site: *site,
-                field: *field,
-                journal,
-                view: *view,
-            },
-        );
-        if result == Err(CoreFault::MalformedStyle) || crate::field::unreadable(*field, result) {
-            refused.set(Some(*binding));
-        }
-        result
-    }
-}
-
-impl MountedRegion {
-    pub(super) fn reads_any(&self, changed: &BTreeSet<usize>) -> bool {
-        (self.rows.as_ref()).is_some_and(|(k, rows)| (k.fns.reads_any)(rows.as_ref(), changed))
-            || self.has_sites() && self.reads.reads_any(changed)
-    }
-
-    /// Whether the region renders through its root's sites, whose reads it holds: all of
-    /// it, or the content around the lists it keeps.
-    pub(super) fn has_sites(&self) -> bool {
-        self.rows.as_ref().is_none_or(|(k, _)| k.fns.around)
-    }
-}
-
-impl State {
-    pub(super) fn eval_binding<const DATA: bool>(
-        &self,
-        plan: &Plan,
-        index: usize,
-        target: &Destination,
-        scope: &mut Image<'_, DATA>,
-        scratch: &mut exact_core_eval::Scratch,
-    ) -> Result<(Value, usize), Trap> {
-        let run = self.run.ok_or(Trap::Malformed { pc: 0 })?;
-        let standard = core::ptr::fn_addr_eq(run, exact_core_eval::run as crate::RunLink);
-        let steps = if let Some(patched) = self.patched_bodies.get(&index) {
-            patched.clone()
-        } else {
-            let code = match target {
-                Destination::Derive(_, _, id) => plan.derive(*id).body,
-                Destination::Property(_, _, id) => plan.binding(*id).expr,
-                Destination::Style(style) => plan.binding(style.4).expr,
-                Destination::Resource(_) => return Err(Trap::Malformed { pc: 0 }),
-            };
-            const RET: u8 = Opcode::Return as u8;
-            if standard {
-                if let [op, a, b, c, d, RET] = *plan.code_at(code) {
-                    let id = u32::from_le_bytes([a, b, c, d]);
-                    if op == Opcode::LoadDerive as u8
-                        && (id as usize) < plan.derives.len()
-                        && plan.unsettled_body(id).is_none()
-                    {
-                        return Ok((scope.derive(id, 0)?, 5));
-                    }
-                    if op == Opcode::LoadSlot as u8 && (id as usize) < plan.slots.len() {
-                        return Ok((scope.slot(SlotsId(id), 0)?, 5));
-                    }
-                }
-            }
-            self.bodies
-                .resolve(plan, code)
-                .map_err(|_| Trap::Malformed { pc: 0 })?
-        };
-        let value = if standard {
-            scratch.run(&steps, plan, scope)
-        } else {
-            run(&steps, plan, scope)
-        }?;
-        Ok((value, steps.last().map_or(0, |s| s.pc)))
-    }
-}
-
-fn check_derive(
-    plan: &Plan,
-    ty: exact_plan::TypesId,
-    id: DerivesId,
-    v: &Value,
-    pc: usize,
-) -> Result<(), ActionError> {
-    if v.conforms(plan, ty) {
-        return Ok(());
-    }
-    if v.typed(plan, ty) {
-        Err(ActionError::NonFiniteDerive {
-            name: plan.str(plan.derive(id).name).into(),
-        })
-    } else {
-        let invalid = Trap::TypeMismatch {
-            pc,
-            op: Opcode::Return,
-        };
-        Err(ActionError::Trap(invalid.at(ReadSite::Derive(id))))
     }
 }
 
@@ -228,8 +105,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut previous_locale = None;
         #[cfg(exact_locale_choice)]
         let mut locale_choice = None;
-        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_forget)))]
         let mut forgotten = Vec::new();
+        #[cfg(all(
+            exact_restoration_state,
+            not(exact_core_no_std),
+            any(not(exact_core_product), exact_forget)
+        ))]
+        let mut assigned = Vec::new();
         let mut next_size = None;
         let paint_rows = self.styles.as_ref().and_then(|s| s.paint());
         let refused_style = crate::field::RefusedStyle::default();
@@ -324,7 +207,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 #[cfg(exact_list_selection)]
                 opened,
                 mut writes,
-                #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+                #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_forget)))]
                     forgotten: removed,
                 mut journal,
                 mut demands,
@@ -343,7 +226,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 result,
                 did_reset: action_did_reset,
             } = writes(&self.plan, state).map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
-            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+            #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_forget)))]
             {
                 forgotten = removed;
             }
@@ -472,24 +355,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             };
             #[cfg(feature = "app-modules")]
             for (resource, sample) in samples {
-                match sample {
-                    data::Sample::Value(value) => staging.reply(turn, resource, Ok(value))?,
-                    #[cfg(any(not(exact_core_product), exact_event_streams))]
-                    data::Sample::Clear => {
-                        if let Some(book) = &state.data {
-                            staging.value(turn, resource, book.stand_in(resource).clone())?;
-                        }
-                    }
-                    #[cfg(any(not(exact_core_product), exact_event_streams))]
-                    data::Sample::Lost => {
-                        let current = state.data.as_ref().is_some_and(|d| d.is_current(resource));
-                        staging.flags(turn, resource, true, false, current)?
-                    }
-                    #[cfg(any(not(exact_core_product), exact_event_streams))]
-                    data::Sample::End { failure, current } => {
-                        staging.end(turn, resource, failure, current)?
-                    }
-                }
+                staging.sample(turn, resource, sample, &mut settled_view)?;
             }
             if did_reset && !self.plan.route_guards.is_empty() {
                 settled_view.clean = None;
@@ -497,6 +363,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             if let (true, Some(mutations)) = (DATA, &mutation_changes) {
                 staging.mutations::<SELECT>(turn, mutations, &observing, context, &mut locals)?;
+            }
+            #[cfg(any(exact_data_actor, not(exact_core_product)))]
+            if DATA && did_reset {
+                staging.reset_actor_reads(turn, &mut demands)?;
             }
             if let (true, Some(data)) = (DATA, &state.data) {
                 staging
@@ -578,6 +448,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 staging.value(turn, index, value)?;
             }
             last_writes(&mut writes);
+            // Staging drops equal values, but assigning the default is still a choice.
+            #[cfg(all(
+                exact_restoration_state,
+                not(exact_core_no_std),
+                any(not(exact_core_product), exact_forget)
+            ))]
+            if self.plan.has_restoration_state() {
+                assigned.extend(writes.iter().map(|(id, _)| *id));
+            }
             for (id, value) in writes {
                 #[cfg(exact_localized)]
                 if Some(id) == self.plan.locale && state.graph.slots[id.0 as usize].value != value {
@@ -589,6 +468,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 } else {
                     context.stage(&mut locals, id.0, value, exact_core_eval::equivalent)?;
                 }
+            }
+            #[cfg(exact_visit_visible)]
+            if let Some((slot, value)) = state.covered_by(&self.plan, &staging.candidate.changes) {
+                staging.stage(turn, slot.0 as usize, value)?;
             }
             let edited_visit = DATA && state.visit_inputs.is_some() && !locals.is_empty();
             if edited_visit {
@@ -615,8 +498,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
             };
 
-            // Settle independent derives before route guards (LLP 1212.001 D1).
-            // The same evaluator then settles the rest against the admitted route.
+            // Only independent derives run before guards admit the route (LLP 1212.001 D1).
             #[cfg(exact_list_selection)]
             let mut selection_passes = 0;
             let mut guarding = !self.plan.route_guards.is_empty();
@@ -830,7 +712,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 for (index, value) in writes.slots.into_iter().flatten() {
                     staging.stage(turn, index, value)?;
                 }
+                #[cfg(exact_visit_visible)]
+                if let Some((slot, value)) =
+                    state.covered_by(&self.plan, &staging.candidate.changes)
+                {
+                    staging.stage(turn, slot.0 as usize, value)?;
+                }
                 if writes.reset {
+                    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+                    if DATA && !did_reset {
+                        staging.reset_actor_reads(turn, &mut demands)?;
+                    }
                     did_reset = true;
                     settled_view.end_answers(&self.plan);
                 }
@@ -876,6 +768,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 } else {
                     None
                 };
+                if DATA && state.project_fields {
+                    state.changed_fields(&self.plan, &candidate.changes, &mut changed, |id| {
+                        let field = exact_core::small_set([id]);
+                        region.reads_any(&field) || windows.is_some_and(|w| w.reads_changed(&field))
+                    });
+                }
                 let reads_changed = region.reads_any(&changed);
                 let inputs_changed =
                     reads_changed || windows.is_some_and(|w| w.reads_changed(&changed));
@@ -888,9 +786,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         self.styles.as_deref(),
                         state.theme.as_ref(),
                         region.descriptions,
+                        state.no_grid,
                         &refused_style,
                     );
                     let mut image = Image::<DATA>::new(state, &candidate.changes);
+                    image.project_fields = state.project_fields;
                     image.selecting = locals.is_empty()
                         && questions.is_empty()
                         && changed
@@ -1073,6 +973,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if let Some(columns) = state.columns::<SELECT>() {
                 (columns.store.lines)(turn, &mut journal);
             }
+            refused_style.report(&mut journal);
             let live_times = if let Some(lt) = state.live_times.as_deref() {
                 let (next, _) = lt.stage(turn, &mut names, state.now_ms, &lt.context)?;
                 Some(Box::new(next))
@@ -1175,13 +1076,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             true
                         }
                         ("showModal" | "close", [id, ..]) => ok(id, Modal),
-                        ("showPopover", [id, Value::Option(None)]) | ("hidePopover", [id]) => {
-                            ok(id, Popover)
-                        }
-                        ("showPopover", [id, src]) => {
-                            id != src && ok(id, Popover) && ok(src, Anchor)
-                        }
-                        ("showModal" | "showPopover" | "hidePopover", _) => false,
+                        ("showPopover" | "togglePopover", [id, Value::Option(None)])
+                        | ("hidePopover", [id]) => ok(id, Popover),
+                        (
+                            "showPopover" | "togglePopover",
+                            [id, src]
+                            | [Value::Record(_), id, src]
+                            | [Value::Number(_), Value::Number(_), id, src],
+                        ) => id != src && ok(id, Popover) && ok(src, Anchor),
+                        ("showModal" | "showPopover" | "togglePopover" | "hidePopover", _) => false,
                         _ => true,
                     })
                 {
@@ -1372,6 +1275,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 *last = args;
             }
         }
+        #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_forget)))]
+        forgotten.retain(|(id, initial)| state.graph.slots[id.0 as usize].value == *initial);
+        #[cfg(all(
+            exact_restoration_state,
+            not(exact_core_no_std),
+            any(not(exact_core_product), exact_forget)
+        ))]
+        state.record_window_choices(&self.plan, &assigned, &forgotten);
         #[cfg(not(exact_core_no_std))]
         if let Some(store) = &state.settings {
             #[cfg(exact_locale_choice)]
@@ -1380,18 +1291,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     store.save(&self.plan, slot, &tag);
                 }
             }
-            #[cfg(not(exact_core_product))]
-            {
-                // A later assignment of another value is a choice, which is saved.
-                forgotten
-                    .retain(|(id, initial)| state.graph.slots[id.0 as usize].value == *initial);
-                for (id, initial) in &forgotten {
+            #[cfg(any(not(exact_core_product), exact_forget))]
+            for (id, initial) in &forgotten {
+                if self.plan.slot(*id).persist {
                     store.forget(&self.plan, *id, initial);
                 }
             }
             for &id in &written {
                 let row = self.plan.slot(id);
-                #[cfg(not(exact_core_product))]
+                #[cfg(any(not(exact_core_product), exact_forget))]
                 if forgotten.iter().any(|(forgotten, _)| *forgotten == id) {
                     continue;
                 }
@@ -1409,35 +1317,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if DATA {
             self.ask_guards(turn_did_reset, &turn_asked);
         }
-        Ok(written)
-    }
-}
-
-fn region_fault(
-    plan: &Plan,
-    failure: rows::Failure,
-    refuse: &mut impl FnMut(ActionError, CoreFault) -> CoreFault,
-) -> CoreFault {
-    match failure {
-        rows::Failure::Trap(trap) => refuse(region_refusal(plan, trap), CoreFault::InvalidPlan),
-        rows::Failure::Fault(fault) => fault,
-    }
-}
-
-/// A region's refusal as its turn reports it. A row slot's refused value is the refusal
-/// a root slot's write has, naming the slot: a number that is not finite, or a value of
-/// another kind (LLP 1190 C10).
-pub(super) fn region_refusal(plan: &Plan, e: Trap) -> ActionError {
-    match e {
-        Trap::SlotValue { slot, typed } => {
-            let cause = if typed {
-                exact_core_eval::ValueError::NonFinite
-            } else {
-                exact_core_eval::ValueError::Type
-            };
-            ActionError::write(cause, plan.str(plan.slots[slot].name))
+        #[cfg(exact_visit_visible)]
+        if self.covers_anew(&written) {
+            self.cover_visits();
         }
-        e => ActionError::Trap(e),
+        Ok(written)
     }
 }
 

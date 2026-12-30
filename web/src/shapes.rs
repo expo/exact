@@ -110,77 +110,62 @@ impl ViewFunctions {
             .push(format!("function {name}({params}){{{body}}}"));
     }
 
-    /// Keep site arguments in the event handler. Only the free row and event
-    /// names in the shared body need to cross the call.
+    /// Keep site arguments in the event handler or component callback. Only the
+    /// free row and event names in the shared body need to cross the call.
     pub fn hoist_action(
         &mut self,
         plan: &Plan,
         scope: &crate::expr::Scope,
-        handler: &exact_plan::HandlersRow,
+        action: exact_plan::ActionsId,
         body: String,
     ) -> Result<String, String> {
-        if !scope.flat || body.len() <= 64 {
+        // A page without regions has no outer row to capture.
+        let root =
+            plan.regions.is_empty() && plan.router.is_none() && scope.component_def.is_none();
+        if body.len() <= 64 || !(scope.flat || root) {
             return Ok(body);
         }
-        let action = plan.action(handler.action);
+        let action = plan.action(action);
         let uses = self.action_uses.get_or_insert_with(|| {
             let mut uses = HashMap::new();
             for h in plan.view_handlers() {
                 *uses.entry(plan.action(h.action).body).or_default() += 1;
             }
+            for passed in &plan.component_use_actions {
+                *uses.entry(plan.action(passed.target).body).or_default() += 1;
+            }
             uses
         });
         let count = uses.get(&action.body).copied().unwrap_or(0);
-        if count < 2 && body.len() < crate::chunk_api::HOIST_THRESHOLD_BYTES {
+        if count < 2 && (!scope.flat || body.len() < crate::chunk_api::HOIST_THRESHOLD_BYTES) {
             return Ok(body);
         }
-        let mut locals = environment(plan, scope);
-        locals.extend((0..action.params.len).map(|i| format!("p{i}")));
-        let mut names = vec!["e", "k", "$ids", crate::window_mode::argument(plan)];
-        names.extend(locals.iter().map(String::as_str));
-        let params = crate::chunk_api::missing_session_helpers(&body, &names)?.join(",");
-        Ok(format!("{}({params});", self.declare(&params, &body)))
+        let names = action_names(plan, scope, action);
+        let required: Vec<_> = names.iter().map(String::as_str).collect();
+        let (params, args, body) = crate::chunk_api::action_call(&body, &required)?;
+        Ok(format!("{}({args});", self.declare(&params, &body)))
     }
 
-    pub fn callback(
-        &mut self,
-        plan: &Plan,
-        scope: &crate::expr::Scope,
-        sheet: &crate::css_sheet::Sheet,
-        expr: &str,
-    ) -> String {
-        self.compute(plan, scope, sheet, &format!("return {expr}"))
+    pub fn callback(&mut self, plan: &Plan, scope: &crate::expr::Scope, expr: &str) -> String {
+        self.compute(plan, scope, &format!("return {expr}"))
     }
 
-    pub fn compute(
-        &mut self,
-        plan: &Plan,
-        scope: &crate::expr::Scope,
-        sheet: &crate::css_sheet::Sheet,
-        body: &str,
-    ) -> String {
+    pub fn compute(&mut self, plan: &Plan, scope: &crate::expr::Scope, body: &str) -> String {
         if scope.root_text {
             return self.declare("_,k", body);
         }
-        let env = environment(plan, scope);
-        // A route's text and styles can mention a row name. Treating them as
-        // reads gives otherwise shared startup functions different signatures.
-        let mut used: Vec<_> = env.iter().filter(|n| body.contains(*n)).cloned().collect();
-        if !used.is_empty() && scope.uses_route_frames(plan) {
-            let names: Vec<_> = used.iter().map(String::as_str).collect();
-            // Parse plain JavaScript. Keep the marks in the body we intern for literal sharing.
-            let mut js = sheet.parseable(&format!("()=>{{{body}}}"));
-            if self.literals {
-                js.retain(|c| c != '\0');
-            }
-            let read = crate::chunk_api::missing_session_helpers(&js, &names);
-            debug_assert!(read.is_ok(), "{read:?} in {js}");
-            used = read.unwrap_or(used);
+        // Every joined route uses the same signature, even when a style
+        // containing "items" has a temporary mark on just one route.
+        // Region and leaf pass the frame as the site. On a cache miss,
+        // kept can also take it from the last input.
+        if scope.uses_route_frames(plan) {
+            return self.declare("items,k", body);
         }
+        let env = environment(plan, scope);
         let locals = env
             .iter()
             .enumerate()
-            .filter(|(_, name)| used.contains(name))
+            .filter(|(_, name)| body.contains(*name))
             .map(|(at, name)| format!("const {name}=env.at(-{});", env.len() - at))
             .collect::<String>();
         let params = if locals.is_empty() && crate::routes::joined(plan) {
@@ -224,6 +209,30 @@ impl ViewFunctions {
     }
 }
 
+/// The lexical inputs an action would lose if moved out of the view.
+pub(crate) fn action_inputs(
+    plan: &Plan,
+    scope: &crate::expr::Scope,
+    action: &exact_plan::ActionsRow,
+    js: &str,
+) -> Result<Vec<String>, String> {
+    let names = action_names(plan, scope, action);
+    let required: Vec<_> = names.iter().map(String::as_str).collect();
+    crate::chunk_api::missing_session_helpers(js, &required)
+}
+
+fn action_names(
+    plan: &Plan,
+    scope: &crate::expr::Scope,
+    action: &exact_plan::ActionsRow,
+) -> Vec<String> {
+    let mut locals = environment(plan, scope);
+    locals.extend((0..action.params.len).map(|i| format!("p{i}")));
+    let prefix = ["e", "k", "$ids", crate::window_mode::argument(plan)];
+    locals.extend(prefix.map(str::to_owned));
+    locals
+}
+
 pub(crate) fn environment(plan: &Plan, scope: &crate::expr::Scope) -> Vec<String> {
     if let Some((def, _, len, _)) = scope.component_def {
         let mut env = Vec::new();
@@ -246,8 +255,6 @@ pub(crate) fn environment(plan: &Plan, scope: &crate::expr::Scope) -> Vec<String
         Vec::new()
     } else if !crate::routes::joined(plan) {
         scope.values(plan)
-    } else if crate::expr::indexed(plan) {
-        vec!["items".into(), "indices".into()]
     } else {
         vec!["items".into()]
     }

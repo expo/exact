@@ -1,4 +1,5 @@
 use super::number_tokens::compile;
+use exact_core_plan::BindingKey;
 use exact_plan::code_links::{DIALS, THEME_MODES};
 
 const DESIGN: &str = "axes
@@ -312,6 +313,40 @@ fn painted() -> Vec<String> {
         "svg width=9 height=9 viewBox=\"0 0 9 9\" aria-label=\"A\":\n        rect width=9 height=9 fill=\"ink.first\" stroke=\"ink.second\"".into(),
     );
     views
+}
+
+#[test]
+fn an_open_line_colour_links_beside_a_token_it_cannot_read() {
+    let source = r##"component App:
+  state ink = "#ff0000"
+  action change(next: string):
+    ink = next
+  view:
+    text "Sale" color="system" text-decoration="underline" text-decoration-color=ink
+"##;
+    let design = "axes
+  tone = calm | loud
+
+theme
+  system = #112233
+    when tone=loud: -exact-label
+  moded = #112233
+    when tone=loud: #445566
+";
+    let plan = compile(source, design);
+    let line = (plan.bindings.iter())
+        .find(|b| b.is_style(exact_kernel_style::StyleId::TextDecorationColor))
+        .unwrap();
+    let links = exact_core_link::emit_android(&plan).unwrap();
+    let arms = |token: &str| {
+        let read = format!("{} if ", line.id);
+        let value = format!("Some({token:?})");
+        (links.lines())
+            .filter(|l| l.contains(&read) && l.contains(&value))
+            .count()
+    };
+    assert!(links.contains("parse_scalar_open_with::<true>"), "{links}");
+    assert_eq!([arms("moded"), arms("system")], [1, 0], "{links}");
 }
 
 /// What each native host refuses of a plan, and what it links for the rest.

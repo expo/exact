@@ -198,13 +198,29 @@ pub(super) fn print_protocol(provider: api::Provider) {
 fn protocol(provider: api::Provider) -> String {
     let tray = cfg!(feature = "tray").then_some(api::TRAY);
     let reader = cfg!(feature = "reader").then_some(api::READER);
+    let links = cfg!(feature = "web-links").then_some(api::LINKS);
     let surface = cfg!(feature = "surfaces").then_some(api::surfaces::PART);
     let streams = cfg!(feature = "event-streams").then_some(api::STREAMS);
     let sockets = cfg!(feature = "socket-streams").then_some(api::SOCKETS);
     let clock = cfg!(feature = "wall-clock").then_some(api::CLOCK);
     let context = cfg!(feature = "context-menus").then_some(api::CONTEXT);
+    #[cfg(feature = "query-secrets")]
+    let secrets = Some(api::live::SECRETS);
+    #[cfg(not(feature = "query-secrets"))]
+    let secrets = None::<&str>;
+    #[cfg(feature = "query-files")]
+    let files = Some(api::live::FILES);
+    #[cfg(not(feature = "query-files"))]
+    let files = None::<&str>;
     let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
-    let linked: String = parts.chain(streams).chain(sockets).chain(clock).collect();
+    let linked: String = parts
+        .chain(links)
+        .chain(streams)
+        .chain(sockets)
+        .chain(clock)
+        .chain(secrets)
+        .chain(files)
+        .collect();
     format!("{}{linked}", provider.protocol())
 }
 

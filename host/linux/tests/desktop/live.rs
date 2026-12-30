@@ -105,9 +105,19 @@ fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
         compile(&SOURCE.replace("press=increment", "-exact-menu=\"status\" press=increment"));
     let refusal = live::describe(root.path(), &item, false, "sample").unwrap_err();
     assert!(refusal.contains("no status item"), "{refusal}");
-    let held = compile(&SOURCE.replace("press=increment", "pointerdown=increment"));
-    let refusal = live::describe(root.path(), &held, false, "sample").unwrap_err();
-    assert!(refusal.contains("no pointer events"), "{refusal}");
+    let crossed = SOURCE.replace("press=increment", "press=increment hover=over");
+    let crossed = crossed.replacen(
+        "  action increment",
+        "  action over(inside: bool, e: PointerEvent):\n    n = e.clientX\n  action increment",
+        1,
+    );
+    for source in [
+        SOURCE.replace("press=increment", "pointerdown=increment"),
+        crossed,
+    ] {
+        let refusal = live::describe(root.path(), &compile(&source), false, "sample").unwrap_err();
+        assert!(refusal.contains("no pointer events"), "{refusal}");
+    }
     for (from, to) in [
         (
             "text result.toString()",
@@ -143,15 +153,20 @@ fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
     assert!(encode(&app, &plan).is_err());
     let file = root.path().join(live::FILE);
     std::fs::write(&file, b"original worker").unwrap();
-    live::pin(&mut app, Some("a1".into()));
+    live::pin(&mut app, Some("a1".into()), "secret.keep one".into());
     live::seal(&mut app, &plan, &file).unwrap();
     let bytes = encode(&app, &plan).unwrap();
     let (read, _) = live::decode(&bytes, &file, Provider::TimedQueries).unwrap();
     let pinned = live::receipt(&read).unwrap().app_lock.as_deref();
     assert_eq!(pinned, Some("a1"));
-    for other in [None, Some("b2".into())] {
+    assert_eq!(live::grants(&read), "secret.keep one");
+    for (lock, grants) in [
+        (None, "secret.keep one"),
+        (Some("b2"), "secret.keep one"),
+        (Some("a1"), "secret.keep two"),
+    ] {
         let mut app = app.clone();
-        live::pin(&mut app, other);
+        live::pin(&mut app, lock.map(Into::into), grants.into());
         let bytes = encode(&app, &plan).unwrap();
         assert!(live::decode(&bytes, &file, Provider::TimedQueries).is_err());
     }
@@ -192,7 +207,8 @@ fn seeded_live_worker_delivers_through_the_engine_and_retires() {
     );
     std::fs::write(&file, script).unwrap();
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let (calls, thread) = exact_linux::live::Queries::start(file).unwrap();
+    let (calls, thread) =
+        exact_linux::live::Queries::start(file, Box::new(exact_engine_carrier::Nothing)).unwrap();
     let plan = contract::compile(SOURCE).unwrap();
     let mut host: exact_linux::Host<_, ()> = exact_linux::Host::boot_product(
         plan,
@@ -225,6 +241,58 @@ fn seeded_live_worker_delivers_through_the_engine_and_retires() {
     thread.join().unwrap();
 }
 
+#[cfg(all(target_os = "linux", feature = "queries"))]
+#[test]
+fn a_wake_between_queries_reads_the_live_resources_again() {
+    use std::{os::unix::fs::PermissionsExt, sync::mpsc, time::Duration};
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("worker");
+    let reply = |key, n| {
+        let answer = exact_engine_carrier::Answered {
+            key,
+            reply: exact_engine_api::Reply::Called(Ok(exact_plan::Value::Number(n).to_bytes())),
+        };
+        format!("exact-carrier {}", serde_json::to_string(&answer).unwrap())
+    };
+    // The wake comes while no query is out, then two come while one is.
+    let script = format!(
+        "#!/bin/sh\nread call\necho '{}'\necho '{WAKE}'\nread call\necho '{WAKE}'\necho '{WAKE}'\necho '{}'\nread call\necho '{}'\nread call\n",
+        reply(1, 2.),
+        reply(2, 3.),
+        reply(3, 4.),
+        WAKE = "exact-carrier \"wake\"",
+    );
+    std::fs::write(&file, script).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let (calls, thread) =
+        exact_linux::live::Queries::start(file, Box::new(exact_engine_carrier::Nothing)).unwrap();
+    let mut host: exact_linux::Host<_, ()> = exact_linux::Host::boot_product(
+        contract::compile(SOURCE).unwrap(),
+        "/",
+        calls,
+        (),
+        (400, 400),
+        exact_linux_api::desktop_links(),
+    )
+    .unwrap();
+    let (send, hear) = mpsc::channel();
+    host.wake_with(Box::new(move || {
+        let _ = send.send(());
+    }));
+    loop {
+        host.settle().unwrap();
+        host.frame().unwrap();
+        if host.text("result").as_deref() == Some("4") {
+            break;
+        }
+        hear.recv_timeout(Duration::from_secs(10))
+            .expect("an answer or a wake");
+    }
+    drop(host);
+    thread.join().unwrap();
+}
+
+#[cfg(all(target_os = "linux", feature = "queries"))]
 #[test]
 fn seeded_live_worker_withdraws_a_retired_call_and_ignores_its_late_value() {
     use exact_linux::{Answer, Calls, Host};

@@ -138,7 +138,7 @@ impl CoreLayoutDriver {
                 continue;
             };
             #[cfg(exact_select_control)]
-            if button.kind == LayoutKind::Select {
+            if button.kind.is_select() {
                 self.refresh_select(id, key);
                 continue;
             }
@@ -303,6 +303,12 @@ impl CoreLayoutDriver {
         self.summarize_measured_text(slices).await?;
         self.asked.host.set(0);
         let mut root_specs = core::mem::take(&mut self.root_specs);
+        // Removing the last slot can clear a height that the card still uses.
+        #[cfg(exact_native_slots)]
+        let mut fit_slots = self
+            .observations
+            .as_ref()
+            .is_some_and(|s| !s.slot_heights.is_empty());
         for &slot in &self.roots {
             slices.charge().await;
             let Some(meta) = self.nodes.find(&slot_key(slot)) else {
@@ -320,6 +326,20 @@ impl CoreLayoutDriver {
                 writing: self.job.tree().style(viewport).writing,
                 env: self.inline_env_revision(),
                 ..Default::default()
+            };
+            #[cfg(exact_native_slots)]
+            let cs = if meta.root.as_ref().is_some_and(|r| r.slot_top.is_some()) {
+                fit_slots = true;
+                let display = self.slot_display(meta.parent);
+                if self.job.tree().style(viewport).display != display {
+                    let mut style = viewport_style(space);
+                    style.display = display;
+                    style.size[1] = LengthValue::Auto;
+                    self.job.txn_set_shared_style(viewport, Rc::new(style));
+                }
+                Self::slot_space(cs, w)
+            } else {
+                cs
             };
             root_specs.push((viewport, cs, Solver::Block));
         }
@@ -359,7 +379,7 @@ impl CoreLayoutDriver {
                     self.nodes.find_mut(&key).unwrap().first_baseline = first;
                 }
             }
-            let mut any_moved = false;
+            let mut any_moved = core::mem::take(&mut self.refixed);
             let removals = res.receipts.iter().flat_map(|(_, _, receipt)| &receipt.ops);
             let removals = removals.map(|op| match *op {
                 ReceiptOp::Remove { key } => Some(key),
@@ -432,9 +452,15 @@ impl CoreLayoutDriver {
             {
                 stats.measured_leaf_questions += u64::from(res.measured_leaf_questions);
             }
+            #[cfg(exact_native_slots)]
+            let resized =
+                fit_slots && self.fit_slots(&mut root_specs, &mut dirty_emit, &mut dirty_seen);
+            #[cfg(not(exact_native_slots))]
+            let resized = false;
             if !self
                 .refresh_observations(slices, &mut dirty_emit, &mut released, pass == MAX_PASSES)
                 .await?
+                && !resized
             {
                 break;
             }
@@ -486,6 +512,10 @@ impl CoreLayoutDriver {
                         if let Some(child) = self.scene_slot((*child, 0)) {
                             dirty_seen.push(&mut dirty_emit, child);
                         }
+                    }
+                    // A fixed box further inside takes back what a box around it has moved.
+                    for &slot in &self.abs_nodes {
+                        dirty_seen.push(&mut dirty_emit, slot);
                     }
                 }
                 let output = delta.to_delta(slot);

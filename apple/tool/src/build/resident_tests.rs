@@ -60,7 +60,7 @@ fn resident_preflight_admits_canvas_with_explicit_no_material_and_refuses_active
             || Err("captured Canvas reached publication".into()),
             &snapshot.join("app.contract"),
             &dir,
-            false,
+            prebuilt::Mode::Session,
             |_| Ok(()),
             None,
         );
@@ -281,6 +281,91 @@ fn only_a_live_resident_with_a_grant_can_copy_text() {
     Resident::preflight("copy", app.path()).unwrap();
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn ios_preview_refuses_a_standalone_style_before_linking() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.heading","name":"Heading"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        r#"component App:
+  view:
+    text "Heading" text-wrap="balance"
+
+preview "Balanced":
+  App()
+"#,
+    )
+    .unwrap();
+    let preflight = |name| Resident::preflight_selection("heading", dir, name);
+    assert!(matches!(
+        preflight(None).unwrap().host,
+        InteractiveHost::Standalone(_)
+    ));
+    let error = preflight(Some("Balanced")).unwrap_err().to_string();
+    assert!(error.contains("balance"), "{error}");
+    let out = tempfile::tempdir().unwrap();
+    let error = Resident::launch_selection("heading", out.path(), dir, Some("Missing"))
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        error.contains("Missing") && error.contains("Balanced"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_preview_checks_secrets_only_when_it_calls_app_code() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.vault","name":"Vault"},
+            "background_tasks":[{"id":"sync","kind":"refresh","handler":"sync"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        r#"component App:
+  resource kept = load() as shape string else empty()
+  view:
+    text kept
+
+preview "Static":
+  text "Sample"
+
+preview "Reads":
+  App()
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.ts"),
+        r#"import { read } from "exact:secrets";
+export const grants = "secret.keep totp.entries";
+export async function load(): Promise<string> { return "" }
+void read;
+"#,
+    )
+    .unwrap();
+    let (manifest, _, _) =
+        Resident::source_plan(dir, read_manifest(dir).unwrap(), Some("Static")).unwrap();
+    assert!(manifest.json.get("background_tasks").is_none());
+    let preflight = |name| Resident::preflight_selection("vault", dir, Some(name));
+    let error = preflight("Reads").unwrap_err().to_string();
+    assert!(error.contains("exact:secrets"), "{error}");
+    assert!(matches!(
+        preflight("Static").unwrap().host,
+        InteractiveHost::Resident
+    ));
+}
+
 /// The prebuilt hosts keep no secrets, with or without the app's Swift, so a checkout links the
 /// whole app.
 #[test]
@@ -351,11 +436,11 @@ fn a_resident_session_refuses_worlds_and_surfaces_by_name() {
         fs::write(dir.join("app.json"), json.to_string()).unwrap();
         let manifest = contract::Manifest::read(dir).unwrap();
 
-        let action = BuildAction::LinkOwn(core_product::Own::Core);
+        let mut action = BuildAction::LinkOwn(core_product::Own::Core);
         let recipe = prebuilt::Recipe::new(prebuilt::ResidentKind::Core);
         let admitted = admission::admit(
             &mut core_product::Selected::of(&action),
-            &action,
+            &mut action,
             admission::Request {
                 source: &dir.join("app.contract"),
                 app_dir: dir,
@@ -367,7 +452,8 @@ fn a_resident_session_refuses_worlds_and_surfaces_by_name() {
                 shared_host: false,
                 resident: Some(("drawn", dir, &recipe)),
                 selected_canvas: None,
-                app_worlds: &publication::worlds(&manifest.json).unwrap(),
+                given: &mut Default::default(),
+                app_worlds: &mut publication::worlds(&manifest.json).unwrap(),
             },
         );
         let refusals = [
@@ -386,6 +472,34 @@ fn a_resident_session_refuses_worlds_and_surfaces_by_name() {
             }
         }
     }
+}
+
+#[test]
+fn a_resident_session_names_the_shader_that_needs_a_standalone_build() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let package = exact_shader_build::SHADER.trim_end_matches(':');
+    let manifest = serde_json::json!({
+        "app": {"id": "org.example.fog", "name": "Fog"},
+        "packages": [package],
+    });
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        format!(
+            r#"use shader from "{package}"
+component App:
+  view:
+    canvas id="fog" surface=shader(src="assets/fog.wgsl") width=80 height=40 aria-hidden=true
+"#
+        ),
+    )
+    .unwrap();
+    let message = Resident::preflight("fog", dir).err().unwrap().to_string();
+    assert!(
+        message.contains(&format!("{package}:fog")) && message.contains("exact build ios"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -476,4 +590,134 @@ fn only_synced_watch_previews_need_the_phone_link() {
     } else {
         assert!(matches!(host(&manifest), InteractiveHost::Resident));
     }
+}
+
+#[test]
+fn restart_session_selects_a_direct_window_for_virtual_lists() {
+    let app = tempfile::tempdir().unwrap();
+    let source = r#"routes nav:
+  home "/"
+  login "/login"
+component App:
+  action leave:
+    restartSession(path("login"))
+  view:
+    list virtualized=true height=144 estimated-item-height=48:
+      for i in range(20) key=i:
+        row height=48:
+          button "Leave" press=leave
+"#;
+    for restart in [false, true] {
+        let source = if restart {
+            source.to_string()
+        } else {
+            source.replace(
+                "restartSession(path(\"login\"))",
+                "nav = push(nav, \"/login\")",
+            )
+        };
+        let plan = contract::compile(&source).unwrap();
+        let commands = sharing::select(&plan, false, false, false).unwrap();
+        let hooks = swift_hooks::SwiftHooks {
+            row_recycle: crate::selection::reports(&plan),
+            text_styles: true,
+            ..Default::default()
+        };
+        let worker = hooks.worker_engine_enabled(app.path(), true, false, false)
+            && !commands.requires_direct_session();
+        assert_eq!(worker, !restart, "{source}");
+        let mut links = String::new();
+        sharing::emit(None, commands, &mut vec![], &mut String::new(), &mut links);
+        assert_eq!(links.contains("sessions[index] = session"), restart);
+    }
+}
+
+#[test]
+fn restart_session_stays_out_of_the_resident_host() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.restart","name":"Restart"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"routes nav:
+  login "/"
+component App:
+  action leave:
+    restartSession(path("login"))
+  view:
+    button "Leave" press=leave
+"#,
+    )
+    .unwrap();
+    let refusal = Resident::preflight("restart", app.path())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refusal.contains("restartSession")
+            && refusal.contains("iOS")
+            && refusal.contains("listener"),
+        "{refusal}"
+    );
+    let flags = prebuilt::Recipe::new(ResidentKind::Core).rust_flags(true, None);
+    assert!(!flags.contains("exact_restart_session"), "{refusal}");
+}
+
+#[test]
+fn remote_notification_requires_a_standalone_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(
+        app.join("app.contract"),
+        "component App:\n  view:\n    text \"Sync\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        serde_json::json!({
+            "app":{"id":"org.example.sync","name":"Sync"},
+            "grants":["notifications.push"],
+            "host":{"ios":{"backgroundModes":["remote-notification"]}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let message = Resident::check("sync", app).unwrap_err().to_string();
+    assert!(
+        message.contains("remote-notification") && message.contains("standalone"),
+        "{message}"
+    );
+}
+
+#[test]
+fn resident_writing_mode_uses_the_column_presenter() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.preview","name":"Preview"}}"#,
+    )
+    .unwrap();
+    let check = |style: &str| {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl" {style}
+      text "Font size"
+"#
+        );
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        Resident::preflight("preview", app.path())
+    };
+    check("").unwrap();
+    check(r#"user-select="text""#).unwrap();
+    let error = check(r#"text-decoration="underline""#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("text-decoration") && error.contains("Remove"),
+        "{error}"
+    );
 }

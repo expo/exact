@@ -22,6 +22,7 @@ func macButtonAccent(_ snapshot: Snapshot, _ id: UInt32) -> (light: UInt32, dark
   }
   guard !scopes.isEmpty else { return }
   for id in snapshot.subtree(scopes) {
+    retintMacTasks(host.views[id])
     guard let control = host.views[id] as? SceneControlView else { continue }
     if let face = control.subviews.lazy.compactMap({ $0 as? MacButtonFace }).first {
       tintMacButton(face, snapshot, id)

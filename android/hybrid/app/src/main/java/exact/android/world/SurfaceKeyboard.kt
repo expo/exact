@@ -259,7 +259,9 @@ abstract class SurfaceKeyboard(context: Context) : KeyCanvas(context) {
                     else -> deleteSurroundingTextInCodePoints(0, 1)
                 }
                 KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> up || performEditorAction(0)
-                else -> super.sendKeyEvent(event)
+                // Through the window it would arrive after text that the keyboard commits later. Android
+                // takes a chord with Meta from there.
+                else -> !event.isMetaPressed && page.surfaces.any { it.input.key(event) } || super.sendKeyEvent(event)
             }
         }
     }

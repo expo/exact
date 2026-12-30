@@ -72,7 +72,8 @@ pub fn start_app_for(
 /// The host that runs the app in its own engine. The preview refuses styles that only such a
 /// host draws, so its session starts without the preview.
 pub(super) fn own_engine(host: Option<&str>) -> Option<&str> {
-    let host = host.filter(|host| crate::is_web(host) || crate::is_ios(host))?;
+    let host =
+        host.filter(|host| crate::is_web(host) || crate::is_ios(host) || *host == "macos")?;
     host.split('#').next()
 }
 
@@ -182,11 +183,12 @@ pub(super) fn start_chosen(
         let carriers = carrying.into();
         let plan = prepare(app.expect("app session"), data, mode, &carriers, suite)?;
         let case = case
-            .map(|(case, lines)| case.prepare(&plan, lines))
+            .map(|(case, lines)| case.prepare(&plan, lines, mode.platform()))
             .transpose()?;
         let build = suite.map(|s| s.build.clone()).unwrap_or_default();
         Ok(move |mut begun: Begun, ready| {
             begun.test_faults = case.as_ref().map(|test| test.faults.clone());
+            begun.test_window = case.as_ref().and_then(|test| test.settings.clone());
             begun.compile_mode = mode;
             let launch = case
                 .as_ref()
@@ -281,7 +283,7 @@ fn process(
         let tell = begun.tell.clone();
         let faults = begun.test_faults.as_ref();
         let inline = build.carrier(&app, compiled.plan(), &map, faults, mode, tell.clone())?;
-        Some(inline.unwrap_or_else(|| carry((carriers.process)(&app), tell)))
+        Some(inline.unwrap_or_else(|| carry(&app, (carriers.process)(&app), tell, faults, mode)))
     };
     Ok(begun.live(engine, Box::new(move || mode.engine(&app)), carried))
 }
@@ -302,12 +304,15 @@ enum Source<'a> {
 
 impl<'a> SuitePlan<'a> {
     /// Create a new package provider for each authored session and counterexample replay.
+    /// `direct` answers the package calls that Contract makes itself in a replay.
     /// Run sessions from this plan one at a time so the verifier reads the current model.
     pub fn with_native_sessions(
         mut self,
         open: impl Fn() -> test_driver::NativeAnswers + Send + Sync + 'static,
+        direct: test_driver::DirectAnswers,
     ) -> Self {
         self.build.native = Some(Arc::new(open));
+        self.build.direct = Some(direct);
         self
     }
 
@@ -328,6 +333,7 @@ impl<'a> SuitePlan<'a> {
             build: SuiteBuild {
                 host,
                 native: None,
+                direct: None,
                 offline_images: false,
                 bundle: build,
                 cache: Some(Default::default()),
@@ -409,6 +415,7 @@ impl<'a> SuitePlan<'a> {
 #[derive(Clone, Default)]
 pub(super) struct SuiteBuild {
     pub native: Option<Arc<dyn Fn() -> test_driver::NativeAnswers + Send + Sync>>,
+    pub direct: Option<test_driver::DirectAnswers>,
     host: Option<HostEngine>,
     offline_images: bool,
     pub bundle: Option<crate::cli::AppBuilder>,

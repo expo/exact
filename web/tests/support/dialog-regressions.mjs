@@ -201,6 +201,40 @@ component Far:
       expect(await inspect()).toEqual(['home','value',1]);
       await press(p, '#open');
       expect(await inspect()).toEqual(['far','value',2]);
+      // The last reference must see the page uncovered by the preceding one,
+      // even before the next observer delivery can repair the attributes.
+      await p.evaluate(`{
+        const target=document.getElementById('value');
+        const covered=document.querySelector('[data-route-top="false"][inert],[data-route-pane][inert]');
+        const seen=[];
+        window.finishReferences=()=>{
+          document.querySelectorAll('reference-probe').forEach(node=>node.remove());
+          covered.inert=true;
+          delete target.closest;
+          return seen;
+        };
+        let scans=0;
+        target.closest=function(selector){
+          scans++;
+          return Element.prototype.closest.call(this,selector);
+        };
+        customElements.define('reference-probe',class extends HTMLElement {
+          static observedAttributes=['aria-controls'];
+          attributeChangedCallback(name,old,value){
+            if(!value)return;
+            seen.push([value,scans]);
+            if(seen.length===8)covered.inert=false;
+          }
+        });
+        for(let i=0;i<9;i++){
+          const probe=document.createElement('reference-probe');
+          probe.setAttribute('data-exact-ref-aria-controls','value');
+          document.getElementById('open').after(probe);
+        }
+      }`);
+      const reads = await p.evaluate('window.finishReferences()');
+      expect(reads.map(([id]) => id)).toEqual(Array(8).fill('value'));
+      expect(reads[7][1]).toBe(reads[0][1]);
       await press(p, '#leave');
       expect(await inspect()).toEqual(['home','value',1]);
     });
@@ -585,11 +619,11 @@ ${Object.entries(dialogs).map(([id, written]) => `      dialog id="${id}" aria-l
       const {status, result, outputExists} = await publish(mode, conditionalDialog, publisher, {inspect:true});
       expect(status, 'two conditional dialog copies sharing one id must be refused').toBe(1);
       expect(outputExists).toBe(false);
-      expect(result.findings).toHaveLength(2);
-      for (const {message, range} of result.findings) {
-        expect(message).toBe('browser Command showModal target "shared-confirmation" is shared by more than one dialog copy. Give each copy a distinct id.');
-        expect(range.start).toBe(conditionalDialog.indexOf('showModal('));
-      }
+      // The copies share the handler that opens them.
+      expect(result.findings).toHaveLength(1);
+      const [{message, range}] = result.findings;
+      expect(message).toBe('browser Command showModal target "shared-confirmation" is shared by more than one dialog copy. Give each copy a distinct id.');
+      expect(range.start).toBe(conditionalDialog.indexOf('showModal('));
     });
 
     test(`${mode} one conditional dialog copy retains its plain id`, async () => {

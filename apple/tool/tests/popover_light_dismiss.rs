@@ -10,7 +10,7 @@
 //! 2. Retired or untracked popovers allow dismissal so they cannot trap the presenting window.
 //! 3. `.pageSheet` still routes `presentationControllerDidAttemptToDismiss(_:)` to `.requestclose`.
 //! 4. `presentationControllerWillDismiss(_:)` detaches and retires a light-dismissed popover before
-//!    the dismissal animation ends so a mid-dismissal `show` is never clobbered by a late `.close`.
+//!    the dismissal animation ends without sending a dialog event, even on a mid-dismissal reopen.
 //! 5. `presentationControllerDidDismiss(_:)` reconciles any remaining detached popover, drains queued
 //!    `pendingShows`, and notifies waiting modals.
 //! 6. Check the sheet tap's delegate and target for `closedby="any"`. The nested sheet in
@@ -218,7 +218,7 @@ func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -
   publishedStacks.append(values)
 }
 typealias DialogCommandSink = @convention(c) (
-  UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32
+  UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32, UnsafePointer<Double>?
 ) -> Void
 func takeDialogCommands(
   _ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement,
@@ -380,26 +380,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         "retired popover must allow dismissal")
       snap.dialogs[1] = ExactSceneDialog(node: 1, kind: 3, commanded: 1, closedby: 2)
 
-      // 3. Begin animated dismissal of popover 1, fire presentationControllerWillDismiss as UIKit
-      //    does at dismissal start, verify Close posts immediately before a mid-dismissal show(1)
-      //    queues, and verify presentationControllerDidDismiss re-presents 1 without a duplicate or
-      //    post-reopen Close.
+      // The old opening leaves the stack before the new one can take its place.
       let stacksBefore = publishedStacks.count
       let waitsBefore = host.waitingModalChecks
       host.nativeEvents.removeAll()
       rootVC.dismiss(animated: true) {
-        let closeCountBeforeDid = host.nativeEvents.filter { $0.0 == 1 && $0.1 == .close }.count
         host.dialogues.presentationControllerDidDismiss(autoPop)
-        let closeCountAfterDid = host.nativeEvents.filter { $0.0 == 1 && $0.1 == .close }.count
-        self.check(
-          closeCountBeforeDid == 1 && closeCountAfterDid == 1,
-          "willDismiss must post Close once before reopen without a late duplicate in didDismiss")
+        self.check(host.nativeEvents.isEmpty, "light dismissal must send no dialog events")
         self.check(
           host.dialogues.controllers[1]?.presentingViewController != nil,
           "mid-dismissal show(1) must re-present in didDismiss via retryPendingShows()")
-        self.check(
-          publishedStacks.count > stacksBefore,
-          "popover=auto light-dismissal must publish updated dialog stack")
         self.check(
           host.waitingModalChecks > waitsBefore,
           "popover=auto light-dismissal must call presentWaitingModals()")
@@ -412,8 +402,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       }
       host.dialogues.presentationControllerWillDismiss(autoPop)
       self.check(
-        host.nativeEvents.contains(where: { $0.0 == 1 && $0.1 == .close }),
-        "willDismiss must post Close immediately when light-dismissal starts")
+        publishedStacks.count > stacksBefore && publishedStacks.last == [] && host.nativeEvents.isEmpty,
+        "willDismiss must publish an empty stack without dialog events")
       // Queue show(1) while popover 1 is mid-dismissal; it must reopen cleanly once dismissal ends.
       host.dialogues.show(1, invoker: 99, animated: false)
     }
@@ -432,8 +422,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     rootVC.dismiss(animated: true) {
       host.dialogues.presentationControllerDidDismiss(autoPop)
       self.check(
-        host.nativeEvents.contains(where: { $0.0 == 1 && $0.1 == .close }),
-        "didDismiss must reconcile and post Close when willDismiss did not detach")
+        host.dialogues.presented[1] == nil && host.nativeEvents.isEmpty,
+        "didDismiss must retire a popover without dialog events when willDismiss did not detach")
       self.check(
         host.dialogues.controllers[4]?.presentingViewController != nil,
         "popover=auto light-dismissal must drain queued pendingShows via retryPendingShows()")
@@ -753,8 +743,8 @@ fn popover_light_dismissal_and_w1_negative_controls() -> exact_apple_tool::Resul
         );
     }
 
-    // W1 seed: dropping presentationControllerWillDismiss leaves Close unposted at dismissal start.
-    let will_block = "  func presentationControllerWillDismiss(_ presentation: UIPresentationController) {\n    let vc = presentation.presentedViewController\n    guard presentation is UIPopoverPresentationController, !hasActiveDismiss(vc),\n      vc.transitionCoordinator?.isInteractive != true,\n      let id = controllerIDs[ObjectIdentifier(vc)], pending?.1 != id, let target = detach(id)\n    else { return }\n    reportStack()\n    retire(target)\n  }";
+    // W1 seed: dropping presentationControllerWillDismiss leaves the old opening on the stack.
+    let will_block = "  func presentationControllerWillDismiss(_ presentation: UIPresentationController) {\n    let vc = presentation.presentedViewController\n    guard presentation is UIPopoverPresentationController, !hasActiveDismiss(vc),\n      vc.transitionCoordinator?.isInteractive != true,\n      let id = controllerIDs[ObjectIdentifier(vc)], actionSheetOpeners[id] == nil,\n      pending?.1 != id, let target = detach(id)\n    else { return }\n    reportStack()\n    retire(target)\n  }";
     assert_eq!(dialogs_src.matches(will_block).count(), 1);
     let seed_no_will = dialogs_src.replacen(
         will_block,
@@ -763,7 +753,7 @@ fn popover_light_dismissal_and_w1_negative_controls() -> exact_apple_tool::Resul
     );
     let (ok, out) = run("seed_no_will", &seed_no_will);
     assert!(
-        !ok && out.contains("willDismiss must post Close immediately"),
+        !ok && out.contains("willDismiss must publish an empty stack"),
         "W1 seed dropping willDismiss must fail:\n{out}"
     );
 

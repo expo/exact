@@ -110,6 +110,8 @@ fn confined_data_and_disabled_compiler_stay_in_the_guest() {
         "function probe(){let F = Function; return new F('')}",
         "var t; (t = globalThis).__zod_globalConfig ?? (t.__zod_globalConfig = {});",
         "const registry = globalThis.__zod_globalRegistry",
+        "globalThis.Object.entries(fields)",
+        "globalThis.Object.fromEntries(entries)",
     ] {
         let run = |bundle: Bundle<'_>, origin| {
             bundle
@@ -129,6 +131,11 @@ fn confined_data_and_disabled_compiler_stay_in_the_guest() {
         "function probe(){return Function('')}",
         "function probe(){let F = Function; return F}",
         "const registry = globalThis.crypto",
+        "const object = globalThis.Object",
+        "const f = globalThis.Object.entries",
+        "globalThis.Object.entries = f",
+        "globalThis.Object.entries(globalThis)",
+        "globalThis.Object.setPrototypeOf(x,y)",
         "const clock = globalThis.__ibex_now_ms",
         "const t = globalThis; t.__zod_globalConfig",
         "globalThis.__zod_globalConfig()",
@@ -167,5 +174,50 @@ fn private_arrow_dispatch_needs_no_locale_provider() {
             .intl()
             .1
             .expect(src);
+    }
+}
+
+#[test]
+fn an_actor_traps_only_a_packages_deferred_global_fetch() {
+    use exact_js_admit::check_actor_globals;
+    let src = "class Client { debug() { fetch(url) } send(fetch) { fetch(url) } }";
+    let bundle = Bundle::confined_native(src, true).unwrap();
+    let run = |origin| {
+        bundle
+            .admit_segment(0..src.len(), origin, Default::default())
+            .unwrap()
+            .0
+    };
+    let package = run(NodeModules);
+    assert!(package.contains("may not read `fetch`"));
+    assert!(package.contains("send(fetch) { fetch(url) }"));
+    check_actor_globals(&package).unwrap();
+    assert!(check_actor_globals(&run(AppAuthored)).is_err());
+    for probe in ["typeof fetch", "typeof (fetch)", "typeof ((fetch))"] {
+        let src =
+            format!("const present = {probe} === 'function'; function has() {{ return {probe} }}");
+        let bundle = Bundle::confined_native(&src, true).unwrap();
+        for origin in [AppAuthored, NodeModules] {
+            let (text, _) = bundle
+                .admit_segment(0..src.len(), origin, Default::default())
+                .unwrap();
+            assert_eq!(text, src);
+            check_actor_globals(&text).unwrap();
+        }
+    }
+    for src in [
+        "fetch(url)",
+        "new EventSource(url)",
+        "typeof fetch(url)",
+        "typeof fetch.name",
+        "typeof (fetch).name",
+        "typeof (fetch(url))",
+        "typeof fetch && fetch(url)",
+    ] {
+        let bundle = Bundle::confined_native(src, true).unwrap();
+        let (text, _) = bundle
+            .admit_segment(0..src.len(), NodeModules, Default::default())
+            .unwrap();
+        assert!(check_actor_globals(&text).is_err());
     }
 }

@@ -138,3 +138,362 @@ fn windows_modules_leave_cargo_room_for_import_libraries() {
         assert_eq!(folder, app.join("target/exact-windows/modules"));
     }
 }
+
+#[test]
+fn a_copy_without_an_image_node_packages_the_picture_and_its_provider() {
+    let root = contract::root::checkout().join("modules/packages/clipboard/tests/image");
+    let package = super::super::compile(&root, false).unwrap();
+    let (_, _, art) = exact_windows_api::decode(&package.bytes, package.runner).unwrap();
+    let path = "assets/badge.png";
+    assert_eq!(art.pictures[path], fs::read(root.join(path)).unwrap());
+    let (stage, _) = package.modules.unwrap();
+    let schema: exact_module_schema::ModuleSchema =
+        serde_json::from_slice(&stage.files[super::IMAGE]).unwrap();
+    assert_eq!(schema.operations.len(), 1);
+    assert_eq!(schema.operations[0].name, "writeImage");
+}
+
+#[test]
+fn only_copy_sources_use_the_clipboard_limits_even_with_a_send_key() {
+    let fixture = contract::root::checkout().join("modules/packages/clipboard/tests/image");
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::copy(fixture.join("app.json"), root.join("app.json")).unwrap();
+    fs::create_dir(root.join("assets")).unwrap();
+    let file = root.join("assets/badge.png");
+    fs::copy(fixture.join("assets/badge.png"), &file).unwrap();
+    let page = r#"use writeImage from "@exact/clipboard"
+component App:
+  state first = true
+  mutation copied as shape unit parallel
+  action copy(id: string):
+    send copied = writeImage(source=(first ? "./assets/badge.png" : "assets/other.png")) key=id
+  view:
+    column:
+      button "Copy" press=copy("badge")
+"#;
+    fs::copy(&file, root.join("assets/other.png")).unwrap();
+    let compile = |text: &str| {
+        fs::write(
+            root.join("app.contract"),
+            format!("{page}      text \"{text}\"\n"),
+        )
+        .unwrap();
+        super::super::compile(root, false)
+    };
+    let unrelated = compile("assets/example.png").err();
+    let mut bytes = Vec::new();
+    png::Encoder::new(&mut bytes, 2500, 2000)
+        .write_header()
+        .unwrap()
+        .write_image_data(&vec![0; 5_000_000])
+        .unwrap();
+    fs::write(&file, &bytes).unwrap();
+    fs::write(root.join("assets/unused.png"), &bytes).unwrap();
+    let large = compile("assets/unused.png");
+    assert!(
+        unrelated.is_none() && large.is_ok(),
+        "{unrelated:?} {:?}",
+        large.as_ref().err()
+    );
+    let package = large.unwrap();
+    let (_, _, art) = exact_windows_api::decode(&package.bytes, package.runner).unwrap();
+    assert_eq!(art.pictures.len(), 2);
+    assert_eq!(art.pictures["assets/badge.png"], bytes);
+    fs::File::create(file)
+        .unwrap()
+        .set_len((64 << 20) + 1)
+        .unwrap();
+    assert!(compile("example").err().unwrap().contains("64 MiB"));
+}
+
+#[test]
+#[ignore = "builds generated Windows programs with Cargo"]
+fn generated_clipboard_programs_compile_with_and_without_a_surface() {
+    let source = contract::root::checkout();
+    let root = source.join("modules/packages/clipboard/tests/image");
+    let package = super::super::compile(&root, false).unwrap();
+    let (stage, _) = package.modules.unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    for file in ["Cargo.lock", "rust-toolchain.toml"] {
+        fs::copy(source.join(file), dir.join(file)).unwrap();
+    }
+    for (surface, capture) in [(None, false), (Some([1; 32]), false), (Some([1; 32]), true)] {
+        let (files, manifest) = super::program(
+            (&stage, false, false),
+            &source,
+            package.runner,
+            "picture",
+            &[],
+            surface.map(|digest| (digest, capture)),
+        )
+        .unwrap();
+        assert!(manifest.contains("clipboard-image"));
+        assert_eq!(manifest.contains("surfaces"), surface.is_some());
+        assert_eq!(manifest.contains("canvas-capture"), capture);
+        fs::write(dir.join("Cargo.toml"), manifest).unwrap();
+        for (path, bytes) in files.files {
+            let file = dir.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, bytes).unwrap();
+        }
+        assert!(std::process::Command::new(env!("CARGO"))
+            .args(["check", "--offline", "--manifest-path"])
+            .arg(dir.join("Cargo.toml"))
+            .status()
+            .unwrap()
+            .success());
+    }
+}
+
+#[test]
+fn app_icon_uses_the_desktop_provider() {
+    let root = contract::root::sdk_root().join("modules/packages/app-icon/tests/settings");
+    let package = super::super::compile(&root, true).unwrap();
+    let (stage, _) = package.modules.unwrap();
+    let (files, _) = super::program(
+        (&stage, false, false),
+        contract::root::sdk_root(),
+        package.runner,
+        "icon",
+        &[],
+        None,
+    )
+    .unwrap();
+    let main = String::from_utf8_lossy(&files.files["src/main.rs"]);
+    assert!(main.contains("fixed_icon::package("));
+    assert!(files.files.contains_key("src/fixed_icon.rs"));
+}
+
+#[test]
+fn login_item_links_on_windows() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"name":"Tray","id":"org.exact.tray"},"packages":["@exact/login-item"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.contract"),
+        r#"use loginItem, LoginItem, setLoginItem from "@exact/login-item"
+component App:
+  resource login = loginItem() as shape LoginItem
+  mutation saved as shape LoginItem
+  action toggle:
+    send saved = setLoginItem(enabled=!login.enabled)
+  view:
+    column:
+      button -exact-menu="status" aria-label="Utility" popovertarget="tools":
+        image "symbol:star"
+      column id="tools" popover="auto" role="menu":
+        if current(login):
+          button press=toggle popovertarget="tools" popovertargetaction="hide" aria-checked=login.enabled:
+            text "Start at login"
+      if current(login) && !login.launchedAtLogin:
+        text "Opened by hand"
+"#,
+    )
+    .unwrap();
+    let package = super::super::compile(root, true).unwrap();
+    let (stage, _) = package.modules.unwrap();
+    let (files, manifest) = super::program(
+        (&stage, false, false),
+        contract::root::sdk_root(),
+        package.runner,
+        "login",
+        &[],
+        None,
+    )
+    .unwrap();
+    let main = String::from_utf8_lossy(&files.files["src/main.rs"]);
+    assert!(main.contains("login_item::package("));
+    let schema: exact_module_schema::ModuleSchema =
+        serde_json::from_slice(&files.files["src/login_item/schema.json"]).unwrap();
+    assert_eq!(schema.streams.len(), 1);
+    assert_eq!(schema.operations.len(), 2);
+    assert!(schema
+        .operations
+        .iter()
+        .all(|op| op.requires_user_activation && !op.requires_foreground));
+    assert!(manifest.contains("login-item"));
+}
+
+fn screenshot_program(read: &str) -> super::super::Package {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    for (name, text) in exact_module_schema::local::install::files("screenshots").unwrap() {
+        let file = root.join("modules/screenshots").join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+    let page = include_str!("../../../../../docs/site/pages/platforms/windows.md")
+        .split("```contract\n")
+        .find(|block| block.starts_with("use saveScreenshot "))
+        .unwrap();
+    fs::write(root.join("app.contract"), page.split_once("```").unwrap().0).unwrap();
+    let manifest = serde_json::json!({
+        "app":{"id":"dev.exact.shot","name":"Shot"},
+        "packages":["local/screenshots"],
+        "grants":[read,"fs.write screenshots:/"]
+    });
+    fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+    super::super::compile(root, true).unwrap()
+}
+
+#[test]
+fn screenshots_bind_the_read_grant_to_the_program() {
+    let first = screenshot_program("fs.read app:/data/shot.png");
+    let other = screenshot_program("fs.read app:/data/other.png");
+    assert_ne!(first.app.providers, other.app.providers);
+    let (stage, _) = first.modules.unwrap();
+    let api = String::from_utf8_lossy(&stage.files["src/provider0/api.rs"]);
+    assert!(api.contains("::copy_screenshot;"));
+    assert!(api.contains(r#"const READS: &str = "fs.read app:/data/shot.png";"#));
+}
+
+#[test]
+#[ignore = "builds the installed provider with Windows Cargo"]
+fn installed_screenshots_save_to_a_redirected_folder() {
+    let package = screenshot_program("fs.read app:/data/shot.png");
+    let (stage, _) = package.modules.unwrap();
+    let source = contract::root::checkout();
+    let (files, manifest) = super::program(
+        (&stage, false, false),
+        &source,
+        package.runner,
+        "shot",
+        &[],
+        None,
+    )
+    .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    for file in ["Cargo.lock", "rust-toolchain.toml"] {
+        fs::copy(source.join(file), dir.join(file)).unwrap();
+    }
+    fs::write(dir.join("Cargo.toml"), manifest).unwrap();
+    for (name, bytes) in files.files {
+        let file = dir.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, bytes).unwrap();
+    }
+    let png =
+        fs::read(source.join("modules/packages/clipboard/tests/image/assets/badge.png")).unwrap();
+    fs::write(dir.join("shot.png"), &png).unwrap();
+    let implementation = dir.join("src/provider0/implementation.rs");
+    let mut code = fs::read_to_string(&implementation).unwrap();
+    code.push_str(
+        r#"
+#[test]
+fn redirected_save() {
+    let app = std::env::current_dir().unwrap();
+    let folder = app.join("redirected");
+    std::fs::create_dir(&folder).unwrap();
+    let run = || save(&app, SaveScreenshotArgs {
+        path: "app:/data/shot.png".into(),
+        destination: "screenshots:/Shot.png".into(),
+    }, || Ok(folder.clone())).unwrap();
+    assert_eq!(run(), "saved");
+    std::fs::write(app.join("shot.png"), b"second").unwrap();
+    assert_eq!(run(), "exists");
+}
+"#,
+    );
+    fs::write(implementation, code).unwrap();
+    let mut cargo = std::process::Command::new(env!("CARGO"));
+    cargo.current_dir(dir);
+    if cfg!(windows) {
+        cargo.args([
+            "test",
+            "--offline",
+            "--",
+            "--exact",
+            "provider0::implementation::redirected_save",
+        ]);
+    } else {
+        cargo.args([
+            "check",
+            "--tests",
+            "--offline",
+            "--target",
+            "x86_64-pc-windows-msvc",
+        ]);
+    }
+    assert!(cargo.status().unwrap().success());
+    if cfg!(windows) {
+        assert_eq!(fs::read(dir.join("redirected/Shot.png")).unwrap(), png);
+    }
+}
+
+#[test]
+fn portable_program_includes_only_its_own_package_and_libraries() {
+    let stage = super::Stage::default();
+    let source = contract::root::checkout();
+    let libraries = [("exact_module_meter.dll".into(), [2; 32])];
+    let main = |portable| {
+        let (files, _) = super::program(
+            (&stage, false, portable),
+            &source,
+            super::api::Runner::Standard,
+            "meter",
+            &libraries,
+            Some(([1; 32], true)),
+        )
+        .unwrap();
+        String::from_utf8(files.files["src/main.rs"].clone()).unwrap()
+    };
+    assert!(!main(false).contains("include_bytes!"));
+    let code = main(true);
+    syn::parse_file(&code).unwrap();
+    for file in ["app.exact", "surface.dll", "exact_module_meter.dll"] {
+        assert!(
+            code.contains(&format!("include_bytes!({file:?})")),
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn release_programs_shorten_source_paths_and_keep_the_renderer_flags() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let sdk = root.join("Windows SDK");
+    let target = sdk.join("build output");
+    let vendor = root.join("Windows vendor");
+    fs::create_dir_all(&target).unwrap();
+    fs::create_dir(&vendor).unwrap();
+    let flags = |release, uniform| {
+        let mut cargo = std::process::Command::new("cargo");
+        cargo.current_dir(contract::root::checkout());
+        super::configure(&mut cargo, release, uniform, &sdk, &target, Some(&vendor)).unwrap();
+        cargo
+            .get_envs()
+            .find(|(name, _)| *name == "CARGO_ENCODED_RUSTFLAGS")
+            .and_then(|(_, value)| value?.to_str())
+            .expect("Cargo must keep each path in one argument")
+            .split('\u{1f}')
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    let crt = "-Ctarget-feature=+crt-static";
+    let mut uniform = vec![crt];
+    uniform.extend(super::UNIFORM_FLAGS.split_whitespace());
+    assert_eq!(flags(false, false), [crt]);
+    assert_eq!(flags(false, true), uniform);
+
+    let release = flags(true, false);
+    assert_eq!(release[0], crt);
+    let position = |root: &std::path::Path, label: &str| {
+        let rule = format!("--remap-path-prefix={}={label}", root.display());
+        release.iter().position(|arg| arg == &rule).expect(label)
+    };
+    assert!(position(&sdk, "exact") < position(&target, "target"));
+    position(&vendor, "cargo");
+    assert!(release.iter().any(|flag| flag.ends_with("=rust")));
+
+    let drawn = flags(true, true);
+    assert_eq!(drawn[..uniform.len()], uniform);
+    assert_eq!(drawn[uniform.len()..], release[1..]);
+}

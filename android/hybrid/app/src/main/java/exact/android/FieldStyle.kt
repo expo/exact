@@ -9,6 +9,45 @@ import exact.android.ExactFieldHost.Companion.resolveFieldBackground
 import exact.android.ExactFieldHost.FieldBinding
 import kotlin.math.roundToInt
 
+// A prompt has no canvas. The uniform renderer lacks the default field surface and some animated and hover colours.
+private val ExactFieldHost.editorsPaintBoxes get() = canvasView == null || UNIFORM && scene.uniform.draws
+
+// An opaque stroke may have to hide text even when the canvas has already painted a translucent fill.
+internal fun ExactFieldHost.editorFill(color: Int) = if (color ushr 24 == 255 || editorsPaintBoxes) color else 0
+
+/** Whether every side has the top edge and the first corner, which the editor repeats all around. */
+private fun ExactFieldHost.isBorderEven(node: SceneNode) =
+    node.borderTop == node.borderRight && node.borderTop == node.borderBottom && node.borderTop == node.borderLeft &&
+        node.borderColorTop == node.borderColorRight && node.borderColorTop == node.borderColorBottom &&
+        node.borderColorTop == node.borderColorLeft && node.radiusTL == node.radiusTR &&
+        node.radiusTL == node.radiusBR && node.radiusTL == node.radiusBL && (!BORDER_PATTERNS || scene.borderPattern(node) == 0)
+
+/** Only opaque parts of an overlapping editor need to cover text drawn after the canvas. */
+internal fun ExactFieldHost.showBoxes() {
+    val all = editorsPaintBoxes
+    val compare = !all && bindings.size > 1
+    if (compare) for (binding in bindings.values) {
+        val edit = binding.view
+        val place = binding.bounds
+        // The matrix includes mirroring and the predictive back preview.
+        edit.drawnBounds.apply {
+            set(0f, 0f, place.width.toFloat(), place.height.toFloat())
+            edit.matrix.mapRect(this)
+            offset(place.leftMargin.toFloat(), place.topMargin.toFloat())
+        }
+    }
+    for (binding in bindings.values) {
+        val edit = binding.view
+        val covers = compare && edit.alpha == 1f && (binding.bgColor ushr 24 == 255 || binding.borderCovers) &&
+            (edit.parent as? FieldScrollLayout)?.isOverAnother(edit) == true
+        val background = edit.background ?: continue
+        val alpha = if (all || covers) 255 else 0
+        if (background.alpha == alpha) continue
+        background.alpha = alpha
+        if (edit.drawInPort) canvasView?.invalidate()
+    }
+}
+
 internal fun ExactFieldHost.syncVisualStyle(
     binding: FieldBinding,
     node: SceneNode,
@@ -98,6 +137,8 @@ internal fun ExactFieldHost.syncVisualStyle(
         0
     }
     val bColor = if (bPx > 0) node.borderColorTop else 0
+    // `showBoxes` can run when the node no longer has the colours of a hover look.
+    binding.borderCovers = bColor ushr 24 == 255 && isBorderEven(node)
     if (!binding.bgColorSet || binding.bgColor != bg || binding.radiusPx != rad || binding.borderPx != bPx || binding.borderColor != bColor) {
         binding.bgColorSet = true
         binding.bgColor = bg
@@ -105,7 +146,7 @@ internal fun ExactFieldHost.syncVisualStyle(
         binding.borderPx = bPx
         binding.borderColor = bColor
         edit.background = GradientDrawable().apply {
-            setColor(bg)
+            setColor(editorFill(bg))
             cornerRadius = rad
             if (bPx > 0) setStroke(bPx, bColor)
         }
@@ -116,7 +157,7 @@ internal fun ExactFieldHost.syncFieldInsets(binding: FieldBinding, node: SceneNo
     val edit = binding.view
     val field = node.fieldHints
     val room = if (LINE_ROOM && binding.isMultiline) roomPx(lineRoom(node.lineHeight), density) else 0
-    val above = if (FONT_LINES || LINE_ROOM) syncFontLines(node, edit, density, room) else 0
+    val above = if (binding.isMultiline) syncFontLines(node, edit, density, room) else 0
     if (SINGLE_LINE_INPUTS && !binding.isMultiline) edit.syncOutline(binding)
     val left = ((field?.left ?: 0f) * density).roundToInt()
     val top = ((field?.top ?: 0f) * density).roundToInt()
@@ -132,7 +173,7 @@ internal fun ExactFieldHost.syncFieldInsets(binding: FieldBinding, node: SceneNo
     }
     if (!edit.isLayoutRequested || (SINGLE_LINE_INPUTS && !binding.isMultiline)) return
     // Two pitches count the room after the last line, which an editor does not draw.
-    val inner = if (LINE_ROOM && room > 0 && !node.growsWithContent) {
+    val inner = if (!node.growsWithContent && (room > 0 || lineOf(node.lineHeight) > 0f)) {
         edit.lineSpacingExtra.roundToInt() - edit.paddingTop - edit.paddingBottom
     } else {
         room - top - inset

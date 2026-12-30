@@ -37,7 +37,7 @@ public final class ExactSDKReply<Value: Sendable> {
 /// lives in static storage.
 @MainActor
 public final class ExactSDKHost {
-  fileprivate struct Request {
+  struct Request {
     let call: CallContext
     let live: () -> Bool
     let wait: (() async -> Void)?
@@ -82,7 +82,7 @@ public final class ExactSDKHost {
   #if os(macOS)
     fileprivate var window: NSWindow? { anchor?.window }
   #endif
-  fileprivate var requests: [UInt64: Request] = [:]
+  fileprivate(set) var requests: [UInt64: Request] = [:]
   private var slots: [String: Slot] = [:]
   private var waiting = false
   private(set) var closed = false

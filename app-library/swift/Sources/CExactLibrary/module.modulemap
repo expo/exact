@@ -1,0 +1,4 @@
+module CExactLibrary {
+    header "shim.h"
+    export *
+}

@@ -51,11 +51,14 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "text-overflow" => Some(
             r#"`text-overflow="-exact-middle"` puts the ellipsis in the middle of a line that is too long, so the end of a file name or an address stays in view. iOS, macOS, Android and Linux support it on a `text` that has a literal `white-space="nowrap"`, `overflow="hidden"` and no elements inside it. Screen readers and copied text have the whole line. On the web, on Windows and in the terminal, give the ending a `text` of its own or write `ellipsis`."#,
         ),
+        "font-size" => Some(
+            r#"`font-size="-exact-scaled(20px, -exact-title2)"` starts at 20 points and follows the title2 Dynamic Type curve on iOS. On macOS it stays at 20 points. The same size applies to a fallback face. On other targets use a fixed size or a named text style."#,
+        ),
         "line-height" => Some(
             r#"`line-height="-exact-gap(4px)"` puts 4 px between one line and the next, and every line keeps the height that its text style or font gives. One line is as high as without it, and three lines are 8 px higher, at every text size. iOS, macOS, Android and Windows support it. The literal `line-height="calc(1lh + 4px)"` gives the same spacing. On the other targets write a height for every line, such as `line-height=1.5`."#,
         ),
         "border-radius" => Some(
-            r#"`border-radius="-exact-concentric"` gives a corner the radius of the box around it less the distance between the two edges, so both arcs have one centre. The nearest box with a round corner counts, also the card of a grouped list. `border-radius="max(6px, -exact-concentric)"` sets a least radius. iOS, macOS, Android, Linux and Windows support it. On the web and in the terminal, write the difference, such as `border-radius=16` in a card with `border-radius=24 padding=8`. `env(-exact-display-corner-radius, 0px)` is the corner radius of the display on Android 12 and later, alone or in `calc()` and `max()`. iOS refuses it, and elsewhere the fallback applies."#,
+            r#"`border-radius="-exact-concentric"` gives a corner the radius of the box around it less the distance between the two edges, so both arcs have one centre. The nearest box with a round corner counts, also the card of a grouped list. `border-radius="max(6px, -exact-concentric)"` sets a least radius. iOS, macOS, Android, Linux and Windows support it. On the web and in the terminal, write the difference, such as `border-radius=16` in a card with `border-radius=24 padding=8`. `env(-exact-display-corner-radius, 0px)` is the corner radius of the display on iOS 26 and later and Android 12 and later. Use it alone or in `calc()` and `max()`. Elsewhere the fallback applies."#,
         ),
         "intersect" | "intersect-margin" => Some(
             "The web, macOS, Linux and standalone iOS apps deliver `intersect`. Use it on any element. For paging, use a keyed marker as in `contract vocab responsive-columns`. It reports once on mount, then on every entry and exit at threshold 0, relative to the nearest scroller or the viewport. An element that only touches the edge counts as visible, with ratio 0; a margin such as \"0px -1px\" excludes it. The optional final IntersectionObserverEntry has isIntersecting (bool) and intersectionRatio (number). `intersect-margin` sets rootMargin with one to four literal px or % lengths and defaults to 0px. For paging without per-row visibility, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. Use `scroll=` for offsets.",
@@ -67,10 +70,10 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             "The current value of a button for screen readers on iOS, macOS and Android. Use `button value aria-label=\"Edit reading for 生\" -exact-accessibility-value=value press=edit`. An empty string clears the value.",
         ),
         "-exact-accessibility-action" => Some(
-            "Designate one visible button with a press action. Use `magic-tap` on iOS or `escape` on iOS and macOS.",
+            "Designate one visible button with a press action. Use `page-next` or `magic-tap` on iOS, or `escape` on iOS and macOS.",
         ),
         "-exact-rotor" => Some(
-            "On iOS, offer a named subset of a fully mounted list in row order. Write `-exact-rotor=Rotor(name=\"Missed answers\", keys=missedIds)` with a list of stable string keys.",
+            "On iOS and macOS, offer a named subset of a fully mounted list in row order. Write `-exact-rotor=Rotor(name=\"Missed answers\", keys=missedIds)` with a list of stable string keys.",
         ),
         "-exact-input-labels" => Some(
             "The names that Voice Control takes for a button on iOS and macOS, in order: `-exact-input-labels=[\"Play pronunciation\", \"Listen\"]`. The first one is shown. VoiceOver keeps the button's own name, and an empty list gives that name back to Voice Control.",
@@ -88,10 +91,10 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             "The id of a `datalist` in the same component, whose `option`s are suggestions for an `input`. On an `input type=\"range\"`, the web, Linux and Windows mark each suggestion along the track. A mark changes no value: `min`, `max` and `step` decide what the slider can hold. A suggestion with `disabled`, outside `min` and `max` or between two steps has no mark. Linux and Windows show no marks while two would be closer than 8 px, and the browser decides for itself. On the web, iOS and macOS, text and search fields offer suggestions while a person types and accept other text too. On iOS and macOS, each row shows the option text with its `title` beneath it. Choosing a row enters its `value`. On iOS a date picker marks each suggested day with a dot. See `-exact-list-only` to limit selection to those days. The browser's picker of a date, time, `datetime-local` or colour field offers them as well. The other targets refuse `list`.",
         ),
         "accept" => Some(
-            "The web and Linux also take an expression, as in `accept=kinds`, and read it each time the picker opens. iOS and macOS take only a list that is known when the app compiles.",
+            "The web, Linux, iOS and macOS also take an expression, as in `accept=kinds`, and read it each time the picker opens. Android takes only a list that is known when the app compiles.",
         ),
         "webkitdirectory" => Some(
-            r#"On the web and Linux, `input type="file" webkitdirectory=true change=picked` lets a person choose a folder. The action receives every file in it that `accept` takes, and `relativePath` in each `Picked` is its path from that folder. On iOS and macOS, use `multiple` to choose the files."#,
+            r#"On the web, Linux, iOS and macOS, `input type="file" webkitdirectory=true change=picked` lets a person choose a folder. The action receives every file in it that `accept` takes, and `relativePath` in each `Picked` is its path from that folder. On Android, use `multiple` to choose the files."#,
         ),
         "-exact-list-only" => Some(
             r#"On iOS, `input type="date" list="days" -exact-list-only=true` lets a person choose only marked days. Each enabled option in the datalist supplies a local `YYYY-MM-DD` within the field's bounds. The default is false."#,
@@ -133,7 +136,10 @@ On a button directly in a route's `header`, "close", "cancel" or "confirm" on iO
             "On macOS, set this to false on a button in the window's content to let the first click activate the window without pressing the button. The default is true. A click in the active window still presses the button.",
         ),
         "app-region" => Some(
-            r#""drag" on a box lets a person move the macOS window by the empty space in it, as by the title bar. Controls, selectable text, scroll bars and boxes with a pointer handler inside it keep their own drag. "no-drag" on a box inside takes that box out. In a browser the CSS property works in an installed app that covers its title bar, and has no effect in a tab. iOS ignores it. Android, Linux and Windows refuse it."#,
+            r#""drag" on a box lets a person move the macOS window by the empty space in it, as by the title bar. Controls, selectable text, scroll bars and boxes with a pointer handler inside it keep their own drag. "no-drag" on a box inside takes that box out. In a browser the CSS property works in an installed app that covers its title bar, and has no effect in a tab. iOS and Android ignore it. Linux and Windows refuse it."#,
+        ),
+        "hidesNavigationBar" => Some(
+            r#"Set this to false on an `input type="search"` directly inside a `header` to keep the title, Back and bar buttons visible during search on iOS. A change during a search applies to the next search. Other hosts already keep the bar visible."#,
         ),
         "searchBarPlacement" => Some(
             r#""stacked" on the `input type="search"` of a route's `header`, on iOS. The field gets a row of its own below the title on every width. "automatic" (the default) lets UIKit choose, which puts it beside the title on iPad and in the bottom toolbar on iPhone."#,
@@ -148,7 +154,7 @@ On a button directly in a route's `header`, "close", "cancel" or "confirm" on iO
             r#""none" keeps the window out of screenshots, recordings, casts and the list of recent apps while the element is mounted and displayed on a visible route. `display: none` on the element or an ancestor, a closed `dialog` and a page above it withdraw the request; a sheet over its route does not. To ask only in some state, put the element in an `if`; an empty `column` is enough. Only Android has it so far. The web, iOS, macOS, Linux and Windows refuse it at target admission (LLP 1172.008.001)."#,
         ),
         "screenbrightness" => Some(
-            r#"The brightness of the screen while the element is mounted and displayed on a visible route, for a barcode, a ticket or a reading lamp. 0 is the dimmest and 1 the brightest. The brightest displayed request wins. The person's own setting stays as it is, and the screen returns to it when the last such element leaves or the person leaves the app. To ask only in some state, put the element in an `if`; an empty `column` is enough. Only Android has it so far. The web, iOS, macOS, Linux and Windows refuse it at target admission (LLP 1172.008.001)."#,
+            r#"The brightness of the screen while the element is mounted and displayed on a visible route, for a barcode, a ticket or a reading lamp. 0 is the dimmest and 1 the brightest. The brightest displayed request wins. The screen returns to the person's own setting when the last such element leaves or the person leaves the app. On iOS, a brightness the person chooses meanwhile stays. To ask only in some state, put the element in an `if`; an empty `column` is enough. Android and standalone iOS apps have it. The web, macOS, Linux and Windows refuse it at target admission (LLP 1172.008.001)."#,
         ),
         "orientationlock" => Some(
             r#"A request can narrow the manifest's `orientation`. Contract accepts "portrait", "landscape", their "-primary" and "-secondary" forms, "natural", "any", "current" and "none". A literal outside the manifest's allowed orientations or a lock written inside a dialog or popover fails the bake. Standalone UIKit apps and Android turn the window while a displayed element on a visible route holds a request. A web page asks the browser while it is in full screen, and the browser can decline. AppKit, Linux and Windows refuse this property at target admission (LLP 1172.008.001)."#,
@@ -176,6 +182,12 @@ pub struct CompileAttr {
 /// Attributes that affect expansion or the compiler's default sheet.
 pub const COMPILE_ATTRS: &[CompileAttr] = &[
     CompileAttr {
+        name: "fetch",
+        accepts: "an async operation from a local package with its last argument omitted, as in fetch=illustration(book)",
+        only: r#"an `iframe` with sandbox="" on macOS"#,
+        note: "The reader supplies the image path. Answer with { type: string, body: bytes }.",
+    },
+    CompileAttr {
         name: crate::menu_rows::INDICATOR,
         accepts: r#""automatic", "visible" or "hidden", optionally chosen by a boolean name or its negation"#,
         only: r#"a native page button opening a role="menu" popover on iOS or macOS"#,
@@ -186,6 +198,12 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
         accepts: r#"the literal "grapheme""#,
         only: "a text input or textarea with `maxlength` on iOS and macOS",
         note: "Cut inserted text at a whole grapheme. The limit still counts UTF-16 units. Without this attribute the cut can fall between Unicode scalars in one grapheme.",
+    },
+    CompileAttr {
+        name: crate::dataset::EDITOR_FIND,
+        accepts: "a literal `true` or `false`",
+        only: "a `textarea` on macOS",
+        note: "Command-F searches the focused text area. Off by default.",
     },
     CompileAttr {
         name: crate::dataset::BLOCK_HANDLES,
@@ -355,7 +373,7 @@ pub fn collection_edge_refusal(event: &str) -> String {
 
 /// What `transform` is on a box (LLP 1055.000 D5), printed by `contract
 /// vocab` and, with a clause naming the value's own fault, as the refusal.
-pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is `none` or CSS's list of at most 8 2D functions, applied after the box's `translate`, `rotate` and `scale`: `translate`, `translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate`, `skew`, `skewX`, `skewY` and `matrix`, in any order, as a literal or a choice between literals. Lengths take `px`, angles `deg`, `rad`, `grad` or `turn`, and commas separate arguments. A list of `translate`, `rotate` and `scale`, each at most once and in that order, is those properties (`transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`) and draws on every host. In `keyframes` it plays as those properties where nothing else transforms the box. The web and Linux alone draw any other list, and a list that `transition` animates as `transform`";
+pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is `none` or CSS's list of at most 8 2D functions, applied after the box's `translate`, `rotate` and `scale`: `translate`, `translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate`, `skew`, `skewX`, `skewY` and `matrix`, in any order, as a literal or a choice between literals. Lengths take `px`, angles `deg`, `rad`, `grad` or `turn`, and commas separate arguments. A list of `translate`, `rotate` and `scale`, each at most once and in that order, is those properties (`transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`) and draws on every host. In `keyframes` it plays as those properties where nothing else transforms the box. The web, iOS, macOS and Linux draw other lists at rest and in `keyframes`. Android draws other lists at rest on canvas boxes. Only the web and Linux transition a list";
 
 /// Shared by the tag and attribute lookups (LLP 1115.000 D15).
 macro_rules! button_default {
@@ -370,6 +388,7 @@ pub const BUTTON_DEFAULT_NOTE: &str = button_default!();
 /// What a tag means beyond its node, where the hosts make more of it than
 /// the web: `contract vocab <tag>` prints it under the tag.
 pub const TAG_NOTES: &[(&str, &str)] = &[
+    ("template", r##"In a standalone iOS app, `template id="report" width=360 scale=2:` lays out a report offscreen. Use `share(files=["#report"])` or `preview="#report"`. Width is in points and scale is 1 (default), 2 or 3. Style the children."##),
     ("source", "In a `video` or `audio` without a `src`, one of its files: `source \"assets/clip.webm\" type=\"video/webm; codecs=vp9\"`. The browser plays the first that it can, by `type`, and an app the first that its system plays: iOS and macOS no WebM or Ogg file, Android an MPEG-4 file. `alpha=\"stacked\"` marks a file whose lower half is the mask of its upper half. Android takes that file first, and no other host takes it. Linux and Windows take no `source`."),
     ("optgroup", "In a `select`, options under a heading in the menu: `optgroup label=\"Installed\":` and its `option`s. `label` is required, and `disabled` disables them all."),
     ("datalist", "The suggestions of an `input`, which names it: `datalist id=\"goals\":` and its `option`s, then `input type=\"range\" list=\"goals\"`. It shows nothing itself. See `contract vocab list`."),
@@ -391,7 +410,7 @@ pub const TAG_NOTES: &[(&str, &str)] = &[
         "header",
         // @ref LLP 1116.003 D2.2, LLP 1115.000 D5.2, D5.3 —
         // `HeaderShape` in kernel/schema/src/bars.rs.
-        "on iOS a route's `header` is its navigation bar when it is the route's first child after any `head` metadata, is shown, and holds exactly one heading (`text role=\"heading\"`), whatever the stack's other routes have. The heading is the title, large at `aria-level=1`, else inline; buttons that press, open a popover, show a dialog (`commandfor` with `command=\"show-modal\"`, pressing nothing else) or say `disabled=true` (dimmed, as UIKit's), and `link`s (dimmed when `disabled=true` or `href` is empty), are the bar's items, leading before the heading and trailing after it (on iOS 26 and later neighbours share one glass capsule; `buttonStyle=\"glass\"` gives an item its own); the first text after the heading is the subtitle; a readout (`role=\"status\"`, which nothing presses: a dot and a monospaced \"Clock\" beside the title) is an item placed as a button is, its custom view drawn as written (its fonts, colours and dot) and read by VoiceOver as static text; one `input type=\"search\"` is the bar's search field and one `role=\"tablist\"` its segmented title; the root's `navigationBack` control is the system Back button. The rest of the header is hidden (warning `lower-header-unplaced`). A header with no heading is the bar with no title when the bar places all of it (buttons, links, readouts, a search field, a tablist, and plain boxes around or between them): its buttons and links trail, and the root's `navigationBack` control leads. A header with no heading that holds anything else (a text, a picture), or with two headings, is no bar and is drawn in the page as written (warning `lower-header-no-bar`), and so is one a box down from the route, such as a screen component's root `column` holding it inside the route column that uses it: put `navigationKey` on that root (warning `lower-header-nested`). A heading at the top of an app stays in the page on iOS unless the app declares `routes` and has a navigation root holding a separately keyed screen whose first child is the header. To keep the page layout, set `appearance=\"none\"` on the header (warning `lower-header-routeless`). A pushed route with no bar of its own (no header, or one that is no bar) still gets a bar holding the system Back button alone, with no title; a stack's first route with none has no bar. A route that draws its own chrome says `navigationBar=\"none\"`: no bar, and the edge swipe still goes back. A route whose scroller starts with a full-bleed picture says `navigationBar=\"transparent\"`: the bar as before, drawn clear at the top of the scroller, whose content starts under it as under a fixed transparent header on the web, with the bar's material coming as the content scrolls; without either, a `navigationBack` control drawn in a pushed route's page is a second Back under the bar's (warning `lower-back-twice`). On the Mac the same header is the window's title bar and toolbar (LLP 1115.002 D2): the window's title is the page's `head title`, or the app's name without one, and only a sheet and the Settings window show the heading there; there is no large title; the first plain text after the heading is the window's subtitle; the buttons and links are toolbar items, one whose popover is a menu a menu item; a `role=\"tablist\"` of text tabs is the centred segments; the search input is the toolbar's search field. The rest of that header is hidden there too. Android, Linux and the web draw the header in the page as an ordinary box and add no Back button: `display=\"flex\" align-items=\"center\"` on it and `flex=1` on the heading, or on a `column` around the heading and its subtitle, put its parts in one row. The web keeps one that stands before a `scroll document` at the top of the window. A header that says `appearance=\"none\"` is drawn as written on every host, which is how to write a site's header. See `contract vocab navigation-stack`.",
+        "on iOS a route's `header` is its navigation bar when it is the route's first child after any `head` metadata, is shown, and holds exactly one heading (`text role=\"heading\"`), whatever the stack's other routes have. The heading is the title, large at `aria-level=1`, else inline; buttons that press, open a popover, show a dialog (`commandfor` with `command=\"show-modal\"`, pressing nothing else) or say `disabled=true` (dimmed, as UIKit's), and `link`s (dimmed when `disabled=true` or `href` is empty), are the bar's items, leading before the heading and trailing after it (on iOS 26 and later neighbours share one glass capsule; `buttonStyle=\"glass\"` gives an item its own); the first text after the heading is the subtitle; a readout (`role=\"status\"`, which nothing presses: a dot and a monospaced \"Clock\" beside the title) is an item placed as a button is, its custom view drawn as written (its fonts, colours and dot) and read by VoiceOver as static text; one `input type=\"search\"` is the bar's search field and one `role=\"tablist\"` its segmented title; the root's `navigationBack` control is the system Back button. A single-choice `select` is a pop-up on the same side as a button in its place. It shows the chosen text without an image. A select with `optgroup` keeps the header in the page. The rest of the header is hidden (warning `lower-header-unplaced`). A header with no heading is the bar with no title when the bar places all of it (buttons, links, selects, readouts, a search field, a tablist, and plain boxes around or between them): its buttons, links and selects trail, and the root's `navigationBack` control leads. A header with no heading that holds anything else (a text, a picture), or with two headings, is no bar and is drawn in the page as written (warning `lower-header-no-bar`), and so is one a box down from the route, such as a screen component's root `column` holding it inside the route column that uses it: put `navigationKey` on that root (warning `lower-header-nested`). A heading at the top of an app stays in the page on iOS unless the app declares `routes` and has a navigation root holding a separately keyed screen whose first child is the header. To keep the page layout, set `appearance=\"none\"` on the header (warning `lower-header-routeless`). A pushed route with no bar of its own (no header, or one that is no bar) still gets a bar holding the system Back button alone, with no title; a stack's first route with none has no bar. A route that draws its own chrome says `navigationBar=\"none\"`: no bar, and the edge swipe still goes back. A route whose scroller starts with a full-bleed picture says `navigationBar=\"transparent\"`: the bar as before, drawn clear at the top of the scroller, whose content starts under it as under a fixed transparent header on the web, with the bar's material coming as the content scrolls; without either, a `navigationBack` control drawn in a pushed route's page is a second Back under the bar's (warning `lower-back-twice`). On the Mac the same header is the window's title bar and toolbar (LLP 1115.002 D2): the window's title is the page's `head title`, or the app's name without one, and only a sheet and the Settings window show the heading there; there is no large title; the first plain text after the heading is the window's subtitle; the buttons and links are toolbar items, one whose popover is a menu a menu item; a `role=\"tablist\"` of text tabs is the centred segments; the search input is the toolbar's search field. The same `select` becomes a pop-up in the toolbar. The rest of that header is hidden there too. Android, Linux, Windows and the web draw the header in the page as an ordinary box and add no Back button: `display=\"flex\" align-items=\"center\"` on it and `flex=1` on the heading, or on a `column` around the heading and its subtitle, put its parts in one row. The web keeps one that stands before a `scroll document` at the top of the window. A header that says `appearance=\"none\"` is drawn as written on every host, which is how to write a site's header. See `contract vocab navigation-stack`.",
     ),
     (
         "button",
@@ -496,6 +515,8 @@ pub fn attributes<'a>(
             tags::HEAD_FIELDS.contains(name)
         } else if tag == "datalist" {
             crate::options::datalist_attr(name)
+        } else if tag == "template" {
+            matches!(*name, "id" | "width" | "scale")
         } else if !ordinary {
             false
         } else {
@@ -658,7 +679,7 @@ pub fn transition_properties() -> Vec<&'static str> {
     names.extend(
         Property::ALL
             .into_iter()
-            .chain([Property::D])
+            .chain([Property::D, Property::Visibility])
             .filter(|p| *p != Property::ShadowColor)
             .map(|p| p.name()),
     );

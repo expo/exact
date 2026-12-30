@@ -126,9 +126,25 @@ fn an_alternate_icon_for_android_needs_a_name_of_its_own_and_a_png() {
     )
     .unwrap();
     let damaged = check(&format!(r#"[{{"name":"a",{png}}}]"#));
+    assert!(manifest
+        .check_files(&dir, "ios")
+        .unwrap_err()
+        .contains("icon-paper.png"));
+    manifest.check_files(&dir, "web").unwrap();
     assert!(
         damaged.contains(r#""assets/icon-paper.png" cannot be decoded"#),
         "{damaged}"
     );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn one_icon_setting_checks_on_mobile_desktop_and_web() {
+    let dir = app("portable");
+    for host in ["macos", "linux", "windows", "web", "ios", "android"] {
+        if let Err(errors) = contract::preflight(&dir, Some(host)) {
+            panic!("{host}: {errors:?}");
+        }
+    }
     fs::remove_dir_all(dir).unwrap();
 }

@@ -118,6 +118,7 @@ func hideMacWindowIfKept(_ window: ExactWindow) -> Bool { false }
 struct ExactSafeAreaInsets { var top, right, bottom, left: Float }
 let readsWindowContent = true
 let readsScreen = true
+let readsOrientation = false
 let readsNativeChain = true
 let readsFullscreen = false
 struct ExactWindowRect { var x, y, width, height: Float }

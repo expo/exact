@@ -202,6 +202,33 @@ impl CoreLeaf {
         ))
     }
 
+    fn text_offer_with(
+        &self,
+        width: Option<LayoutUnit>,
+        typography: Option<&TypographyRows>,
+        runs: Option<&[OwnedTextRun]>,
+    ) -> Result<Option<[LayoutUnit; 3]>, LeafFailure> {
+        if self.kind != LayoutKind::Text
+            || self.multiple_widths.get()
+            || self.intrinsic.get().is_some()
+            || self.extras.is_some()
+            || !self.natural_block_is_final()
+        {
+            return Ok(None);
+        }
+        // At a known width only the natural height and unclamped baseline can
+        // vary with the label. They determine the answer at every block cap.
+        if let Some(w) = width {
+            self.measure_with([Some(w), None], typography, runs)?;
+        }
+        Ok(self
+            .at_width
+            .get()
+            // The box does not tell how far a wider line reaches.
+            .filter(|(w, m)| m.width <= w.saturating_add(1))
+            .map(|(w, m)| [w, m.height, m.baseline].map(LayoutUnit::from_raw)))
+    }
+
     fn measure_with(
         &self,
         known: [Option<LayoutUnit>; 2],
@@ -492,7 +519,7 @@ impl CoreLeaf {
         } else {
             let measurer = self.measurer.borrow();
             let mut nat = self.unwrapped(&measurer, font)?;
-            let mut min = if runs.is_none() && self.is_one_word(&measurer, typography) {
+            let mut min = if runs.is_none() && self.never_wraps(&measurer, typography) {
                 nat
             } else {
                 self.asked.host.set(self.asked.host.get() + 1);
@@ -561,29 +588,15 @@ impl MeasureLeaf for CoreLeaf {
         &self,
         width: Option<LayoutUnit>,
     ) -> Result<Option<[LayoutUnit; 3]>, LeafFailure> {
-        if self.kind != LayoutKind::Text
-            || self.multiple_widths.get()
-            || self.intrinsic.get().is_some()
-            || self.extras.is_some()
-            || !self.natural_block_is_final()
-        {
-            return Ok(None);
-        }
-        // At a known width only the natural height and unclamped baseline can
-        // vary with the label. They determine the answer at every block cap.
-        if let Some(w) = width {
-            self.measure([Some(w), None])?;
-        }
-        Ok(self
-            .at_width
-            .get()
-            // The box does not tell how far a wider line reaches.
-            .filter(|(w, m)| m.width <= w.saturating_add(1))
-            .map(|(w, m)| [w, m.height, m.baseline].map(LayoutUnit::from_raw)))
+        self.text_offer_with(width, None, None)
     }
 
     fn text_can_overflow(&self) -> bool {
         matches!(self.kind, LayoutKind::Text | LayoutKind::AbsentText)
+    }
+
+    fn is_one_line_wherever_it_fits(&self) -> bool {
+        self.line_holds(None)
     }
 
     fn first_line(&self) -> i32 {
@@ -617,8 +630,7 @@ impl MeasureLeaf for CoreLeaf {
 
 impl super::NodeMeta {
     pub(crate) fn owns_caption(&self) -> bool {
-        self.kind == LayoutKind::Button
-            || (cfg!(exact_select_control) && self.kind == LayoutKind::Select)
+        self.kind == LayoutKind::Button || (cfg!(exact_select_control) && self.kind.is_select())
     }
 
     pub(super) fn leaf_key(&self) -> Result<Option<NodeKey>, CoreFault> {
@@ -698,6 +710,11 @@ impl super::CoreLayoutDriver {
                 || kind != LayoutKind::Image
                 || style.needs_image_size()
         });
+        #[cfg(exact_native_slots)]
+        let natural = natural.or_else(|| {
+            let height = self.observations.as_ref()?.slot_heights.get(&id)?;
+            Some((0., height.raw() as f32 / 64.))
+        });
         #[cfg(exact_date_metrics)]
         if kind == LayoutKind::Date {
             if let Some(metrics) = self.measurer.borrow().buttons() {
@@ -707,7 +724,7 @@ impl super::CoreLayoutDriver {
                     .unwrap_or_default()
                     .trim_end_matches('\0');
                 return Rc::new(button::ButtonLeaf::new(
-                    [0, tag.len() as u32],
+                    [0, tag.len() as u32 | (u32::from(style.text_limit()) << 8)],
                     metrics.clone(),
                     format!("{tag}{}", &**text),
                     None,
@@ -718,6 +735,27 @@ impl super::CoreLayoutDriver {
         let reservation = self.reservations.get(&id).cloned();
         #[cfg(exact_select_control)]
         let reservation = self.option_labels(id, kind).or(reservation);
+        #[cfg(all(exact_button_metrics, exact_select_control))]
+        let popup = kind == LayoutKind::Select && !style.text.font();
+        let kind = kind.control_kind();
+        #[cfg(all(exact_button_metrics, exact_checkbox_control))]
+        if kind == LayoutKind::Checkbox {
+            use exact_core::layout_seam::{measured_button_size, CHECKBOX_FACE};
+            if let Some(metrics) = self.measurer.borrow().buttons() {
+                if let Ok(leaf) = button::ButtonLeaf::try_new(
+                    [
+                        0,
+                        measured_button_size(CHECKBOX_FACE, style.text_limit() as u8),
+                    ],
+                    metrics.clone(),
+                    String::new(),
+                    None,
+                    None,
+                ) {
+                    return Rc::new(leaf);
+                }
+            }
+        }
         let label = matches!(kind, LayoutKind::Text | LayoutKind::AbsentText);
         let transform = style.text_transform();
         // The Markdown reader transforms the words it shows, never the source.
@@ -779,6 +817,10 @@ impl super::CoreLayoutDriver {
             self.measurer.clone(),
             self.asked.clone(),
         );
+        #[cfg(all(exact_button_metrics, exact_select_control))]
+        if popup {
+            leaf.fit_popup(style);
+        }
         leaf.set_authored_ratio(style);
         #[cfg(exact_host_appkit)]
         leaf.set_field_padding(style);
@@ -819,6 +861,8 @@ impl super::CoreLayoutDriver {
                 #[cfg(not(exact_host_appkit))]
                 if kind != LayoutKind::Button
                     && !(cfg!(exact_date_metrics) && kind == LayoutKind::Date)
+                    && !(cfg!(exact_checkbox_control) && kind == LayoutKind::Checkbox)
+                    && !(cfg!(exact_select_control) && kind.is_select())
                 {
                     return None;
                 }

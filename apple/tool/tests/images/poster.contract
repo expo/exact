@@ -1,0 +1,17 @@
+type Go = {
+  id: number,
+}
+source starts() -> Go[]:
+  url "http://127.0.0.1:1/held/rows"
+component App:
+  resource go = starts() as shape Go[] else empty()
+  view:
+    column padding-top=80 background-color="white":
+      video(
+        src="assets/clip.mp4", poster="assets/cover.png", muted=true, loop=true,
+        paused=(go.length == 0), object-fit="fill", width=200, height=100
+      )
+      video(
+        src="assets/clip.mp4", poster="http://127.0.0.1:1/fast", muted=true, loop=true,
+        paused=(go.length == 0), object-fit="fill", width=200, height=100
+      )

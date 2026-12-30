@@ -11,6 +11,8 @@ pub(crate) fn guarded(plan: &Plan, root: Option<exact_plan::Code>) -> bool {
 }
 
 fn arithmetic(plan: &Plan) -> bool {
+    #[cfg(test)]
+    crate::census::record_visit(&plan.facts.publication_work.arithmetic_scans);
     let mut codes = if plan.facts.route_arms.is_some() {
         crate::regions::codes(plan)
     } else {

@@ -6,7 +6,7 @@ use super::*;
 fn text_replacements_save_only_the_old_label_until_another_property_changes() {
     let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
     registry.register_measured_leaves();
-    let mut driver = crate::CoreLayoutDriver::new(registry, None);
+    let mut driver = crate::CoreLayoutDriver::new(registry);
     let id = SlotId::initial(0);
     driver.begin();
     assert!(driver
@@ -51,10 +51,11 @@ fn text_replacements_save_only_the_old_label_until_another_property_changes() {
 
 #[test]
 fn a_text_replacement_matching_the_only_offer_avoids_a_solve() {
-    for hide_parent in [false, true] {
+    for (hide_parent, clamp) in [(false, 0), (true, 2)] {
         let attempts = Rc::new(Cell::new(0));
         let errors = attempts.clone();
         let measure = Rc::new(move |r: &TextRequest<'_>| {
+            assert_eq!(r.typography.clamp, clamp);
             if r.text == "hidden" {
                 return [0., f32::NAN, 0.];
             }
@@ -78,7 +79,9 @@ fn a_text_replacement_matching_the_only_offer_avoids_a_solve() {
             ..SessionInputs::from(1)
         }
         .session();
-        session.set_layout_driver(Some(crate::driver_block_without_inline()));
+        session.set_layout_driver(Some(
+            with_typography(crate::driver_block_without_inline()).unwrap(),
+        ));
         let mut root = SlotId::initial(0);
         let mut text = SlotId::initial(0);
         session
@@ -97,6 +100,13 @@ fn a_text_replacement_matching_the_only_offer_avoids_a_solve() {
                     Constraints::default(),
                     Default::default(),
                 )?;
+                if clamp != 0 {
+                    turn.set_style_value(
+                        text,
+                        StylePropId::LINE_CLAMP,
+                        Some(StyleOperand::Value(StyleValue::Integer(clamp))),
+                    )?;
+                }
                 turn.set_text(text, "first")
             })
             .unwrap();
@@ -202,7 +212,7 @@ fn a_second_width_an_intrinsic_answer_or_a_line_past_the_box_disqualifies_a_text
 fn text_offers_cannot_alias_saved_rows_across_flushes() {
     let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
     registry.register_measured_leaves();
-    let mut driver = crate::CoreLayoutDriver::new(registry, None);
+    let mut driver = crate::CoreLayoutDriver::new(registry);
     let [root, a, b] = [0, 1, 2].map(SlotId::initial);
     let source = TextSource::default();
     driver.begin();

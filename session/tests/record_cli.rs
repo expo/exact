@@ -7,7 +7,7 @@
 //! does not answer and another session's ticket are refused by name. No read moves the
 //! checkpoint. The seeds run the same walk through a carrier that mutates the record or
 //! the answer, and are refused at a named step.
-mod support;
+use crate::support;
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};

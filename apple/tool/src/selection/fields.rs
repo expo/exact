@@ -100,6 +100,10 @@ pub fn search_field(plan: &Plan) -> bool {
     field_property(plan, PropId::Type, |b| can_have_type(plan, b, "search"))
 }
 
+pub(crate) fn number_field(plan: &Plan) -> bool {
+    field_property(plan, PropId::Type, |b| can_have_type(plan, b, "number"))
+}
+
 fn can_have_type(plan: &Plan, b: &BindingsRow, wanted: &str) -> bool {
     let mut found = false;
     let closed = exact_core_plan::closed_words(plan, b, |ty| {
@@ -118,6 +122,11 @@ fn markdown_fields(plan: &Plan) -> impl Iterator<Item = exact_plan::NodesRow> + 
 /// Both hosts draw tasks in read-only previews. Plain fields with atoms need only the reader.
 pub fn markdown_editor(plan: &Plan) -> bool {
     markdown_fields(plan).next().is_some()
+}
+
+/// An action formats the Markdown of a field.
+pub fn markdown_format(plan: &Plan) -> bool {
+    markdown_editor(plan) && exact_core_plan::any_command(plan, |name, _| name == "format")
 }
 
 /// Only a dataset on a field can select the grapheme boundary check.

@@ -104,6 +104,8 @@ fn an_address_beside_a_component_with_a_symbol_carries_no_symbol_table() {
     shown = "/b.svg"
   view:
     column:
+      image (shown == "symbol:add" ? "/a.svg" : "/b.svg") alt="First"
+      image (shown == "symbol:more" ? "/b.svg" : "/a.svg") alt="Second"
       Mark(name="symbol:add")
       button "Step" press=step
       image shown alt=""
@@ -458,8 +460,17 @@ fn the_notfound_refusal_says_whether_the_compiler_wrote_the_route() {
             "Declare notfound with render=build and a static view",
         ),
     ] {
-        // A parameter selects pattern documents. A snapshot forces literal documents.
-        for pattern in [r#"  item "/items/:id" render=request"#, ""] {
+        // A parameter selects pattern documents. A snapshot forces literal documents. Pages with
+        // keys beside a parameter run a session, which also draws an unknown address.
+        let item = r#"  item "/items/:id" render=request"#;
+        for (pattern, keyed) in [(item, true), (item, false), ("", true)] {
+            let (root, page) = match keyed {
+                true => (
+                    "main navigationKey=`${top(nav).id}`",
+                    "column navigationKey=`${e.id}`",
+                ),
+                false => ("main", "column"),
+            };
             let source = format!(
                 r#"routes nav:
   home "/" render=build
@@ -467,9 +478,9 @@ fn the_notfound_refusal_says_whether_the_compiler_wrote_the_route() {
 {notfound}
 component App:
   view:
-    main navigationKey=`${{top(nav).id}}`:
+    {root}:
       for e in stack(nav) key=e.id:
-        column navigationKey=`${{e.id}}`:
+        {page}:
           text "Home"
 "#
             );
@@ -480,6 +491,11 @@ component App:
                     r#"{"app":{"id":"dev.exact.test","name":"Test"},"web":{"url_states":["/"],"snapshots":{}}}"#,
                 )
                 .unwrap();
+            }
+            // The compiler adds the route to a view with keyed pages alone.
+            if pattern == item && (keyed || notfound.is_empty()) {
+                crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+                continue;
             }
             let error = refused(&request, "notfound");
             assert_eq!(error.message, message, "{source}");
@@ -584,11 +600,42 @@ component Far:
         let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
         let home = std::str::from_utf8(&site.files["index.html"]).unwrap();
         assert!(home.contains("Count 0"), "{home}");
-        if !action.is_empty() {
-            assert!(home.contains("[data-route-pane]{"), "{home}");
-            let far = std::str::from_utf8(&site.files["far/index.html"]).unwrap();
-            assert_eq!(far.matches("data-route-pane inert").count(), 1, "{far}");
-        }
+        assert!(home.contains("[data-route-pane]{"), "{home}");
+        let far = std::str::from_utf8(&site.files["far/index.html"]).unwrap();
+        // Nothing moves the static page of the last case, so it holds no page below.
+        let below = usize::from(!action.is_empty());
+        assert_eq!(far.matches("data-route-pane inert").count(), below, "{far}");
+        assert_eq!(far.matches("Count 0").count(), below, "{far}");
+    }
+}
+
+/// Built routes cannot share a client shell, and a release that runs no session ignores the setting.
+/// Its development build is published too.
+#[test]
+fn a_client_shell_beside_built_routes_publishes_alike_in_both_modes() {
+    let (_temp, mut request) = crate::regressions_tests::fixture(
+        r#"routes nav:
+  home "/" Home render=build:
+    far "/far" Far render=build
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  view:
+    link "Far" href=path("far")
+component Far:
+  view:
+    text "Far"
+"#,
+    );
+    let manifest =
+        r#"{"app":{"id":"dev.exact.test","name":"Test"},"web_routes":{"client_shell":true}}"#;
+    fs::write(request.app.join("app.json"), manifest).unwrap();
+    for development in [false, true] {
+        request.development = development;
+        let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{development}: {e:?}"));
+        assert!(site.files.contains_key("far/index.html"), "{development}");
     }
 }
 

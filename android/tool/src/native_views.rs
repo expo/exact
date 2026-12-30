@@ -1,6 +1,10 @@
 //! Link app-owned Android providers from the resolved plan (LLP 1172.008.003 D2–D3).
 //! Kotlin checks the generated references against isolated provider sources.
 mod account;
+mod providers;
+use providers::{
+    clipboard_sources, google_client, granted, passkey_sources, permitted, retain_reached,
+};
 pub(crate) mod activities;
 pub(crate) mod car;
 use crate::Result;
@@ -17,6 +21,7 @@ use exact_pkg_location as location;
 use exact_pkg_notifications as notifications;
 use exact_pkg_passkeys as passkeys;
 use exact_pkg_photos as photos;
+use exact_pkg_sign_in as sign_in;
 use library::Library;
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
@@ -317,139 +322,6 @@ fn needs_window_extensions(plan: &exact_plan::Plan) -> bool {
     false
 }
 
-/// The schema of a standard provider that asks for a permission.
-fn permitted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSchema, String)> {
-    let (schema, mut permission) = granted(plan, id, root)?;
-    let permission = permission
-        .pop()
-        .ok_or_else(|| format!("Missing permission declaration in {id}"))?;
-    Ok((schema, permission))
-}
-
-/// `writeImage` opens a file as the host's `image` does. The app's Kotlin module cannot see the
-/// host's internal class, so it compiles the same file in the package's own name.
-fn clipboard_sources(schema: &ModuleSchema) -> Vec<(&'static str, Cow<'static, str>)> {
-    let mut sources: Vec<_> = clipboard::android_sources(schema)
-        .into_iter()
-        .map(|(name, source)| (name, Cow::Borrowed(source)))
-        .collect();
-    if schema
-        .operations
-        .iter()
-        .any(|op| op.name == clipboard::WRITE_IMAGE)
-    {
-        let files = include_str!("../../hybrid/app/src/main/java/exact/android/images/AppFiles.kt");
-        let package = format!("package {}", clipboard::KOTLIN_PACKAGE);
-        let files = files.replacen("package exact.android.images", &package, 1);
-        sources.push(("ClipboardFiles.kt", files.into()));
-    }
-    sources
-}
-
-/// Drops the types that no linked slice uses.
-fn retain_reached(schema: &mut ModuleSchema) {
-    let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
-    let types = exact_module_schema::codegen::reachable_types(schema, &slices);
-    let shapes = types.shapes.into_iter().cloned().collect();
-    schema.enums = types.enums.into_iter().cloned().collect();
-    schema.shapes = shapes;
-}
-
-/// The schema of a standard provider and the permissions that the linked calls ask for. The app
-/// must grant its capabilities and explain the requests.
-fn granted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSchema, Vec<String>)> {
-    let mut schema = match local::provider_interface(id) {
-        app_icon::ID => local::app_icon_provider(plan, id),
-        clipboard::PACKAGE_ID => {
-            local::clipboard_provider(plan, id, clipboard::schema(), Target::Android)
-        }
-        contacts::PACKAGE_ID => local::contacts_provider(plan, id, contacts::schema()),
-        device::PACKAGE_ID => local::device_provider(plan, id, device::schema()),
-        local_auth::PACKAGE_ID => local::local_auth_provider(plan, id, local_auth::schema()),
-        local_network::PACKAGE_ID => {
-            local::local_network_provider(plan, id, local_network::schema())
-        }
-        bluetooth::PACKAGE_ID => bluetooth::linked(plan, id),
-        location::PACKAGE_ID => local::location_provider(plan, id, location::schema()),
-        notifications::PACKAGE_ID => local::reminder_provider(plan, id, notifications::schema()),
-        passkeys::PACKAGE_ID => local::passkeys_provider(plan, id, passkeys::schema()),
-        photos::PACKAGE_ID => local::photos_provider(plan, id, photos::schema()),
-        scanner::ID => local::scanner::linked(plan),
-        language_model::ID => local::language_model::linked(plan, id),
-        _ => {
-            exact_core_plan::native_tables::reads_audio_level(plan, local::reads_level)?;
-            local::recording_schema(plan, id, exact_pkg_media::schema(), Target::Android)
-        }
-    }?;
-    let config = crate::hybrid_verify::app_config(root)?;
-    let contributions = schema.slices.iter().flat_map(|slice| &slice.contributions);
-    let mut permissions: Vec<String> = Vec::new();
-    for entry in contributions {
-        if let BundleContribution::AndroidPermission { name } = entry {
-            if !contract::Manifest::requires_android_permission(&config, &schema.package_id, name) {
-                continue;
-            }
-            // The location provider asks only for the first of its two.
-            if permissions.is_empty()
-                || matches!(
-                    schema.package_id.as_str(),
-                    local::media::PACKAGE_ID | bluetooth::PACKAGE_ID
-                ) && !permissions.contains(name)
-            {
-                permissions.push(name.clone());
-            }
-        }
-    }
-    for grant in schema.slices.iter().flat_map(|slice| &slice.grants) {
-        if let exact_module_schema::GrantSpec::Capability { name } = grant {
-            reject_if!(!local::approves(&config, name) =>
-                "Add {name} to app.json grants for {id}");
-        }
-    }
-    for permission in &permissions {
-        reject_if!(!config["permissions"][permission].as_str().is_some_and(|v| !v.trim().is_empty()) =>
-            "Explain {permission} in app.json permissions for {id}");
-    }
-    // The app call codec represents optional fields as option values.
-    let results = schema.shapes.iter_mut().flat_map(|shape| &mut shape.fields);
-    let arguments = schema.operations.iter_mut().flat_map(|op| &mut op.args);
-    for field in results.chain(arguments) {
-        if field.optional && !matches!(field.ty, TypeRef::Option { .. }) {
-            field.ty = TypeRef::Option {
-                inner: Box::new(field.ty.clone()),
-            };
-        }
-        field.optional = false;
-    }
-    Ok((schema, permissions))
-}
-
-fn passkey_sources(schema: &ModuleSchema) -> Result<BTreeMap<&str, &'static str>> {
-    let mut sources = BTreeMap::new();
-    for slice in &schema.slices {
-        let paths = slice
-            .adapter_sources(Target::Android)
-            .ok_or("Missing Android passkey sources")?;
-        for path in paths {
-            let name = path
-                .strip_prefix("android/")
-                .ok_or("Expected an Android source")?;
-            let source = match name {
-                "Details.kt" => passkeys::ANDROID_DETAILS,
-                "Request.kt" => passkeys::ANDROID_REQUEST,
-                "Passkeys.kt" => passkeys::ANDROID_SOURCE,
-                "Immediate.kt" => passkeys::ANDROID_IMMEDIATE,
-                "Standard.kt" => passkeys::ANDROID_STANDARD,
-                "Capabilities.kt" => passkeys::ANDROID_CAPABILITIES,
-                "Support.kt" => passkeys::ANDROID_SUPPORT,
-                _ => return Err(format!("Unknown passkey source {path}")),
-            };
-            sources.insert(name, source);
-        }
-    }
-    Ok(sources)
-}
-
 /// What the release record of an APK with this plan holds, for `exact module inspect`.
 pub fn inspect(app: &Path, plan: &exact_plan::Plan) -> Result<local::Release> {
     match push::release(app, plan)? {
@@ -464,6 +336,12 @@ fn launches(app: &Path, schema: &ModuleSchema, library: Option<&Library>) -> Res
     reject_if!(launches && library.is_some() =>
         "{} requires {}, which needs a provider written in Kotlin", schema.package_id, local::LAUNCH);
     Ok(launches)
+}
+
+/// Whether Android can reach a view of this package. An app's own module needs no Kotlin for the
+/// views that the app shows only on other platforms.
+pub(crate) fn shows_views(plan: &exact_plan::Plan, id: &str) -> bool {
+    !local::app_owned(id) || plan.views.iter().any(|v| plan.str(v.package) == id)
 }
 
 /// Inspect selected modules without running Gradle or publishing provider files.
@@ -497,6 +375,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         | notifications::PACKAGE_ID
         | passkeys::PACKAGE_ID
         | photos::PACKAGE_ID
+        | sign_in::PACKAGE_ID
         | language_model::ID
         | scanner::ID = local::provider_interface(id)
         {
@@ -555,14 +434,25 @@ pub fn stage_hybrid(
     stage_or_check(plan, app, Some(out), module, false)
 }
 
-/// Without an output directory, check whether the resource linker can build the
-/// manifest on its own. It can set supportsRtl but cannot generate providers.
 pub(crate) fn stage_or_check(
     plan: &exact_plan::Plan,
     app: &Path,
     out: Option<&Path>,
     module: Option<&[u8]>,
     offline: bool,
+) -> Result<(usize, u32)> {
+    stage_or_check_with_cleartext(plan, app, out, module, offline, false)
+}
+
+/// Without an output directory, check whether the resource linker can build the
+/// manifest on its own. It can set supportsRtl but cannot generate providers.
+pub(crate) fn stage_or_check_with_cleartext(
+    plan: &exact_plan::Plan,
+    app: &Path,
+    out: Option<&Path>,
+    module: Option<&[u8]>,
+    offline: bool,
+    allow_cleartext: bool,
 ) -> Result<(usize, u32)> {
     let config = crate::hybrid_verify::app_config(app)?;
     let icons = app_icon::read(app, &config)?;
@@ -594,10 +484,13 @@ pub(crate) fn stage_or_check(
     let tabs = webkit::used(plan);
     // An app that calls nothing in its `app.ts` ships without the bytecode.
     let module = module.filter(|_| exact_core_plan::has_app_sources(plan));
+    let app_code_present = crate::app_code::present(app);
+    let app_code_sends = crate::app_code::sends_http(app, &config);
     if offline {
-        network::check_offline(plan, module)?;
+        network::check_offline_with_app_code(plan, module, app_code_present, app_code_sends)?;
     }
-    let plain_http = network::sends(module)?;
+    let plain_http =
+        network::sends(module)? || (!allow_cleartext && crate::app_code::plain_http(app, &config)?);
     let picture = exact_core_plan::native_tables::drives_picture(plan);
     let rtl = out.is_some() && crate::hybrid_verify::rtl_locale(plan);
     let car = car::declared(app, &config)?;
@@ -691,7 +584,18 @@ pub(crate) fn stage_or_check(
             let mut plain = schema.clone();
             plain.slices.retain(|slice| slice.name != device::CORE);
             plain.operations.retain(|op| op.slice != device::CORE);
-            plain.streams.clear();
+            // Android only records exits of previous processes. The initial
+            // list is the final answer for the lifetime of this process.
+            for stream in plain.streams.drain(..).filter(|s| s.slice == device::EXITS) {
+                plain
+                    .operations
+                    .push(exact_module_schema::OperationDecl::reading(
+                        &stream.name,
+                        &stream.slice,
+                        stream.args,
+                        stream.item,
+                    ));
+            }
             if !plain.slices.is_empty() {
                 let slices: Vec<_> = plain.slices.iter().map(|s| s.name.as_str()).collect();
                 let types = exact_module_schema::codegen::reachable_types(&schema, &slices);
@@ -766,12 +670,7 @@ pub(crate) fn stage_or_check(
             };
             let mut channels = channels::stage(&root, dir, settings)?;
             if pushes {
-                push::sources(
-                    dir,
-                    &channels,
-                    !schema.streams.is_empty(),
-                    config["quiet_push_when_shown"] == true,
-                )?;
+                push::sources(dir, &channels, !schema.streams.is_empty(), &config)?;
                 channels = format!("{}.pushChannels", notifications::KOTLIN_PACKAGE);
             }
             if push::waits(plan) {
@@ -950,6 +849,13 @@ pub(crate) fn stage_or_check(
                 sources += 1;
             }
             (schema, package.into(), Vec::new())
+        } else if local::provider_interface(id) == sign_in::PACKAGE_ID {
+            let (mut schema, _) = granted(plan, id, &root)?;
+            retain_reached(&mut schema);
+            write(dir, "GoogleSignIn.kt", sign_in::ANDROID_SOURCE)?;
+            write(dir, "GoogleClient.kt", google_client(&config)?)?;
+            sources += 2;
+            (schema, sign_in::KOTLIN_PACKAGE.into(), Vec::new())
         } else if id == local::SCANNER_PROVIDER {
             // The view and the calls are two extensions of the package.
             if std::mem::replace(&mut scanned, true) {
@@ -1017,14 +923,15 @@ pub(crate) fn stage_or_check(
             schema.package_id != bluetooth::PACKAGE_ID
                 || !bluetooth::LEGACY.contains(&name.as_str())
         }));
-        for view in &schema.views {
+        let shown = shows_views(plan, id);
+        for view in schema.views.iter().filter(|_| shown) {
             let tag = local::view_tag(id, &view.name);
             views.push_str(&format!(
                 "            \"{tag}\" to ExactNativeFactory.bind(m{idx}, \"{}\"),\n",
                 view.name
             ));
         }
-        if !schema.views.is_empty() {
+        if shown && !schema.views.is_empty() {
             providers.push_str(&format!(
                 "        private val m{idx} = lazy<ExactModule> {{ {pkg}.exactModule(context) }}\n"
             ));
@@ -1047,10 +954,8 @@ pub(crate) fn stage_or_check(
         }
     }
     // Link after the app's modules so none can use a standard package's approvals.
-    let model = language_model::provider(plan).is_some();
-    if model {
-        language_model::link(&mut libraries, &root, plan, dir, min_sdk)?;
-    } else {
+    let shared = language_model::link_shared(&mut libraries, &root, plan, dir, min_sdk)?;
+    if !shared {
         if pushes {
             push::link(&mut libraries, plan, dir, min_sdk)?;
         }
@@ -1072,7 +977,12 @@ pub(crate) fn stage_or_check(
         }
     }
     if push::waits(plan) {
-        push::link_alarms(&mut libraries, dir, min_sdk)?;
+        let manifest = notifications::ANDROID_ALARMS_MANIFEST;
+        push::link_receiver(&mut libraries, manifest, dir, min_sdk)?;
+    }
+    if pushes && config.get("notification_actions").is_some() {
+        let manifest = notifications::ANDROID_ANSWERS_MANIFEST;
+        push::link_receiver(&mut libraries, manifest, dir, min_sdk)?;
     }
     if sharing::used(plan) {
         libraries.declare(sharing::provider());
@@ -1091,7 +1001,7 @@ pub(crate) fn stage_or_check(
     if scanner::used(plan) {
         scanner::link(&mut libraries, dir, min_sdk)?;
     }
-    if !model && maps::used(plan) {
+    if !shared && maps::used(plan) {
         maps::link(&mut libraries, dir, min_sdk)?;
     }
     if let Some(car) = &car {

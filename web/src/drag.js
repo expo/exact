@@ -12,7 +12,11 @@ function dragTo(event, at, taker) {
     drops ||= n._drag.drop;/*}accept*/
   }
   dragOver = drops ? path : [];
-  const send = (n, type) => n._drag[type]?.(/*record{*/readDrop(event, n)/*}else{*/{target: n, stopPropagation() {}}/*}record*/);
+  const send = (n, type) => n._drag[type]?.(
+    /*cancel{*/{preventDefault: () => event.preventDefault(), .../*}else{*//*}cancel*/
+    /*record{*/readDrop(event, n)/*}else{*/{target: n, stopPropagation() {}}/*}record*/
+    /*cancel{*/}/*}else{*//*}cancel*/
+  );
   for (const n of past) if (n !== taker && !dragOver.includes(n)) send(n, 'dragleave');
   for (const n of [...dragOver].reverse()) if (!past.includes(n)) send(n, 'dragenter');
 }

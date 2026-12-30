@@ -5,7 +5,7 @@
 
 static jint open_calls;
 static jboolean default_game;
-static char lifecycle_calls[128];
+static char lifecycle_calls[512];
 static jlong worker_launch_handle;
 static jboolean resumed;
 static jboolean window_focused;
@@ -126,6 +126,11 @@ JNIEXPORT jboolean JNICALL Java_dev_exact_shell_ExactSurfaceActivity_nativeKey(
         JNIEnv *env, jclass type, jlong handle, jobject event) {
     key_calls++;
     return focused(handle) && event != NULL ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_dev_exact_shell_ExactSurfaceActivity_nativeShake(
+        JNIEnv *env, jclass type, jlong handle) {
+    lifecycle("shake", handle);
 }
 
 JNIEXPORT jint JNICALL Java_dev_exact_shell_ActivityStatusTest_keyCalls(
@@ -265,4 +270,40 @@ JNIEXPORT jlong JNICALL Java_dev_exact_shell_ExactWorldSurface_nativeDestroy(
 
 JNIEXPORT jstring JNICALL Java_dev_exact_shell_WorldInputTest_calls(JNIEnv *env, jclass type) {
     return (*env)->NewStringUTF(env, lifecycle_calls);
+}
+
+JNIEXPORT void JNICALL Java_dev_exact_shell_ExactWorldSurface_nativeResume(
+        JNIEnv *env, jclass type, jlong handle) {
+    lifecycle("resume", handle);
+}
+
+JNIEXPORT void JNICALL Java_dev_exact_shell_ExactWorldSurface_nativePause(
+        JNIEnv *env, jclass type, jlong handle) {
+    lifecycle("pause", handle);
+}
+
+JNIEXPORT void JNICALL Java_dev_exact_shell_ExactWorldSurface_nativeWindowFocus(
+        JNIEnv *env, jclass type, jlong handle, jboolean has_focus) {
+    lifecycle(has_focus ? "focus=true" : "focus=false", handle);
+}
+
+JNIEXPORT void JNICALL Java_dev_exact_shell_ExactWorldSurface_nativeShake(
+        JNIEnv *env, jclass type, jlong handle) {
+    lifecycle("shake", handle);
+}
+
+JNIEXPORT jstring JNICALL Java_dev_exact_shell_ShakeTest_calls(JNIEnv *env, jclass type) {
+    return (*env)->NewStringUTF(env, lifecycle_calls);
+}
+
+JNIEXPORT void JNICALL Java_dev_exact_shell_ShakeTest_wantShake(
+        JNIEnv *env, jclass type, jobject host, jboolean wanted) {
+    jclass host_type = (*env)->GetObjectClass(env, host);
+    jmethodID want = (*env)->GetMethodID(env, host_type, "onNativeShakeWanted", "(Z)V");
+    if (want != NULL) (*env)->CallVoidMethod(env, host, want, wanted);
+}
+
+JNIEXPORT void JNICALL Java_dev_exact_shell_ShakeTest_reportReady(
+        JNIEnv *env, jclass type, jobject host) {
+    report(env, host, NULL);
 }

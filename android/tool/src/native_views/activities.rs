@@ -70,6 +70,6 @@ pub(super) fn stage(root: &Path, dir: &Path) -> Result<()> {
     write(
         &table,
         "Declared.kt",
-        format!("package exact.android\n\ninternal val liveUpdates: List<LiveUpdate> = listOf(\n{rows})\n\ninternal fun liveUpdateIcon(context: android.content.Context): Int = {icon}\n"),
+        format!("@file:JvmName(\"DeclaredLiveUpdates\")\n\npackage exact.android\n\ninternal val liveUpdates: List<LiveUpdate> = listOf(\n{rows})\n\ninternal fun liveUpdateIcon(context: android.content.Context): Int = {icon}\n"),
     )
 }

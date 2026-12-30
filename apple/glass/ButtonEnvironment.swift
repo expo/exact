@@ -53,19 +53,28 @@ final class ButtonEnvironment {
   private var generation: UInt64 = 0
   private var observer: NSObjectProtocol?
 
+  typealias Capture = @MainActor (UITraitCollection, [String: UIImage]) -> SessionButtonSnapshot?
+  private let capture: Capture
+
+  private init(_ capture: @escaping Capture) {
+    self.capture = capture
+  }
+
   static func install(_ view: SessionView, _ raw: UnsafeMutableRawPointer, _ open: Bool) throws {
-    let environment = ButtonEnvironment()
-    guard environment.update(view, raw) == true else {
-      let refusal = stringBytes { exact_session_error(raw, $0) }
-      let fallback = "Could not capture native button measurements for this session"
-      throw NSError(domain: refusal.isEmpty ? fallback : refusal, code: 1)
-    }
-    objc_setAssociatedObject(view, key(), environment, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    environment.observer = NotificationCenter.default.addObserver(
-      forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: .main
-    ) { [weak view] _ in
-      MainActor.assumeIsolated {
-        if let view { refresh(view) }
+    if let capture = try buttonCapture(raw) {
+      let environment = ButtonEnvironment(capture)
+      guard environment.update(view, raw) == true else {
+        let refusal = stringBytes { exact_session_error(raw, $0) }
+        let fallback = "Could not capture native button measurements for this session"
+        throw NSError(domain: refusal.isEmpty ? fallback : refusal, code: 1)
+      }
+      objc_setAssociatedObject(view, key(), environment, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      environment.observer = NotificationCenter.default.addObserver(
+        forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: .main
+      ) { [weak view] _ in
+        MainActor.assumeIsolated {
+          if let view { refresh(view) }
+        }
       }
     }
     if open {
@@ -109,8 +118,7 @@ final class ButtonEnvironment {
       symbols[role] = image
     }
     guard
-      let snapshot = SessionButtonSnapshot(
-        faces: admittedButtons, traits: traits, symbols: symbols),
+      let snapshot = capture(traits, symbols),
       publishButtonMetrics(
         raw, generation + 1, Unmanaged.passRetained(snapshot).toOpaque(), measureButton,
         measureSymbol, releaseButtons)

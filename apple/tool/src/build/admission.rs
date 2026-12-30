@@ -1,5 +1,6 @@
 //! Compile an app's plan for a build and refuse what the chosen product cannot do.
 use super::*;
+use crate::admit::Unlinked;
 use contract::SourceMap;
 use exact_plan::Plan;
 
@@ -20,7 +21,8 @@ pub(super) struct Request<'a> {
     pub(super) shared_host: bool,
     pub(super) resident: Option<(&'a str, &'a Path, &'a prebuilt::Recipe)>,
     pub(super) selected_canvas: Option<&'a canvas::CanvasProduct>,
-    pub(super) app_worlds: &'a BTreeMap<String, String>,
+    pub(super) app_worlds: &'a mut BTreeMap<String, String>,
+    pub(super) given: &'a mut GivenToSurfaces,
 }
 
 pub(super) struct Admitted {
@@ -29,13 +31,13 @@ pub(super) struct Admitted {
     pub(super) origin: Option<origin::Origin>,
     pub(super) haptics: haptics::Patterns,
     pub(super) app_bytecode: Option<Vec<u8>>,
-    pub(super) share_code: Option<share_target::ShareCode>,
+    pub(super) share_handler: Option<Box<share_target::Handler>>,
     pub(super) app_canvas: selection::CanvasSelection,
 }
 
 pub(super) fn admit(
     own: &mut core_product::Selected,
-    action: &BuildAction<'_>,
+    action: &mut BuildAction<'_>,
     request: Request<'_>,
 ) -> Result<Admitted> {
     let Request {
@@ -50,6 +52,7 @@ pub(super) fn admit(
         resident,
         selected_canvas,
         app_worlds,
+        given,
     } = request;
     let Options {
         development,
@@ -60,8 +63,17 @@ pub(super) fn admit(
     let mut origin = None;
     let mut haptics = haptics::Patterns::default();
     let mut app_bytecode = None;
-    let mut share_code = None;
-    let compiled = if reference {
+    let mut share_handler = None;
+    let compiled = if let BuildAction::Embed { compiled, .. } = action {
+        let compiled = *compiled.take().expect("one admission per build");
+        let fix = build_fix(platform);
+        (own.config.uikit.bar_menus, own.packages) =
+            crate::admit::check_product(&compiled, app_dir, false, false, None, Vec::new(), &fix)?;
+        own.configure_plan_providers(&compiled.0, &manifest.json, (false, false, false))?;
+        let bytes = compiled.0.encode();
+        let vectors = own.vector_data(&compiled.0, false, false)?;
+        Some((compiled, bytes, vectors))
+    } else if reference {
         reject_if!(manifest.json.get("controls").is_some() =>
             Failure::check("Remove controls from the reference app or build a standalone app."));
         reject_if!(manifest.json.get("share_target").is_some() =>
@@ -93,6 +105,15 @@ pub(super) fn admit(
             own.config.uikit.widget_values &= origin.account.is_none();
             origin.archive.widget_values = own.config.uikit.widget_values;
         }
+        *given = given_to_surfaces(&compiled.0, &compiled.1);
+        given
+            .read_shaders(
+                &compiled.0,
+                app_dir,
+                origin.is_none() && !shared_host && selected_canvas.is_none(),
+            )
+            .map_err(Failure::check)?;
+        app_worlds.extend(given.shaders.rows());
         let shares = !shared_host
             && selected_canvas.is_none()
             && app_worlds.is_empty()
@@ -129,6 +150,11 @@ pub(super) fn admit(
             compiled.0.encode()
         };
         if !shared_host {
+            let has_canvas = selected_canvas.is_some()
+                || !app_worlds.is_empty()
+                || selection::app_drawers_requested(&compiled.0, app_dir, compile_only);
+            app_code::check_ios(app_dir, manifest, origin.is_some(), has_canvas)
+                .map_err(|why| Failure::finding(why, &fix))?;
             own.config.queries = queries::ios(app_dir, manifest, &compiled.0, origin.is_some())
                 .map_err(|why| Failure::finding(why, &fix))?;
         }
@@ -148,8 +174,9 @@ pub(super) fn admit(
         widgets::check(manifest, &compiled.0, standalone && development).map_err(Failure::check)?;
         if resident.is_none() && (!compile_only || manifest.json.get("share_target").is_some()) {
             publication::check_extensions(app_dir, manifest, &compiled.0, shares)?;
-            share_code = share_target::handler(&manifest.json, &compiled.1, true, development)
-                .map_err(Failure::check)?;
+            share_handler = share_target::handler(&manifest.json, &compiled.1)
+                .map_err(Failure::check)?
+                .map(Box::new);
         }
         let has_world = !app_worlds.is_empty();
         reject_if!(has_world && resident.is_some() =>
@@ -217,12 +244,17 @@ pub(super) fn admit(
             ));
         }
         let check = ["exact", "check", "ios", &source.to_string_lossy()];
+        let session = match &origin {
+            Some(origin) if origin.account.is_some() => Some(Unlinked::AccountCollection),
+            Some(_) => Some(Unlinked::Collection),
+            None => has_canvas.then_some(Unlinked::Drawers),
+        };
         (own.config.uikit.bar_menus, own.packages) = crate::admit::check_product(
             &compiled,
             app_dir,
             has_canvas,
             has_world,
-            (origin.is_none() && has_canvas).then_some(manifest),
+            session.map(|session| (manifest, session)),
             refusals,
             &check,
         )?;
@@ -267,7 +299,7 @@ pub(super) fn admit(
         origin,
         haptics,
         app_bytecode,
-        share_code,
+        share_handler,
         app_canvas,
     })
 }

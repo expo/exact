@@ -409,6 +409,47 @@ fn a_measured_card_leaves_no_rows_to_its_layout() {
     assert!(asked[2] < asked[1] / 2, "{asked:?}");
 }
 
+/// A grid that the general solver lays out. It measures the first card, whose first item is the
+/// text 3 and whose others hold a text each, and then lays it out as tall as the other card.
+#[cfg(debug_assertions)]
+fn card_in_a_taller_row(others: usize) -> Node {
+    let words = |n| text(style(Display::Block), n);
+    let mut last = style(Display::Block);
+    last.min_size[1] = LengthValue::Keyword(SizeKeyword::MinContent);
+    let mut cards = grid(Display::Grid, 2);
+    cards.grid.columns = vec![GridTrackSize::Length(px(150.)); 2];
+    let mut card = flex(FlexDirection::Column);
+    card.size[1] = LengthValue::Percent(1.);
+    let mut items = vec![words(1)];
+    items.resize(1 + others, block(vec![words(2)]));
+    block(vec![node(
+        cards,
+        vec![node(card, items), words(90), text(last, 1)],
+    )])
+}
+
+/// After an edit in one item, an edit in another stays in that one.
+#[cfg(debug_assertions)]
+#[test]
+fn an_edit_stays_in_an_item_of_a_card_that_was_measured_again() {
+    let edits = [Edit::Text(3, 30), Edit::Text(5, 1)];
+    assert_fresh(card_in_a_taller_row(1), &edits);
+    let asked = QUESTIONS.take();
+    assert!(asked[1] > 0 && asked[2] == 0, "{asked:?}");
+}
+
+/// No edit reads what the card asked of its other items before the next resize replaces it.
+#[cfg(debug_assertions)]
+#[test]
+fn a_card_measured_again_records_less_where_edits_and_resizes_take_turns() {
+    let width = |w| Edit::Style(0, sized(px(w), LengthValue::Auto));
+    let words = |n| Edit::Text(3, n);
+    let edits = [words(30), width(400.), words(4), width(410.), words(30)];
+    assert_fresh(card_in_a_taller_row(8), &edits);
+    let asked = QUESTIONS.take();
+    assert!(asked[5] + 8 <= asked[3], "{asked:?}");
+}
+
 /// A box of its card's full height is as tall as its text where the card is measured, and as the
 /// row where it is laid out. It holds what both asked, so the row follows the text.
 #[test]
@@ -423,4 +464,21 @@ fn a_row_follows_the_text_of_a_box_of_full_height() {
     let card = block(vec![node(full, vec![words(9)])]);
     let page = block(vec![node(cards, vec![card, words(1), text(last, 1)])]);
     assert_fresh(page, &[Edit::Text(4, 30), Edit::Text(4, 2)]);
+}
+
+#[test]
+fn texts_that_change_in_the_first_and_last_row_leave_the_other_rows_alone() {
+    let rows = 20;
+    let mut list = grid(Display::Grid, 3);
+    list.grid.rows = vec![GridTrackSize::Length(px(50.)); rows];
+    let mut start = style(Display::Block);
+    start.grid_item.align_self = GridAlignment::Standard(AlignSelf::Start);
+    let words = |n: i32| text(style(Display::Block), -n);
+    let row = || [node(start.clone(), vec![words(5)]), words(1), words(1)];
+    let items: Vec<_> = (0..rows).flat_map(|_| row()).collect();
+    let (first, last) = (3, 4 * rows - 1);
+    let edits = [1, 5, 2]
+        .map(|words| Edit::AtOnce(vec![Edit::Text(first, -words), Edit::Text(last, -words)]));
+    let [work, _] = assert_fresh(block(vec![node(list, items)]), &edits);
+    assert!(work[1..].iter().all(|&work| work <= 40), "{work:?}");
 }

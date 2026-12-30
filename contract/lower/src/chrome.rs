@@ -157,7 +157,7 @@ fn wire_route_chrome(
                 ..
             } => {
                 if let Some(ev) = entry_var {
-                    if let Some(route_name) = match_route_arm(cond) {
+                    if let Some(route_name) = routes::route_arm_match(cond, ev) {
                         if let Some(&decl) = route_chrome.get(&route_name) {
                             attach_route_chrome(then, ev, decl, errors);
                         }
@@ -173,17 +173,6 @@ fn wire_route_chrome(
             }
         }
     }
-}
-
-/// Match `@e.name == "<route>"` even when conjoined with a guard (e.g. `&& !@route_hold`).
-fn match_route_arm(cond: &Expr) -> Option<String> {
-    if let Some(r) = routes::route_arm_match(cond) {
-        return Some(r);
-    }
-    if let Expr::Binary(BinOp::And, l, r, _) = cond {
-        return match_route_arm(l).or_else(|| match_route_arm(r));
-    }
-    None
 }
 
 fn attach_route_chrome(

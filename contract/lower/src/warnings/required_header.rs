@@ -122,7 +122,7 @@ impl Spot {
 fn bar_preference(a: &Attr) -> bool {
     matches!(a.name.as_str(), AXIS | PRIORITY)
         || a.name == "toolbarPlacement"
-            && matches!(&a.value, contract_syntax::Expr::Str(word, _) if matches!(word.as_str(), "pinned-trailing" | "overflow"))
+            && matches!(&a.value, contract_syntax::Expr::Str(word, _) if matches!(word.as_str(), "pinned-trailing" | "overflow" | "menu" | "title"))
 }
 
 const PRIORITY: &str = "-exact-visibility-priority";
@@ -163,6 +163,38 @@ impl Check<'_> {
         for attr in attrs.iter().filter(|a| bar_preference(a)) {
             let name = &attr.name;
             let placement = name == "toolbarPlacement";
+            if placement && literal(attrs, "toolbarPlacement") == Some("menu") {
+                let styled = super::styled_attrs(tag, attrs, self.styles);
+                let attrs = styled.as_deref().unwrap_or(attrs);
+                if parent != Items::Header || tag != "row"
+                    || literal(attrs, "role") != Some("group")
+                    || !literal(attrs, "aria-label").is_some_and(|s| !s.trim().is_empty())
+                    || ["display","flex-direction"].iter().any(|name| computed(attrs,name))
+                    || literal(attrs,"display").is_some_and(|v|v!="flex")
+                    || literal(attrs,"flex-direction").is_some_and(|v|v!="row")
+                    || !header_bar::group(node, self.styles)
+                    || children.is_empty()
+                    || !children.iter().all(|child| matches!(child, Node::Element { tag, attrs, .. }
+                        if tag == "button" && !has(attrs, "toolbarPlacement") && header_bar::action(child, self.styles)))
+                {
+                    self.out.push(LowerError {
+                        id: "lower-route-bar",
+                        message: r#"Use toolbarPlacement="menu" on a row role="group" with a nonempty aria-label and action buttons in the route's first native header. Elsewhere use a button that opens a menu."#.into(),
+                        span: attr.span,
+                    });
+                }
+                continue;
+            }
+            if placement && literal(attrs, name) == Some("title") {
+                if parent != Items::Header {
+                    self.out.push(LowerError {
+                        id: "lower-route-bar",
+                        message: r#"Use toolbarPlacement="title" as the only heading in the route's first native header, or put the input in the page without toolbarPlacement."#.into(),
+                        span: attr.span,
+                    });
+                }
+                continue;
+            }
             if parent == Items::None
                 || placement && parent != Items::Header
                 || !header_bar::action(node, self.styles)
@@ -178,6 +210,13 @@ impl Check<'_> {
         }
         if self.routed && tag == "header" && bar(node, attrs, children, route, self.styles).is_ok()
         {
+            if header_bar::title_conflict(node, self.styles) {
+                self.out.push(LowerError {
+                    id: "lower-route-bar",
+                    message: r#"The input with toolbarPlacement="title" and the row with role="tablist" both need the navigation title. Move the tab list below the header."#.into(),
+                    span: node.span(),
+                });
+            }
             return Items::Header;
         }
         if self.routed
@@ -303,6 +342,12 @@ fn bar(
     }
     if suppressed(attrs, styles) {
         return refuse("it can be hidden, or it draws itself with `appearance`");
+    }
+    if let Some(span) = header_bar::page_select(children, styles) {
+        return Err((
+            span,
+            "a select with `optgroup` or `multiple` belongs below the header".into(),
+        ));
     }
     match routeless_header::headings(children, styles) {
         Some(1) => Ok(()),

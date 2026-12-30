@@ -413,7 +413,7 @@ fn a_rust_provider_answers_calls_and_streams() {
         Target::Ios,
     );
     let api = api.unwrap();
-    assert!(api.contains("use super::module::{Fields, Json, Service};"));
+    assert!(api.contains("use super::module::{Fields as _Fields, Json, Service};"));
     assert!(api.contains(r#""decode" => &["bold", "text"],"#));
     assert!(api.contains("pub trait Operations"));
     assert!(api.contains("fn decode(") && api.contains("fn last("));
@@ -485,7 +485,7 @@ fn a_rust_provider_answers_calls_and_streams() {
     let lists = "  async decode(texts: string[], at: number?) -> string\n";
     let error = generate(codes, Target::Web).unwrap_err();
     assert!(error.contains("web refuses `stream codes`"), "{error}");
-    for target in [Target::Linux, Target::Windows, Target::Web] {
+    for target in [Target::Linux, Target::Windows, Target::Macos, Target::Web] {
         let api = generate(lists, target).unwrap();
         assert!(api.contains("pub texts: Vec<String>,") && api.contains("pub at: Option<f64>,"));
     }
@@ -789,10 +789,10 @@ module:
 fn rust_compiles_prelude_choices_and_a_provider_without_arguments() {
     let source = "enum Option = \"some\" | \"none\"
 enum From = \"here\" | \"there\"
-type Chosen = { choice: Option, from: From }
+type Fields = { choice: Option, from: From }
 module:
   async choose(choice: Option, from: From) -> Option
-  async describe(choice: Option) -> Chosen
+  async describe(choice: Option) -> Fields
 ";
     let app = App::new();
     let api =
@@ -804,8 +804,8 @@ module:
 pub struct Provider;
 impl Operations for Provider {
     fn choose(&mut self, _: &Context, args: ChooseArgs) -> Result<Option, String> { Ok(args.choice) }
-    fn describe(&mut self, _: &Context, args: DescribeArgs) -> Result<Chosen, String> {
-        Ok(Chosen { choice: args.choice, from: From::Here })
+    fn describe(&mut self, _: &Context, args: DescribeArgs) -> Result<Fields, String> {
+        Ok(Fields { choice: args.choice, from: From::Here })
     }
 }
 ",

@@ -65,11 +65,13 @@ impl SwiftHooks {
         core && self.text_styles
             && (self.row_recycle || button_metrics || animated)
             && !self.window_host
+            && !self.state_only_scene
             && !unsupported_hints
             && !self.field
             && !self.owner.view_geometry
             && !self.owner.scroll_geometry
             && !self.ibex_carrier
+            && !self.app_code
             && !self.rust_queries
             && !self.tier2_text
             && !self.worlds
@@ -142,10 +144,11 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
              }\n",
         );
     }
-    if hooks.image_cache_only {
+    if hooks.image_cache_only || hooks.image_fade {
+        out.push_str("func rowRasterNeedsImageView(_ view: SessionView, _ scene: Snapshot, _ id: UInt32) -> Bool {\n");
+        out.when(hooks.image_fade, "  let (name, fade) = imageStandIn(scene, id)\n  if !name.isEmpty || fade > 0 { return true }\n");
         out.push_str(
-            r#"func rowRasterNeedsImageView(_ view: SessionView, _ scene: Snapshot, _ id: UInt32) -> Bool {
-  let source: ExactSceneImageSource? = scene.row(id, .imagesource)
+            r#"  let source: ExactSceneImageSource? = scene.row(id, .imagesource)
   return cacheOnlyImage(source?.kind ?? 0) || cacheOnlyImage((view.views[id] as? SceneImageView)?.loadedKind ?? 0)
 }
 "#,
@@ -156,39 +159,39 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
         out.push_str(
             "func coordinateImageDecodedBudget(_ view: SessionView, limitBytes: Int) { view.imageLoader.setDecodedLimit(limitBytes) }\n\
              func trimImageDecodedCache(_ view: SessionView, to targetBytes: Int) { view.imageLoader.trimDecodedCache(to: targetBytes) }\n\
-             func rowRasterCachedAsset(_ view: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ generation: UInt32, _ rect: CGRect, _ scale: CGFloat) -> (CGImage, RowRasterImageContentMode, CGFloat, CGSize?)? {\n\
-             \x20 guard let src: ExactSceneImageSource = snapshot.row(id, .imagesource), src.kind == 0 || src.kind == 1 else { return nil }\n\
-             \x20 let name = stringBytes { exact_images_snapshot_source(snapshot.raw, id, $0) }\n\
-             \x20 guard !name.isEmpty, rect.width > 0, rect.height > 0 else { return nil }\n\
-             \x20 let style: ExactSceneImageStyle? = snapshot.row(id, .imagestyle)\n\
-             \x20 guard (style?.tint ?? 0) == 0 else { return nil }\n\
-             \x20 let fit = style?.fit ?? 0\n\
-             \x20 guard fit <= 3 else { return nil }\n\
-             \x20 let pixels = CGSize(width: max(1, ceil(rect.width * scale)), height: max(1, ceil(rect.height * scale)))\n\
+             func rowRasterCachedAsset(_ view: SessionView, _ asset: RowRasterPendingAsset) -> (CGImage, CGSize)? {\n\
              \x20 let loaded: LoadedImage?\n\
-             \x20 if src.kind == 1 {\n\
-             \x20   loaded = view.imageLoader.cachedAssetLoaded(named: name, pixels: pixels)\n\
-             \x20 } else if let url = URL(string: name), let scheme = url.scheme?.lowercased(), scheme == \"http\" || scheme == \"https\" {\n\
+             \x20 let (name, pixels, fit, scale) = (asset.name, asset.pixels, asset.fit, asset.scale)\n\
+             \x20 if asset.kind == 1 {\n\
+             \x20   loaded = view.imageLoader.cachedAssetLoaded(named: name, pixels: pixels, fit: fit)\n\
+             \x20 } else if let url = URL(string: name) {\n\
              \x20   loaded = view.imageLoader.cachedRemoteLoaded(url: url, pixels: pixels, fit: fit, scale: scale)\n\
-             \x20 } else {\n\
-             \x20   loaded = nil\n\
-             \x20 }\n\
+             \x20 } else { return nil }\n\
              \x20 guard let loaded, let cg = loaded.image.cgImage else { return nil }\n\
-             \x20 let mode: RowRasterImageContentMode = fit == 2 ? .aspectFit : (fit == 3 ? .aspectFill : .fill)\n\
-             \x20 let paint: ExactScenePaint? = snapshot.row(id, .paint)\n\
-             \x20 let r = paint.map { CGFloat(max(0, $0.top_left_x)) } ?? 0\n\
-             \x20 return (cg, mode, r, loaded.natural)\n\
+             \x20 return (cg, loaded.natural)\n\
              }\n\
-             func rowRasterReportNaturalSize(_ view: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ generation: UInt32, _ natural: CGSize) {\n\
-             \x20 guard let src: ExactSceneImageSource = snapshot.row(id, .imagesource) else { return }\n\
-             \x20 let name = stringBytes { exact_images_snapshot_source(snapshot.raw, id, $0) }\n\
-             \x20 guard !name.isEmpty else { return }\n\
-             \x20 view.reportNaturalImageSize(id: id, generation: generation, kind: src.kind, source: name, size: natural)\n\
+             func rowRasterReportNaturalSize(_ view: SessionView, _ asset: RowRasterPendingAsset, _ natural: CGSize) {\n\
+             \x20 view.reportNaturalImageSize(id: asset.nodeId, generation: asset.nodeGeneration, kind: asset.kind, source: asset.name, size: natural)\n\
+             }\n\
+             func rowRasterReportFailure(_ view: SessionView, _ asset: RowRasterPendingAsset, _ error: Error) {\n\
+             \x20 view.reportImageFailure(id: asset.nodeId, generation: asset.nodeGeneration, kind: asset.kind, source: asset.name)\n\
+             \x20 NSLog(\"Exact refused image: %@; check the source and response\", error.localizedDescription)\n\
+             }\n\
+             func rowRasterBackedOff(_ view: SessionView, _ asset: RowRasterPendingAsset) -> Bool {\n\
+             \x20 guard asset.kind == 0, let url = URL(string: asset.name) else { return false }\n\
+             \x20 return view.imageLoader.failureBackoff.remainingSeconds(for: url, now: ProcessInfo.processInfo.systemUptime) != nil\n\
              }\n\
              func rowRasterPendingAsset(_ view: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ generation: UInt32, _ rect: CGRect, _ scale: CGFloat) -> RowRasterPendingAsset? {\n\
              \x20 guard let src: ExactSceneImageSource = snapshot.row(id, .imagesource), src.kind == 0 || src.kind == 1 else { return nil }\n\
-             \x20 let style: ExactSceneImageStyle? = snapshot.row(id, .imagestyle)\n\
-             \x20 guard (style?.tint ?? 0) == 0 else { return nil }\n\
+             \x20 let style: ExactSceneImageStyle? = snapshot.row(id, .imagestyle)\n",
+        );
+        // A flat tile cannot follow the safe area or keep the live photo under a bar.
+        out.when(
+            hooks.image_edges,
+            "  guard (style?.extend ?? 0) == 0 else { return nil }\n",
+        );
+        out.push_str(
+            "  guard (style?.tint ?? 0) == 0 else { return nil }\n\
              \x20 let fit = style?.fit ?? 0\n\
              \x20 guard fit <= 3 else { return nil }\n\
              \x20 guard rect.width > 0, rect.height > 0 else { return nil }\n\
@@ -203,25 +206,15 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
              \x20 let r = paint.map { CGFloat(max(0, $0.top_left_x)) } ?? 0\n\
              \x20 return RowRasterPendingAsset(nodeId: id, nodeGeneration: generation, kind: src.kind, name: name, pixels: pixels, fit: fit, scale: scale, mode: mode, cornerRadius: r)\n\
              }\n\
-             func rowRasterWarmAsset(_ view: SessionView, _ asset: RowRasterPendingAsset, onScreen: Bool, _ done: @escaping (CGImage?) -> Void) -> (NSString, UUID)? {\n\
+             func rowRasterWarmAsset(_ view: SessionView, _ asset: RowRasterPendingAsset, onScreen: Bool, _ done: @escaping (RowRasterReply) -> Void) -> (NSString, UUID)? {\n\
              \x20 let priority: ImagePriority = onScreen ? .visible : .lookahead\n\
-             \x20 let finish: (Result<LoadedImage, Error>) -> Void = { [weak view] result in\n\
-             \x20   switch result {\n\
-             \x20   case .success(let loaded):\n\
-             \x20     view?.reportNaturalImageSize(id: asset.nodeId, generation: asset.nodeGeneration, kind: asset.kind, source: asset.name, size: loaded.natural)\n\
-             \x20     done(loaded.image.cgImage)\n\
-             \x20   case .failure(let error):\n\
-             \x20     let cancelled = (error as? URLError)?.code == .cancelled || (error as NSError).code == NSURLErrorCancelled\n\
-             \x20     if !cancelled {\n\
-             \x20       view?.reportImageFailure(id: asset.nodeId, generation: asset.nodeGeneration, kind: asset.kind, source: asset.name)\n\
-             \x20       NSLog(\"Exact refused image: %@; check the source and response\", error.localizedDescription)\n\
-             \x20     }\n\
-             \x20   }\n\
+             \x20 let finish: (Result<LoadedImage, Error>) -> Void = { result in\n\
+             \x20   done(result.map { ($0.image.cgImage, $0.natural) })\n\
              \x20 }\n\
              \x20 if asset.kind == 0, let url = URL(string: asset.name) {\n\
              \x20   return view.imageLoader.loadRemoteForRaster(url, pixels: asset.pixels, fit: asset.fit, scale: asset.scale, priority: priority, done: finish)\n\
              \x20 }\n\
-             \x20 return view.imageLoader.loadAsset(asset.name, pixels: asset.pixels, priority: priority, done: finish)\n\
+             \x20 return view.imageLoader.loadAsset(asset.name, pixels: asset.pixels, fit: asset.fit, priority: priority, done: finish)\n\
              }\n\
              func rowRasterUpdateAssetPriority(_ view: SessionView, _ key: NSString, _ ticket: UUID, onScreen: Bool) {\n\
              \x20 view.imageLoader.updateRemotePriorityForRaster(key, ticket, to: onScreen ? .visible : .lookahead)\n\
@@ -250,6 +243,14 @@ impl SwiftHooks {
     ) {
         return_if!(!self.gestures);
         sources.swift(true, "motion/GestureEvents");
+        sources.swift(
+            true,
+            if reloadable || exact_core_plan::pinches(plan) {
+                "motion/PinchFrames"
+            } else {
+                "motion/NoPinchFrames"
+            },
+        );
         if reloadable || exact_apple_stamp::gesture::needs_reorder(plan) {
             sources.group("motion", &["AppleReorder", "ReorderGesture"]);
             sources.swift(
@@ -278,13 +279,13 @@ impl SwiftHooks {
             sources.swift(self.native_views, "transform/TouchOwner");
             pan.companions(sources);
         }
+        let worker = self.ibex_carrier || self.rust_queries || self.app_code;
+        let queries = self.rust_queries || (self.app_code && !self.ibex_carrier);
         header.when(self.ibex_carrier, IBEX_CARRIER_C_HEADER);
-        header.when(self.ibex_carrier || self.rust_queries, APP_WORKER_HEADER);
-        sources.swift(
-            self.ibex_carrier || self.rust_queries,
-            "native-views/AppWorker",
-        );
-        sources.swift(self.rust_queries, "queries/Queries");
+        header.when(worker, APP_WORKER_HEADER);
+        header.when(self.app_code, super::super::app_code::HEADER);
+        sources.swift(worker, "native-views/AppWorker");
+        sources.swift(queries, "queries/Queries");
         sources.swift(self.ibex_carrier, "swift/IbexCarrier");
         header.when(self.secret_unlocks, "const void *exact_secret_begin(const void *, const uint8_t *, size_t, const void **);\n\
             bool exact_secret_set(const void *, const uint8_t *, size_t, const void *, void (*)(const void *), const void **);\n");
@@ -326,7 +327,7 @@ impl SwiftHooks {
 }
 
 /// Emit `Links.swift` for a list app with or without off-main row raster (`LLP 1238.000` D4).
-pub fn emit_row_raster_list_links(row_raster: bool) -> String {
+pub fn emit_row_raster_list_links(row_raster: bool, appearance: bool) -> String {
     let mut out = super::launch_hooks(false, false, false, false, false);
     out += "func appLinks(_ openAtCreation: Bool) -> UnsafeMutableRawPointer? { nil }\n";
     out += "func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool { true }\n";
@@ -334,6 +335,7 @@ pub fn emit_row_raster_list_links(row_raster: bool) -> String {
     let mut hooks = SwiftHooks {
         row_recycle: true,
         row_raster,
+        appearance,
         scroll: true,
         ..Default::default()
     };

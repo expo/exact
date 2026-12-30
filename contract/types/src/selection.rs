@@ -150,8 +150,16 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
 /// Whether `attr` can hand its action a `record` ([`event_record`]). A field's selection can
 /// come as a `TextRange`, which `commitTextRange` takes back (LLP 1258.001 D3.2).
 pub fn event_hands(attr: &str, record: &str) -> bool {
-    event_record(attr) == Some(record)
-        || record == exact_plan::TEXT_RANGE && matches!(attr, "fieldselection" | "selectionpress")
+    event_record(attr) == Some(record) || alternate_event_record(attr) == Some(record)
+}
+
+/// A second record that an action can request by type.
+pub fn alternate_event_record(attr: &str) -> Option<&'static str> {
+    match attr {
+        "hover" => Some("PointerEvent"),
+        "fieldselection" | "selectionpress" => Some(exact_plan::TEXT_RANGE),
+        _ => None,
+    }
 }
 
 pub(super) fn declare(file: &File, shapes: &mut Shapes) {
@@ -616,8 +624,17 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
     );
 }
 
-/// Whether a handler of `event` takes its record after `scalars` other values.
+/// Whether a handler of `event` takes its record after `scalars` other values. In an app where no
+/// action names that record, one that names the event's second record does not count.
 fn takes_record(file: &File, event: &str, scalars: usize) -> bool {
+    let mut params =
+        (file.components.iter()).flat_map(|c| c.actions.iter().flat_map(|a| &a.params));
+    let names = |ty: &Option<TypeExpr>| matches!(ty, Some(TypeExpr::Named(name, _)) if event_record(event) == Some(name.as_str()));
+    let other = alternate_event_record(event).filter(|_| !params.any(|p| names(&p.ty)));
+    let named = |ty: Option<&TypeExpr>| match ty {
+        Some(TypeExpr::Named(name, _)) => other != Some(name.as_str()),
+        _ => true,
+    };
     file.components.iter().any(|c| {
         Node::walk(&c.view).any(|node| {
             let Node::Element { attrs, .. } = node else { return false };
@@ -631,10 +648,11 @@ fn takes_record(file: &File, event: &str, scalars: usize) -> bool {
                     _ => return false,
                 };
                 if let Some(action) = c.actions.iter().find(|action| action.name == *name) {
-                    return action.params.len() == bound + scalars + 1;
+                    return action.params.len() == bound + scalars + 1
+                        && named(action.params.last().and_then(|p| p.ty.as_ref()));
                 }
                 c.props.iter().any(|p| p.name == *name &&
-                    matches!(&p.ty, Some(TypeExpr::Action(Some(params), _)) if params.len() == bound + scalars + 1))
+                    matches!(&p.ty, Some(TypeExpr::Action(Some(params), _)) if params.len() == bound + scalars + 1 && named(params.last())))
             })
         })
     })
@@ -859,13 +877,56 @@ pub(super) fn popover_args(
 ) -> Result<(), TypeError> {
     let valid = match args {
         [id] => infer(id, scope, shapes)?.is_string(),
-        [id, Expr::NamedArg(option, source, _)] if name != "hidePopover" && option == "source" => {
-            infer(id, scope, shapes)?.is_string() && infer(source, scope, shapes)?.is_string()
+        [id, Expr::NamedArg(option, source, _), tail @ ..]
+            if name != "hidePopover" && option == "source" =>
+        {
+            infer(id, scope, shapes)?.is_string()
+                && infer(source, scope, shapes)?.is_string()
+                && match tail {
+                    [] => true,
+                    [Expr::NamedArg(a, start, _), Expr::NamedArg(b, end, _)]
+                        if name == "showPopover"
+                            && matches!(
+                                (a.as_str(), b.as_str()),
+                                ("selectionStart", "selectionEnd")
+                                    | ("selectionEnd", "selectionStart")
+                            ) =>
+                    {
+                        let (start, end) = if a == "selectionStart" {
+                            (start, end)
+                        } else {
+                            (end, start)
+                        };
+                        let offset = |e: &Expr| match e {
+                            Expr::Number(n, _) => {
+                                n.fract() == 0. && (0.0..=u32::MAX as f64).contains(n)
+                            }
+                            Expr::Unary(contract_syntax::UnOp::Neg, n, _) => {
+                                !matches!(n.as_ref(), Expr::Number(..))
+                            }
+                            _ => true,
+                        };
+                        matches!(source.as_ref(), Expr::Str(id, _) if !id.is_empty())
+                            && infer(start, scope, shapes)? == Ty::Number
+                            && infer(end, scope, shapes)? == Ty::Number
+                            && offset(start)
+                            && offset(end)
+                            && !matches!((start.as_ref(), end.as_ref()), (Expr::Number(a, _), Expr::Number(b, _)) if a >= b)
+                    }
+                    [Expr::NamedArg(key, rect, _)] if key == "sourceRect" => {
+                        super::frame_commands::is_dom_rect(infer(rect, scope, shapes)?)
+                    }
+                    _ => false,
+                }
         }
         _ => false,
     };
     if valid {
         return Ok(());
     }
-    err("type-popover-command", "popover commands take an element id string; showPopover and togglePopover also take source= followed by an element id string", span)
+    err(
+        "type-popover-command",
+        r#"Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=. For a plain text editor, use showPopover("reading", source="sentence", selectionStart=start, selectionEnd=end) with integer UTF-16 offsets 0 <= start < end <= text length."#,
+        span,
+    )
 }

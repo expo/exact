@@ -1,10 +1,11 @@
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-// Measure travel from the adjusted top, even when a parent obscures it.
+// Measure travel from the adjusted leading edge, even when a parent obscures it.
 @MainActor
 private func reorderViewport(
-  _ v: UIView, in root: UIView, _ out: UnsafeMutablePointer<Double>, credit: UIEdgeInsets = .zero
+  _ v: UIView, in root: UIView, _ out: UnsafeMutablePointer<Double>, credit: UIEdgeInsets = .zero,
+  across: Bool = false, leftward: Bool = false
 )
   -> Bool
 {
@@ -41,6 +42,19 @@ private func reorderViewport(
   out[1] = Double(upper)
   out[2] = Double(max(0, right - left))
   out[3] = Double(max(0, lower - upper))
+  if across {
+    let width = r.width - inset.left - inset.right
+    let extent = scroll?.contentSize.width ?? r.width
+    guard width.isFinite, extent.isFinite else { return false }
+    let maximum = max(0, extent - width)
+    let x = offset.x + inset.left
+    out[4] = leftward ? maximum - x : x
+    out[5] = maximum
+    out[6] = max(extent, r.width)
+    out[7] = r.minY - offset.y
+    out[8] = leftward ? r.maxX - inset.right - right : left - r.minX - inset.left
+    return true
+  }
   out[4] = Double(offset.y + inset.top)
   out[5] = Double(max(0, extent - height))
   out[6] = Double(max(extent, r.height))
@@ -63,7 +77,7 @@ class ReorderGrip: UIGestureRecognizer {
   }
 }
 
-// Each grip has its own recognizer, but a reorder session owns one contact.
+// Each list has its own recognizer, but a reorder session owns one contact.
 @MainActor
 struct ReorderContact {
   private weak var owner: ReorderGrip?
@@ -107,7 +121,10 @@ extension SessionView {
     guard let list = views[id] else { return false }
     let root = reorderView(list.layer)
     guard let page = tileScroller(self, id), page !== list else {
-      return reorderViewport(list, in: root, out, credit: reorderCredit(self, id))
+      let axis = reorderAxis(id)
+      return reorderViewport(
+        list, in: root, out, credit: reorderCredit(self, id), across: axis.across,
+        leftward: axis == .left)
     }
     let credit = reorderCredit(self, UInt32(clamping: page.tag))
     guard reorderViewport(page, in: root, out, credit: credit) else { return false }
@@ -132,9 +149,16 @@ extension SessionView {
 private func tileAction(_: some UIView, _: UInt32?, _: UInt32) -> (String, String)? { nil }
 
 @MainActor
+func isSpokenGrip(_: SessionView, _ view: UIView) -> Bool {
+  view.isAccessibilityElement
+    && view.gestureRecognizers?.contains { $0 is ExactReorderRecognizer } == true
+}
+
+@MainActor
 struct ReorderState {
   var contact = ReorderContact()
   var recognizers: [UInt64: ExactReorderRecognizer] = [:]
+  var touches: [UInt32: ReorderTouches] = [:]
   let preview = ReorderPreview()
   var grips: [UInt32: GestureSessionHost.Grip] = [:]
   var initialScrollReported: Set<UInt32> = []
@@ -150,6 +174,8 @@ extension GestureSessionHost {
     preview.cancel(self)
     for grip in reorder.recognizers.values { grip.view?.removeGestureRecognizer(grip) }
     reorder.recognizers.removeAll()
+    for touches in reorder.touches.values { touches.view?.removeGestureRecognizer(touches) }
+    reorder.touches.removeAll()
   }
 
   func resetGrip(on view: UIView) {
@@ -183,25 +209,45 @@ extension GestureSessionHost {
     reorder.grips = ctx.enabled
     let seen = Set(ctx.handles.map { UInt64($0.0) })
     for (h64, rec) in reorder.recognizers where !seen.contains(h64) {
-      if let view = rec.view { setElementActions(.reorder, [], on: view) }
+      if let view = rec.view {
+        setElementActions(.reorder, [], on: view)
+        if snap.role(UInt32(h64)) == .none { view.isAccessibilityElement = false }
+      }
       rec.view?.removeGestureRecognizer(rec)
       reorder.recognizers.removeValue(forKey: h64)
     }
-    for (hid, disabled) in ctx.handles {
+    for (id, touches) in reorder.touches where !ctx.lists.contains(id) {
+      touches.view?.removeGestureRecognizer(touches)
+      reorder.touches.removeValue(forKey: id)
+    }
+    for id in ctx.lists {
+      let touches = reorder.touches[id] ?? ReorderTouches(list: id, host: self)
+      if touches.view !== sv.views[id] { sv.views[id]?.addGestureRecognizer(touches) }
+      reorder.touches[id] = touches
+      // Disabling the held grip ends its drag.
+      touches.isEnabled = !ctx.handles.contains { $0 == (touches.handleNode, true) }
+      touches.isEnabled = true
+    }
+    for (hid, _) in ctx.handles {
       guard let view = sv.views[hid] else { continue }
       let h64 = UInt64(hid)
-      let rec = reorder.recognizers[h64] ?? ExactReorderRecognizer(handleNode: h64, host: self)
+      let rec = reorder.recognizers[h64] ?? ExactReorderRecognizer()
+      (rec.handleNode, rec.isEnabled) = (h64, false)
       if rec.view !== view {
         rec.view?.removeGestureRecognizer(rec)
         view.addGestureRecognizer(rec)
       }
-      rec.isEnabled = !disabled
       reorder.recognizers[h64] = rec
       let grip = reorder.grips[hid]
+      if snap.role(hid) == .none {
+        view.isAccessibilityElement = grip != nil
+        let label = snap.name(hid)
+        view.accessibilityLabel = label.isEmpty ? grip.map { "Reorder \($0.key)" } : label
+      }
       let actions: [ElementAction] =
         grip == nil
         ? []
-        : reorderActions(h64) { title, kind, lid, msg in
+        : reorderActions(h64, grip?.axis ?? .vertical) { title, kind, lid, msg in
           let (name, announcement) = tileAction(sv, grip?.list, kind) ?? (title, msg)
           return ElementAction(name: name) { [weak self] _ in
             guard let self, self.reorder.contact.allowsAction, self.reorder.grips[hid] == grip,
@@ -228,15 +274,21 @@ extension GestureSessionHost {
 
   func lostGrip() { reorder.contact.retireIfLost(false)?.interruptReorder() }
 
-  func scrollReorder(_ sv: SessionView, _ id: UInt32?, _ dy: CGFloat, _ now: Double) {
+  func scrollReorder(
+    _ sv: SessionView, _ id: UInt32?, _ delta: CGFloat, _ now: Double, across: Bool = false
+  ) {
     var scrolling: UInt32?
     if let id, let s = tileScroller(sv, id) ?? sv.views[id] as? UIScrollView {
       let inset = s.adjustedContentInset
-      let top = -inset.top
-      let maxOff = max(top, s.contentSize.height + inset.bottom - s.bounds.height)
-      let nextY = min(maxOff, max(top, s.contentOffset.y + dy))
-      if abs(nextY - s.contentOffset.y) > 0.05 {
-        s.contentOffset = CGPoint(x: s.contentOffset.x, y: nextY)
+      let start = across ? -inset.left : -inset.top
+      let end =
+        across
+        ? s.contentSize.width + inset.right - s.bounds.width
+        : s.contentSize.height + inset.bottom - s.bounds.height
+      let at = across ? s.contentOffset.x : s.contentOffset.y
+      let next = max(start, min(end, at + delta))
+      if abs(next - at) > 0.05 {
+        if across { s.contentOffset.x = next } else { s.contentOffset.y = next }
         // UIKit may adjust the requested position as the bar collapses.
         refreshReorder(now: now)
         drainHaptics()
@@ -290,15 +342,31 @@ extension GestureSessionHost {
 
 }
 
+/// Marks the view of a grip and reads no touches.
 @MainActor
-final class ExactReorderRecognizer: ReorderGrip, UIGestureRecognizerDelegate {
-  let handleNode: UInt64
+final class ExactReorderRecognizer: UIGestureRecognizer {
+  var handleNode: UInt64 = 0
+}
+
+/// Reads the touches of every grip in one list. UIKit cancels a recognizer whose view leaves the
+/// window, and a drag can scroll its own row out of the list, so the list's view has it.
+@MainActor
+final class ReorderTouches: ReorderGrip, UIGestureRecognizerDelegate {
+  private let list: UInt32
+  fileprivate var handleNode: UInt32 = 0
   private unowned let hostSession: GestureSessionHost
 
-  init(handleNode: UInt64, host: GestureSessionHost) {
-    (self.handleNode, self.hostSession) = (handleNode, host)
+  init(list: UInt32, host: GestureSessionHost) {
+    (self.list, self.hostSession) = (list, host)
     super.init(target: nil, action: nil)
     (delegate, cancelsTouchesInView) = (self, true)
+  }
+
+  private func grip(under touch: UITouch) -> UInt32? {
+    guard let start = touch.view else { return nil }
+    let ids = sequence(first: start, next: \.superview).lazy.map { UInt32(clamping: $0.tag) }
+    let id = ids.first { self.hostSession.reorder.grips[$0] != nil }
+    return id.flatMap { hostSession.reorder.grips[$0]?.list == list ? $0 : nil }
   }
 
   private func feed(_ touches: Set<UITouch>, phase: UInt32) {
@@ -306,13 +374,15 @@ final class ExactReorderRecognizer: ReorderGrip, UIGestureRecognizerDelegate {
     guard let touch = phase == 0 ? (activeTouch == nil ? touches.first : nil) : activeTouch,
       touches.contains(touch)
     else { return }
-    guard let pointerId = hostSession.reorder.contact.pointer(for: self, begin: phase == 0) else {
+    guard let grip = phase == 0 ? grip(under: touch) : handleNode,
+      let pointerId = hostSession.reorder.contact.pointer(for: self, begin: phase == 0)
+    else {
       state = .failed
       return
     }
-    if phase == 0 { activeTouch = touch }
+    (handleNode, activeTouch) = (grip, touch)
     let bits = hostSession.feedReorder(
-      handleNode, phase, touch.location(in: sv.reorderView(view?.layer)), touch.timestamp,
+      UInt64(handleNode), phase, touch.location(in: sv.reorderView(view?.layer)), touch.timestamp,
       pointer: pointerId)
     if phase >= 2 {
       activeTouch = nil
@@ -342,10 +412,19 @@ final class ExactReorderRecognizer: ReorderGrip, UIGestureRecognizerDelegate {
     activeTouch = nil
     guard hostSession.reorder.contact.release(self), let raw = hostSession.raw else { return }
     let now = CACurrentMediaTime()
-    if hostSession.refreshReorder(now: now, inputHandle: handleNode) {
+    if hostSession.refreshReorder(now: now, inputHandle: UInt64(handleNode)) {
       exact_gesture_reorder_cancel(raw, now)
     }
   }
+
+  func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    activeTouch == nil && grip(under: touch) != nil
+  }
+
+  // Like `pointerdown` beside `touch-action="none"`, an observer can recognize at once.
+  func gestureRecognizer(
+    _ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+  ) -> Bool { !other.delaysTouchesEnded }
 
   func gestureRecognizer(
     _ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer

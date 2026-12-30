@@ -380,7 +380,13 @@ has_native_views=0
 has_local_calls=0
 has_app_http=0
 rust_queries=0
+has_motion_results=1
+gestures=0
 {flags}
+if grep -q MotionResultsNative "$stage/jni.map" || echo "$rustflags" | grep -q exact_motion_tracks; then
+    echo "a motion with no gesture player exported its track reader" >&2
+    exit 1
+fi
 set -u
 android_lock="$storage/android.lock"
 world_lock="$storage/world.lock"
@@ -404,7 +410,7 @@ if "build-queries" in sys.argv:
     assert sys.argv[1:4] == ["--android-tool", "exact-android-tool", "build-queries"]
     # Cargo runs in the data crate, but the target belongs to the caller.
     assert Path(sys.argv[4]) / "data" / sys.argv[6] == Path.cwd() / "target/custom build"
-    assert maps == [f"link-arg=--version-script={{Path.cwd()}}/Project SDK, copy/target/android/jni-queries.map"]
+    assert maps == [f"link-arg=--version-script={{Path.cwd()}}/Project SDK, copy/target/android/jni-motion-results-queries.map"]
     assert "exact_rust_sources" in flags
     assert "link-arg=-Wl,--icf=all" in flags
     assert "link-arg=-Wl,--pack-dyn-relocs=android+relr" in flags
@@ -434,8 +440,11 @@ chmod +x probe.py
 (
 export CARGO_TARGET_DIR="target/custom build"
 rust_queries=1
+gestures=1
 set +u
 {flags}
+grep -q MotionResultsNative "$stage/jni.map"
+echo "$rustflags" | grep -q exact_motion_tracks
 set -u
 query_library
 )
@@ -899,6 +908,10 @@ test "$kotlin_stdlib" = "$KOTLIN_STDLIB"
 mod host_products;
 
 #[cfg(unix)]
+#[path = "build_script/host_sources.rs"]
+mod host_sources;
+
+#[cfg(unix)]
 #[path = "build_script/link_flags.rs"]
 mod link_flags;
 
@@ -950,9 +963,12 @@ rust_queries=0
 has_pan=0
 has_route_sheets=0
 has_native_views=0
+has_native_slots=0
 has_local_calls=0
 has_quiet_push=0
 has_uniform=0
+installed=0
+export_kit=
 has_clipboard_html=0
 has_clipboard_png=0
 has_color_scheme=0
@@ -960,6 +976,7 @@ has_accent_color=0
 has_head=0
 has_caret_color=0
 has_images=0
+has_source_pictures=0
 has_image_events=0
 case "$3" in
     image) has_images=1 ;;
@@ -967,6 +984,10 @@ case "$3" in
     general) use_core=0 ;;
     routed) has_route_sheets=1 ;;
     image-events) has_images=1; has_image_events=1 ;;
+    view-signed) has_native_views=1; has_delivery=1 ;;
+    view-collection) has_native_views=1; has_collection=1 ;;
+    view-kit) has_native_views=1; export_kit=kit ;;
+    children-signed) has_native_views=1; has_native_slots=1; has_delivery=1 ;;
 esac
 case "$3" in
     chart) bound="bound_shapes=1 bound_dashes=0 bound_outlines=1 vector_loops=1" ;;
@@ -1015,7 +1036,7 @@ esac
 links=""
 stub_gestures=0
 {selection}
-echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data route_sheets=$has_route_sheets $rustflags"
+echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data route_sheets=$has_route_sheets native_slots=$has_native_slots $rustflags"
 "#
     );
     let select = |profile, root, gestures, assets, backdrop| {
@@ -1139,6 +1160,19 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data rou
             "{assets}"
         );
     }
+    // The check of the APK asks only the plan whether the host places children in native views.
+    for (assets, profile, children) in [
+        ("view-signed", "release", false),
+        ("view-collection", "release", false),
+        ("view-kit", "host-dev", false),
+        ("children-signed", "release", true),
+    ] {
+        let out = select(profile, "text_root=0", "gestures=0", assets, plain);
+        assert!(out.status.success(), "{out:?}");
+        let flags = String::from_utf8(out.stdout).unwrap();
+        assert!(!flags.contains("--cfg exact_core_product "), "{assets}");
+        assert_eq!(flags.contains("native_slots=1"), children, "{assets}");
+    }
     for (assets, shapes, dashes, outlines, loops) in [
         ("chart", true, false, true, true),
         ("gauge", true, true, false, false),
@@ -1174,165 +1208,6 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data rou
         let out = select("release", root, gestures, "", backdrop);
         assert!(!out.status.success());
         assert!(String::from_utf8_lossy(&out.stderr).contains(key));
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn gesture_keyboard_disclosure_and_tap_position_sources_follow_their_own_flags() {
-    let script = include_str!("../host-sources.sh");
-    let (_, choices) = script.split_once("case \"$base\" in").unwrap();
-    let choices = choices.split_once("esac").unwrap().0;
-    let select = format!(
-        r#"set -eu
-host_dir=host
-f=$host_dir/$base
-case "$base" in {choices} esac
-echo "$f"
-"#
-    );
-    for (base, flag, alternate) in [
-        (
-            "TapPositionsStub.kt",
-            "tap_positions",
-            "gestures/TapPositions.kt",
-        ),
-        (
-            "GestureController.kt",
-            "stub_gestures",
-            "gestures/GestureControllerStub.kt",
-        ),
-        (
-            "KeyboardMotionStub.kt",
-            "has_keyboard",
-            "keyboard/KeyboardMotion.kt",
-        ),
-        (
-            "KeyboardDismissalStub.kt",
-            "has_keyboard_dismissal",
-            "keyboard/KeyboardDismissal.kt",
-        ),
-        (
-            "ScrollClipStub.kt",
-            "has_scroll_clip",
-            "scroll/ScrollClip.kt",
-        ),
-        (
-            "ScrollDragsStub.kt",
-            "has_scroll_drags",
-            "scroll/ScrollDrags.kt",
-        ),
-        ("SwipeRowsStub.kt", "has_swipe_rows", "scroll/SwipeRows.kt"),
-        (
-            "PointerInputStub.kt",
-            "has_pointer_events",
-            "press/PointerInput.kt",
-        ),
-        ("PointersStub.kt", "has_pointers", "window/Pointers.kt"),
-        (
-            "TileReorderStub.kt",
-            "has_tile_reorder",
-            "gestures/TileReorder.kt",
-        ),
-        (
-            "SnapChangesStub.kt",
-            "has_snap_changes",
-            "scroll/SnapChanges.kt",
-        ),
-        ("PinchesStub.kt", "has_pinch", "gestures/Pinches.kt"),
-        (
-            "LoadSizesStub.kt",
-            "has_load_sizes",
-            "geometry/LoadSizes.kt",
-        ),
-        (
-            "PullRefreshStub.kt",
-            "has_pull_refresh",
-            "scroll/PullRefresh.kt",
-        ),
-        (
-            "RevealResultsStub.kt",
-            "has_reveal_results",
-            "lists/RevealResults.kt",
-        ),
-        ("ImageFadeStub.kt", "has_image_fade", "paint/ImageFade.kt"),
-        (
-            "ScrollZoomStub.kt",
-            "has_scroll_zoom",
-            "scroll/ScrollZoom.kt",
-        ),
-        (
-            "KeySurfaceStub.kt",
-            "has_key_routes",
-            "keyboard/KeySurface.kt",
-        ),
-        (
-            "EventFactsStub.kt",
-            "has_event_facts",
-            "press/EventFacts.kt",
-        ),
-        (
-            "FocusStopsStub.kt",
-            "has_focus_stops",
-            "keyboard/FocusStops.kt",
-        ),
-        (
-            "FocusPairsStub.kt",
-            "has_focus_pairs",
-            "fields/FocusPairs.kt",
-        ),
-        (
-            "ShortcutsStub.kt",
-            "has_key_shortcuts",
-            "keyboard/Shortcuts.kt",
-        ),
-        (
-            "DisclosureStub.kt",
-            "has_disclosures",
-            "fields/Disclosure.kt",
-        ),
-        (
-            "DialogBackdropStub.kt",
-            "has_dialog_backdrop",
-            "dialogs/DialogBackdrop.kt",
-        ),
-        (
-            "FullSizeSheetsStub.kt",
-            "has_full_size_sheets",
-            "dialogs/FullSizeSheets.kt",
-        ),
-        (
-            "SheetStopsStub.kt",
-            "has_sheet_stops",
-            "dialogs/SheetStops.kt",
-        ),
-        (
-            "PageKeyframesStub.kt",
-            "has_page_keyframes",
-            "motion/PageKeyframes.kt",
-        ),
-        (
-            "RouteSheetsStub.kt",
-            "has_route_sheets",
-            "dialogs/RouteSheets.kt",
-        ),
-        ("NodeViewsStub.kt", "has_keyboard", "order/NodeViews.kt"),
-        ("NodeViewsStub.kt", "has_frames", "order/NodeViews.kt"),
-    ] {
-        for (value, expected) in [("0", base), ("1", alternate)] {
-            let output = std::process::Command::new("/bin/sh")
-                .args(["-c", &select])
-                .env("base", base)
-                .envs(["has_keyboard", "has_frames"].map(|f| (f, "0")))
-                .env(flag, value)
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{flag}={value}");
-            assert_eq!(
-                String::from_utf8(output.stdout).unwrap().trim(),
-                format!("host/{expected}")
-            );
-        }
     }
 }
 

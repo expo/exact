@@ -72,16 +72,15 @@ extension ExactMacAppDelegate {
     for still in [true, false] {
       exact_gesture_set_still(host.pointerInput.raw, still)
       send(.leftMouseDown, 0)
-      // Four points start the swipe.
       for x: CGFloat in [32, 64, 32, 0, -32, 32] {
-        send(.leftMouseDragged, x + 4)
+        send(.leftMouseDragged, x)
         check(x)
       }
       if still {
         host.pointerInput.cancel()
         check(0)
       } else {
-        send(.leftMouseUp, 36)
+        send(.leftMouseUp, 32)
       }
     }
 
@@ -104,15 +103,15 @@ extension ExactMacAppDelegate {
     check(0)
     exact_gesture_set_still(host.pointerInput.raw, true)
     send(.leftMouseDown, 0)
-    send(.leftMouseDragged, 36)
+    send(.leftMouseDragged, 32)
     check(32)
-    send(.leftMouseUp, 36)
+    send(.leftMouseUp, 32)
     check(0)
     send(.leftMouseDown, 0)
     send(.leftMouseUp, 0)
     until("a drag takes the press and a click answers") { result() == "RA" }
     send(.leftMouseDown, 0)
-    send(.leftMouseDragged, 36)
+    send(.leftMouseDragged, 32)
     check(32)
     // A new resting place must not restart the hint under a stationary pointer.
     let good = view("good").layer!
@@ -134,6 +133,6 @@ extension ExactMacAppDelegate {
       host.snapshot?.row(id("card")!, .gesture) as ExactSceneGesture? == nil
     }
     check(0)
-    send(.leftMouseUp, 36)
+    send(.leftMouseUp, 32)
   }
 }

@@ -83,6 +83,10 @@ pub(crate) enum Missed {
     Height,
     /// A run asked more than is recorded.
     Asked,
+    /// So did a fast run, which measured the height of the box in one layout and placed another:
+    /// the records below the box cover only one of the two. The general solver records both, and
+    /// answers the parent once an edit comes up from here.
+    Unmatched,
     /// So did a measuring frame: a later run's list is not complete either.
     Standing,
 }
@@ -272,6 +276,14 @@ impl ObservedEntry {
         }
     }
 
+    /// The environment that the question was asked in.
+    pub(super) fn env(&self, arena: &FragmentArena) -> EnvRevision {
+        match self {
+            Self::Box(_, _, asked, answer) => arena.space(asked.space(arena, *answer)).env,
+            Self::Intrinsic(_, of) | Self::Allows(_, of) => of.input().env,
+        }
+    }
+
     /// The layout whose run asked the children, if the answer was one.
     #[inline]
     pub(crate) fn layout(&self) -> Option<FragmentId> {
@@ -452,7 +464,7 @@ const WIDTHS: u8 = 8;
 const OWN: u8 = 128;
 /// An earlier turn began the record.
 const EARLIER: u8 = 16;
-/// A positioned box may have left since the last run.
+/// A positioned box may have left since the last run, or its children have newer records.
 const LEFT: u8 = 32;
 /// An edit has left a newer record of the box waiting.
 #[cfg(debug_assertions)]
@@ -485,7 +497,8 @@ impl ObservedNode {
     }
     /// Whether an edit since the box's last run may have taken a positioned box from it. The
     /// next run then has a serial of its own even if it lays out as many boxes, so that the
-    /// record of the one that left is not taken for a question of the accepted layout.
+    /// record of the one that left is not taken for a question of the accepted layout. A box that
+    /// was measured after its last run has this mark too: its children's records are the measure's.
     #[inline(always)]
     pub(crate) fn left(&self) -> bool {
         self.flags & LEFT != 0
@@ -644,6 +657,11 @@ impl ObservedNode {
         let mut widths = self.questions.iter().filter_map(width);
         self.questions.len() > 1
             && (widths.next()).is_some_and(|first| widths.any(|other| other != first))
+    }
+    /// Whether the parent has asked for a layout before the box had a width.
+    pub(super) fn asked_before_its_width(&self, arena: &FragmentArena) -> bool {
+        (self.questions.iter().filter_map(|q| q.space(arena)))
+            .any(|s| s.fixed[0].is_none() && s.available[0] == Available::MaxContent)
     }
     /// Whether `run_serial` made `layout`.
     fn made(&self, layout: FragmentId) -> bool {
@@ -844,8 +862,6 @@ impl crate::job::JobState {
         let arena = self.arena.clone();
         let cache = self.caches.cache_for(&arena, node);
         cache.evict_older_epochs(Epoch(u64::MAX));
-        let solver = tree.style(node).display.child_solver();
-        cache.store(solver, CacheKind::Layout, new);
         for i in 0..cache.observed.as_ref().unwrap().questions.len() {
             let cache = self.caches.cache_for(&arena, node);
             let obs = cache.observed.as_ref().unwrap();
@@ -879,11 +895,12 @@ impl crate::job::JobState {
                 continue;
             };
             let cache = self.caches.cache_for(&arena, node);
-            cache.store(
-                solver,
-                if measure { kind } else { CacheKind::Layout },
-                answer,
-            );
+            // The last layout is stored below.
+            if measure {
+                cache.store(solver, kind, answer);
+            } else if answer != new {
+                cache.store(solver, CacheKind::Layout, answer);
+            }
             let asked = Asked::new(&arena, space, answer);
             let entry = ObservedEntry::Box(kind, solver, asked, answer);
             arena.retain(answer);
@@ -891,7 +908,14 @@ impl crate::job::JobState {
             questions.replace_at(i, entry).release(&arena);
             arena.release(answer);
         }
-        let obs = self.caches.observation_mut(&node).unwrap();
+        // After the others, of which the cache keeps only the last few.
+        let cache = self.caches.cache_for(&arena, node);
+        let solver = tree.style(node).display.child_solver();
+        cache.store(solver, CacheKind::Layout, new);
+        debug_assert!(cache
+            .lookup(solver, CacheKind::Layout, arena.with(new, |f| f.key))
+            .is_some_and(|answer| answer.0 == new));
+        let obs = cache.observed.as_mut().unwrap();
         obs.set_accepted(&arena, new);
         obs.held = Held::Renewed;
         arena.release(new);
@@ -1344,6 +1368,9 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                         obs.questions.replace_at(idx, entry).release(arena);
                     } else {
                         obs.questions.push(entry);
+                        if earlier && !self.state.any_widths {
+                            self.state.any_widths = obs.asked_at_several_widths(arena);
+                        }
                     }
                 }
                 if stands && at >= usize::from(obs.standing) {

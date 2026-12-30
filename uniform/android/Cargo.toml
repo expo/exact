@@ -10,7 +10,6 @@ license = "MIT"
 publish = false
 
 [lib]
-name = "exact_uniform"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]

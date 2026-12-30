@@ -3,9 +3,11 @@ use serde_json::Value;
 use std::fmt::Write;
 
 pub(super) fn select_keyboard_text(table: &mut Value) {
-    for (cfg, key) in
-        [("MAC_TYPE_SELECT", "type_select_fields"), ("BACKGROUND_LAYERS", "layer_fields")]
-    {
+    for (cfg, key) in [
+        ("BOX_TRANSFORMS", "list_fields"),
+        ("MAC_TYPE_SELECT", "type_select_fields"),
+        ("BACKGROUND_LAYERS", "layer_fields"),
+    ] {
         if std::env::var_os(format!("CARGO_CFG_EXACT_{cfg}")).is_none() {
             continue;
         }
@@ -23,6 +25,8 @@ pub(super) fn optional_record(c: &mut String, table: &Value, r: &Value, extra: &
         ("EXACT_GEOMETRY_OBSERVERS", fields)
     } else if let Some(fields) = r["type_select_fields"].as_array() {
         ("EXACT_MAC_TYPE_SELECT", fields)
+    } else if let Some(fields) = r["list_fields"].as_array() {
+        ("EXACT_BOX_TRANSFORMS", fields)
     } else if let Some(fields) = r["layer_fields"].as_array() {
         ("EXACT_BACKGROUND_LAYERS", fields)
     } else if let Some(fields) = r["popover_side_fields"].as_array() {

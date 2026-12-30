@@ -148,9 +148,8 @@ pub struct Window {
     pub segments: Vec<Range<usize>>,
 }
 
-/// Whether the rows can have a gap between them. Only a horizontal list has one, and a product has no
-/// horizontal windows (LLP 1070).
-pub const GAPS: bool = cfg!(not(exact_core_product));
+/// Whether the rows can have a gap between them. Only a horizontal list has one, and a product links it on demand (LLP 1070).
+pub const GAPS: bool = cfg!(any(not(exact_core_product), exact_list_strip));
 
 #[derive(Debug)]
 /// Keyed prefix sums of estimated and measured extents for one collection.
@@ -430,6 +429,10 @@ impl SizeIndex {
         (index < self.len()).then(|| self.unspaced(self.tree.leaf(index).height))
     }
 
+    pub fn stride(&self, index: usize) -> Option<f64> {
+        (index < self.len()).then(|| self.tree.leaf(index).height)
+    }
+
     fn spaced(&self, size: f64) -> f64 {
         if GAPS {
             size + self.gap()
@@ -452,16 +455,33 @@ impl SizeIndex {
 
     /// Put `gap` between the rows, measured or estimated. A hidden row takes none.
     pub fn set_gap(&mut self, gap: f64) -> Result<(), IndexError> {
+        self.set_spacing(gap, self.estimate)
+    }
+
+    pub fn estimated_size(&self) -> f64 {
+        self.estimate
+    }
+
+    /// A new estimate applies only to unmeasured or invalidated rows.
+    pub fn set_spacing(&mut self, gap: f64, estimate: f64) -> Result<(), IndexError> {
         let gap = valid_height(gap)?;
-        if !GAPS || gap == self.gap() {
+        let estimate = valid_height(estimate)?;
+        let reset = estimate != self.estimate;
+        if !GAPS || !reset && gap == self.gap() {
             return Ok(());
         }
         let mut tree = self.tree.clone();
         let first = tree.base + tree.head;
+        let current = tree.pack_epoch(self.epoch);
         tree.zeros = 0;
         for (i, size) in tree.sums[first..first + tree.len].iter_mut().enumerate() {
             if !self.members.get(i).unwrap().hidden() {
-                *size = self.unspaced(*size) + gap;
+                *size = if reset && tree.measured[first + i] != current {
+                    tree.measured[first + i] = 0;
+                    estimate + gap
+                } else {
+                    self.unspaced(*size) + gap
+                };
             }
             tree.zeros += usize::from(*size == 0.);
         }
@@ -472,16 +492,20 @@ impl SizeIndex {
         let old = core::mem::replace(&mut self.tree, tree);
         if let Some(journal) = active_journal(&mut self.journal) {
             journal.undo.push(Undo::Tree(Box::new(old)));
+            if reset {
+                journal.undo.push(Undo::Estimate(self.estimate));
+            }
         }
+        self.estimate = estimate;
         self.gap.fill(gap);
         Ok(())
     }
 
     /// Restore a collapsed row so it can enter the window for measurement.
-    pub fn restore_estimate(&mut self, key: &str) -> Result<(), IndexError> {
+    pub fn restore_estimate(&mut self, key: &str, estimate: f64) -> Result<(), IndexError> {
         if let Some(i) = self.position(key) {
             self.note_row(i, self.tree.leaf(i));
-            self.tree.set(i, self.spaced(self.estimate))?;
+            self.tree.set(i, self.spaced(valid_height(estimate)?))?;
             self.tree.set_epoch(i, 0);
             self.members.set_hidden(i, false);
         }
@@ -829,6 +853,7 @@ enum Undo {
     Push(bool),
     Pop(bool, Row, RowHeight),
     Tree(Box<SumTree>),
+    Estimate(f64),
     Membership(Box<(Membership, SumTree)>),
 }
 
@@ -873,6 +898,7 @@ impl SizeIndex {
                     Undo::Pop(front, row, size) => {
                         self.insert(row, size, front).expect("restored row fits")
                     }
+                    Undo::Estimate(size) => self.estimate = size,
                     Undo::Tree(tree) => self.tree = *tree,
                     Undo::Membership(old) => (self.members, self.tree) = *old,
                 }

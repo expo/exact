@@ -758,6 +758,7 @@ dependencies = [
  "exact-game-host",
  "exact-game-hosted",
  "exact-game-render-core",
+ "exact-game-session",
  "exact-gpu-bake",
  "exact-gpu-device",
  "exact-gpu-manifest",
@@ -1043,6 +1044,7 @@ dependencies = [
  "exact-gpu-wgpu",
  "pollster",
  "serde_json",
+ "wgpu 31.0.1",
  "winit",
 ]
 

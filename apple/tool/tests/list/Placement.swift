@@ -20,6 +20,7 @@ class UIView {
   init(_ tag: Int) { self.tag = tag }
 }
 final class UIScrollView: UIView {
+  var across = false
   var subviews: [UIView] = []
   var isDragging = false, isTracking = false, isDecelerating = false
   var contentOffset = CGPoint.zero
@@ -31,18 +32,27 @@ final class UIScrollView: UIView {
     contentOffset.y = min(contentOffset.y, max(-adjustedContentInset.top, end))
   }
   var bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
-  var adjustedContentInset = (top: CGFloat(0), bottom: CGFloat(0))
+  var adjustedContentInset = (
+    top: CGFloat(0), bottom: CGFloat(0), left: CGFloat(0), right: CGFloat(0)
+  )
   var didScroll: (() -> Void)?
   func setContentOffset(_ point: CGPoint, animated: Bool) {
     contentOffset = point
     didScroll?()
   }
 }
-func mainAxis(_ scroll: UIScrollView) -> (offset: Double, maximum: Double) {
+func listAcross(_ scroll: UIScrollView) -> Bool { scroll.across }
+func mainAxis(_ scroll: UIScrollView) -> (offset: Double, maximum: Double, across: Bool) {
   let inset = scroll.adjustedContentInset
+  if scroll.across {
+    return (
+      scroll.contentOffset.x + inset.left,
+      scroll.contentSize.width - scroll.bounds.width + inset.left + inset.right, true
+    )
+  }
   return (
     Double(scroll.contentOffset.y + inset.top),
-    Double(scroll.contentSize.height - scroll.bounds.height + inset.top + inset.bottom)
+    Double(scroll.contentSize.height - scroll.bounds.height + inset.top + inset.bottom), false
   )
 }
 
@@ -67,6 +77,7 @@ enum Table { case scrollplacement }
 final class Snapshot {
   struct Node {
     var generation: UInt32 = 1
+    var x: Float = 0, width: Float = 0
     var y: Float = 0
     var height: Float = 0
   }
@@ -85,7 +96,9 @@ final class Snapshot {
   func parent(_ id: UInt32) -> Int64 { wrappers[id] == nil ? -1 : Int64(parents[id] ?? 7) }
   func row(_ id: UInt32, _ table: Table) -> ExactSceneScrollPlacement? { row }
 }
+@MainActor func scrollsLeft(_ view: SessionView, _: UInt32) -> Bool { view.leftward }
 @MainActor final class SessionView {
+  var leftward = false
   let session = UnsafeMutableRawPointer(bitPattern: 1)
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [7: UIScrollView(7)]
@@ -565,3 +578,35 @@ delivery()
   check(revealListStartHook(view, scroll), "a tap at the native start was refused")
 }
 shorten()
+
+@MainActor func placeStrip() {
+  let view = SessionView()
+  let scroll = view.views[7] as! UIScrollView
+  scroll.across = true
+  scroll.contentSize.width = 1000
+  scroll.adjustedContentInset.right = 12
+  scroll.contentOffset.y = 7
+  let snapshot = view.snapshot!
+  snapshot.row = ExactSceneScrollPlacement(sequence: 1, kind: 0, input_epoch: 0, run: 0)
+  noteListPlacementsHook(view, Revision())
+  applyListPlacementsHook(view)
+  check(scroll.contentOffset == CGPoint(x: 812, y: 7), "strip did not open at the right edge")
+  scroll.contentOffset.x = 300
+  check(revealListStartHook(view, scroll), "status tap refused")
+  check(!listGestureHook(view, 7, snapshot.mounted!.generation), "status tap began a strip gesture")
+  snapshot.wrappers[10] = .init(x: 290, width: 96)
+  let edit = ExactSceneScrollPlacement(sequence: 2, kind: 1, input_epoch: 0, run: 1)
+  captureListPlacementsHook(view, Revision(scroll_placements: [edit]))
+  snapshot.row = edit
+  snapshot.wrappers[10]!.x += 50
+  noteListPlacementsHook(view, Revision())
+  applyListPlacementsHook(view)
+  check(scroll.contentOffset == CGPoint(x: 350, y: 7), "strip lost the visible card")
+  view.leftward = true
+  scroll.adjustedContentInset.left = 10
+  snapshot.row = ExactSceneScrollPlacement(sequence: 3, kind: 0, input_epoch: 0, run: 0)
+  noteListPlacementsHook(view, Revision())
+  applyListPlacementsHook(view)
+  check(scroll.contentOffset == CGPoint(x: -10, y: 7), "the last clip is at the left edge")
+}
+placeStrip()

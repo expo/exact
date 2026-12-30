@@ -473,6 +473,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
     let round3_checks = round3::swift_checks();
     let shadow_checks = include_str!("KeyframeShadows.swift");
     let exit_checks = include_str!("ExitSnapshots.swift");
+    let route_motion = include_str!("../../../motion/RouteMotion.swift");
     let mock_scene = include_str!("MockScene.swift");
     let axis_scale = include_str!("AxisScale.swift");
     let axis_scale_checks = axis_scale::checks();
@@ -483,6 +484,7 @@ import QuartzCore
 import UIKit
 
 {mock_scene}
+{route_motion}
 {gesture_input}
 typealias ExactGestureBridge = GestureProbe
 func gestureEnded(_: GestureInput, _: UInt64?) {{}}
@@ -586,8 +588,38 @@ func runProbe() {{
   window.makeKeyAndVisible()
   let snap = Snapshot()
   session.snapshot = snap
+  do {{
+    let root = ExactSceneEntry(node: 1, visit: 1, modal_group: 1, presentation: ScenePresentation.sheet.rawValue)
+    let child = ExactSceneEntry(node: 2, visit: 2, modal_group: 1, presentation: ScenePresentation.push.rawValue)
+    let nav = UINavigationController(rootViewController: UIViewController())
+    let page = UIViewController()
+    nav.pushViewController(page, animated: false)
+    installRouteSwipe(session, nav)
+    let edge = UIScreenEdgePanGestureRecognizer()
+    let swipe = RouteSwipe.of(nav)!
+    let scene = Snapshot()
+    session.snapshot = scene
+    defer {{ session.snapshot = snap }}
+    scene.entries = [root, child]
+    scene.routes[2] = "\n" + exitWire
+    setRouteMotion(session, child, page)
+    check(RouteMotion.of(page) == nil, "a push inside a sheet keeps UIKit motion")
+    scene.entries[0].presentation = ScenePresentation.fullscreen.rawValue
+    setRouteMotion(session, child, page)
+    let animator = session.animationController(forDismissed: nav)
+    check((animator?.transitionDuration(using: nil) ?? 0) > 0, "dismiss with the visible exit")
+    nav.view.bounds = .zero
+    check(!swipe.gestureRecognizerShouldBegin(edge), "no swipe before layout")
+    nav.view.bounds = window.bounds
+    check(swipe.gestureRecognizerShouldBegin(edge), "swipe after layout")
+    scene.routes[2] = exitWire
+    setRouteMotion(session, child, page)
+    check(RouteMotion.of(page) == nil, "reject a route wire without its separator")
+  }}
   checkKeyframeShadows(session, snap, enterWire, pausedWire, negDelayExpiredWire, premulBgWire)
   let host = MotionHost.attached(to: session)!
+  checkListPixels()
+  checkListMotion(session, host)
 
   for (id, wire, suffix, path) in [
     (UInt32(301), enterWire, "opacity", "opacity"),
@@ -1271,7 +1303,7 @@ MainActor.assumeIsolated {{ runProbe() }}
     let wire_swift = tmp.path().join("MotionWire.swift");
     let bin = tmp.path().join("motion_probe");
     fs::write(&main_swift, harness).expect("write main.swift");
-    fs::write(&wire_swift, exact_scene::MOTION_SWIFT).expect("write MotionWire.swift");
+    fs::write(&wire_swift, exact_scene::VIEW_LIST_MOTION_SWIFT).expect("write MotionWire.swift");
 
     let motion_host = repo_root().join("apple/motion/MotionHost.swift");
     let shadow_exit = repo_root().join("apple/motion/ShadowExit.swift");
@@ -1322,6 +1354,7 @@ MainActor.assumeIsolated {{ runProbe() }}
                 .to_str()
                 .unwrap(),
             concat!(env!("CARGO_MANIFEST_DIR"), "/../motion/TimelineNames.swift"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../motion/UIKitTimeline.swift"),
             repo_root()
                 .join("apple/motion/ScrollTimelines.swift")
                 .to_str()
@@ -1337,6 +1370,12 @@ MainActor.assumeIsolated {{ runProbe() }}
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../controls/LinkFeedbackControl.swift"
+            ),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../transform/BoxList.swift"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../transform/ListHit.swift"),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/motion_ios/ListPixels.swift"
             ),
             motion_host.to_str().unwrap(),
             shadow_exit.to_str().unwrap(),

@@ -19,7 +19,7 @@ export async function exerciseSource(source, builds, run, manifest = edits, file
     writeFileSync(join(app, 'app.contract'), source);
     writeFileSync(join(app, 'app.json'), JSON.stringify(manifest));
     for (const [name, text] of Object.entries(files)) writeFileSync(join(app, name), text);
-    browser = await suiteBrowser();
+    browser = await suiteBrowser(process.env.EXACT_WINDOW_BROWSER);
     for (const flags of builds) {
       const out = join(dir, flags.length ? 'development' : 'release');
       const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app, ...flags, '--out', out, '--json']);
