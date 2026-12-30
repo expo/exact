@@ -5137,7 +5137,7 @@ The same command signs an app linked from source, including an app with
 checkout and omit `--host-pack`. Set `app.id` in `app.json`. If you set
 `host.ios.bundleId`, use that ID for the profile.
 
-Supply one profile for the app and one for each generated extension. For
+Supply one profile for the app and one for each extension. For
 example, an app with a widget and a share target uses three profiles.
 
 ```sh
@@ -5157,8 +5157,12 @@ the same signing certificate and cover the phone you name. If the phone
 is missing from one profile, the error names that bundle. Add the phone
 to that profile and regenerate it before building again. Bundles that
 share a Keychain group need the same `ApplicationIdentifierPrefix` in
-their profiles. For compiled extensions in `host.ios.extensions`, use
-`--unsigned` and sign each extension externally before signing the app.
+their profiles.
+
+For a [compiled keyboard](../contract/reference/APP-JSON.md#compiled-ios-extensions)
+in place of the share target, replace `share.mobileprovision` with the
+profile for the keyboard’s `CFBundleIdentifier`. Supply an unsigned device
+product. Exact signs the copy in the app and leaves the original untouched.
 
 For an app with a `watch` entry in `app.json`, `exact build ios` refuses
 `--sign-identity`, because the watch app needs a provisioning profile of
