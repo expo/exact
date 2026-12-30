@@ -75,21 +75,7 @@ afterAll(async () => {
   await new Promise(resolve => server ? server.close(resolve) : resolve());
 });
 
-const STARS_URL = 'https://api.github.com/repos/expo/exact';
-const starsStubbed = new WeakMap();
-
-async function stubStars(context) {
-  let ready = starsStubbed.get(context);
-  if (!ready) {
-    ready = context.route(STARS_URL, route => route.fulfill({ json: { stargazers_count: 1234 } }));
-    starsStubbed.set(context, ready);
-  }
-  await ready;
-}
-
 async function visit(page, path, interactive = true) {
-  const { pathname } = new URL(origin + path);
-  if (pathname === '/' || pathname === '/index.html') await stubStars(page.context());
   await page.goto(origin + path);
   if (interactive) await page.waitForSelector('html[data-boot-ms]');
   await page.evaluate(() => document.fonts.ready);
@@ -98,8 +84,13 @@ async function visit(page, path, interactive = true) {
 async function withPage(options, run) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...options });
   context.setDefaultTimeout(15000);
+  await context.route('https://api.github.com/repos/expo/exact', route => route.fulfill({ json: { stargazers_count: 1234 } }));
   try { await run(await context.newPage()); } finally { await context.close(); }
 }
+
+// The fonts are `font-display: optional`: a load that gets them late keeps the fallback font.
+// Two loads of a page can then differ in height, and Back restores a different `scrollY`.
+const blockFonts = page => page.route('**/*.woff2', route => route.abort());
 
 async function headingInView(page, testId = 'h-routes-with-parameters') {
   await page.waitForFunction(id => {
@@ -121,6 +112,7 @@ test('a fragment survives initial page activation', () => withPage({}, async pag
 }));
 
 test('the document scrolls the article under the fixed sidebar, a page opened from it starts at its top, and Back and Forward return to their places', () => withPage({}, async page => {
+  await blockFonts(page);
   await visit(page, '/docs/start-site');
   const sidebar = await page.getByTestId('sidebar-shown').boundingBox();
   await page.mouse.move(700, 500);
@@ -140,6 +132,7 @@ test('the document scrolls the article under the fixed sidebar, a page opened fr
 }));
 
 test('Back to a page opened at a fragment returns to where it was left', () => withPage({}, async page => {
+  await blockFonts(page);
   await visit(page, '/docs/start-site#routes-with-parameters');
   await headingInView(page);
   const fragmentY = await page.evaluate(() => scrollY);
