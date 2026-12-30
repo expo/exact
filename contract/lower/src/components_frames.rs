@@ -304,6 +304,8 @@ pub(crate) fn framed_candidate<'a>(
             Node::Use { children, .. } if Node::has_local_id_calls(children) => {
                 return Err("slot-local-id")
             }
+            // The caller lowers `children`, and shapes need the `svg` around them.
+            Node::Children { .. } if in_svg => return Err("svg-children"),
             Node::Use { .. } | Node::Children { .. } | Node::WithStyle { .. } => {
                 saw_framed_feature = true;
             }
