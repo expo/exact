@@ -149,8 +149,8 @@ impl Calls for Standard {
             modules.cancel(key);
         }
         #[cfg(feature = "queries")]
-        if let Some(queries) = &mut self.queries {
-            queries.worker.cancel(key);
+        if let Some(worker) = self.queries.as_mut().and_then(|q| q.worker.as_mut()) {
+            worker.cancel(key);
         }
         #[cfg(feature = "script")]
         if let Some(script) = &mut self.script {
@@ -171,8 +171,8 @@ impl Calls for Standard {
             return script.call(source, args, answer);
         }
         #[cfg(feature = "queries")]
-        if let Some(queries) = &mut self.queries {
-            return queries.worker.call(source, args, answer);
+        if let Some(worker) = self.queries.as_mut().and_then(|q| q.worker.as_mut()) {
+            return worker.call(source, args, answer);
         }
         ().call(source, args, answer);
     }

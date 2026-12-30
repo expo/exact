@@ -252,7 +252,7 @@ exact build windows
 .\target\exact-windows\build\Reader\Reader.exe
 ```
 
-Press **Next page** to change “Field notes” to “A quieter harbor”. Rebuild after editing Rust. A socket or terminal thread can [wake the window](#show-values-as-they-arrive) without a button press.
+Press **Next page** to change “Field notes” to “A quieter harbor”. For automatic rebuilds, run `exact dev windows`. It watches the data crate, its local dependencies and the workspace files they use. A socket or terminal thread can [wake the window](#show-values-as-they-arrive) without a button press.
 
 Use this path for resource queries in an app without a collection or signed updates. Leave out `app.ts`, `app.ibc` and `host.macos.store`. A prebuilt host cannot link the crate, so `exact dev ios` builds a standalone app from the checkout. You can use HTTP resources and mutations alongside live queries. A mutation cannot call the Rust data source.
 

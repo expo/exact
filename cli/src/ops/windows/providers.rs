@@ -77,7 +77,7 @@ pub(super) fn stage(
     testing: bool,
 ) -> Result<Option<Stage>, String> {
     let uniform = uniform(root)?;
-    let queries = queries(root, plan)?;
+    let queries = queries(root, plan, app)?;
     // A page can link a module's view and call none of its functions.
     let modules = !plan.modules.is_empty() || !plan.views.is_empty();
     if uniform {
@@ -170,19 +170,24 @@ pub(super) fn stage(
     if let Some(selected) = queries {
         let names = exact_core_plan::app_sources(plan);
         // An edit to the data crate replaces the program even when the plan stays the same.
-        let mut hash = Sha256::new();
-        for path in exact_engine_carrier::contents(&selected.data) {
-            if path.is_file() {
-                let name = path.strip_prefix(&selected.data).unwrap();
-                hash.update(Sha256::digest(name.as_os_str().as_encoded_bytes()));
-                hash.update(digest(&path)?);
+        let hash = if selected.supply == exact_engine_carrier::Supply::Sdk {
+            let mut hash = Sha256::new();
+            for path in exact_engine_carrier::contents(&selected.data) {
+                if path.is_file() {
+                    let name = path.strip_prefix(&selected.data).unwrap();
+                    hash.update(Sha256::digest(name.as_os_str().as_encoded_bytes()));
+                    hash.update(digest(&path)?);
+                }
             }
-        }
+            hash.finalize().into()
+        } else {
+            crate::ops::providers::data_inputs(&selected)?.sources()?
+        };
         identity.push_str(&format!(
-            " {:?} {:?} {names:?} {:x}",
+            " {:?} {:?} {names:?} {}",
             selected.package,
             selected.constructor,
-            hash.finalize()
+            exact_delivery::encode_hex(hash)
         ));
         stage.queries = Some((selected, names));
     }
@@ -201,6 +206,7 @@ pub(super) fn stage(
 fn queries(
     root: &Path,
     plan: &Plan,
+    app: &mut api::App,
 ) -> Result<Option<exact_engine_carrier::live::Selection>, String> {
     use exact_engine_carrier::live;
     if !exact_core_plan::has_app_sources(plan) || !live::unanswered(root) {
@@ -214,6 +220,9 @@ fn queries(
     else {
         return Ok(None);
     };
+    // Admission still checks the rest of the plan if this provider fails.
+    // The author chose Rust, so a missing app.ts export is no further error.
+    app.providers = Some("queries:".into());
     let names = exact_core_plan::app_sources(plan).join(", ");
     if !manifest.data_actor().is_empty() {
         return Err(format!(
@@ -435,13 +444,19 @@ pub(super) fn link(
         },
     )?;
     if stage.queries.is_some() || !stage.libraries.is_empty() {
-        let mut now = app.clone();
-        collect(root, plan, &mut now)?;
-        if now.providers != app.providers {
-            return Err("A Rust provider changed during the build. Build again.".into());
-        }
+        verify_providers(root, plan, app)?;
     }
     Ok(built_surface)
+}
+
+fn verify_providers(root: &Path, plan: &Plan, app: &api::App) -> Result<(), String> {
+    let mut now = app.clone();
+    now.providers = None;
+    collect(root, plan, &mut now)?;
+    if now.providers != app.providers {
+        return Err("A Rust provider changed during the build. Build again.".into());
+    }
+    Ok(())
 }
 
 fn configure(
@@ -566,9 +581,8 @@ fn program(
             ", &{names:?}, || exact_windows_app::modules::Queries::linked(|| {make})"
         ));
         dependencies = format!(
-            "app-data = {{ package = {}, path = {} }}\nexact-engine-carrier = {{ path = {} }}\n",
-            toml::Value::String(query.package.clone()),
-            quoted(&query.data)?,
+            "app-data = {}\nexact-engine-carrier = {{ path = {} }}\n",
+            crate::ops::providers::app_data(query)?,
             quoted(&source.join("engine/carrier"))?
         );
     }

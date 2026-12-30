@@ -10,13 +10,38 @@ use exact_windows::modules::{Services, SessionGrants, Target};
 #[cfg(windows)]
 pub use exact_windows::{app_window, copy_screenshot, hold_shape, shaped};
 pub use exact_windows_api::Runner;
+use std::path::PathBuf;
 
 #[cfg(feature = "queries")]
 pub(crate) struct Provider {
     pub names: &'static [&'static str],
-    pub worker: Queries,
+    pub worker: Option<Queries>,
 }
-use std::path::PathBuf;
+
+#[cfg(feature = "queries")]
+impl Provider {
+    fn new(
+        request: crate::Request,
+        names: &'static [&'static str],
+        queries: fn() -> Result<Queries, String>,
+    ) -> Result<Self, String> {
+        let worker = (request != crate::Request::Verify)
+            .then(queries)
+            .transpose()?;
+        Ok(Self { names, worker })
+    }
+}
+
+#[cfg(feature = "queries")]
+#[test]
+fn verify_checks_names_without_starting_a_worker() {
+    let provider = Provider::new(crate::Request::Verify, &["articles"], || {
+        panic!("started query worker")
+    })
+    .unwrap();
+    assert_eq!(provider.names, ["articles"]);
+}
+
 /// The app's own window or null, for a provider in a library of its own.
 #[cfg(windows)]
 pub extern "C" fn window() -> *mut std::ffi::c_void {
@@ -282,10 +307,7 @@ pub fn main(
         load(app, plan, page)?;
         #[cfg(feature = "queries")]
         {
-            page.queries = Some(Box::new(Provider {
-                names,
-                worker: queries()?,
-            }));
+            page.queries = Some(Box::new(Provider::new(request, names, queries)?));
         }
         Ok(())
     });

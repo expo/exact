@@ -140,29 +140,29 @@ pub(super) fn check(
     let mut app = described.unwrap_or_default();
     let streams = streams(root, plan, false).map(|rows| app.streams = rows);
     let modules = providers::collect(root, plan, &mut app);
-    if pack && matches!(&modules, Ok(Some(stage)) if stage.queries.is_some()) {
-        let names = exact_core_plan::app_sources(plan).join(", ");
-        return vec![api::Refusal::from(format!("A prebuilt Windows runner cannot link rust.module.package for {names}. Omit --host-pack to build a standalone program."))];
-    }
+    let provider_error = match modules {
+        Ok(Some(stage)) if pack && stage.queries.is_some() => {
+            let names = exact_core_plan::app_sources(plan).join(", ");
+            Some(format!("A prebuilt Windows runner cannot link rust.module.package for {names}. Omit --host-pack to build a standalone program."))
+        }
+        Err(reason) => Some(reason),
+        _ => None,
+    };
     let mut refusals = match api::admit(plan, &app) {
         Ok(_) => {
             let script = app.script && exact_core_plan::has_app_sources(plan);
             let script =
                 script.then(|| functions(map, plan, false).map(|bytes| app.module = bytes));
-            let modules = modules.err();
             let errors = script
                 .and_then(Result::err)
                 .into_iter()
-                .chain(modules)
                 .chain(app.check_id(plan).err())
                 .chain(surfaces(map, plan).err());
             errors.map(api::Refusal::from).collect()
         }
-        Err(refusals) => match modules {
-            Err(reason) => vec![api::Refusal::from(reason)],
-            Ok(_) => refusals,
-        },
+        Err(refusals) => refusals,
     };
+    refusals.extend(provider_error.map(api::Refusal::from));
     if let Some((manifest, _)) = map.admitted_manifest() {
         let errors = resources::read(root, manifest).err();
         refusals.extend(errors.into_iter().flatten().map(api::Refusal::from));
@@ -775,7 +775,11 @@ fn watch(root: &Path) -> InputWatch {
     let mut inputs = InputWatch::new(root);
     inputs.watch_typescript();
     if root.join("data").is_dir() {
-        inputs.watch_data(|app| Ok([app.join("logic"), app.join("data")].into()));
+        inputs.watch_data(|app| {
+            let mut files = super::providers::query_files(app)?;
+            files.extend([app.join("logic"), app.join("data")]);
+            Ok(files)
+        });
     }
     inputs
 }

@@ -1485,6 +1485,12 @@ fn windows_links_the_reader_and_names_unserved_grants() {
             .find(|(path, _)| *path == "data/src/lib.rs")
             .unwrap()
             .1 = source.as_bytes();
+        let manifest = br#"{"start_url":"/missing","app":{"id":"org.example.live","name":"Live"},"rust":{"module":{"package":"sample-logic"}}}"#;
+        files
+            .iter_mut()
+            .find(|(path, _)| *path == "app.json")
+            .unwrap()
+            .1 = manifest;
         let (answer, _) = run("exact check windows", &files);
         assert_ne!(answer.exit_code, 0);
         assert!(
@@ -1492,5 +1498,17 @@ fn windows_links_the_reader_and_names_unserved_grants() {
             "{:?}",
             answer.findings
         );
+        assert!(
+            answer
+                .findings
+                .iter()
+                .any(|d| d.message.contains("start_url")),
+            "{:?}",
+            answer.findings
+        );
+        assert!(!answer
+            .findings
+            .iter()
+            .any(|d| d.message.starts_with("Export `articles`")));
     }
 }
