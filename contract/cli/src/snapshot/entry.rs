@@ -927,10 +927,12 @@ pub(super) fn compile_file(
         if routes.as_ref().is_some_and(|r| r.slot == slot_name) {
             return Err(vec![refusal("snapshot-props-name", format!("rename the `{slot_name}` router; the snapshot reader reserves that binding for entry data"), routes.as_ref().unwrap().span)]);
         }
-        // A URL shares the app's checked patterns, never its page data sources.
+        // A URL shares the app's checked patterns, never its page data sources. The app checks
+        // the guard when the link opens.
         file.routes = routes.map(|mut routes| {
             for row in &mut routes.rows {
                 row.fields.clear();
+                row.guard = None;
             }
             routes
         });
