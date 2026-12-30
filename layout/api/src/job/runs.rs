@@ -4,8 +4,8 @@ use crate::no_std_collections::HashSet;
 use core::num::NonZeroU64;
 use core::ops::{Range, RangeInclusive};
 
-/// A layout that measured a box, the run that made it, or 0 where it was found again, and whether
-/// that run recorded at once what it asked.
+/// A layout that measured a box or that the general solver gave it, the run that made it, or 0
+/// where it was found again, and whether that run recorded at once what it asked.
 pub(crate) type MeasuredBy = (FragmentId, u64, bool);
 
 /// For each run of a cold pass, which counted on from this serial, the serial it shares with
@@ -105,6 +105,9 @@ impl<T: LayoutTree> Asking<'_, T> {
             *known = (run.max(known.0), at_once || known.1);
         }
         let at_once = |layout| noted.get(&layout).is_some_and(|known| known.1);
+        // What these runs asked is written under their own serials, or a later run of the box has taken
+        // its place. They can share no other.
+        let written: HashSet<_> = measured.iter().filter(|m| m.2).map(|m| m.1).collect();
         // The serial of each box below one that shares its runs in this pass.
         let mut below = HashMap::new();
         let mut shares = HashSet::new();
@@ -171,8 +174,10 @@ impl<T: LayoutTree> Asking<'_, T> {
                 earlier: joins.is_some_and(|run| run <= self.state.txn.run_before),
                 measuring: false,
             };
-            if let Some(joins) = self.state.joins(rec.child, &caller).filter(|_| asked) {
-                shared[run] = joins;
+            let written = written.contains(&child_run).then_some(child_run);
+            let common = || self.state.joins(rec.child, &caller).filter(|_| asked);
+            if let Some(serial) = written.or_else(common) {
+                shared[run] = serial;
             }
             // A box above shares its runs of this pass, and each asked this one.
             if again.is_some() || shares.contains(&caller.run) && joins.is_some() {
@@ -184,6 +189,11 @@ impl<T: LayoutTree> Asking<'_, T> {
                     joined => joined,
                 };
                 let serial = *below.entry(rec.child).or_insert(own);
+                debug_assert!(
+                    written.is_none_or(|run| run == serial),
+                    "{:?} was laid out again by a run that waits",
+                    rec.child
+                );
                 shared[run] = serial;
                 shares.insert(serial);
                 if let Some((id, first)) = again.filter(|_| earlier.is_none_or(|e| e == serial)) {

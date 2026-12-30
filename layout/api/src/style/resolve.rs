@@ -225,6 +225,10 @@ impl BoxStyle {
                     justify_content: self.justify_content,
                     align_items: self.align_items,
                     align_self: self.align_self,
+                    grid_item: GridItemStyle {
+                        align_self: self.grid_item.align_self,
+                        ..Default::default()
+                    },
                     ..Default::default()
                 }
     }

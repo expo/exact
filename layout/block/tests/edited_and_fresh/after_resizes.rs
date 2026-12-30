@@ -659,6 +659,45 @@ fn a_box_keeps_the_question_that_placed_it_when_an_older_resize_is_recorded_afte
     assert_fresh(root, &edits);
 }
 
+/// The first resize lays out the clipped column twice: at its height, where the column around it is
+/// measured, and then lower. The second one finds the first of these layouts again.
+#[test]
+fn an_edit_reaches_a_layout_that_measured_a_box_before_the_one_that_placed_it() {
+    let auto = LengthValue::Auto;
+    let percent = LengthValue::Percent;
+    let least = BoxStyle {
+        min_size: [auto, percent(0.9)],
+        ..column()
+    };
+    let high = |width, height| BoxStyle {
+        size: [width, px(height)],
+        ..column()
+    };
+    let clipped = BoxStyle {
+        overflow: [Overflow::Hidden; 2],
+        ..high(auto, 120.)
+    };
+    let at_most = |height| BoxStyle {
+        max_size: [auto, px(height)],
+        ..sized(px(20.), percent(1.))
+    };
+    let half = node(sized(auto, percent(0.5)), vec![node(at_most(45.), vec![])]);
+    let tall = node(sized(auto, px(200.)), vec![]);
+    let low = block(vec![node(sized(px(20.), px(100.)), vec![])]);
+    let low = node(sized(auto, px(15.)), vec![low]);
+    let page = node(least, vec![node(clipped, vec![tall, half]), low]);
+    let root = |width, height| high(px(width), height);
+    let low = |width| Edit::Style(8, sized(px(width), px(100.)));
+    let edits = [
+        low(30.),
+        Edit::Style(0, root(90., 100.)),
+        low(20.),
+        Edit::Style(0, root(90., 200.)),
+        Edit::Style(5, at_most(50.)),
+    ];
+    assert_fresh(node(root(300., 200.), vec![page]), &edits);
+}
+
 /// 0 grid > 1 block > { 2 box, 3 lanes, 4 text }
 /// The resize forgets what the block had asked of the text, and the text is then taken out.
 #[test]
