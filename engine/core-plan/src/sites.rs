@@ -552,9 +552,9 @@ pub fn handles(p: &Plan, node: &NodesRow, event: EventKind) -> bool {
 
 /// Whether code computes the `translate` of a box.
 pub fn computes_translate(p: &Plan) -> bool {
-    let mut bindings = p.bindings.iter();
-    bindings
-        .any(|b| b.style_id() == Some(StyleId::Translate) && crate::literal_value(p, &b).is_none())
+    p.bindings
+        .unique_iter()
+        .any(|b| b.is_style(StyleId::Translate) && crate::literal_value(p, &b).is_none())
 }
 
 /// Whether layout has to place the boxes of a column by what they are. A plan holds the word
@@ -571,7 +571,7 @@ pub fn writes_system_spacing(p: &Plan) -> bool {
 }
 
 fn system_gap(p: &Plan, computed: impl Fn(exact_plan::Code) -> bool) -> bool {
-    p.bindings.iter().any(|b| {
+    p.bindings.unique_iter().any(|b| {
         matches!(b.style_id(), Some(StyleId::RowGap | StyleId::ColumnGap))
             && (crate::result_has(p, b.expr, |s| s == exact_schema::spacing::NAME)
                 || computed(b.expr))
@@ -724,6 +724,16 @@ fn reads_viewport(p: &Plan, r: &exact_plan::ResourcesRow, fields: &[&str]) -> bo
     p.str(r.source) == "exactViewport" && fields.iter().any(reads)
 }
 
+/// Whether a font size can follow a reference style's custom font metrics.
+pub fn scales_font(p: &Plan) -> impl Fn(BindingsRow) -> bool + '_ {
+    let scaled = word_test(p, |word| {
+        word.trim_start()
+            .split_once('(')
+            .is_some_and(|(name, _)| name.eq_ignore_ascii_case("-exact-scaled"))
+    });
+    move |b| b.is_style(StyleId::FontSize) && scaled(&b)
+}
+
 /// Whether this binding can put room between lines that keep their height.
 pub fn gaps_lines(p: &Plan) -> impl Fn(BindingsRow) -> bool + '_ {
     let gap = word_test(p, |word| {
@@ -848,8 +858,18 @@ pub(super) fn authored_scroller(p: &Plan, n: &NodesRow) -> bool {
             && !matches!(b.direct_text(p), Some("visible" | "hidden" | "clip"))
     }) && !clip_choice(p, n)
 }
+pub(super) fn report_scale(tag: &str) -> Option<u32> {
+    match tag {
+        "template" => Some(1),
+        "template@2x" => Some(2),
+        "template@3x" => Some(3),
+        _ => None,
+    }
+}
+
 pub(super) fn view_kind(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
-    if n.node_type != NodeType::View as u8 {
+    let scrolls = [NodeType::ScrollView as u8, NodeType::List as u8].contains(&n.node_type);
+    if !scrolls && n.node_type != NodeType::View as u8 {
         return None;
     }
     let (mut tag, mut popover, mut sticky) = (None, false, false);
@@ -863,10 +883,19 @@ pub(super) fn view_kind(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
         }
     }
     match tag {
-        Some("dialog") => Some(LayoutKind::Dialog),
-        _ if popover && !sticky => Some(LayoutKind::Popover),
-        Some(tag) => table_tag(tag),
-        None => None,
+        // The popover layout gives the report its own containing block, even
+        // under display:none. Only the popover property opens a window.
+        Some(tag) if cfg!(exact_out_of_flow) && report_scale(tag).is_some() => {
+            Some(LayoutKind::Popover)
+        }
+        Some("dialog") if !scrolls => Some(LayoutKind::Dialog),
+        _ if popover && !sticky => Some(if scrolls {
+            LayoutKind::ScrollPopover
+        } else {
+            LayoutKind::Popover
+        }),
+        Some(tag) if !scrolls => table_tag(tag),
+        _ => None,
     }
 }
 fn table_tag(tag: &str) -> Option<LayoutKind> {
@@ -908,12 +937,16 @@ pub(super) fn form_control(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     })
 }
 
-/// The box of a control. Only a date input for one day shows the button that the host measures.
+/// Keep calendars and selects with other presentations out of button measurement.
 pub(super) fn control_box(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     let kind = form_control(p, n)?;
     let days = cfg!(exact_date_metrics)
         && kind == LayoutKind::Date
         && node_bindings(p, n).any(|b| b.is_prop(PropId::Multiple));
+    #[cfg(exact_button_metrics)]
+    if kind == LayoutKind::Select && !popup_button(p, n) {
+        return Some(LayoutKind::SelectList);
+    }
     Some(if days { LayoutKind::Dates } else { kind })
 }
 
@@ -926,6 +959,26 @@ fn controls_of_kind(p: &Plan, kind: LayoutKind) -> impl Iterator<Item = NodesId>
         .iter()
         .enumerate()
         .filter_map(move |(i, n)| (form_control(p, &n) == Some(kind)).then_some(NodesId(i as u32)))
+}
+
+pub fn popup_button(p: &Plan, n: &NodesRow) -> bool {
+    form_control(p, n) == Some(LayoutKind::Select)
+        && literal_text(p, n, PropId::ToolbarPlacement) != Some("search")
+        && !node_bindings(p, n)
+            .any(|b| b.is_prop(PropId::SelectWheel) || b.is_prop(PropId::NavigationPresentation))
+}
+
+pub fn needs_popup(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| popup_button(p, &n))
+}
+
+pub(super) fn checkbox_button(p: &Plan, n: &NodesRow) -> bool {
+    form_control(p, n) == Some(LayoutKind::Checkbox)
+        && literal_text(p, n, PropId::Type) == Some("checkbox")
+}
+
+pub fn needs_checkbox(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| checkbox_button(p, &n))
 }
 
 pub fn needs_switch(p: &Plan) -> bool {
@@ -1312,7 +1365,8 @@ pub(super) fn selected_layout_kind<const LISTS: bool, const ROWS: u32>(
             .or_else(|| progress(p, n))
             .or_else(|| control_box(p, n)),
         Some(NodeType::Pressable) => button_box(p, n).then_some(LayoutKind::ButtonBox),
-        Some(NodeType::View) => view_kind(p, n),
+        Some(NodeType::View | NodeType::ScrollView) => view_kind(p, n),
+        Some(NodeType::List) if LISTS => view_kind(p, n),
         Some(NodeType::TextInput) => form_control(p, n),
         _ => None,
     };

@@ -20,6 +20,10 @@ mod motion;
 pub mod page;
 #[cfg(feature = "photos")]
 pub mod photos;
+#[cfg(feature = "picture-cache")]
+mod picture_cache;
+#[cfg(feature = "picture-cache")]
+pub use picture_cache::PictureCache;
 mod remote;
 #[cfg(feature = "wall-clock")]
 pub mod services;
@@ -179,107 +183,24 @@ pub enum Provider {
     MotionWindow(MotionWindow),
     Local,
     Reads,
+    #[cfg(feature = "picture-cache")]
+    CachedReads,
     Sends,
     LocalCommands,
     ReadsCommands,
     SendsCommands,
 }
 
-pub fn reads_page(plan: &Plan) -> bool {
-    plan.sources.iter().any(|s| plan.str(s.name) == "exactPage")
-}
-
-pub fn before_unload(plan: &Plan) -> bool {
-    exact_core_plan::native_tables::root_before_unload(plan) != Ok(false)
-}
-
-pub fn keydown(plan: &Plan) -> bool {
-    plan.handlers
-        .iter()
-        .any(|h| h.event == exact_plan::EventKind::Key)
-}
-
-/// Whether a command only changes the colours of its window, so that a window without other
-/// commands can take it.
+mod window;
 #[cfg(any(feature = "activities", feature = "signed-live"))]
-pub(crate) fn recolours(name: &str, arguments: u64) -> bool {
-    matches!((name, arguments), ("setScheme", 1) | ("setMode", 2))
-}
-
-#[derive(Default, PartialEq)]
-struct Interactions {
-    motion: bool,
-    /// A gesture, a row that a drag reorders or a sheet that a drag sizes.
-    drags: bool,
-    collection_commands: bool,
-    other_commands: bool,
-}
-
-fn command_control(name: &str) -> bool {
-    matches!(
-        name,
-        "select" | "checkbox" | "switch" | "range" | "date" | "time"
-    ) || (cfg!(feature = "commands") && name == "file")
-}
-
-fn interactions(plan: &Plan, drawing: bool) -> Interactions {
-    use exact_core_plan::{native_tables::binding_uses_menu_placement, BindingKey};
-    use PropId::*;
-    let mut drags = false;
-    let commands = presenter::commands(plan);
-    let mut collection_commands = commands.editor
-        || presenter::shows_picker(plan)
-        || exact_core_plan::pointer_events(plan)
-        || presenter::text_selection(plan);
-    let mut placed = false;
-    let other_commands = commands.open_window || reads_page(plan);
-    for b in plan.bindings.iter().filter(|b| b.kind == BindingKind::Prop) {
-        match PropId::from_wire(b.id) {
-            Some(Dataset) => drags |= exact_core_link::literal_gesture(plan, &b).is_some(),
-            Some(ReorderFor | ReorderGroup | HeightDragFor) => drags = true,
-            Some(AccessibilityKeyShortcuts) => collection_commands |= !drawing,
-            Some(MenuPlacement | MenuRemove | Title) if cfg!(feature = "tray") => placed = true,
-            Some(MenuPlacement | MenuRemove | MenuKeys | Title) => collection_commands = true,
-            Some(SemanticTag) => collection_commands |= b.direct_text(plan) == Some("label"),
-            Some(Type) => {
-                collection_commands |= b
-                    .direct_text(plan)
-                    .is_some_and(|name| name == "color" || command_control(name))
-            }
-            _ => {}
-        }
-    }
-    // The panel shows a status item with its `title` and Quit. None of them needs a menu bar.
-    collection_commands |= cfg!(feature = "tray")
-        && placed
-        && plan.nodes.iter().any(|n| {
-            let bindings = || n.bindings.iter().map(|id| plan.binding(id));
-            let item = bindings().any(|b| binding_uses_menu_placement(plan, &b, "status"));
-            let quit = |s: &str| s.split_whitespace().eq(["status-quit"]);
-            bindings().any(|b| {
-                !item && (b.is_prop(MenuPlacement) || b.is_prop(Title))
-                    || b.is_prop(MenuRemove) && !b.direct_text(plan).is_some_and(quit)
-            })
-        });
-    collection_commands |= plan.nodes.iter().any(|n| {
-        NodeType::from_wire(n.node_type) == Some(NodeType::TextInput)
-            && n.bindings
-                .iter()
-                .map(|id| plan.binding(id))
-                .any(|b| b.kind == BindingKind::Prop && b.id == PropId::Markup as u16)
-    });
-    Interactions {
-        motion: drags || motion::used(plan),
-        drags,
-        collection_commands,
-        other_commands,
-    }
-}
+pub(crate) use window::recolours;
+pub use window::{before_unload, desktop_links, keydown, reads_page, status_item, window_links};
+use window::{command_control, interactions, Interactions};
 
 pub use presenter::{
     clock, context_menus, context_part, field_groups, menus, module_commands, reads_formats,
     unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
-    DROP_REPAIR, HIDE_REPAIR, READER, READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
+    DROP_REPAIR, HIDE_REPAIR, OPEN_REPAIR, READER, READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -365,6 +286,10 @@ fn describe_inner(
         payload,
         dev,
     };
+    #[cfg(feature = "picture-cache")]
+    {
+        app.images.cache = PictureCache::read(&json["host"]["linux"])?;
+    }
     let saves = app.provider(plan).submits() || plan.root_settings_required();
     if declared.is_none() && (saves || frames::keeps(plan)) {
         return Err("set app.id in app.json so that what this Linux app saves is its own".into());
@@ -399,47 +324,6 @@ pub fn symbol(source: &str) -> Option<&'static str> {
         "sf/arrowtriangle.down.fill" => "pan-down-symbolic",
         _ => return None,
     })
-}
-
-use exact_core_plan::native_tables::NativeTables;
-const WINDOW: NativeTables = {
-    let window = NativeTables::GTK
-        .with_full_screen()
-        .with_intersections()
-        .with_before_unload();
-    #[cfg(feature = "reader")]
-    let window = window.with_frame_moves();
-    window
-};
-
-pub fn desktop_links() -> exact_core_plan::Links {
-    exact_core_plan::Links {
-        native: Some(&WINDOW),
-        styles: Some(&motion::STYLES),
-        columns: Some(exact_core_link::VISIBILITY_COLUMNS),
-        ..exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true)
-    }
-}
-
-/// Whether a plan has a button beside the system's clock.
-pub fn status_item(plan: &Plan) -> bool {
-    exact_core_plan::native_tables::plan_uses_menu_placement(plan, "status")
-}
-
-/// A status item takes no room in the window, and can bring back a window that the app hides.
-pub fn window_links(plan: &Plan) -> exact_core_plan::Links {
-    let links = desktop_links();
-    #[cfg(feature = "tray")]
-    if status_item(plan) {
-        const KEPT: &NativeTables = &WINDOW.with_kept_window();
-        return exact_core_plan::Links {
-            columns: Some(const { &exact_core_link::VISIBILITY_COLUMNS.with_status_items() }),
-            native: Some(KEPT),
-            ..links
-        };
-    }
-    let _ = plan;
-    links
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -490,6 +374,16 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     #[cfg(feature = "photos")]
     app.images.photos.check(p)?;
     let presenter = app.provider(p);
+    #[cfg(feature = "picture-cache")]
+    if let Some(cache) = &app.images.cache {
+        if app.id == "local.exact.app" {
+            return Err("Set a unique app.id in app.json for pictureCache.".into());
+        }
+        cache.check(p)?;
+        if presenter != Provider::CachedReads {
+            return Err("host.linux.pictureCache needs a single window with declared GET sources. Remove pictureCache for other presenters.".into());
+        }
+    }
     if exact_core_plan::native_tables::root_before_unload(p).map_err(|e| format!("Linux {e}"))? {
         let ordinary = presenter.before_unload();
         #[cfg(feature = "providers")]
@@ -594,6 +488,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if let Some(world) = app.world {
         if keydown(p) {
             return Err(presenter::KEYDOWN_REFUSAL.into());
+        }
+        if exact_core_plan::host_facts::reads_frames(p) {
+            return Err(
+                "A Linux game cannot read `exactFrames()`. Remove it from the game's Linux entry."
+                    .into(),
+            );
         }
         let images = &app.images.files;
         if app.payload.is_some()

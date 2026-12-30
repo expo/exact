@@ -1,5 +1,6 @@
 //! Compile an app's plan for a build and refuse what the chosen product cannot do.
 use super::*;
+use crate::admit::Unlinked;
 use contract::SourceMap;
 use exact_plan::Plan;
 
@@ -36,7 +37,7 @@ pub(super) struct Admitted {
 
 pub(super) fn admit(
     own: &mut core_product::Selected,
-    action: &BuildAction<'_>,
+    action: &mut BuildAction<'_>,
     request: Request<'_>,
 ) -> Result<Admitted> {
     let Request {
@@ -63,7 +64,16 @@ pub(super) fn admit(
     let mut haptics = haptics::Patterns::default();
     let mut app_bytecode = None;
     let mut share_code = None;
-    let compiled = if reference {
+    let compiled = if let BuildAction::Embed { compiled, .. } = action {
+        let compiled = *compiled.take().expect("one admission per build");
+        let fix = build_fix(platform);
+        (own.config.uikit.bar_menus, own.packages) =
+            crate::admit::check_product(&compiled, app_dir, false, false, None, Vec::new(), &fix)?;
+        own.configure_plan_providers(&compiled.0, &manifest.json, (false, false, false))?;
+        let bytes = compiled.0.encode();
+        let vectors = own.vector_data(&compiled.0, false, false)?;
+        Some((compiled, bytes, vectors))
+    } else if reference {
         reject_if!(manifest.json.get("controls").is_some() =>
             Failure::check("Remove controls from the reference app or build a standalone app."));
         reject_if!(manifest.json.get("share_target").is_some() =>
@@ -233,12 +243,17 @@ pub(super) fn admit(
             ));
         }
         let check = ["exact", "check", "ios", &source.to_string_lossy()];
+        let session = match &origin {
+            Some(origin) if origin.account.is_some() => Some(Unlinked::AccountCollection),
+            Some(_) => Some(Unlinked::Collection),
+            None => has_canvas.then_some(Unlinked::Drawers),
+        };
         (own.config.uikit.bar_menus, own.packages) = crate::admit::check_product(
             &compiled,
             app_dir,
             has_canvas,
             has_world,
-            (origin.is_none() && has_canvas).then_some(manifest),
+            session.map(|session| (manifest, session)),
             refusals,
             &check,
         )?;

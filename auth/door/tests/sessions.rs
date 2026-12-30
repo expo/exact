@@ -132,11 +132,17 @@ fn another_session_signing_out_retires_this_door_and_refuses_its_stale_work() {
     let ended = host.door.ended().expect("the partition closed");
     assert_eq!(ended.refused + ended.unstored_replies, 1, "{ended:?}");
     stale_refused(&mut host, &profile, generation);
+    assert_eq!(host.door.signed_out(), None);
 
     // Signed in again, Alice's partition holds no trace of the write.
     host.press("sign-in");
     assert_eq!(host.phase(), Phase::Inside);
     assert!(host.notes().is_empty(), "{:?}", host.notes());
+
+    // The app's own sign-out names the generation that it ended.
+    let generation = host.door.generation();
+    host.press("sign-out");
+    assert_eq!(host.door.signed_out(), Some(generation));
 }
 
 #[test]

@@ -225,6 +225,7 @@ dependencies = [
  "exact-layout-block",
  "exact-layout-flex",
  "exact-layout-grid",
+ "exact-library-build",
  "exact-module-schema",
  "exact-motion",
  "exact-num",
@@ -834,6 +835,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-library-build"
+version = "0.1.0"
+dependencies = [
+ "exact-grants",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "exact-list-index"
 version = "0.1.0"
 
@@ -1168,7 +1178,6 @@ dependencies = [
  "skrifa",
  "windows",
  "windows-core",
- "windows-numerics",
 ]
 
 [[package]]

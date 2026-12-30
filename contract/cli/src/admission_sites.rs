@@ -136,13 +136,34 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
     use exact_core_plan::{node_bindings, BindingKey};
     let follows_box = exact_core_plan::follows_box_test(plan);
     let gaps_lines = exact_core_plan::gaps_lines(plan);
+    let scales_font = exact_core_plan::scales_font(plan);
     let intervals = matches!(target, "ios" | "macos" | "android");
     let corners = matches!(target, "web" | "terminal");
     let lines = !matches!(target, "ios" | "macos" | "android" | "windows" | "terminal");
+    let compact = |parent: Option<NodesId>| {
+        parent.is_some_and(|id| {
+            exact_core_plan::literal_text(plan, &plan.node(id), PropId::ToolbarPlacement)
+                == Some("menu")
+        })
+    };
     let refusal = |(index, node)| {
         let (value, message) = node_bindings(plan, &node).find_map(|b| {
+            if target == "macos" && b.is_prop(PropId::ContextPopover) && compact(node.parent) {
+                return Some((b, r#"A compact menu on macOS cannot open a button’s context menu. Remove `toolbarPlacement="menu"` to keep the button or move `contextPopover` to a separate button."#.into()));
+            }
+            if target == "macos" && b.is_prop(PropId::ImageSource)
+                && compact(exact_core_plan::enclosing_row(plan, &node).and_then(|id| plan.node(id).parent))
+                && exact_plan::bytecode::instructions_of(plan.read_code_at(b.expr).0)
+                    .flatten()
+                    .any(|op| op.op == Opcode::Str && plan.str(StrId(op.args[0] as u32)).starts_with(exact_kernel_style::BUTTON_SPINNER))
+            {
+                return Some((b, r#"A compact menu on macOS cannot show a button’s `progress` spinner. Remove `toolbarPlacement="menu"` or move the button outside the group."#.into()));
+            }
             if !intervals && b.is_prop(PropId::Start) {
                 return Some((b, crate::terminal::no_interval_progress(target)));
+            }
+            if !matches!(target, "ios" | "macos") && scales_font(b) {
+                return Some((b, crate::terminal::no_scaled_font(target)));
             }
             if corners && follows_box(&b) {
                 return Some((b, crate::terminal::no_concentric_corner(target)));
@@ -244,6 +265,10 @@ fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
     .into()
 }
 
+/// The remedy shared by native target checks and strict preview admission.
+pub const WRITING_MODE_REPAIR: &str =
+    "Remove `writing-mode` for horizontal text or target the web, iOS or macOS.";
+
 fn writing_mode_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
     let rows = [StyleId::WritingMode];
     if target == "web"
@@ -255,7 +280,7 @@ fn writing_mode_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> 
     {
         return Vec::new();
     }
-    let message = format!("`{target}` does not support `writing-mode`. Remove `writing-mode` for horizontal text or target web.");
+    let message = format!("`{target}` does not support `writing-mode`. {WRITING_MODE_REPAIR}");
     style_refusals(plan, map, &rows, message, "This `text` uses the style.")
 }
 
@@ -562,6 +587,29 @@ fn check_window_placement(
     }
 }
 
+fn check_templates(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+    errors: &mut Vec<CompileError>,
+) {
+    if target != "ios" {
+        for (index, node) in plan.nodes.iter().enumerate() {
+            if exact_core_plan::presentation::template_scale(plan, &node).is_none() {
+                continue;
+            }
+            let site = map.and_then(|m| m.node(index));
+            let mut error = CompileError::from(contract_lower::LowerError {
+                id: "lower-attr-tag",
+                span: site.map_or_else(Span::default, |(_, (span, _))| span),
+                message: format!("A share `template` needs standalone iOS. On `{target}`, use a visible `column` and share text where pictures are unavailable."),
+            });
+            error.file = site.map(|(file, _)| file.into());
+            errors.push(error);
+        }
+    }
+}
+
 fn check_node_features(
     plan: &Plan,
     target: &str,
@@ -588,7 +636,7 @@ fn check_node_features(
         errors.push(error);
     }
     errors.extend(value_refusals(plan, target, map));
-    errors.extend(group_drop_refusals(plan, target, map));
+    errors.extend(reorder_refusals(plan, target, map));
     errors.extend(status_place_refusals(plan, target, map));
     errors.extend(drag_refusals(plan, target, map));
     if target != "macos" {
@@ -639,6 +687,7 @@ pub(crate) fn check_saved_host_support(
     errors.extend(route_result_refusal(plan, target, None));
     check_window_placement(plan, target, None, &mut errors);
     check_sidebar(plan, target, None, &mut errors);
+    check_templates(plan, target, None, &mut errors);
     check_node_features(plan, target, None, &mut errors);
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
@@ -660,8 +709,14 @@ pub(crate) fn check_saved_host_support(
     if rules.iter().any(Keyframes::has_scale_pair) {
         errors.extend(scale_pair_error(target, Span::default()));
     }
-    if let Some(name) = saved_transform(plan, &rules) {
-        errors.extend(transform_list_error(target, name, Span::default()));
+    let animated = rules.iter().any(|rule| rule.transforms().next().is_some());
+    if let Some(name) = saved_transform(plan, &rules, animated) {
+        errors.extend(transform_list_error(
+            animated,
+            target,
+            name,
+            Span::default(),
+        ));
     }
     for (span, message) in backdrops::refusals(target, plan, &backdrops::saved(plan)) {
         errors.push(
@@ -698,20 +753,35 @@ fn route_result_refusal(
     }.into())
 }
 
-/// Only the lists of iOS and macOS lift their selected rows together.
-fn group_drop_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+/// Only iOS and macOS move clips in a strip or lift selected rows together.
+pub(crate) fn reorder_refusals(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+) -> Vec<CompileError> {
     let refusal = |(index, node): (usize, exact_plan::NodesRow)| {
         let drops = |id: &_| plan.handler(*id).event == exact_plan::EventKind::Reorderdrop;
         let id = node.handlers.iter().find(drops)?;
-        if !exact_core_plan::lists::drops_several(plan, &node) {
+        let list = NodesId(index as u32);
+        let site = exact_core_plan::AdmissionSite::Handler(list, id);
+        let source = map.and_then(|m| m.admission_source(plan, site));
+        let span = source.map_or(Span::default(), |(_, span)| span);
+        use exact_core_plan::{node_bindings, BindingKey};
+        if exact_core_plan::lists::enabled(plan, list)
+            && node_bindings(plan, &node)
+                .any(|b| b.is_style(StyleId::Display) && b.direct_text(plan) == Some("flex"))
+        {
+            return Some(
+                contract_lower::strip_reorder_refusal(&format!("`{target}`"), span).into(),
+            );
+        }
+        if target == "preview" || !exact_core_plan::lists::drops_several(plan, &node) {
             return None;
         }
         let name = plan.str(plan.action(plan.handler(id).action).name);
-        let site = exact_core_plan::AdmissionSite::Handler(NodesId(index as u32), id);
-        let source = map.and_then(|m| m.admission_source(plan, site));
         let refusal = contract_lower::LowerError {
             id: "lower-handler-type",
-            span: source.map_or(Span::default(), |(_, span)| span),
+            span,
             message: format!("`{target}` moves one row at a time, so `reorderdrop={name}` cannot take `string[]`. Take the key of the row, `action {name}(key: string, before: string?)`, or target iOS or macOS."),
         };
         Some(refusal.into())
@@ -724,7 +794,11 @@ fn group_drop_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Ve
 
 /// Whether the plan has a `transform` list, and the first function in one that has no property
 /// of its own.
-fn saved_transform(plan: &Plan, rules: &[Keyframes]) -> Option<Option<&'static str>> {
+fn saved_transform(
+    plan: &Plan,
+    rules: &[Keyframes],
+    animated: bool,
+) -> Option<Option<&'static str>> {
     use exact_core_plan::{node_bindings, BindingKey};
     let odd = |list: &TransformList| {
         list.0.iter().find_map(|function| match function {
@@ -755,17 +829,29 @@ fn saved_transform(plan: &Plan, rules: &[Keyframes]) -> Option<Option<&'static s
         .iter()
         .flat_map(Keyframes::transforms)
         .map(odd)
-        .chain(in_box)
+        .chain(in_box.filter(|_| !animated))
         .peekable();
     lists.peek()?;
     Some(lists.flatten().next())
 }
 
-fn transform_list_error(target: &str, function: Option<&str>, span: Span) -> Option<CompileError> {
+fn transform_list_error(
+    animated: bool,
+    target: &str,
+    function: Option<&str>,
+    span: Span,
+) -> Option<CompileError> {
     let drawn = match function {
         Some(name) => format!("`{name}()` in `transform`"),
         None => "this `transform` list".into(),
     };
+    if target == "android" {
+        return animated.then(|| contract_lower::LowerError {
+            id: "lower-keyframes",
+            message: format!("Android draws {drawn} only at rest. Animate the individual `translate`, `rotate` and `scale` properties."),
+            span,
+        }.into());
+    }
     (!matches!(target, "web" | "linux" | "ios" | "macos")).then(|| contract_lower::LowerError {
         id: "lower-attr-tag",
         message: format!("{drawn} is not drawn on `{target}`, only on the web, iOS, macOS and Linux. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name."),

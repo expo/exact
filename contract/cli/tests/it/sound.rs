@@ -195,6 +195,7 @@ fn the_checker_reads_literal_sources_and_named_arguments() {
         "playSound(\"assets/kit/hat.wav\", playbackRate=4, pan=1)",
         "playSound(src, playbackRate=performanceNow(), pan=-performanceNow())",
         "playSound(src)",
+        r#"playSound(src, session="ambient", loop=true)"#,
         "playSound(\"assets/kit/hat.wav\", group=\"hat\", loop=true)",
         "playSound(\"assets/kit/hat.wav\", loop=performanceNow() > 0)",
         "stopSounds(group=\"hat\")",
@@ -220,6 +221,8 @@ fn the_checker_reads_literal_sources_and_named_arguments() {
         "playSound(\"assets/kit/hat.wav\", loop=true, loop=true)",
         "setSounds(loop=true)",
         "playSound(at=0)",
+        r#"playSound(src, session="playback")"#,
+        "playSound(src, session=src)",
     ] {
         assert_eq!(
             app(bad).compile().unwrap_err().id,

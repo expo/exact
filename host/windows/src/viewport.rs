@@ -138,10 +138,22 @@ impl Targets {
     }
 
     /// A page of the web did something. The first report that waits needs this message. The
-    /// engine's thread reads them all with each message, so a full queue loses none.
-    pub fn told(&self, document: u64, told: display::host::pages::Told) -> Option<Message> {
-        let first = self.reports.add(document, told);
+    /// engine's thread reads them all with each message, so a full queue loses none. `press` is
+    /// the focus interval in which the person pressed the link of the report.
+    pub fn told(
+        &self,
+        document: u64,
+        press: Option<u64>,
+        told: display::host::pages::Told,
+    ) -> Option<Message> {
+        let first = self.reports.add(document, press, told);
         first.then(|| self.capture(Input::Tick))
+    }
+
+    /// The press of the report whose action runs now. The message that brought the report can be
+    /// any other one, so its own press says nothing of the link.
+    pub fn told_press(&self) -> Option<u64> {
+        self.reports.press()
     }
 }
 

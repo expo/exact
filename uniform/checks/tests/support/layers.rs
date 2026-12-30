@@ -23,8 +23,8 @@ use std::{ptr::NonNull, time::Duration};
 
 pub struct Layers {
     gpu: Gpu,
-    shown: Shown,
-    tiles: Tiles,
+    /// The page, and what else the GPU draws in the same work, in layers that nothing shows.
+    pages: Vec<(Tiles, Shown)>,
     renderer: Retained<CARenderer>,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     seen: Retained<ProtocolObject<dyn MTLTexture>>,
@@ -97,9 +97,8 @@ impl Layers {
             gpu.show_on(space);
         }
         Self {
-            tiles: gpu.tiles(),
+            pages: vec![(gpu.tiles(), shown)],
             gpu,
-            shown,
             renderer,
             queue,
             seen,
@@ -109,30 +108,41 @@ impl Layers {
     }
 
     pub fn show(&mut self, page: &Page) {
-        self.tiles.show(page).unwrap();
+        self.pages[0].0.show(page).unwrap();
+    }
+
+    /// Draws another page of `size` pixels in the same work.
+    pub fn draw_too(&mut self, page: &Page, size: [u32; 2], scale: u32) {
+        let (mut tiles, mut shown) = (self.gpu.tiles(), Shown::new(CALayer::new()));
+        tiles.show(page).unwrap();
+        let [width, height] = size;
+        shown.fit(Size { width, height }, scale.into());
+        self.pages.push((tiles, shown));
     }
 
     /// What the layers show once every tile is drawn, as `Screen::draw` gives it.
     pub fn look(&mut self, pictures: &[Picture], scrolled: impl Fn(u32) -> [i32; 2]) -> Vec<u8> {
         loop {
-            let (gpu, tiles) = (&mut self.gpu, &mut self.tiles);
-            let ground = Some([255; 3]);
-            let plan = self
-                .shown
-                .refresh(gpu, tiles, ground, &scrolled, |_| None, &[]);
-            if !plan.busy && plan.wanted.is_empty() {
-                break;
+            let (gpu, mut done) = (&mut self.gpu, true);
+            for (tiles, shown) in self.pages.iter_mut().rev() {
+                let ground = Some([255; 3]);
+                let plan = shown.refresh(gpu, tiles, ground, &scrolled, |_| None, &[]);
+                done &= !plan.busy && plan.wanted.is_empty();
+                for key in plan.wanted {
+                    let picture = &pictures[key.picture as usize];
+                    if !self.lends {
+                        tiles.give(key, key.resample(picture));
+                        continue;
+                    }
+                    let lease = Lease::new(&key, picture).unwrap();
+                    if let Some(texture) = tiles.lend(key, lease.is_opaque()) {
+                        gpu.lend(texture, lease);
+                    }
+                }
             }
-            for key in plan.wanted {
-                let picture = &pictures[key.picture as usize];
-                if !self.lends {
-                    self.tiles.give(key, key.resample(picture));
-                    continue;
-                }
-                let lease = Lease::new(&key, picture).unwrap();
-                if let Some(texture) = self.tiles.lend(key, lease.is_opaque()) {
-                    self.gpu.lend(texture, lease);
-                }
+            gpu.flush();
+            if done {
+                break;
             }
             std::thread::sleep(Duration::from_millis(1));
         }

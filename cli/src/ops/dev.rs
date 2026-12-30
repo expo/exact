@@ -1,6 +1,7 @@
 //! `exact dev`: local web development server with live reload and interactive
 //! platform shortcuts, including human iOS Simulator targets (LLP 1199).
 
+mod android;
 #[cfg(test)]
 mod interactive_tests;
 mod ios;
@@ -61,6 +62,20 @@ pub fn run(request: &Request) -> Outcome {
             None,
         )]);
     }
+    let data_dir = match request.string("data-dir") {
+        None => None,
+        Some(_) if host != Some("macos") || request.flag("once") => {
+            return Outcome::refused(vec![refused(
+                "Use --data-dir with exact dev macos without --once so the app opens.",
+                None,
+            )]);
+        }
+        Some("") => return Outcome::refused(vec![refused("Give --data-dir a folder.", None)]),
+        Some(path) => match checked_directory(&app.join(path)) {
+            Ok(folder) => Some(folder),
+            Err(reason) => return Outcome::refused(vec![refused(reason, None)]),
+        },
+    };
     if host == Some("linux") {
         return super::linux::dev(request);
     }
@@ -77,11 +92,14 @@ pub fn run(request: &Request) -> Outcome {
         && !request.flag("json")
         && terminal::interactive_tty();
 
-    if pick && (!can_tty || matches!(host, Some("web" | "macos"))) {
+    if pick && (!can_tty || matches!(host, Some("web" | "macos" | "android"))) {
         let reason = match host {
             Some("web") => "`--pick` selects an iOS Simulator and cannot be combined with host `web`",
             Some("macos") => {
                 "`--pick` selects an iOS Simulator and cannot be combined with host `macos`"
+            }
+            Some("android") => {
+                "`--pick` selects an iOS Simulator and cannot be combined with host `android`"
             }
             _ => "`--pick` requires an interactive terminal (cannot be used with `--once`, `--json`, `--no-interactive`, or non-TTY stdio)",
         };
@@ -118,12 +136,15 @@ pub fn run(request: &Request) -> Outcome {
     };
 
     // A save during startup must still be visible to the first poll.
-    let mut inputs = InputWatch::new(&app);
+    let mut inputs = InputWatch::excluding(&app, data_dir.as_deref());
     inputs.opens(host);
     // These start no web server unless the person presses `w` (`LLP 1258.002` D1).
-    let native = matches!(host, Some("ios" | "macos"));
+    let native = matches!(host, Some("ios" | "macos" | "android"));
     let mut last_poll = Instant::now();
-    let mut interval = poll_interval(matches!(host, Some("macos" | "ios")), Duration::ZERO);
+    let mut interval = poll_interval(
+        matches!(host, Some("macos" | "ios" | "android")),
+        Duration::ZERO,
+    );
 
     let mut server: Option<DevServer> = if native {
         None
@@ -149,10 +170,12 @@ pub fn run(request: &Request) -> Outcome {
     let interactive = term.is_some();
 
     let mut macos = MacosRunner::new(app.clone());
+    let mut android = android::AndroidRunner::new(app.clone());
     macos.sharing = Some(mac_share);
     ios.sharing = Some(ios_share);
     let mut last_mac = host == Some("macos");
     if host == Some("macos") {
+        macos.data_dir = data_dir;
         macos.preview = preview.map(str::to_owned);
     }
     if let (Some("web"), Some(s)) = (host, server.as_ref()) {
@@ -167,6 +190,7 @@ pub fn run(request: &Request) -> Outcome {
         Some("macos") => macos
             .launch(&mut inputs)
             .map_err(|err| macos_refusals(request, err)),
+        Some("android") => android.launch(&mut inputs),
         _ => Ok(()),
     };
     if let Err(refusals) = launch {
@@ -277,10 +301,14 @@ pub fn run(request: &Request) -> Outcome {
                 if let Err(err) = macos.reload(inputs) {
                     report_macos_error(request, err);
                 }
+                for refusal in android.reload(inputs).err().into_iter().flatten() {
+                    eprint!("{}", exact_diag::render(&refusal));
+                }
                 scan = Instant::now();
             });
             interval = poll_interval(
                 macos.active
+                    || android.active
                     || ios.active_sim.is_some()
                     || (server.is_some() && app_code::file(&app).is_some()),
                 scan.elapsed(),
@@ -292,9 +320,10 @@ pub fn run(request: &Request) -> Outcome {
     macos.stop();
     drop(term);
     let url = server.as_ref().map(|s| s.url().to_owned());
-    let rebuilds = server
-        .as_ref()
-        .map_or(macos.generation + ios.generation, DevServer::rebuilds);
+    let rebuilds = server.as_ref().map_or(
+        macos.generation + ios.generation + android.generation,
+        DevServer::rebuilds,
+    );
     drop(server);
     let url_note = url.as_ref().map(|u| format!(" ({u})")).unwrap_or_default();
     let text = format!("exact dev: stopped after {rebuilds} build(s){url_note}\n");
@@ -414,6 +443,19 @@ fn run_once(request: &Request) -> Outcome {
             };
         remove_older_hosts(&cache, &product);
         let text = format!("exact dev --once: macOS dev host build passed. To open the app, leave out --once.\nApp: {}\n", product.display());
+        return dev_result(host, None, 1, None, false, text);
+    }
+
+    if host == Some("android") {
+        let runner = android::AndroidRunner::new(app.to_owned());
+        let apk = match runner.build_once() {
+            Ok(apk) => apk,
+            Err(refusals) => return Outcome::refused(refusals),
+        };
+        let text = format!(
+            "exact dev --once: Android dev APK build passed. To install and open the app, leave out --once.\nApp: {}\n",
+            apk.display()
+        );
         return dev_result(host, None, 1, None, false, text);
     }
 
@@ -621,6 +663,14 @@ impl IosRunner {
         if self.active_sim.is_none() {
             return Ok(());
         }
+        // The HTTP client owns automatic reloads. A manual rebuild clears running.
+        if self.current.is_some()
+            && self.running.is_some()
+            && self.listener.is_none()
+            && self.launched_pid.is_some_and(pid_alive)
+        {
+            return Ok(());
+        }
         if let Some(result) = self.reload_app_code(changed) {
             return result;
         }
@@ -790,7 +840,15 @@ impl IosRunner {
         }
         let (default_url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
         let url = restart_url.unwrap_or(default_url);
-        let listener = make_listener(cfg!(unix) && publication.is_some())?;
+        let listener = make_listener(
+            cfg!(unix)
+                && publication.is_some()
+                && Resident::live_server(
+                    self.preview.is_some(),
+                    bundle.join("canvas-drawers.json").is_file(),
+                )
+                .is_none(),
+        )?;
         let socket = listener_socket(&listener);
         interactive::boot_and_raise(&sim)?;
         let pid =
@@ -922,7 +980,28 @@ impl Drop for IosRunner {
     }
 }
 
+pub(super) const DATA_DIR: &str = "EXACT_MAC_DEVELOPMENT_DATA";
+
+fn checked_directory(path: &Path) -> Result<PathBuf, String> {
+    let check = || -> io::Result<PathBuf> {
+        let folder = path.canonicalize()?;
+        if folder.to_str().is_none() {
+            return Err(io::Error::other("the path must be UTF-8"));
+        }
+        fs::read_dir(&folder)?;
+        tempfile::tempfile_in(&folder)?.write_all(&[0])?;
+        Ok(folder)
+    };
+    check().map_err(|e| {
+        format!(
+            "--data-dir {}: {e}. Choose an existing folder you can read and write.",
+            path.display()
+        )
+    })
+}
+
 struct MacosRunner {
+    data_dir: Option<PathBuf>,
     sharing: Option<Sharing>,
     listener: Option<tempfile::TempDir>,
     preview: Option<String>,
@@ -961,6 +1040,7 @@ impl MacosRunner {
             sharing: None,
             listener: None,
             preview: None,
+            data_dir: None,
             generation: 0,
             current_bundle: None,
             running: None,
@@ -1014,6 +1094,12 @@ impl MacosRunner {
             eprintln!("exact dev (macOS): nothing in the app changed, so it keeps running");
             return Ok(());
         }
+        let folder = self
+            .data_dir
+            .as_deref()
+            .map(checked_directory)
+            .transpose()
+            .inspect_err(|_| Self::prune_generation_bundle(&self.cache_dir, &product.bundle))?;
         // macOS checks a program that it has not run yet for half a second. After an edit to
         // app.rs alone, the same program starts again beside the new library.
         if let (Some(running), Some(new)) = (&self.running, &built) {
@@ -1030,6 +1116,10 @@ impl MacosRunner {
             }
         }
         let mut command = Command::new(&product.executable);
+        command.env_remove(DATA_DIR);
+        if let Some(folder) = folder {
+            command.env(DATA_DIR, folder);
+        }
         let listener = make_listener(self.sharing.is_some()).map_err(|e| e.to_string())?;
         if let Some(socket) = listener_socket(&listener) {
             command.arg("--host-socket").arg(socket);

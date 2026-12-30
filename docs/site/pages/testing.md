@@ -68,6 +68,7 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `fold 130` | Splits the long axis into adjacent halves by default. Use `fold 0` or `fold 180` for one pane. Set the display size separately with `size` or `resize`. Run `contract vocab exactViewport` for a complete layout test. |
 | `rotate landscapeLeft` | Turns the viewport and its safe area to `landscapeLeft`, `landscapeRight`, `portrait` or `portraitUpsideDown`. Without a host it also sets the [`orientationType` and `orientationAngle`](../../@main/modules/BUILTINS.md#viewport-fields) of a phone: `landscapeLeft` gives `landscape-primary` and 90. |
 | `tap "id"` | Presses the node. Without a `press` handler, a tap toggles a checkbox or switch or selects a radio. A disabled control fails the step, and so does one with `aria-disabled` or inside an element that has it, although [a person can press it](accessibility.md#aria-disabled-does-not-stop-a-press). |
+| `tap "pad" drag 90 40 from 100 100 release 200 140` | In a hostless test, sends one `pointermove` at (190, 140) and `pointerup` at (200, 140). Both `from` and `release` count from the target’s top left. Omit `release` to lift at the move endpoint. |
 | `tap "id" drag 0 -80` | Drags one finger 80 points up. Without a host it runs the pointer actions of the node and the elements around it, or scrolls a `scroll`, a `list` or a box by its `overflow`. A diagonal drag moves each axis that scrolls and stops each at its end. The step needs a host if a finger in the middle of the box would do more, as with `refresh`, `pan` or `scroll-snap-type`, or would not scroll it, as with `overflow="hidden"`, `touch-action` or an element that covers it. |
 | `tap "qty" action "Reset quantity"` | Runs an action that the element [offers to a screen reader](accessibility.md#offer-a-buttons-press-on-another-element), by the name that it speaks. The focus stays where it was. In a running app, use `exact press ios "qty" --action "Reset quantity"`, or `exact press android` with [a development build](platforms/android.md#press-by-testid). |
 | `type "id" "text"` | Sets a field's text or gives a control a value. Add `expect refusal` to check that the app rejects the edit. |
@@ -357,7 +358,8 @@ test "Show the signed-in controls":
 ```
 
 The same test runs in `exact test` and hostless `exact verify`. Each case
-has one isolated partition. Reloading in the case keeps its rows. Use
+has one isolated partition. Reloading in the case keeps its rows and its
+`persist` values. A sign-out keeps them too, so use
 separate cases for different identities. The fixture controls the
 account answer only. It does not contact a provider, switch stores or
 supply a bearer token.
@@ -382,8 +384,27 @@ Use the name in `app.json`’s `auth.secret` or one declared with
 `secret.keep`. In `app.ts`, that takes [grants in one plain literal](typescript.md#what-a-function-can-use).
 Seeding `auth.secret` makes `exactAccount` return
 `signed-in` with subject `fixture`. Otherwise it returns `signed-out`.
-An explicit `answer call` takes precedence. By default `exactSignIn`
-returns cancelled and `exactSignOut` removes the account secret.
+By default `exactSignIn` returns cancelled and `exactSignOut` removes
+the account secret.
+
+After each reply to `exactSignIn` or `exactSignOut` the app asks
+`exactAccount` again, so the test sees the new account without a
+`reload`. To test a sign-in, answer it. The account is then `signed-in`
+with subject `fixture`, and an `auth.secret` that the test did not seed
+holds a made-up value. While `defer send` or `defer call` holds the
+reply, the account stays as it was:
+
+```contract-test
+test "Sign in and out":
+  answer call "exactSignIn" with { "ok": true, "code": "signed_in", "message": "", "retryable": false }
+  tap "sign-in"
+  expect tree has "sign-out"
+  tap "sign-out"
+  expect tree has "sign-in"
+```
+
+An `answer call` for `exactAccount` takes precedence and stays in force,
+so give the next one before the tap that changes the account.
 
 Without the secret, the app sends nothing and its `failed` view appears.
 `expect no failures` accepts this refusal.
@@ -544,7 +565,7 @@ A reply can hold up to 8 MiB, so a test can load as many rows as the app will ha
 
 Each launch, reload or user input starts a new batch of HTTP requests. `expect request` and `expect no requests` read and clear that batch, including requests a fixture answered.
 
-While any `answer fetch` rule is active, every one-shot HTTP request needs a matching `answer fetch` or `fail fetch`. A missing reply fails the test and names the method and URL. To inspect requests without answering them, leave out the replies. Use `pass fetch "prefix"` to clear all rules at that prefix.
+While any `answer fetch` rule is active, every one-shot HTTP request needs a matching `answer fetch` or `fail fetch`. A missing reply fails the test and names the method, the URL and the body. To inspect requests without answering them, leave out the replies. Use `pass fetch "prefix"` to clear all rules at that prefix.
 
 Both forms of `expect fetch` match requests from the first launch through reloads. A request matches as soon as the app sends it, even if it gets no answer, fails or is cancelled. Neither check clears the batch. Clearing the batch leaves both checks unchanged.
 
@@ -599,21 +620,20 @@ The file is a PNG, JPEG, GIF or WebP. In a hostless test `src` is that path, and
 
 ### Tell requests to one URL apart
 
-An `answer fetch` rule matches the URL and the method. It does not read the body, so two requests that differ only in their body get the same answer. Check each body with `expect request`, and put the next answer before the step that sends the next request:
+An app can send several requests to one address and say in the body what it wants, such as the parts of a long list. Put `body` and what the request's JSON has to hold before `with`:
 
 ```contract-test
-test "Each week asks for its own hauls":
-  clock data
-  expect request POST "https://api.example.com/hauls" {"week":1}
+answer fetch "https://api.example.com/hauls" with 200 {"count":0}
+answer fetch "https://api.example.com/hauls" body {"week":1} with 200 {"count":3}
+answer fetch "https://api.example.com/hauls" body {"week":2} with 200 {"count":5}
+
+test "Each week shows its own hauls":
   expect text "hauls" == "3 hauls"
-  answer fetch "https://api.example.com/hauls" method POST with 200 {"count":5}
   tap "next-week"
-  clock data
-  expect request POST "https://api.example.com/hauls" {"week":2}
   expect text "hauls" == "5 hauls"
 ```
 
-Two requests that one step sends to the same URL with the same method cannot get different answers. If they only read, put what differs in the URL.
+Name only the fields that tell the requests apart, at any depth: `body {"args":{"part":2}}` also fits a body with more fields. A list has to be equal. A rule without `body` answers the requests that fit no other rule at the same address. If two bodies fit, the longer one wins.
 
 ### Deliver an old reply late
 
@@ -1144,7 +1164,7 @@ Press `a` again to turn input off. Each `exact dev` starts with it off. Without 
 
 Commands that would replace what you have on screen are refused: `open`, `clock`, `reopen`, `answer`, `undo`, `set-style` and `set-token`. To run them, use a copy of the app. `exact close ios` lets go of your app and leaves it open, and `exact open ios /` then starts the copy in a Simulator of its own. When you are done with the copy, run `exact close ios` and press `i` in the `exact dev` terminal. The commands then read your app again.
 
-This works for an app that runs in the development host of `exact dev ios`. If `exact dev ios` links the app with its own Swift code, the commands are refused and say that it has no listener. For a picture of the screen, run `xcrun simctl io booted screenshot screen.png`.
+This works for an app that runs in the prebuilt host of `exact dev ios`. If the app uses something that this host lacks, such as its own Swift code or [`keep-mounted`](platforms/ios.md#link-the-whole-app-from-a-checkout), `exact dev ios` links the whole app. It then prints that `exact show ios` and `exact press ios` cannot reach the app, and those commands refuse with the same reason. Use the app by hand, and run `xcrun simctl io booted screenshot screen.png` for a picture. For commands that read and press, run the app in a browser with `exact open web /`, `exact show web` and `exact press web`.
 
 ## Walk the app with exact verify
 

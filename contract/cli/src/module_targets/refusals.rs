@@ -16,10 +16,10 @@ const APPLE_WEB_LINUX: Hosts = (
 );
 const APPLE_AND_ANDROID: Hosts = (&["ios", "macos", "android"], "an iOS, macOS or Android");
 
-/// The hosts that run the shared engine.
-const NATIVE: Hosts = (
-    &["ios", "macos", "android", "linux", "windows"],
-    "an iOS, macOS, Android, Linux or Windows",
+/// The hosts that know which pages are on screen.
+const PAGES: Hosts = (
+    &["ios", "macos", "android", "linux", "windows", "web"],
+    "an iOS, macOS, Android, Linux, Windows or web",
 );
 
 /// What the UIKit and AppKit hosts do, some of it also in a browser or on Android.
@@ -40,7 +40,7 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot present `-exact-confirm-leave`. Keep the pending move in root state and apply it on Discard",
     },
     AppleOnly {
-        hosts: IOS,
+        hosts: APPLE,
         used: exact_core_plan::list_rotors,
         site: |sites| sites.list_rotors,
         message: "cannot offer a VoiceOver rotor. Remove `-exact-rotor` to keep ordinary row navigation",
@@ -72,7 +72,7 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot read a computed `accept` in a file input. On Android, write one list, or put a file input with its own list in each branch of an `if`",
     },
     AppleOnly {
-        hosts: IOS,
+        hosts: APPLE,
         used: |plan| exact_core_plan::bar_groups(plan, true),
         site: |sites| sites.compact_group,
         message: r#"cannot use toolbarPlacement="menu". Use a button with a popovertarget that opens a menu"#,
@@ -165,6 +165,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         used: |plan| exact_core_plan::has_accessibility_action(plan, exact_kernel_style::AccessibilityAction::MagicTap),
         site: |sites| sites.magic_tap,
         message: "cannot handle Magic Tap. Remove `-exact-accessibility-action=\"magic-tap\"` and keep the visible button",
+    },
+    AppleOnly {
+        hosts: IOS,
+        used: |plan| exact_core_plan::has_accessibility_action(plan, exact_kernel_style::AccessibilityAction::PageNext),
+        site: |sites| sites.page_next,
+        message: "cannot turn pages during continuous reading. Remove `-exact-accessibility-action=\"page-next\"` and keep the visible button",
     },
     AppleOnly {
         hosts: APPLE,
@@ -270,25 +276,17 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode` and call `blur()` from a Done button",
     },
     AppleOnly {
-        hosts: NATIVE,
+        hosts: PAGES,
         used: |plan| plan.covered_slot().is_some(),
         site: |sites| sites.visit_visible,
         message: "cannot tell with `visitVisible()` whether a page is on screen. Move the task or request to the root component and compare `top(nav).name` in its `when`",
     },
-    // A page's state is kept apart from its instance in a browser, and the clock that runs an
-    // instance's tasks reads only the instance. The mount slot identifies a screen task.
     // For a child on the page, only the source map identifies its placement.
     AppleOnly {
-        hosts: NATIVE,
-        used: |plan| {
-            plan.component_def_timers.iter().any(|row| {
-                plan.def_frame(row.def).is_some_and(|frame| {
-                    frame.slots.iter().any(|id| plan.str(plan.slot(id).name) == contract_lower::VISIT_TIMER_SLOT)
-                })
-            })
-        },
+        hosts: PAGES,
+        used: |plan| plan.component_def_timers.iter().any(|row| plan.visit_timers(row.def)),
         site: |sites| sites.page_task,
-        message: "cannot run a task in a component on a page. Move the task and the state that it uses to the root component, and take them with `inject`",
+        message: "cannot run a task in a component on a route screen. Move the task and the state that it uses to the root component, `provide` them there and take them with `inject` (`contract vocab task`)",
     },
 ];
 
@@ -427,7 +425,7 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
             "android",
         )
     {
-        return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS. On `android`, `startVideoRecording` records with sound from start to end."));
+        return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS and macOS. On `android`, `startVideoRecording` records with sound from start to end."));
     }
     if package == local::background::PACKAGE_ID
         && local::background::CALLS.contains(&operation)
@@ -437,6 +435,9 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     }
     if package != CLIPBOARD {
         return None;
+    }
+    if operation == local::clipboard::READ_IMAGE && !matches!(target, "ios" | "macos") {
+        return Some(local::clipboard_image_refusal(target));
     }
     if operation == local::clipboard::WRITE_ITEMS && !matches!(target, "ios" | "macos") {
         return Some(local::clipboard_items_refusal(target));

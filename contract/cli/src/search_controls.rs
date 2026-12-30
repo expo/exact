@@ -198,8 +198,8 @@ pub(crate) fn check(file: &File, host: Option<&str>) -> Result<(), LowerError> {
                     ));
                 }
                 let tokens = contract_syntax::select_multiple(tag, attrs);
-                if tokens && !matches!(host, None | Some("ios")) {
-                    return Err(refuse("on `select multiple` requires iOS. Omit the placement on the web, or use a switch for each choice on other hosts."));
+                if tokens && !matches!(host, None | Some("ios" | "macos")) {
+                    return Err(refuse("on `select multiple` requires iOS or macOS. Omit the placement on the web, or use a switch for each choice on other hosts."));
                 }
                 if !matches!(host, None | Some("ios" | "macos")) {
                     return Err(refuse("requires iOS or macOS. Omit the placement and put the control beside the field."));

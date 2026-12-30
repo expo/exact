@@ -193,6 +193,7 @@ pub use offset::{Calculation, Offset, OffsetReader};
 mod gradients;
 #[cfg(any(
     exact_hover_look,
+    exact_focus_look,
     not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
 ))]
 pub mod hover;
@@ -229,6 +230,7 @@ pub struct PaintInputs<'a> {
     pub popover_side: u32,
     pub foreground_blur: Option<f32>,
     pub symbol_rendering: u32,
+    pub symbol_scale: u32,
     /// One plus the binary32 bits, so an absent declaration differs from zero.
     pub symbol_value: u32,
     pub symbol_replace: bool,
@@ -301,7 +303,9 @@ impl PaintInputs<'_> {
             .flatten()
             .unwrap_or_default();
         // ImageStyle reserves the low two bits for the kernel rendering mode.
-        let flags = self.symbol_rendering | (u32::from(self.symbol_replace) << 2);
+        let flags = self.symbol_rendering
+            | (u32::from(self.symbol_replace) << 2)
+            | (self.symbol_scale << 3);
         (flags, self.symbol_value, palette)
     }
 }

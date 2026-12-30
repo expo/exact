@@ -127,7 +127,8 @@ pub(crate) fn window_sources(
             }
             ids.insert(id);
         }
-        if name == "exactTime" && clock(app, plan) {
+        // Its two zeros need no window.
+        if name == exact_plan::FRAMES || name == "exactTime" && clock(app, plan) {
             ids.insert(id);
         }
         if name == "exactSurface" && app.surfaces.is_some() {
@@ -165,6 +166,13 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
                 ));
             }
         }
+        // A compile for Linux accepts this address only for a request that Linux never makes.
+        if plan.str(read.origin) == Plan::SERVING_ORIGIN
+            && plan.page_platform() == Some("linux")
+            && sources.insert(read.source.0 as usize)
+        {
+            continue;
+        }
         // The connection carries the message, so it has no address of its own.
         let message = socket_message(&app.streams, plan, &read);
         let headers = request_headers(plan, &read);
@@ -181,7 +189,6 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
         };
         if !valid
             || !sources.insert(read.source.0 as usize)
-            || plan.str(read.origin) == Plan::SERVING_ORIGIN
             || !(message || declared_url(&app.streams, plan, &read))
         {
             if let Some(why) = invalid_socket_url(plan.str(read.url)) {
@@ -242,6 +249,31 @@ component App:
             let refusal = check(lines).unwrap_err();
             assert!(refusal.contains("`preview`"), "{lines}: {refusal}");
         }
+    }
+
+    /// Only a compile for Linux judged that no request of Linux needs the page's server.
+    #[test]
+    fn a_plan_for_linux_can_keep_a_path_of_the_web_page() {
+        let app: App =
+            serde_json::from_str(r#"{"id":"dev.example.client","name":"Client","dev":true}"#)
+                .unwrap();
+        let mut plan = contract::compile(
+            r#"type Page = { platform: string }
+source items() -> string:
+  origin serving
+  url "/items"
+component App:
+  resource page = exactPage() as shape Page
+  resource value = items() when page.platform == "web" as shape string else empty()
+  view:
+    text value
+"#,
+        )
+        .unwrap();
+        plan.app_id.clone_from(&app.id);
+        assert!(network(&app, &plan).is_err());
+        plan.bind_page_target("linux").unwrap();
+        assert_eq!(network(&app, &plan), Ok(()));
     }
 
     #[test]

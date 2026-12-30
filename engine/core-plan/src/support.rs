@@ -289,7 +289,9 @@ pub(crate) fn lookup_for(
             Some(Paint(crate::vocab::StyleId::FontSmoothing as u16))
         }
         #[cfg(not(exact_core_product))]
-        "style.transform" if !apple && host != crate::AdmissionHost::Gtk => Some(Metadata),
+        "style.transform" if !apple && !canvas && host != crate::AdmissionHost::Gtk => {
+            Some(Metadata)
+        }
         "style.transition" if !apple => Some(Metadata),
         // The system places UIKit menus, so an app without a panel links no side.
         "style.position_area" if !apple || !POPOVER_SIDE => Some(Metadata),
@@ -309,7 +311,7 @@ pub(crate) fn lookup_for(
             None
         }
         "command.showPopover" | "command.togglePopover" | "command.hidePopover" if !apple => None,
-        "style.symbol_effect" | "style.symbol_value" if !apple => None,
+        "style.symbol_effect" | "style.symbol_scale" | "style.symbol_value" if !apple => None,
         "style.resize" if !apple => None,
         "style.overscroll_behavior_y" if !appkit => None,
         "style.content_transition"
@@ -345,14 +347,14 @@ pub(crate) fn lookup_for(
         "style.field_sizing" if !apple_canvas => None,
         "style.scroll_behavior" if !uikit => None,
         #[cfg(any(not(exact_core_product), exact_native))]
-        "style.scroll_timeline_name" | "style.scroll_timeline_axis" if !uikit => None,
+        "style.scroll_timeline_name" | "style.scroll_timeline_axis" if !apple => None,
         #[cfg(all(exact_view_timelines, any(not(exact_core_product), exact_native)))]
         "style.view_timeline_name" | "style.view_timeline_axis" | "style.view_timeline_inset"
-            if !uikit =>
+            if !apple =>
         {
             None
         }
-        // AppKit, Android and GTK follow a drag but no scroller.
+        // Android and GTK follow a drag but no scroller.
         #[cfg(any(not(exact_core_product), exact_native))]
         "style.animation_timeline"
         | "style.animation_range"

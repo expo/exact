@@ -1,4 +1,13 @@
+type Page = { canShareFiles: bool }
 component App:
+  resource page = exactPage() as shape Page
+  action export:
+    if page.canShareFiles:
+      share(files=["app:/data/words.csv"])
+    else:
+      share(text="Unavailable")
+  action pair(other: string):
+    share(files=["app:/data/words.csv", "#hero", other])
   state rows = range(80)
   state answers = 0
   mutation outcome as shape string then answered
@@ -39,8 +48,9 @@ component App:
     share(text="Partial", files=["#broken"])
     share(text="Partial", url="file:///unavailable.png")
     share(text="Partial", url="relative")
-    share(text="Partial", files=[file])
+    share(text="Partial", files=["app:/data/words.csv", file])
     share(text="Partial", preview=name)
+    share(text="Partial", files=["app:/data/unseen.csv"], preview="#broken")
     share(text="After")
   view:
     column width="100%" height="100%":
@@ -50,7 +60,7 @@ component App:
           text "Share"
         button height=40 flex-shrink=0 press=resize testId="resize":
           text "Resize"
-        button height=40 flex-shrink=0 press=invalid("#missing", "app:/absent.png") testId="invalid":
+        button height=40 flex-shrink=0 press=invalid("#missing", "app:/cache/words.csv") testId="invalid":
           text "Refuse"
         button height=40 flex-shrink=0 press=card testId="card":
           text "Share the card"
@@ -61,6 +71,8 @@ component App:
         text "Share with a preview"
       button height=40 flex-shrink=0 press=excerpt testId="excerpt":
         text `Quote ${quote}` testId="quote"
+      button "Share" testId="export" press=export
+      button "Pair" testId="pair" press=pair("app:/data/words.csv")
       button "Link" testId="link" press=ask("https://example.org/word")
       button "Bad" testId="bad" press=ask("relative")
       button "Missing" testId="missing" press=missing("#absent")

@@ -157,16 +157,31 @@ fn clock_host<H: crate::Http>(plan: exact_plan::Plan, http: H) -> crate::Host<()
 
 #[cfg(feature = "origin")]
 #[test]
-fn seeded_collection_replaces_its_launch_anchor_on_a_late_wake() {
-    use exact_engine_api::{Engine, DEFAULT_VIEWPORT};
+fn seeded_a_late_wake_corrects_the_date_before_a_timer_reads_it() {
+    use exact_engine_api::{Answered, Engine, Question, DEFAULT_VIEWPORT};
     use exact_engine_origin::{Collecting, CollectionLinks, Origin};
     use exact_origin_state::{time::launching_with, Draws};
 
-    let app = contract::compile_path_collection_mapped(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../apps/notes/fixtures/local/app.contract"),
-    )
-    .unwrap();
+    let source = include_str!("../../../../apps/notes/fixtures/local/app.contract")
+        .replacen(
+            "  action typeDraft",
+            "  state read = 0
+  task look mount:
+    after(20, looked)
+  action looked:
+    read = wall.epochAtZero
+  action typeDraft",
+            1,
+        )
+        .replacen(
+            "    column gap=8:\n",
+            "    column gap=8:\n      text read.toString() testId=\"read\"\n",
+            1,
+        );
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    let app = contract::compile_path_collection_mapped(&path).unwrap();
     let mut engine = Collecting::from_styled_selected(
         &app.envelope,
         1,
@@ -194,10 +209,18 @@ fn seeded_collection_replaces_its_launch_anchor_on_a_late_wake() {
     launching_with(poll.launch(), || engine.open("/")).unwrap();
     assert!(super::super::origin::clock(&mut engine, poll.origin).unwrap());
     assert_eq!(engine.wall_time().epoch_at_zero, 10_000.);
-    let deadline = engine.timer_deadline();
-    refresh_collection(&mut poll, 12_500., Some(&mut engine)).unwrap();
-    assert_ne!(engine.wall_time().epoch_at_zero, 10_000.);
-    assert_eq!(engine.wall_time(), poll.sample.time);
-    assert_eq!(engine.timer_deadline(), deadline);
+    assert!(engine.timer_deadline().is_some());
+    run_timers(Some(&mut poll), 12_500., &mut engine).unwrap();
+    let corrected = poll.sample.time;
+    assert_ne!(corrected.epoch_at_zero, 10_000.);
+    assert_eq!(engine.wall_time(), corrected);
+    assert_eq!(engine.timer_deadline(), None);
     assert_eq!(poll.deadline(None), Some(13_500.));
+    let test_id = "read".into();
+    let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id }) else {
+        panic!("no text")
+    };
+    let read = engine.sync(Question::Text { node });
+    let epoch = corrected.epoch_at_zero.to_string();
+    assert_eq!(read, Ok(Answered::Texts(vec![epoch])));
 }

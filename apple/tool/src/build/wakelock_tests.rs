@@ -173,7 +173,7 @@ fn only_a_scene_capture_reader_links_the_trait() {
                 &mut registry,
             )
             .unwrap();
-        product.emit_page(false, false, false, &mut header, &mut registry);
+        product.emit_page(false, false, false, false, &mut header, &mut registry);
         assert_eq!(
             header.contains("exact_session_window_visibility"),
             visibility

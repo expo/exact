@@ -3,10 +3,12 @@
 use super::*;
 
 mod checks;
+mod origins;
 
 use crate::button_spinner::is_progress;
 use crate::class::omitted_style_rows;
 use crate::state_looks::StateLooks;
+use origins::WrittenRows;
 
 /// [`ElementStep::rows`] of a grouped list: its sections stand between it and its rows.
 const GROUPED: u8 = 3;
@@ -71,6 +73,10 @@ impl Lowerer<'_> {
                 *span,
             );
         }
+        let picture = (tag == "template")
+            .then(|| checks::picture_template(attrs, children, *span, &mut t))
+            .transpose()?;
+        let attrs = picture.as_ref().unwrap_or(attrs);
         let (player_attrs, player_children) = media::sources(
             (tag, parent_tag),
             !positional.is_empty() || attrs.iter().any(|a| a.name == "src"),
@@ -158,7 +164,7 @@ impl Lowerer<'_> {
         let cover = (tag == "list" || primary) && self.nav_place.may_cover(&self.root.view);
         let mut class_choices = std::collections::BTreeMap::new();
         let first = parent_tag.is_none() && arm.is_none() && order == 0;
-        let accent = (first && self.needs_root_accent()).then_some(&(StyleId::AccentColor, "auto"));
+        let accent = first.then(|| self.root_accent()).flatten();
         // A choice between a colour and bare `none` can infer as a string. Its empty
         // arm still reveals the accent underneath, just as an option does.
         if accent.is_some()
@@ -349,16 +355,24 @@ impl Lowerer<'_> {
             merged.extend(inherited_ws);
             std::borrow::Cow::Owned(merged)
         };
-        if accent.is_some() && expanded.iter().any(|a| a.name == "accent-color") {
+        if let Some((_, design)) =
+            accent.filter(|_| expanded.iter().any(|a| a.name == "accent-color"))
+        {
             let rows = expanded.to_mut().iter_mut();
             rows.filter(|a| a.name == "accent-color")
-                .for_each(|a| crate::theme::dials::root_accent(&mut a.value));
+                .for_each(|a| crate::theme::dials::inherit_accent(&mut a.value, design));
         }
         self.check_dialog_bind(tag, &mut expanded, arm)?;
         let bindings = self.resolve_properties(tag, &mut expanded, scope)?;
         let scope = bindings.as_deref().unwrap_or(scope);
-        let actions = swipe_rows::actions(tag, &mut expanded, children)?;
         let mut class_len = class_len;
+        let actions = swipe_rows::actions(
+            tag,
+            &mut expanded,
+            children,
+            (self.row_depth == 1 && parent_tag == Some("list")).then_some((&*self, &mut class_len)),
+            self.swipe_items(*span, *instance),
+        )?;
         let control_size =
             self.apply_control_size(tag, native_button, &mut expanded, &mut class_len)?;
         let expanded = &*expanded;
@@ -646,6 +660,8 @@ impl Lowerer<'_> {
         let expanded = relative.as_deref().unwrap_or(expanded);
         let back = self.nav_place.unnamed(first, expanded, *span);
         let expanded = back.as_deref().unwrap_or(expanded);
+        let keyed = self.keyed_by_visit(first, expanded, scope)?;
+        let expanded = keyed.as_deref().unwrap_or(expanded);
         controls::check_material_placement(tag, t.node_type, expanded)?;
         let has = |names: &[&str]| expanded.iter().any(|a| names.contains(&a.name.as_str()));
         if has(&["keyboardgeometrychange"]) && !(first && tag == "main") {
@@ -679,24 +695,8 @@ impl Lowerer<'_> {
             .enter(first, tag, expanded, children, *span)?;
         let is_route = self.nav_place.is_route(expanded);
         self.check_route_parts(is_route, tag, expanded)?;
-        // @ref LLP 1038 D8 — only the first root selects navigation; an
-        // iframe's `navigate` is its guest's (LLP 1020.002 D2). The history
-        // swipe and the ways through history offered are the root's too
-        // (LLP 1115.000 D5.5).
-        let elsewhere = parent_tag.is_some()
-            || arm.is_some()
-            || order != 0
-            || !has(&["navigationKey"])
-            || !has(&["navigationBack"]);
-        for name in ["navigate", "historyswipe", "navigationHistory"] {
-            if (tag != "iframe" || name != "navigate") && has(&[name]) && elsewhere {
-                return err(
-                    "lower-navigate-root",
-                    format!("`{name}` belongs to the navigation root (the first root, with navigationKey)"),
-                    *span,
-                );
-            }
-        }
+        let root = parent_tag.is_none() && arm.is_none() && order == 0;
+        checks::check_navigation_root(tag, root, expanded, *span)?;
         // @ref LLP 1121 D8 — the state parts, folded or recorded.
         let target = if native_button {
             Some(crate::states::StateTarget::NativeButton)
@@ -725,31 +725,7 @@ impl Lowerer<'_> {
         let has_state_part = expanded
             .iter()
             .any(|a| contract_syntax::state::state_of(&a.name).is_some());
-        if run && (has_state_part || !named.rows.is_empty()) {
-            let host = |a: &&Attr| {
-                contract_syntax::state::state_of(&a.name).is_some_and(|(s, _)| {
-                    matches!(s, "active" | "hover" | "focus-visible" | "has(:active)")
-                })
-            };
-            if let Some(a) = expanded.iter().chain(&named.rows).find(host) {
-                return err(
-                    "lower-state-target",
-                    "a state part on a run inside a paragraph: a run's press, hover and focus are its paragraph's; put the part on the paragraph or make the run a box",
-                    a.span,
-                );
-            }
-        }
-        // The press's absolute opacity is lowering's, from `:active`.
-        if let Some(a) = expanded
-            .iter()
-            .find(|a| a.name == crate::states::PRESS_OPACITY_TO)
-        {
-            return err(
-                "lower-unknown-attr",
-                format!("unknown attribute `{}`: the press's opacity is `opacity` in an `:active` part, or `-exact-press-opacity`, a share of the node's own", a.name),
-                a.span,
-            );
-        }
+        checks::check_state_parts(run, has_state_part, expanded, &named.rows)?;
         self.list_actions.instance = *instance;
         let disabled = if tag == "button" && !self.list_actions.actions.is_empty() {
             self.list_disabled(expanded)
@@ -1025,6 +1001,14 @@ impl Lowerer<'_> {
         let flex = tags::flex_container(tag, expanded);
         self.element_children = !children.is_empty();
         let mut row_choices = std::collections::BTreeMap::new();
+        let written = WrittenRows {
+            states: states.as_ref(),
+            sheet_len,
+            class_len,
+            class_label: class_label.as_deref(),
+            class_spans: &class_spans,
+            class_choices: &class_choices,
+        };
         for (index, a) in expanded.iter().enumerate() {
             let first_binding = bindings.len();
             if let Some(e) = flex.and_then(|f| tags::multicol_on_flex(f, a).err()) {
@@ -1074,112 +1058,13 @@ impl Lowerer<'_> {
                 }
             }
             if let Some(origins) = &mut origins {
-                // A folded state part's (LLP 1121 D8): its class's where
-                // the class wrote every state row in it.
-                let (class_len, folded) = match &states {
-                    Some(s) if s.early.contains(&index) => (s.class_len, Some(false)),
-                    Some(s) => (
-                        s.class_len,
-                        (index >= s.base_len).then(|| s.by_class[index - s.base_len]),
-                    ),
-                    None => (class_len, None),
-                };
-                let class = class_label.is_some();
-                let pressed = states
-                    .as_ref()
-                    .is_some_and(|s| index >= s.pressed || s.early.contains(&index));
-                // Where an author wrote it (LLP 1122 D6; the source map
-                // checks the name at the place against the source). A
-                // conditional class and folded state keep their choices in
-                // the separate development selection program.
-                // A written row's origin is its place's: a class's row is
-                // one of the class's attributes, whatever a rewrite (an
-                // animation composed, a grouped list's rows inserted) did
-                // to its position, a state part's row included. A row the
-                // compiler wrote goes by position as before.
-                let positioned = class
-                    && (folded == Some(true)
-                        || folded.is_none() && index >= sheet_len && index < class_len);
-                let (in_class, sheet_row) = match a.written {
-                    true => (class && class_spans.contains(&a.span), false),
-                    false => (positioned, folded.is_none() && index < sheet_len),
-                };
-                let written = (a.written && folded.is_none()).then(|| crate::Written {
-                    span: a.span,
-                    name: a.name.clone(),
-                });
-                let origin = if in_class {
-                    let label = class_label.clone().expect("class attribute");
-                    let written = written.filter(|_| !label.contains('/'));
-                    Origin::Class(label, written)
-                } else if sheet_row {
-                    Origin::Tag
-                } else {
-                    Origin::Own(written)
-                };
-                // A folded state row (LLP 1122): its base's attribute
-                // where an author wrote it, and each part folded over it, each the class's
-                // by its span.
-                let fold = (states.as_ref())
-                    .filter(|s| index >= s.base_len && index < s.pressed)
-                    .map(|s| &s.folds[index - s.base_len]);
-                let choice = match fold {
-                    Some(f) => f
-                        .selection
-                        .as_ref()
-                        .filter(|c| !c.inputs.is_empty() || c.candidates.len() > 1),
-                    None => class_choices.get(&a.name),
-                };
-                for b in &bindings[first_binding..] {
-                    if b.kind == BindingKind::Style {
-                        row_choices.remove(&b.id);
-                        if let Some(c) = choice {
-                            row_choices.insert(b.id, c.clone());
-                        }
-                    }
-                }
-                let origin = match fold {
-                    Some(fold) => {
-                        let class_of = |span: &Span| {
-                            class_label.as_ref().filter(|_| class_spans.contains(span))
-                        };
-                        let base = fold.base.as_ref().map(|(span, name)| {
-                            let w = crate::Written {
-                                span: *span,
-                                name: name.clone(),
-                            };
-                            Box::new(match class_of(span) {
-                                Some(label) => Origin::Class(
-                                    label.clone(),
-                                    (!label.contains('/')).then_some(w),
-                                ),
-                                None => Origin::Own(Some(w)),
-                            })
-                        });
-                        let parts = (fold.parts.iter())
-                            .map(|(state, span)| Origin::State {
-                                of: Box::new(match class_of(span) {
-                                    Some(label) => Origin::Class(label.clone(), None),
-                                    None => Origin::Own(None),
-                                }),
-                                state,
-                                span: *span,
-                            })
-                            .collect();
-                        Origin::Folded { base, parts }
-                    }
-                    None => origin,
-                };
-                // `:active`'s, lowered to the press paint: where it is written.
-                let origin = match pressed {
-                    true => Origin::State {
-                        of: Box::new(origin),
-                        state: "active",
-                        span: a.span,
-                    },
-                    false => origin,
-                };
-                origins.resize(bindings.len(), origin);
+                written.record(
+                    index,
+                    a,
+                    (first_binding, &bindings),
+                    &mut row_choices,
+                    origins,
+                );
             }
         }
         // @ref LLP 1116.006 D2 — no box where no split shows it (the web shell shows it).
@@ -1215,30 +1100,7 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
-        // The web draws a hit slop as a pseudo-element, which an element the browser replaces
-        // cannot have. HTML's `button` can.
-        let replaced = matches!(
-            t.node_type,
-            NodeType::Image
-                | NodeType::TextInput
-                | NodeType::Control
-                | NodeType::Video
-                | NodeType::WebView
-        );
-        if replaced && !native_button {
-            if let Some(a) = expanded
-                .iter()
-                .find(|a| a.name.starts_with("-exact-hit-slop"))
-            {
-                let name = &a.name;
-                let message = if matches!(tag.as_str(), "input" | "textarea" | "select") {
-                    format!("`{name}` on `{tag}`: a control has no slop, and a box around it does not pass on the taps in its own. Put the `{tag}` and its title in a `label`, which hands it a tap anywhere inside. iOS passes no tap to a `range`, and Android passes one to a checkbox or a switch only")
-                } else {
-                    format!("`{name}` on `{tag}`: the web draws a slop as a pseudo-element, which a replaced element has none of. Put it on the box or button that holds the `{tag}`")
-                };
-                return err("lower-hit-slop", message, a.span);
-            }
-        }
+        checks::check_hit_slop(tag, &t, native_button, expanded)?;
         crate::attrs::check_owner_clearance(expanded)?;
         crate::attrs::check_layout_pan(expanded)?;
         crate::attrs::check_gesture_offset(expanded)?;
@@ -1284,24 +1146,7 @@ impl Lowerer<'_> {
             .iter()
             .map(|(e, a, c)| (*e, *a, c.as_slice()))
             .collect();
-        let listed = t.node_type == NodeType::Video && children.iter().all(media::is_source);
-        if !children.is_empty()
-            && t.node_type == NodeType::NativeView
-            && !self.cx.declared_views.get(tag).is_some_and(|v| v.slot)
-        {
-            return err(
-                "lower-leaf-children",
-                format!("`{tag}` cannot hold children. Add a bare `slot` line under its `view` in module.contract or put the children in a column beside it"),
-                children[0].span(),
-            );
-        }
-        if !children.is_empty() && !t.node_type.can_hold_children() && !listed {
-            return err(
-                "lower-leaf-children",
-                format!("`{tag}` cannot hold children"),
-                children[0].span(),
-            );
-        }
+        self.check_holds_children(tag, &t, children)?;
         if t.node_type.is_text_leaf() {
             text_children::check(
                 tag,

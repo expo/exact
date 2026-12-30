@@ -157,6 +157,7 @@ pub(super) fn style_entries<const EMIT: bool>(
     let mut inks = BTreeSet::new();
     // A declaration that can name a text style: the product links the styles' reader.
     let mut named = false;
+    let mut scaled = false;
     let mut lengths = false;
     let mut body = false;
     // A product whose plan has a guard that calls reads each binding's alternatives, and
@@ -310,6 +311,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                         (F::SymbolValue, V::Fit(i)) => format!("symbol_value({i})"),
                         (F::SymbolEffect, V::Fit(i)) => format!("symbol_replace({i})"),
                         (F::SymbolRendering, V::Fit(i)) => format!("symbol_rendering({i})"),
+                        (F::SymbolScale, V::Fit(i)) => format!("symbol_scale({i})"),
                         (F::ObjectFit, V::Fit(i)) => format!("fit({i})"),
                         (F::Corner(i), V::Em(n)) => format!("em({i}, {n})"),
                         (F::Corner(i), V::Rem(n)) => {
@@ -436,7 +438,10 @@ pub(super) fn style_entries<const EMIT: bool>(
             continue;
         }
         let drawn = id == StyleId::Transform
-            && matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+            && matches!(
+                host,
+                AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
+            )
             && box_lists.contains(&index)
             || matches!(id, StyleId::Cursor | StyleId::FontSmoothing)
                 && host == AdmissionHost::AppKit;
@@ -464,6 +469,7 @@ pub(super) fn style_entries<const EMIT: bool>(
         let field = paint::field(id.name());
         let paint = field.is_some() || id == StyleId::PlaceholderColor;
         let mut emit = |v: &Value, d: Declaration, column: Option<StyleColumn>| -> Option<()> {
+            scaled |= matches!(d, Declaration::Set(StyleValue::ScaledFont(..)));
             let math = native::math_sources(&d);
             let role = colour_role(&d).is_some();
             #[cfg(exact_theme_modes)]
@@ -831,7 +837,7 @@ pub(super) fn style_entries<const EMIT: bool>(
     let borders = selected(borders, "Some(exact_core_plan::read_border)");
     let scalar =
         arms.is_empty() && metrics.is_empty() && !open_scalar && !paints && line_height.is_none();
-    let named = native::named_reader(named, lengths, body, scalar);
+    let named = native::named_reader(named, scaled, lengths, body, scalar);
     let typography_fn = typography.then_some(if terminal_surface {
         "exact_core_layout::terminal::with_typography"
     } else {

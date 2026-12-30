@@ -78,6 +78,8 @@ impl<
         size: (u32, u32),
     ) -> Result<Self, String> {
         engine.set_drawn_bars(true);
+        #[cfg(feature = "list-seek")]
+        engine.deliver_list_seeks();
         #[cfg(feature = "sized-buttons")]
         engine.set_native_button_sizing(true);
         engine.open(url).map_err(|refusal| format!("{refusal:?}"))?;
@@ -149,6 +151,10 @@ impl<
             artwork: None,
             unshown: None,
             awaiting_display: false,
+            #[cfg(feature = "surfaces")]
+            messages: Vec::new(),
+            #[cfg(feature = "surface-snapshots")]
+            captures: Vec::new(),
             presented: None,
             focus: None,
             scroll: HashMap::new(),
@@ -171,6 +177,8 @@ impl<
             replacement: None,
             #[cfg(any(feature = "pages", feature = "reader"))]
             asks: Vec::new(),
+            #[cfg(feature = "reader")]
+            links: Vec::new(),
             #[cfg(feature = "pages")]
             entry: Default::default(),
             editor: None,

@@ -1103,3 +1103,276 @@ fn a_bound_dialog_lasts_for_one_opening() {
         );
     }
 }
+
+fn shared_swipe() -> String {
+    LIST_MENU
+        .replace(
+            "button \"Archive\"",
+            "button \"Archive\" id=\"archive\" disabled=on",
+        )
+        .replace(
+            "row height=40:",
+            r#"scroll height=40 swipeContent="body" swipeTrailing=SwipeActions(ids=["archive"]):
+            row id="body" width="100%" flex-shrink=0 height=40:"#,
+        )
+        // The menu reads the boolean state even when the row key has the same name.
+        .replace("for key in", "for on in")
+        .replace("key=key", "key=on")
+        .replace("            text key", "              text on")
+}
+
+#[test]
+fn a_swipe_uses_its_lists_menu_button_with_the_row_key() {
+    let source = shared_swipe();
+    for full in [false, true] {
+        let app = source.replace("])", &format!("], allowsFullSwipe={full})"));
+        let plan = contract::compile(&app).unwrap();
+        let groups: Vec<_> = plan
+            .bindings
+            .iter()
+            .filter_map(|b| exact_core_plan::swipes::swipe_group(&plan, &b))
+            .map(exact_core_plan::swipes::presses_at_full_swipe)
+            .collect();
+        assert_eq!(groups, [full]);
+        let presses: Vec<_> = plan
+            .nodes
+            .iter()
+            .filter(|node| {
+                node.handlers.iter().any(|h| {
+                    let handler = plan.handler(h);
+                    plan.str(plan.action(handler.action).name) == "archive"
+                })
+            })
+            .collect();
+        assert_eq!(presses.len(), 2);
+        use exact_core_plan::BindingKey;
+        for button in &presses {
+            let disabled = exact_core_plan::node_bindings(&plan, button)
+                .find(|b| b.is_prop(exact_kernel_style::PropId::Disabled))
+                .unwrap();
+            let code = plan.code_at(disabled.expr);
+            let load = exact_plan::bytecode::direct(&code, exact_plan::Opcode::LoadSlot).unwrap();
+            let slot = plan.slot(exact_plan::SlotsId(load));
+            assert_eq!(plan.str(slot.name), "on");
+        }
+        assert_eq!(
+            presses
+                .iter()
+                .filter(|n| exact_core_plan::lists::takes_menu_keys(&plan, n))
+                .count(),
+            1
+        );
+    }
+    for bad in [
+        source.replace("ids=[\"archive\"]", "ids=[\"other\"]"),
+        source.replace("ids=[\"archive\"]", "ids=[\"archive\", \"archive\"]"),
+        source.replace("button \"Archive\"", "if on:\n          button \"Archive\""),
+        source.replace("disabled=on", "disabled=on width=44"),
+    ] {
+        let error = contract::compile(&bad).unwrap_err();
+        assert!(error.message.contains("SwipeActions"), "{bad}\n{error}");
+    }
+}
+
+#[test]
+fn a_swipe_can_share_a_component_prop() {
+    use exact_core_plan::BindingKey;
+    let mail = shared_swipe()
+        .replace("component App:", "component Mail:\n  props:\n    on: bool")
+        .replace("  state on = true\n", "");
+    let app = format!("component App:\n  state flag = true\n  view:\n    Mail(on=flag)\n\n{mail}");
+    let plan = contract::compile(&app).unwrap();
+    let disabled: Vec<_> = plan
+        .bindings
+        .iter()
+        .filter(|b| b.is_prop(exact_kernel_style::PropId::Disabled))
+        .map(|b| plan.code_at(b.expr).to_vec())
+        .collect();
+    assert_eq!(disabled.len(), 2);
+    assert_eq!(disabled[0], disabled[1]);
+}
+
+#[test]
+fn a_swipe_refuses_menu_locals_by_their_written_names() {
+    let source = shared_swipe();
+    let (list, _) = source.split_once("      column role=").unwrap();
+    let menu = r#"column role="menu" id="actions" popover="auto":"#;
+    let button = r#"button "Archive" id="archive" press=archive"#;
+    for (wrapper, depth, attr, name) in [
+        ("column:\n        let flag = on", 8, "disabled=flag", "flag"),
+        (
+            "match some(on):\n        some(flag):",
+            10,
+            "destructive=flag",
+            "flag",
+        ),
+        // Both loops bind the same name. Each would load a different item.
+        ("for on in [\"other\"] key=on:", 8, "aria-label=on", "on"),
+    ] {
+        let pad = " ".repeat(depth);
+        let app = format!("{list}      {wrapper}\n{pad}{menu}\n{pad}  {button} {attr}\n");
+        let error = contract::compile(&app).unwrap_err();
+        assert!(
+            error.message.contains("SwipeActions")
+                && error.message.contains(&format!("`{name}`"))
+                && !error.message.contains("#view"),
+            "{app}\n{error}"
+        );
+    }
+    let inner = format!(
+        r#"{list}      {menu}
+        let label = "Archive"
+        button id="archive" press=archive:
+          text label
+"#
+    );
+    let error = contract::compile(&inner).unwrap_err();
+    assert!(
+        error.message.contains("`label`") && !error.message.contains("#view"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_swipe_refuses_to_bypass_a_menu_fieldset() {
+    let source = shared_swipe()
+        .replace(
+            "      column role=",
+            "      fieldset disabled=on:\n        column role=",
+        )
+        .replace("        button", "          button")
+        .replace(" disabled=on press", " press");
+    let error = contract::compile(&source).unwrap_err();
+    assert!(
+        error.message.contains("SwipeActions") && error.message.contains("fieldset"),
+        "{error}"
+    );
+}
+
+#[test]
+fn both_swipe_edges_keep_their_handlers_and_destructive_colours() {
+    use exact_core_plan::{node_bindings, BindingKey};
+    use exact_kernel_style::StyleId;
+    let source = shared_swipe()
+        .replace(
+            "  view:",
+            "  action pin(e: ListActionEvent):\n    saved = e.keys.join(\";\")\n  view:",
+        )
+        .replace(
+            "button \"Archive\"",
+            "button \"Pin\" id=\"pin\" press=pin\n        button \"Delete\"",
+        )
+        .replace(
+            "swipeTrailing=",
+            "swipeLeading=SwipeActions(ids=[\"pin\"]) swipeTrailing=",
+        );
+    for condition in ["true", "on", "false"] {
+        let app = source.replace("disabled=on", &format!("destructive={condition}"));
+        let plan = contract::compile(&app).unwrap();
+        let mut actions = Vec::new();
+        for node in plan
+            .nodes
+            .iter()
+            .filter(|n| !exact_core_plan::lists::takes_menu_keys(&plan, n))
+        {
+            for h in node.handlers.iter() {
+                let name = plan.str(plan.action(plan.handler(h).action).name);
+                if !matches!(name, "archive" | "pin") {
+                    continue;
+                }
+                actions.push((node.order, name));
+                if condition == "false" {
+                    assert!(
+                        !node_bindings(&plan, &node).any(|b| b.is_style(StyleId::TextColor)),
+                        "{name}"
+                    );
+                }
+                let red = name == "archive" && condition != "false";
+                for (style, role) in [
+                    (StyleId::BackgroundColor, "-exact-system-red"),
+                    (StyleId::TextColor, "-exact-swipe-delete-color"),
+                ] {
+                    let has_role = node_bindings(&plan, &node)
+                        .filter(|b| b.is_style(style))
+                        .any(|b| {
+                            exact_plan::bytecode::instructions(&plan.code_at(b.expr))
+                                .flatten()
+                                .any(|i| {
+                                    i.op == exact_plan::Opcode::Str
+                                        && plan.str(exact_plan::StrId(i.args[0] as u32)) == role
+                                })
+                        });
+                    assert_eq!(has_role, red, "{condition}, {name}, {role}");
+                }
+            }
+        }
+        assert_eq!(actions, [(0, "pin"), (2, "archive")]);
+    }
+    let error =
+        contract::compile(&source.replace("ids=[\"pin\"]", "ids=[\"archive\"]")).unwrap_err();
+    assert!(error.message.contains("SwipeActions"));
+}
+
+#[test]
+fn a_let_or_style_block_keeps_a_direct_menu_button_available() {
+    for prefix in [
+        "let label = \"More\"\n        button label press=archive\n        ",
+        "with style(color=\"red\"):\n          ",
+    ] {
+        let app =
+            shared_swipe().replace("button \"Archive\"", &format!("{prefix}button \"Archive\""));
+        let plan = contract::compile(&app).unwrap();
+        assert!(plan
+            .bindings
+            .iter()
+            .any(|b| exact_core_plan::swipes::swipe_group(&plan, &b).is_some()));
+    }
+}
+
+fn check_swipe_padding(outer: &str, content: &str, edges: &[(exact_kernel_style::StyleId, f64)]) {
+    use exact_core_plan::BindingKey;
+    let source = shared_swipe()
+        .replace("scroll height", &format!("scroll {outer} height"))
+        .replace("row id=", &format!("row {content} id="));
+    let app = format!("style RowStyle:\n  padding-left=13\n{source}");
+    let plan = contract::compile(&app).unwrap();
+    for &(side, value) in edges {
+        let values: Vec<_> = plan
+            .bindings
+            .iter()
+            .filter(|b| b.written && b.is_style(side))
+            .map(|b| {
+                exact_core_plan::literal_value(&plan, &b)
+                    .unwrap()
+                    .as_number()
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(values, [value], "{outer}, {content}, {side:?}");
+    }
+}
+
+#[test]
+fn swipe_content_class_precedes_scroll_padding() {
+    use exact_kernel_style::StyleId::*;
+    check_swipe_padding(
+        "padding=0",
+        "class=RowStyle",
+        &[(PaddingLeft, 13.), (PaddingRight, 0.)],
+    );
+}
+
+#[test]
+fn swipe_content_can_use_the_other_kind_of_padding() {
+    use exact_kernel_style::StyleId::*;
+    check_swipe_padding(
+        "padding=0",
+        "padding-inline-start=13",
+        &[(PaddingInlineStart, 13.), (PaddingInlineEnd, 0.)],
+    );
+    check_swipe_padding(
+        "padding-inline=7",
+        "padding-left=13",
+        &[(PaddingLeft, 13.), (PaddingRight, 7.)],
+    );
+}

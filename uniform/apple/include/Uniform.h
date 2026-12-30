@@ -59,6 +59,10 @@ void exact_uniform_carry(void *view, uint32_t node, void *layer, float left, flo
 uint32_t exact_uniform_refresh(void *view, uint32_t part, uint32_t width, uint32_t height, float scale,
                              bool dark, uint32_t ground, const void *display);
 
+// Draws what the refreshes since the last call asked for. To be called once after those of all parts,
+// as each call takes memory of the GPU's driver for a moment.
+void exact_uniform_draw(void *view);
+
 // Lets the system have the memory that nothing on the screen needs. Returns whether to call it again
 // a little later.
 bool exact_uniform_tidy(void *view);

@@ -158,7 +158,8 @@ impl Art {
                 }
             }
         }
-        let events = &[EventKind::Load, EventKind::Message, EventKind::Close];
+        use EventKind::{Close, Load, Message, Navigate};
+        let events = &[Load, Message, Close, Navigate];
         let web = Some(exact_core_link::reader::Web {
             allows: &[],
             moves: true,

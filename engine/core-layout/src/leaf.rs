@@ -595,6 +595,10 @@ impl MeasureLeaf for CoreLeaf {
         matches!(self.kind, LayoutKind::Text | LayoutKind::AbsentText)
     }
 
+    fn is_one_line_wherever_it_fits(&self) -> bool {
+        self.line_holds(None)
+    }
+
     fn first_line(&self) -> i32 {
         self.first_line.get()
     }
@@ -626,8 +630,7 @@ impl MeasureLeaf for CoreLeaf {
 
 impl super::NodeMeta {
     pub(crate) fn owns_caption(&self) -> bool {
-        self.kind == LayoutKind::Button
-            || (cfg!(exact_select_control) && self.kind == LayoutKind::Select)
+        self.kind == LayoutKind::Button || (cfg!(exact_select_control) && self.kind.is_select())
     }
 
     pub(super) fn leaf_key(&self) -> Result<Option<NodeKey>, CoreFault> {
@@ -721,7 +724,7 @@ impl super::CoreLayoutDriver {
                     .unwrap_or_default()
                     .trim_end_matches('\0');
                 return Rc::new(button::ButtonLeaf::new(
-                    [0, tag.len() as u32],
+                    [0, tag.len() as u32 | (u32::from(style.text_limit()) << 8)],
                     metrics.clone(),
                     format!("{tag}{}", &**text),
                     None,
@@ -732,6 +735,27 @@ impl super::CoreLayoutDriver {
         let reservation = self.reservations.get(&id).cloned();
         #[cfg(exact_select_control)]
         let reservation = self.option_labels(id, kind).or(reservation);
+        #[cfg(all(exact_button_metrics, exact_select_control))]
+        let popup = kind == LayoutKind::Select && !style.text.font();
+        let kind = kind.control_kind();
+        #[cfg(all(exact_button_metrics, exact_checkbox_control))]
+        if kind == LayoutKind::Checkbox {
+            use exact_core::layout_seam::{measured_button_size, CHECKBOX_FACE};
+            if let Some(metrics) = self.measurer.borrow().buttons() {
+                if let Ok(leaf) = button::ButtonLeaf::try_new(
+                    [
+                        0,
+                        measured_button_size(CHECKBOX_FACE, style.text_limit() as u8),
+                    ],
+                    metrics.clone(),
+                    String::new(),
+                    None,
+                    None,
+                ) {
+                    return Rc::new(leaf);
+                }
+            }
+        }
         let label = matches!(kind, LayoutKind::Text | LayoutKind::AbsentText);
         let transform = style.text_transform();
         // The Markdown reader transforms the words it shows, never the source.
@@ -793,6 +817,10 @@ impl super::CoreLayoutDriver {
             self.measurer.clone(),
             self.asked.clone(),
         );
+        #[cfg(all(exact_button_metrics, exact_select_control))]
+        if popup {
+            leaf.fit_popup(style);
+        }
         leaf.set_authored_ratio(style);
         #[cfg(exact_host_appkit)]
         leaf.set_field_padding(style);
@@ -833,6 +861,8 @@ impl super::CoreLayoutDriver {
                 #[cfg(not(exact_host_appkit))]
                 if kind != LayoutKind::Button
                     && !(cfg!(exact_date_metrics) && kind == LayoutKind::Date)
+                    && !(cfg!(exact_checkbox_control) && kind == LayoutKind::Checkbox)
+                    && !(cfg!(exact_select_control) && kind.is_select())
                 {
                     return None;
                 }

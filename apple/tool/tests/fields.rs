@@ -1,6 +1,8 @@
 //! Field hints are compared with independently configured UIKit controls.
 #[path = "fields/completed.rs"]
 mod completed;
+#[path = "fields/formats.rs"]
+mod formats;
 #[path = "hourly/mod.rs"]
 mod hourly;
 #[path = "fields/xctest.rs"]
@@ -502,12 +504,16 @@ fn run_checks(name: &str, suite: &str, source: &str, assets: &[(&str, &[u8])]) -
         development: false,
         reference: false,
     };
-    let app = if matches!(name, "measured" | "inline-keyboard") {
+    let app = if matches!(name, "measured" | "inline-keyboard" | "pointer-tips") {
         build::build_app_core_from(options, name, &path)?
     } else {
         build::build_app_from(options, name, &path)?
     };
-    let mut device = Simulator::named(name)?;
+    let mut device = if name == "pointer-tips" {
+        Simulator::pad(name)?
+    } else {
+        Simulator::named(name)?
+    };
     device.install(&app)?;
     let file = format!("{suite}.json");
     let report = device.documents(&app)?.join(&file);
@@ -653,6 +659,12 @@ fn fields_and_scrollers_answer_where_they_are() -> Result<()> {
 }
 
 #[test]
+#[ignore = "formats a Markdown field on the iOS simulator"]
+fn seeded_format_waits_for_a_composition_and_logs_each_refusal() -> Result<()> {
+    run_checks("formats", "formats", &formats::app(), &[]).map(drop)
+}
+
+#[test]
 #[ignore = "presses inline atoms on the iOS simulator"]
 fn a_press_on_an_atom_runs_its_action() -> Result<()> {
     let source = include_str!("fields/press-atoms.contract");
@@ -720,4 +732,11 @@ fn comment_fonts_on_uikit() -> Result<()> {
         ),
     ];
     run_checks("field-decorations", "decorations", &source, &assets).map(drop)
+}
+
+#[test]
+#[ignore = "rests an indirect pointer over adjacent days on an iPad simulator"]
+fn pointer_titles_follow_the_day_under_the_pointer() -> Result<()> {
+    let source = include_str!("fields/pointer-tips.contract");
+    run_checks("pointer-tips", "pointer-tips", source, &[]).map(drop)
 }

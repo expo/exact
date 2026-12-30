@@ -201,6 +201,11 @@ pub unsafe extern "C" fn exact_uniform_hide(view: *mut c_void) {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_draw(view: *mut c_void) {
+    unsafe { held(view) }.draw()
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_refresh(
     view: *mut c_void,
     part: u32,

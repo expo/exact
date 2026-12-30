@@ -153,6 +153,7 @@ impl Step {
             Self::Burst { .. } => return Some(format!(
                 "{host} tests do not support `burst`. To hold replies between inputs, remove any `on` list and run `exact test` without a host."
             )),
+            Self::Drag { release: Some(_), .. } => "drag … release",
             Self::FailCall { .. } if host != "web" => "fail call",
             _ => self.secret_step()?.0,
         };
@@ -283,6 +284,8 @@ pub enum Step {
         to: Option<(String, Option<(f64, f64)>)>,
         /// Where it starts, an offset from the node's top left; its middle when `None`.
         from: Option<(f64, f64)>,
+        /// Offset from the same top left for pointerup. Defaults to the move endpoint.
+        release: Option<(f64, f64)>,
         /// The left button rather than a finger, where a carrier has both.
         mouse: bool,
         /// Extend the end below the viewport, above the screen's bottom safe area.
@@ -409,6 +412,8 @@ pub enum Step {
         prefix: String,
         /// Optional method restriction.
         method: Option<String>,
+        /// JSON that the request's body must hold.
+        request: Option<String>,
         /// Final HTTP status the data source receives.
         status: u16,
         /// Ordered header fields, including the body's content type.

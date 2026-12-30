@@ -138,7 +138,7 @@ impl CoreLayoutDriver {
                 continue;
             };
             #[cfg(exact_select_control)]
-            if button.kind == LayoutKind::Select {
+            if button.kind.is_select() {
                 self.refresh_select(id, key);
                 continue;
             }

@@ -1,6 +1,6 @@
 //! Browser commands validate their declared target before a turn commits.
-use crate::control_emission::choose;
 use crate::control_emission::optional;
+use crate::control_emission::{choose, pick};
 use crate::events::Template;
 use crate::plan::Plan;
 use crate::projection::props::{self, idref};
@@ -21,7 +21,7 @@ const HELPER: [(bool, &str); 11] = [
     (true, "const pStack=new Map();document.addEventListener('beforetoggle',e=>{const t=e.target;if(t?.popover&&t.popover!=='manual'){pStack.delete(t);if(e.newState==='open'){pStack.set(t,e.source??null);queueMicrotask(()=>{if(!t.isConnected||!t.matches(':popover-open'))pStack.delete(t);});}}},true);"),
     (false, "function prepareDialogs(o"),
     (true, ",p"),
-    (false, "){const list=dialogCommands.splice(0).map(id=>{const e=[...r.querySelectorAll('[id]')].find(e=>e.id===id);if(!e||typeof e.showModal!=='function')throw Error('showModal target '+id+' needs a live dialog');return e;});for(const e of list)if(!e.matches(':modal')){"),
+    (false, "){const list=dialogCommands.splice(0).map(id=>{const e=r.querySelector('#'+CSS.escape(id));if(!e||typeof e.showModal!=='function')throw Error('showModal target '+id+' needs a live dialog');return e;});for(const e of list)if(!e.matches(':modal')){"),
     (true, "if(!o.length&&globalThis.CSS?.supports?.('selector(:popover-open)')){const seen=new Set();for(const [q,s]of [...pStack])if(!q.isConnected||!q.matches(':popover-open'))pStack.delete(q);else if(q.popover!=='manual'){seen.add(q);p.push([q,s]);}for(const q of document.querySelectorAll('[popover]:popover-open'))if(q.popover!=='manual'&&!seen.has(q))p.push([q,undefined]);}"),
     (false, "const w=e.open;if(!w)o.push(e);e.showModal();}}function reconcileDialogs(o){const e=[...o].reverse().find(d=>d?.open);if(!e)return;if(e.hasAttribute('autofocus')){if(document.activeElement!==e)try{e.focus({preventScroll:true});}catch{}if(document.activeElement===e)return;}const ok=c=>{const x=c.closest('[inert]');return !x||!e.contains(x);};const seq=[...e.querySelectorAll(':is(input:not([type=hidden]),button,select,textarea,a[href],area[href],iframe,audio[controls],video[controls],summary,[contenteditable]:not([contenteditable=\"false\"]),[tabindex]):not(:disabled)')].filter(c=>{const ti=c.getAttribute('tabindex');return ti===null||!(parseInt(ti,10)<0);});for(const c of [...e.querySelectorAll('[autofocus]:not(:disabled)'),...seq]){if(!ok(c))continue;if(document.activeElement===c)return;try{c.focus({preventScroll:true});}catch{}if(document.activeElement===c)return;}if(document.activeElement!==e)try{e.focus({preventScroll:true});}catch{}}function closeDialogs(o){for(let i=o.length;i--;)if(o[i].open)try{o[i].close();}catch{}}function restoreDialogs(f"),
     (true, ",p"),
@@ -79,6 +79,9 @@ pub(crate) struct Selection {
     /// A mutation takes the outcome of a `share`.
     share_send: bool,
     copy_text: bool,
+    /// Commands and sends of the clipboard package that write.
+    copy_commands: bool,
+    copy_sends: bool,
     blur: bool,
     clear_selection: bool,
     event_commands: bool,
@@ -116,6 +119,35 @@ pub(crate) fn browser(plan: &Plan) -> bool {
 /// Whether the request transport carries the script of `share`, for a mutation and for commands.
 pub(crate) fn sends_share(plan: &Plan) -> bool {
     selected(plan).share_send
+}
+/// Whether clipboard writes reach the browser in more than one way. The commands of the package
+/// alone already run in order.
+pub(crate) fn orders_copies(plan: &Plan) -> bool {
+    let seen = selected(plan);
+    [seen.copy_text, seen.copy_commands, seen.copy_sends]
+        .into_iter()
+        .filter(|&used| used)
+        .count()
+        > 1
+}
+/// Whether a send of the clipboard package keeps its place among the other copies of its action.
+pub(crate) fn orders_sent_copies(plan: &Plan) -> bool {
+    orders_copies(plan) && selected(plan).copy_sends
+}
+/// The arguments of a send, which keeps its place among the copies of its action.
+pub(crate) fn ordered_send(plan: &Plan, name: &str, args: String) -> String {
+    if crate::modules::copies(plan, name) && orders_sent_copies(plan) {
+        format!("copySend({args})")
+    } else {
+        args
+    }
+}
+/// Lets a send wait for the copies before it, and lets the next copy go on when the send ends.
+pub(crate) fn place_sent_copies(send: &mut String, ordered: bool) -> Result<(), String> {
+    let wait = "await copyTurn(entry);if(!current())return;";
+    send.patch("/*copies.wait*/", pick(ordered, wait))?;
+    let end = "finally{entry.copy?.end();}";
+    send.patch("/*copies.end*/", pick(ordered, end))
 }
 /// Whether a synchronous handler reaches an activation-requiring browser command
 /// (`openWindow` / `focus`). `showModal` requires no transient user activation under the
@@ -412,7 +444,8 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             plan.view_bindings(),
             exact_kernel_style::PropId::ContextPopover,
         );
-        let mut select = |instruction: &exact_plan::bytecode::Instruction| {
+        let mut select = |ops: &[exact_plan::bytecode::Instruction], at: usize| {
+            let instruction = &ops[at];
             if instruction.op == Opcode::Call {
                 use exact_plan::Stdlib;
                 match Stdlib::from_wire(instruction.args[0] as u8) {
@@ -428,6 +461,11 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             }
             if instruction.op != Opcode::Command {
                 seen.share_send |= crate::outbound::sent(plan, instruction);
+                seen.copy_sends |= instruction.op == Opcode::Send
+                    && crate::modules::copies(
+                        plan,
+                        plan.str(exact_plan::StrId(instruction.args[1] as u32)),
+                    );
                 return;
             }
             let name = plan.str(exact_plan::StrId(instruction.args[0] as u32));
@@ -447,6 +485,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 "setSounds" | "stopSounds" if plan.sounds.is_empty() => {}
                 _ if plan.facts.modules.has_command(name) => {
                     seen.module_command = true;
+                    seen.copy_commands |= crate::modules::copies(plan, name);
                     seen.browser = true;
                 }
                 "scrollBy" if instruction.args[1] == 2 => {
@@ -493,16 +532,22 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.haptic |= name == "haptic";
                     seen.still |= name == "motion";
                     seen.sounds |= exact_plan::SOUND_COMMANDS.contains(&name);
-                    seen.sound_loops |= name == "playSound" && instruction.args[1] == 7;
+                    // A literal session follows the loop flag or its absent placeholder.
+                    seen.sound_loops |= name == "playSound"
+                        && match instruction.args[1] {
+                            7 => true,
+                            8 => at >= 2 && ops[at - 2].op != Opcode::None,
+                            _ => false,
+                        };
                     seen.event_commands |= matches!(name, "preventDefault" | "stopPropagation");
                 }
             }
         };
         crate::active::visit(plan, roots, |ops, _| {
             seen.smooth_seek |= smooth_seek(plan, ops);
-            for (at, instruction) in ops.iter().enumerate() {
+            for at in 0..ops.len() {
                 if !exact_plan_analysis::page::skips_command(plan, ops, at, "web") {
-                    select(instruction);
+                    select(ops, at);
                 }
             }
         });
@@ -1108,8 +1153,26 @@ pub(crate) fn wire(
         // In a `copy` or `cut` action the text takes the place of the selection, also over plain HTTP.
         let copies =
             (plan.handlers.iter()).any(|h| matches!(h.event, EventKind::Copy | EventKind::Cut));
-        let source = include_str!("copy-text.js");
-        script.push_str(&select_template(source, "event", copies));
+        let mut source = select_template(include_str!("copy-text.js"), "event", copies);
+        let orders = orders_copies(plan);
+        source.patch("/*order*/", pick(orders, "copyNext(()=>"))?;
+        source.patch("/*order.end*/", pick(orders, ")"))?;
+        script.push_str(&source);
+    }
+    if orders_copies(plan) {
+        let source = include_str!("copy-order.js");
+        let account = crate::admission::auth::declared(plan);
+        let source = select_template(source, "login", account);
+        let source = select_template(&source, "commands", selection.copy_commands);
+        let source = select_template(&source, "sends", selection.copy_sends);
+        script.push_str(&crate::events::compact_script(&source));
+        if selection.copy_sends {
+            let names = crate::modules::copy_names(plan).map(crate::resource::quote);
+            script.push_str(&format!(
+                "const copyWrites=[{}];",
+                crate::resource::comma(names)
+            ));
+        }
     }
     script.push_if(
         selection.page_fullscreen,

@@ -548,7 +548,7 @@ pub fn grid_track_count<const CHOICES: bool>(
 pub fn position_choices(p: &Plan) -> u32 {
     let bound = p
         .bindings
-        .iter()
+        .unique_iter()
         .any(|b| b.is_style(StyleId::PositionType) && crate::literal_value(p, &b).is_none());
     u32::from(bound) * (crate::POSITION_CHOICES | crate::STATEFUL)
 }
@@ -1005,11 +1005,14 @@ pub(super) fn positioned_gaps<const SELECT: u32>(
     let mut roots = None;
     let mut report = |node: usize, reason| {
         let declaration = NodesId(node as u32);
-        // Terminal and native modal dialogs are anchored against the viewport
-        // out of flow, independent of the document root's containing block.
+        // Dialogs and share templates have a containing block of their own.
         if matches!(reason, PositionedGap::ViewportGeometry { .. })
             && (is_terminal_dialog(p, links, declaration)
-                || crate::sites::dialog_block(p, &p.node(declaration)))
+                || crate::sites::dialog_block(p, &p.node(declaration))
+                || cfg!(exact_out_of_flow)
+                    && crate::literal_text(p, &p.node(declaration), PropId::SemanticTag)
+                        .and_then(crate::sites::report_scale)
+                        .is_some())
         {
             return;
         }

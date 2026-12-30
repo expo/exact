@@ -1,0 +1,247 @@
+import Foundation
+import ObjectiveC
+import UIKit
+
+/// One complete iOS development revision: a plan paired with any required bytecode.
+struct LiveDevRevision {
+  let id: String
+  let plan: Data
+  let sites: Data
+  let ibc: Data?
+
+  var matchesBundle: Bool {
+    func bundled(_ file: String) -> Data? {
+      try? Data(
+        contentsOf: Bundle.main.bundleURL.appendingPathComponent(file), options: .mappedIfSafe)
+    }
+    return plan == bundled("hello.plan") && sites == bundled("hello.sites")
+      && ibc == bundled("app.ibc")
+  }
+}
+
+/// Polls a local Exact dev server for paired iOS plan and bytecode revisions.
+@MainActor
+final class LiveDevReloader {
+  private static let key = unsafeBitCast(LiveDevReloader.self, to: UnsafeRawPointer.self)
+  private static let planMagic: [UInt8] = [0x45, 0x58, 0x50, 0x4c]  // EXPL
+  private static let sitesMagic: [UInt8] = [0x58, 0x53, 0x54, 0x01]  // XST\x01
+  private static let ibcMagic: [UInt8] = [0x49, 0x42, 0x43, 0x30]  // IBC0
+
+  private weak var screen: ScreenController?
+  private var pollTask: Task<Void, Never>?
+  private var active: LiveDevRevision?
+  private let session: URLSession
+
+  static func attached(to screen: ScreenController) -> LiveDevReloader? {
+    objc_getAssociatedObject(screen, key) as? LiveDevReloader
+  }
+
+  @discardableResult
+  static func attach(to screen: ScreenController, session: URLSession? = nil) -> LiveDevReloader {
+    if let existing = attached(to: screen) { return existing }
+    let reloader = LiveDevReloader(screen: screen, session: session)
+    objc_setAssociatedObject(screen, key, reloader, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    return reloader
+  }
+
+  static func detach(from screen: ScreenController) {
+    attached(to: screen)?.stop()
+    objc_setAssociatedObject(screen, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+
+  init(screen: ScreenController? = nil, session: URLSession? = nil) {
+    self.screen = screen
+    if let session {
+      self.session = session
+    } else {
+      let cfg = URLSessionConfiguration.ephemeral
+      cfg.timeoutIntervalForRequest = 10
+      cfg.timeoutIntervalForResource = 60
+      self.session = URLSession(configuration: cfg)
+    }
+  }
+
+  deinit {
+    pollTask?.cancel()
+  }
+
+  var currentRevision: LiveDevRevision? { active }
+
+  static func serverBaseURL(from bundle: Bundle = .main) -> URL? {
+    guard let raw = bundle.object(forInfoDictionaryKey: "ExactLiveDevServer") as? String,
+      !raw.isEmpty
+    else { return nil }
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    let withScheme = trimmed.contains("://") ? trimmed : "http://\(trimmed)"
+    let normalized = withScheme.hasSuffix("/") ? String(withScheme.dropLast()) : withScheme
+    guard let url = URL(string: normalized),
+      let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+      url.host != nil
+    else { return nil }
+    return url
+  }
+
+  static func hasMagic(_ data: Data, _ magic: [UInt8]) -> Bool {
+    data.count >= magic.count && data.prefix(magic.count).elementsEqual(magic)
+  }
+
+  func startIfConfigured(bundle: Bundle = .main) {
+    guard pollTask == nil, let base = Self.serverBaseURL(from: bundle) else { return }
+    NSLog("Exact live dev: listening to %@", base.absoluteString)
+    pollTask = Task { @MainActor [weak self] in
+      await self?.pollLoop(base: base)
+    }
+  }
+
+  func stop() {
+    pollTask?.cancel()
+    pollTask = nil
+    session.invalidateAndCancel()
+  }
+
+  private struct Manifest: Decodable {
+    let revision: String
+    let plan: String
+    let sites: String
+    let ibc: String?
+  }
+
+  private func fetchBytes(_ url: URL, magic: [UInt8]? = nil) async -> Data? {
+    var req = URLRequest(url: url)
+    req.cachePolicy = .reloadIgnoringLocalCacheData
+    guard let (data, resp) = try? await session.data(for: req),
+      let http = resp as? HTTPURLResponse, http.statusCode == 200
+    else { return nil }
+    if let magic, !Self.hasMagic(data, magic) {
+      return nil
+    }
+    return data
+  }
+
+  /// Fetch one complete revision (manifest, plan, and any required bytecode).
+  /// Returns nil without mutating `active` if any required artifact is missing, mismatched, or invalid.
+  func fetchCompleteRevision(base: URL, expectedRevision: String) async -> LiveDevRevision? {
+    guard !expectedRevision.isEmpty,
+      expectedRevision.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") })
+    else { return nil }
+    let prefix = "/__exact_dev/ios/\(expectedRevision)/"
+    func artifact(_ name: String, magic: [UInt8]? = nil) async -> Data? {
+      guard let url = URL(string: base.absoluteString + prefix + name) else { return nil }
+      return await fetchBytes(url, magic: magic)
+    }
+    guard let manifestBytes = await artifact("manifest.json"),
+      let manifest = try? JSONDecoder().decode(Manifest.self, from: manifestBytes),
+      manifest.revision == expectedRevision,
+      manifest.plan == prefix + "ios.plan", manifest.sites == prefix + "ios.sites",
+      let plan = await artifact("ios.plan", magic: Self.planMagic),
+      let sites = await artifact("ios.sites", magic: Self.sitesMagic)
+    else { return nil }
+    var ibc: Data?
+    if let path = manifest.ibc {
+      guard path == prefix + "ios.ibc",
+        let bytes = await artifact("ios.ibc", magic: Self.ibcMagic)
+      else { return nil }
+      ibc = bytes
+    }
+    return LiveDevRevision(id: manifest.revision, plan: plan, sites: sites, ibc: ibc)
+  }
+
+  /// The initial revision can acknowledge the running bundle without replacing the session.
+  @discardableResult
+  func pollOnce(
+    base: URL,
+    onCommit: @MainActor (LiveDevRevision) -> Bool
+  ) async -> Bool {
+    let prev = active?.id ?? ""
+    guard let versionURL = URL(string: "\(base.absoluteString)/__exact_dev/ios/version?\(prev)"),
+      let data = await fetchBytes(versionURL),
+      let rev = String(data: data, encoding: .utf8)?.trimmingCharacters(
+        in: .whitespacesAndNewlines),
+      !rev.isEmpty, rev != prev
+    else { return false }
+
+    guard let candidate = await fetchCompleteRevision(base: base, expectedRevision: rev) else {
+      return false
+    }
+    let previous = active
+    active = candidate
+    if previous == nil && candidate.matchesBundle { return true }
+    if !onCommit(candidate) {
+      active = previous
+      return false
+    }
+    return true
+  }
+
+  private func pollLoop(base: URL) async {
+    while !Task.isCancelled && screen != nil {
+      _ = await pollOnce(base: base) { [weak self] revision in
+        guard !Task.isCancelled, let screen = self?.screen, screen.reloadLiveDevSessions() else {
+          return false
+        }
+        NSLog(
+          "Exact live dev: loaded revision %@ (plan=%ld bytes, ibc=%ld bytes)",
+          revision.id, revision.plan.count, revision.ibc?.count ?? 0)
+        return true
+      }
+      try? await Task.sleep(nanoseconds: 400_000_000)
+    }
+  }
+}
+
+@MainActor func startLiveDevReloader(_ screen: ScreenController) {
+  guard argument("--host-socket") == nil, LiveDevReloader.serverBaseURL() != nil else { return }
+  LiveDevReloader.attach(to: screen).startIfConfigured()
+}
+
+@MainActor func stopLiveDevReloader(_ screen: ScreenController?) {
+  guard let screen else { return }
+  LiveDevReloader.detach(from: screen)
+}
+
+@MainActor private func liveRevision(_ controller: UIViewController?) -> LiveDevRevision? {
+  guard let screen = controller as? ScreenController else { return nil }
+  return LiveDevReloader.attached(to: screen)?.currentRevision
+}
+
+@MainActor func liveDevPlan(for controller: UIViewController?) -> Data? {
+  liveRevision(controller)?.plan
+}
+
+@MainActor func liveDevSites(for controller: UIViewController?) -> Data? {
+  liveRevision(controller)?.sites
+}
+
+extension ScreenController {
+  @MainActor func reloadLiveDevSessions() -> Bool {
+    guard !sessions.isEmpty, !view.bounds.isEmpty else { return false }
+    let previous = sessions
+    sessions.removeAll()
+    // A layout with no sessions would run launch handlers and deliver shared text again.
+    for (index, old) in previous.enumerated() {
+      let current = old.interactiveLocation
+      let path = current.isEmpty ? location : current
+      prepareAppTransport(self, restartingAt: path)
+      mountSessions(index..<(index + 1), location: path) { _ in old.frame }
+      let next = sessions[index]
+      if next.failure == nil { next.openInteractive(path, staging: true) }
+      if next.session == nil || next.failure != nil {
+        retire(sessions)
+        sessions = previous
+        return false
+      }
+    }
+    retire(previous)
+    // didMoveToWindow attaches the navigation stacks and presents waiting sheets.
+    for session in sessions { view.addSubview(session) }
+    return true
+  }
+
+  private func retire(_ views: [SessionView]) {
+    for session in views {
+      session.dispose()
+      session.removeFromSuperview()
+    }
+  }
+}

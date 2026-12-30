@@ -740,6 +740,35 @@ fn title_buttons_link_only_for_a_group_with_an_inline_heading() {
 }
 
 #[test]
+fn only_a_title_links_pointer_tips() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    for (element, tips) in [
+        (r#"text "13""#, false),
+        (r#"button "12" aria-description="Opens details""#, false),
+        (r#"text "13" title="No activity""#, true),
+        (
+            r#"button "12" title="18 minutes" aria-description="Opens details""#,
+            true,
+        ),
+    ] {
+        fs::write(&source, format!("component App:\n  view:\n    {element}\n")).unwrap();
+        let linked = Linked::of(
+            BuildAction::LinkOwn(Own::Core),
+            Options::release(true),
+            &source,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            linked.names.contains("apple/tooltips/PointerTips.swift"),
+            tips,
+            "{element}"
+        );
+    }
+}
+
+#[test]
 fn scene_record_follows_the_session_that_opens_the_plan() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("app.contract");
@@ -812,4 +841,32 @@ fn scene_record_follows_the_session_that_opens_the_plan() {
     let marked = notes.replace("state opened = \"\"", "state opened = \"\" restore");
     assert_ne!(marked, notes);
     check(BuildAction::Link, &marked, None, false, false);
+}
+
+#[test]
+fn only_writing_mode_links_vertical_columns() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    for (mode, vertical) in [("", false), (r#" writing-mode="vertical-rl""#, true)] {
+        fs::write(
+            &source,
+            format!("component App:\n  view:\n    text \"今日\" height=130{mode}\n"),
+        )
+        .unwrap();
+        let linked = Linked::of(
+            BuildAction::LinkOwn(Own::Core),
+            Options::release(true),
+            &source,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        for name in ["VerticalText", "UIKitColumns"] {
+            assert_eq!(
+                linked
+                    .names
+                    .contains(&format!("apple/vertical/{name}.swift")),
+                vertical
+            );
+        }
+    }
 }

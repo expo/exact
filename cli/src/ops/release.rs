@@ -31,7 +31,7 @@ use exact_apple_stamp::host_manifest::{HostPackManifest, HostPartPin, HOST_MANIF
 use exact_apple_stamp::plist::{ios_info_keys, BundleOverrides};
 use exact_apple_stamp::stamp::{assemble, LinkModules, PrepareSigner, StampRequest, Tools};
 use exact_apple_stamp::{SdkTarget, StepEvent};
-use exact_apple_tool::build::module_pack;
+use exact_apple_tool::build::{module_pack, resident::links_whole_apps};
 use exact_apple_tool::developer_dir::{self, has_sdk};
 use exact_apple_tool::sign;
 use exact_delivery::{check_beta_ota_evolution, symbolicate as resolve_fault, EvolutionManifest};
@@ -191,14 +191,18 @@ fn pack_refusal(id: Id, reasons: &[NativeReason], app: &Path, sdk: &str) -> Diag
         "The prebuilt iOS host cannot run this app: {}",
         details.join(" ")
     );
-    let command = if sdk.contains("sim") {
-        "cargo run --locked -p exact-apple-tool -- build simulator --app {}/app.contract core"
-    } else {
+    let mut place = "from the root of the Exact checkout";
+    let command = if !sdk.contains("sim") {
         "python3 -B toolchain/mobile_worker.py ios-payload {} --version 1.0.0 --build-number 1 --out {}-ipa"
+    } else if links_whole_apps() {
+        place = "from the app's directory and without a host pack";
+        "exact build ios --sdk simulator"
+    } else {
+        "cargo run --locked -p exact-apple-tool -- build simulator --app {}/app.contract core"
     };
     let app = app.to_string_lossy();
     Diagnostic::new(id, message).fix(Fix::command(
-        "If `exact check ios` passes, link the app whole on a Mac with Xcode, from the root of the Exact checkout",
+        format!("If `exact check ios` passes, link the app whole on a Mac with Xcode, {place}"),
         Applicability::None,
         command.split(' ').map(|word| word.replace("{}", &app)),
     ))
@@ -375,10 +379,9 @@ fn build_ios(
             return Outcome::refused(checked.findings);
         }
         let (id, reasons) = (ids::BUILD_STAMP_REFUSED, &classification.native_reasons);
-        let own = cfg!(target_os = "macos")
+        let own = links_whole_apps()
             && profile == DistributionProfile::Direct
-            && request.string("host-pack").is_none()
-            && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
+            && request.string("host-pack").is_none();
         if own && classify::standalone_sdk(request.string("sdk"), unsigned).is_ok() {
             return link_whole(request);
         }
@@ -624,6 +627,9 @@ fn build_admitted(request: &Request) -> Outcome {
     let out = request.string("out").unwrap_or_default();
     if let Some(dir) = out.strip_suffix(".apk").or(out.strip_suffix(".ipa")) {
         return usage(format!("--out names a folder. Write `--out {dir}`."));
+    }
+    if request.string("installer-identity").is_some() && host_str != "macos" {
+        return usage("--installer-identity requires a macOS app-store release.");
     }
     if host_str != "android" && request.string("abis").is_some() {
         return usage("--abis requires a direct Android APK build from source.");
@@ -963,6 +969,12 @@ fn build_mobile(
     let app_drop = app_drop(request, ios, profile);
     let pack = request.string("host-pack").filter(|_| !ios);
     if pack.is_some() {
+        if exact_android_tool::app_code::present(&request.cwd) {
+            return Outcome::refused(vec![Diagnostic::new(
+                ids::CHECK_FINDING,
+                "Android cannot use app.rs with a prebuilt host pack yet; build from an Exact checkout on macOS or Linux without --host-pack.",
+            )]);
+        }
         if let Some(refusal) = super::check::browser_refusal(request, manifest) {
             return refusal;
         }
@@ -1238,8 +1250,22 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
         "bundle": null,
     });
     let profile = profile.as_str();
+    let options = exact_static_web::Build {
+        app: request.cwd.clone(),
+        out: request
+            .cwd
+            .join(request.string("out").unwrap_or(".exact/build/web")),
+        development: !release,
+        fragment: None,
+    };
     if request.flag("plan") {
-        return Outcome::new(result, format!("build web ({profile}, plan): ok"));
+        let findings = exact_static_web::check_options(&options);
+        if Verdict::of(&findings, request.flag("strict")) != Verdict::Pass {
+            return Outcome::refused(findings);
+        }
+        let mut outcome = Outcome::new(result, format!("build web ({profile}, plan): ok"));
+        outcome.findings = findings;
+        return outcome;
     }
     let revision = match crate::build_why::revision() {
         Ok(r) => r,
@@ -1248,14 +1274,6 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
                 Diagnostic::new(ids::CLI_INTERNAL, message).lost("No web site was published.")
             ]);
         }
-    };
-    let options = exact_static_web::Build {
-        app: request.cwd.clone(),
-        out: request
-            .cwd
-            .join(request.string("out").unwrap_or(".exact/build/web")),
-        development: !release,
-        fragment: None,
     };
     let envelope = publish_web(&options, &revision);
     if envelope.verdict != Verdict::Pass {

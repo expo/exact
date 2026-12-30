@@ -1325,6 +1325,7 @@ dials
   hue: number = 295  in 0..360  step=1  runtime
 
 theme
+  ink.fixed = #72e9bc  scheme=fixed
   ink.card = oklch(0.5 0.1 hue)  scheme=fixed
   ink.brand = color(--brand 0.1 0.2 0.3 0.4)
   AccentColor = light-dark(oklch(0.565 0.15 hue), oklch(0.8 0.15 hue))
@@ -1357,6 +1358,14 @@ theme
             compile_entries(dir, &manifest)
         };
         compile("text title").unwrap();
+        compile(r#"text title color=(title == "Next" ? "ink.fixed" : "white")"#).unwrap();
+        for name in ["ink.brand", "ink.missing"] {
+            let errors = compile(&format!(r#"text title color="{name}""#)).unwrap_err();
+            assert!(
+                errors.iter().any(|e| e.id == "snapshot-color"),
+                "{errors:?}"
+            );
+        }
         for entry in compile(r#"text title color="AccentColor""#)
             .unwrap()
             .values()

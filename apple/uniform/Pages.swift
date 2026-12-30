@@ -232,8 +232,7 @@ typealias UniformFont =
     }
   }
 
-  /// Says whether a node is under the pointer or pressed. Its colours are the renderer's. The host
-  /// scales the node's view, if the state `scales` it.
+  /// The renderer paints the colours of the state. The host scales the view.
   func state(_ state: UniformState, _ node: UInt32, _ on: Bool, scales: Bool) {
     let changes = exact_uniform_state(view, state.rawValue, node, on)
     let isLifted = lifted[node]?[state] == .infinity
@@ -295,6 +294,7 @@ typealias UniformFont =
       more = more || again == 1
       later = later || again == 2
     }
+    exact_uniform_draw(view)
     if later, !more { tidy() }
     let rests = !more && left == 0
     if link?.isPaused != rests { link?.isPaused = rests }
@@ -315,6 +315,7 @@ typealias UniformFont =
 /// A state of an element, as `exact_uniform_state` numbers it.
 enum UniformState: UInt32 {
   case over = 0
+  case keyed = 1
   case held = 2
 }
 
