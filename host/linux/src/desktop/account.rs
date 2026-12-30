@@ -332,7 +332,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
                 let window = self.window.get();
                 engine.resize(viewport(window.size));
                 window.facts.tell(engine);
-                engine.measured(|engine| language::follow(engine, window.hours));
+                language::follow_collection(engine, window.hours);
             }
             self.view.update(engine)?;
         }
@@ -431,8 +431,8 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
             hours,
             ..self.window.get()
         });
-        if let Some(engine) = self.door.engine().filter(|_| self.born.is_some()) {
-            engine.measured(|engine| language::follow(engine, hours));
+        let shown = self.door.engine().filter(|_| self.born.is_some());
+        if shown.is_some_and(|engine| language::follow_collection(engine, hours)) {
             self.settle()?;
         }
         Ok(())

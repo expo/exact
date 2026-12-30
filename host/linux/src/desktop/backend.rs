@@ -250,8 +250,10 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
         if let Some(service) = &mut self.activities {
             service.hours = hours;
         }
-        language::follow(&mut self.engine, hours);
-        self.settle()
+        if language::follow(&mut self.engine, hours) {
+            self.settle()?;
+        }
+        Ok(())
     }
     fn show_layers(&mut self, layers: Vec<exact_core_engine::ShownLayer>) {
         self.engine.show_layers(layers);

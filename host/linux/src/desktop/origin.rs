@@ -418,9 +418,10 @@ impl Backend for Device {
     }
 
     fn follow_hours(&mut self, hours: Option<language::Hours>) -> Result<(), String> {
-        let engine = &mut self.session.engine.0;
-        engine.measured(|engine| language::follow(engine, hours));
-        self.settle()
+        if language::follow_collection(&mut self.session.engine.0, hours) {
+            self.settle()?;
+        }
+        Ok(())
     }
 
     fn show_layers(&mut self, layers: Vec<exact_core_engine::ShownLayer>) {

@@ -112,8 +112,9 @@ Every host accepts all nine fields of `exactTime()`.
 
 On iOS, macOS, Android and Linux, `formatLocale` includes `hc-h23` or `hc-h12`
 when the person chose 24- or 12-hour time and the locale has the other, as in
-`en-US-u-hc-h23`. On Linux the choice is GNOME's time format setting. Windows,
-the web and a macOS app with an account collection do not tell this choice.
+`en-US-u-hc-h23`. On Linux the locale is that of `LC_TIME`, and the choice is
+GNOME's time format setting. Windows, the web and a macOS app with an account
+collection do not tell this choice.
 
 On iOS, macOS and Windows, `firstDayOfWeek` follows the region and the
 person's own choice in system settings. Android, Linux and the web follow

@@ -224,11 +224,69 @@ fn a_locale_names_the_hours_that_are_not_its_own() {
         ("fr-CA", "fr-CA-u-hc-h12", "fr-CA"),
         ("sr-Latn-RS", "sr-Latn-RS-u-hc-h12", "sr-Latn-RS"),
         ("eo", "eo-u-hc-h12", "eo-u-hc-h23"),
+        ("eo-a-US", "eo-a-US-u-hc-h12", "eo-a-US-u-hc-h23"),
         ("en-US-u-hc-h23", "en-US-u-hc-h23", "en-US-u-hc-h23"),
     ] {
         assert_eq!(Twelve.name(tag), twelve);
         assert_eq!(TwentyFour.name(tag), day);
     }
+    // The locale of the messages stands in for a missing LC_TIME.
+    assert_eq!(language::regional("de-DE", "", None), "de-DE");
+}
+
+/// The page settles, and so runs the press that waits, only when the tag changes.
+#[test]
+fn a_chosen_clock_settles_only_a_page_that_shows_it() {
+    use language::Hours::{Twelve, TwentyFour};
+    let name = "language::tests::a_chosen_clock_settles_only_a_page_that_shows_it";
+    let person = |test: &mut std::process::Command| {
+        test.env("LANG", "de_DE.UTF-8").env_remove("LANGUAGE");
+    };
+    alone(name, person, || {
+        let opened = |clock: &str| {
+            let source = format!(
+                "component App:\n  resource clock = exactTime()\n  state n = 0\n  action add:\n    n = n + 1\n  view:\n    column:\n      text `${{clock.{clock}}}` testId=\"clock\"\n      button \"Add\" press=add testId=\"add\"\n"
+            );
+            let start = (1, "/", |engine: &mut exact_core_engine::CoreEngine| {
+                language::tell(engine);
+            });
+            let mut host: crate::Host = crate::Host::start_measured(
+                contract::compile(&source).unwrap(),
+                start,
+                (),
+                (),
+                (540, 480),
+                api::desktop_links(),
+                Box::new(crate::font::Measurer),
+            )
+            .unwrap();
+            host.settle().unwrap();
+            host.frame().unwrap();
+            host
+        };
+        let settles = |host: &mut crate::Host, hours| {
+            use exact_engine_api::{Engine, Event};
+            let node = host.find("add").unwrap();
+            host.engine.post(Event::Press { node });
+            backend::Backend::follow_hours(host, hours).unwrap();
+            let settled = host.engine.posted_len() == 0;
+            host.settle().unwrap();
+            host.frame().unwrap();
+            settled
+        };
+        let mut plain = opened("seed");
+        assert!(!settles(&mut plain, Some(Twelve)));
+        let mut shown = opened("formatLocale");
+        for (hours, settled, tag) in [
+            (Some(TwentyFour), false, "de-DE"),
+            (Some(Twelve), true, "de-DE-u-hc-h12"),
+            (Some(Twelve), false, "de-DE-u-hc-h12"),
+            (None, true, "de-DE"),
+        ] {
+            assert_eq!(settles(&mut shown, hours), settled, "{hours:?}");
+            assert_eq!(shown.text("clock").as_deref(), Some(tag));
+        }
+    });
 }
 
 /// Open a window on the desktop that `system` reads, and run `check` on it.

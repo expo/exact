@@ -323,19 +323,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// The facts that the host last told.
+    pub fn host_facts(&self) -> Option<&HostFacts> {
+        let told = self.host.facts.as_deref();
+        told.or_else(|| self.session.as_ref().and_then(|s| s.host_facts()))
+    }
+
     /// Retain accepted samples even when the session needs no refresh.
     /// The result tells the host whether to wake the session.
     pub fn try_update_host_facts(
         &mut self,
         update: impl FnOnce(&mut HostFacts) -> Result<(), &'static str>,
     ) -> Result<bool, &'static str> {
-        let mut next = self
-            .host
-            .facts
-            .as_deref()
-            .or_else(|| self.session.as_ref().and_then(|s| s.host_facts()))
-            .cloned()
-            .unwrap_or_default();
+        let mut next = self.host_facts().cloned().unwrap_or_default();
         update(&mut next)?;
         let mut changed = false;
         if let Some(session) = self.session.as_mut() {
