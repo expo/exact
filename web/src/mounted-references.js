@@ -1,11 +1,12 @@
-const refNames=['aria-actions','aria-details','aria-controls','aria-describedby','aria-labelledby','aria-activedescendant','popovertarget','commandfor','data-transformdragfor'/*interest{*/,'data-exact-interestfor'/*}else{*//*}interest*/];
+const refKinds=REFERENCE_RULES;
+const refNames=Object.keys(refKinds);
 const refAttrs=refNames.map(name=>'data-exact-ref-'+name);
-const refSelector=refAttrs.map(name=>'['+name+']').join(',');
+const refSelector=refAttrs.map(name=>'['+name+']').join(',')||':not(*)';
 
-function mountedTarget(id,key,command/*copies{*/,copy/*}else{*//*}copies*/){
+function mountedTarget(id,key,command/*copies{*/,copy/*}else{*//*}copies*//*covered{*/,fallback/*}else{*//*}covered*/){
   const group=focusTargets.get(id);
   if(!group||!r.isConnected)return;
-  /*copies{*/let/*}else{*/const/*}copies*/ targets=/*covered{*/command?commandTargets(group,key):/*}else{*//*}covered*/focusRowTargets(group.rows,key)??/*covered{*/liveTargets(group.nodes)/*}else{*/group.nodes/*}covered*/;
+  /*copies{*/let/*}else{*/const/*}copies*/ targets=/*covered{*/command?commandTargets(group,key):/*}else{*//*}covered*/group.nodes.size===1?group.nodes:focusRowTargets(group.rows,key)??/*covered{*/fallback(group.nodes)/*}else{*/group.nodes/*}covered*/;
   /*copies{*/// Each copy of a component names its own dialog. The number is the dialog's place in the app.
   if(copy!=null)targets=new Set([...targets].filter(node=>/^n\d+/.exec(node.dataset.k)?.[0]==='n'+copy));
   /*}else{*//*}copies*/if(targets.size!==1)return;
@@ -98,7 +99,19 @@ function referenceSources(records){
 }
 function mountedReferences(records){
   refreshFocusRecords(focusObserver.takeRecords());
-  for(const node of referenceSources(records)){
+  /*covered{*/// A keyed match still takes precedence. Only the fallback is shared for this pass.
+  let visible,changes;
+  function fallback(nodes){
+    // A custom element can change pane coverage while it reflects a reference.
+    if(!visible){
+      visible=new Map();
+      changes=new MutationObserver(()=>{});
+      changes.observe(r.getRootNode(),{subtree:true,childList:true,attributeFilter:['id','inert','data-route-pane','data-route-top']});
+    }else if(changes.takeRecords().length)visible.clear();
+    if(!visible.has(nodes))visible.set(nodes,liveTargets(nodes));
+    return visible.get(nodes);
+  }
+  /*}else{*//*}covered*/for(const node of referenceSources(records)){
     if(!r.contains(node)){
       for(const attr of refAttrs)unlinkReference(node,node.getAttribute(attr));
       continue;
@@ -112,16 +125,18 @@ function mountedReferences(records){
         refReaders.get(id).add(node);
       }
       const names=[]/*copies{*/,copies=refNames[i]==='commandfor'?JSON.parse(node.dataset.exactCopy??'[]'):[]/*}else{*//*}copies*/;
+      const name=refNames[i],kind=refKinds[name];
       for(const id of ids){
-        const target=mountedTarget(id,node.dataset.k?.replace(/^n[0-9]+/,'')/*copies{*/,false,copies.find(([name])=>name===id)?.[1]/*}else{*//*}copies*/);
-        if(!target){if(i>1)break;continue;}
+        const target=mountedTarget(id,node.dataset.k?.replace(/^n[0-9]+/,''),false/*copies{*/,copies.find(([name])=>name===id)?.[1]/*}else{*//*}copies*//*covered{*/,fallback/*}else{*//*}covered*/);
+        if(!target){if(kind!=='partial')break;continue;}
         names.push(target.id);
       }
-      const name=refNames[i];
-      if(!names.length||i>1&&(names.length!==ids.length||i>=5&&ids.length>1))node.removeAttribute(name);
+      if(!names.length||kind!=='partial'&&names.length!==ids.length||kind==='single'&&ids.length>1)node.removeAttribute(name);
       else if(node.getAttribute(name)!==names.join(' '))node.setAttribute(name,names.join(' '));
     }
   }
+  /*covered{*/changes?.disconnect();
+  /*}else{*//*}covered*/
 }
 new MutationObserver(mountedReferences).observe(r,{subtree:true,childList:true,attributeOldValue:true,attributeFilter:['id','data-k','inert','data-route-top',/*covered{*/'data-route-pane',/*}else{*//*}covered*/...refAttrs]});
 mountedReferences([]);

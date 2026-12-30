@@ -3,6 +3,9 @@ package exact.android;
 import android.content.res.AssetManager;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityEvent;
 import exact.android.images.ImageStore;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -91,6 +94,29 @@ final class InterruptedScrollTest {
                 .putFloat(x).putFloat(0).putFloat(300).putFloat(100).flip());
     }
 
+    /** Where a screen reader hears that a scroller is along x. */
+    private List<Integer> heardOffsets() {
+        var heard = new ArrayList<Integer>();
+        new ViewGroup(context) {
+            @Override public boolean requestSendAccessibilityEvent(View child, AccessibilityEvent event) {
+                return event.getEventType() != AccessibilityEvent.TYPE_VIEW_SCROLLED || heard.add(event.getScrollX());
+            }
+        }.addView(canvas);
+        context.getAccessibilityManagerForTest().setEnabledForTest(true);
+        return heard;
+    }
+
+    /** The sixth card, after the one that arrived. */
+    private SceneNode lastCard() {
+        var card = new SceneNode(14);
+        card.setParentId(RAIL);
+        card.setX(1500);
+        card.setWidth(300);
+        card.setHeight(100);
+        rail.setChildren(new int[]{14});
+        return card;
+    }
+
     /** The list has a stop every 100 points. */
     private void placeList() {
         scene.readSnap$main(LIST, 32, ByteBuffer.allocate(18).put((byte) 2).put((byte) 1).putFloat(0).putFloat(0)
@@ -99,12 +125,18 @@ final class InterruptedScrollTest {
             scene.readSnap$main(20 + i, 64, ByteBuffer.allocate(23).putInt(LIST).put((byte) 0).put((byte) 1).put((byte) 0)
                     .putFloat(0).putFloat(i * 100).putFloat(300).putFloat(100).flip());
         }
+        place(list, 0);
+    }
+
+    /** Core places the rows of this scroller. With a shift, it has moved them that far along the scroller. */
+    private void place(SceneNode port, float shift) {
         scene.getPlacements$main().attach(report -> {
             if (report.getCompleted()) rests.add(report.getId() + " at " + report.getOffset());
             return Unit.INSTANCE;
         }, node -> Unit.INSTANCE);
-        var mounts = ByteBuffer.allocate(20).putInt(0x504c5845).putInt(1)
-                .putInt(LIST).putInt(list.getGeneration()).putInt(0);
+        var mounts = ByteBuffer.allocate(36).putInt(0x504c5845).putInt(1).putInt(port.getId()).putInt(port.getGeneration());
+        if (shift == 0) mounts.putInt(0);
+        else mounts.putInt(1).putInt(0).putInt(1).putInt(1).putFloat(shift);
         scene.getPlacements$main().read(scene, mounts.flip(), new int[0]);
         scene.getPlacements$main().commit(scene);
     }
@@ -256,6 +288,26 @@ final class InterruptedScrollTest {
             placed.settle();
             placed.ended(touch == Touch.PAGE ? "4 at 200.0" : "4 at 100.0");
         }
+
+        // A card arrives in front of a held strip. The app reveals the last one before core hears that the finger left.
+        var strip = new InterruptedScrollTest();
+        strip.snapRail(false);
+        strip.place(strip.rail, 0);
+        strip.send(ACTION_DOWN, 280, ON_RAIL);
+        strip.send(ACTION_MOVE, 85, ON_RAIL);
+        strip.rail.setContentWidth(1800);
+        strip.place(strip.rail, 300);
+        var heard = strip.heardOffsets();
+        strip.send(ACTION_MOVE, 84, ON_RAIL);
+        strip.expect(strip.rail.getScrollX() == 180 && heard.equals(List.of(480)), "a screen reader hears " + heard);
+        strip.send(ACTION_UP, 84, ON_RAIL);
+        var last = ByteBuffer.allocate(24).putInt(14).putInt(1).putInt(0).putInt(0).putInt(1).putInt(0);
+        strip.scene.getNodes().put(14, strip.lastCard());
+        CanvasScrollKt.revealRows(strip.canvas, last.flip(), true, null);
+        for (int i = 0; i < 3; i++) strip.frames(true);
+        strip.expect(strip.rail.getScrollX() > 1200 && strip.rail.getScrollX() < 1500, "the reveal waits at the old end");
+        strip.settle();
+        strip.expect(strip.rail.getScrollX() == 1500, "the reveal does not reach the last card");
 
         // The rail goes on beside a drag, and each scroller tells its own end.
         var beside = new InterruptedScrollTest();

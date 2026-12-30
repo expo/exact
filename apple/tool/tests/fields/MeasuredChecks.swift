@@ -142,6 +142,58 @@ import UIKit
           return self.text("more") == answer
         })
     }
+    for (button, offset) in [
+      ("missing", 200), ("grow", 200), ("start", 0), ("down", 120), ("end", 300),
+    ] {
+      let height = button == "missing" ? 300 : 400
+      let expected = "0 \(offset) 240 \(height) 240 100"
+      act(
+        button, { self.press(button) },
+        until: {
+          self.press("check")
+          return self.text("box") == expected
+            && (button == "grow" || self.text("event") == expected)
+            && (self.view("s") as? UIScrollView)?.contentOffset.y == CGFloat(offset)
+        })
+    }
+    steps.append(
+      (
+        "number keyboards",
+        {
+          var minusAction: Selector?
+          for name in ["balance", "price", "change", "count", "readonly", "computed"] {
+            guard let field = self.view(name) as? UITextField, field.becomeFirstResponder() else {
+              self.failures.append("could not focus \(name)")
+              continue
+            }
+            if field.keyboardType != (name == "count" ? .numberPad : .decimalPad) {
+              self.failures.append("\(name) keyboard \(field.keyboardType.rawValue)")
+            }
+            let items = (field.inputAccessoryView as? UIToolbar)?.items
+            let minus = items?.first { $0.title == "−" }
+            if (minus != nil) != (name == "balance" || name == "change") {
+              self.failures.append("wrong sign key for \(name)")
+            }
+            if name == "change" {
+              let phone = field.traitCollection.userInterfaceIdiom == .phone
+              if items?.compactMap(\.action).count != (phone ? 2 : 1) {
+                self.failures.append("wrong submit key")
+              }
+            }
+            if let minus, let action = minus.action {
+              minusAction = action
+              UIApplication.shared.sendAction(action, to: minus.target, from: minus, for: nil)
+              if field.text != "-" { self.failures.append("minus did not edit \(name)") }
+            } else if let minusAction, name == "readonly" || name == "computed" {
+              // A toolbar action can arrive after the field becomes read-only.
+              let before = field.text
+              UIApplication.shared.sendAction(minusAction, to: field, from: nil, for: nil)
+              if field.text != before { self.failures.append("minus edited \(name)") }
+            }
+          }
+          return true
+        }
+      ))
   }
 
   private func next() {

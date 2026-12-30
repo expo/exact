@@ -20,10 +20,14 @@ struct MotionSpec {
     anim_has_enter: u32,
     anim_has_exit: u32,
     entry_infinite: u8,
+    transforms: u8,
+    max_samples: usize,
     entry_paused: u8,
     timeline_version: u8,
     axis_horizontal: u8,
     axis_drag: u8,
+    axis_view: u8,
+    range_count: usize,
     view_x: u32,
     view_y: u32,
     max_linear_stops: u8,
@@ -93,7 +97,17 @@ fn parse_spec(table: &Value) -> MotionSpec {
     let timeline = table["timeline"].as_array().unwrap();
     assert_eq!(
         timeline.iter().map(|row| row[1].as_str().unwrap()).collect::<Vec<_>>(),
-        ["u32", "u32", "u8", "u8", "f32", "f32", "u16", "u32[scope_count]"]
+        [
+            "u32",
+            "u32",
+            "u8",
+            "u8",
+            "f32",
+            "f32",
+            "u16",
+            "u32[scope_count]",
+            "view_source if axis_flags.view"
+        ]
     );
     MotionSpec {
         magic_bytes,
@@ -111,11 +125,15 @@ fn parse_spec(table: &Value) -> MotionSpec {
         anim_has_enter: table["anim_flags"]["has_enter"].as_u64().unwrap() as u32,
         anim_has_exit: table["anim_flags"]["has_exit"].as_u64().unwrap() as u32,
         entry_infinite: table["entry_flags"]["infinite"].as_u64().unwrap() as u8,
+        transforms: table["entry_flags"]["transforms"].as_u64().unwrap() as u8,
+        max_samples: table["max_transform_samples"].as_u64().unwrap() as usize,
         entry_paused: table["entry_flags"]["paused"].as_u64().unwrap() as u8,
         timeline_version: table["timeline_version"].as_u64().unwrap() as u8,
         axis_horizontal: table["timeline_axis_flags"]["horizontal"].as_u64().unwrap() as u8,
         view_x: table["view_consumers"]["x"].as_u64().unwrap() as u32,
         view_y: table["view_consumers"]["y"].as_u64().unwrap() as u32,
+        range_count: table["view_ranges"].as_array().unwrap().len(),
+        axis_view: table["timeline_axis_flags"]["view"].as_u64().unwrap() as u8,
         axis_drag: table["timeline_axis_flags"]["drag"].as_u64().unwrap() as u8,
         max_steps: table["max_steps"].as_u64().unwrap().try_into().unwrap(),
         max_linear_stops: table["max_linear_stops"].as_u64().unwrap() as u8,
@@ -129,18 +147,31 @@ fn parse_spec(table: &Value) -> MotionSpec {
     }
 }
 
-pub(super) fn generate(table: &Value) -> (String, String) {
+pub(super) fn generate(table: &Value, lists: bool) -> (String, String, String) {
     let spec = parse_spec(table);
-    let mut rust = generate_rust(&spec);
+    let mut rust = generate_rust(&spec, lists);
     rust += "\npub mod hover_flag {\n";
     for (name, bits) in table["hover_flags"].as_object().unwrap() {
         writeln!(rust, "    pub const {}: u32 = {bits};", name.to_uppercase()).unwrap();
     }
     rust += "}\n";
-    (rust, generate_swift(&spec))
+    let mut views = generate_swift(&spec, true, lists);
+    rust += "pub mod view_range {\n";
+    views += "enum MotionViewRange {\n";
+    let ranges = table["view_ranges"].as_array().unwrap();
+    assert!(ranges.len() <= 8);
+    for (code, range) in ranges.iter().enumerate() {
+        let name = range.as_str().unwrap();
+        writeln!(rust, "    pub const {}: u8 = {code};", name.to_uppercase()).unwrap();
+        writeln!(views, "  static let {name}: UInt8 = {code}").unwrap();
+    }
+    rust += "}\n";
+    views += "}\n";
+    (rust, generate_swift(&spec, false, lists), views)
 }
 
-fn generate_rust(s: &MotionSpec) -> String {
+fn generate_rust(s: &MotionSpec, lists: bool) -> String {
+    let list_cfg = if lists { "all()" } else { "exact_box_transforms" };
     let [m0, m1, m2, m3] = s.magic_bytes;
     let entry_valid = s.entry_infinite | s.entry_paused;
     let prop_valid = s.prop_valid();
@@ -164,6 +195,9 @@ pub mod anim_flag {{
     pub const HAS_EXIT: u32 = {anim_has_exit};
 }}
 
+/// Whether the scene can carry the EXKA payload.
+pub const KEYFRAME_WIRE: bool = cfg!(exact_keyframe_wire);
+
 pub const WIRE_MAGIC: [u8; 4] = [{m0}, {m1}, {m2}, {m3}];
 pub const WIRE_VERSION: u8 = {ver};
 pub const WIRE_HEADER_BYTES: usize = {header_bytes};
@@ -176,13 +210,15 @@ pub const ENTRY_INFINITE: u8 = {entry_infinite};
 pub const ENTRY_PAUSED: u8 = {entry_paused};
 pub const TIMELINE_VERSION: u8 = {timeline_version};
 pub const AXIS_HORIZONTAL: u8 = {axis_horizontal};
+pub const AXIS_VIEW: u8 = {axis_view};
 pub const AXIS_DRAG: u8 = {axis_drag};
 pub const MAX_STEPS: u16 = {max_steps};
 /// Reserved consumer IDs keep the view axis independent of any named source on the same node.
 pub const VIEW_Y: u32 = {view_y};
 pub const VIEW_X: u32 = {view_x};
 pub const MAX_LINEAR_STOPS: usize = {max_linear_stops};
-pub const ENTRY_VALID_MASK: u8 = {entry_valid};
+const LIST_FLAG: u8 = if cfg!({list_cfg}) {{ {transforms} }} else {{ 0 }};
+pub const ENTRY_VALID_MASK: u8 = {entry_valid} | LIST_FLAG;
 
 pub const PROP_OPACITY: u8 = {prop_opacity};
 pub const PROP_TRANSLATE: u8 = {prop_translate};
@@ -229,6 +265,10 @@ pub struct WireAnim {{
     pub direction: u8,
     pub fill_mode: u8,
     pub easing: WireEasing,
+    #[cfg({list_cfg})]
+    pub transforms: Vec<[f32; 7]>,
+    #[cfg({list_cfg})]
+    pub transform_stops: u32,
     pub stops: Vec<WireStop>,
 }}
 
@@ -239,15 +279,35 @@ pub struct WireTimeline {{
     pub horizontal: bool,
     /// The source is the node's own translation under a gesture, not a scroll offset.
     pub drag: bool,
+    #[cfg(exact_view_timelines)]
+    pub view: Option<WireViewSource>,
+    /// Low two bits select percentages. The next two triples name the ranges.
     pub percent_mask: u8,
     pub range: [f32; 2],
     pub scope: Vec<u32>,
 }}
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct WireViewSource {{
+    pub name: u32,
+    pub horizontal: bool,
+    pub percent_mask: u8,
+    pub inset: [f32; 2],
+}}
+
 impl WireTimeline {{
+    fn view(&self) -> Option<&WireViewSource> {{
+        #[cfg(exact_view_timelines)]
+        {{ self.view.as_ref() }}
+        #[cfg(not(exact_view_timelines))]
+        {{ None }}
+    }}
+
     fn validate(&self) -> Result<(), &'static str> {{
-        if self.percent_mask > 3 || !self.range.iter().all(|x| x.is_finite())
-            || (self.source == 0 && self.consumer == 0 && self.scope.is_empty())
+        if (self.percent_mask >> 2 & 7) >= {range_count} || self.percent_mask >> 5 >= {range_count}
+            || self.view().is_some_and(|v| v.name == 0 || v.percent_mask > 3 || !v.inset.iter().all(|x| x.is_finite()))
+            || !self.range.iter().all(|x| x.is_finite())
+            || (self.view().is_none() && self.source == 0 && self.consumer == 0 && self.scope.is_empty())
             || (self.scope.len() > 1 && self.scope.contains(&0))
         {{
             return Err("invalid animation timeline");
@@ -306,6 +366,19 @@ fn validate_anim(a: &WireAnim) -> Result<(), &'static str> {{
     }}
     if a.fill_mode > MAX_FILL_MODE {{
         return Err("invalid animation fill mode");
+    }}
+    #[cfg({list_cfg})]
+    if a.transform_stops.checked_shr(a.stops.len() as u32).unwrap_or(0) != 0
+        || (a.transform_stops == 0) != a.transforms.is_empty()
+    {{
+        return Err("invalid transform stops");
+    }}
+    #[cfg({list_cfg})]
+    if !a.transforms.is_empty() && (a.transforms.len() > {max_samples}
+        || a.transforms[0][0] != 0. || a.transforms.last().unwrap()[0] != 1.
+        || a.transforms.iter().flatten().any(|v| !v.is_finite())
+        || a.transforms.windows(2).any(|pair| pair[0][0] >= pair[1][0])) {{
+        return Err("invalid transform samples");
     }}
     validate_easing(&a.easing)?;
     if a.stops.len() > MAX_STOPS {{
@@ -397,8 +470,16 @@ fn push_anim(out: &mut Vec<u8>, a: &WireAnim) -> Result<(), &'static str> {{
     out.push(a.fill_mode);
     let flags = (if a.infinite {{ ENTRY_INFINITE }} else {{ 0 }})
         | (if a.paused {{ ENTRY_PAUSED }} else {{ 0 }});
+    #[cfg({list_cfg})]
+    let flags = if a.transforms.is_empty() {{ flags }} else {{ flags | LIST_FLAG }};
     out.push(flags);
     push_easing(out, &a.easing);
+    #[cfg({list_cfg})]
+    if !a.transforms.is_empty() {{
+        push_u32(out, a.transform_stops);
+        out.push(a.transforms.len() as u8);
+        for v in a.transforms.iter().flatten() {{ push_f32(out, *v); }}
+    }}
     out.push(a.stops.len() as u8);
     for stop in &a.stops {{
         push_f32(out, stop.offset);
@@ -472,12 +553,18 @@ pub fn encode_motion(enter: &[WireAnim], exit: &[WireAnim], timeline: Option<&Wi
         t.validate()?;
         push_u32(&mut out, t.source);
         push_u32(&mut out, t.consumer);
-        out.push(u8::from(t.horizontal) * AXIS_HORIZONTAL | u8::from(t.drag) * AXIS_DRAG);
+        out.push(u8::from(t.horizontal) * AXIS_HORIZONTAL | u8::from(t.drag) * AXIS_DRAG | u8::from(t.view().is_some()) * AXIS_VIEW);
         out.push(t.percent_mask);
         for edge in t.range {{ push_f32(&mut out, edge); }}
         let count = u16::try_from(t.scope.len()).map_err(|_| "too many timeline names")?;
         out.extend_from_slice(&count.to_le_bytes());
         for &id in &t.scope {{ push_u32(&mut out, id); }}
+        if let Some(v) = t.view() {{
+            push_u32(&mut out, v.name);
+            out.push(u8::from(v.horizontal));
+            out.push(v.percent_mask);
+            for edge in v.inset {{ push_f32(&mut out, edge); }}
+        }}
     }}
     for a in enter {{
         push_anim(&mut out, a)?;
@@ -616,6 +703,20 @@ impl<'a> WireCursor<'a> {{
             return Err("unknown animation entry flags");
         }}
         let easing = self.easing()?;
+        #[cfg({list_cfg})]
+        let transform_stops = if flags & LIST_FLAG != 0 {{ self.u32()? }} else {{ 0 }};
+        #[cfg({list_cfg})]
+        let mut transforms = Vec::new();
+        #[cfg({list_cfg})]
+        if flags & LIST_FLAG != 0 {{
+            let count = self.u8()?;
+            if !(2..={max_samples}).contains(&count) {{ return Err("invalid sample count"); }}
+            for _ in 0..count {{
+                let mut sample = [0.; 7];
+                for v in &mut sample {{ *v = self.f32()?; }}
+                transforms.push(sample);
+            }}
+        }}
         let stop_count = usize::from(self.u8()?);
         if stop_count > MAX_STOPS {{
             return Err("too many keyframe stops");
@@ -666,6 +767,10 @@ impl<'a> WireCursor<'a> {{
             delay_ms,
             iterations,
             infinite: (flags & ENTRY_INFINITE) != 0,
+            #[cfg({list_cfg})]
+            transforms,
+            #[cfg({list_cfg})]
+            transform_stops,
             paused: (flags & ENTRY_PAUSED) != 0,
             direction,
             fill_mode,
@@ -712,7 +817,8 @@ pub fn decode_wire(bytes: &[u8]) -> Result<WireMotion, &'static str> {{
         let source = c.u32()?;
         let consumer = c.u32()?;
         let axis = c.u8()?;
-        if axis & !(AXIS_HORIZONTAL | AXIS_DRAG) != 0 {{
+        let view_bit = if cfg!(exact_view_timelines) {{ AXIS_VIEW }} else {{ 0 }};
+        if axis & !(AXIS_HORIZONTAL | AXIS_DRAG | view_bit) != 0 {{
             return Err("invalid timeline axis");
         }}
         let (horizontal, drag) = (axis & AXIS_HORIZONTAL != 0, axis & AXIS_DRAG != 0);
@@ -720,7 +826,21 @@ pub fn decode_wire(bytes: &[u8]) -> Result<WireMotion, &'static str> {{
         let range = [c.f32()?, c.f32()?];
         let count = usize::from(c.u16()?);
         let scope = (0..count).map(|_| c.u32()).collect::<Result<Vec<_>, _>>()?;
-        let timeline = WireTimeline {{ source, consumer, horizontal, drag, percent_mask, range, scope }};
+        #[cfg(exact_view_timelines)]
+        let view = if axis & AXIS_VIEW != 0 {{
+            let name = c.u32()?;
+            let horizontal = match c.u8()? {{
+                0 => false,
+                1 => true,
+                _ => return Err("invalid view axis"),
+            }};
+            Some(WireViewSource {{ name, horizontal, percent_mask: c.u8()?, inset: [c.f32()?, c.f32()?] }})
+        }} else {{ None }};
+        let timeline = WireTimeline {{
+            #[cfg(exact_view_timelines)]
+            view,
+            source, consumer, horizontal, drag, percent_mask, range, scope,
+        }};
         timeline.validate()?;
         Some(timeline)
     }} else {{ None }};
@@ -762,10 +882,14 @@ pub fn decode_base64_wire(wire: &str) -> Result<WireMotion, &'static str> {{
         anim_has_enter = s.anim_has_enter,
         anim_has_exit = s.anim_has_exit,
         entry_infinite = s.entry_infinite,
+        transforms = s.transforms,
+        max_samples = s.max_samples,
         entry_paused = s.entry_paused,
         timeline_version = s.timeline_version,
         axis_horizontal = s.axis_horizontal,
         axis_drag = s.axis_drag,
+        axis_view = s.axis_view,
+        range_count = s.range_count,
         view_x = s.view_x,
         view_y = s.view_y,
         max_linear_stops = s.max_linear_stops,
@@ -783,9 +907,68 @@ pub fn decode_base64_wire(wire: &str) -> Result<WireMotion, &'static str> {{
     out
 }
 
-fn generate_swift(s: &MotionSpec) -> String {
+fn generate_swift(s: &MotionSpec, views: bool, lists: bool) -> String {
+    let stub = if lists {
+        ""
+    } else {
+        r#"
+struct MotionList: Equatable {
+  init() {}
+  init<T>(_ row: T, centre: CGPoint = .zero) {}
+  init(samples: [[Float]], progress: Double) {}
+  init(sample: [Float]) {}
+  var active: Bool { false }
+  func applying<T>(to base: T, replacing list: MotionList) -> T { base }
+}
+"#
+    };
+    let (field, read, arg) = if lists {
+        (
+            "let transforms: [[Float]]\n  let transformStops: UInt32",
+            format!(
+                r#"
+      var transformStops: UInt32 = 0
+      var transforms: [[Float]] = []
+      if flags & {} != 0 {{
+        guard let mask = u32(), mask != 0,
+          let count = u8(), count >= 2, count <= {} else {{ return nil }}
+        transformStops = mask
+        for _ in 0..<count {{
+          var sample: [Float] = []
+          for _ in 0..<7 {{
+            guard let v = f32(), v.isFinite else {{ return nil }}
+            sample.append(v)
+          }}
+          guard sample[0] > (transforms.last?[0] ?? -1) else {{ return nil }}
+          transforms.append(sample)
+        }}
+        guard transforms.first?[0] == 0, transforms.last?[0] == 1 else {{ return nil }}
+      }}"#,
+                s.transforms, s.max_samples
+            ),
+            "transforms: transforms, transformStops: transformStops,",
+        )
+    } else {
+        ("var transforms: [[Float]] { [] }\n  var transformStops: UInt32 { 0 }", String::new(), "")
+    };
+    let (view_field, view_argument, decode_view) = if views {
+        (
+            "let view: MotionViewSource?",
+            "view: view, ",
+            r#"      var view: MotionViewSource?
+      if axis & axisView != 0 {
+        guard let name = cursor.u32(), name != 0, let x = cursor.u8(), x <= 1,
+          let units = cursor.u8(), units <= 3, let a = cursor.f32(), a.isFinite,
+          let b = cursor.f32(), b.isFinite else { return nil }
+        view = MotionViewSource(name: name, horizontal: x == 1, percentMask: units, start: a, end: b)
+      }
+"#,
+        )
+    } else {
+        ("var view: MotionViewSource? { nil }", "", "")
+    };
     let [m0, m1, m2, m3] = s.magic_bytes;
-    let entry_valid = s.entry_infinite | s.entry_paused;
+    let entry_valid = s.entry_infinite | s.entry_paused | if lists { s.transforms } else { 0 };
     let prop_valid = s.prop_valid();
     let mut out = String::new();
     writeln!(
@@ -848,6 +1031,7 @@ struct MotionStopSpec: Equatable {{
   }}
 }}
 
+{stub}
 struct MotionAnimSpec: Equatable {{
   let name: String
   let durationMs: Float
@@ -858,10 +1042,19 @@ struct MotionAnimSpec: Equatable {{
   let direction: UInt8
   let fillMode: UInt8
   let easing: MotionEasingSpec
-  let stops: [MotionStopSpec]
+  {field}
+  var stops: [MotionStopSpec]
+}}
+
+struct MotionViewSource {{
+  let name: UInt32
+  let horizontal: Bool
+  let percentMask: UInt8
+  let start, end: Float
 }}
 
 struct MotionTimeline {{
+  {view_field}
   let source, consumer: UInt32
   let horizontal, drag: Bool
   let percentMask: UInt8
@@ -881,6 +1074,7 @@ enum MotionWire {{
   static let entryPaused: UInt8 = {entry_paused}
   static let timelineVersion: UInt8 = {timeline_version}
   static let axisHorizontal: UInt8 = {axis_horizontal}
+  static let axisView: UInt8 = {axis_view}
   static let axisDrag: UInt8 = {axis_drag}
   static let viewY: UInt32 = {view_y}
   static let viewX: UInt32 = {view_x}
@@ -975,6 +1169,7 @@ enum MotionWire {{
         let flags = u8(), (flags & ~MotionWire.entryValidMask) == 0,
         let easing = easing()
       else {{ return nil }}
+      {read}
       guard let stopCount = u8(), Int(stopCount) <= MotionWire.maxStops else {{ return nil }}
       var stops: [MotionStopSpec] = []
       stops.reserveCapacity(Int(stopCount))
@@ -1037,6 +1232,7 @@ enum MotionWire {{
           )
         )
       }}
+      {valid_list}
       return MotionAnimSpec(
         name: name,
         durationMs: durationMs,
@@ -1047,6 +1243,7 @@ enum MotionWire {{
         direction: direction,
         fillMode: fillMode,
         easing: easing,
+        {arg}
         stops: stops
       )
     }}
@@ -1068,16 +1265,17 @@ enum MotionWire {{
     var timeline: MotionTimeline?
     if v == timelineVersion {{
       guard let source = cursor.u32(), let consumer = cursor.u32(),
-        let axis = cursor.u8(), (axis & ~(axisHorizontal | axisDrag)) == 0, let mask = cursor.u8(), mask <= 3,
+        let axis = cursor.u8(), (axis & ~(axisHorizontal | axisDrag | axisView)) == 0,
+        let mask = cursor.u8(), (mask >> 2 & 7) < {range_count}, mask >> 5 < {range_count},
         let start = cursor.f32(), start.isFinite, let end = cursor.f32(), end.isFinite,
-        let count = cursor.u16(), source != 0 || consumer != 0 || count > 0
+        let count = cursor.u16(), source != 0 || consumer != 0 || count > 0 || axis & axisView != 0
       else {{ return nil }}
       var scope: [UInt32] = []
       for _ in 0..<count {{
         guard let id = cursor.u32(), id != 0 || count == 1 else {{ return nil }}
         scope.append(id)
       }}
-      timeline = MotionTimeline(source: source, consumer: consumer,
+{decode_view}      timeline = MotionTimeline({view_argument}source: source, consumer: consumer,
         horizontal: axis & axisHorizontal != 0, drag: axis & axisDrag != 0,
         percentMask: mask, start: start, end: end, scope: scope)
     }}
@@ -1116,6 +1314,8 @@ enum MotionWire {{
         timeline_version = s.timeline_version,
         axis_horizontal = s.axis_horizontal,
         axis_drag = s.axis_drag,
+        axis_view = if views { s.axis_view } else { 0 },
+        range_count = s.range_count,
         view_x = s.view_x,
         view_y = s.view_y,
         max_linear_stops = s.max_linear_stops,
@@ -1128,6 +1328,7 @@ enum MotionWire {{
         prop_background = s.prop_background,
         prop_scale_y = s.prop_scale_y,
         prop_valid = prop_valid,
+        valid_list = if lists { "guard transformStops >> stops.count == 0 else { return nil }" } else { "" },
     )
     .unwrap();
     out

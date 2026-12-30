@@ -2,6 +2,8 @@ check = "cargo test -p exact-android --test build_script packaged"
 gate = false
 paths = [
     "android/hybrid/Cargo.toml",
+    "android/hybrid/app/src/main/java/exact/android/ExactActivity.kt",
+    "android/hybrid/compile/compile-only.txt",
     "android/hybrid/build.sh",
     "android/hybrid/abis.sh",
     "android/hybrid/host-sources.sh",
@@ -14,5 +16,6 @@ paths = [
     "android/hybrid/tests/build_script.rs",
     "android/hybrid/tests/build_script/abis.rs",
     "android/hybrid/tests/build_script/host_products.rs",
+    "android/hybrid/tests/build_script/host_sources.rs",
 ]
 reason = "The package and class cache checks need about 6 s of processor time, more than a blocking unit may measure."

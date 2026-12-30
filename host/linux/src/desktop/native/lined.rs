@@ -61,7 +61,10 @@ impl FixedImpl for RowData {}
 impl WidgetImpl for RowData {
     fn snapshot(&self, frame: &gtk4::Snapshot) {
         self.parent_snapshot(frame);
-        draw(self.obj().upcast_ref(), frame, self.0.get());
+        let row = self.obj();
+        if !row.upcast_ref::<Group>().imp().hollow.get() {
+            draw(row.upcast_ref(), frame, self.0.get());
+        }
     }
 }
 

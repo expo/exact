@@ -10,14 +10,14 @@ import UIKit
     a: x.x - p.x, b: x.y - p.y, c: y.x - p.x, d: y.y - p.y, tx: p.x, ty: p.y)
 }
 
-@MainActor private func cardOutline(_ owner: UIView, _ row: UIView) -> UIBezierPath? {
+@MainActor func cardOutline(_ owner: UIView, _ row: UIView) -> UIBezierPath? {
   let layer = owner.layer
   if let mask = layer.mask as? CAShapeLayer, let path = mask.path {
     let outline = UIBezierPath(cgPath: path)
     outline.apply(basis(owner, row, mask.frame.origin))
     return outline
   }
-  guard layer.masksToBounds, layer.cornerRadius > 0 else { return nil }
+  guard owner.clipsToBounds, layer.cornerRadius > 0 else { return nil }
   // CACornerMask and UIRectCorner use the same four bits in UIKit coordinates.
   let radius = layer.cornerRadius
   let outline = UIBezierPath(

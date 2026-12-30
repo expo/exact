@@ -59,6 +59,13 @@ fn only_an_app_that_records_video_links_the_camera() {
         assert!(calls.contains(part), "{part}\n{calls}");
     }
     assert!(read("MovieTake.kt").contains("camera2"));
+    for file in ["MovieTake.kt", "VideoProvider.kt", "calls.kt"] {
+        let source = read(file);
+        for shared in ["PreviewLease", "borrow", "sharedSession"] {
+            assert!(!source.contains(shared), "{file} includes {shared}");
+        }
+    }
+    assert!(read("SharedTake.kt").is_empty() && read("MoviePreview.kt").is_empty());
     assert!(read("RecordingProvider.kt").is_empty());
 
     let read = stage(&tests().join("meter"), "meter");
@@ -96,6 +103,55 @@ fn only_an_app_that_records_video_links_the_camera() {
     }
 }
 
+fn add_counter(app: &Path) {
+    let counter = app.join("modules/counter");
+    std::fs::create_dir_all(counter.join("android")).unwrap();
+    for file in ["module.contract", "android/Counter.kt"] {
+        std::fs::copy(tests().join("counter").join(file), counter.join(file)).unwrap();
+    }
+    let config = app.join("app.json");
+    let packages = std::fs::read_to_string(&config)
+        .unwrap()
+        .replace(r#""@exact/media""#, r#""@exact/media", "local/counter""#);
+    std::fs::write(config, packages).unwrap();
+}
+
+#[test]
+fn video_analysis_requires_preview_and_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = records_both(dir.path());
+    add_counter(&app);
+    let cases = [
+        ("movie", "startVideoRecording", "startVideoRecording()", ""),
+        (
+            "preview",
+            "Viewfinder as camera-view",
+            "",
+            "camera-view width=320 height=240",
+        ),
+    ];
+    let results = cases.map(|(name, import, action, view)| {
+        let source = format!(
+            r#"use {import} from "@exact/media"
+use countFrames from "local/counter"
+component App:
+  action begin:
+    countFrames()
+    {action}
+  view:
+    column:
+      button "Arm" press=begin
+      {view}
+"#
+        );
+        std::fs::write(app.join("app.contract"), source).unwrap();
+        super::stage_android_native_views(&android_plan(&app), &app, &dir.path().join(name))
+    });
+    let message =
+        "attachVideoAnalyzer requires both Viewfinder and startVideoRecording from @exact/media";
+    assert_eq!(results, [Err(message.into()), Err(message.into())]);
+}
+
 #[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn a_movie_through_generated_calls() {
@@ -105,10 +161,22 @@ fn a_movie_through_generated_calls() {
     let source = app.join("app.contract");
     let preview = std::fs::read_to_string(&source)
         .unwrap()
-        .replace("use start", "use Viewfinder as camera-view, takeStillPhoto, start")
+        .replace("use start", "use Viewfinder as camera-view, CameraReport, takeStillPhoto, start")
+        .replace("component App:", "component App:\n  state lens = \"\"\n  action report(info: CameraReport):\n    lens = info.settings.facingMode ?? \"unknown\"")
         .replace("  action begin:", "  mutation shot as shape string\n  action capture:\n    send shot = takeStillPhoto()\n  action begin:")
         .replace("press=begin", "press=begin\n      button \"Photo\" press=capture")
-        .replace("column:", "column:\n      camera-view width=320 height=240");
+        .replace("column:", "column:\n      camera-view settingschange=report width=320 height=240");
+    std::fs::write(source, preview).unwrap();
+    let plain = dir.path().join("plain");
+    stage_package(&app, &plain);
+    assert!(plain.join("SharedTake.kt").exists());
+    assert!(!plain.join("MovieAnalysis.kt").exists());
+
+    add_counter(&app);
+    let source = app.join("app.contract");
+    let preview = std::fs::read_to_string(&source).unwrap()
+        .replace("component App:", "use countFrames, endCount from \"local/counter\"\ncomponent App:\n  mutation count as shape number\n  action arm:\n    countFrames()\n  action detach:\n    send count = endCount()")
+        .replace("press=begin", "press=begin\n      button \"Arm\" press=arm\n      button \"Detach\" press=detach");
     std::fs::write(source, preview).unwrap();
     stage_package(&app, &staged);
     // The doubles of the test take the place of these classes of the SDK.
@@ -149,6 +217,9 @@ fn still_camera_links_only_the_view_and_shutter() {
     let preview = read("Viewfinder.kt");
     assert!(!preview.contains("borrowCamera") && !preview.contains("recording"));
     assert!(!staged.join("MoviePreview.kt").exists());
+    assert!(!staged.join("SharedTake.kt").exists());
+    assert!(!staged.join("CameraReport.kt").exists());
+    assert!(!staged.join("RecordingFormats.kt").exists());
     assert!(!staged.join("StillPhoto.kt").exists());
     assert!(!staged.join("VideoProvider.kt").exists());
     assert!(!staged.join("RecordingProvider.kt").exists());
@@ -198,4 +269,47 @@ fn stage_still(dir: &Path) -> PathBuf {
     let staged = dir.join("out");
     stage_package(&app, &staged);
     staged
+}
+
+#[test]
+fn another_views_settings_event_does_not_link_camera_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    let panel = app.join("modules/panel");
+    std::fs::create_dir_all(panel.join("android")).unwrap();
+    std::fs::write(
+        panel.join("android/Panel.kt"),
+        "package exact.local.panel\n",
+    )
+    .unwrap();
+    std::fs::write(
+        panel.join("module.contract"),
+        "module:\n  view settings-panel:\n    event settingschange(value: string)\n",
+    )
+    .unwrap();
+    let manifest = std::fs::read_to_string(tests().join("still/app.json")).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        manifest.replace("\"@exact/media\"", "\"@exact/media\", \"local/panel\""),
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"use Viewfinder as camera-preview from "@exact/media"
+use settings-panel from "local/panel"
+component App:
+  state value = ""
+  action update(next: string):
+    value = next
+  view:
+    column:
+      camera-preview height=320
+      settings-panel height=40 settingschange=update
+      text value
+"#,
+    )
+    .unwrap();
+    let out = dir.path().join("out");
+    stage_package(&app, &out);
+    assert!(!out.join("CameraReport.kt").exists());
 }

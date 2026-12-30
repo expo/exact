@@ -1449,3 +1449,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 @MainActor func searchSidebar(_ host: SessionView, _ outlet: UInt32, _ frame: CGRect) -> CGRect {
   frame
 }
+
+extension SceneContent {
+  func followOrigin(_ host: SessionView) {}
+}

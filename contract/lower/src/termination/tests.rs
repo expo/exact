@@ -297,7 +297,7 @@ fn formatting_work(n: usize, seed: Seed) -> Result<(usize, usize), String> {
         &plan,
         (None, None),
         sites,
-        false,
+        true,
         |_, finding| warnings.push(finding.error),
         &mut visits,
         seed,
@@ -390,6 +390,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ),
         ("route_splits", "route width min_width min_pane max_pane"),
         ("route_windows", "route policy"),
+        ("route_handoffs", "route enabled"),
         ("route_inspectors", "route"),
         ("route_sheet_sizes", "route form"),
         ("route_results", "action receiver args"),
@@ -686,6 +687,20 @@ fn action_steps(source: &str) -> Vec<Bound> {
             sites.iter().find(site).unwrap().steps.clone()
         })
         .collect()
+}
+
+#[test]
+fn an_action_counts_the_steps_of_the_actions_it_calls() {
+    let steps = |padding: usize| {
+        let lets: String = (0..padding)
+            .map(|i| format!("    let n{i} = {i}\n"))
+            .collect();
+        action_steps(&format!(
+            "component App:\n  state count = 0\n  action add(xs: number[]):\n{lets}    count = count + xs.map(x => x * 2).length\n  action go:\n    add(range(100))\n  view:\n    button \"Go\" press=go\n"
+        ))
+        .pop()
+    };
+    assert_eq!(steps(16), steps(0));
 }
 
 #[test]

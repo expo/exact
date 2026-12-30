@@ -151,3 +151,32 @@ fn paste_hands_over_files_and_types_text() {
         );
     }
 }
+
+#[test]
+fn mac_editor_and_list_paste_link_independently() {
+    let config = MacosAppConfig::defaults_for("Cards");
+    let source = r#"component App:
+  state chosen: string[] = []
+  state text = ""
+  action receive(e: ClipboardEvent):
+    text = e.text
+  view:
+    column:
+      input aria-label="Title"
+      list virtualized=true bind=chosen paste=receive height=90 estimated-item-height=30:
+        for id in ["A", "B"] key=id:
+          button id height=30
+"#;
+    for (read, items) in [
+        ("e.text", false),
+        ("e.items.map(i => i.data).join(\",\")", true),
+    ] {
+        let plan = contract::compile(&source.replace("e.text", read)).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        assert!(selected.archive_plan.paste);
+        assert_eq!(selected.archive_plan.paste_items, items);
+        let (_, swift) = emit_links(&selected);
+        assert!(swift.contains("@objc func paste("));
+        assert!(!swift.contains("class MacPastes") && !swift.contains("import ExactClipboard"));
+    }
+}

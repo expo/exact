@@ -20,7 +20,10 @@ pub fn run(module: &str, provider: &str) {
         None,
         &mut sources,
     );
-    if name == "audio" {
+    if name == "recognition" {
+        sources.push(hybrid.join("tests/jvm/speech/Activity.kt"));
+    }
+    if name == "audio" || name == "recognition" {
         sources.push(hybrid.join("tests/jvm/speech/Context.kt"));
     }
     if name != "speech" {
@@ -129,4 +132,43 @@ pub fn check(test: &str, package: &str, sources: &[PathBuf]) {
         &format!("java {test}"),
     );
     assert!(output.contains(&format!("{test} passed")), "{output}");
+}
+
+pub(super) fn sounds() {
+    let hybrid = repo_root().join("android/hybrid");
+    let mut sources = vec![
+        hybrid.join("app/src/main/java/exact/android/sounds/Sounds.kt"),
+        hybrid.join("tests/jvm/SoundSession.kt"),
+    ];
+    collect_files(&hybrid.join("tests/jvm/sounds"), "kt", None, &mut sources);
+    check("SoundsTest", "exact.android", &sources);
+}
+
+pub(super) fn widgets() {
+    let hybrid = repo_root().join("android/hybrid");
+    let widget = hybrid.join("app/src/main/java/exact/android/widget");
+    let mut sources = vec![
+        widget.join("../CornerRadii.kt"),
+        widget.join("../LetterFeatures.kt"),
+        widget.join("WidgetViews.kt"),
+        widget.join("WidgetValues.kt"),
+        widget.join("WidgetChoices.kt"),
+        widget.join("WidgetPreviews.kt"),
+        hybrid.join("tests/jvm/DeclaredWidgets.kt"),
+        hybrid.join("tests/jvm/supabase/Json.kt"),
+    ];
+    collect_files(&hybrid.join("tests/jvm/widgets"), "kt", None, &mut sources);
+    check("WidgetsTest", "exact.android", &sources);
+}
+
+#[test]
+#[ignore = "compiles the installed Kotlin provider and its session context"]
+fn kv_storage_keeps_drafts_in_the_session_and_preferences_in_app_files() {
+    run("kv-storage", "KvStorage");
+}
+
+#[test]
+#[ignore = "compiles the installed speech provider against a controllable recognizer"]
+fn recognition_keeps_the_last_words_of_one_foreground_take() {
+    run("speech", "Recognition");
 }

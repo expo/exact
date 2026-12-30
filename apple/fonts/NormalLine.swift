@@ -10,7 +10,7 @@ func normalLineHeight(_ text: NSAttributedString, _ strut: UIFont) -> CGFloat? {
   normalLineHeight(text, strut as CTFont)
 }
 
-/// An editor uses its own font even when a fallback glyph is taller.
+/// A taller fallback glyph needs a separate box for its line.
 func normalLineHeight(_ font: UIFont, _ text: String?) -> CGFloat? {
   guard let text, !text.utf8.allSatisfy({ $0 < 128 }) else { return normalLineHeight(font) }
   return normalLineHeight(NSAttributedString(string: text, attributes: [.font: font]), font)
@@ -23,8 +23,17 @@ func takesNormalLine(
   paragraph.strut.line_height_set == 0 && normalLineHeight(font()) != nil
 }
 
-func strutted(_ text: NSAttributedString, _ strut: UIFont) -> NSAttributedString {
-  strutted(text, strut as CTFont, field: false)
+private let noWrap = NSAttributedString.Key("ExactNoWrap")
+
+func strutted(
+  _ text: NSAttributedString, _ strut: UIFont, _ white: UInt32, editorWidth: Float? = nil
+) -> NSAttributedString {
+  let result = strutted(text, strut as CTFont, field: false, editorWidth: editorWidth)
+  if white == SceneKernelWhiteSpace.nowrap.rawValue, result !== text {
+    (result as? NSMutableAttributedString)?.addAttribute(
+      noWrap, value: true, range: NSRange(location: 0, length: result.length))
+  }
+  return result
 }
 
 /// TextKit adds the line gap to a line with a fixed height, and places a baseline offset as in a
@@ -58,15 +67,19 @@ func strutted(_ text: NSAttributedString, _ strut: UIFont) -> NSAttributedString
       let last = NSMaxRange(row) == text.length
       // TextKit shortens a line with all of the text that is left. Only the words that wrap into
       // the line make its height.
-      if last, container.maximumNumberOfLines > 1, container.lineBreakMode == .byTruncatingTail {
-        let rest = CTTypesetterCreateWithAttributedString(text.attributedSubstring(from: row))
+      if last, container.maximumNumberOfLines > 0, container.lineBreakMode == .byTruncatingTail,
+        text.attribute(noWrap, at: 0, effectiveRange: nil) == nil
+      {
+        let rest = CTTypesetterCreateWithAttributedString(
+          lineAdvances(text.attributedSubstring(from: row), within: container.size.width))
         row.length = CTTypesetterSuggestLineBreak(rest, 0, container.size.width)
       }
       var fonts = [strut]
       text.enumerateAttribute(.font, in: row) { font, _, _ in
         if let font = font as? UIFont { fonts.append(font) }
       }
-      let box = lineBox(fonts)
+      let wrapped = text.attribute(editorStrut, at: row.location, effectiveRange: nil) != nil
+      let box = lineBox(wrapped ? [strut] : fonts)
       let style = text.attribute(.paragraphStyle, at: row.location, effectiveRange: nil)
       let room = last ? 0 : (style as? NSParagraphStyle)?.lineSpacing ?? 0
       used.pointee.size.height = box.above + box.below
@@ -87,7 +100,9 @@ func strutted(_ text: NSAttributedString, _ strut: UIFont) -> NSAttributedString
     else { return nil }
     let storage = NSTextStorage(attributedString: text)
     let all = NSRange(location: 0, length: text.length)
-    if label.numberOfLines > 1, label.lineBreakMode == .byTruncatingTail {
+    if label.numberOfLines > 0, label.lineBreakMode == .byTruncatingTail,
+      text.attribute(noWrap, at: 0, effectiveRange: nil) == nil
+    {
       // The container shortens the last line. The paragraph itself would shorten its first.
       let wrapping = style.mutableCopy() as! NSMutableParagraphStyle
       wrapping.lineBreakMode = .byWordWrapping

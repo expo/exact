@@ -109,14 +109,16 @@ fn a_shadow_is_under_its_box_and_cut_out_of_it() {
     let [Item::Shadow(_), Item::Shadow(first), Item::Quad(quad)] = &page.items[..] else {
         panic!("two shadows and a box");
     };
+    let (first, quad) = (&page.shadows[*first as usize], &page.quads[*quad as usize]);
     assert_eq!((first.of, first.colour), (quad.outer, [0x22; 4]));
     // The box is at 20 and 40, 200 by 80. Its shadow reaches three deviations and a pixel more.
     assert_eq!(first.edges(), [-15., 11., 259., 165.]);
     // Without a blur it is a box less the other.
     let sharp = cast(exact_painted::Shadow { blur: 0., ..shadow });
-    let [Item::Quad(sharp), ..] = &sharp.items[..] else {
+    let [Item::Quad(sharp_index), ..] = &sharp.items[..] else {
         panic!("a box");
     };
+    let sharp = &sharp.quads[*sharp_index as usize];
     assert_eq!(sharp.outer.edges, [16., 42., 228., 134.]);
     assert_eq!(sharp.hole, quad.outer);
     // One that is all under its box is not there.
@@ -165,10 +167,14 @@ fn a_shadow_inside_a_box_is_over_its_background_and_under_its_border() {
         let (pictures, vectors) = (Pictures::default(), Vectors::default());
         lower(&[drawing], &[], &pictures, &vectors, Scheme::Light, 1.).unwrap()
     };
-    let items = page(shadow).items;
-    let [Item::Quad(_), Item::Shadow(inner), Item::Quad(border)] = &items[..] else {
+    let built = page(shadow);
+    let [Item::Quad(_), Item::Shadow(inner), Item::Quad(border)] = &built.items[..] else {
         panic!("a background, a shadow and a border");
     };
+    let (inner, border) = (
+        &built.shadows[*inner as usize],
+        &built.quads[*border as usize],
+    );
     // The box is at 10 and 20, 100 by 40, and the shadow is of the edges of its padding box.
     assert_eq!((inner.of, inner.inset), (border.hole, true));
     assert_eq!(inner.of.edges, [12., 22., 108., 58.]);
@@ -187,8 +193,9 @@ fn a_shadow_inside_a_box_is_over_its_background_and_under_its_border() {
         spread: 60.,
         ..shadow
     });
-    let [_, Item::Quad(dark), _] = &dark.items[..] else {
+    let [_, Item::Quad(dark_index), _] = &dark.items[..] else {
         panic!("a box");
     };
+    let dark = &dark.quads[*dark_index as usize];
     assert_eq!((dark.outer, dark.hole), (inner.of, Shape::default()));
 }

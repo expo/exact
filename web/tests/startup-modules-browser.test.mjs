@@ -107,10 +107,10 @@ for (const kind of Object.keys({...kinds, ...mapped})) {
     }), 30000);
 }
 
-test('the module host and the gesture runtime are requested before the startup script arrives', () =>
+test('the module host, the gesture runtime and its engine are requested before the startup script arrives', () =>
   held('parts', '', async ({page, modules, arrival, release}) => {
-    const runtimes = /^\/exact-(modules|motion)\..*\.mjs$/;
-    while (modules(runtimes).length < 2) await arrival();
+    const runtimes = /^\/(exact-(modules|motion)\..*\.mjs|motion\..*\.wasm)$/;
+    while (modules(runtimes).length < 3) await arrival();
     const early = modules(runtimes);
     release();
     await page.getByTestId('label').filter({hasText: 'Written by the app'}).waitFor();

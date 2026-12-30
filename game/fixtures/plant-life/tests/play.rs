@@ -2,7 +2,7 @@
 //! garden: walking from rest and stopping, the jump, how long a gesture lasts, the
 //! time of day a garden opens at, and the bounds a decoded command is held to.
 
-mod support;
+use crate::support;
 
 use exact_game_core::{InputKind, Player, Tick};
 use exact_game_input::{ConnectionId, Device, Hub, RawEvent};

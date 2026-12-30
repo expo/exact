@@ -181,15 +181,50 @@ pub(super) enum Blank {
     Space,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Label {
+    #[default]
+    Outside,
+    ReadingTitle,
+    ReadingCaption,
+    Named,
+    VisualOnly,
+    Missing,
+}
+
+/// A child can supply its own ink even when the row's colour is transparent.
+fn transparent_ink(attrs: &[Attr], inherited: bool) -> bool {
+    let Some(color) = attrs.iter().rev().find(|a| a.name == "color") else {
+        return inherited;
+    };
+    let value = match crate::labelled_by::untyped(&color.value) {
+        Expr::None(_) => return inherited,
+        Expr::Str(value, _) => value,
+        _ => return false,
+    };
+    match exact_color::parse(value) {
+        Some(exact_color::Parsed::Legacy(c, _)) => c.a == 0.0,
+        Some(exact_color::Parsed::Wide(c)) => c.alpha == 0.0,
+        _ => {
+            inherited
+                && exact_kernel_style::StyleValue::text_unsets(
+                    value,
+                    exact_kernel_style::StyleId::TextColor,
+                )
+        }
+    }
+}
+
 /// What a call left unexpanded decides about the names in the body of its component.
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Call<'a> {
     /// The inputs and derives that are blank.
     blank: BTreeMap<&'a str, Blank>,
-    /// Why the children give no name; `None` also when they are not known.
-    fill: Option<Unnamed>,
-    /// Whether the call stands in a `label`.
-    labelled: bool,
+    /// Why the fill gives no text under opaque and transparent inherited ink.
+    /// Only the visual caption distinguishes the two.
+    fill: [Option<Unnamed>; 2],
+    label: Label,
+    transparent: bool,
     in_header: bool,
     /// Whether the call stands in a hidden element.
     pub(super) hidden: bool,
@@ -206,8 +241,10 @@ impl<'a> Call<'a> {
             call.blank
                 .extend(self.blank(value).map(|blank| (name.as_str(), blank)));
         }
-        call.in_header |= matches!(node, Node::Element { tag, .. } if tag == "header");
-        call.labelled |= matches!(node, Node::Element { tag, .. } if tag == "label");
+        if let Node::Element { tag, attrs, .. } = node {
+            call.in_header |= tag == "header";
+            call.transparent = transparent_ink(attrs, self.transparent);
+        }
         call
     }
 
@@ -289,6 +326,14 @@ fn hidden(attrs: &[Attr]) -> bool {
     })
 }
 
+/// A fill uses the caller's bindings and the context at the slot in the body.
+#[derive(Default)]
+struct Cover {
+    hidden: bool,
+    control: bool,
+    transparent: bool,
+}
+
 pub(super) struct Names<'a> {
     calls: Calls<'a>,
     /// The components that draw their children.
@@ -301,8 +346,7 @@ pub(super) struct Names<'a> {
     seen: BTreeSet<Span>,
     out: Vec<LowerError>,
     described: Described<'a>,
-    /// The components that draw their children in a hidden element or in a control.
-    covering: BTreeMap<&'a str, (bool, bool)>,
+    covering: BTreeMap<Body<'a>, Cover>,
     #[cfg(test)]
     visits: usize,
 }
@@ -363,7 +407,21 @@ impl<'a> Names<'a> {
                 }
                 self.described.element((tag, attrs, *span), at, &inside);
                 let refused = match classify(tag, attrs) {
-                    Ok(_) if at.labelled && crate::controls::labelable(tag) => None,
+                    Ok(_) if at.label != Label::Outside && crate::controls::labelable(tag) => {
+                        // An ID reference can resolve to nothing. A hidden caption
+                        // cannot then supply the fallback that a visible one can.
+                        match at.label {
+                            Label::Missing => Some((
+                                "lower-attr-tag",
+                                "Give the `label` a visible text title alongside its control.".into(),
+                            )),
+                            Label::VisualOnly if !at.given(attrs, "aria-label") => Some((
+                                "lower-control-unnamed",
+                                "Give this control a nonempty `aria-label` or expose the title of its wrapping `label`.".into(),
+                            )),
+                            _ => None,
+                        }
+                    }
                     Ok(control) => self.unnamed(control, positional, attrs, children, at),
                     Err(_) if !super::has(attrs, "press") || hidden_mark(tag, attrs) => None,
                     Err(None) => Some((
@@ -391,21 +449,38 @@ impl<'a> Names<'a> {
                     self.walk(&c.view, &body.1, &(0, Some(body.clone())));
                 }
                 if self.drawing.contains(c.name.as_str()) {
-                    let (hidden, control) = *self.covering.entry(&c.name).or_default();
                     let mut at = at.clone();
-                    at.hidden |= hidden;
-                    at.control |= control;
+                    if let Some(cover) = self.covering.get(&body) {
+                        at.hidden |= cover.hidden;
+                        at.control |= cover.control;
+                        at.transparent = cover.transparent;
+                    }
                     self.walk(fill, &at, place);
                 }
                 continue;
             }
             if let (Node::Children { .. }, Some(body)) = (node, &place.1) {
-                let covering = self.covering.entry(body.0).or_default();
-                covering.0 |= at.hidden;
-                covering.1 |= at.control;
+                let cover = self.covering.entry(body.clone()).or_default();
+                cover.hidden |= at.hidden;
+                cover.control |= at.control;
+                cover.transparent |= at.transparent;
             }
             for (list, binds) in node.scoped_child_lists() {
                 let mut at = at.below(node, binds);
+                if matches!(node, Node::Element { tag, .. } if tag == "label") {
+                    // Read through retained calls and fills, as for button content.
+                    at.label = Label::ReadingTitle;
+                    if self.content(list, false, &at).is_none() {
+                        at.label = Label::Named;
+                    } else {
+                        at.label = Label::ReadingCaption;
+                        at.label = if self.gives(node, false, &at).is_none() {
+                            Label::VisualOnly
+                        } else {
+                            Label::Missing
+                        };
+                    }
+                }
                 self.cover(node, &mut at);
                 self.walk(list, &at, &inside);
             }
@@ -425,10 +500,21 @@ impl<'a> Names<'a> {
         };
         let (c, fill) = self.calls.read(node)?;
         let blank = (args.iter()).filter_map(|a| Some((a.name.as_str(), at.blank(&a.value)?)));
+        // The wrapper can change the colour before it draws the caller's children.
+        let content = if at.label == Label::ReadingCaption && !fill.is_empty() {
+            let mut caller = at.clone();
+            [false, true].map(|transparent| {
+                caller.transparent = transparent;
+                self.fill(fill, &caller)
+            })
+        } else {
+            [self.fill(fill, at); 2]
+        };
         let mut call = Call {
             blank: blank.collect(),
-            fill: self.fill(fill, at),
-            labelled: at.labelled,
+            fill: content,
+            label: at.label,
+            transparent: at.transparent,
             in_header: at.in_header,
             hidden: at.hidden,
             control: at.control,
@@ -478,6 +564,38 @@ impl<'a> Names<'a> {
                 children,
                 ..
             } => match tag.as_str() {
+                _ if matches!(at.label, Label::ReadingTitle | Label::ReadingCaption) => {
+                    use crate::a11y_merge::{a11y_visibility, A11yVisibility};
+                    if crate::controls::labelable(tag) {
+                        return Some(Unnamed::Nothing);
+                    }
+                    let mut next;
+                    let at = if at.label == Label::ReadingCaption {
+                        if attrs.iter().any(|a| {
+                            crate::anatomy::slot::hides_caption(
+                                &a.name,
+                                crate::labelled_by::untyped(&a.value),
+                            )
+                        }) {
+                            return Some(Unnamed::Nothing);
+                        }
+                        next = at.clone();
+                        next.transparent = transparent_ink(attrs, at.transparent);
+                        &next
+                    } else if matches!(a11y_visibility(attrs), A11yVisibility::Hidden) {
+                        return Some(Unnamed::Nothing);
+                    } else {
+                        at
+                    };
+                    if tag == "text"
+                        && (at.label == Label::ReadingTitle || !at.transparent)
+                        && positional.first().is_some_and(|v| at.blank(v).is_none())
+                    {
+                        None
+                    } else {
+                        self.content(children, false, at)
+                    }
+                }
                 _ if at.own(attrs) => None,
                 "text" | "p" | "strong" | "em" | "tspan" => match positional.first() {
                     Some(v) => at.blank(v).map(|_| Unnamed::Nothing),
@@ -500,7 +618,7 @@ impl<'a> Names<'a> {
                 self.contents.insert(key, gives);
                 gives
             }
-            Node::Children { .. } => at.fill,
+            Node::Children { .. } => at.fill[usize::from(at.transparent)],
             node => (node.scoped_child_lists())
                 .map(|(list, binds)| self.content(list, in_svg, &at.below(node, binds)))
                 .min()

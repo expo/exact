@@ -33,8 +33,10 @@ pub(crate) trait Shown {
         stop: std::rc::Weak<dyn Fn()>,
         open: &mut dyn FnMut(Vec<(String, String)>),
     ) -> Result<(), exact_auth_door::Unopened>;
-    #[cfg(feature = "account-streams")]
+    #[cfg(any(test, exact_restoration_state, feature = "account-streams"))]
     fn inside(&self) -> bool;
+    #[cfg(any(test, exact_restoration_state))]
+    fn waiting_for_login(&self) -> bool;
     fn engine_for(&mut self, mount: u64) -> Result<&mut ViewEngine, String>;
     /// Ask the host to pump.
     fn woke(&self);
@@ -47,9 +49,14 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Shown
         AccountOrigin::engine_for(self, mount)
     }
 
-    #[cfg(feature = "account-streams")]
+    #[cfg(any(test, exact_restoration_state, feature = "account-streams"))]
     fn inside(&self) -> bool {
         AccountOrigin::inside(self)
+    }
+
+    #[cfg(any(test, exact_restoration_state))]
+    fn waiting_for_login(&self) -> bool {
+        AccountOrigin::waiting_for_login(self)
     }
 
     #[cfg(feature = "account-streams")]
@@ -75,7 +82,7 @@ pub(crate) struct View {
     origin: NonNull<dyn Shown>,
     mount: u64,
     error: String,
-    output: String,
+    output: Vec<u8>,
     #[cfg(feature = "windows")]
     window: exact_apple_session::window::WindowIo,
     /// The host's clock reading where the engine's session clock reads zero.
@@ -111,7 +118,7 @@ impl View {
             origin,
             mount,
             error: String::new(),
-            output: String::new(),
+            output: Vec::new(),
             #[cfg(feature = "windows")]
             window: Default::default(),
             base: 0.,
@@ -127,6 +134,11 @@ impl View {
         unsafe { self.origin.as_mut() }
     }
 
+    #[cfg(any(test, exact_restoration_state))]
+    fn can_save_window(&mut self) -> bool {
+        self.origin().inside()
+    }
+
     fn shown(&mut self) -> Result<&mut ViewEngine, String> {
         let mount = self.mount;
         self.origin().engine_for(mount)
@@ -136,6 +148,12 @@ impl View {
     fn call<T>(&mut self, f: impl FnOnce(&mut ViewEngine) -> Result<T, String>) -> Option<T> {
         let result = self.shown().and_then(f);
         self.remember(result)
+    }
+
+    fn scrolled(&mut self, record: exact_engine_api::Observation, value: Vec<u8>) -> bool {
+        let remedy = "check the displayed scroll target";
+        let event = Event::Observed { record, value };
+        self.verdict(remedy, |e| e.post(event), &[Verdict::Queued]) && self.run()
     }
 
     /// Run the engine, forget the turns it recorded, and ask the host to pump what it
@@ -208,6 +226,11 @@ pub(crate) mod streams;
 pub use streams::*;
 
 include!("../../src/origin_view.rs");
+
+#[cfg(any(test, exact_restoration_state))]
+entry!(exact_account_view_waiting_for_login(v) -> bool {
+    v.origin().waiting_for_login()
+});
 
 measured_entries!("exact_account_view_");
 
@@ -285,6 +308,11 @@ entry!(exact_account_view_wake(v, now: f64) -> bool {
     ran
 });
 
+#[cfg(exact_frame_counts)]
+entry!(exact_account_view_frame_counts(v, counts: *const exact_apple_session::FrameCounts) -> bool {
+    v.call(|engine| engine.attach_frame_counts((*counts).clone())).is_some()
+});
+
 #[cfg(exact_page)]
 entry!(exact_account_view_window_visibility(v, focused: bool, hidden: bool) -> i32 {
     match v.call(|engine| engine.set_window_visibility(focused, hidden)) {
@@ -329,10 +357,12 @@ entry!(exact_account_view_refuse(v, ack: *const Acknowledgement) -> bool {
 entry!(exact_account_view_scrolled(v, session: u64, generation: u32, target: *const Target, offset: f64, maximum: f64, completed: bool) -> bool {
     let (record, value) =
         exact_engine_api::scroll_observation(session, generation, *target, offset, maximum, completed);
-    let remedy = "check the displayed scroll target";
-    let posted = v.verdict(remedy, |e| e.post(Event::Observed { record, value }), &[Verdict::Queued]);
-    posted && v.run()
+    v.scrolled(record, value)
 });
+
+#[cfg(exact_native)]
+exact_apple_session::list_entries!("exact_account_view_", View, |v, record, value| v
+    .scrolled(record, value));
 
 #[cfg(exact_native)]
 entry!(exact_account_view_native_decision(s, out: *mut exact_scene::NativeDecision) -> bool {
@@ -368,39 +398,8 @@ entry!(exact_account_view_take_clipboard(v, context: *mut c_void, emit: exact_ap
     });
 });
 
-type CommandReceiver = unsafe extern "C" fn(*mut c_void, u32, u32);
-
-impl View {
-    unsafe fn commands(
-        &mut self,
-        ack: Option<Acknowledgement>,
-        context: *mut c_void,
-        emit: CommandReceiver,
-    ) -> u32 {
-        let Some(commands) = self.call(|engine| Ok(engine.take_host_commands(ack))) else {
-            return 0;
-        };
-        let count = commands.len() as u32;
-        for (kind, arg) in commands
-            .into_iter()
-            .flat_map(exact_apple_session::window::host_command_wire)
-        {
-            emit(context, kind, arg);
-        }
-        count
-    }
-}
-
-entry!(exact_account_view_take_host_commands(v, context: *mut c_void, emit: CommandReceiver) -> u32 {
-    v.commands(None, context, emit)
-});
-
-entry!(exact_account_view_acknowledge_host_commands(v, ack: *const Acknowledgement, context: *mut c_void, emit: CommandReceiver) -> u32 {
-    v.commands(Some(*ack), context, emit)
-});
-
 entry!(exact_account_view_url(v, len: *mut usize) -> *const u8 {
-    v.output = v.call(|engine| Ok(engine.url())).unwrap_or_default();
+    v.output = v.call(|engine| Ok(engine.url().into_bytes())).unwrap_or_default();
     *len = v.output.len();
     v.output.as_ptr()
 });

@@ -1,10 +1,12 @@
 //! GTK owns native editing and the display clock. The worker owns the session.
 #[cfg(feature = "account")]
 pub mod account;
+#[cfg(feature = "desktop-app-code")]
+pub mod app_code;
 mod details;
 mod disclosure;
-#[cfg(feature = "documents")]
-mod documents;
+#[cfg(feature = "documents-host")]
+pub mod documents;
 #[cfg(any(feature = "script", all(feature = "providers", feature = "origin")))]
 mod script;
 #[cfg(feature = "documents")]
@@ -49,10 +51,15 @@ pub use facts::run_facts;
 mod close_tests;
 mod gesture;
 mod ground;
+mod groups;
 mod heif;
+mod recovery;
+#[cfg(feature = "reads")]
+pub(crate) use heif::decoded_size as heif_size;
 mod height;
 mod hint;
 mod inline;
+mod keydown;
 pub(crate) mod language;
 mod layers;
 #[cfg(feature = "commands")]
@@ -73,6 +80,14 @@ mod scroll;
 mod text;
 #[cfg(feature = "tray")]
 mod tray;
+#[cfg(feature = "orientation")]
+mod turn;
+/// The build gives an app that reads the orientation to no presenter without the feature.
+#[cfg(not(feature = "orientation"))]
+#[path = "desktop/no_turn.rs"]
+mod turn;
+#[cfg(feature = "uniform")]
+mod uniform;
 #[cfg(feature = "signed-updates")]
 pub mod updates;
 mod vector;
@@ -85,6 +100,7 @@ pub use vector::draw_static;
 mod entry;
 #[cfg(any(feature = "wall-clock", feature = "origin"))]
 pub(crate) mod wall;
+mod widgets;
 #[cfg(feature = "commands")]
 mod windows;
 mod worker;
@@ -99,6 +115,8 @@ use crate::{settings, Http};
 use announce::announce;
 use exact_linux_api as api;
 use exact_scene::Kind;
+#[cfg(all(feature = "reads", feature = "picture-cache"))]
+pub use folders::cached_reads;
 pub(crate) use folders::*;
 use futures_channel::mpsc::{unbounded, UnboundedSender};
 use futures_util::{
@@ -119,41 +137,8 @@ use std::{
     sync::mpsc::{self, Sender},
     thread,
 };
+use widgets::{drawing_area, recycle, refill, Widgets};
 use worker::{Action, Background, Control, Frame, Receipt, Target};
-
-fn drawing_area(widget: &Widget) -> DrawingArea {
-    #[cfg(feature = "canvas-trial")]
-    if let Some(overlay) = widget.downcast_ref::<gtk4::Overlay>() {
-        return overlay.child().and_downcast().unwrap();
-    }
-    if let Some(button) = widget.downcast_ref::<Button>() {
-        button
-            .child()
-            .and_downcast::<DrawingArea>()
-            .unwrap_or_else(|| {
-                let child = DrawingArea::new();
-                child.set_accessible_role(gtk4::AccessibleRole::Presentation);
-                button.set_child(Some(&child));
-                child
-            })
-    } else {
-        widget.clone().downcast::<DrawingArea>().unwrap()
-    }
-}
-
-type Widgets = HashMap<Target, Native>;
-
-fn refill(map: &mut Widgets, spare: Option<Widgets>, count: usize) -> Widgets {
-    let n = map.len().min(count);
-    let next = spare.filter(|s| (n..=n * 2).contains(&s.capacity()));
-    std::mem::replace(map, next.unwrap_or_else(|| Widgets::with_capacity(n)))
-}
-
-fn recycle(mut old: Widgets, live: usize) -> Option<Widgets> {
-    let retired = !old.is_empty();
-    old.clear();
-    (retired && old.capacity() <= live * 2).then_some(old)
-}
 
 struct WindowState {
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
@@ -176,16 +161,19 @@ struct WindowState {
     url: String,
     window: Window,
     ground: Ground,
+    #[cfg(feature = "uniform")]
+    stages: uniform::Stages,
     #[cfg(feature = "world-trial")]
     game_output: Option<world::Output>,
     fixed: Fixed,
     pins: Rc<scroll::Pins>,
     layers: layers::Display,
     editors: Rc<native::Editors>,
+    groups: groups::Keys,
     body: gtk4::ScrolledWindow,
     card: Rc<native::DialogSlot>,
     card_background: native::Background,
-    veil: native::veil::Veil,
+    veil: native::Background,
     mounts: native::Mounts,
     return_to: Option<glib::WeakRef<Widget>>,
     back: Option<Button>,
@@ -277,7 +265,7 @@ impl WindowState {
         }
     }
 
-    fn present(&mut self, frame: Frame) -> Result<(), String> {
+    fn present(&mut self, mut frame: Frame) -> Result<(), String> {
         self.mounts.finish_edit();
         #[cfg(feature = "origin")]
         if !self.mount_collection(&frame) {
@@ -295,6 +283,7 @@ impl WindowState {
             self.url = frame.url;
         }
         match frame.background {
+            _ if cfg!(feature = "uniform") => (),
             Some(Background::Fills(fills)) => {
                 let node = self.ground.fills(&fills, frame.size);
                 ground.node.replace(Some(node));
@@ -312,7 +301,10 @@ impl WindowState {
         }
         if frame.observed && !self.ground.imp().follows.replace(true) {
             scroll::follow_page(&self.body, &self.input);
+            self.layers.follow(&self.card, &self.input);
         }
+        self.card.shown.set(frame.dialog.as_ref().map(|d| d.target));
+        let stops = frame.dialog.as_mut().and_then(|d| d.stops.take());
         self.visit.set(frame.back);
         if let Some(back) = &self.back {
             back.set_visible(frame.back.is_some());
@@ -347,13 +339,18 @@ impl WindowState {
             );
             card.update_property(&[Property::Modal(true), Property::Label(&modal.title)]);
             dialog.content.set_size_request(modal.rect.w, modal.rect.h);
+            let veil = modal
+                .veil
+                .map(|colour| format!("background: #{colour:08x};"));
+            self.veil.apply(&dialog.backdrop, veil.unwrap_or_default());
+            // It takes the focus and the keys when nothing in it does.
+            native::name_node(card.upcast_ref(), modal.target);
+            dialog.listen(modal, &self.input);
             match &self.motion {
                 Some(player) if modal.motion.is_some() => player.fade(modal, card.upcast_ref()),
                 _ => card.set_opacity(modal.opacity.clamp(0., 1.).into()),
             }
         }
-        let veil = frame.dialog.as_ref().and_then(|modal| modal.veil);
-        self.veil.set(&self.layers.root, &self.body, veil);
         let mut extent = (320, 360);
         let mut mounts = Vec::new();
         let mut order = Vec::new();
@@ -374,7 +371,7 @@ impl WindowState {
             .find_map(|(t, n)| n.widget.has_focus().then_some(*t));
         let mut focus = None;
         let mut held = None;
-        let mut autofocus = None;
+        let mut autofocus = Vec::new();
         let mut siblings = native::Siblings::new();
         let mut headers = Vec::new();
         #[cfg(feature = "showcase")]
@@ -400,6 +397,14 @@ impl WindowState {
         } else {
             controls
         };
+        let groups = (frame.groups)
+            .then(|| self.groups.groups.facts(&controls))
+            .unwrap_or_default();
+        self.groups.groups.hold(&controls, frame.dialog.is_some());
+        let recover = recovery::allowed(self.window.is_active(), &frame.aim, &controls);
+        let replacements = focused
+            .filter(|_| recover && !modal_changed)
+            .and_then(|t| recovery::replacements(&old, t, &controls));
         let aim = native::aim::bind(frame.aim, &controls, frame.dialog.is_some(), &self.input);
         let mut pending: Option<scroll::NewRow> = None;
         let mut controls = controls.into_iter();
@@ -484,6 +489,7 @@ impl WindowState {
                     }
                     self.editors.keep(&native);
                     home.put(&native.widget, 0., 0.);
+                    native.parent = c.parent;
                     // The controls in a box that moves into a button need their clicks too.
                     for n in old.values() {
                         if n.widget.is_ancestor(&native.widget) {
@@ -493,6 +499,8 @@ impl WindowState {
                     joins = true;
                 }
             }
+            let motion = self.motion.as_ref().filter(|_| c.motion.is_some());
+            native.unseen = motion.is_some_and(|m| m.hides(target, &native.widget));
             native.apply(&c, frame.edit, &mut self.sources);
             // GTK exposes buttons, including pickers, when they acquire a parent.
             if attach_button {
@@ -505,9 +513,12 @@ impl WindowState {
             if let Some(layer) = &native.scroll {
                 let allow = self.widgets.is_empty()
                     && old.is_empty()
-                    && c.port.as_ref().is_some_and(|p| p.rows.is_some())
+                    && c.port
+                        .as_ref()
+                        .is_some_and(|p| p.rows.is_some() && !p.across)
                     && !ordering
                     && !c.modal
+                    && c.keys.is_none()
                     && c.parent.is_none();
                 let program = c.port.as_ref().and_then(|p| p.program.as_ref());
                 layer.project_rows(target, &mut controls, &self.input, allow, program, &mut old);
@@ -517,6 +528,9 @@ impl WindowState {
                 child.apply(c.child_data()?.1)?;
             }
             if popup {
+                if let Some(motion) = &self.motion {
+                    motion.place(&c, &native.widget);
+                }
                 self.widgets.insert(target, native);
                 continue;
             }
@@ -544,7 +558,9 @@ impl WindowState {
                         disabled: false,
                         ..
                     })
-                ) || matches!(c.kind, Kind::Pressable | Kind::Button | Kind::Field))
+                ) || recovery::member(c.kind)
+                    || c.kind == Kind::Field
+                    || c.kind == Kind::Box && c.meta.tab_index == Some(0))
             {
                 order.push((u64::from(target.node), native.widget.clone()));
             }
@@ -592,14 +608,13 @@ impl WindowState {
                 extent.1 = extent.1.max(c.rect.y.saturating_add(c.rect.h));
             }
             if !reuse
-                && autofocus.is_none()
                 && c.enabled
                 && !c.hidden
                 && c.modal == frame.dialog.is_some()
                 && c.kind == Kind::Field
                 && c.meta.preferences.as_ref().is_some_and(|p| p.autofocus)
             {
-                autofocus = Some(
+                autofocus.push(
                     native::editor(&native.widget)
                         .map_or_else(|| native.widget.clone(), |view| view.upcast()),
                 );
@@ -609,18 +624,11 @@ impl WindowState {
             // Restore the keyboard target when the authored node survives.
             if !modal_changed
                 && c.enabled
+                && (!c.hidden || replacements.is_none())
                 && !reuse
                 && focused.is_some_and(|old| {
                     old.node == target.node && old.generation == target.generation
                 })
-            {
-                focus = Some(native.widget.clone());
-            }
-            if modal_changed
-                && c.enabled
-                && focus.is_none()
-                && c.modal
-                && native.widget.is_focusable()
             {
                 focus = Some(native.widget.clone());
             }
@@ -631,7 +639,7 @@ impl WindowState {
             .present(&self.window, frame.projections, &self.widgets)?;
         #[cfg(feature = "commands")]
         if let Some(menus) = self.commands.as_mut() {
-            menus.update(frame.commands, &self.widgets, frame.dialog.is_some());
+            menus.update(frame.commands, &self.widgets);
         }
         #[cfg(feature = "commands")]
         self.unshown
@@ -645,6 +653,26 @@ impl WindowState {
                     }
                 }
             }
+        }
+        #[cfg(feature = "uniform")]
+        {
+            let shown = self.widgets.iter();
+            let ports = shown.filter_map(|(t, n)| Some((t.node, &n.scroll.as_ref()?.window)));
+            let modal = frame.dialog.as_ref().map(|modal| modal.target.node);
+            let around = |node: u32| match modal == Some(node) {
+                true => Some(self.card.popup().clone()),
+                false => {
+                    let mut shown = self.widgets.iter();
+                    let (_, native) = shown.find(|(target, _)| target.node == node)?;
+                    native.widget.clone().downcast().ok()
+                }
+            };
+            let widget = |node: u32| {
+                let mut shown = self.widgets.iter();
+                let (_, native) = shown.find(|(target, _)| target.node == node)?;
+                Some(native.widget.clone())
+            };
+            self.stages.present(frame.sheets, widget, around, ports);
         }
         details::relate(&mut self.details, frame.details, &self.widgets);
         let folded = frame.folded;
@@ -667,6 +695,13 @@ impl WindowState {
             motion.lose(&frame.lost);
         }
         self.leave(&mut old, frame.visits, &folded);
+        if focused.is_some_and(|t| !self.widgets.contains_key(&t))
+            && native::aim::focuses(&aim, &self.widgets)
+        {
+            // The action's own `focus` comes once the frame is drawn. Until then GTK would give
+            // the focus to the next control, and scroll to it.
+            gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
+        }
         let selected = (!self.parked.is_empty())
             .then(|| disclosure::selections(self.parked.values().chain(self.widgets.values())));
         let kept = self.parked.values().map(|n| &n.widget);
@@ -676,9 +711,13 @@ impl WindowState {
             disclosure::reselect(selected);
         }
         self.mounts.retire(&old, &self.widgets);
+        self.groups.show(&self.window, groups, &self.widgets);
         if let Some(motion) = &self.motion {
-            motion.commit();
+            motion.lift(frame.lifted, &self.widgets);
+            motion.commit(frame.receipt.revision);
         }
+        // The window can place a control before the box that hides it, so ask now.
+        let autofocus = autofocus.into_iter().find(|w| !native::concealed(w));
         self.spare = recycle(old, self.widgets.len());
         self.sources.retire();
         for header in headers {
@@ -690,10 +729,27 @@ impl WindowState {
             gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
             held = None;
         }
+        // A new dialog gives the focus to its first control that can take it, or takes it itself.
+        let first = stops.filter(|_| focus.is_none()).map(|stops| {
+            let mut stops = stops.iter().filter_map(|target| {
+                let widget = &self.widgets.get(target)?.widget;
+                // `can-focus` does not tell of a label that is hidden.
+                let motion = self.motion.as_ref();
+                let hides = motion.is_some_and(|m| m.hides(*target, widget));
+                native::stop(widget).filter(|_| !hides)
+            });
+            stops.next()
+        });
         let menu_focus = self.layers.update(frame.layers, &self.widgets);
+        // A menu whose item opens the dialog would give the focus back to the page behind it.
+        let menu_focus = menu_focus.filter(|_| first.is_none());
         if let Some(widget) = menu_focus {
             layers::refocus(&widget);
-        } else if let Some(widget) = autofocus.or(focus).or(opener).or(held) {
+        } else if let Some(None) = first {
+            // Tab does not come to the dialog, so its card is not focusable.
+            let card = self.card.popup().ancestor(gtk4::Frame::static_type());
+            gtk4::prelude::RootExt::set_focus(&self.window, card.as_ref());
+        } else if let Some(widget) = first.flatten().or(autofocus).or(focus).or(opener).or(held) {
             layers::refocus(&widget);
         } else if modal_changed && frame.dialog.is_none() {
             if let Some(widget) = self
@@ -704,11 +760,19 @@ impl WindowState {
             {
                 layers::refocus(&widget);
             }
-        } else if frame.dialog.is_none()
-            && focused.is_some_and(|old| !self.widgets.contains_key(&old))
-        {
-            if let Some(back) = self.back.as_ref().filter(|b| b.is_visible()) {
-                back.grab_focus();
+        } else {
+            let recovered = replacements.into_iter().flatten().any(|target| {
+                self.widgets.get(&target).is_some_and(|n| {
+                    !n.hidden() && n.widget.is_sensitive() && n.widget.grab_focus()
+                })
+            });
+            if !recovered
+                && frame.dialog.is_none()
+                && focused.is_some_and(|old| !self.widgets.contains_key(&old))
+            {
+                if let Some(back) = self.back.as_ref().filter(|b| b.is_visible()) {
+                    back.grab_focus();
+                }
             }
         }
         #[cfg(feature = "reader")]
@@ -716,6 +780,14 @@ impl WindowState {
             let mut shown = self.widgets.iter_mut();
             if let Some((_, native)) = shown.find(|(target, _)| target.node == node) {
                 native.ask(ask);
+            }
+        }
+        #[cfg(feature = "videos")]
+        for (node, second) in frame.seeks {
+            let mut shown = self.widgets.iter();
+            let shown = shown.find(|(target, _)| target.node == node);
+            if let Some(view) = shown.and_then(|(_, n)| n.widget.downcast_ref::<video::View>()) {
+                view.seek(second);
             }
         }
         for (target, urgent, message) in frame.live {
@@ -773,8 +845,12 @@ pub use origin::run_script_product as run_origin_script;
 mod start;
 #[cfg(feature = "surfaces")]
 mod surface;
+#[cfg(feature = "videos")]
+mod video;
 #[cfg(feature = "queries")]
 pub use start::run_queries;
+#[cfg(all(feature = "query-clock", feature = "commands"))]
+pub use start::run_query_windows;
 #[cfg(feature = "sends")]
 pub use start::run_sends;
 pub use start::{present, run};
@@ -830,7 +906,16 @@ async fn session(
     overlay.add_overlay(&fixed);
     let scroll = gtk4::ScrolledWindow::builder().child(&overlay).build();
     let root = gtk4::Overlay::new();
+    #[cfg(not(feature = "uniform"))]
     root.set_child(Some(&scroll));
+    #[cfg(feature = "uniform")]
+    let stage = uniform::Stage::new(&name, &scroll);
+    #[cfg(feature = "uniform")]
+    {
+        root.set_child(Some(&stage));
+        root.add_overlay(&scroll);
+        root.set_measure_overlay(&scroll, true);
+    }
     #[cfg(feature = "origin")]
     ground
         .imp()
@@ -850,6 +935,7 @@ async fn session(
         .map(|spec| workspace::Workspace::new(&window, &fixed, input.clone(), spec));
     #[cfg(feature = "commands")]
     let page = options.commands.as_ref().is_some_and(|p| p.page);
+    inline::copy_keys(&window, &editors);
     #[cfg(feature = "commands")]
     let commands = options.commands.map(|policy| {
         commands::Menus::attach(
@@ -998,6 +1084,7 @@ async fn session(
     let (send, mut frames) = unbounded();
     let system = appearance::current(&window);
     let observer = std::cell::OnceCell::new();
+    let mut keyboard = None;
     #[cfg(feature = "commands")]
     let ticket = windows::Ticket::for_port(port.as_ref());
     let drain_on_close = options.drain_on_close || options.settings.is_some();
@@ -1016,6 +1103,10 @@ async fn session(
             system,
             ..Default::default()
         },
+        #[cfg(feature = "orientation")]
+        turns: Some(turn::Door::new(&window, &input)),
+        #[cfg(not(feature = "orientation"))]
+        turns: None,
         entry: options.entry,
         #[cfg(feature = "commands")]
         commands: commands.is_some(),
@@ -1041,6 +1132,7 @@ async fn session(
     {
         mounts.pages = options.pages;
     }
+    let groups = groups::Keys::default();
     let mut state = WindowState {
         #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
         projected,
@@ -1055,21 +1147,27 @@ async fn session(
         #[cfg(feature = "commands")]
         commands,
         gesture: options.gesture,
-        motion: options.motion.map(|install| install(&window)),
+        motion: options.motion.map(|install| {
+            let ends = options.motion_ends.then(|| input.clone());
+            install(&window, ends)
+        }),
         reorder: options
             .reorder
-            .then(|| reorder::install(&root, input.clone())),
+            .then(|| reorder::install(&root, groups.groups.clone(), input.clone())),
         receipt: Rc::default(),
         url: String::new(),
         name,
         window: window.clone(),
         ground,
+        #[cfg(feature = "uniform")]
+        stages: uniform::Stages::new(stage),
         #[cfg(feature = "world-trial")]
         game_output,
         fixed,
         pins: scroll::Pins::watch(&scroll),
         layers: layers::Display::new(&root, &window, input.clone(), options.hint_delays),
         editors,
+        groups,
         body: scroll,
         card,
         card_background: native::Background::default(),
@@ -1226,6 +1324,15 @@ async fn session(
             }
             event => event,
         };
+        let event = match event {
+            Either::Right((Some(Ok(Frame { motions, .. })), _)) if !motions.is_empty() => {
+                if let Some(motion) = &state.motion {
+                    motion.follow(motions);
+                }
+                continue;
+            }
+            event => event,
+        };
         if matches!(&event, Either::Right((Some(Ok(frame)), _)) if frame.closes) {
             #[cfg(feature = "tray")]
             if let Some(tray) = &state.tray {
@@ -1257,7 +1364,7 @@ async fn session(
             event => event,
         };
         // The worker needs its viewport before it can accept preference changes.
-        if let Either::Right((Some(Ok(frame)), _)) = &event {
+        let keys = if let Either::Right((Some(Ok(frame)), _)) = &event {
             #[cfg(feature = "notifications")]
             if let Some(receiver) = reminders.take() {
                 listener = Some(receiver.listen(&window, state.input.clone()));
@@ -1272,7 +1379,14 @@ async fn session(
                 screen.fill(full);
                 continue;
             }
-        }
+            let listen = keyboard.is_some() || frame.watch_keys == Some(true);
+            // A drawing observes the field directly in projected.watch.
+            #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
+            let listen = listen && options.canvas_exit.is_none();
+            listen.then(|| (keydown::Mount::read(frame), &screen.escape))
+        } else {
+            None
+        };
         match event {
             Either::Left((reason, _)) => break reason.unwrap_or(Ok(())),
             #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
@@ -1285,7 +1399,9 @@ async fn session(
             #[cfg(feature = "signed-live")]
             Either::Right((Some(Ok(frame)), _)) if display.is_some() => {
                 if let Some(display) = &display {
-                    display.present(frame, &mut state);
+                    if !display.present(frame, &mut state) {
+                        continue;
+                    }
                 }
             }
             #[cfg(feature = "commands")]
@@ -1306,7 +1422,11 @@ async fn session(
             }
             Either::Right((None, _)) => break Err("desktop worker closed".to_string()),
         }
+        if let Some((keys, escape)) = keys {
+            keys.apply(&state, &mut keyboard, escape);
+        }
     };
+    drop(keyboard);
     // The app no longer answers its icon or a later launch.
     #[cfg(feature = "tray")]
     drop(state.tray.take());

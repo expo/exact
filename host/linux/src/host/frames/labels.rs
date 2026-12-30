@@ -5,7 +5,8 @@ use crate::paint::{Label, Native, Quad, Run, View};
 use crate::shaped::{ellipsize, fit, from_meta, language, Caption, Measurer};
 use exact_core_engine::TerminalNodeMeta;
 use exact_scene::{Text, TextStyle};
-use pangocairo::{cairo, pango};
+use pangocairo::{cairo, pango, pango::prelude::FontMapExt};
+use std::collections::HashMap;
 
 /// The labels of one session, in the font context that measured them.
 pub(super) struct Labels {
@@ -13,6 +14,8 @@ pub(super) struct Labels {
     pub grid: Grid,
     /// Why a label could not be drawn.
     pub failure: Option<String>,
+    stamp: (u64, u32, u32, u32),
+    bounds: HashMap<u32, (u32, i32, Rect)>,
 }
 
 /// The one text among a button's children, which has the button's font.
@@ -32,6 +35,8 @@ impl Labels {
             measure,
             grid,
             failure: None,
+            stamp: Default::default(),
+            bounds: HashMap::new(),
         })
     }
 
@@ -94,11 +99,55 @@ impl Labels {
     }
 
     fn draw(
-        &self,
+        &mut self,
         view: &View<'_>,
         frame: &mut Frame,
         label: &Label<'_>,
     ) -> Result<(), cairo::Error> {
+        // Glyphs may reach outside the label's box, but never outside its clip.
+        let clip = self.grid.clip(label.clip);
+        let visible = clip.rect.intersect(frame.bounds());
+        if visible.is_empty() || label.ink & 255 == 0 && label.runs.is_empty() {
+            return Ok(());
+        }
+        let area = |ink: Rect| {
+            // Antialiasing can reach one pixel beyond the ink.
+            let around = Rect::new(
+                label.rect.x + ink.x - 1,
+                label.rect.y + ink.y - 1,
+                ink.w + 2,
+                ink.h + 2,
+            );
+            self.grid.rect(around).intersect(visible)
+        };
+        // A scroll can move a label without changing its scene. Keep only the
+        // relative ink bounds of a plain text row, never the text or its pixels.
+        let plain = !label.button
+            && label.runs.is_empty()
+            && label.id == label.face
+            && view
+                .snapshot
+                .row::<Text>(label.id)
+                .is_some_and(|(_, text)| text == label.text);
+        if plain {
+            let scene = &view.snapshot.header;
+            let context = &self.measure.context;
+            let stamp = (
+                scene.revision,
+                scene.generation,
+                context.serial(),
+                context.font_map().map_or(0, |map| map.serial()),
+            );
+            if stamp != self.stamp {
+                self.stamp = stamp;
+                self.bounds.clear();
+            }
+            if let Some(&(width, height, ink)) = self.bounds.get(&label.id) {
+                if width == label.width && height == label.rect.h && area(ink).is_empty() {
+                    return Ok(());
+                }
+            }
+        }
         let caption = self.caption(view, label);
         let mut ink = caption.ink;
         if label.runs.iter().any(|run| !run.backgrounds.is_empty()) {
@@ -111,20 +160,12 @@ impl Labels {
             );
             ink = ink.span(line);
         }
-        // Antialiasing can reach one pixel beyond the ink.
-        let around = Rect::new(
-            label.rect.x + ink.x - 1,
-            label.rect.y + ink.y - 1,
-            ink.w + 2,
-            ink.h + 2,
-        );
-        let clip = self.grid.clip(label.clip);
-        let area = self
-            .grid
-            .rect(around)
-            .intersect(clip.rect)
-            .intersect(frame.bounds());
-        if area.is_empty() || label.ink & 255 == 0 && label.runs.is_empty() {
+        let area = area(ink);
+        if area.is_empty() {
+            if plain {
+                self.bounds
+                    .insert(label.id, (label.width, label.rect.h, ink));
+            }
             return Ok(());
         }
         let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, area.w, area.h)?;

@@ -1,0 +1,40 @@
+routes nav:
+  library "/" Library:
+    book "/book" Book:
+      notes "/book/notes" modal Notes
+
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow viewport-fit="cover" width="100%" height="100%":
+      outlet
+
+component Library:
+  view:
+    column:
+      header:
+        h2 "Library"
+      link "Open book" href="/book" testId="open"
+      link "New window" href="/" target="other"
+
+component Book:
+  state saved = false
+  action save:
+    saved = true
+  view:
+    column navigationBar="clear" position="absolute" inset=0 background-color="light-dark(#fff2d0,#221f18)":
+      header:
+        h2 "Book"
+        button "Save" press=save disabled=saved
+      scroll flex=1 testId="scroll":
+        column height=1600:
+          text "Chapter one"
+          link "Notes" href="/book/notes" testId="notes"
+
+component Notes:
+  action close:
+    nav = back(nav)
+  view:
+    column:
+      button "Close" press=close testId="close"

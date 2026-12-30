@@ -18,14 +18,25 @@ struct Row {
     /// Whether a cell over several rows starts here.
     starts_wide: bool,
     caption: bool,
+    /// The row's own height, unless it is a percentage.
+    own: Option<LayoutUnit>,
 }
 
 struct Group {
     rows: Range<usize>,
     part: BoxPart,
     share: Option<Share>,
-    sized: bool,
+    own: Option<LayoutUnit>,
     height: i64,
+}
+
+/// A row or row group that contains positioned boxes or moves its contents.
+pub(crate) struct Holder {
+    pub rows: Range<usize>,
+    /// Its place among the table's children.
+    pub at: usize,
+    /// How far the insets of the row and its group move what is in it.
+    pub shift: LayoutPoint,
 }
 
 #[derive(Default)]
@@ -39,14 +50,26 @@ pub(crate) struct TableRows {
     next: Option<usize>,
     /// The heights of the cells before they fill their rows, in a table with a height.
     pub contents: BTreeMap<NodeKey, LayoutUnit>,
+    /// The height that a flex container or a grid gives the table with its captions, and the
+    /// table's own limits, which hold without them.
+    pub given: Option<(LayoutUnit, [LayoutUnit; 2])>,
     /// Whether the captions are part of the height to share out.
     captions_inside: bool,
+    /// Whether a column flex container has measured the height of the table.
+    pub in_column: bool,
+    /// The height of the rows and captions before they share out the height of the table.
+    pub content: LayoutUnit,
+    /// How many row groups have no visible row.
+    empty_groups: usize,
+    /// Row groups, and rows, in the order of the table's grid.
+    pub holders: [Vec<Holder>; 2],
 }
 
 impl TableRows {
-    pub fn new(count: usize, captions_inside: bool) -> Self {
+    pub fn new(count: usize, captions_inside: bool, empty_groups: usize) -> Self {
         Self {
             captions_inside,
+            empty_groups,
             rows: vec![Row::default(); count],
             heights: vec![0; count],
             ..Self::default()
@@ -71,13 +94,16 @@ impl TableRows {
                 rows: range,
                 part,
                 share,
-                sized: height.is_some(),
+                own: height,
                 height: height.map_or(0, |h| h.raw().into()),
             });
             return Ok(false);
         }
         let row = &mut self.rows[range.start];
         row.caption |= style.part == Some(BoxPart::TableCaption);
+        if style.part == Some(BoxPart::TableRow) {
+            row.own = height;
+        }
         if range.len() == 1 {
             row.sized |= height.is_some();
             row.share = row.share.max(share);
@@ -85,6 +111,29 @@ impl TableRows {
             row.starts_wide = true;
         }
         Ok(true)
+    }
+
+    /// The height that percentages of a cell in `row` refer to, or those of the row itself.
+    pub fn own_height(&self, row: usize, of_group: bool) -> Option<LayoutUnit> {
+        if !of_group {
+            return self.rows[row].own;
+        }
+        let group = self.groups.partition_point(|g| g.rows.start <= row);
+        let group = &self.groups[group.checked_sub(1)?];
+        group.own.filter(|_| group.rows.contains(&row))
+    }
+
+    /// The positioned row around a part that starts in `row`, then the row group, but only
+    /// the first `levels` of row group and row.
+    pub fn around(&self, row: usize, levels: usize) -> impl Iterator<Item = &Holder> {
+        self.holders[..levels]
+            .iter()
+            .rev()
+            .filter_map(move |parts| {
+                let after = parts.partition_point(|part| part.rows.start <= row);
+                let part = &parts[after.checked_sub(1)?];
+                part.rows.contains(&row).then_some(part)
+            })
     }
 
     pub fn add(&mut self, range: Range<usize>, height: LayoutUnit) {
@@ -118,6 +167,7 @@ impl TableRows {
         for index in 0..self.groups.len() {
             self.fill_group(index, gap);
         }
+        self.content = unit(height(&self.heights, gap));
         self.stretch_groups(i64::from(basis.raw()), gap);
         for index in 0..self.groups.len() {
             self.fill_group(index, gap);
@@ -126,6 +176,31 @@ impl TableRows {
             track.set_size(unit(*height));
         }
         true
+    }
+
+    /// The height of the captions and of the spacing between them and the rows.
+    pub fn captions(&self, gap: LayoutUnit) -> LayoutUnit {
+        let gap = i64::from(gap.raw());
+        let captions = self.rows.iter().zip(&self.heights);
+        let captions = captions.filter(|(row, _)| row.caption);
+        let sum = captions.map(|(_, height)| height + gap).sum::<i64>();
+        let alone = self.rows.iter().all(|row| row.caption);
+        unit(if alone { (sum - gap).max(0) } else { sum })
+    }
+
+    /// What the captions add to the height that the rows share.
+    pub fn captions_outside(&self, gap: LayoutUnit) -> LayoutUnit {
+        if self.captions_inside {
+            LayoutUnit::ZERO
+        } else {
+            self.captions(gap)
+        }
+    }
+
+    /// Whether the rows can be lower than the height of the table: it has none, or a row group
+    /// without one takes some of it.
+    pub fn may_leave_height(&self) -> bool {
+        self.groups.is_empty() || self.empty_groups > 0
     }
 
     /// Rows outside any group share one with their neighbours. A group is as high as its
@@ -142,7 +217,7 @@ impl TableRows {
                     rows: first..first + between.count(),
                     part: BoxPart::TableBody,
                     share: None,
-                    sized: false,
+                    own: None,
                     height: 0,
                 });
             }
@@ -178,13 +253,15 @@ impl TableRows {
     }
 
     /// Share what `total` leaves among the groups: percentage groups up to their share, then
-    /// bodies before the head and foot, and those without a height before the rest.
+    /// bodies before the head and foot, and those without a height before the rest. A group
+    /// without a visible row takes only its spacing.
     fn stretch_groups(&mut self, mut total: i64, gap: i64) {
         if self.captions_inside {
             let captions = self.rows.iter().zip(&self.heights);
             let captions = captions.filter(|(row, _)| row.caption);
             total -= captions.map(|(_, height)| height + gap).sum::<i64>();
         }
+        total -= gap * self.empty_groups as i64;
         let groups = &self.groups;
         let mut heights: Vec<_> = groups.iter().map(|group| group.height).collect();
         let left = total - height(&heights, gap);
@@ -213,7 +290,7 @@ impl TableRows {
             &mut heights,
             left,
             &weights,
-            &[&|i| shared(i) && !groups[i].sized, &shared, &|i| {
+            &[&|i| shared(i) && groups[i].own.is_none(), &shared, &|i| {
                 is_body(i) == bodies
             }],
         );

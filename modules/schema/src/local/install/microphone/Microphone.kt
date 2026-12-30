@@ -9,6 +9,7 @@ import android.media.AudioRecord
 import android.media.AudioTimestamp
 import android.media.MediaRecorder.AudioSource
 import android.os.Process
+import exact.android.ExactMicrophone
 import exact.android.ExactModuleContext
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -17,7 +18,9 @@ import kotlin.coroutines.suspendCoroutine
 
 private const val RATE = 48000
 
-private fun ExactModuleContext.microphone() = service(Microphone::class.java) { Microphone() }
+private fun ExactModuleContext.microphone() = service(Microphone::class.java) {
+    Microphone(service(ExactMicrophone::class.java) { ExactMicrophone() })
+}
 
 suspend fun openMicrophone(context: ExactModuleContext, echoCancellation: Boolean): String {
     val app = checkNotNull(context.androidContext)
@@ -46,7 +49,7 @@ private fun source(app: Context, echoCancellation: Boolean): Int {
 }
 
 /** The last two seconds of samples, on the clock of System.nanoTime(). */
-private class Microphone : AutoCloseable {
+private class Microphone(private val input: ExactMicrophone) : AutoCloseable {
     private val ring = FloatArray(RATE * 2)
     private var start = 0L
     private var taken = 0L
@@ -64,16 +67,18 @@ private class Microphone : AutoCloseable {
 
     /** Replaces an open microphone, also to change its source. */
     suspend fun open(call: ExactModuleContext, source: Int): Boolean {
-        var ask = 0L
+        var ask: Long? = null
         val opened = suspendCoroutine<Boolean> { reply ->
             synchronized(this) {
-                close()
+                if (!input.acquire(this)) return@suspendCoroutine reply.resume(false)
+                reset()
                 ask = asked
                 this.source = source
                 listen(call, source, reply::resume)
             }
         }
         synchronized(this) {
+            if (ask == null) return false
             check(ask == asked) { "The microphone was closed" }
             // A cancelled call has no context any more.
             if (!opened || call.androidContext == null) close()
@@ -113,6 +118,11 @@ private class Microphone : AutoCloseable {
     }
 
     @Synchronized override fun close() {
+        reset()
+        input.release(this)
+    }
+
+    private fun reset() {
         asked++
         source = null
         // Ends a read that waits for sound.

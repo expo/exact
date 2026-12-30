@@ -29,6 +29,7 @@ pub(super) struct Staged {
     pub held: String,
     pub closes: Vec<&'static str>,
     pub camera: bool,
+    pub shared_take: bool,
     pub sources: usize,
 }
 
@@ -37,6 +38,7 @@ pub(super) fn stage(
     schema: &ModuleSchema,
     permissions: &[String],
     dir: &Path,
+    reports: bool,
 ) -> Result<Staged> {
     let mut staged = Staged::default();
     let mut add = |name: &str, text: &str| {
@@ -45,6 +47,11 @@ pub(super) fn stage(
     };
     let mut targets = Vec::new();
     let (mut open, mut close) = (String::new(), "");
+    let reports = reports && schema.slice(CAMERA).is_some();
+    if reports || schema.slice(VIDEO).is_some() {
+        let (name, text) = source!("RecordingFormats.kt");
+        add(name, text)?;
+    }
     if schema.slice(CAMERA).is_some() {
         staged.camera = true;
         let mut photo = slice_of(schema, CAMERA);
@@ -63,6 +70,12 @@ pub(super) fn stage(
         add(name, text)?;
         let package = "exact.modules.exact_media.photo";
         let mut binding = bindings(&photo, package, None)?.ok_or("Missing photo operation")?;
+        if reports {
+            let (name, text) = source!("CameraReport.kt");
+            add(name, text)?;
+        } else {
+            binding.push_str("\ninternal fun Preview.watchSettings(info: android.hardware.camera2.CameraCharacteristics, buffer: android.util.Size): ((android.hardware.camera2.CaptureRequest) -> Unit)? = null\n");
+        }
         if schema.slice(VIDEO).is_some() {
             let (name, text) = source!("MoviePreview.kt");
             add(name, text)?;
@@ -104,7 +117,16 @@ pub(super) fn stage(
         let part = slice_of(schema, slice);
         let (field, class, start, sources) = if slice == VIDEO {
             staged.camera = true;
-            let sources = vec![source!("VideoProvider.kt"), source!("MovieTake.kt")];
+            let mut sources = vec![source!("VideoProvider.kt"), source!("MovieTake.kt")];
+            if schema.slice(CAMERA).is_some() {
+                staged.shared_take = true;
+                sources.push(source!("SharedTake.kt"));
+            } else {
+                sources.push((
+                    "Take.kt",
+                    "package exact.modules.exact_media\ninternal typealias Take = MovieTake\n",
+                ));
+            }
             ("camera", "VideoProvider", START_VIDEO, sources)
         } else {
             let mut sources = vec![source!("ExactMedia.kt"), source!("RecordingProvider.kt")];
@@ -121,13 +143,8 @@ pub(super) fn stage(
         let bindings = bindings(&part, "exact.android.app", Some((KOTLIN_PACKAGE, class)))?
             .ok_or("Missing recording operations")?;
         add(&format!("{class}Bindings.kt"), &bindings)?;
-        let preview = if slice == VIDEO && schema.slice(CAMERA).is_some() {
-            "{ context, lost -> exact.modules.exact_media.photo.borrowCamera(context, lost) }"
-        } else {
-            ""
-        };
         staged.held.push_str(&format!(
-            "    private val {field} = {KOTLIN_PACKAGE}.{class}({preview})\n"
+            "    private val {field} = {KOTLIN_PACKAGE}.{class}()\n"
         ));
         staged.closes.push(if slice == VIDEO {
             "camera.close()"
@@ -151,4 +168,17 @@ pub(super) fn stage(
     }
     staged.calls = format!("{call}{last}.{INVOKE}{close}\n");
     Ok(staged)
+}
+
+pub(super) fn stage_take(dir: &Path, analyze: bool) -> Result<()> {
+    if analyze {
+        let (name, source) = source!("MovieAnalysis.kt");
+        write(dir, name, source)
+    } else {
+        write(
+            dir,
+            "Take.kt",
+            "package exact.modules.exact_media\ninternal typealias Take = SharedTake\n",
+        )
+    }
 }

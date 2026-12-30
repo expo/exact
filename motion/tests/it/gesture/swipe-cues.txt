@@ -9,6 +9,10 @@ right both -90 90! 30! none
 # The card stands at 67.2 and at 64.4, short of where the hysteresis ends.
 both both 80! 30! none
 both both 66! 30! none
+# Travel of 69 puts the card at 65. A change of resistance keeps the return cue at 58.
+# Turning cues on at 65 leaves no outward cue to answer.
+both both 69! =both,resistance=0.5 61! none
+both none 69 =both 58 none
 both both 65! 62 66 61 65 right
 both both 90! 63! 66 62 65 right
 both both 90! 63! 90! right
@@ -22,6 +26,7 @@ both none 40 =both 90! 30! none
 both none 90 =both 95 30! none
 both both 90! =none 30 90 =both 30! none
 both both 90! =none 80 right
+right none -20 =both 90! right
 both outward 90* =both 30! none
 both both 90! =outward 30 90* right
 # A knee within 4 of the start still plays at the distance that commits, and again from rest.

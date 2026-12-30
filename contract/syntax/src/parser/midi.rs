@@ -17,7 +17,7 @@ impl Parser<'_> {
                     let width = (first.span.end_col - first.span.col) as usize;
                     format!("{:0width$}", *n as u64)
                 }
-                TokenKind::Ident(w) => w.clone(),
+                TokenKind::Ident(w) => w.to_string(),
                 _ => break,
             };
             self.next();
@@ -30,7 +30,7 @@ impl Parser<'_> {
                         let width = (t.span.end_col - t.span.col) as usize;
                         format!("{:0width$}", *n as u64)
                     }
-                    TokenKind::Ident(w) if touches => w.clone(),
+                    TokenKind::Ident(w) if touches => w.to_string(),
                     _ => break,
                 };
                 word.push_str(&piece);

@@ -1,5 +1,10 @@
+type ProcessAudioRead = { peak: number, state: string }
+
 module:
   requires device.system-audio-recording
+  present openProcessAudio(pid: number) -> boolean
+  async readProcessAudio() -> ProcessAudioRead
+  async closeProcessAudio() -> boolean
   present startProcessRecording(pid: number) -> boolean
   present stopProcessRecording() -> boolean
   present discardProcessRecording() -> boolean

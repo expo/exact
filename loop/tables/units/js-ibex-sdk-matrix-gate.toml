@@ -1,4 +1,4 @@
-check = "cargo test --locked -p exact-js-ibex --test sdk_matrix_15"
+check = "cargo test --locked -p exact-js-ibex --test all sdk_matrix_15::"
 measured_ms = 1434
 budget_ms = 2900
 readings_ms = [1424, 1427, 1434, 1406, 1431]

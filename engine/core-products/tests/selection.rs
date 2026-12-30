@@ -24,6 +24,11 @@ mod line_clamp;
 mod line_height;
 #[path = "support/live_font.rs"]
 mod live_font;
+#[path = "support/saved_word.rs"]
+mod saved_word;
+#[cfg(exact_native)]
+#[path = "support/translate_math.rs"]
+mod translate_math;
 #[path = "support/width.rs"]
 mod width;
 
@@ -779,7 +784,7 @@ fn responsive_font_inherits_and_follows_viewport_and_reader_settings() {
     let first = admitted.boot(inputs(1), space, "/", 0.).unwrap();
     let carry = first.extract_terminal_carry(&first.snapshot_root_slot_inits(), Default::default());
     let (restored, _, _) = admitted
-        .boot_terminal_with_carry(inputs(2), space, "/", 0., Default::default(), &carry)
+        .boot_terminal_with_carry(inputs(2), space, "/", 0., Default::default(), None, &carry)
         .unwrap();
     for session in [&first, &restored] {
         assert_eq!(session.core().layout_env(), Some(&env));
@@ -925,9 +930,59 @@ fn an_android_product_admits_a_property_that_only_android_reads() {
                 }
             }
         }
-        let missing = missing!("vertical", "vertical-branch", "window-requests");
+        let missing = missing!(
+            "vertical",
+            "vertical-branch",
+            "underline-offset",
+            "window-requests"
+        );
         assert!(missing.is_empty(), "{name}: {missing:?}");
     }
+}
+
+#[test]
+fn an_android_product_moves_an_underline_by_an_open_or_calculated_distance() {
+    const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/underline-offset.links.rs"));
+    let plan = android_cases::products()
+        .into_iter()
+        .find_map(|(name, plan)| (name == "underline-offset").then_some(plan))
+        .unwrap();
+    fn check(mut engine: impl Engine) {
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        let mut expect = |engine: &mut _, line, width| {
+            drain_scene(engine, &mut scene);
+            for (id, wanted) in [("line", line), ("width", width)] {
+                let node = find(engine, id);
+                let (row, _) = scene.row::<exact_scene::TextLineInk>(node).unwrap();
+                assert_eq!((row.lines & 4, row.underline_offset), (4, wanted), "{id}");
+            }
+        };
+        expect(&mut engine, 10., VIEWPORT.width / 100.);
+        // The links hold each written value, and no `0`.
+        for line in [0., VIEWPORT.width / 25.] {
+            let node = find(&mut engine, "change");
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            expect(&mut engine, line, -4.);
+        }
+        let narrow = Viewport {
+            width: 150.,
+            ..VIEWPORT
+        };
+        assert_eq!(engine.resize(narrow), Verdict::Accepted);
+        expect(&mut engine, 6., -4.);
+    }
+    check(CoreEngine::new(&plan, 7, measured()).unwrap());
+    check(
+        CoreEngine::<
+            { LINKS.data.is_some() },
+            { edits(&LINKS) },
+            { routes(&LINKS) },
+            { LINKS.selection() },
+        >::product(&plan, 7, measured(), LINKS)
+        .unwrap(),
+    );
 }
 
 #[test]

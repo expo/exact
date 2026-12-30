@@ -44,21 +44,33 @@ fn has_backdrop(plan: &Plan, node: &NodesRow) -> bool {
 /// The colour in a dialog's `::backdrop` block as written, inside `None` for a dialog without one.
 #[cfg(not(exact_core_no_std))]
 pub fn declared(plan: &Plan, node: &NodesRow) -> Option<Option<String>> {
+    has_backdrop(plan, node).then(|| value(plan, node, COLOR))
+}
+
+/// A positive radius needs a painter that can filter the page.
+#[cfg(not(exact_core_no_std))]
+pub fn has_blur(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        crate::sites::dialog_block(plan, &node)
+            && radius(value(plan, &node, FILTER).as_deref()) > 0.
+    })
+}
+
+#[cfg(not(exact_core_no_std))]
+fn value(plan: &Plan, node: &NodesRow, key: &str) -> Option<String> {
     use exact_plan::bytecode::instructions_of;
-    if !has_backdrop(plan, node) {
-        return None;
-    }
     let dataset = node_bindings(plan, node).find(|b| b.is_prop(PropId::Dataset))?;
     if let Some(json) = crate::native_tables::literal_string(plan, dataset.expr) {
-        return Some(string_property(json, COLOR));
+        return string_property(json, key);
     }
     // The value is a literal of this code, and other keys can hold the same text.
     let mut texts = instructions_of(plan.code_at(dataset.expr))
         .flatten()
         .filter(|op| op.op == Opcode::Str)
         .map(|op| plan.str(StrId(op.args[0] as u32)));
-    let color = texts.find(|text| crate::presentation::is_dataset_value(plan, node, COLOR, text));
-    Some(color.map(str::to_owned))
+    texts
+        .find(|text| crate::presentation::is_dataset_value(plan, node, key, text))
+        .map(str::to_owned)
 }
 
 /// The colour as a host reads it: an sRGB colour, a `light-dark()` pair of them, or a token for one.
@@ -78,12 +90,17 @@ pub fn backdrop(plan: &Plan, dataset: &str) -> Option<Backdrop> {
     if color.is_none() && filter.is_none() {
         return None;
     }
-    let radius = filter.as_deref().and_then(|filter| {
-        let radius = filter.strip_prefix("blur(")?.strip_suffix("px)")?;
-        exact_num::parse_f64(radius).ok()
-    });
     Some(Backdrop {
         color: color.and_then(|text| backdrop_color(plan, &text)),
-        blur: radius.unwrap_or(0.) as f32,
+        blur: radius(filter.as_deref()),
     })
+}
+
+fn radius(filter: Option<&str>) -> f32 {
+    filter
+        .and_then(|filter| {
+            let radius = filter.strip_prefix("blur(")?.strip_suffix("px)")?;
+            exact_num::parse_f64(radius).ok()
+        })
+        .unwrap_or(0.) as f32
 }

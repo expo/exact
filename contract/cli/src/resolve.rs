@@ -17,7 +17,7 @@ const BUILTINS: &[(&str, &str)] = &[
 
 /// Where a loaded source came from: what bounds its own relative uses, and
 /// what a capture or a watch must take with it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Origin {
     /// A file of the app, bounded by the app's directory.
     App,
@@ -51,6 +51,7 @@ impl Origin {
 
 /// A resolved specifier: the file's identity (its canonical path, or the
 /// `exact:` name), its text when compiled in, and its origin.
+#[derive(Clone)]
 pub(crate) struct Resolved {
     pub(crate) key: PathBuf,
     pub(crate) builtin: Option<&'static str>,
@@ -586,6 +587,12 @@ fn package(
                 builtin: None,
                 origin: Origin::Pinned(name),
             });
+        }
+        if name == "@exact/convex" {
+            return Err((
+                "contract-use-standard-unavailable",
+                format!("`{name}` is a TypeScript package. Import it in app.ts and call your own function from Contract, as in `resource list = messages() as shape string[]`."),
+            ));
         }
         let built = crate::root::checkout();
         if crate::root::sdk_root() == built && !crate::root::is_checkout(&built) {

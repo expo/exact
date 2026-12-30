@@ -108,7 +108,13 @@ fn expression(e: &Expr, file: &File, depth: usize, errors: &mut Vec<CompileError
     }
 }
 
-fn attrs(tag: &str, attrs: &[Attr], colours: &[String], errors: &mut Vec<CompileError>) {
+#[derive(Default)]
+struct Colours {
+    moving: Vec<String>,
+    fixed: HashSet<String>,
+}
+
+fn attrs(tag: &str, attrs: &[Attr], colours: &Colours, errors: &mut Vec<CompileError>) {
     for a in attrs {
         let fail = |id, edit: &str| refusal(id, format!("`{}` on `{tag}`: {edit}", a.name), a.span);
         if a.name == "hatch" {
@@ -124,7 +130,7 @@ fn attrs(tag: &str, attrs: &[Attr], colours: &[String], errors: &mut Vec<Compile
             Some(AttrTarget::Handler(_)) => errors.push(fail("snapshot-handler", "a snapshot handler cannot navigate or take input; make it a `link href=…` (button and toggle intents are stage 2)")),
             Some(AttrTarget::Styles(_) | AttrTarget::Shorthand) => {
                 let colour = a.name.ends_with("color") || matches!(a.name.as_str(), "background" | "background-image" | "border" | "box-shadow");
-                let follows = colours.iter().find(|name| colour && {
+                let follows = colours.moving.iter().find(|name| colour && {
                     !values::choices(&a.value, &|value| {
                         !matches!(value, Expr::Str(text, _) if crate::forma_uses::names(text, name))
                     })
@@ -132,7 +138,7 @@ fn attrs(tag: &str, attrs: &[Attr], colours: &[String], errors: &mut Vec<Compile
                 if let Some(name) = follows {
                     errors.push(fail("snapshot-color", &format!("`{name}` follows a dial that changes while the app runs. Use an sRGB colour or a system colour role in a snapshot.")));
                 } else {
-                    values::attribute(a, errors, false);
+                    values::attribute(a, errors, Some(&colours.fixed));
                 }
             }
             Some(AttrTarget::Surface | AttrTarget::MediaMetadata | AttrTarget::DataTransfer) => errors.push(fail("snapshot-request", "render only supplied props; move this work into the refresh function and use an image")),
@@ -146,20 +152,34 @@ fn attrs(tag: &str, attrs: &[Attr], colours: &[String], errors: &mut Vec<Compile
 }
 
 fn check(file: &File, styles: &HashSet<String>) -> Result<(), Vec<CompileError>> {
-    let colours: Vec<_> = contract_lower::lint_folding(file)
+    let mut colours = Colours::default();
+    for token in contract_lower::lint_folding(file)
         .into_iter()
         .flat_map(|folded| folded.tokens)
+    {
         // A snapshot has the accent at the default.
-        .filter(|token| token.role.as_deref() != Some("AccentColor"))
-        .filter(|token| {
-            token
-                .values
-                .iter()
-                .filter_map(exact_forma::Value::color)
-                .any(|colour| colour.follows().next().is_some())
-        })
-        .map(|token| token.name)
-        .collect();
+        if token.role.as_deref() == Some("AccentColor") {
+            continue;
+        }
+        if token
+            .values
+            .iter()
+            .filter_map(exact_forma::Value::color)
+            .any(|colour| colour.follows().next().is_some())
+        {
+            colours.moving.push(token.name);
+        } else if token.fixed
+            && token.names.is_empty()
+            && !token.values.is_empty()
+            && token.values.iter().all(|value| {
+                value.color().is_some_and(|colour| {
+                    !matches!(colour, exact_forma::Folded::Host(_)) && values::color(&colour.css())
+                })
+            })
+        {
+            colours.fixed.insert(token.name);
+        }
+    }
     let mut errors = Vec::new();
     for c in &file.components {
         for t in &c.tasks {

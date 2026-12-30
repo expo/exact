@@ -31,15 +31,15 @@ internal object AppHttpNative {
 }
 
 internal fun installAppHttp(handle: Long, context: Context, waker: AuthFenceWaker) {
-    var client = if (APP_UPLOAD) appUploadClient(context) else AppHttpClient()
+    var client = if (APP_UPLOAD) appUploadClient(context) else AppHttpClient(context::flushSettings)
     if (APP_DOWNLOAD) client = appDownloadClient(context, client)
     AppHttpNative.install(handle, client, waker)
 }
 
 internal fun wakeAppHttp(handle: Long, nowMs: Long): Boolean = AppHttpNative.wake(handle, nowMs)
 
-/** Sends the requests of `exact:http` for one session. */
-internal open class AppHttpClient {
+/** Sends the requests of `exact:http` for one session, each after [first]. */
+internal open class AppHttpClient(private val first: () -> Unit = {}) {
     private val requests = ConcurrentHashMap<Long, AppHttpRequest>()
 
     /**
@@ -48,7 +48,10 @@ internal open class AppHttpClient {
      */
     open fun step(step: Int, id: Long, data: ByteBuffer): ByteArray? {
         when (step) {
-            0 -> requests[id] = AppHttpRequest(data)
+            0 -> {
+                first()
+                requests[id] = AppHttpRequest(data)
+            }
             1 -> return requests[id]?.write(data)
             2 -> return requests[id]?.head()
             3 -> return requests[id]?.read()

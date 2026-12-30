@@ -37,12 +37,12 @@ pub(crate) fn presses<'a>(plan: &'a Plan) -> &'a Presses {
 fn sort(plan: &Plan) -> Presses {
     use EventKind::{Change, Input, Press, Submit};
     // The browser can put a value into a field that the start then delivers as an edit.
-    let around = others(plan, &[Press, Submit]);
+    let around = stores(plan, &[Press, Submit]);
     let commands = intrudes(plan);
     let placement: Vec<_> = active::placement(plan).collect();
     let trip = routes(plan, placement.clone());
-    let settles = settled(plan, placement, &stores(&around));
-    let moving = stores(&others(plan, &[Press, Submit, Input, Change]));
+    let settles = settled(plan, placement, &around);
+    let moving = stores(plan, &[Press, Submit, Input, Change]);
     let mut presses = Presses {
         still: settles && !trip,
         ..Presses::default()
@@ -54,8 +54,6 @@ fn sort(plan: &Plan) -> Presses {
             continue;
         };
         let tag = crate::projection::nodes::plan_element(plan, &node).map(|(tag, _)| tag);
-        let codes = codes(plan, handler);
-        let held = held(plan, &node);
         let why = if !tag.is_ok_and(|tag| tag == "button" || tag == "label") {
             "it is not a button or label element"
         } else if node.handlers.len > 1 {
@@ -64,20 +62,24 @@ fn sort(plan: &Plan) -> Presses {
             "a control in it has an action of its own"
         } else if commands {
             "another action of the app can run a command, which can open a dialog or change a field, before this press"
-        } else if !settled(plan, codes.clone(), &moving) {
-            "its action needs more than the state that the page shows"
-        } else if !settles && held {
-            "it is in a loop, a condition or a component, and a loop or condition of the app needs more than the state that the page shows"
         } else {
-            presses.kept.insert(site);
-            if held {
-                presses.held.insert(site);
+            let codes = codes(plan, handler);
+            let held = held(plan, &node);
+            if !settled(plan, codes.clone(), &moving) {
+                "its action needs more than the state that the page shows"
+            } else if !settles && held {
+                "it is in a loop, a condition or a component, and a loop or condition of the app needs more than the state that the page shows"
+            } else {
+                presses.kept.insert(site);
+                if held {
+                    presses.held.insert(site);
+                }
+                if held && trip || routes(plan, codes.clone()) {
+                    presses.routed.insert(site);
+                }
+                presses.focuses |= plan.any_instruction(codes, |i| i.op == Opcode::Command);
+                continue;
             }
-            if held && trip || routes(plan, codes.clone()) {
-                presses.routed.insert(site);
-            }
-            presses.focuses |= plan.any_instruction(codes, |i| i.op == Opcode::Command);
-            continue;
         };
         presses.waiting.insert(site, why);
     }
@@ -91,27 +93,38 @@ fn intrudes(plan: &Plan) -> bool {
     let events = plan.handlers.iter().filter(|h| !later(h.event));
     let actions = events.map(|h| h.action);
     let actions = actions.chain(plan.module_events.iter().map(|e| e.action));
-    let codes = actions.flat_map(|action| bodies(plan, action)).collect();
+    let codes = bodies(plan, actions.collect());
     plan.any_instruction(codes, |i| match i.op {
         Opcode::Send => !fetched(plan, StrId(i.args[1] as u32)),
-        Opcode::Command => !matches!(
-            plan.str(StrId(i.args[0] as u32)),
-            "focus"
-                | "blur"
-                | "selectText"
-                | "scrollIntoView"
-                | "scrollBy"
-                | "copyText"
-                | "haptic"
-                | "preventDefault"
-                | "stopPropagation"
-        ),
+        Opcode::Command => !harmless(plan.str(StrId(i.args[0] as u32))),
         _ => false,
     })
 }
 
+/// Whether this command closes no button and changes no field. What it does change, such as the
+/// language, holds back only the presses that read it (`stays`).
+fn harmless(command: &str) -> bool {
+    matches!(
+        command,
+        "focus"
+            | "blur"
+            | "selectText"
+            | "removeAllRanges"
+            | "scrollIntoView"
+            | "scrollBy"
+            | "copyText"
+            | "haptic"
+            | "motion"
+            | "setScheme"
+            | "setLocale"
+            | "setRootFontSize"
+            | "preventDefault"
+            | "stopPropagation"
+    ) || exact_plan::SOUND_COMMANDS.contains(&command)
+}
+
 /// Whether only a later act of a person sends this event. A press and a submit are kept in turn.
-/// The command of an event that is not listed, such as a swipe, holds back every button.
+/// The command of an event that is not listed, such as a scroll, holds back every button.
 fn later(event: EventKind) -> bool {
     use EventKind::*;
     matches!(
@@ -124,6 +137,17 @@ fn later(event: EventKind) -> bool {
             | Dblclick
             | Contextmenu
             | Longpress
+            | Swipeleft
+            | Swiperight
+            | Pinch
+            | Pinchrelease
+            | Pan
+            | Panrelease
+            | Pancancel
+            | Transformrelease
+            | Detentrelease
+            | Heightrelease
+            | Reorderdrop
             | Hover
             | Pointerdown
             | Pointermove
@@ -179,57 +203,26 @@ fn held(plan: &Plan, node: &NodesRow) -> bool {
     node.arm.is_some() || node.parent.is_some_and(|id| held(plan, &plan.node(id)))
 }
 
-/// The steps of the actions that run without one of these events, such as a timer's or that of an
+/// The slots set by actions that run without one of these events, such as a timer's or that of an
 /// image that has loaded. An answer to a request arrives after the kept presses.
-fn others(plan: &Plan, by: &[EventKind]) -> Vec<Instruction> {
+fn stores(plan: &Plan, by: &[EventKind]) -> BTreeSet<u32> {
     let events = plan.handlers.iter().filter(|h| !by.contains(&h.event));
     let actions = events.map(|h| h.action);
     let actions = actions.chain(plan.timers.iter().map(|t| t.action));
     let actions = actions.chain(plan.module_events.iter().map(|e| e.action));
-    let codes = actions.flat_map(|action| bodies(plan, action)).collect();
-    active::walk(plan, codes)
-}
-
-/// The states that these steps set.
-fn stores(steps: &[Instruction]) -> BTreeSet<u32> {
-    let stores = steps.iter().filter(|i| i.op == Opcode::StoreSlot);
-    stores.map(|i| i.args[0] as u32).collect()
+    let codes = bodies(plan, actions.collect());
+    active::stores(plan, codes, false)
 }
 
 /// The code that a handler can run, and the arguments that it binds.
 fn codes(plan: &Plan, handler: &HandlersRow) -> Vec<Code> {
     let args = handler.args.iter().map(|id| plan.arg(id).expr);
-    args.chain(bodies(plan, handler.action)).collect()
+    args.chain(bodies(plan, vec![handler.action])).collect()
 }
 
-/// The code of an action, with the actions that the callers of its component pass and the
-/// arguments that they bind.
-fn bodies(plan: &Plan, action: ActionsId) -> Vec<Code> {
+fn bodies(plan: &Plan, actions: Vec<ActionsId>) -> Vec<Code> {
     let mut codes = Vec::new();
-    let (mut seen, mut pending) = (BTreeSet::new(), vec![action]);
-    while let Some(action) = pending.pop() {
-        if !seen.insert(action.0) {
-            continue;
-        }
-        let Some((def, prop)) = plan.component_action_prop(action) else {
-            let body = plan.action(action).body;
-            let calls = active::walk(plan, vec![body]).into_iter();
-            let calls = calls.filter(|i| i.op == Opcode::CallActionProp);
-            pending.extend(calls.map(|i| ActionsId(i.args[0] as u32)));
-            codes.push(body);
-            continue;
-        };
-        for frame in &plan.component_use_frames {
-            if plan.component_use(frame.use_id).def != def {
-                continue;
-            }
-            for passed in frame.action_args.iter().skip(prop as usize).take(1) {
-                let passed = plan.component_use_action(passed);
-                codes.extend(passed.curried.iter().map(|id| plan.arg(id).expr));
-                pending.push(passed.target);
-            }
-        }
-    }
+    plan.visit_actions(actions, |_, code| codes.push(code));
     codes
 }
 
@@ -239,9 +232,12 @@ fn bodies(plan: &Plan, action: ActionsId) -> Vec<Code> {
 /// document shows (`Presses::routed`).
 fn settled(plan: &Plan, codes: Vec<Code>, moving: &BTreeSet<u32>) -> bool {
     use Opcode as O;
-    let mut settled = active::walk(plan, codes.clone())
-        .iter()
-        .all(|i| i.op != O::Send || declared(plan, StrId(i.args[1] as u32)));
+    if plan.any_instruction(codes.clone(), |i| {
+        i.op == O::Send && !declared(plan, StrId(i.args[1] as u32))
+    }) {
+        return false;
+    }
+    let mut settled = true;
     active::view_inputs(plan, codes, true, |op, id| {
         settled &= stays(plan, op, id) && !(op == O::LoadSlot && moving.contains(&id));
     });
@@ -257,18 +253,26 @@ pub(crate) fn late_presses(plan: &Plan) -> [String; 3] {
         Opcode::Send if modules.needs_press(plan, plan.str(StrId(i.args[1] as u32))) => true,
         _ => crate::commands::gated(plan, i),
     };
-    let sites = |event, late| {
-        let sites = plan.nodes.iter().enumerate().filter(move |(_, node)| {
-            let mut own = authored(plan, node).filter(|h| h.event == event).peekable();
-            own.peek().is_some() && own.any(|h| plan.any_instruction(codes(plan, h), needs)) == late
-        });
-        places(&sites.map(|(site, _)| site).collect())
+    let mut early = BTreeSet::new();
+    let sites = |event| {
+        let mut late = BTreeSet::new();
+        for (site, node) in plan.nodes.iter().enumerate() {
+            let mut own = authored(plan, &node)
+                .filter(|h| h.event == event)
+                .peekable();
+            if own.peek().is_none() {
+                continue;
+            }
+            if own.any(|h| plan.any_instruction(codes(plan, h), needs)) {
+                late.insert(site);
+            } else if event == EventKind::Press {
+                early.insert(site);
+            }
+        }
+        places(&late)
     };
-    let late = [EventKind::Press, EventKind::Submit].map(|event| sites(event, true));
-    let others = optional(late.iter().any(|sites| !sites.is_empty()), || {
-        sites(EventKind::Press, false)
-    });
-    let [press, submit] = late;
+    let [press, submit] = [EventKind::Press, EventKind::Submit].map(sites);
+    let others = optional(!press.is_empty() || !submit.is_empty(), || places(&early));
     [press, submit, others]
 }
 
@@ -842,6 +846,21 @@ component Put:
     }
 
     #[test]
+    fn a_press_waits_if_one_caller_binds_a_stored_value() {
+        let waiting = |value| {
+            let call = format!("Pick(pick=remove({value}))");
+            let source = VIEW
+                .replace("Pick(pick=add)", "Pick(pick=remove(n))")
+                .replace("Pick(pick=visit)", &call);
+            let compiled =
+                contract::compile_at_tier(&source, contract::ComponentTier::Frames).unwrap();
+            let plan = crate::plan::Plan::new(&compiled);
+            super::presses(&plan).waiting.len()
+        };
+        assert_eq!(waiting("visits"), waiting("n") + 1);
+    }
+
+    #[test]
     fn a_button_that_calls_a_module_waits_for_the_script() {
         let source = r#"use readText, ClipboardText from "CLIPBOARD"
 source save() -> string:
@@ -897,6 +916,89 @@ component App:
             let report = &built.result["control_needs"]["index.html"]["early_presses"];
             assert_eq!(report["kept"], kept);
             assert_eq!(html["index.html"].contains("function drain("), kept);
+        }
+    }
+
+    #[test]
+    fn only_a_command_that_can_run_before_a_press_and_close_a_button_holds_it_back() {
+        // The handler, the command that its action runs, and whether the page keeps presses.
+        for (handler, command, kept) in [
+            ("focusin=other", "setScheme(\"dark\")", true),
+            ("focusin=other", "setLocale(\"de\")", true),
+            ("focusin=other", "setRootFontSize(18)", true),
+            ("focusin=other", "removeAllRanges()", true),
+            ("focusin=other", "motion(transition=\"none\")", true),
+            ("focusin=other", "playSounds(hits)", true),
+            ("focusin=other", "stopSounds()", true),
+            ("focusin=other", "setSounds(gain=0.5)", true),
+            ("focusin=other", "showModal(\"ask\")", false),
+            ("focusin=other", "close(\"ask\")", false),
+            ("scroll=other", "showModal(\"ask\")", false),
+            (
+                "gesture=\"swipe(left)\" swipeleft=other",
+                "showModal(\"ask\")",
+                true,
+            ),
+            (
+                "gesture=\"swipe(right)\" swiperight=other",
+                "showModal(\"ask\")",
+                true,
+            ),
+            (
+                "gesture=\"pinch(min-delta=0.05)\" pinchrelease=other",
+                "showModal(\"ask\")",
+                true,
+            ),
+            ("pan=other", "showModal(\"ask\")", true),
+        ] {
+            let values = match handler {
+                _ if handler.contains("pinchrelease") => "(scale: number, x: number, y: number)",
+                _ if handler.contains("scroll") || handler.contains("pan") => {
+                    "(x: number, y: number)"
+                }
+                _ => "",
+            };
+            let source = format!(
+                r#"type Hit = {{ src: string, at: number, gain: number, group: string }}
+component App:
+  state n = 0
+  state said = ""
+  state hits: Hit[] = []
+  action add:
+    n = n + 1
+  action say:
+    said = formatNumber(1234.5, "decimal")
+  action other{values}:
+    {command}
+  view:
+    column:
+      dialog id="ask" aria-label="Ask":
+        text "Sure?"
+      column {handler} width=300 height=64:
+        text "Card"
+      button `Add ${{n}}` press=add
+      button "Say" press=say
+      text said
+"#
+            );
+            let dir = tempfile::tempdir().unwrap();
+            let entry = dir.path().join("app.contract");
+            std::fs::write(&entry, source).unwrap();
+            let speaks = command.starts_with("setLocale");
+            if speaks {
+                std::fs::create_dir(dir.path().join("strings")).unwrap();
+                for tag in ["en", "de"] {
+                    let table = dir.path().join(format!("strings/{tag}.json"));
+                    std::fs::write(table, "{\"card\":\"Card\"}").unwrap();
+                }
+            }
+            let (compiled, _) = contract::compile_path_mapped(&entry).expect(command);
+            let plan = crate::plan::Plan::new(&compiled);
+            let presses = super::presses(&plan);
+            // "Say" reads the language, so it waits where that can change.
+            let own = 2 - usize::from(speaks);
+            let expected = if kept { own } else { 0 };
+            assert_eq!(presses.kept.len(), expected, "{handler} {command}");
         }
     }
 

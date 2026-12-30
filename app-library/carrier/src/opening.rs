@@ -1,0 +1,448 @@
+use crate::{
+    batch::{self, Events, Work},
+    Activity, Asked, Failure, Library, Message, Reply, Request, Services, Table, Token, Waker,
+};
+use exact_library_abi::{Batch, Bytes};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::c_void,
+    sync::{mpsc::Receiver, Arc},
+};
+
+/// The bytes that one library may keep.
+const KEPT: usize = exact_library_abi::limit::KEPT;
+
+struct Call {
+    /// `None` once nobody waits for the call.
+    answer: Option<Box<dyn FnOnce(crate::Answer) + Send>>,
+    wrote: bool,
+}
+
+struct Opening {
+    app: *mut c_void,
+    number: u64,
+    calls: BTreeMap<u64, Call>,
+    /// The call of each request whose reply has not come.
+    requests: BTreeMap<u64, u64>,
+    last_request: u64,
+    last_handle: u64,
+    kept: BTreeMap<u64, Table>,
+    kept_bytes: usize,
+    events: Events,
+    dropped: BTreeSet<u64>,
+    /// Whether to run a turn even without events.
+    again: bool,
+    after_failure: bool,
+    answered: bool,
+}
+
+pub(crate) struct Worker<S> {
+    library: Library,
+    services: S,
+    waker: &'static Waker,
+    activity: Arc<Activity>,
+    openings: u64,
+    opening: Option<Opening>,
+    failed: bool,
+    /// Why the library does not open again in this session.
+    ended: Option<String>,
+}
+
+impl<S: Services> Worker<S> {
+    pub fn new(
+        library: Library,
+        services: S,
+        waker: &'static Waker,
+        activity: Arc<Activity>,
+    ) -> Self {
+        Self {
+            library,
+            services,
+            waker,
+            activity,
+            openings: 0,
+            opening: None,
+            failed: false,
+            ended: None,
+        }
+    }
+
+    pub fn run(mut self, inbox: &Receiver<Message>) {
+        let mut taken = 0usize;
+        loop {
+            let ready = |opening: &Opening| opening.again || !opening.events.is_empty();
+            if !self.opening.as_ref().is_some_and(ready) {
+                if taken > 0 {
+                    self.activity.finish(taken);
+                    taken = 0;
+                }
+                let Ok(message) = inbox.recv() else { break };
+                taken += 1;
+                if !self.take(message) {
+                    break;
+                }
+            }
+            // One message at least, so that a library with full batches still hears that it closes.
+            while let Ok(message) = inbox.try_recv() {
+                taken += 1;
+                if !self.take(message) {
+                    self.close("the session closed");
+                    self.activity.clear();
+                    return;
+                }
+                if (self.opening.as_ref()).is_some_and(|opening| opening.events.is_full()) {
+                    break;
+                }
+            }
+            if self.opening.as_ref().is_some_and(ready) {
+                self.turn();
+            }
+        }
+        self.close("the session closed");
+        self.activity.clear();
+    }
+
+    fn take(&mut self, message: Message) -> bool {
+        match message {
+            Message::Ask(asked) => self.ask(asked),
+            Message::Drop(id) => {
+                if let Some(opening) = &mut self.opening {
+                    let waits = opening.calls.get_mut(&id).map(|call| call.answer.take());
+                    if waits.is_some_and(|answer| answer.is_some()) {
+                        opening.events.dropped(id);
+                        opening.dropped.insert(id);
+                    }
+                }
+            }
+            Message::Reply(token, reply) => self.reply(token, reply),
+            Message::Wake(number) => {
+                self.waker.heard();
+                if let Some(opening) = &mut self.opening {
+                    opening.again |= opening.number == number;
+                }
+            }
+            Message::Reset(why) => {
+                self.failed = false;
+                self.ended = None;
+                self.close(&why);
+            }
+            Message::Close => return false,
+        }
+        true
+    }
+
+    fn ask(&mut self, asked: Asked) {
+        if self.opening.is_none() {
+            if let Err(why) = self.open() {
+                return (asked.answer)(Err(Failure::Unavailable(why)));
+            }
+        }
+        let opening = self.opening.as_mut().expect("an open library");
+        let tables = asked.tables.into_iter().map(|table| {
+            opening.last_handle += 1;
+            (opening.last_handle, table)
+        });
+        let tables = tables.collect();
+        opening
+            .events
+            .call(asked.id, &asked.source, &asked.args, tables);
+        opening.calls.insert(
+            asked.id,
+            Call {
+                answer: Some(asked.answer),
+                wrote: false,
+            },
+        );
+    }
+
+    fn open(&mut self) -> Result<(), String> {
+        if let Some(why) = &self.ended {
+            return Err(why.clone());
+        }
+        self.openings += 1;
+        let host = self.waker.host(self.openings);
+        // SAFETY: the table is a library's, and only this thread calls it.
+        let app = unsafe { (self.library.table.open)(&host) };
+        if app.is_null() {
+            let why = "the library could not start".to_owned();
+            if std::mem::replace(&mut self.failed, true) {
+                self.ended = Some(why.clone());
+            }
+            return Err(why);
+        }
+        let mut events = Events::default();
+        events.opened(self.failed);
+        self.opening = Some(Opening {
+            app,
+            number: self.openings,
+            calls: BTreeMap::new(),
+            requests: BTreeMap::new(),
+            last_request: 0,
+            last_handle: 0,
+            kept: BTreeMap::new(),
+            kept_bytes: 0,
+            events,
+            dropped: BTreeSet::new(),
+            again: false,
+            after_failure: self.failed,
+            answered: false,
+        });
+        Ok(())
+    }
+
+    fn reply(&mut self, token: Token, reply: Result<Reply, String>) {
+        let Some(opening) = &mut self.opening else {
+            return;
+        };
+        if opening.number == token.opening && opening.requests.remove(&token.request).is_some() {
+            opening.last_handle += 1;
+            let handle = opening.last_handle;
+            opening.events.reply(token.request, reply, handle);
+        }
+    }
+
+    fn turn(&mut self) {
+        let opening = self.opening.as_mut().expect("an open library");
+        opening.again = false;
+        let events = std::mem::take(&mut opening.events);
+        let dropped = std::mem::take(&mut opening.dropped);
+        match opening.run(&self.library, &events) {
+            Ok(work) => {
+                let reopen = work.iter().any(|work| matches!(work, Work::Reopen));
+                for work in work {
+                    // A library that closes starts nothing new.
+                    if !reopen || matches!(work, Work::Answer(..) | Work::Fail(..)) {
+                        opening.start(work, &events, &mut self.services);
+                    }
+                }
+                if !dropped.is_empty() {
+                    opening.calls.retain(|id, _| !dropped.contains(id));
+                    let stopped = |_: &u64, call: &mut u64| dropped.contains(call);
+                    for (request, call) in opening.requests.extract_if(.., stopped) {
+                        let opening = opening.number;
+                        self.services.stop(Token {
+                            opening,
+                            request,
+                            call,
+                        });
+                    }
+                }
+                if reopen {
+                    self.failed = false;
+                    self.close("the app closed its library");
+                }
+            }
+            Err(why) => {
+                if opening.after_failure && !opening.answered {
+                    self.ended = Some(why.clone());
+                }
+                self.failed = true;
+                self.close(&why);
+            }
+        }
+    }
+
+    fn close(&mut self, why: &str) {
+        let Some(opening) = self.opening.take() else {
+            return;
+        };
+        for (request, call) in opening.requests {
+            let opening = opening.number;
+            self.services.stop(Token {
+                opening,
+                request,
+                call,
+            });
+        }
+        self.services.close_opening(opening.number);
+        // SAFETY: `app` is open, and nothing uses it after this call. What the library kept is
+        // freed after it, with `opening`.
+        unsafe { (self.library.table.close)(opening.app) };
+        for call in opening.calls.into_values() {
+            let why = why.to_owned();
+            let failure = match call.wrote {
+                true => Failure::Unknown(why),
+                false => Failure::Unavailable(why),
+            };
+            if let Some(answer) = call.answer {
+                answer(Err(failure));
+            }
+        }
+    }
+}
+
+impl Opening {
+    /// Run one turn, and give its work once all of it is known to be allowed.
+    fn run(&mut self, library: &Library, events: &Events) -> Result<Vec<Work>, String> {
+        let mut out = Batch {
+            records: Bytes {
+                data: std::ptr::null(),
+                length: 0,
+            },
+            views: std::ptr::null(),
+            view_count: 0,
+        };
+        let table = library.table;
+        // SAFETY: `app` is open, and the events are valid until the call returns.
+        let code = events.with(|batch| unsafe { (table.turn)(self.app, batch, &mut out) });
+        if code != 0 {
+            return Err(format!("the library failed with code {code}"));
+        }
+        // SAFETY: the work of a turn that returned 0 is valid until `release`.
+        let copied = unsafe { batch::copied(&out) };
+        unsafe { (table.release)(self.app) };
+        let refused =
+            |why: &dyn std::fmt::Display| format!("the library's work was refused: {why}");
+        let (records, views) = copied.map_err(|why| refused(&why))?;
+        let work = batch::work(&records, &views).map_err(|why| refused(&why))?;
+        self.check(&work, events).map_err(|why| refused(&why))?;
+        Ok(work)
+    }
+
+    fn check(&self, work: &[Work], events: &Events) -> Result<(), &'static str> {
+        let mut answered = BTreeSet::new();
+        let mut kept: BTreeSet<_> = self.kept.keys().copied().collect();
+        let mut last_request = self.last_request;
+        for work in work {
+            let waits = |id: &u64, answered: &BTreeSet<u64>| {
+                self.calls.contains_key(id) && !answered.contains(id)
+            };
+            match work {
+                Work::Answer(id, _) | Work::Fail(id, ..) => {
+                    if !waits(id, &answered) {
+                        return Err("an answer to a call that does not wait");
+                    }
+                    answered.insert(*id);
+                }
+                Work::Send(id, request, _) => {
+                    if *id != exact_library_abi::SESSION && !waits(id, &answered) {
+                        return Err("a request for a call that does not wait");
+                    }
+                    if *request <= last_request {
+                        return Err("the number of a request is used twice");
+                    }
+                    last_request = *request;
+                }
+                Work::Keep(handle) => {
+                    if events.viewed(*handle).is_none() && !kept.contains(handle) {
+                        return Err("it keeps a handle that it was not given");
+                    }
+                    kept.insert(*handle);
+                }
+                Work::Release(handle) => {
+                    if !kept.remove(handle) {
+                        return Err("it releases a handle that it does not keep");
+                    }
+                }
+                Work::Again | Work::Reopen => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn start(&mut self, work: Work, events: &Events, services: &mut impl Services) {
+        match work {
+            Work::Answer(id, value) => self.answer(id, Ok(value)),
+            Work::Fail(id, code, message) => self.answer(id, Err(Failure::App { code, message })),
+            Work::Send(id, number, request) => self.send(id, number, request, services),
+            Work::Keep(handle) => {
+                let viewed = events
+                    .viewed(handle)
+                    .filter(|_| !self.kept.contains_key(&handle));
+                let bytes = self.kept_bytes + viewed.map_or(0, |table| table.bytes().len());
+                let fits = bytes <= KEPT;
+                if let (true, Some(table)) = (fits, viewed) {
+                    self.kept.insert(handle, table.clone());
+                    self.kept_bytes = bytes;
+                }
+                self.events.kept(handle, fits);
+            }
+            Work::Release(handle) => {
+                if let Some(table) = self.kept.remove(&handle) {
+                    self.kept_bytes -= table.bytes().len();
+                }
+            }
+            Work::Again => self.again = true,
+            Work::Reopen => {}
+        }
+    }
+
+    fn answer(&mut self, id: u64, value: crate::Answer) {
+        self.answered = true;
+        let call = self.calls.remove(&id).expect("a checked call");
+        if let Some(answer) = call.answer {
+            answer(value);
+        }
+    }
+
+    fn send(&mut self, id: u64, number: u64, request: Request, services: &mut impl Services) {
+        self.last_request = number;
+        if id != exact_library_abi::SESSION {
+            let call = self.calls.get_mut(&id).expect("a checked call");
+            if call.answer.is_none() {
+                let reason = "nobody waits for this call any more".to_owned();
+                return self.events.reply(number, Err(reason), 0);
+            }
+            call.wrote |= request.writes();
+        }
+        self.requests.insert(number, id);
+        let opening = self.number;
+        services.send(
+            Token {
+                opening,
+                request: number,
+                call: id,
+            },
+            request,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exact_library_fixtures::exact_library_notes_c;
+    use exact_plan::Value;
+    use std::sync::mpsc::channel;
+
+    struct Nothing;
+
+    impl Services for Nothing {
+        fn send(&mut self, _: Token, _: Request) {}
+        fn stop(&mut self, _: Token) {}
+        fn close_opening(&mut self, _: u64) {}
+    }
+
+    #[test]
+    fn only_the_open_library_can_ask_for_a_turn() {
+        // SAFETY: a library's own table.
+        let library =
+            unsafe { Library::new(exact_library_notes_c(&exact_library_abi::Platform::NONE)) }
+                .unwrap();
+        let activity = Activity::new(None);
+        let mut worker = Worker::new(
+            library,
+            Nothing,
+            Waker::new(channel().0, activity.clone()),
+            activity,
+        );
+        let ask = |source: &str| {
+            Message::Ask(Asked {
+                id: 1,
+                source: source.into(),
+                args: Value::list(vec![]).to_bytes(),
+                tables: Vec::new(),
+                answer: Box::new(|_| ()),
+            })
+        };
+        worker.take(ask("crash"));
+        worker.turn();
+        worker.take(ask("count"));
+        worker.turn();
+        worker.take(Message::Wake(1));
+        assert!(!worker.opening.as_ref().unwrap().again);
+        worker.take(Message::Wake(2));
+        assert!(worker.opening.as_ref().unwrap().again);
+        worker.close("the test ended");
+    }
+}

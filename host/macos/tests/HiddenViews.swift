@@ -131,6 +131,37 @@ private func checkHiddenContainer() {
 }
 
 @MainActor
+private func checkHiddenScroll() {
+  let host = SessionView(frame: CGRect(x: 0, y: 0, width: 240, height: 200))
+  host.session = Unmanaged.passUnretained(host).toOpaque()
+  host.snapshot = Snapshot()
+  var number: UInt64 = 0
+  func update(hidden: Bool, rows: Float = 1000) {
+    host.snapshot!.authored[1] = ExactSceneAuthored(state: hidden ? macDisplayNoneMask : 0)
+    // The layout gives nothing under `display: none` a box.
+    let (width, height): (Float, Float) = hidden ? (0, 0) : (240, 100)
+    try! host.apply(
+      makeRevision(&number, whole: number == 0, roots: [1]) { rev, add in
+        rev.presented = [1]
+        add(1, .box, 0, 0, 0, width, height, [2])
+        add(2, .scroll, SceneFlag.scrolls, 0, 0, width, height, [3])
+        add(3, .text, 0, 0, 0, width, hidden ? 0 : rows, [])
+      })
+  }
+  update(hidden: false)
+  let scroll = host.views[2] as! SceneScrollView
+  scroll.moveClip(to: CGPoint(x: 0, y: 600))
+  update(hidden: true)
+  precondition(scroll.frame.isEmpty)
+  update(hidden: false)
+  precondition(scroll.contentView.bounds.minY == 600, "hiding a scroll view lost its place")
+  // Fewer rows on return leave the reader at the new end.
+  update(hidden: true)
+  update(hidden: false, rows: 300)
+  precondition(scroll.contentView.bounds.minY == 200)
+}
+
+@MainActor
 private func checkInheritedState(_ host: SessionView, _ revNum: inout UInt64) {
   try! host.apply(
     makeRevision(&revNum, whole: true, roots: [1]) { _, add in

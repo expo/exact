@@ -26,7 +26,7 @@ fn choices_dates_and_refresh_use_the_controls_of_appkit() {
         include_str!("ChoicesWindow.swift"),
         false,
     );
-    for name in ["choices.png", "dated.png"] {
+    for name in ["choices.png", "mirrored.png", "dated.png"] {
         fs::copy(home.path().join(name), out.join(name)).unwrap();
     }
 }
@@ -108,4 +108,46 @@ fn each_window_finds_its_sidebar_as_it_was() {
         true,
     );
     run_window(&home, "Sidebars", Some("again"));
+}
+
+#[test]
+#[ignore = "drives section disclosure and actions in an AppKit window"]
+fn sidebar_sections_follow_the_deck() {
+    let home = exercise_window(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tabs/sections"),
+        &workspace_root().join("target/macos-sidebar-sections"),
+        "Sections",
+        concat!(
+            include_str!("SidebarChecks.swift"),
+            include_str!("Sections.swift")
+        ),
+        true,
+    );
+    run_window(&home, "Sections", Some("again"));
+}
+
+#[test]
+#[ignore = "builds the deck sidebar in an offscreen AppKit window"]
+fn sidebar_content_scrolls_above_account() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Decks","id":"org.exact.decks"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("decks.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-sidebar-content"),
+        "Decks",
+        concat!(
+            include_str!("SidebarChecks.swift"),
+            include_str!("SidebarContent.swift")
+        ),
+        false,
+    );
 }

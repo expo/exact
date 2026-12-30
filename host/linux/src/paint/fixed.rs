@@ -8,6 +8,7 @@ pub(super) fn inherit(
     navigation: &Navigation,
     child: u32,
     mut below: Inherited,
+    #[cfg(feature = "motion")] sample: &mut impl FnMut(u32) -> Effect,
 ) -> Option<Inherited> {
     let Some(fixed) = navigation.fixed.iter().find(|f| f.node == child) else {
         return Some(below);
@@ -25,14 +26,21 @@ pub(super) fn inherit(
     }
     // The holder has passed on its own look. Take that of the boxes between them.
     for &id in fixed.path.iter().rev().skip(1) {
-        let node = &scene.item(id).filter(|_| !scene.display_none(id))?.node;
+        if scene.display_none(id) || navigation.hidden.contains(&id) {
+            return None;
+        }
+        let node = &scene.item(id)?.node;
         below.origin.0 += node.x;
         below.origin.1 += node.y;
         below.palette = below.palette.enter(view.companion, id);
         below.ink = below.palette.text_ink(scene, id).or(below.ink);
-        below.alpha = below
-            .palette
-            .opacity(below.alpha, node, view.companion.node(id));
+        let from = below.alpha;
+        below.alpha = below.palette.opacity(from, node, view.companion.node(id));
+        #[cfg(feature = "motion")]
+        {
+            let meta = view.companion.node(id);
+            below.alpha = sample(id).alpha(below.palette, below.alpha, from, node, meta);
+        }
     }
     Some(below)
 }

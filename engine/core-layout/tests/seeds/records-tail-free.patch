@@ -1,5 +1,5 @@
 # test: exact-core-layout turns the_driver_discards_its_records_once_the_jobs_commit_has_finished
-# expect: records in one charge
+# expect: assertion failed: self.is_empty()
 --- a/engine/core-layout/src/lib.rs
 +++ b/engine/core-layout/src/lib.rs
 @@ -333,7 +333,7 @@

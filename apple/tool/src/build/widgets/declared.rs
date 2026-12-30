@@ -1,9 +1,14 @@
 //! The extension that draws the `widgets` and `live_activities` of app.json (LLP 1126.000).
 use super::*;
-use contract::snapshot::{compile_drawn, row_lists, timelines, Declaration, Entry};
+use contract::snapshot::{
+    compile_drawn, row_lists, timelines, Declaration, Entry, RowList, Timeline,
+};
 use exact_apple_stamp::plist::{Entitlements, PlistOptions};
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
+
+#[path = "mac.rs"]
+pub mod mac;
 
 /// The first iOS whose widgets have a container background. An older iPhone runs the app alone.
 const MINIMUM_OS: &str = "17.0";
@@ -139,6 +144,58 @@ fn plan(entry: &Entry) -> Vec<u8> {
     plan.encode()
 }
 
+fn write_plans(resources: &Path, entries: &Entries) -> Result<()> {
+    fs::create_dir_all(resources)?;
+    for (kind, entry) in entries {
+        fs::write(resources.join(format!("{kind}.plan")), plan(entry))?;
+    }
+    Ok(())
+}
+
+/// The files the app saves in its App Group, the widgets that read them and the values to save.
+pub(in crate::build) fn app_swift(
+    entries: &Entries,
+    manifest: &contract::Manifest,
+    widgets: &[contract::Widget],
+    plan: &exact_plan::Plan,
+) -> Result<String> {
+    let (rows, offered) = saved_values(entries, manifest, plan)?;
+    Ok(values_swift(widgets, rows, offered))
+}
+
+fn saved_values(
+    entries: &Entries,
+    manifest: &contract::Manifest,
+    plan: &exact_plan::Plan,
+) -> Result<(Vec<Timeline>, Vec<RowList>)> {
+    let refused = |errors: Vec<_>| Failure::check(contract::format_compile_errors(&errors));
+    let rows = timelines(entries, plan).map_err(refused)?;
+    let offered = row_lists(manifest, plan).map_err(refused)?;
+    Ok((rows, offered))
+}
+
+fn values_swift(
+    widgets: &[contract::Widget],
+    rows: Vec<Timeline>,
+    offered: Vec<RowList>,
+) -> String {
+    let mut swift =
+        String::from("let widgetValues: [(file: String, kinds: [String], names: String)] = [\n");
+    for row in rows {
+        let names = [vec![row.value], row.resources].concat().join("\0");
+        let kind = row.kind;
+        let _ = writeln!(swift, "  (\"{kind}.values\", [{kind:?}], {names:?}),");
+    }
+    for row in offered {
+        let names = [vec![row.value], row.resources].concat().join("\0");
+        let kinds = widgets.iter().filter(|widget| widget.offers(&row.kind));
+        let kinds: Vec<_> = kinds.map(|widget| &widget.kind).collect();
+        let _ = writeln!(swift, "  (\"{}.rows\", {kinds:?}, {names:?}),", row.kind);
+    }
+    swift += "]\n";
+    swift
+}
+
 /// The name of each widget and Live Activity in the list that an update is compared with (LLP 1126.000 D13). The digest
 /// covers what the binary alone holds: the entry of app.json, the drawing, and the names that the
 /// app saves the values by.
@@ -267,38 +324,51 @@ fn session(simulator: bool, activities: bool) -> Result<PathBuf> {
     core_product::run_archive(cargo, &args, "exact_apple_session")
 }
 
+pub(in crate::build) fn options(
+    manifest: &contract::Manifest,
+    opts: &PlistOptions,
+) -> Option<PlistOptions> {
+    if manifest.json["widgets"].get(0).is_none()
+        && manifest.json["live_activities"].get(0).is_none()
+    {
+        return None;
+    }
+    let mut opts = opts.clone();
+    let major = opts
+        .minimum_os
+        .split('.')
+        .next()
+        .and_then(|s| s.parse::<u32>().ok());
+    if major.is_none_or(|version| version < 17) {
+        opts.minimum_os = MINIMUM_OS.into();
+    }
+    Some(opts)
+}
+
 pub(super) fn package(
     ctx: &SwiftLinkInputs<'_>,
     opts: &PlistOptions,
     app: &Entitlements,
 ) -> Result<()> {
-    let declared = |key: &str| ctx.manifest.json[key].get(0).is_some();
-    return_if!(!declared("widgets") && !declared("live_activities") => Ok(()));
+    let Some(opts) = options(ctx.manifest, opts) else {
+        return Ok(());
+    };
     let entries = entries(ctx.app_dir, ctx.manifest)?;
     let extension = ctx.bundle.join(EXTENSION);
-    let newer = opts
-        .minimum_os
-        .split('.')
-        .next()
-        .and_then(|major| major.parse().ok());
-    let newer = newer.is_some_and(|major: u32| major >= 17);
-    let minimum_os = if newer { &opts.minimum_os } else { MINIMUM_OS };
-    let opts = PlistOptions {
-        minimum_os: minimum_os.to_owned(),
-        ..opts.clone()
-    };
+    let minimum_os = opts.minimum_os.as_str();
     let info = extension_info(&opts, ctx.options.simulator);
     publication::prepare_extension(&extension, &info)?;
-    for (kind, entry) in &entries {
-        fs::write(extension.join(format!("{kind}.plan")), plan(entry))?;
-    }
+    write_plans(&extension, &entries)?;
 
     let work = ctx.out.join("widgets");
     let triple = ctx.triple.replace(ctx.minimum_os, minimum_os);
     let kinds = ctx.manifest.entity_kinds(&ctx.manifest.widgets()?)?;
     let (mut args, choices) = module(&work, &entries, &kinds, ctx.sdk_name, ctx.sdk, &triple)?;
     let presses = presses(&entries);
-    let session = session(ctx.options.simulator, declared("live_activities"))?;
+    let session = session(
+        ctx.options.simulator,
+        ctx.manifest.json["live_activities"].get(0).is_some(),
+    )?;
     args.push(session.display().to_string());
     if choices || presses {
         fs::write(ctx.out.join("protocols.json"), INTENTS)?;

@@ -174,8 +174,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Pictures by URL.** With `web-pictures`, show PNG, JPEG and static
   WebP images whose source is an address that a declared read could
   use. Decode them with the [static decoder](../host/linux/api/src/images.rs)
-  and bound the longer side to 1,024 pixels. A JPEG above four megapixels
-  follows its box instead (LLP 1271.003 D1). Give pictures workers of
+  when their box is near the view, into the pixels that it shows
+  (LLP 1271.003 D1). Give pictures workers of
   their own, since a full queue refuses a data read. Request a source
   once while it stays mounted. A completed picture wakes the window
   even when the app has no data reads. Keep 32 MiB of decoded pictures for
@@ -1135,6 +1135,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   in separate branches. Mount only one media element at a time.
   Use an MP4 snapshot for video. Reject a mismatched file type.
   Keep the window's picture provider exclusive to the player.
+  - For a part of a file (LLP 1042), set the exclusive end on a
+    [timeline](https://learn.microsoft.com/en-us/uwp/api/windows.media.mediatimelinecontroller)
+    owned by the playback worker. Extend it when the next part starts at
+    that end. Report the crossing from the playback clock, without a seek
+    or a round trip through the app. For a jump or repeat, position the
+    next timeline before attaching it to the same player. A completed
+    timeline restarted in place can show frame zero.
+    [Read the numbered pictures](../host/windows/tests/player/parts.rs)
+    across frames 74 and 75 and through two repeats of frames 30 to 59.
+    A repeat sends no `ended`. Keep the last picture when the part ends
+    until the next part, seek or play starts.
   - Use the [MediaPlayer frame server](https://learn.microsoft.com/en-us/windows/apps/develop/media-playback/play-audio-and-video-with-mediaplayer#use-mediaplayer-in-frame-server-mode).
     Check for video dimensions before enabling sound. Accept positive
     dimensions up to 8,192 pixels per axis and 8,388,608 pixels in all.
@@ -1585,6 +1596,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   A failed present publishes nothing. Each tally presenter keeps one frame
   in flight and queues up to 256 ordinary messages. A display with
   fields reserves additional space for small edits under D2.
+  The wake that an answer or a decoded picture sends has one place of its
+  own, and none is sent while one waits there.
   Overflow ends the trial explicitly
   so losing a release cannot leave a button armed. Verify under
   separate 200 ms engine and presenter stalls, including a scroll, DPI change,
@@ -1671,6 +1684,20 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Ceilings (`LLP 1177.010`):** Under **1,200 lines** for the core HWND/WndProc/dispatch/lifecycle carrier. Each companion adapter (input/TSF, UIA, DirectComposition, tray/shell, file-drop) gets its own explicit line ceiling fixed at Windows trial W1/W2 entry so complexity cannot migrate silently out of the core carrier, and assembled host size is tracked beside `LLP 1177.008`'s M3 census.
 
 ### D2. One Windows text-editing architecture: window-thread live editing store + Windows TSF (`ITextStoreACP`)
+
+The editor's optional `decorations` feature takes disjoint runs of the plain
+string in UTF-16 units. Apply weight and slant to a multiline field before
+DirectWrite measures it. Both kinds of field use the same layout for colour,
+lines, background rectangles, hit testing and text services. Shift ranges
+with the local edit until the app publishes runs for the current string.
+Undo and Redo restore the runs saved with the text, including a run deleted
+in full. Ignore a publication during composition. A source run without a
+colour inherits the field ink. Selection and system contrast colours take
+precedence over the run's foreground and background. Use a multithreaded
+factory when the shaping worker can hold a brush. [Check typing and Undo at both
+edges and inside a comment](../host/windows/editor/tests/decorations.rs).
+The packaged runner must also paint the unfocused field before admitting
+`decorations`.
 
 The first W2 check connects [a Contract note](../host/windows/tests/edit.contract)
 to the [window-thread store](../host/windows/editor/src/lib.rs) through a

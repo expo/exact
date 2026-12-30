@@ -425,6 +425,128 @@ mod calls {
         );
         assert_eq!(actual.allocations, 1);
     }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cleared_render_target_skips_creation_blit_even_with_scissor_and_loaded_sibling() {
+        let mut d = MetalDevice::new(Capabilities::default()).unwrap();
+        let desc = TextureDesc {
+            size: Size {
+                width: 8,
+                height: 8,
+            },
+            format: Format::Rgba8Unorm,
+            usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::COPY_SRC,
+            samples: SampleCount::One,
+            layers: 0,
+        };
+        let cleared = Handle::new(1, 1);
+        let cleared_view = Handle::new(1, 1);
+        let loaded = Handle::new(2, 1);
+        let loaded_view = Handle::new(2, 1);
+        // 1. Standalone cleared target with a tight scissor opens only the 1 render encoder (no blit).
+        let only_clear = frame(vec![
+            Command::CreateTexture(cleared, desc.clone()),
+            Command::CreateTextureView(cleared_view, cleared),
+            Command::BeginRenderPass(PassDesc {
+                colors: vec![ColorAttachment {
+                    view: cleared_view,
+                    resolve: None,
+                    load: ColorLoad::Clear([
+                        Scalar::new(0.0),
+                        Scalar::new(1.0),
+                        Scalar::new(0.0),
+                        Scalar::new(1.0),
+                    ]),
+                    store: Store::Store,
+                }],
+                depth: None,
+                reads: vec![],
+                pass: 0,
+            }),
+            Command::SetScissor(Rect {
+                x: 2,
+                y: 2,
+                width: 4,
+                height: 4,
+            }),
+            Command::EndRenderPass,
+        ]);
+        let c = counted(&mut d, &only_clear, 1);
+        assert_eq!(
+            c.encoders_opened, 1,
+            "cleared target must open only the render pass (no creation blit): {c:?}"
+        );
+        let replies = replay(
+            &mut d,
+            &[frame(vec![Command::ReadTexture {
+                texture: cleared,
+                into: 1,
+            }])],
+        );
+        let green = replies
+            .into_iter()
+            .find_map(|r| match r.body {
+                ReplyBody::Readback { id: 1, bytes, .. } => Some(bytes),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            green,
+            [0, 255, 0, 255].repeat(64),
+            "MTLLoadActionClear must define all pixels outside the scissor rect"
+        );
+
+        // 2. A second attachment with ColorLoad::Load in the same pass still gets its creation clear.
+        let cleared2 = Handle::new(3, 1);
+        let cleared2_view = Handle::new(3, 1);
+        let mixed = frame(vec![
+            Command::CreateTexture(cleared2, desc.clone()),
+            Command::CreateTextureView(cleared2_view, cleared2),
+            Command::CreateTexture(loaded, desc),
+            Command::CreateTextureView(loaded_view, loaded),
+            Command::BeginRenderPass(PassDesc {
+                colors: vec![
+                    ColorAttachment {
+                        view: cleared2_view,
+                        resolve: None,
+                        load: ColorLoad::Clear([
+                            Scalar::new(0.0),
+                            Scalar::new(0.0),
+                            Scalar::new(1.0),
+                            Scalar::new(1.0),
+                        ]),
+                        store: Store::Store,
+                    },
+                    ColorAttachment {
+                        view: loaded_view,
+                        resolve: None,
+                        load: ColorLoad::Load,
+                        store: Store::Store,
+                    },
+                ],
+                depth: None,
+                reads: vec![],
+                pass: 1,
+            }),
+            Command::EndRenderPass,
+            Command::ReadTexture {
+                texture: cleared2,
+                into: 2,
+            },
+            Command::ReadTexture {
+                texture: loaded,
+                into: 3,
+            },
+        ]);
+        let mut reads = std::collections::BTreeMap::new();
+        for r in replay(&mut d, &[mixed]) {
+            if let ReplyBody::Readback { id, bytes, .. } = r.body {
+                reads.insert(id, bytes);
+            }
+        }
+        assert_eq!(reads[&2], [0, 0, 255, 255].repeat(64));
+        assert_eq!(reads[&3], [0; 256]);
+    }
 }
 
 #[test]

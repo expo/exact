@@ -4,6 +4,13 @@ use exact_secrets::OAuthMemoryStore;
 use origin::tests::{page, target, wait_for, Pages};
 use std::sync::Mutex;
 
+#[cfg(all(feature = "clipboard", feature = "clipboard-rich", feature = "script"))]
+#[path = "account_tests/clipboard.rs"]
+mod clipboard;
+#[cfg(feature = "videos")]
+#[path = "account_tests/video.rs"]
+mod video;
+
 #[test]
 fn seeded_https_account_rejects_another_profile_without_swallowing_a_refresh() {
     let reply = |status, body: &str| {
@@ -182,8 +189,7 @@ fn a_password_opens_the_account_and_its_sheet_ends_with_the_attempt() {
             channels,
             (540, 480),
             false,
-            #[cfg(feature = "script")]
-            None,
+            Answers::default(),
         )
     });
     let send = |action| input.send(action).unwrap();
@@ -402,15 +408,24 @@ collection notes"#,
     leaving().unwrap();
 }
 
-/// Notes with a greeting in the languages of `TABLES`.
+/// Notes with a greeting and a time in the languages of `TABLES`.
 fn translated() -> fixture::Notebook {
-    let greeting = "    column gap=8:\n      button t(\"greeting\", name=\"Exact\")\n";
-    let source = fixture::NOTES.replacen("    column gap=8:\n", greeting, 1);
+    let greeting = r#"    column gap=8:
+      button t("greeting", name="Exact")
+      button formatTime(54000000, 0, "short")
+      button `Opened at ${openedAt}`
+"#;
+    let notes = "component Notes:\n";
+    let opened = format!("{notes}  state openedAt = formatTime(54000000, 0, \"short\")\n");
+    let source =
+        fixture::NOTES
+            .replacen(notes, &opened, 1)
+            .replacen("    column gap=8:\n", greeting, 1);
     let manifest = include_str!("../../../../apps/notes/release/app.json");
     fixture::notebook_with(&source, manifest, crate::desktop::language::tests::TABLES).unwrap()
 }
 
-/// Signing in opens a second engine, which takes the same languages as the page outside.
+/// Signing in opens a second engine, which takes the same languages and clock as the page outside.
 #[test]
 fn an_account_opens_in_the_second_language() {
     crate::desktop::language::tests::abroad(
@@ -418,11 +433,12 @@ fn an_account_opens_in_the_second_language() {
         || {
             let fixture = translated();
             let config = fixture.config;
-            let (channels, mut pages) = origin::tests::channels(
+            let (mut channels, mut pages) = origin::tests::channels(
                 Default::default(),
                 #[cfg(feature = "commands")]
                 true,
             );
+            channels.seen.system.hours = Some(language::Hours::Twelve);
             let input = channels.input.clone();
             let worker = std::thread::spawn(move || {
                 let font = text::Font {
@@ -440,17 +456,22 @@ fn an_account_opens_in_the_second_language() {
                     channels,
                     (540, 480),
                     false,
-                    #[cfg(feature = "script")]
-                    None,
+                    Answers::default(),
                 )
             });
             let outside = page(&mut pages);
             assert!(target(&outside, "Hallo, Exact").is_some());
+            assert!(target(&outside, "Opened at 03:00 PM").is_some());
             input.send(Action::Presented(outside.receipt.id)).unwrap();
             let sign_in = Action::Press(target(&outside, "Sign in").unwrap());
             input.send(sign_in).unwrap();
             let inside = wait_for(&input, &mut pages, |f| target(f, "New note").is_some());
             assert!(target(&inside, "Hallo, Exact").is_some());
+            assert!(target(&inside, "Opened at 03:00 PM").is_some());
+            input.send(Action::Presented(inside.receipt.id)).unwrap();
+            let unset = appearance::System::default();
+            input.send(Action::Appearance(unset)).unwrap();
+            wait_for(&input, &mut pages, |f| target(f, "15:00").is_some());
             input.send(Action::End).unwrap();
             worker.join().unwrap().unwrap();
         },
@@ -606,10 +627,6 @@ fn session(
         let mut channels = channels;
         let (store, size) =
             open_at_size(&channels.events, &mut channels.seen, || Ok(worker_store))?.unwrap();
-        #[cfg(feature = "script")]
-        let calls = program
-            .map(|(plan, module)| Calls::open(plan, module))
-            .transpose()?;
         run(
             config,
             &store,
@@ -618,8 +635,11 @@ fn session(
             channels,
             size,
             false,
-            #[cfg(feature = "script")]
-            calls,
+            Answers {
+                #[cfg(feature = "script")]
+                script: program,
+                ..Default::default()
+            },
         )
     });
     let send = |action| input.send(action).unwrap();
@@ -663,6 +683,91 @@ fn session(
     check(&input, &mut pages, next, sign_in.visit, &store);
     send(Action::End);
     handle.join().unwrap().unwrap();
+}
+
+/// Timers run on the page before sign-in and on the page of the account.
+#[test]
+fn timers_run_before_and_after_sign_in() {
+    let source = fixture::NOTES
+        .replacen(
+            "  action typeDraft",
+            "  state welcome = \"Wait\"
+  state beats = 0
+  task greet mount:
+    after(20, greeted)
+  task beat when signedIn && beats < 3:
+    every(20, beaten)
+  action greeted:
+    welcome = signedIn ? \"Inside\" : \"Outside\"
+  action beaten:
+    beats = beats + 1
+  action typeDraft",
+            1,
+        )
+        .replacen(
+            "    column gap=8:\n",
+            "    column gap=8:\n      button `${welcome} ${beats}`\n",
+            1,
+        );
+    let fixture = fixture::notebook(&source).unwrap();
+    let store = Arc::new(SharedStore::new(OAuthMemoryStore::new()));
+    let authorize: Authorize = Arc::new(|step, _| north(step));
+    let (input, mut pages, ended) = window_of(&fixture, &store, authorize, false, |_| {});
+    let outside = wait_for(&input, &mut pages, |f| target(f, "Outside 0").is_some());
+    input.send(Action::Presented(outside.receipt.id)).unwrap();
+    let sign_in = Action::Press(target(&outside, "Sign in").unwrap());
+    input.send(sign_in).unwrap();
+    wait_for(&input, &mut pages, |f| target(f, "Inside 3").is_some());
+    input.send(Action::End).unwrap();
+    ended().unwrap();
+}
+
+/// The wall clock is read in a wake of an app that reads a date, and in no other.
+#[test]
+fn a_timer_reads_the_wall_clock_only_for_an_app_that_reads_a_date() {
+    let ticking = fixture::NOTES.replacen(
+        "  action typeDraft",
+        "  state beats = 0
+  task beat mount:
+    every(20, beaten)
+  action beaten:
+    beats = beats + 1
+  action typeDraft",
+        1,
+    );
+    let undated = ticking
+        .replace("  resource wall = exactTime() as shape Clock\n", "")
+        .replace("wall.epochAtZero + ", "");
+    for (source, dated) in [(ticking, true), (undated, false)] {
+        let fixture = fixture::notebook(&source).unwrap();
+        let store = SharedStore::new(OAuthMemoryStore::new());
+        let (mut channels, _pages) = origin::tests::channels(
+            Default::default(),
+            #[cfg(feature = "commands")]
+            true,
+        );
+        let mut session = start(
+            fixture.config,
+            &store,
+            Arc::new(|step, _| north(step)),
+            crate::desktop::screen::tests::facts::font(),
+            &mut channels,
+            (540, 480),
+            false,
+            Answers::default(),
+        )
+        .unwrap();
+        assert_eq!(session.timed, dated);
+        assert_eq!(session.wall.deadline(None), Some(1000.));
+        // The window has been open for five seconds.
+        session.wall.origin -= Duration::from_secs(5);
+        assert!(session.deadline().is_some_and(|due| due < 5000.));
+        session.wake(5000.).unwrap();
+        let engine = session.door.engine_ref().unwrap();
+        assert!(matches!(engine.slot("beats"), Some(exact_plan::Value::Number(n)) if *n > 0.));
+        let next = session.wall.deadline(None).unwrap();
+        assert_eq!(next > 1000., dated, "the next read is due at {next}");
+    }
 }
 
 #[test]
@@ -755,6 +860,39 @@ fn open_first(input: &Sender<Action>, pages: &mut Pages, list: &Frame) -> Frame 
     send(Action::Presented(row.receipt.id));
     send(Action::Press(target(&row, "first").unwrap()));
     wait_for(input, pages, |f| target(f, "Title").is_some())
+}
+
+#[test]
+fn seeded_an_account_window_gets_the_scroll_commands() {
+    use crate::host::Aimed;
+    let source = fixture::NOTES
+        .replace(
+            "  action add:",
+            r#"  action down:
+    scrollBy("rows", 0, 40)
+    scrollIntoView("rows", 30, block="end")
+  action add:"#,
+        )
+        .replace(
+            r#"button "Add note" press=add testId="add""#,
+            r#"button "Down" press=down
+          list id="rows" virtualized=true listStyle="none" height=100 flex-shrink=0 estimated-item-height=20:
+            for n in range(40) key=n:
+              text `Row ${n}` height=20"#,
+        );
+    signed_in(&source, |input, pages, shown, _, _| {
+        input.send(Action::Presented(shown.receipt.id)).unwrap();
+        let down = target(&shown, "Down").unwrap();
+        input.send(Action::Press(down)).unwrap();
+        let moved = wait_for(input, pages, |f| !f.aim.is_empty());
+        let [(first, Aimed::ScrollBy(by)), (second, Aimed::ScrollWithin(aim))] = moved.aim[..]
+        else {
+            panic!("{:?}", moved.aim);
+        };
+        assert_eq!((first, by), (second, [0., 40.].map(f32::to_bits)));
+        assert_eq!(aim.within.map(f64::from_bits), [31. * 20. - 100.; 2]);
+        assert!(target(&moved, "Row 30").is_some());
+    });
 }
 
 #[test]
@@ -1061,7 +1199,7 @@ fn seeded_collection_hover_stays_with_its_account() {
         };
         for (t, entered) in [(stale, true), (field, true), (stale, false), (field, false)] {
             input
-                .send(Action::Hover(t, entered.then_some([0.; 4])))
+                .send(Action::Hover(t, entered.then_some([0.; 4]), None))
                 .unwrap();
         }
         input.send(Action::Size(520, 460)).unwrap();
@@ -1152,8 +1290,10 @@ fn the_script_before_sign_in_knows_the_window_on_its_first_call() {
             reduced: true,
             full: true,
             pointers: 0,
+            screen: 0,
             page: [0.; 2],
         },
+        hours: None,
     };
     let open = opener(
         font,
@@ -1212,6 +1352,17 @@ fn window_of(
     dev: bool,
     prepare: impl FnOnce(&mut worker::Channels),
 ) -> (Sender<Action>, Pages, impl FnOnce() -> Result<(), String>) {
+    answering(fixture, store, authorize, dev, prepare, Answers::default())
+}
+
+fn answering(
+    fixture: &fixture::Notebook,
+    store: &Arc<SharedStore<OAuthMemoryStore>>,
+    authorize: Authorize,
+    dev: bool,
+    prepare: impl FnOnce(&mut worker::Channels),
+    answers: Answers,
+) -> (Sender<Action>, Pages, impl FnOnce() -> Result<(), String>) {
     let cfg = &fixture.config;
     let config = DoorConfig {
         second_client: None,
@@ -1247,8 +1398,7 @@ fn window_of(
             channels,
             (540, 480),
             dev,
-            #[cfg(feature = "script")]
-            None,
+            answers,
         );
         finished.send(outcome).unwrap();
     });

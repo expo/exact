@@ -122,6 +122,52 @@ fn a_pan_cannot_share_a_moving_box_or_select_a_canvas() {
 }
 
 #[test]
+fn apple_hosts_send_the_same_pan_directions_as_android() {
+    use exact_core_plan::{presentation::resolve_for, AdmissionHost};
+    let mut source = String::from("component App:\n  view:\n    column:\n");
+    for action in exact_schema::TouchAction::ALL {
+        let name = action.name();
+        if name.starts_with("pan-") && !name.contains("pinch-zoom") {
+            source += &format!("      view touch-action=\"{name}\"\n");
+        }
+    }
+    let plan = contract::compile(&source).unwrap();
+    let bits = |host| {
+        resolve_for(&plan, None, host)
+            .iter()
+            .map(|(id, row)| (*id, row.touch))
+            .collect::<Vec<_>>()
+    };
+    let android = bits(AdmissionHost::AndroidCanvas);
+    assert_eq!(android.len(), 14);
+    for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
+        assert_eq!(bits(host), android);
+    }
+}
+
+#[test]
+fn only_directional_restrictions_need_a_scroll_walk_without_a_handler() {
+    for (value, walk) in [("pan-x", false), ("pan-left pan-y", true), ("pan-up", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    view touch-action=\"{value}\"\n"
+        ))
+        .unwrap();
+        let hooks = SwiftHooks {
+            transform: true,
+            ..Default::default()
+        };
+        let mut files = Vec::new();
+        let mut swift = String::new();
+        hooks.scroll_policy(&plan, false, &mut files, &mut swift);
+        assert_eq!(
+            files.iter().any(|p| p.ends_with("GestureScroll.swift")),
+            walk
+        );
+        assert_eq!(swift.contains("func hasInnerScroll"), !walk);
+    }
+}
+
+#[test]
 fn only_a_layout_pan_with_an_axis_links_early_scroll_arbitration() {
     for (view, axis) in [
         (r#"view translate="8px 0px""#, false),
@@ -130,6 +176,7 @@ fn only_a_layout_pan_with_an_axis_links_early_scroll_arbitration() {
         (r#"view pan=shift touch-action="auto""#, false),
         (r#"view pan=shift touch-action="none""#, false),
         ("view pan=shift:\n      view touch-action=\"pan-y\"", false),
+        (r#"view pan=shift touch-action="pan-left pan-y""#, false),
         (r#"view pan=shift touch-action="pan-x""#, true),
         (r#"view pan=shift touch-action="pan-y""#, true),
     ] {
@@ -354,5 +401,30 @@ fn only_live_hosts_need_bands_in_a_shared_archive() {
         for args in archive_recipes(simulator) {
             assert!(!args.iter().any(|s| s.contains("exact_layout_pan")));
         }
+    }
+}
+
+#[test]
+fn embedded_scroll_views_honor_directions_added_after_the_seed() {
+    for view in [
+        "view",
+        "column touch-action=\"pan-up\":\n      scroll height=80:\n        view height=240",
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
+        let bindings = crate::build::native_session::Host::default()
+            .transform()
+            .scroll()
+            .appearance()
+            .native_hints()
+            .emit(&plan)
+            .unwrap();
+        assert!(
+            bindings
+                .required_sources
+                .iter()
+                .any(|path| path.ends_with("GestureScroll.swift")),
+            "{view}"
+        );
+        assert!(!bindings.swift.contains("func hasInnerScroll"));
     }
 }

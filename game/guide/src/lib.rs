@@ -788,8 +788,11 @@ pub fn check_dense_cost_at_two_sizes() {
 /// The physics chapter's examples, beside the rest so the check reads both.
 pub mod physics;
 
+/// The example of a mesh whose parts clip others.
+pub mod rig;
+
 /// The section names whose examples the guide check keeps synchronized.
-pub const SECTIONS: [&str; 21] = [
+pub const SECTIONS: [&str; 22] = [
     "shape",
     "state",
     "determinism",
@@ -811,6 +814,7 @@ pub const SECTIONS: [&str; 21] = [
     "physics",
     "physics-tick",
     "physics-check",
+    "masks",
 ];
 
 /// Checks that each named source region occurs unchanged in the guide.
@@ -848,18 +852,20 @@ mod tests {
     const GUIDE: &str = include_str!("../../GUIDE.md");
     const SOURCE: &str = include_str!("lib.rs");
     const PHYSICS: &str = include_str!("physics.rs");
+    const RIG: &str = include_str!("rig.rs");
 
     #[test]
     fn every_guide_example_is_compiled_and_current() {
-        check_examples(GUIDE, &format!("{SOURCE}{PHYSICS}")).unwrap();
+        check_examples(GUIDE, &format!("{SOURCE}{PHYSICS}{RIG}")).unwrap();
         // 1,050 lines, 186 for the physics chapter, two for bloom, four for a new game's commands,
         // six for the lit-3D summary and 3D starter pointer, two for the public docs notice, two
         // for a window's store and a blob its start cannot open, one for the Mac's Metal
         // compiler, 12 for the GPU times of a held native run, and 38 for the chapter list and
-        // the headings of chapter 5.
+        // the headings of chapter 5, and 35 for
+        // meshes and masks.
         assert!(
-            GUIDE.lines().count() <= 1_303,
-            "GUIDE.md exceeds 1,303 lines"
+            GUIDE.lines().count() <= 1_338,
+            "GUIDE.md exceeds 1,338 lines"
         );
     }
 

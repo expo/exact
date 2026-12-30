@@ -1,5 +1,5 @@
 tool_build = "cargo build --locked -p exact-cli --bin exact"
-check = "cargo test --locked -p contract-lower --test editor_grammars && cargo test --locked -p exact-zed && bun test editors/vscode/vscode.test.mjs"
+check = "cargo test --locked -p contract-lower --test all editor_grammars:: && cargo test --locked -p exact-zed && bun test editors/vscode/vscode.test.mjs"
 
 builds = "Build exact, which the VS Code client starts, and the test packages."
 
@@ -10,7 +10,8 @@ platform = "linux"
 
 package = "exact-zed"
 
-paths = ["editors", "cli/src/ops/lsp", "cli/src/ops/lsp.rs", "contract/lower/src/editor_grammar.rs", "contract/lower/tests/editor_grammars.rs", "tools/browser/paths.mjs"]
+paths = ["editors", "cli/src/ops/lsp", "cli/src/ops/lsp.rs", "contract/lower/src/editor_grammar.rs", "contract/lower/tests/all.rs",
+    "contract/lower/tests/editor_grammars.rs", "tools/browser/paths.mjs"]
 
 requires = ["command -v bun"]
 

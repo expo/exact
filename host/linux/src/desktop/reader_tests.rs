@@ -175,5 +175,90 @@ fn seeded_reader_commands_reach_a_web_page_and_its_events_reach_the_app() {
     assert_eq!(failed, "NetworkError: HTTP 404");
 }
 
+#[test]
+fn seeded_a_pressed_link_of_a_document_can_open_the_browser() {
+    use super::super::backend::Backend as _;
+    use exact_plan::EventKind::{Currententrychange, Navigate};
+    let plan = contract::compile(
+        r#"component App:
+  action follow(e: FrameNavigation):
+    preventDefault()
+    openURL(e.destination)
+  action help:
+    openURL("https://help.example/")
+  action chosen(value: string):
+    openURL(value)
+  view:
+    column:
+      button "Help" press=help testId="help"
+      input value="" aria-label="Find" submit=help testId="field"
+      select value="" change=chosen aria-label="Topic" testId="topic":
+        option "None" value=""
+        option "Mail" value="https://help.example/mail"
+      iframe "data:text/html,Mail" sandbox="" height=200 testId="page" navigate=follow
+"#,
+    )
+    .unwrap();
+    let links = api::window_links(&plan);
+    let mut host: crate::Host =
+        crate::Host::boot_product(plan, "/", (), (), (300, 400), links).unwrap();
+    host.frame().unwrap();
+    let (target, resource, source) = host
+        .engine()
+        .webview_grant(host.find("page").unwrap())
+        .unwrap();
+    let grant = Grant {
+        visit: 1,
+        session: host.snapshot().header.session,
+        target,
+        resource,
+        source,
+    };
+    let mount = Arc::new(AtomicBool::new(false));
+    let message = |event, destination: &str| Message {
+        grant: grant.clone(),
+        active: Arc::downgrade(&mount),
+        said: Said::Moved(Arc::new(Mutex::new(Some(Told {
+            event,
+            url: "about:blank".into(),
+            title: String::new(),
+            back: false,
+            forward: false,
+            loading: false,
+            destination: destination.into(),
+            error: "",
+            message: String::new(),
+        })))),
+        _slot: Arc::default(),
+    };
+    let link = "https://pages.test/two";
+    let told = message(Navigate, link);
+    host.input(Action::Message(Box::new(told))).unwrap();
+    assert_eq!(host.take_links(), [link]);
+    // Only a web address leaves the app.
+    let told = message(Navigate, "file:///etc/passwd");
+    host.input(Action::Message(Box::new(told))).unwrap();
+    assert!(host.take_links().is_empty());
+    assert!(!message(Currententrychange, "").pressed());
+
+    host.press(host.find("help").unwrap()).unwrap();
+    host.submit(host.find("field").unwrap()).unwrap();
+    assert_eq!(host.take_links(), ["https://help.example/"; 2]);
+    #[cfg(feature = "commands")]
+    {
+        let node = host.find("topic").unwrap();
+        let choices = exact_core_engine::forms::Choices::read(&host.snapshot(), node);
+        let choice = choices.unwrap().options.remove(1);
+        let target = super::super::Target {
+            visit: 1,
+            node,
+            generation: host.live_generation(node).unwrap(),
+        };
+        let chosen = Action::Choose(target, 0, Box::new(choice));
+        host.input(chosen).unwrap();
+        assert_eq!(host.take_links(), ["https://help.example/mail"]);
+    }
+}
+
 #[path = "reader/display_tests.rs"]
 mod display;

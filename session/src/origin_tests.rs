@@ -433,3 +433,29 @@ fn burst_holds_a_collection_wake_until_the_data_wait() {
     state.release_data(&api::Until::TestData, &faults);
     assert_eq!(host.count.get().pumps, pumps + 1);
 }
+
+#[test]
+fn a_test_step_waits_until_the_writers_answer_is_delivered() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = launched(dir.path(), Counting).unwrap();
+    host.typed("Draft");
+    let node = host.node("add");
+    let mut state = state::State::new(
+        host.engine,
+        Box::new(|| unreachable!()),
+        None,
+        "notes".into(),
+    );
+    let settled = Ok("app calls settled".to_owned());
+    assert_eq!(state.holds(&api::Until::TestData), settled);
+    let pressed = state.handle(Op::Input(Event::Press { node })).unwrap();
+    assert!(matches!(pressed, api::Answer::Verdict(Verdict::Accepted)));
+    let waits = Err("collection work outstanding".to_owned());
+    assert_eq!(state.holds(&api::Until::TestData), waits);
+    // The answer to the edit asks for the rows again.
+    while state.holds(&api::Until::TestData) == waits {
+        assert!(matches!(host.inbox.recv_timeout(BOUND), Ok(Msg::Collected)));
+        state.collected();
+    }
+    assert_eq!(state.holds(&api::Until::TestData), settled);
+}

@@ -4,4 +4,5 @@
 [control_mixed]
 # The page keeps the presses and edits made before its script (LLP 1172.011.000 §9): +476 raw, +336 Brotli.
 raw = 11217
-brotli = 3687
+# An edit after no composition reads the field's value once less (+4 Brotli).
+brotli = 3691

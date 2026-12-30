@@ -1,6 +1,9 @@
 use super::*;
 use inputs::lockfile_config;
 
+#[path = "catalogue_audit_tests.rs"]
+mod audit_tests;
+
 #[path = "catalogue_recipe_runner_tests.rs"]
 mod recipe_runner_tests;
 
@@ -11,63 +14,76 @@ const CATALOGUE_UNAVAILABLE: i32 = 77;
 #[test]
 #[ignore = "restores device archives in an isolated checkout"]
 fn capture_reuse_catalogue() -> Result<()> {
-    let copy = std::env::var_os("EXACT_TEST_CATALOGUE_SNAPSHOT")
-        .map(PathBuf::from)
-        .ok_or("run device_products_reuse_checkout_catalogue to supply the private store path")?;
-    let initial = std::env::var_os("EXACT_TEST_CATALOGUE_FROM_MACHINE").is_some();
+    let copy = std::env::var_os("EXACT_TEST_CATALOGUE_SNAPSHOT").map(PathBuf::from);
+    let direct = copy.is_none();
+    let initial = !direct && std::env::var_os("EXACT_TEST_CATALOGUE_FROM_MACHINE").is_some();
     let full = initial && std::env::var_os("EXACT_TEST_CATALOGUE_BASE_ONLY").is_none();
     let started = std::time::Instant::now();
     let mut recipes = super::super::archive_recipes(false);
     if !full {
         recipes.retain(|args| flag(args, "--target-dir") == Some("target/skelios/rust"));
     }
-    let catalogue = Catalogue::load_recipes(false, recipes, |path| fs::read(path))?;
+    let mut catalogue = Catalogue::load_recipes(false, recipes, |path| fs::read(path))?;
     let count = if full { 50 } else { 7 };
     assert_eq!(catalogue.entries.len(), count);
-    if initial {
+    let copy = copy.unwrap_or_else(|| fixture_directory("reuse"));
+    let cleanup = direct.then(|| prebuilt::Building(copy.clone()));
+    if initial || direct {
         let machine = store::Store::machine()?;
         // Leave room for edited archives without evicting the original selection.
         let keys = catalogue.entries.iter().map(|entry| entry.key.as_str());
-        if clone_store(&machine.root, &copy, keys)
-            .map_err(|e| e.to_string())?
-            .is_none()
-        {
+        if clone_store(&machine.root, &copy, keys)?.is_none() {
             unavailable("the machine store has no published archives");
         }
         let mut missing = 0;
         for entry in &catalogue.entries {
-            if !copy
-                .join(&entry.key)
-                .try_exists()
-                .map_err(|e| e.to_string())?
-            {
+            if !copy.join(&entry.key).try_exists()? {
                 missing += 1;
             }
         }
         if missing != 0 {
+            drop(cleanup);
             unavailable(&format!(
                 "{missing}/{count} device archives are absent from the machine store for these inputs"
             ));
         }
     }
-    let directory = publish(false, catalogue, None, || {
-        Ok(store::Store::new(copy, store::MAX_BYTES))
-    })?;
+    let digest =
+        |path: &Path| -> Result<_> { Ok(format!("{:x}", Sha256::digest(fs::read(path)?))) };
+    let store = || Ok(store::Store::new(copy.clone(), store::MAX_BYTES));
+    let mut expected = BTreeMap::new();
+    let directory = if direct {
+        catalogue.directory = copy.join("restored");
+        catalogue.scratch = copy.join("build");
+        for entry in &catalogue.entries {
+            let archive = copy.join(&entry.key).join("archive.a");
+            let name = entry.archive.file_name().unwrap().to_str().unwrap();
+            expected.insert(name.to_owned(), digest(&archive)?);
+        }
+        publish_with_compiler(false, catalogue, None, store, None, |_, _| {
+            Err("device catalogue cache miss during a restore-only check".into())
+        })?
+    } else {
+        publish(false, catalogue, None, store)?
+    };
     eprintln!(
         "Apple device catalogue publication: {:?}",
         started.elapsed()
     );
     let base = directory.join("rust").join(target(false)).join("release");
     let mut hashes = BTreeMap::new();
-    for entry in fs::read_dir(base).map_err(|error| error.to_string())? {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let bytes = fs::read(entry.path()).map_err(|error| error.to_string())?;
+    for entry in fs::read_dir(base)? {
+        let entry = entry?;
         hashes.insert(
             entry.file_name().into_string().unwrap(),
-            format!("{:x}", Sha256::digest(bytes)),
+            digest(&entry.path())?,
         );
     }
     assert_eq!(hashes.len(), 7, "base device archives");
+    if direct {
+        assert_eq!(hashes, expected);
+        return Ok(());
+    }
     let output = std::env::var_os("EXACT_TEST_CATALOGUE_HASHES").unwrap();
     fs::write(output, serde_json::to_vec(&hashes).unwrap()).map_err(|error| error.to_string())?;
     Ok(())
@@ -1132,7 +1148,13 @@ fn catalogue_miss_refuses_an_unkeyed_include_and_build_script_file() {
         "[workspace]\n[package]\nname='catalogue-input-seed'\nversion='0.0.0'\nedition='2021'\n",
     )
     .unwrap();
-    fs::write(&source, "include!(\"untracked input.rs\");").unwrap();
+    fs::write(
+        &source,
+        r#"include!("untracked input.rs");
+pub const DESCRIPTION: &str = env!("CARGO_PKG_DESCRIPTION");
+pub const SDK: Option<&str> = option_env!("SDKROOT");"#,
+    )
+    .unwrap();
     fs::write(&included, "pub extern \"C\" fn value() -> u32 { 17 }").unwrap();
     fs::write(&watched, "key = 1").unwrap();
     fs::write(
@@ -1450,22 +1472,25 @@ fn catalogue_failed_activation_preserves_already_committed_archives() {
 }
 
 #[test]
-#[ignore = "awaits byte identity across separate snapshots of toolchain target libraries"]
 fn catalogue_keys_replaced_target_library_bytes_with_the_same_size_and_mtime() {
     let directory = root()
         .join("target")
         .join(format!("catalogue-library-identity-{}", std::process::id()));
     fs::create_dir(&directory).unwrap();
     let _cleanup = prebuilt::Building(directory.clone());
-    let library = directory.join("libstd.rlib");
+    let nested = directory.join("self-contained");
+    fs::create_dir(&nested).unwrap();
+    let library = nested.join("libstd.rlib");
     fs::write(&library, b"before").unwrap();
     let mtime = fs::metadata(&library).unwrap().modified().unwrap();
-    let before = inputs::target_libraries(&directory, &mut inputs::Snapshot::default()).unwrap();
+    let mut snapshot = inputs::Snapshot::default();
+    let before = inputs::target_libraries(&directory, &mut snapshot).unwrap();
     fs::write(&library, b"second").unwrap();
     fs::File::open(&library)
         .unwrap()
         .set_times(fs::FileTimes::new().set_modified(mtime))
         .unwrap();
+    assert!(snapshot.verify().is_err());
     let after = inputs::target_libraries(&directory, &mut inputs::Snapshot::default()).unwrap();
     assert_ne!(
         before, after,

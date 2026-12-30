@@ -482,7 +482,7 @@ fn selection_only_accepts_the_current_editor() {
     host.apply(&Op::Press("select"));
     let _ = host.apply(&Op::Take);
     let cmds = host.engine.take_host_commands();
-    let [TextRange(n, a), ReplaceText(_, b), TextRange(_, selection), ReplaceText(_, replacement), Format(bold, words), Format(_, link), RemoveAllRanges] =
+    let [TextRange(n, a), ReplaceText(_, b), TextRange(_, selection), ReplaceText(_, replacement), Format(bold, words), Format(_, link), Format(0, absent), RemoveAllRanges] =
         &cmds[..]
     else {
         panic!("unexpected command order {cmds:?}");
@@ -500,6 +500,7 @@ fn selection_only_accepts_the_current_editor() {
         (node, "bold", "")
     );
     assert_eq!(link[..], ["link", "/plan"]);
+    assert_eq!(absent[0], "bold");
     let send = |host: &mut Host, target, request| {
         let event = Event::Native {
             target,

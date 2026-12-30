@@ -1,10 +1,10 @@
 # Recipe: a step sequencer
 
-For a count-in or a short backing pattern on standalone iOS, macOS, Android
-and web, run `exact module install audio`. Use the
-[practice example](../../../../modules/AUTHORING.md#schedule-short-sounds)
-to place all the cues on one clock. The app supplies the samples and
-converts beats to millisecond offsets.
+Run `exact module install audio` on standalone iOS, macOS, Android or web.
+The [practice example](../../../../modules/AUTHORING.md#schedule-short-sounds)
+uses `loopSounds` to repeat a backing pattern on one clock until
+`stopTransport()`. Use `scheduleSounds` for a count-in. Supply short PCM
+samples and convert beats to offsets in milliseconds.
 
 To play pads or drums as someone presses them, declare each WAV file with
 `sound` and call [`playSound`](../../../../docs/site/pages/contract-grammar.md#theme-font-sound-and-other-resources).

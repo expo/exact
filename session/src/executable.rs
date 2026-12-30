@@ -64,7 +64,7 @@ mod tests {
         std::fs::write(&path, &program).unwrap();
         let running = Executable(File::open(&path).unwrap());
         assert!(running.is(&path).unwrap());
-        let mut replaced = |bytes: &[u8]| {
+        let replaced = |bytes: &[u8]| {
             let fresh = dir.path().join("fresh");
             std::fs::write(&fresh, bytes).unwrap();
             std::fs::rename(&fresh, &path).unwrap();

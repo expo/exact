@@ -70,12 +70,45 @@ fn seeded_collection_hover_writes_only_from_live_pointer_targets() {
                 (keep, false),
             ] {
                 input
-                    .send(Action::Hover(t, inside.then_some([0.; 4])))
+                    .send(Action::Hover(t, inside.then_some([0.; 4]), None))
                     .unwrap();
             }
         },
     );
     assert_eq!(saved, ["G+LG-in", "G+LG-out"]);
+}
+
+#[cfg(feature = "commands")]
+#[test]
+fn seeded_collection_hover_reads_the_pointer() {
+    use exact_engine_api::{Crossing, MouseRelease};
+    let saved = saved_by_controls(
+        r#"  action over(inside: bool, e: PointerEvent):
+    write notes.add(Note(title=`${inside} ${e.target} ${e.clientX} ${e.offsetX} ${e.buttons} ${e.pressure} ${e.shiftKey}`, updatedAt=1))"#,
+        r#"box id="pad" testId="pad" border-width=2 border-style="solid" border-color="black" hover=over:
+          text "Pad""#,
+        |list, input| {
+            let mut controls = list.controls.iter();
+            let pad = controls.find(|c| c.meta.test_id.as_deref() == Some("pad"));
+            let pad = pad.unwrap().target;
+            let at = MouseRelease {
+                client: [18., 8.],
+                border: Some([10., 4.]),
+                modifiers: 1,
+                detail: 1,
+            };
+            let mouse = Crossing { at, buttons: 4 };
+            let bounds = Some([8., 4., 50., 20.]);
+            for (bounds, mouse) in [(bounds, Some(Box::new(mouse))), (None, None)] {
+                input.send(Action::Hover(pad, bounds, mouse)).unwrap();
+            }
+        },
+    );
+    // A leave without a place has zeros.
+    assert_eq!(
+        saved,
+        ["false pad 0 0 0 0 false", "true pad 18 8 4 0.5 true"]
+    );
 }
 
 #[cfg(feature = "commands")]
@@ -149,6 +182,7 @@ fn seeded_collection_range_ends_a_press_that_disables_it() {
                     pointer: PointerType::Touch,
                     pressure: 0.,
                     moved: [0.; 2],
+                    aim: None,
                 };
                 input.send(Action::Contact(t, Box::new(contact))).unwrap();
             }
@@ -197,6 +231,7 @@ fn seeded_collection_elements_hear_the_pointer() {
                     pointer: PointerType::Mouse,
                     pressure: 0.5,
                     moved: [way, 0.],
+                    aim: None,
                 };
                 input.send(Action::Contact(t, Box::new(contact))).unwrap();
             }

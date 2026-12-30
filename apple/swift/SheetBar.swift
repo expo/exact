@@ -8,7 +8,8 @@ import UIKit
 ) -> BarGround? {
   guard let entry = groundEntry(host, node), let ground = page.viewIfLoaded?.backgroundColor,
     ground.cgColor.alpha == 1,
-    ground != .systemBackground, ground != .systemGroupedBackground
+    ground != .systemBackground, ground != .systemGroupedBackground,
+    ground != groupedPageColour(host)
   else { return nil }
   let ink = barInk(ground, barTraits(host, node, bar))
   let fills = opaque && entry.modal_group != 0
@@ -18,3 +19,5 @@ import UIKit
 @MainActor private func barTraits(_: some UIView, _: UInt32, _ bar: UINavigationBar)
   -> UITraitCollection
 { bar.traitCollection }
+
+private func groupedPageColour(_: some UIView) -> UIColor? { nil }

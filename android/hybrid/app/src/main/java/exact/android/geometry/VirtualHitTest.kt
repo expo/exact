@@ -1,8 +1,6 @@
 package exact.android
 
 import android.view.accessibility.AccessibilityNodeProvider
-import kotlin.math.cos
-import kotlin.math.sin
 
 internal const val TRANSFORM_HIT_TEST = true
 private const val AX_PAINTED_OVERLAY_SENTINEL = Int.MIN_VALUE + 2
@@ -106,23 +104,12 @@ private fun hitVirtualNode(
     if (h <= 0f && (node.isScrollable || node.clipEnabled || node.children.isEmpty())) return hostId
     val dxNode = node.shownX + scene.transforms.dx(node)
     val dyNode = node.shownY + scene.transforms.dy(node)
-    val nx: Float
-    val ny: Float
-    if (gt != null && gt.hasNonIdentity()) {
-        if (gt.collapsed) return hostId
-        val cx = node.shownWidth * 0.5f
-        val cy = h * 0.5f
-        val dx = localX - (dxNode + colX + gt.tx + cx)
-        val dy = localY - (dyNode + gt.ty + cy)
-        val rad = -gt.rotateDeg * (Math.PI / 180.0)
-        val c = cos(rad).toFloat()
-        val s = sin(rad).toFloat()
-        nx = (dx * c - dy * s) / gt.scale + cx
-        ny = (dx * s + dy * c) / gt.scaleY + cy
-    } else {
-        nx = localX - dxNode - colX
-        ny = localY - dyNode
-    }
+    var nx = 0f
+    var ny = 0f
+    if (!scene.transforms.unmap(node, gt, localX - dxNode - colX, localY - dyNode, h) { x, y ->
+        nx = x
+        ny = y
+    }) return hostId
     val inOwnBounds = node.shownWidth > 0f && h > 0f && nx >= 0f && ny >= 0f && nx <= node.shownWidth && ny <= h &&
         (column == null || (column.colW > 0f && nx <= column.colW))
     val allowOverflow = !node.isScrollable && !node.clipEnabled && node.children.isNotEmpty() &&
@@ -134,7 +121,7 @@ private fun hitVirtualNode(
     }
     val clipped = ROUNDED_CLIPS && scene.outsideRoundedClip(node, nx, ny, h) || !node.isScrollable && node.clipEnabled &&
         (nx < node.clipX || ny < node.clipY || nx > node.clipX + node.shownClipW || ny > node.clipY + node.shownClipH)
-    val childX = if (node.isScrollable) nx + node.scrollX else nx
+    val childX = if (node.isScrollable) nx + scene.shownScrollX(node) else nx
     val scrollY = if (node.isScrollable) scene.shownScrollY(node) else 0f
     val childY = ny + scrollY
     val nextClipBottom = when {

@@ -836,6 +836,37 @@ fn compact_inline_sharing_and_compact_slot_preserve_semantics() {
 }
 
 #[test]
+fn a_resize_keeps_the_mount_memo_where_no_style_reads_the_viewport() {
+    let mut session = crate::CoreSession::new(72);
+    session.set_layout_driver(Some(Box::new(MockDriver::default())));
+    enable_insets(&mut session, [0; 4]);
+    session
+        .turn(|t| {
+            t.layout_node(
+                "",
+                None,
+                LayoutKind::Container,
+                Constraints::new(400 * 64, 800 * 64),
+                Default::default(),
+            )?;
+            let kept = |t: &crate::Turn<'_>| {
+                let styles = &t.session.layout.styles;
+                styles.iter().filter(|entry| entry.memo.is_some()).count()
+            };
+            assert_eq!(kept(t), 1);
+            t.set_font_viewport([400., 500.])?;
+            assert_eq!(kept(t), 1);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(session.viewport(), None);
+
+    session.link_viewport(None, [400., 500.]);
+    session.turn(|t| t.set_font_viewport([400., 900.])).unwrap();
+    assert_eq!(session.viewport(), Some([400., 900.]));
+}
+
+#[test]
 fn mount_memo_tracks_insets_and_invalidates_on_env_change_and_rollback() {
     let mut session = crate::CoreSession::new(72);
     session.set_layout_driver(Some(Box::new(MockDriver::default())));
@@ -1325,4 +1356,43 @@ fn shrinking_plain_text_needs_no_extra_layout_record() {
         .unwrap();
     assert_eq!(session.layout.style(id).unwrap().text_fit(), Some(75.));
     assert_eq!(session.reader().extended(id), None);
+}
+
+#[test]
+fn report_axis_changes_with_overflow_at_fixed_bounds() {
+    let mut session = CoreSession::new(1);
+    session.set_layout_driver(Some(Box::new(MockDriver::default())));
+    let id = session
+        .turn(|t| {
+            t.layout_node(
+                "",
+                None,
+                LayoutKind::Scroll,
+                Constraints::new(200 * 64, 50 * 64),
+                StyleSite::default(),
+            )
+        })
+        .unwrap();
+    let mut row = session.layout.row(id).unwrap().clone();
+    row.interior = Some(Box::new([LayoutInterior::Scroll(ScrollBounds {
+        width: 200 * 64,
+        height: 50 * 64,
+        overflow_width: 320 * 64,
+        overflow_height: 50 * 64,
+        ..Default::default()
+    })]));
+    let mut style = ComputedStyle::default();
+    style.display = crate::style_ir::Display::Flex;
+    style.flex_direction = crate::style_ir::FlexDirection::Column;
+    let projected = [3, 4, 3].map(|x| {
+        style.overflow = [x, 3];
+        row.extended_with_style(&style, None, &session.layout)
+            .unwrap()
+    });
+    assert_ne!(projected[0], projected[1]);
+    assert_eq!(projected[0], projected[2]);
+    assert_eq!(
+        projected.map(|e| e.horizontal_scroll()),
+        [true, false, true]
+    );
 }

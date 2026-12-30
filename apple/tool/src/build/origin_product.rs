@@ -83,11 +83,40 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             !(plan.system_spacing || plan.development),
             super::NO_SYSTEM_SPACING,
         ),
+        // A local collection samples its own clock. The account door opens
+        // each engine with the session clock, which also reads the languages.
+        (
+            plan.piece == "account-origin" && plan.localized,
+            "exact_wall_clock",
+        ),
+        (
+            plan.piece == "account-origin" && (plan.screen_turn || plan.glass_availability),
+            "exact_account_display",
+        ),
+        (plan.appkit_host && plan.development, "exact_names_issuers"),
         (plan.root_settings, "exact_root_settings"),
+        (plan.restoration_state, "exact_restoration_state"),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_invokers"),
     ]));
     flags
+}
+
+pub(super) fn account_actor(sources: &[String], sockets: bool, args: &mut Vec<String>) {
+    let sources = sources.join("\n");
+    args.extend([
+        "--features".into(),
+        if sockets {
+            "account-sockets"
+        } else {
+            "account-actor"
+        }
+        .into(),
+        "--config".into(),
+        format!("env.EXACT_DATA_ACTOR.value={sources:?}"),
+        "--config".into(),
+        "env.EXACT_DATA_ACTOR.force=true".into(),
+    ]);
 }
 
 pub(super) fn target_directory(
@@ -101,6 +130,16 @@ pub(super) fn target_directory(
     let mut directory =
         archive_directory(out, private.as_deref(), false, (selected.collection, timer));
     directory.as_mut_os_string().push(selected.colour_suffix());
+    if plan.app_socket {
+        directory.as_mut_os_string().push("-socket");
+    }
+    if !plan.data_actor.is_empty() {
+        let key =
+            exact_apple_stamp::host_manifest::sha256_hex(plan.data_actor.join("\n").as_bytes());
+        directory
+            .as_mut_os_string()
+            .push(format!("-actor-{}", &key[..12]));
+    }
     if !flags.is_empty() || plan.debug_info {
         // Each set of choices has a folder of its own, so a change of plan rebuilds nothing else.
         let choices = [
@@ -156,6 +195,9 @@ pub fn build_target_origin_archive_with_options(
         }
     }
     super::streams::archive(&plan.event_streams, &mut args, &mut flags);
+    if account && !plan.data_actor.is_empty() {
+        account_actor(&plan.data_actor, plan.app_socket, &mut args);
+    }
     if plan.account_windows {
         args.extend(strings(&["--features", "windows"]));
     }
@@ -220,25 +262,37 @@ pub(super) fn account_archive<'a>(
     hooks: &swift_hooks::SwiftHooks,
 ) -> delivery::AccountArchive<'a> {
     delivery::AccountArchive {
+        opening_display: hooks.owner.insets.opening_display,
+        app_socket: hooks.app_socket,
+        restoration_state: hooks.state_only_scene,
         catalogue,
         archive,
         origin,
         update_script: hooks.checks_script(),
         button_hints: hooks.button_hints,
+        pointer_titles: hooks.pointer_titles,
         access_options: hooks.access_options,
         list_rotors: hooks.list_rotors,
+        window_rotors: hooks.window_rotors,
+        route_motion: hooks.route_motion,
         accessibility_actions: hooks.accessibility_actions,
         access_focus: hooks.access_focus,
+        focus_pairs: hooks.focus_pairs,
         access_disabled: hooks.access_disabled,
         link_moves: hooks.link_moves,
         drag_results: hooks.drag_results,
         press_detail: hooks.press_detail,
+        hover_pointer: hooks.hover_pointer,
         pointer_events: hooks.pointer_events,
         pointer_samples: hooks.pointer_samples,
+        touch_facts: hooks.touch_facts,
         context_events: hooks.context_events,
         apple_backdrop: hooks.apple_backdrop,
         popover_side: hooks.popover_side,
         popover_anchor: hooks.popover_anchor,
+        popover_rect: hooks.popover_rect,
+        box_transforms: hooks.box_transforms,
+        list_transitions: hooks.list_transitions,
         background_layers: hooks.background_layers,
         live_options: hooks.live_options,
         search_tokens: hooks.owner.search_tokens,
@@ -269,6 +323,7 @@ pub(super) fn command(
         || selected.markdown_runs
         || selected.slider_limits
         || hooks.list_rotors
+        || hooks.route_motion
         || selected.keyboard_context
         || selected.suggestions
         || hooks.gestures
@@ -276,11 +331,12 @@ pub(super) fn command(
         || hooks.apple_backdrop
         || hooks.press_detail
         || hooks.context_events
+        || hooks.hover_pointer
         || hooks.pointer_events
         || hooks.access_focus;
     // Native controls also carry typography, including the line height for system gaps.
     let supported = (!needs_native || flags.contains(&"exact_native"))
-        && (!(selected.system_spacing || selected.text_language)
+        && (!(selected.system_spacing || selected.text_language || selected.text_line_ink)
             || flags.contains(&"exact_typography"));
     reject_if!(!supported || !matches!(piece, "shown" | "inputs") =>
         "The iOS collection host needs the shown or inputs archive, but this plan selects {catalogue}/{piece}.");
@@ -297,6 +353,9 @@ pub(super) fn command(
     }
     if catalogue != "rust" {
         directory.as_mut_os_string().push(format!("-{catalogue}"));
+    }
+    if hooks.app_modules {
+        directory.as_mut_os_string().push("-app-modules");
     }
     if hooks.gestures {
         directory.as_mut_os_string().push("-gestures");
@@ -322,23 +381,44 @@ pub(super) fn command(
             "-popover-anchor",
             "exact_popover_anchor",
         ),
+        (hooks.popover_rect, "-popover-rect", "exact_popover_rect"),
+        (
+            hooks.box_transforms,
+            "-box-transforms",
+            "exact_box_transforms",
+        ),
+        (
+            hooks.list_transitions,
+            "-list-transitions",
+            "exact_list_transitions",
+        ),
         (
             hooks.background_layers,
             "-background-layers",
             "exact_background_layers",
         ),
+        (hooks.hover_pointer, "-hover-pointer", "exact_hover_pointer"),
         (hooks.pointer_events, "-pointer", "exact_pointer_events"),
         (hooks.pointer_samples, "-samples", "exact_pointer_samples"),
+        (hooks.touch_facts, "-touch-facts", "exact_touch_facts"),
         (hooks.context_events, "-context", "exact_context_events"),
-        (hooks.button_hints, "-advisory", "exact_advisory"),
+        (
+            hooks.button_hints || hooks.pointer_titles,
+            "-advisory",
+            "exact_advisory",
+        ),
+        (hooks.pointer_titles, "-titles", "exact_pointer_titles"),
         (hooks.access_options, "-access", "exact_access_options"),
         (hooks.list_rotors, "-list-rotors", "exact_list_rotors"),
+        (hooks.window_rotors, "-window-rotors", "exact_window_rotors"),
+        (hooks.route_motion, "-route-motion", "exact_route_motion"),
         (
             hooks.accessibility_actions,
             "-access-actions",
             "exact_accessibility_actions",
         ),
         (hooks.access_focus, "-access-focus", "exact_access_focus"),
+        (hooks.focus_pairs, "-focus-pairs", "exact_focus_pairs"),
         (
             hooks.access_disabled,
             "-access-disabled",
@@ -350,11 +430,20 @@ pub(super) fn command(
             "exact_button_subtitles",
         ),
         (selected.root_settings, "-settings", "exact_root_settings"),
+        (
+            hooks.state_only_scene,
+            "-restore",
+            "exact_restoration_state",
+        ),
         (selected.localized, "-localized", "exact_localized"),
         (selected.text_language, "-language", "exact_text_language"),
         (selected.box_edges, "-box-edges", "exact_box_edges"),
         (selected.scroll_clip, "-scroll-clip", "exact_scroll_clip"),
+        (selected.hover_look, "-hover-look", "exact_hover_look"),
+        (selected.focus_look, "-focus-look", "exact_focus_look"),
         (selected.scroll_zoom, "-scroll-zoom", "exact_scroll_zoom"),
+        (selected.image_fade, "-image-fade", "exact_image_fade"),
+        (selected.text_line_ink, "-line-ink", "exact_text_line_ink"),
         (selected.inset_clip, "-inset-clip", "exact_inset_clip"),
         (
             selected.text_size_limit,
@@ -383,6 +472,11 @@ pub(super) fn command(
             "exact_shared_labels",
         ),
         (selected.list_pins, "-list-pins", "exact_list_pins"),
+        (
+            selected.update_refusals,
+            "-refusals",
+            "exact_update_refusals",
+        ),
         (selected.bundle_version, "-version", "exact_bundle_version"),
         (
             selected.list_selection,
@@ -408,6 +502,9 @@ pub(super) fn command(
         args.extend(strings(&["--features", "startup-probe"]));
     }
     args.extend(strings(selected.collection.features()));
+    if hooks.app_modules {
+        args.extend(strings(&["--features", "app-modules"]));
+    }
     if hooks.clock {
         args.extend(strings(&["--features", "timer"]));
     }

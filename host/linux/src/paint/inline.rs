@@ -33,6 +33,17 @@ impl Run {
         false
     }
 
+    /// Whether the run is in a link.
+    #[cfg(feature = "drawn-elsewhere")]
+    pub fn is_link(&self, view: &View<'_>) -> bool {
+        let link = |&owner: &u32| {
+            let meta = view.companion.node(owner);
+            meta.is_some_and(|m| m.href.is_some())
+        };
+        let hits = self.hits.as_ref();
+        hits.is_some_and(|hits| hits.owners.iter().any(link))
+    }
+
     /// One untrimmed fragment in layout coordinates, before clipping.
     pub fn record_hit(&self, area: Rect) {
         #[cfg(feature = "text-links")]
@@ -159,12 +170,10 @@ impl Paragraph {
             let decoration = self.decoration;
             self.decoration |= meta.map_or(0, |m| m.text_decoration_line);
             let (change, paint) = sample(id);
-            #[cfg(feature = "frames")]
-            let alpha = change.alpha(alpha, from.alpha, &node, meta);
-            if let Some(p) = paint {
-                let color = change
-                    .background
-                    .unwrap_or_else(|| palette.resolve(view.snapshot, id, *p).background_light);
+            #[cfg(feature = "motion")]
+            let alpha = change.alpha(palette, alpha, from.alpha, &node, meta);
+            let resting = || Some(palette.resolve(view.snapshot, id, *paint?).background_light);
+            if let Some(color) = change.background.or_else(resting) {
                 let fill = faded(color, alpha);
                 if fill & 255 != 0 {
                     self.backgrounds.push(fill);

@@ -1,10 +1,8 @@
 #![forbid(unsafe_code)]
 #[path = "block_and_ifc/clearance.rs"]
 mod clearance;
-mod common;
-#[path = "common/uncached.rs"]
-mod uncached;
-use common::*;
+use crate::common::*;
+use crate::uncached;
 use exact_layout::*;
 
 #[test]

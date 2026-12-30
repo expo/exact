@@ -1,6 +1,7 @@
 //! A program compiled for one host, without the arms that `exactPage().platform` never shows there
 //! (LLP 1258.003 D4). `cli/tests/table/platform.rs` has the hosts' own findings.
 
+use crate::folder::Folder;
 use exact_plan::Plan;
 
 const APP: &str = "app App uses [http(\"https://one.example\"), http(\"https://two.example\")]
@@ -57,8 +58,7 @@ component App:
 
 #[test]
 fn an_admission_reuses_only_the_program_that_was_just_checked() {
-    let dir = std::env::temp_dir().join(format!("exact-platform-arms-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, APP).unwrap();
     let manifest = r#"{"app":{"id":"org.example.arms","name":"Arms"},"env":["TEST_API_BASE"]}"#;
@@ -66,7 +66,7 @@ fn an_admission_reuses_only_the_program_that_was_just_checked() {
     let api = |origin: &str| std::fs::write(dir.join(".env"), format!("TEST_API_BASE={origin}"));
     api("https://one.example").unwrap();
     let mut session = contract::CompileSession::new();
-    let mut admit = |session: &mut contract::CompileSession| match session.check_target(
+    let admit = |session: &mut contract::CompileSession| match session.check_target(
         &path,
         Some("ios"),
         &mut Default::default(),
@@ -100,14 +100,13 @@ fn an_admission_reuses_only_the_program_that_was_just_checked() {
     );
     session.set_contract_overlay(&path, faulty);
     assert_eq!(admit(&mut session).unwrap_err(), "type-unknown-name");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// The arm that is left out has the only write that settles the type of `chosen`. The whole program
 /// settles it only with the app's texts, which `t` needs.
 #[test]
 fn a_verified_program_takes_its_types_from_an_arm_left_out_of_a_localized_app() {
-    let dir = std::env::temp_dir().join(format!("exact-verified-arms-{}", std::process::id()));
+    let dir = Folder::new();
     std::fs::create_dir_all(dir.join("strings")).unwrap();
     let entry = dir.join("app.contract");
     let source = r#"type Page = { platform: string }
@@ -135,5 +134,42 @@ component App:
         matches!(chosen, contract_syntax::Expr::Typed(_, ty, _) if ty.to_string() == "option<string>"),
         "{chosen:?}"
     );
-    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_helper_selects_only_for_a_known_device() {
+    let dir = Folder::new();
+    std::fs::write(
+        dir.join("helpers.contract"),
+        r#"type Page = { platform: string }
+fn web(p: Page) -> bool = p.platform == "web"
+fn onWeb(p: Page) -> bool = web(p)
+"#,
+    )
+    .unwrap();
+    let source = r#"use Page, onWeb as isWeb from "./helpers.contract"
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if isWeb(page):
+        text "Web"
+      else:
+        text "Other"
+"#;
+    let path = dir.join("app.contract");
+    let mut session = contract::CompileSession::new();
+    std::fs::write(&path, source).unwrap();
+    for (target, expected) in [("ios", "Other"), ("web", "Web")] {
+        let contract::PortCompiled::Ordinary(plan, _) = session
+            .check_target(&path, Some(target), &mut Default::default())
+            .unwrap()
+        else {
+            panic!("expected an ordinary plan")
+        };
+        assert_eq!(texts(&plan), [expected]);
+    }
+    std::fs::write(&path, source.replace("isWeb(page)", "onWeb(page)")).unwrap();
+    let error = contract::compile_path(&path).unwrap_err();
+    assert_eq!(error.id, "contract-use-missing", "{error}");
 }

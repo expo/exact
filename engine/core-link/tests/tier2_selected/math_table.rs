@@ -1,4 +1,69 @@
-//! The generated math table against the values the engine resolves.
+//! CSS math on dynamic drivers and in generated products.
+
+#[test]
+fn ios_tier2_resolves_live_widths_and_refuses_unreadable_operands() {
+    use exact_core::layout_seam::{Constraints, SessionInputs};
+    use exact_core_plan::{boot_selected, ActionError, Links, Session, StyleColumn, StyleUnit};
+    use exact_plan::{ActionsId, Value};
+    use std::{cell::RefCell, rc::Rc};
+
+    let plan = contract::compile(
+        r#"component App:
+  state size = "min(120px, 50vw)"
+  action change(next: string):
+    size = next
+  view:
+    column:
+      text "Balanced headline" text-wrap="balance" width=size testId="headline"
+"#,
+    )
+    .unwrap();
+    assert!(exact_core_link::needs_tier2_text(&plan));
+    const IOS: Links = exact_core_link::apple_window(false, false);
+    let boot = |mut links: Links| {
+        links.layout = Some(|| {
+            let shaper = Rc::new(RefCell::new(exact_layout::DeterministicShaper::default()));
+            exact_core_layout::driver_all_with_inline(shaper)
+        });
+        let column = exact_kernel_style::style::relative::column_index(StyleColumn::Ios);
+        let inputs = SessionInputs::with_column(1, column).unwrap();
+        let space = Constraints::new(360 * 64, 640 * 64);
+        boot_selected(&plan, inputs, space, "/", 0., links)
+    };
+    let mut session = boot(IOS).unwrap();
+    let id = session.target("headline").unwrap();
+    let width = |s: &Session| s.core().layout_output(id).unwrap().rect.width;
+    let change = |s: &mut Session, value: &str| s.action(ActionsId(0), &[Value::str(value)]);
+
+    assert!(session.core().glyph_lines(id).is_some());
+    assert_eq!(width(&session), 120 * 64);
+    change(&mut session, "-1px").unwrap();
+    assert_eq!(width(&session), 360 * 64);
+    assert!(matches!(session.journal(), [note] if note.contains("invalid width")));
+    change(&mut session, "calc(50vw - 8px)").unwrap();
+    assert_eq!(width(&session), 172 * 64);
+
+    let bad = change(&mut session, "NaN%");
+    let Err(ActionError::MalformedStyle { binding }) = bad else {
+        panic!("expected a refused width, got {bad:?}");
+    };
+    assert_eq!(width(&session), 172 * 64);
+
+    const NO_MATH: StyleUnit = StyleUnit {
+        math: None,
+        ..*IOS.styles.unwrap()
+    };
+    let mut unlinked = IOS;
+    unlinked.styles = Some(&NO_MATH);
+    let failure = boot(unlinked)
+        .err()
+        .expect("missing resolver must refuse boot");
+    assert_eq!(failure, exact_core_plan::style_refusal(&plan, binding));
+    assert!(
+        failure.contains("`width`") && failure.contains("headline"),
+        "{failure}"
+    );
+}
 
 #[test]
 fn generated_math_table_matches_dynamic_resolve_for_regions_segments_and_arms_insets() {
@@ -87,12 +152,7 @@ fn generated_math_table_matches_dynamic_resolve_for_regions_segments_and_arms_in
             viewport: [951.0, 669.0],
             regions: LayoutRegions::none(),
             fold: ViewportFold::continuous(),
-            keyboard_height: 0.0,
-            keyboard_gap: 0.0,
-            window_content: None,
-            screen: None,
-            titlebar_area: None,
-            display_corner: None,
+            ..Default::default()
         },
         // 2x1 folded duo with fractional segments and explicit regions.
         LayoutEnv {
@@ -100,12 +160,7 @@ fn generated_math_table_matches_dynamic_resolve_for_regions_segments_and_arms_in
             viewport: [951.0, 669.0],
             regions: present_regions,
             fold: duo_fold,
-            keyboard_height: 0.0,
-            keyboard_gap: 0.0,
-            window_content: None,
-            screen: None,
-            titlebar_area: None,
-            display_corner: None,
+            ..Default::default()
         },
     ];
 

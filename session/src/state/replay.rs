@@ -121,6 +121,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         // Mounts are cited by the rebuilt plan's sites and uses, which a source change renumbers.
         self.mounts = mounts;
         self.shown = Self::scene_of(&self.engine);
+        if let Some(queue) = &mut self.reminders {
+            queue.reopen(n);
+        }
         self.journal.truncate(n);
         self.between.truncate(cursor);
         self.between_cache.set(None);
@@ -179,6 +182,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             while b_idx < cursor && self.between[b_idx].0 == i {
                 let record = &self.between[b_idx].1;
                 b_idx += 1;
+                if matches!(record, Between::Reread | Between::RereadAccount) {
+                    match record {
+                        Between::Reread => engine.reread(),
+                        _ => engine.reread_account(),
+                    };
+                    books.take(&mut engine, None, None);
+                    continue;
+                }
                 let Some(op) = record.call() else {
                     if engine.finish_journal_replay() {
                         (taken, applied) = (None, None);
@@ -197,6 +208,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                                 h.generation,
                             ));
                         }
+                    }
+                    Op::TestMidi(action) => {
+                        // One that was refused is refused again, after the same effects.
+                        let _ = engine.test_midi(action);
                     }
                     Op::TestPreference { name, value } => {
                         let verdict = engine.test_preference(name, value);

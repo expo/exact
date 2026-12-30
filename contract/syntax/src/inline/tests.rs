@@ -30,7 +30,9 @@ component Label
     .unwrap();
     let compiled = ["Card".into(), "Label".into()].into();
     for retained in [None, Some(false), Some(true)] {
-        let keep = |name: &str, _, popover| name == "Card" || retained == Some(popover);
+        let keep = |name: &str, _, popover, _: &[super::Instance], _| {
+            name == "Card" || retained == Some(popover)
+        };
         let (_, bodies, errors) = super::expand_selective_sites(
             &file,
             &compiled,
@@ -48,6 +50,77 @@ component Label
             .collect();
         assert_eq!(calls, [retained == Some(false), retained == Some(true)]);
     }
+}
+
+#[test]
+fn call_chain_interner_distinguishes_distinct_ancestries_and_matches_across_reordered_interners() {
+    let s_a = Span::point(10, 5);
+    let s_b = Span::point(20, 5);
+    let s_inner = Span::point(30, 7);
+
+    let mut i1 = super::CallChainInterner::new();
+    let a1 = i1.intern(super::CallChainInterner::ROOT, s_a);
+    let a_in1 = i1.intern(a1, s_inner);
+    let b1 = i1.intern(super::CallChainInterner::ROOT, s_b);
+    let b_in1 = i1.intern(b1, s_inner);
+    assert_ne!(
+        a_in1, b_in1,
+        "distinct parents with same inner span get distinct IDs"
+    );
+    assert!(!i1.same_chain(a_in1, &i1, b_in1));
+
+    // Second interner inserts in reverse order so numeric IDs swap, yet same_chain is exact.
+    let mut i2 = super::CallChainInterner::new();
+    let b2 = i2.intern(super::CallChainInterner::ROOT, s_b);
+    let b_in2 = i2.intern(b2, s_inner);
+    let a2 = i2.intern(super::CallChainInterner::ROOT, s_a);
+    let a_in2 = i2.intern(a2, s_inner);
+    assert_ne!(
+        a_in1, a_in2,
+        "numeric IDs differ when interned in opposite order"
+    );
+    assert!(i1.same_chain(a_in1, &i2, a_in2));
+    assert!(i1.same_chain(b_in1, &i2, b_in2));
+    assert!(!i1.same_chain(a_in1, &i2, b_in2));
+
+    // lookup_instance / matches_instance verify exact ancestry against Instance tables.
+    let instances = vec![
+        super::Instance {
+            component: "App".into(),
+            parent: None,
+            call: Span::point(1, 1),
+            span: None,
+        },
+        super::Instance {
+            component: "Outer".into(),
+            parent: Some(0),
+            call: s_a,
+            span: None,
+        },
+        super::Instance {
+            component: "Inner".into(),
+            parent: Some(1),
+            call: s_inner,
+            span: None,
+        },
+        super::Instance {
+            component: "Outer".into(),
+            parent: Some(0),
+            call: s_b,
+            span: None,
+        },
+        super::Instance {
+            component: "Inner".into(),
+            parent: Some(3),
+            call: s_inner,
+            span: None,
+        },
+    ];
+    assert_eq!(i1.lookup_instance(&instances, 2), Some(a_in1));
+    assert_eq!(i1.lookup_instance(&instances, 4), Some(b_in1));
+    assert_eq!(i2.lookup_instance(&instances, 2), Some(a_in2));
+    assert!(i1.matches_instance(a_in1, &instances, 2));
+    assert!(!i1.matches_instance(a_in1, &instances, 4));
 }
 
 #[test]
@@ -837,11 +910,11 @@ fn an_oversized_dispatcher_is_explained_before_any_body_is_copied() {
     let mut src = String::from("component App\n  state n = 0\n  action move(by: number)\n");
     src += &"    n = by\n".repeat(61);
     src += "  action run(k: string)\n";
-    for i in 1..=20 {
+    for i in 1..=300 {
         src += &format!("    if k == \"c{i}\"\n      move({i})\n");
     }
     src += "  view\n    column keydown=run\n      text `${n}`\n";
-    let overlapping = src.replace("\"c20\"", "\"c1\"");
+    let overlapping = src.replace("\"c300\"", "\"c1\"");
     for (source, dispatcher) in [(&src, true), (&overlapping, false)] {
         let file = crate::parse(source).unwrap();
         let (out, errors) = super::calls::expand_file(&file);
@@ -852,10 +925,10 @@ fn an_oversized_dispatcher_is_explained_before_any_body_is_copied() {
         assert_eq!(error.id, "syntax-call-size");
         assert_eq!(
             source.lines().nth(error.span.line as usize - 1),
-            Some("      move(17)")
+            Some("      move(259)")
         );
-        assert!(error.message.contains("1260 statements"), "{error:?}");
-        assert!(error.message.contains("20 calls to `move`"), "{error:?}");
+        assert!(error.message.contains("18900 statements"), "{error:?}");
+        assert!(error.message.contains("300 calls to `move`"), "{error:?}");
         assert_eq!(error.message.contains("`match`"), dispatcher, "{error:?}");
     }
 }
@@ -1001,6 +1074,18 @@ component Pair:
 }
 
 #[test]
+fn a_nested_repeat_explains_the_exhausted_expansion_budget() {
+    let source = format!(
+        "component App\n  state n = 0\n  action run\n{}    all()\n  action all\n{}  action leaf\n{}  view\n    button press=run\n      text \"go\"\n",
+        "    n = 0\n".repeat(1200),
+        "    leaf()\n".repeat(250),
+        "    n = 1\n".repeat(61),
+    );
+    let (_, errors) = super::calls::expand_file(&crate::parse(&source).unwrap());
+    assert_eq!(errors[0].message, "`run` expands to 16701 statements. The limit is 16384. On `run` → `all`, the 250 calls to `leaf` add 61 statements each.");
+}
+
+#[test]
 fn nested_calls_explain_the_exhausted_action_budget() {
     fn refusal(pad: usize, calls: &str, helper: &str) -> String {
         let padding = "    n = 0\n".repeat(pad);
@@ -1018,11 +1103,9 @@ fn nested_calls_explain_the_exhausted_action_budget() {
 "#
         );
         let file = crate::parse(&source).unwrap();
-        let (out, errors) = super::calls::expand_file(&file);
-        assert!(matches!(out, std::borrow::Cow::Borrowed(_)));
-        let [error] = errors.as_slice() else {
-            panic!("{errors:?}");
-        };
+        let (out, mut errors) = super::calls::expand_file(&file);
+        let held = || super::calls::oversized(&out.components[0].actions, 0, |_| false);
+        let error = errors.pop().or_else(held).unwrap();
         assert_eq!(error.id, "syntax-call-size");
         assert_eq!(
             source.lines().nth(error.span.line as usize - 1),
@@ -1208,6 +1291,8 @@ fn a_constant_condition_leaves_only_its_taken_arm() {
         ("name == \"cart\"", 1),
         ("name != \"cart\"", 0),
         ("!(name == \"cart\")", 0),
+        ("name == \"cart\" && name == \"search\"", 0),
+        ("name == \"search\" || name == \"cart\"", 1),
     ] {
         let source = format!(
             "component App\n  view\n    Label(name=\"cart\")\ncomponent Label(name: enum<\"cart\", \"search\">)\n  view\n    column\n      if {condition}:\n        Box()\ncomponent Box\n  state wide = 4\n  view\n    column width=wide\n"
@@ -1293,6 +1378,11 @@ type P = {
         ),
         ("derived value", true, "  view\n    column\n      if true\n        Doubled(n=2)\n"),
         (
+            "live operand",
+            false,
+            "  state busy = false\n  view\n    column\n      if true || busy\n        Box()\n",
+        ),
+        (
             "state from a value, beside a request",
             false,
             "  view\n    column\n      if true\n        Starts(n=2)\n",
@@ -1336,5 +1426,75 @@ type P = {
             pruned
         };
         assert_eq!(expand(false) != expand(true), folds, "{place}");
+    }
+}
+
+#[test]
+fn only_unit_variants_decide_a_callers_arms() {
+    let file = crate::parse(
+        r#"enum Side = Left | Right | Panel(label: string)
+component App
+  state live: Side = Side.Left
+  view
+    column
+      Card(side=Side.Left)
+      Card(side=Side.Right)
+      Card(side=live)
+      Card(side=Side.Panel("left"))
+component Card(side: Side)
+  view
+    if side != Side.Left
+      text "other"
+    else
+      text "left"
+"#,
+    )
+    .unwrap();
+    let checked = super::expand(&file).unwrap();
+    let arms = |expanded: &super::Expanded| {
+        crate::Node::walk(&expanded.root.view)
+            .filter_map(|node| match node {
+                crate::Node::When {
+                    then, otherwise, ..
+                } => Some((then.len(), otherwise.len())),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(arms(&checked), [(1, 1); 4]);
+    let (pruned, errors) = super::expand_pruned(&file, true, &checked);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(arms(&pruned), [(0, 1), (1, 0), (1, 1), (1, 1)]);
+}
+
+#[test]
+fn repeated_uses_place_reads_before_substituting_each_argument() {
+    let source = r#"component App
+  state n = 3
+  state items = [1, 2]
+  view
+    column
+      Counted(left=range(n), right=items)
+      Counted(left=range(n + 1), right=items)
+      Counted(left=items, right=range(n + 2))
+component Counted(left: number[], right: number[])
+  view
+    text `${left.length + left.length}/${right.length + right.length}`
+"#;
+    let view = super::inline(&crate::parse(source).unwrap()).unwrap();
+    let calls: Vec<_> = crate::Node::walk(&view)
+        .flat_map(crate::Node::exprs)
+        .flat_map(Expr::walk)
+        .filter_map(|e| match e {
+            Expr::Call(f, args, _) if f == "range" => Some(&args[0]),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls.len(), 3);
+    assert!(matches!(calls[0], Expr::Ident(name, _) if name == "n"));
+    for (i, arg) in calls.iter().enumerate().skip(1) {
+        assert!(
+            matches!(arg, Expr::Binary(_, _, b, _) if matches!(**b, Expr::Number(n, _) if n == i as f64))
+        );
     }
 }

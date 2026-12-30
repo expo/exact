@@ -37,7 +37,12 @@ pub struct Scratch(pub PathBuf);
 
 impl Scratch {
     pub fn new(name: &str) -> Scratch {
-        let dir = PathBuf::from(format!("/tmp/exs-{name}-{}", std::process::id()));
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let dir = PathBuf::from(format!(
+            "/tmp/exs-{name}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Scratch(dir)
@@ -759,6 +764,10 @@ impl exact_session::Carries for Stub {
 
     fn test_preference(&mut self, name: &str, value: &str) -> Verdict {
         self.0.test_preference(name, value)
+    }
+
+    fn reread(&mut self) -> bool {
+        self.0.reread()
     }
 
     fn test_viewport(&mut self, sample: exact_engine_api::ViewportSample) -> Verdict {

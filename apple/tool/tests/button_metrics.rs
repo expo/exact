@@ -31,20 +31,70 @@ fn button_metrics_match_independent_controls_before_mount() {
         metrics.replace(create, &format!("Probe.didCapture()\n    {create}")),
     )
     .unwrap();
+    let configuration = tmp.path().join("Configurations.swift");
+    let mut factories = String::new();
+    for source in [
+        "swift/DatePicker.swift",
+        "swift/Select.swift",
+        "checkbox/Checkbox.swift",
+    ] {
+        let source = std::fs::read_to_string(apple.join(source)).unwrap();
+        factories += source.split_once("///").unwrap().0;
+    }
+    std::fs::write(&configuration, factories).unwrap();
+    // The pickers of the main thread share the formatters of `PickerValue`.
+    let value = std::fs::read_to_string(apple.join("scene/PickerValue.swift")).unwrap();
+    let start = "    self.kind = kind\n";
+    assert_eq!(value.matches(start).count(), 1);
+    let picker = tmp.path().join("PickerValue.swift");
+    std::fs::write(
+        &picker,
+        value.replace(
+            start,
+            &format!("    precondition(Thread.isMainThread)\n{start}"),
+        ),
+    )
+    .unwrap();
     let mut sources = Vec::new();
-    let mut registry = String::new();
-    exact_apple_tool::build::button_metrics::emit_snapshots(
-        &[1, 4, 7].into(),
-        &mut sources,
-        &mut registry,
+    let mut registry = String::from("import UIKit\n");
+    let mut contract = String::from(
+        r#"component App:
+  view:
+    column:
+      select aria-label="Choice" -exact-max-text-size="large":
+        option "Alpha"
+        option "العربية"
+        option "Größe"
+        option "Français"
+      input type="checkbox" aria-label="Agree" -exact-max-text-size="x-small"
+      input type="date" aria-label="Day" -exact-max-text-size="xxx-large"
+      input type="date" aria-label="Arabic" lang="ar"
+      input type="date" aria-label="German" lang="de"
+      input type="date" aria-label="French" lang="fr"
+"#,
     );
+    for size in ["mini", "small", "regular", "large"] {
+        contract += &format!(
+            r#"      select aria-label="Size" -exact-control-size="{size}":
+        option "Alpha"
+        option "العربية"
+        option "Größe"
+        option "Français"
+"#
+        );
+    }
+    let plan = contract::compile(&contract).unwrap();
+    exact_apple_tool::build::button_metrics::emit_snapshots(&plan, &mut sources, &mut registry);
+    use exact_core::layout_seam::{CHECKBOX_FACE, SELECT_FACE, SELECT_RTL_FACE};
+    registry += &format!("let checkboxKey: UInt32 = {CHECKBOX_FACE}\nlet popupKeys: [UInt32] = [{SELECT_FACE}, {SELECT_RTL_FACE}]\n");
     for (name, limit) in [("reader", 0), ("extraSmall", 1), ("large", 4), ("xxxl", 7)] {
         let size = exact_core::layout_seam::measured_button_size(3, limit);
         registry += &format!("let {name}Key: UInt32 = {size}\n");
     }
     let links = tmp.path().join("Links.swift");
     std::fs::write(&links, registry).unwrap();
-    let compiled = Command::new("xcrun")
+    let mut swift = Command::new("xcrun");
+    swift
         .args([
             "--sdk",
             "iphonesimulator",
@@ -57,12 +107,39 @@ fn button_metrics_match_independent_controls_before_mount() {
             "-target",
             &format!("{arch}-apple-ios26.0-simulator"),
         ])
-        .arg(links)
-        .args(sources)
+        .arg(configuration)
         .arg(apple.join("glass/ButtonConfiguration.swift"))
-        .arg(apple.join("glass/ButtonEnvironment.swift"))
         .arg(apple.join("text-size/TextSizeCategory.swift"))
-        .arg(apple.join("tool/tests/buttons/Startup.swift"))
+        .arg(apple.join("tool/tests/buttons/Startup.swift"));
+    let resident = tmp.path().join("Resident");
+    let environment = tmp.path().join("ButtonEnvironment.swift");
+    let source = std::fs::read_to_string(apple.join("glass/ButtonEnvironment.swift")).unwrap();
+    let observe = "environment.observer = NotificationCenter.default.addObserver";
+    std::fs::write(
+        &environment,
+        source.replace(observe, &format!("view.observers += 1\n      {observe}")),
+    )
+    .unwrap();
+    let mut command = Command::new(swift.get_program());
+    let built = command
+        .args(swift.get_args())
+        .arg(&environment)
+        .arg(apple.join("glass/ButtonMetrics.swift"))
+        .arg(apple.join("glass/DateMetrics.swift"))
+        .arg(apple.join("glass/SessionDates.swift"))
+        .arg(apple.join("glass/ButtonTextSizes.swift"))
+        .arg(apple.join("tool/tests/buttons/Resident.swift"))
+        .arg("-o")
+        .arg(&resident)
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let compiled = swift
+        .arg(links)
+        .arg(picker)
+        .arg(apple.join("tool/tests/buttons/Dates.swift"))
+        .args(sources)
+        .arg(apple.join("glass/ButtonEnvironment.swift"))
         .arg(instrumented)
         .arg(apple.join("tool/tests/buttons/Probe.swift"))
         .arg("-o")
@@ -82,13 +159,33 @@ fn button_metrics_match_independent_controls_before_mount() {
             owned.id.clone()
         }
     };
+    let result = simctl_output(
+        &["spawn", &id, resident.to_str().unwrap()],
+        Duration::from_secs(30),
+    )
+    .unwrap();
+    assert!(
+        result.status.success()
+            && String::from_utf8_lossy(&result.stdout).contains("Resident dates passed"),
+        "{result:?}"
+    );
+    // A category that a view does not specify is the system's, which differs here from the default.
+    let resize = |size| {
+        let ui = ["ui", &id, "content_size", size];
+        simctl_output(&ui, Duration::from_secs(30)).unwrap();
+    };
+    resize("accessibility-extra-large");
     // The 18,468 comparisons need about 20 s of processor time in a simulator that has just started.
     let command = ["spawn", &id, binary.to_str().unwrap()];
     let result = simctl_output(&command, Duration::from_secs(180)).unwrap();
+    resize("large");
     let text = String::from_utf8_lossy(&result.stdout);
     println!("{text}");
     assert!(
-        result.status.success() && text.contains("BUTTON_METRICS_PASSED 18468"),
+        result.status.success()
+            && text.contains("DATE_METRICS_PASSED 312")
+            && text.contains("FORM_METRICS_PASSED 624")
+            && text.contains("BUTTON_METRICS_PASSED 18468"),
         "{text}\n{}",
         String::from_utf8_lossy(&result.stderr)
     );

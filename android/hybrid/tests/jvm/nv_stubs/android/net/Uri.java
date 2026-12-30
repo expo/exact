@@ -9,7 +9,10 @@ public class Uri implements android.os.Parcelable {
     public static String encode(String text) {
         return java.net.URLEncoder.encode(text, java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20");
     }
-    public Uri normalizeScheme() { return this; }
+    public Uri normalizeScheme() {
+        String scheme = getScheme();
+        return scheme == null ? this : parse(scheme.toLowerCase(java.util.Locale.ROOT) + text.substring(scheme.length()));
+    }
 
     private final java.net.URI uri;
 

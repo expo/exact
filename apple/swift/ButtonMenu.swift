@@ -316,7 +316,7 @@ func buttonMenuElements(_ host: SessionView?, _ button: UIControl?) -> [UIMenuEl
 }
 
 @MainActor
-private func menuItemLabels(_ snapshot: Snapshot, _ child: UInt32) -> (String, String?, String) {
+func menuItemLabels(_ snapshot: Snapshot, _ child: UInt32) -> (String, String?, String) {
   let name = menuTitle(snapshot, child)
   let labels = menuLabels(snapshot, child, fallback: name) { menuHidden(snapshot, $0) }
   return (labels.title, labels.subtitle, name)
@@ -340,7 +340,7 @@ func menuHidden(_ scene: Snapshot, _ id: UInt32) -> Bool {
 
 /// The rows of a menu. No row starts a section, which has a title in a `role="group"`.
 @MainActor
-private func menuRows(_ scene: Snapshot, _ parent: UInt32)
+func menuRows(_ scene: Snapshot, _ parent: UInt32)
   -> [(row: UInt32?, parent: UInt32, title: String)]
 {
   scene.children(parent).flatMap { child -> [(row: UInt32?, parent: UInt32, title: String)] in
@@ -364,7 +364,9 @@ func menuElements(
   allowsGroup: Bool = true, pop: MenuSelection? = nil,
   valid: @escaping @MainActor (Snapshot) -> Bool
 ) -> [UIMenuElement] {
-  var sections: [(title: String, palette: Bool, items: [UIMenuElement])] = [("", false, [])]
+  var sections: [(title: String, palette: Bool, submenu: Bool, items: [UIMenuElement])] = [
+    ("", false, false, [])
+  ]
   for (child, parent, title) in menuRows(snapshot, menu.node) {
     guard let child else {
       let group: ExactSceneAuthored? = snapshot.row(parent, .authored)
@@ -375,7 +377,13 @@ func menuElements(
           menuHidden(snapshot, $0) || snapshot.role($0) == .menuitemradio
             || snapshot.node($0)?.kind == SceneKind.text.rawValue
         }
-      sections.append((title, radios, []))
+      let commands =
+        horizontal && !menuTitle(snapshot, parent).isEmpty
+        && snapshot.children(parent).allSatisfy {
+          menuHidden(snapshot, $0)
+            || (snapshot.role($0) != .menuitemradio && snapshot.role($0) != .menuitemcheckbox)
+        }
+      sections.append((title, radios, commands, []))
       continue
     }
     func menuState(_ scene: Snapshot) -> UInt32 {
@@ -478,7 +486,7 @@ func menuElements(
     sections[sections.count - 1].items.append(action)
   }
   let nonEmpty = sections.filter { !$0.items.isEmpty }.map { section in
-    var options: UIMenu.Options = .displayInline
+    var options: UIMenu.Options = section.submenu ? [] : .displayInline
     if #available(iOS 17, *), section.palette, section.items.count >= 2,
       section.items.allSatisfy({ $0 is UIAction && $0.image != nil && !$0.title.isEmpty })
     {
