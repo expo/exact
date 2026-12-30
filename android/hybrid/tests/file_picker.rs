@@ -8,6 +8,7 @@ use exact_engine_api::{SafeAreaInsets, DEFAULT_VIEWPORT};
 
 const APP: &str = r#"component App
   state log = ""
+  state kinds = ".epub,image/*"
   state many = true
   state shown = true
   action choose
@@ -22,6 +23,8 @@ const APP: &str = r#"component App
     log = log + " cancelled"
   action failed(message: string)
     log = log + " " + message
+  action filter
+    kinds = "bad, text/*, .csv, text/csv"
   action single
     many = false
   action remove
@@ -30,10 +33,11 @@ const APP: &str = r#"component App
     column
       button "Import" press=choose testId="choose"
       button "Day" press=pickDay testId="pick-day"
+      button "Filter" press=filter testId="filter"
       button "Single" press=single testId="single"
       button "Remove" press=remove testId="remove"
       if shown
-        input type="file" id="docs" accept=".epub,image/*" multiple=many input=live change=receive cancel=stopped error=failed display="none" aria-label="Documents" testId="docs"
+        input type="file" id="docs" accept=kinds multiple=many input=live change=receive cancel=stopped error=failed display="none" aria-label="Documents" testId="docs"
       input type="file" change=receive aria-label="Any" testId="any"
       input type="date" id="day" aria-label="Day" testId="day"
       text log testId="log"
@@ -98,6 +102,9 @@ fn a_file_input_opens_from_an_action_and_its_mount_hears_the_answer() {
     let input = &mirror.nodes[&docs];
     assert_eq!(input.file.unwrap() & 32, 0, "one file");
     assert_eq!(input.text, ".epub,image/*", "the record is whole");
+
+    press(&mut session, &mut mirror, "filter");
+    assert_eq!(mirror.nodes[&docs].text, ".csv,text/csv");
 
     // The host queues both events against the scene that it shows.
     let files = "app:/tmp/picked/a/0-one.epub\0one.epub\0application/epub+zip\03\0app:/tmp/picked/a/1-one.epub\0one.epub\0image/png\04";

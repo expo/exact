@@ -223,6 +223,30 @@ fn macos_reports_the_end_of_a_reveal_only_in_a_standalone_app() {
     assert!(!refused(&source(""), true));
 }
 
+#[test]
+fn a_strip_needs_the_appkit_placement_consumer() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = contract::compile(
+        r#"component App:
+  state w = 100
+  view:
+    list virtualized=true display="flex" height=(w * 1.3) gap=14 estimated-item-width=w:
+      for i in range(1000) key=i:
+        text `${i}` width=w
+"#,
+    )
+    .unwrap();
+    let shared = admit_plan(&plan, dir.path(), true).unwrap_err();
+    assert!(
+        shared
+            .iter()
+            .any(|r| r.key.as_deref() == Some("list.window-axis")
+                && r.message.contains("estimated-item-width")),
+        "{shared:?}"
+    );
+    admit_plan(&plan, dir.path(), false).unwrap();
+}
+
 /// A standalone AppKit product links the placement consumer and admits a list that opens at
 /// its end; a shared host has no consumer and refuses it. Following needs no consumer
 /// (LLP 1172.002.001).

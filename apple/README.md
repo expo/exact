@@ -270,6 +270,14 @@ a missing back item, a wrong title, reversed stack order and an extra controller
 after a pop.
 The successful `wrong-base` run uses the ordinary refusal/recovery path.
 
+To check bar clearance on the iOS simulator, run
+`cargo test -p exact-apple-tool --test s1_fold_host -- --nocapture --test-threads=1`.
+In `ShortPages.swift`, a 64-point bar appears over pages with 120 and 800 points
+of content. On both pages, `contentOffset.y` must equal `-adjustedContentInset.top`
+before and after the fitted sheet mounts. `S1_FOLD_HOST_SIM_PASSED` covers the
+unmodified host. Wait for the test result to confirm that each seeded fault
+failed at the expected check.
+
 `cargo test -p exact-apple-tool --test simulator -- --ignored applier_fixtures`
 runs the named boundary cases and actual renderer, input and Back mutations.
 Both outlet pop mutations reach their completion assertions. Each submitted name

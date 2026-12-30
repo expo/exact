@@ -67,6 +67,7 @@ fn seeded_only_confined_bytecode_admits_computed_keys() {
             req.expected_sources,
             true,
             &env,
+            |_| false,
         ),
     ];
     for result in shared {

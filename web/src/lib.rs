@@ -1278,6 +1278,7 @@ fn prepare_inner(
         warnings.extend(motion_warning);
         warnings.extend(routes::split::sheet_notes(&plan, map, app));
         warnings.extend(drawing::keyboard_notes(&plan, map, app));
+        warnings.extend(control::style_notes(&plan, map, app));
         warnings.extend(plan.facts.worlds.shake_note());
     }
     if census.emitted_live && (options.development || routes::enabled(&plan)) {
