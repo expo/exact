@@ -1,6 +1,8 @@
 //! Radio groups, selects and file inputs (LLP 1271.002 D5).
 use super::*;
-pub use exact_core_engine::forms::{Choice, Choices, FileInput, MenuRow, OptionGroup, Picker};
+pub use exact_core_engine::forms::{
+    Choice, Choices, FileInput, MenuRow, OptionGroup, Picker, TOO_MANY_FILES,
+};
 
 impl<C: Calls, H: Http> Host<C, H> {
     /// Take a file press without consuming a select's request.

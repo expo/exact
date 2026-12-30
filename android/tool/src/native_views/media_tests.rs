@@ -161,10 +161,11 @@ fn a_movie_through_generated_calls() {
     let source = app.join("app.contract");
     let preview = std::fs::read_to_string(&source)
         .unwrap()
-        .replace("use start", "use Viewfinder as camera-view, takeStillPhoto, start")
+        .replace("use start", "use Viewfinder as camera-view, CameraReport, takeStillPhoto, start")
+        .replace("component App:", "component App:\n  state lens = \"\"\n  action report(info: CameraReport):\n    lens = info.settings.facingMode ?? \"unknown\"")
         .replace("  action begin:", "  mutation shot as shape string\n  action capture:\n    send shot = takeStillPhoto()\n  action begin:")
         .replace("press=begin", "press=begin\n      button \"Photo\" press=capture")
-        .replace("column:", "column:\n      camera-view width=320 height=240");
+        .replace("column:", "column:\n      camera-view settingschange=report width=320 height=240");
     std::fs::write(source, preview).unwrap();
     let plain = dir.path().join("plain");
     stage_package(&app, &plain);
@@ -217,6 +218,8 @@ fn still_camera_links_only_the_view_and_shutter() {
     assert!(!preview.contains("borrowCamera") && !preview.contains("recording"));
     assert!(!staged.join("MoviePreview.kt").exists());
     assert!(!staged.join("SharedTake.kt").exists());
+    assert!(!staged.join("CameraReport.kt").exists());
+    assert!(!staged.join("RecordingFormats.kt").exists());
     assert!(!staged.join("StillPhoto.kt").exists());
     assert!(!staged.join("VideoProvider.kt").exists());
     assert!(!staged.join("RecordingProvider.kt").exists());
@@ -266,4 +269,47 @@ fn stage_still(dir: &Path) -> PathBuf {
     let staged = dir.join("out");
     stage_package(&app, &staged);
     staged
+}
+
+#[test]
+fn another_views_settings_event_does_not_link_camera_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    let panel = app.join("modules/panel");
+    std::fs::create_dir_all(panel.join("android")).unwrap();
+    std::fs::write(
+        panel.join("android/Panel.kt"),
+        "package exact.local.panel\n",
+    )
+    .unwrap();
+    std::fs::write(
+        panel.join("module.contract"),
+        "module:\n  view settings-panel:\n    event settingschange(value: string)\n",
+    )
+    .unwrap();
+    let manifest = std::fs::read_to_string(tests().join("still/app.json")).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        manifest.replace("\"@exact/media\"", "\"@exact/media\", \"local/panel\""),
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"use Viewfinder as camera-preview from "@exact/media"
+use settings-panel from "local/panel"
+component App:
+  state value = ""
+  action update(next: string):
+    value = next
+  view:
+    column:
+      camera-preview height=320
+      settings-panel height=40 settingschange=update
+      text value
+"#,
+    )
+    .unwrap();
+    let out = dir.path().join("out");
+    stage_package(&app, &out);
+    assert!(!out.join("CameraReport.kt").exists());
 }

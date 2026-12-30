@@ -4,6 +4,8 @@ package exact.android
 
 import java.nio.ByteBuffer
 
+internal inline fun android.text.Spanned.pillPaint(range: IntRange, ink: android.text.TextPaint) = ink
+internal const val MARKDOWN_BIT = 0
 internal const val MARKDOWN_FIELD = false
 internal typealias MarkdownHost = DisclosureHost
 internal typealias MarkdownEditText = ExactFieldHost.ExactEditText
