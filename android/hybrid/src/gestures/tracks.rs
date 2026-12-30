@@ -48,7 +48,7 @@ impl HybridGestureSession {
             }
             return;
         };
-        let Ok(motion) = exact_scene::motion::decode_base64_wire(wire) else {
+        let Ok(motion) = crate::keyframes::wire::decode_base64_wire(wire) else {
             return;
         };
         if motion.timeline.is_some_and(|t| t.consumer != 0) {
@@ -76,8 +76,8 @@ impl HybridGestureSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keyframes::wire::{encode_base64_motion, WireAnim, WireEasing, WireStop};
     use exact_motion::Property;
-    use exact_scene::motion::{encode_base64_motion, WireAnim, WireEasing, WireStop};
 
     fn row(names: &[(&str, bool, bool)]) -> String {
         let stop = WireStop {
@@ -101,6 +101,8 @@ mod tests {
                 direction: 0,
                 fill_mode: 0,
                 easing: WireEasing::Linear,
+                transforms: Vec::new(),
+                transform_stops: 0,
                 stops: vec![stop.clone()],
             })
             .collect();

@@ -282,6 +282,25 @@ pub fn validate_live_clock_sample(sample: f64) -> Result<f64, &'static str> {
         .ok_or("live clock returned a non-finite timestamp; supply finite monotonic milliseconds")
 }
 
+/// Send engine refusals to the development host's log.
+pub fn log_limits(_engine: &mut impl Engine) {
+    // The host's next call after a refused reply comes here. `exact dev macos` shows stderr.
+    #[cfg(all(target_os = "macos", any(exact_names_issuers, exact_core_development)))]
+    while let Some(why) = _engine.next_limit() {
+        eprintln!("exact-macos refusal: {why}");
+    }
+    // `exact dev ios` shows this log.
+    #[cfg(exact_ios_development)]
+    while let Some(why) = _engine.next_limit() {
+        unsafe extern "C" {
+            fn syslog(priority: i32, format: *const std::ffi::c_char, ...);
+        }
+        let line = std::ffi::CString::new(format!("Exact refused: {why}")).unwrap();
+        // SAFETY: Both strings end in a zero byte and outlive the call.
+        unsafe { syslog(4, c"%s".as_ptr(), line.as_ptr()) };
+    }
+}
+
 impl<E: Engine> SessionState<E> {
     #[doc(hidden)]
     pub fn prepared<const OPEN: bool>(engine: E) -> Result<Self, String> {
@@ -424,20 +443,8 @@ impl<E: Engine> SessionState<E> {
 
     /// Borrow the session engine exclusively for one platform turn.
     pub fn engine(&mut self) -> Result<&mut SessionLoader<E>, String> {
-        // The host's next call after a refused reply comes here. `exact dev macos` shows stderr.
-        #[cfg(all(target_os = "macos", any(exact_names_issuers, exact_core_development)))]
-        while let Some(why) = self.engine.as_mut().and_then(|e| e.engine.next_limit()) {
-            eprintln!("exact-macos refusal: {why}");
-        }
-        // `exact dev ios` shows this log.
-        #[cfg(exact_ios_development)]
-        while let Some(why) = self.engine.as_mut().and_then(|e| e.engine.next_limit()) {
-            unsafe extern "C" {
-                fn syslog(priority: i32, format: *const std::ffi::c_char, ...);
-            }
-            let line = std::ffi::CString::new(format!("Exact refused: {why}")).unwrap();
-            // SAFETY: Both strings end in a zero byte and outlive the call.
-            unsafe { syslog(4, c"%s".as_ptr(), line.as_ptr()) };
+        if let Some(loaded) = self.engine.as_mut() {
+            log_limits(&mut loaded.engine);
         }
         self.engine.as_mut().ok_or_else(|| {
             if self.error.is_empty() {
@@ -1133,9 +1140,12 @@ pub unsafe extern "C" fn exact_mac_mouse_gesture(bytes: *const u8, len: usize) -
 /// # Safety
 /// `cells` holds `count` records and `out` has space for `capacity` indices.
 /// Returns 0 and writes nothing when there are no cells or the order does not fit.
-#[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_mac_key_groups)))]
+#[cfg(any(
+    all(target_os = "ios", any(not(exact_core_product), exact_control_focus)),
+    all(exact_host_appkit, any(not(exact_core_product), exact_mac_key_groups))
+))]
 #[no_mangle]
-pub unsafe extern "C" fn exact_mac_recovery_order(
+pub unsafe extern "C" fn exact_apple_recovery_order(
     cells: *const exact_core_engine::recovery::FocusCell,
     count: usize,
     focused: usize,

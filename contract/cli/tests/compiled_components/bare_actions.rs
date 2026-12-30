@@ -241,7 +241,9 @@ fn handlers_give_a_bare_action_its_parameters() {
 fn statements_and_children_give_a_bare_action_its_parameters() {
     let passed = [("Field", 1), ("Foot", 1), ("Row", 3)];
     shares_alike("passed", PASSED, &passed);
-    shares_alike("event", TYPED, &[("Inner", 1), ("Outer", 2)]);
+    // Exact interned call-chain filtering (`CallChainInterner`) keeps only `Bare(id="e", pick=far)`
+    // inline while sharing `Bare(c)`/`Bare(d)` and `Inner` across `Outer` and `Bare`.
+    shares_alike("event", TYPED, &[("Bare", 2), ("Inner", 2), ("Outer", 2)]);
     let typed = TYPED
         .replace("      Bare(id=\"e\", pick=far)\n", "")
         .replace("  tap \"e\"\n", "");
@@ -251,7 +253,13 @@ fn statements_and_children_give_a_bare_action_its_parameters() {
 #[test]
 fn a_canvas_expands_only_the_buttons_that_it_changes() {
     shares_alike("canvas", CANVAS, &[("Cell", 2), ("Tile", 2)]);
-    shares_alike("nested", NESTED, &[("Tile", 2)]);
+    // Exact interned call-chain filtering keeps `Outer("a")` inside `<canvas>` inline
+    // while sharing `Outer("b")`/`Outer("c")` and their nested `Middle`/`Inner` bodies.
+    shares_alike(
+        "nested",
+        NESTED,
+        &[("Inner", 1), ("Middle", 1), ("Outer", 2), ("Tile", 2)],
+    );
 }
 
 /// Each body supplies no single known signature, so its calls stay expanded.

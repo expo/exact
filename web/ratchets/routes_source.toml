@@ -97,4 +97,4 @@
 # A split divider leaves keyboard shortcuts alone, and a list keeps marked text (+2 lines).
 # Back focuses the opener before the browser confirms it, and an open dialog keeps focus (+41 lines).
 # Changes land side by side, so the limit keeps room for about thirty lines.
-lines = 5961
+lines = 5988
