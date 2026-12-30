@@ -5,7 +5,7 @@ use crate::{
     tree::wait_for_refresh,
 };
 use exact_gpu_device::Size;
-use exact_uniform::{Kept, QuickMap, QuickSet, RasterKey, Workers};
+use exact_uniform::{Kept, Live, QuickMap, QuickSet, RasterKey, State, Workers};
 use windows::Win32::Foundation::HWND;
 
 /// After how many bytes of pictures a refresh leaves the others for the next.
@@ -44,6 +44,8 @@ pub struct Update<P> {
     pub storeys: Vec<Storey<P>>,
     /// How far each scroller has moved its content right and down, in device pixels.
     pub scrolled: Vec<(u32, [i32; 2])>,
+    /// The states that elements are in.
+    pub states: Vec<(State, u32)>,
 }
 
 /// One level of the window.
@@ -53,6 +55,8 @@ pub(crate) struct Stage {
     pub ground: Option<[u8; 3]>,
     /// The pictures that it waits for.
     pub asked: QuickSet<RasterKey>,
+    /// The page of a part.
+    pub live: Live,
 }
 
 /// Draws what a window shows. It belongs to the thread that opened it, which need not be the window's.
@@ -93,38 +97,51 @@ impl<P: Encoded> View<P> {
         let mut before = std::mem::take(&mut self.stages);
         let mut stage = |level, corner, ground| {
             let same = before.iter().position(|stage| stage.level == level);
-            let asked = same.map(|at| before.swap_remove(at).asked);
-            self.stages.push(Stage {
+            let same = same.map(|at| before.swap_remove(at));
+            let (asked, live) = same.map_or_else(Default::default, |same| (same.asked, same.live));
+            Stage {
                 level,
                 corner,
                 ground,
-                asked: asked.unwrap_or_default(),
-            });
+                asked,
+                live,
+            }
         };
         for (storey, paper) in update.storeys.into_iter().zip(0..) {
             for part in storey.parts {
                 let level = Level::Page(part.name);
-                if let Some(sheet) = part.sheet {
+                let mut stage = stage(level, part.corner, part.ground);
+                let page = if let Some(sheet) = part.sheet {
                     for number in sheet.gone {
                         self.workers.remove(number);
                     }
                     for (number, picture) in sheet.pictures {
                         self.workers.insert(number, picture);
                     }
-                    self.host.tiles(level).show(&sheet.page)?;
+                    Some(stage.live.take(sheet.page, &update.states))
+                } else {
+                    stage.live.turn(&update.states)
+                };
+                if let Some(page) = page {
+                    self.host.tiles(level).show(&page)?;
                 }
-                stage(level, part.corner, part.ground);
+                self.stages.push(stage);
             }
             let patches = storey.over.iter();
             let patches = patches.map(|patch| (patch.edges, &patch.pixels[..]));
             self.host.write(paper, update.size, patches)?;
-            stage(Level::Paper(paper), [0; 2], None);
+            self.stages.push(stage(Level::Paper(paper), [0; 2], None));
         }
         let [width, height] = update.size;
         self.size = Size { width, height };
         self.scrolled = update.scrolled.into_iter().collect();
         self.changed = true;
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn parts(&mut self) -> (&mut Host, &[Stage]) {
+        (&mut self.host, &self.stages)
     }
 
     /// Draws what changed, if the window takes a frame. Whether to call it again soon though no frame of the
