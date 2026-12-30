@@ -862,6 +862,41 @@ component App:
 }
 
 #[test]
+fn a_range_keeps_its_own_name_when_the_hidden_readout_changes() {
+    let source = r#"component App:
+  state level = 50
+  action raise:
+    level = 75
+  view:
+    column:
+      label:
+        row aria-hidden=true:
+          text "Current level"
+          text `${level}%` testId="readout"
+        input type="range" value=level aria-label="Volume" testId="level"
+      button "Raise" press=raise testId="raise"
+"#;
+    for host in ["ios", "macos", "android", "web"] {
+        let mut r = run(hint_plan(source, host).unwrap());
+        let check = |r: &Runner<NoData>, shown: &str| {
+            assert_eq!(
+                prop(r, "readout", PropId::Text).as_deref(),
+                Some(shown),
+                "{host}"
+            );
+            assert_eq!(
+                prop(r, "level", PropId::AccessibilityLabel).as_deref(),
+                Some("Volume"),
+                "{host}"
+            );
+        };
+        check(&r, "50%");
+        r.dispatch(view_of(&r, "raise"), Event::Press).unwrap();
+        check(&r, "75%");
+    }
+}
+
+#[test]
 fn an_empty_hint_label_falls_back_to_the_visible_text() {
     let source = r#"component App:
   state label = ""

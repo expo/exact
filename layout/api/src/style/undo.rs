@@ -689,6 +689,7 @@ impl SimpleTree {
             deps,
             hints,
             has_leaf: false,
+            has_old_baselines: Default::default(),
         };
         let index = self.free.pop().unwrap_or_else(|| {
             let i = self.slots.len().try_into().expect("node table exhausted");
