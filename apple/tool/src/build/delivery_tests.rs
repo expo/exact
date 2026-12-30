@@ -1171,12 +1171,16 @@ fn an_ios_update_keeps_the_canvas_worlds_of_the_installed_app() {
 /// Names that a host reads from the app's bundle, and why an update cannot make one wrong. Add
 /// a file here only if no number of a plan picks a row in it. Otherwise a release has to bring
 /// it (`record`) or the list has to name its digest (`record_ios_needs`).
-const BUNDLED: [(&str, &str); 8] = [
+const BUNDLED: [(&str, &str); 12] = [
     ("delivery.json", "describes the installed app"),
     ("delivery-assets.json", "describes the installed app"),
     ("hello.sites", "a development build only"),
+    ("app.sites", "the Mac development control server only"),
+    ("ExactPhone.json", "pairs a development phone with the Mac"),
     ("fixtures.json", "a development build only"),
     ("share.ibc", "Info.plist names its one function"),
+    ("kind.refresh", "Mac widget extensions take no updates"),
+    ("widget.ibc", "Mac widget extensions take no updates"),
     ("ExactImages/\\(name)\\(suffix)", "an asset, by name"),
     ("name", "an asset, by name"),
     (

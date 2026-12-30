@@ -540,6 +540,8 @@ pub(crate) fn stage_or_check_with_cleartext(
     let mut chooses_icon = false;
     let mut scanned = false;
     let mut media_linked = false;
+    let mut shared_take = false;
+    let mut analyze_video = false;
     let pushes = push::used(plan);
     let mut prompts = String::new();
     let mut permissions = BTreeSet::new();
@@ -568,6 +570,7 @@ pub(crate) fn stage_or_check_with_cleartext(
                 views.push_str(&format!("            \"{tag}\" to exact.modules.exact_media.photo.viewfinder(context),\n"));
             }
             let staged = media::stage(id, &schema, &asked, dir)?;
+            shared_take = staged.shared_take;
             calls.push_str(&staged.calls);
             presentations.push_str(&staged.presentations);
             held.push_str(&staged.held);
@@ -906,6 +909,7 @@ pub(crate) fn stage_or_check_with_cleartext(
                 let src = fs::read_to_string(module.join(path))
                     .map_err(|e| format!("{id}/{path}: {e}"))?;
                 let (_, name) = path.rsplit_once('/').ok_or("missing Kotlin file name")?;
+                analyze_video |= src.contains("attachVideoAnalyzer");
                 write(&provider, name, &src)?;
                 sources += 1;
             }
@@ -958,6 +962,12 @@ pub(crate) fn stage_or_check_with_cleartext(
             write(dir, &format!("bindings_{idx}.kt"), &src)?;
             calls.push_str(&format!("        \"{id}\" -> {pkg}.{INVOKE}\n"));
         }
+    }
+    reject_if!(analyze_video && !shared_take =>
+        "attachVideoAnalyzer requires both Viewfinder and startVideoRecording from @exact/media");
+    if shared_take {
+        media::stage_take(dir, analyze_video)?;
+        sources += 1;
     }
     // Link after the app's modules so none can use a standard package's approvals.
     let shared =
