@@ -236,6 +236,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             }
             #[cfg(feature = "follow-end")]
             host.scroll_scale(pixels.1 as f32 / size.1 as f32);
+            #[cfg(feature = "artwork")]
+            host.artwork_scale(display::frame::Grid::new(size, pixels).scale());
             if size != host.size() {
                 host.resize(size)?;
             }

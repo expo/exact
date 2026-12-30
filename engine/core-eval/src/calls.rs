@@ -231,7 +231,9 @@ impl Args<'_> {
         Ok(self.routing()?.entry_value(entry))
     }
     fn keep_list(&mut self, items: Vec<Value>) -> Result<Value, Trap> {
-        let v = Value::list(items);
+        self.checked_list(Value::list(items))
+    }
+    fn checked_list(&mut self, v: Value) -> Result<Value, Trap> {
         self.fuel.sizes.check(&v, self.pc)?;
         Ok(v)
     }
@@ -579,6 +581,9 @@ impl Args<'_> {
         if let Value::List(xs) = &self.values[0] {
             let kept = lists::slice(xs, start, end);
             self.step(kept.len())?;
+            if kept.len() == xs.len() {
+                return self.checked_list(self.values[0].clone());
+            }
             self.keep_list(kept.to_vec())
         } else {
             let text = self.text(0)?;
@@ -612,7 +617,14 @@ impl Args<'_> {
         Ok(parsed.map_or(Value::NONE, |n| Value::some(Value::Number(n))))
     }
     fn concat(&mut self) -> Result<Value, Trap> {
-        self.step(self.items(0)?.len() + self.items(1)?.len())?;
+        let (left, right) = (self.items(0)?.len(), self.items(1)?.len());
+        self.step(left + right)?;
+        if right == 0 {
+            return self.checked_list(self.values[0].clone());
+        }
+        if left == 0 {
+            return self.checked_list(self.values[1].clone());
+        }
         self.keep_list(lists::concat(self.items(0)?, self.items(1)?))
     }
     fn at(&mut self) -> Result<Value, Trap> {
@@ -760,6 +772,9 @@ impl Args<'_> {
         let xs = self.items(0)?;
         let n = lists::flat_len(xs).ok_or_else(|| self.mismatch())?;
         self.step(xs.len().saturating_add(n))?;
+        if let [only] = self.items(0)? {
+            return self.checked_list(only.clone());
+        }
         self.keep_list(lists::flat_with_cap(self.items(0)?, n))
     }
     fn sum(&mut self) -> Result<Value, Trap> {

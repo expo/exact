@@ -9,12 +9,12 @@ document.addEventListener('keydown', () => { pointer = false; }, true);
 document.addEventListener('focusin', event => { pointerFocus = pointer ? event.target : null; }, true);
 
 function matches(chord, event) {
-  const plus = chord === '+' || chord.endsWith('++');
-  const parts = (plus ? chord.slice(0, -1).replace(/\+$/, '') : chord).split('+').filter(Boolean);
-  const key = plus ? '+' : parts.pop();
+  const parts = chord.split('+').filter(Boolean);
+  const token = chord === '+' || chord.endsWith('++') ? '+' : parts.pop();
+  const key = token === 'Space' ? ' ' : token === 'Plus' ? '+' : token;
+  if (key?.toLowerCase() !== event.key.toLowerCase()) return false;
   for (const [name, field] of Object.entries(modifiers)) if (parts.includes(name) !== event[field]) return false;
-  if (!key || parts.some(name => !Object.hasOwn(modifiers, name))) return false;
-  return (key === 'Space' ? ' ' : key === 'Plus' ? '+' : key.toLowerCase()) === event.key.toLowerCase();
+  return parts.every(name => Object.hasOwn(modifiers, name));
 }
 function claim(event) {
   if (event.key == null || event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.getModifierState('AltGraph')) return;
@@ -36,13 +36,18 @@ function claim(event) {
   const modal = target.closest('dialog:modal') ?? document.activeElement?.closest('dialog:modal');
   /*modal-keys{*/if (event._keyModal && event._keyModal !== modal) return;
   /*}else{*//*}modal-keys*/if (!modal && document.querySelector('dialog:modal')) return;
-  let hidden;
+  let hidden, previous, chord;
   function activate(button, chord) {
     event.preventDefault();
     if (!event.repeat || policy.repeat.includes(chord)) button.click();
   }
   for (const button of (modal ?? root).querySelectorAll('button[aria-keyshortcuts]/*links{*/,a[href][aria-keyshortcuts]/*}else{*//*}links*/')) {
-    const chord = button.getAttribute('aria-keyshortcuts').split(/\s+/).find(match);
+    const keys = button.getAttribute('aria-keyshortcuts');
+    if (!keys) continue;
+    if (keys !== previous) {
+      previous = keys;
+      chord = keys.split(/\s+/).find(match);
+    }
     if (!chord || field && !policy.in_editors.includes(chord) || !root.contains(button) ||
         button.matches(':disabled,[aria-disabled=true]') || button.closest('[inert]')) continue;
     if (button.getClientRects().length && getComputedStyle(button).visibility === 'visible') {
