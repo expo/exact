@@ -877,7 +877,7 @@ fn parse_scalar(
                         .find(|s| raw.eq_ignore_ascii_case(s.name()))?;
                     return paint(PaintOp::color_scheme(scheme as u32));
                 }
-                #[cfg(any(not(exact_core_product), exact_host_appkit))]
+                #[cfg(any(not(exact_core_product), exact_host_appkit, feature = "windows-cursor"))]
                 F::Cursor => {
                     let raw = text()?;
                     if css_wide(raw, &["initial"]) {

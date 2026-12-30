@@ -808,7 +808,13 @@ fn refusals_name_what_the_author_wrote_and_suggest_one_repair() {
         (
             app("  resource todo = todoOf() as shape Todo else Todo(title=\"…\")\n", "text todo.title"),
             "type-placeholder-shape",
-            "`todo`'s placeholder calls the shape `Todo`: write `else empty(field=…)`, the shape's zero with `field=constant` overrides",
+            "`todo`'s placeholder calls a shape: write `else empty(field=…)`, the shape's zero with `field=constant` overrides",
+        ),
+        (
+            app("  resource todo = todoOf() as shape Todo else first()\n", "text todo.title")
+                + "fn first() -> Todo = Todo(title=\"…\")\n",
+            "type-placeholder-fn",
+            "`todo`'s placeholder calls a `fn`, and a placeholder is a source's answer: write `else empty(field=…)`, the shape's zero with `field=constant` overrides",
         ),
     ] {
         let e = contract::compile(&src).unwrap_err();
