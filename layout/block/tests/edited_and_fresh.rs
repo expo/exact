@@ -34,6 +34,8 @@ mod filled_columns;
 mod fitted_boxes;
 #[path = "edited_and_fresh/fitted_positioned.rs"]
 mod fitted_positioned;
+#[path = "edited_and_fresh/grid_edits.rs"]
+mod grid_edits;
 #[path = "edited_and_fresh/grid_tracks.rs"]
 mod grid_tracks;
 #[path = "edited_and_fresh/grids_in_rows.rs"]
@@ -736,7 +738,6 @@ fn padding_inside_a_flex_basis_changes_how_far_the_item_shrinks() {
 }
 
 /// An item without a size fills its area whatever its margins were before, as in Chromium.
-/// The dense flow keeps the grid from solving the edited row alone.
 #[test]
 fn a_stretched_item_fills_its_area_with_another_margin() {
     let mut tall = style(Display::Block);

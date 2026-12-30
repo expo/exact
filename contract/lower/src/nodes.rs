@@ -73,6 +73,10 @@ impl Lowerer<'_> {
                 *span,
             );
         }
+        let picture = (tag == "template")
+            .then(|| checks::picture_template(attrs, children, *span, &mut t))
+            .transpose()?;
+        let attrs = picture.as_ref().unwrap_or(attrs);
         let (player_attrs, player_children) = media::sources(
             (tag, parent_tag),
             !positional.is_empty() || attrs.iter().any(|a| a.name == "src"),

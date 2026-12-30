@@ -83,6 +83,7 @@ mod font_axes;
 mod fonts;
 pub mod formats;
 mod frames;
+pub use frames::app_file;
 mod gesture_handlers;
 mod grouped;
 mod handlers;

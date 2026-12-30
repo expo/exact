@@ -662,6 +662,14 @@ fn development_hosts_refuse_unlinked_features() {
     );
     for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
         let manifest = HostPackManifest::default_for(sdk);
+        fs::write(
+            app.path().join("app.contract"),
+            "component App:\n  view:\n    template id=\"report\" width=360:\n      text \"Today\"\n",
+        ).unwrap();
+        let report = classify_template(app.path(), sdk, &manifest);
+        assert!(!report.stampable && report.native_reasons.iter().any(|r|
+            r.kind == "share_template_unlinked" && r.detail.contains("standalone")
+        ), "{sdk:?} {:?}", report.native_reasons);
         let split = r#"routes nav:
   library "/" split Library:
     deck "/deck" Deck
