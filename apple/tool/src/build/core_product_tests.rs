@@ -1062,6 +1062,8 @@ component App:
         let host = canvas::Host::Standalone {
             declares_activities: false,
             ibex_carrier: false,
+            app_code: false,
+            app_direct: false,
             app_http: false,
             app_upload: false,
             app_download: false,

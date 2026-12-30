@@ -11,12 +11,23 @@ fn snapshot_root() -> tempfile::TempDir {
 
 #[test]
 fn seeded_snapshot_ignores_unrelated_plan_properties() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/web-fixture/data");
+    let dir = snapshot_root();
+    let root = dir.path();
     let source = include_str!("../../apps/web-fixture/data/app.contract");
+    let plan = contract::compile(source).unwrap();
+    let entry = Entry::new(&plan).unwrap();
+    let data = prepare(
+        &entry,
+        inputs(root, "web-fixture-rust-data", &entry).unwrap(),
+        b"module",
+        |_| Ok(Value::Number(6.0).to_bytes()),
+    )
+    .unwrap();
+    fs::write(root.join("rust/answers.json"), data).unwrap();
     let changed = source.replace("main:", "main id=\"letters\":");
     assert_ne!(source, changed);
     let plan = contract::compile(&changed).unwrap();
-    apply(&root, "web-fixture-rust-data", &plan).unwrap();
+    apply(root, "web-fixture-rust-data", &plan).unwrap();
 }
 
 #[test]

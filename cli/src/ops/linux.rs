@@ -400,6 +400,17 @@ fn described(
             Some(folded),
         ));
     }
+    if let Some((lang, _)) = exact_library_build::detect(root)? {
+        let sources = exact_core_plan::app_sources(plan);
+        exact_library_build::check_sources(root, lang, &sources)?;
+        if root.join("app.ts").is_file() {
+            return Err(format!(
+                "Use either {} or app.ts on Linux, not both.",
+                lang.file_name()
+            )
+            .into());
+        }
+    }
     if !root.join("app.ts").is_file() {
         return Ok((api::delivery::product(root, plan, dev, release)?, None));
     }

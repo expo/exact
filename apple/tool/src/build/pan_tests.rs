@@ -316,6 +316,8 @@ fn layout_pan_selects_the_condition_reader() {
     let host = Host::Standalone {
         declares_activities: false,
         ibex_carrier: false,
+        app_code: false,
+        app_direct: false,
         app_http: false,
         app_upload: false,
         app_download: false,

@@ -1,4 +1,4 @@
-prepare = 'cargo build --locked -p exact-web-bake && cargo run --locked -p exact-web-bake -- build apps/web-fixture/data web-fixture-rust-data countOtherLetters && cargo test --locked -p exact-web-bake --lib --bin exact-web-bake --test refusals --no-run'
+prepare = 'cargo build --locked -p exact-web-bake && cargo test --locked -p exact-web-bake --lib --bin exact-web-bake --test refusals --no-run'
 check = '''
 case "${CARGO_TARGET_DIR:-}" in
     ""|/*) ;;
@@ -14,9 +14,9 @@ readings_ms = [430, 461, 445, 433, 441]
 gate = false
 
 package = "exact-web-bake"
-paths = ["apps/web-fixture/data"]
+paths = ["toolchain/web-bake"]
 
-builds = "Preparation builds the selected Wasm evaluator for the synthetic plans in the work check."
+builds = "Preparation builds the Wasm evaluator and the refusal test binary."
 exclusive = ["build-directory"]
 
 reason = "Module admission, refusal and counted evaluation of the selected Rust source block."

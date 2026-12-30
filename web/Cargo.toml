@@ -87,6 +87,7 @@ name = "events"
 path = "tests/events.rs"
 
 [dev-dependencies]
+caltrain-schedule = { path = "../apps/caltrain/schedule" }
 exact-slab = { path = "../app-library/slab", features = ["plan", "test-golden"] }
 brotli = "9"
 contract-difftest = { path = "../semantics/difftest" }

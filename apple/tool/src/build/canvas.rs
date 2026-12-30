@@ -28,6 +28,8 @@ pub(super) struct Configuration {
     pub(super) delivery_check: bool,
     pub(super) update_refusals: bool,
     pub(super) update_script: bool,
+    pub(super) app_code: bool,
+    pub(super) app_direct: bool,
     pub(super) app_http: bool,
     pub(super) app_upload: bool,
     pub(super) app_download: bool,
@@ -194,6 +196,8 @@ impl Configuration {
             delivery_check: false,
             update_refusals: exact_core_plan::host_facts::reads_delivery_refusal(plan),
             update_script: false,
+            app_code: false,
+            app_direct: false,
             app_http: false,
             app_upload: false,
             app_download: false,
@@ -229,6 +233,8 @@ impl Configuration {
 
     pub(super) fn rust_flags(mut self, host: Host, development: bool) -> String {
         if let Host::Standalone {
+            app_code,
+            app_direct,
             app_http,
             app_upload,
             app_download,
@@ -236,6 +242,7 @@ impl Configuration {
             ..
         } = host
         {
+            (self.app_code, self.app_direct) = (app_code, app_direct);
             (self.app_http, self.app_upload) = (app_http, app_upload);
             (self.app_download, self.app_secrets) = (app_download, app_secrets);
         }
@@ -262,6 +269,8 @@ pub(super) enum Host {
     Standalone {
         declares_activities: bool,
         ibex_carrier: bool,
+        app_code: bool,
+        app_direct: bool,
         app_http: bool,
         app_upload: bool,
         app_download: bool,

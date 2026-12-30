@@ -1023,7 +1023,7 @@ fn duo_lab_keeps_live_viewports_after_loading_fixed_answers() {
 }
 
 #[test]
-fn ios_rejects_stale_or_competing_duo_lab_answers() {
+fn ios_does_not_fix_impure_or_competing_duo_lab_answers() {
     let dir = root().join("apps/duo-lab");
     let contract::PortCompiled::Ordinary(plan, _) =
         contract::compile_path_ported_for_target(&dir.join("app.contract"), "ios").unwrap()
@@ -1031,29 +1031,40 @@ fn ios_rejects_stale_or_competing_duo_lab_answers() {
         panic!("expected ordinary Duo Lab plan");
     };
     let tmp = tempfile::tempdir().unwrap();
-    let app = tmp.path();
-    fs::create_dir_all(app.join("rust/src")).unwrap();
-    for file in ["app.json", "rust/Cargo.toml", "rust/src/lib.rs"] {
-        fs::copy(dir.join(file), app.join(file)).unwrap();
-    }
-    let refusal = |why: &str| {
-        let error = origin::fixed_answers(app, plan.clone()).err().unwrap();
-        assert!(error.contains(why), "{error}");
-    };
-    refusal("rust/answers.json");
-    let answers = "rust/answers.json";
-    fs::copy(dir.join(answers), app.join(answers)).unwrap();
-    assert!(origin::fixed_answers(app, plan.clone()).is_ok());
-    for (name, message) in [("app.ibc", "app.ibc"), ("app.ts", "script")] {
-        fs::write(app.join(name), "").unwrap();
-        refusal(message);
-        fs::remove_file(app.join(name)).unwrap();
-    }
-    fs::create_dir(app.join("logic")).unwrap();
-    refusal("live logic");
-    fs::remove_dir(app.join("logic")).unwrap();
-    fs::write(app.join("rust/src/lib.rs"), "").unwrap();
-    refusal("Rust inputs changed");
+    let app = tmp.path().join("duo-lab");
+    resident::copy(&dir, &app).unwrap();
+    let app = app.as_path();
+    let fixed = origin::fixed_answers(app, plan.clone()).unwrap();
+    assert!(exact_core_plan::app_sources(&fixed).is_empty());
+    // Stateful app.rs is not silently fixed at build time; its sources remain live.
+    let original = fs::read_to_string(app.join("app.rs")).unwrap();
+    let stateful = original
+        .replace(
+            "struct DuoData;",
+            "struct DuoData {\n    n: std::cell::Cell<u32>,\n}",
+        )
+        .replace(
+            "Ok((0..40).map(|id| KeyboardRow { id: id as f64 }).collect())",
+            "{ let v = self.n.get(); self.n.set(v + 1); Ok(vec![KeyboardRow { id: f64::from(v) }]) }",
+        );
+    fs::write(app.join("app.rs"), stateful).unwrap();
+    let unfolded = origin::fixed_answers(app, plan.clone()).unwrap();
+    assert!(
+        !exact_core_plan::app_sources(&unfolded).is_empty(),
+        "stateful app.rs must not be silently fixed at build time"
+    );
+    fs::write(app.join("app.rs"), &original).unwrap();
+    // Overlapping app.ts export is left unfolded and refused by iOS app-code admission.
+    fs::write(
+        app.join("app.ts"),
+        "export function items() { return []; }\n",
+    )
+    .unwrap();
+    let unfolded = origin::fixed_answers(app, plan.clone()).unwrap();
+    assert!(!exact_core_plan::app_sources(&unfolded).is_empty());
+    let manifest = contract::Manifest::read(app).unwrap();
+    let err = app_code::check_ios(app, &plan, &manifest, false, false).unwrap_err();
+    assert!(err.contains("items"), "{err}");
 }
 
 #[test]

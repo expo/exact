@@ -301,7 +301,7 @@ fn specialize_app_code(
             "Remove dataActor from app.json or remove compiled app code",
         ));
     }
-    if !manifest["rust"]["module"].is_null() {
+    if !manifest["rust"]["module"].is_null() && !exact_library_build::drawing_only_module(app) {
         return Err(refuse(
             diagnostic::STATIC,
             format!("An app with {file} cannot also use rust.module; remove rust.module from app.json or remove {file}."),

@@ -18,7 +18,7 @@ fn seeded_live_rust_queries_cannot_be_repaired_by_generating_a_snapshot() {
             ("app.contract", contract),
             (
                 "app.json",
-                include_bytes!("../../../apps/web-fixture/data/app.rust.json"),
+                br#"{"app":{"id":"org.exact.fixture.data","name":"Letter count"},"rust":{"module":{"package":"web-fixture-rust-data"}}}"#,
             ),
         ],
     );

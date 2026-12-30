@@ -90,6 +90,23 @@ impl Setting {
                 "Add a matching exact_logic_abi::export_draw! to the Linux query module.".into(),
             );
         }
+        if !selected.queries {
+            let Some((lang, _)) = exact_library_build::detect(root)? else {
+                return Err(
+                    "Add app.rs beside app.contract or exact_logic_abi::export! to logic/src/lib.rs."
+                        .into(),
+                );
+            };
+            let needed = exact_core_plan::app_sources(plan);
+            let exported = exact_library_build::check_sources(root, lang, &needed)?;
+            if let Some(missing) = needed.iter().find(|s| !exported.contains(s)) {
+                return Err(format!(
+                    "Linux drawing cannot answer `{missing}`. Export `{missing}` from {}.",
+                    lang.file_name()
+                )
+                .into());
+            }
+        }
         let bind = |name: String| {
             let surface = plan
                 .surfaces
@@ -496,7 +513,19 @@ fn main()->Result<(),String>{{
         projector,
         app: own.as_ref(),
     };
-    build.compile("queries", out.join(api::live::FILE))?;
+    if selected.queries {
+        build.compile("queries", out.join(api::live::FILE))?;
+    } else {
+        compile_app_code_queries(
+            root,
+            &sdk,
+            dir,
+            &target,
+            plan,
+            release,
+            out.join(api::live::FILE),
+        )?;
+    }
     if updates.is_none() {
         let mut bound = app.clone();
         api::live::seal(&mut bound, plan, &out.join(api::live::FILE))?;
@@ -508,7 +537,12 @@ fn main()->Result<(),String>{{
     if own.is_some() && updates.is_some() {
         // A later content build compares the sources without building them.
         let data = data_inputs(&selected)?;
-        for bin in ["queries", "presenter"] {
+        let bins: &[&str] = if selected.queries {
+            &["queries", "presenter"]
+        } else {
+            &["presenter"]
+        };
+        for bin in bins {
             let mut uncovered = data.uncovered(&build.product(bin), [dir, &target])?;
             // The SDK's shader build reads this tool.
             if let Some(tool) = std::env::var_os("EXACT_SPIRV_VAL") {
@@ -555,4 +589,208 @@ fn main()->Result<(),String>{{
     }
     let others = |own: &Inputs| own.others(&build.product("presenter"), [dir, &target]);
     Ok(own.as_ref().map(others).transpose()?.unwrap_or_default())
+}
+
+fn compile_app_code_queries(
+    root: &Path,
+    sdk: &Path,
+    dir: &Path,
+    target: &Path,
+    plan: &exact_plan::Plan,
+    release: bool,
+    output_path: PathBuf,
+) -> Result<(), String> {
+    let manifest = contract::Manifest::read(root)?;
+    let expected = exact_library_build::sources(root)?;
+    let rustc_vv = Command::new("rustc").arg("-vV").output().map_err(io)?;
+    if !rustc_vv.status.success() {
+        return Err(io("rustc -vV failed"));
+    }
+    let host_target = String::from_utf8_lossy(&rustc_vv.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix("host: "))
+        .map(str::trim)
+        .ok_or_else(|| io("rustc -vV reported no host triple"))?
+        .to_owned();
+    let code_work = target.join("app-code");
+    fs::create_dir_all(&code_work).map_err(io)?;
+    let lock = exact_library_build::lock_work(&code_work)?;
+    let plans = if root.join("app.rs").is_file() {
+        Some(contract::app_code_plans(root, Some(plan), Some("linux"))?)
+    } else {
+        None
+    };
+    let built = exact_library_build::Package {
+        app: root,
+        root: sdk,
+        work: &code_work,
+        target: &host_target,
+        crate_type: exact_library_build::CrateType::StaticLib,
+        env: &[],
+        plans: plans.as_ref(),
+    }
+    .build_with_lock(release, &lock)?;
+    let entry_c = exact_library_build::write_entry(&code_work, &manifest.json, &expected)?;
+    let entry_o = code_work.join("entry.o");
+    let mut cc = Command::new("cc");
+    cc.args(["-c", if release { "-O2" } else { "-O1" }])
+        .arg(&entry_c)
+        .arg("-o")
+        .arg(&entry_o);
+    exact_library_build::run(cc, "compile compiled app code entry")?;
+
+    let wrapper = dir.join("app-code-queries");
+    fs::create_dir_all(&wrapper).map_err(io)?;
+    let manifest_text = format!(
+        r#"[package]
+name = "exact-app-code-queries"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "exact-app-code-queries"
+path = "main.rs"
+
+[dependencies]
+exact-engine-api = {{ path = {api:?} }}
+exact-engine-carrier = {{ path = {carrier:?} }}
+exact-library-session = {{ path = {session:?} }}
+exact-plan = {{ path = {plan_crate:?} }}
+serde_json = "1"
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+opt-level = 2
+strip = true
+"#,
+        api = sdk.join("engine/api"),
+        carrier = sdk.join("engine/carrier"),
+        session = sdk.join("app-library/session"),
+        plan_crate = sdk.join("plan"),
+    );
+    fs::write(wrapper.join("Cargo.toml"), manifest_text).map_err(io)?;
+    let sdk_lock = sdk.join("Cargo.lock");
+    if sdk_lock.is_file() {
+        fs::copy(&sdk_lock, wrapper.join("Cargo.lock")).map_err(io)?;
+    }
+    let build_rs = format!(
+        "fn main() {{\n    println!(\"cargo:rustc-link-arg={{}}\", {:?});\n    println!(\"cargo:rustc-link-arg={{}}\", {:?});\n}}\n",
+        entry_o.display().to_string(),
+        built.library.display().to_string(),
+    );
+    fs::write(wrapper.join("build.rs"), build_rs).map_err(io)?;
+    let main_rs = r#"use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply};
+use exact_engine_carrier::{Answered, Asked, MARK};
+use exact_library_session::{abi, AppLibraries, Libraries, NoNetwork};
+use std::io::{self, BufRead, Write};
+use std::sync::{Arc, Condvar, Mutex};
+
+extern "C" {
+    fn exact_app_libraries() -> *const AppLibraries;
+}
+
+fn main() {
+    let woken = Arc::new((Mutex::new(false), Condvar::new()));
+    let wake = Arc::clone(&woken);
+    let mut libraries = Libraries::<u64>::new(move || {
+        let (lock, cv) = &*wake;
+        *lock.lock().unwrap() = true;
+        cv.notify_one();
+    });
+    let app = unsafe { &*exact_app_libraries() };
+    if let Err(why) = unsafe { libraries.install(app, &abi::Platform::NONE, |_| Ok((NoNetwork, ()))) } {
+        eprintln!("compiled app code failed to open: {why}");
+        std::process::exit(1);
+    }
+    let stdin = io::stdin();
+    let mut stdout = io::stdout();
+    let mut line = String::new();
+    let mut lock = stdin.lock();
+    loop {
+        line.clear();
+        match lock.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(why) => {
+                eprintln!("carrier read error: {why}");
+                break;
+            }
+        }
+        let Ok(asked) = serde_json::from_str::<Asked>(&line) else {
+            eprintln!("the carrier read a line that is not a call");
+            break;
+        };
+        let key = asked.key;
+        let mut batch = vec![Call {
+            capability: key,
+            source: asked.source,
+            args: asked.args,
+            headers: Vec::new(),
+        }];
+        libraries.take(&mut batch, |k| *k);
+        let reply = if let Some(unhandled) = batch.pop() {
+            Reply::Called(Err(CallFailure::new(
+                CallFailureKind::UnknownSource,
+                format!("unknown source {}", unhandled.source),
+            )))
+        } else {
+            loop {
+                let mut answers = libraries.answers();
+                if let Some((_, reply)) = answers.pop() {
+                    break reply;
+                }
+                let (m, cv) = &*woken;
+                let mut ready = m.lock().unwrap();
+                while !*ready {
+                    ready = cv.wait(ready).unwrap();
+                }
+                *ready = false;
+            }
+        };
+        let mut out = format!("\n{MARK}").into_bytes();
+        serde_json::to_writer(&mut out, &Answered { key, reply }).expect("encode answer");
+        out.push(b'\n');
+        if stdout.write_all(&out).is_err() || stdout.flush().is_err() {
+            break;
+        }
+    }
+}
+"#;
+    fs::write(wrapper.join("main.rs"), main_rs).map_err(io)?;
+    let carrier_target = target.join("app-code-carrier");
+    let mut cargo = Command::new("cargo");
+    cargo
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(wrapper.join("Cargo.toml"))
+        .arg("--target-dir")
+        .arg(&carrier_target);
+    if sdk.join("vendor").is_dir() {
+        cargo
+            .arg("--offline")
+            .args(["--config", "source.crates-io.replace-with='sdk'"])
+            .arg("--config")
+            .arg(format!(
+                "source.sdk.directory={}",
+                toml::Value::try_from(sdk.join("vendor")).map_err(io)?
+            ));
+    }
+    if release {
+        cargo.arg("--release");
+    }
+    let output = cargo.output().map_err(io)?;
+    if !output.status.success() {
+        return Err(io(String::from_utf8_lossy(&output.stderr)));
+    }
+    let profile = if release { "release" } else { "debug" };
+    fs::copy(
+        carrier_target.join(profile).join("exact-app-code-queries"),
+        output_path,
+    )
+    .map_err(io)?;
+    Ok(())
 }

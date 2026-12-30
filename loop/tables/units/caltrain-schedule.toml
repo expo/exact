@@ -1,0 +1,10 @@
+check = "cargo test -p caltrain-schedule"
+measured_ms = 266
+budget_ms = 600
+readings_ms = [266, 183, 191, 184, 182]
+
+gate = true
+
+package = "caltrain-schedule"
+
+reason = "The schedule package suite blocks changes to its declared inputs."

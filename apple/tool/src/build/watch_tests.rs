@@ -36,13 +36,18 @@ fn caltrain_watch_product() {
     fs::copy(app.join("app.json"), plain.path().join("app.json")).unwrap();
     fs::write(plain.path().join(&entry.source), STATIONS_TITLE).unwrap();
     let control = plan(plain.path(), &entry).unwrap();
-    for (dir, selected, linked) in [
-        ("target/caltrain-watch", control, false),
-        ("target/caltrain-query-watch", product, true),
+    for (dir, app_dir, selected, linked) in [
+        ("target/caltrain-watch", Some(plain.path()), control, false),
+        (
+            "target/caltrain-query-watch",
+            Some(app.as_path()),
+            product,
+            true,
+        ),
     ] {
         let out = &Path::new("../..").join(dir);
         let archive = selected.query_archive(true, &out.join("work")).unwrap();
-        let bundle = for_host(None, &manifest, &entry, &selected, &phone, out, archive).unwrap();
+        let bundle = for_host(app_dir, &manifest, &entry, &selected, &phone, out, archive).unwrap();
         let bytes = fs::read(bundle.join(&phone.executable_name)).unwrap();
         let stop = b"Mountain View";
         assert_eq!(bytes.windows(stop.len()).any(|s| s == stop), linked);
@@ -53,7 +58,7 @@ const STATIONS_TITLE: &str =
     "component CaltrainWatch:\n  view:\n    column gap=8:\n      text \"Stations\"\n";
 
 #[test]
-fn only_an_app_query_selects_the_data_crate() {
+fn only_an_app_query_selects_compiled_app_code() {
     let app = root().join("apps/caltrain");
     let entry = contract::Manifest::read(&app)
         .unwrap()
@@ -63,8 +68,8 @@ fn only_an_app_query_selects_the_data_crate() {
     let product = plan(&app, &entry).unwrap();
     let mut args = Vec::new();
     product.features(&mut args);
-    assert!(args.iter().any(|arg| arg.contains("exact_live_queries")));
-    assert_eq!(product.queries.unwrap().package, "caltrain-data");
+    assert!(args.iter().any(|arg| arg.contains("exact_app_library")));
+    assert!(product.app_code && product.queries.is_none());
 
     let scratch = tempfile::tempdir().unwrap();
     let dir = scratch.path();
@@ -77,7 +82,8 @@ fn only_an_app_query_selects_the_data_crate() {
         && e.message.contains("watch.sync")));
 
     fs::write(source, STATIONS_TITLE).unwrap();
-    assert!(plan(dir, &entry).unwrap().queries.is_none());
+    let plain = plan(dir, &entry).unwrap();
+    assert!(!plain.app_code && plain.queries.is_none());
 }
 
 #[test]
@@ -921,9 +927,7 @@ impl App {{
     )
     .unwrap();
     let widget_probe = widget_work.join("WidgetProbe");
-    let widget_archive = root().join(
-        "target/skelios/rust-watch-widget-app-http/aarch64-apple-watchos-sim/release/libexact_apple_session.a",
-    );
+    let widget_archive = super::widgets::declared::watch_session(true, true, true).unwrap();
     let mut wp_args = strings(&["--sdk", plat.sdk]);
     wp_args.extend(swift_link::optimized_module(
         "WatchWidgetProbe",

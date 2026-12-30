@@ -109,11 +109,21 @@ fn single_call_and_cross_call_state_are_refused() {
     let plan = Plan::default();
     let lib = test_library::<StatefulApp>(&["counter", "reader", "mutator"]);
 
-    // Single-call stateful source is caught by `finish()` replay.
+    // Single-call stateful source is caught immediately on replay.
     let mut eval = Evaluator::from_library(lib.clone(), &plan);
-    let first = eval.evaluate("counter", &[]).unwrap();
-    assert_eq!(first, Value::Number(1.0));
-    let err = eval.finish().unwrap_err();
+    let err = eval.evaluate("counter", &[]).unwrap_err();
+    assert_eq!(
+        err,
+        BakeError::Stateful {
+            source: "counter".into()
+        }
+    );
+
+    // A stateful source evaluated after pure sources is still caught.
+    let mut eval = Evaluator::from_library(lib.clone(), &plan);
+    assert_eq!(eval.evaluate("reader", &[]).unwrap(), Value::Bool(false));
+    assert_eq!(eval.evaluate("reader", &[]).unwrap(), Value::Bool(false));
+    let err = eval.evaluate("counter", &[]).unwrap_err();
     assert_eq!(
         err,
         BakeError::Stateful {

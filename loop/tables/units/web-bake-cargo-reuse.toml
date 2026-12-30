@@ -3,7 +3,7 @@ check = "cargo test --locked -p exact-web-bake --test cargo_reuse -- --nocapture
 gate = false
 
 package = "exact-web-bake"
-paths = ["apps/caltrain"]
+paths = ["toolchain/web-bake"]
 
 builds = "The test builds Wasm in its own empty Cargo targets and counts real compiler invocations."
 

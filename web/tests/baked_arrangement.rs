@@ -6,7 +6,6 @@ const MODES: [(&str, bool); 2] = [("release", false), ("development", true)];
 fn arrangement_fixture(app: &Path) {
     let duo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/duo-lab");
     fs::create_dir_all(app.join("assets/icons")).unwrap();
-    fs::create_dir_all(app.join("rust/src")).unwrap();
     for file in [
         "app.json",
         "app.forma",
@@ -15,24 +14,24 @@ fn arrangement_fixture(app: &Path) {
         "assets/icons/keyboard.svg",
         "assets/icons/next.svg",
         "assets/icons/split.svg",
-        "rust/src/lib.rs",
     ] {
         fs::copy(duo.join(file), app.join(file)).unwrap();
     }
-    let mut manifest: toml::Table = fs::read_to_string(duo.join("rust/Cargo.toml"))
-        .unwrap()
-        .parse()
-        .unwrap();
-    for (_, dependency) in manifest["dependencies"].as_table_mut().unwrap().iter_mut() {
-        let dependency = dependency.as_table_mut().unwrap();
-        let path = duo
-            .join("rust")
-            .join(dependency["path"].as_str().unwrap())
-            .canonicalize()
-            .unwrap();
-        dependency.insert("path".into(), path.to_str().unwrap().into());
+    fs::write(
+        app.join("app.rs"),
+        r#"use exact_app::Error;
+use exact_types::ArrangementSupport;
+exact_app::export!(DuoData: arrangementSupport);
+#[derive(Default)]
+struct DuoData;
+impl DuoData {
+    async fn arrangement_support(&self) -> Result<ArrangementSupport, Error> {
+        Ok(ArrangementSupport { available: false })
     }
-    fs::write(app.join("rust/Cargo.toml"), manifest.to_string()).unwrap();
+}
+"#,
+    )
+    .unwrap();
     fs::write(
         app.join("app.contract"),
         include_str!("fixtures/baked-arrangement.contract"),
@@ -54,7 +53,6 @@ fn with_web_hatch(app: &Path, projected: &str) -> String {
 }
 
 #[test]
-#[ignore = "requires the optional exact-web-bake executable"]
 fn baked_arrangement_omits_dead_menus() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
@@ -95,12 +93,9 @@ fn baked_arrangement_omits_dead_menus() {
         let out = browser_output.join(mode);
         let result = publish(&app, &out, development);
         assert_eq!(result.exit_code, 0, "{mode}: {:?}", result.findings);
-        assert_eq!(
-            result.receipt.input["app_data_wasm_sha256"]
-                .as_str()
-                .map(str::len),
-            Some(64)
-        );
+        assert!(result.receipt.input["inputs_sha256"]
+            .as_str()
+            .is_some_and(|s| s.len() == 64));
         let html = fs::read_to_string(out.join("arrangement/2/index.html")).unwrap();
         for visit in ["arrangement-1-screen", "arrangement-2-screen"] {
             assert!(html.contains(visit), "{mode}: missing {visit}");
@@ -129,7 +124,6 @@ fn baked_arrangement_omits_dead_menus() {
 }
 
 #[test]
-#[ignore = "requires the optional exact-web-bake executable"]
 fn baked_arrangement_reports_live_menu_refusals() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
@@ -138,13 +132,9 @@ fn baked_arrangement_reports_live_menu_refusals() {
     let authored = fs::read_to_string(&component).unwrap();
     let projected = web_arrangement(&authored);
     fs::write(&component, &projected).unwrap();
-    let rust = app.join("rust/src/lib.rs");
+    let rust = app.join("app.rs");
     let source = fs::read_to_string(&rust).unwrap();
-    let enabled = substitute(
-        &source,
-        "Value::record(vec![Value::Bool(false)])",
-        "Value::record(vec![Value::Bool(true)])",
-    );
+    let enabled = substitute(&source, "available: false", "available: true");
     fs::write(rust, enabled).unwrap();
     let expected = live_menu_refusals(&projected);
     for (mode, development) in MODES {

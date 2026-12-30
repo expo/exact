@@ -237,8 +237,9 @@ impl Evaluator {
         self.library.sources().any(|name| name == source)
     }
 
-    /// Evaluates `source(args)` on a fresh opening, replays on the previous retained opening (if
-    /// any) and replays the first call on that opening to detect state kept between calls.
+    /// Evaluates `source(args)` on a fresh opening, replays on the same opening to catch
+    /// per-source statefulness, and replays against the previous retained opening to catch
+    /// cross-source state kept between calls.
     pub fn evaluate(&mut self, source: &str, args: &[Value]) -> Result<Value, BakeError> {
         let encoded_args = Value::list(args.to_vec()).to_bytes();
         let (scalar, tables) = self.encode_args(source, &encoded_args)?;
@@ -249,10 +250,11 @@ impl Evaluator {
             code: None,
             message: format!("invalid answer encoding: {e:?}"),
         })?;
+        self.replay(&fresh, source, &encoded_args, &bytes)?;
         if let Some(previous) = self.last.take() {
             self.replay(&previous, source, &encoded_args, &bytes)?;
-            if let Some(first) = self.first.take() {
-                let first_encoded = Value::list(first.args).to_bytes();
+            if let Some(first) = self.first.as_ref() {
+                let first_encoded = Value::list(first.args.clone()).to_bytes();
                 self.replay(&previous, &first.source, &first_encoded, &first.answer)?;
             }
         } else {

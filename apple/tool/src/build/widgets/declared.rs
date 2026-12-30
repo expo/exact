@@ -417,7 +417,7 @@ fn session(simulator: bool, activities: bool, app_code: bool, app_http: bool) ->
 }
 
 /// The watchOS session library for the watch widget extension.
-fn watch_session(simulator: bool, app_code: bool, app_http: bool) -> Result<PathBuf> {
+pub(crate) fn watch_session(simulator: bool, app_code: bool, app_http: bool) -> Result<PathBuf> {
     let target = if simulator {
         "aarch64-apple-watchos-sim"
     } else {

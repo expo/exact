@@ -156,6 +156,8 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             canvas::Host::Standalone {
                 declares_activities,
                 ibex_carrier,
+                app_code,
+                app_direct: own.config.app_direct,
                 app_http,
                 app_upload,
                 app_download,

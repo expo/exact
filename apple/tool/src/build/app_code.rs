@@ -7,7 +7,8 @@ use exact_library_build::{
     CrateType, Package, WorkLock,
 };
 pub use exact_library_build::{
-    capabilities, check_sources, detect, detect_for, direct, file, sends, sources, Host, Language,
+    capabilities, check_sources, detect, detect_for, direct, drawing_only_module, file, sends,
+    sources, Host, Language,
 };
 use std::{process::Command, result::Result};
 
@@ -153,9 +154,18 @@ pub fn check_ios(
     }
     reject_if!(origin => no_collections(file));
     reject_if!(app.join("delivery.json").exists() => no_delivery(file));
-    reject_if!(manifest.json.pointer("/rust/module/package").and_then(|v| v.as_str()).is_some() => no_queries(file));
+    let drawing_only = drawing_only_module(app);
+    reject_if!(
+        !drawing_only
+            && manifest
+                .json
+                .pointer("/rust/module/package")
+                .and_then(|v| v.as_str())
+                .is_some()
+            => no_queries(file)
+    );
     reject_if!(!manifest.data_actor().is_empty() => no_data_actor(file));
-    reject_if!(canvas || manifest.draws_in_rust() => no_canvas(file));
+    reject_if!(manifest.draws_in_rust() || (canvas && !drawing_only) => no_canvas(file));
     reject_if!(manifest.json["background_tasks"]
         .as_array()
         .is_some_and(|rows| !rows.is_empty()) =>

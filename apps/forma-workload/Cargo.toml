@@ -9,9 +9,7 @@ publish = false
 contract = { path = "../../contract/cli" }
 exact-core-engine = { path = "../../engine/core-engine", features = ["development"] }
 exact-core-plan = { path = "../../engine/core-plan" }
-exact-data-seam = { path = "../../data/seam" }
 exact-engine-api = { path = "../../engine/api" }
-exact-engine-carrier = { path = "../../engine/carrier" }
 exact-schema = { path = "../../kernel/schema" }
 exact-plan = { path = "../../plan" }
 exact-scene = { path = "../../scene" }

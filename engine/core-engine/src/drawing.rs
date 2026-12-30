@@ -565,6 +565,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if stamp == self.incarnation.stamp() && self.core.check_reply_admitted(cap).is_ok())
     }
 
+    /// The decoded plan this drawing session runs.
+    pub fn plan(&self) -> &exact_plan::Plan {
+        self.core.plan()
+    }
+
+    /// Synchronize with sibling auth fences before dequeuing input or landing async replies.
+    pub fn sync_auth_fence(&mut self) -> bool {
+        self.core.sync_auth_fence()
+    }
+
+    /// A reset is local unless the app broadcasts an authentication fence.
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(exact_data_actor, exact_app_library, not(exact_core_product))
+    ))]
+    pub fn navigation_epoch(&self) -> u64 {
+        self.core.navigation_epoch()
+    }
+
+    /// Return the active 32-hex-digit header seal when account mode is enabled.
+    pub fn account_seal(&self) -> Option<&str> {
+        self.core.account_seal()
+    }
+
     fn committed_inputs(&mut self) {
         self.observe.laid_out = false;
         let Some(session) = self.core.session.as_ref() else {

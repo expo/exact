@@ -572,13 +572,13 @@ dependencies = [
 name = "caltrain"
 version = "0.1.0"
 dependencies = [
- "caltrain-data",
+ "caltrain-schedule",
  "contract",
  "exact-core-engine",
  "exact-core-plan",
- "exact-data-seam",
  "exact-engine-api",
- "exact-engine-carrier",
+ "exact-library-build",
+ "exact-library-session",
  "exact-plan",
  "exact-scene",
 ]
@@ -587,6 +587,7 @@ dependencies = [
 name = "caltrain-data"
 version = "0.1.0"
 dependencies = [
+ "caltrain-schedule",
  "exact-data-seam",
 ]
 
@@ -597,6 +598,10 @@ dependencies = [
  "caltrain-data",
  "exact-logic-abi",
 ]
+
+[[package]]
+name = "caltrain-schedule"
+version = "0.1.0"
 
 [[package]]
 name = "castaway"
@@ -1291,16 +1296,6 @@ name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
-
-[[package]]
-name = "duo-lab-data"
-version = "0.1.0"
-dependencies = [
- "exact-data-seam",
- "exact-logic-abi",
- "serde_json",
- "sha2 0.10.9",
-]
 
 [[package]]
 name = "ecdsa"
@@ -2860,9 +2855,7 @@ dependencies = [
  "contract",
  "exact-core-engine",
  "exact-core-plan",
- "exact-data-seam",
  "exact-engine-api",
- "exact-engine-carrier",
  "exact-plan",
  "exact-scene",
  "exact-schema",
@@ -4503,6 +4496,7 @@ dependencies = [
  "base64",
  "brotli",
  "brotlic",
+ "caltrain-schedule",
  "contract",
  "contract-difftest",
  "contract-lower",
@@ -5027,12 +5021,9 @@ dependencies = [
 name = "exact-web-bake"
 version = "0.1.0"
 dependencies = [
- "caltrain",
  "contract",
- "exact-core-engine",
  "exact-core-plan",
  "exact-data-seam",
- "exact-engine-api",
  "exact-plan",
  "exact-static-web",
  "quote",
@@ -6099,14 +6090,6 @@ name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
-
-[[package]]
-name = "hello-data"
-version = "0.1.0"
-dependencies = [
- "exact-data-seam",
- "exact-plan",
-]
 
 [[package]]
 name = "hermit-abi"

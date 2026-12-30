@@ -1,9 +1,11 @@
-//! The v1 app end to end: `app.contract` → plan → bake → `CoreEngine`.
+//! The v1 app end to end: `app.contract` + `app.rs` → plan → bake → `CoreEngine`.
 //! Authored behavior checked without a platform host.
 
 use exact_core_engine::CoreEngine;
-use exact_data_seam::{DataError, DataSource};
-use exact_engine_api::{Answered, Deadlines, Engine, Event, Question, Reply, Verdict};
+use exact_engine_api::{
+    Answered, CallFailure, CallFailureKind, Deadlines, Engine, Event, Question, Reply, Verdict,
+};
+use exact_library_session::bake::Evaluator;
 use exact_plan::{Plan, Value};
 
 fn find_node(engine: &mut CoreEngine, test_id: &str) -> Option<u32> {
@@ -66,15 +68,15 @@ fn reply_activity_id(
     caltrain::present(engine);
 }
 
-fn press<D: DataSource>(engine: &mut CoreEngine, data: &mut D, test_id: &str) {
+fn press(engine: &mut CoreEngine, evaluator: &mut Evaluator, test_id: &str) {
     let node = node_of(engine, test_id);
     assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);
-    caltrain::drain_calls(engine, data);
+    caltrain::drain_calls(engine, evaluator);
     caltrain::present(engine);
 }
 
-fn set_text<D: DataSource>(engine: &mut CoreEngine, data: &mut D, test_id: &str, text: &str) {
+fn set_text(engine: &mut CoreEngine, evaluator: &mut Evaluator, test_id: &str, text: &str) {
     let node = node_of(engine, test_id);
     assert_eq!(
         engine.post(Event::Text {
@@ -84,17 +86,17 @@ fn set_text<D: DataSource>(engine: &mut CoreEngine, data: &mut D, test_id: &str,
         Verdict::Queued
     );
     assert_eq!(engine.run(), Verdict::Accepted);
-    caltrain::drain_calls(engine, data);
+    caltrain::drain_calls(engine, evaluator);
     caltrain::present(engine);
 }
 
-fn advance<D: DataSource>(engine: &mut CoreEngine, data: &mut D, by_ms: f64) {
+fn advance(engine: &mut CoreEngine, evaluator: &mut Evaluator, by_ms: f64) {
     assert_eq!(
         engine.post(Event::Clock { by_ms: Some(by_ms) }),
         Verdict::Queued
     );
     assert_eq!(engine.run(), Verdict::Accepted);
-    caltrain::drain_calls(engine, data);
+    caltrain::drain_calls(engine, evaluator);
     caltrain::present(engine);
 }
 
@@ -145,18 +147,15 @@ fn the_app_compiles_deterministically_and_bakes_its_first_frame() {
 
 #[test]
 fn the_first_frame_needs_no_data_source() {
-    /// A source that refuses everything: the baked plan must not ask.
-    struct Refusing;
-    impl DataSource for Refusing {
-        fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
-            Err(DataError::Unavailable(format!("boot asked for {source}")))
-        }
-    }
     let baked = caltrain::build().unwrap();
     let mut engine = CoreEngine::new(baked, 1, caltrain::host_inputs()).unwrap();
     engine.open("/").unwrap();
-    let mut refusing = Refusing;
-    let asked = caltrain::drain_calls(&mut engine, &mut refusing);
+    let asked = caltrain::drain_calls_with(&mut engine, |source, _| {
+        Reply::Called(Err(CallFailure::new(
+            CallFailureKind::Unavailable,
+            format!("boot asked for {source}"),
+        )))
+    });
     assert_eq!(asked, 0, "baked boot must ask no data source");
     caltrain::present(&mut engine);
     assert_eq!(
@@ -196,8 +195,9 @@ fn station_markers_center_on_the_drawn_line() {
 
 #[test]
 fn the_home_screen_shows_both_boards_with_live_countdowns() {
-    let mut data = caltrain_data::Caltrain;
-    let mut engine = caltrain::boot(caltrain::build().unwrap()).unwrap();
+    let plan = caltrain::build().unwrap();
+    let mut evaluator = caltrain::app_evaluator(&plan).unwrap();
+    let mut engine = caltrain::boot(plan).unwrap();
     assert_eq!(
         text_of(&mut engine, "station-name").as_deref(),
         Some("Mountain View")
@@ -227,15 +227,16 @@ fn the_home_screen_shows_both_boards_with_live_countdowns() {
     assert!(item.node.width > 0.0 && item.node.height > 0.0);
 
     // A minute of ticks under the seekable clock: the countdown drops by one.
-    advance(&mut engine, &mut data, 60_000.0);
+    advance(&mut engine, &mut evaluator, 60_000.0);
     let later: f64 = text_of(&mut engine, &first[0]).unwrap().parse().unwrap();
     assert_eq!(later, minutes - 1.0);
 }
 
 #[test]
 fn an_hour_away_on_the_live_clock_shows_the_time_after_one_tick() {
-    let mut data = caltrain_data::Caltrain;
-    let mut engine = caltrain::boot(caltrain::build().unwrap()).unwrap();
+    let plan = caltrain::build().unwrap();
+    let mut evaluator = caltrain::app_evaluator(&plan).unwrap();
+    let mut engine = caltrain::boot(plan).unwrap();
     let epoch = engine
         .slot_by_name("seededEpoch")
         .and_then(Value::as_number)
@@ -246,7 +247,7 @@ fn an_hour_away_on_the_live_clock_shows_the_time_after_one_tick() {
         Verdict::Accepted
     );
     let before = engine.next_turn_index();
-    advance(&mut engine, &mut data, 3_600_000.0);
+    advance(&mut engine, &mut evaluator, 3_600_000.0);
     let ticks = engine
         .turns(before)
         .iter()
@@ -261,9 +262,9 @@ fn an_hour_away_on_the_live_clock_shows_the_time_after_one_tick() {
 
 #[test]
 fn the_home_screen_explains_when_service_has_ended() {
-    let now = caltrain_data::DAY_START_MS + 24.0 * 60.0 * 60_000.0;
+    let now = caltrain_schedule::DAY_START_MS + 24.0 * 60.0 * 60_000.0;
     let plan = contract::compile_path_source(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("app.contract"),
+        &caltrain::app_dir().join("app.contract"),
         &caltrain::SOURCE.replace(
             "state seededEpoch = 1787915400000",
             &format!("state seededEpoch = {now}"),
@@ -284,9 +285,10 @@ fn the_home_screen_explains_when_service_has_ended() {
 
 #[test]
 fn changing_station_re_requests_the_boards_and_search_filters_by_key() {
-    let mut data = caltrain_data::Caltrain;
-    let mut engine = caltrain::boot(caltrain::build().unwrap()).unwrap();
-    press(&mut engine, &mut data, "change-station");
+    let plan = caltrain::build().unwrap();
+    let mut evaluator = caltrain::app_evaluator(&plan).unwrap();
+    let mut engine = caltrain::boot(plan).unwrap();
+    press(&mut engine, &mut evaluator, "change-station");
     assert_eq!(engine.url(), "/stations");
     let nearest = ids_with_prefix(&engine, "station-");
     assert_eq!(
@@ -294,13 +296,13 @@ fn changing_station_re_requests_the_boards_and_search_filters_by_key() {
         ["station-mv", "station-sunnyvale", "station-paloalto"],
         "nearest three to Mountain View, then all"
     );
-    assert_eq!(nearest.len(), 3 + caltrain_data::STATIONS.len());
+    assert_eq!(nearest.len(), 3 + caltrain_schedule::STATIONS.len());
 
-    set_text(&mut engine, &mut data, "station-search", "san");
+    set_text(&mut engine, &mut evaluator, "station-search", "san");
     let matches = ids_with_prefix(&engine, "station-");
     assert_eq!(matches, ["station-sf", "station-sanmateo", "station-sj"]);
 
-    press(&mut engine, &mut data, "station-sf");
+    press(&mut engine, &mut evaluator, "station-sf");
     assert_eq!(
         engine.slot_by_name("stationId"),
         Some(&Value::some(Value::str("sf")))
@@ -328,48 +330,48 @@ const LAUNCHED: f64 = 1_800_000_000_000.0;
 #[test]
 fn the_widget_publishes_the_schedule_on_the_real_clock() {
     let plan = caltrain::build().unwrap();
-    let entries =
-        contract::snapshot::entries(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let entries = contract::snapshot::entries(caltrain::app_dir()).unwrap();
     let timelines = contract::snapshot::timelines(&entries, &plan).unwrap();
     let widget = timelines
         .into_iter()
         .find(|t| t.kind == "next-trains")
         .expect("Next Trains timeline");
     let names = [vec![widget.value], widget.resources].concat().join("\0");
+    let mut evaluator = caltrain::app_evaluator(&plan).unwrap();
     let mut app = caltrain::boot(plan).unwrap();
     assert_eq!(app.set_time(LAUNCHED, 0.0), Verdict::Accepted);
-    let mut data = caltrain_data::Caltrain;
-    caltrain::drain_calls(&mut app, &mut data);
-    let check = |app: &CoreEngine, now| {
+    caltrain::drain_calls(&mut app, &mut evaluator);
+    let check = |app: &CoreEngine, evaluator: &mut Evaluator, now| {
         let (_, value) = app.answered_value(&names).unwrap();
         assert_eq!(
             *value,
-            caltrain_data::Caltrain
-                .query("nextTrains", &[Value::Number(now)])
+            evaluator
+                .evaluate("nextTrains", &[Value::Number(now)])
                 .unwrap()
         );
     };
-    check(&app, LAUNCHED);
+    check(&app, &mut evaluator, LAUNCHED);
     assert_eq!(app.live_clock(Box::new(|| 3_600_000.)), Verdict::Accepted);
-    advance(&mut app, &mut data, 3_600_000.);
-    check(&app, LAUNCHED + 3_600_000.);
+    advance(&mut app, &mut evaluator, 3_600_000.);
+    check(&app, &mut evaluator, LAUNCHED + 3_600_000.);
 }
 
-fn app_with_activities() -> CoreEngine {
-    let mut app = caltrain::boot(caltrain::build().unwrap()).unwrap();
+fn app_with_activities() -> (CoreEngine, Evaluator) {
+    let plan = caltrain::build().unwrap();
+    let mut evaluator = caltrain::app_evaluator(&plan).unwrap();
+    let mut app = caltrain::boot(plan).unwrap();
     assert_eq!(app.set_activities(true, None), Verdict::Accepted);
     assert_eq!(app.set_time(LAUNCHED, 0.0), Verdict::Accepted);
-    caltrain::drain_calls(&mut app, &mut caltrain_data::Caltrain);
+    caltrain::drain_calls(&mut app, &mut evaluator);
     caltrain::present(&mut app);
-    app
+    (app, evaluator)
 }
 
 #[test]
 fn an_explicit_activity_update_sends_the_changed_state() {
     use exact_engine_api::Calls;
-    let mut app = app_with_activities();
+    let (mut app, _) = app_with_activities();
 
-    // Start tracking from the home screen button.
     press_raw(&mut app, "start-activity");
     let start = take_activity_call(&mut app);
     assert_eq!(start.source, "startActivity");
@@ -416,7 +418,7 @@ fn an_explicit_activity_update_sends_the_changed_state() {
 #[test]
 fn an_activity_being_started_takes_no_second_start_delay_or_end() {
     use exact_engine_api::Calls;
-    let mut app = app_with_activities();
+    let (mut app, _) = app_with_activities();
 
     press_raw(&mut app, "start-activity");
     let start = take_activity_call(&mut app);
@@ -431,7 +433,6 @@ fn an_activity_being_started_takes_no_second_start_delay_or_end() {
 
     press_raw(&mut app, "end-activity");
     app.take_calls();
-    // After an end, start-activity reappears and starts a fresh request.
     press_raw(&mut app, "start-activity");
     assert_eq!(app.take_calls().len(), 1);
     assert!(find_node(&mut app, "delay-train").is_none());
@@ -443,7 +444,7 @@ fn an_activity_being_started_takes_no_second_start_delay_or_end() {
 
 #[test]
 fn service_alert_controls_end_their_own_activity_after_recovery() {
-    let mut app = app_with_activities();
+    let (mut app, _) = app_with_activities();
 
     press_raw(&mut app, "start-alert");
     let start = take_activity_call(&mut app);
@@ -479,7 +480,7 @@ fn service_alert_controls_end_their_own_activity_after_recovery() {
 
 #[test]
 fn seeded_activity_bulletin_dismissal_retires_the_start_receipt() {
-    let mut app = app_with_activities();
+    let (mut app, mut evaluator) = app_with_activities();
     for (kind, start, end) in [
         ("service-alert", "start-alert", "end-alert"),
         ("departure", "start-activity", "end-activity"),
@@ -491,7 +492,7 @@ fn seeded_activity_bulletin_dismissal_retires_the_start_receipt() {
         );
         assert_eq!(app.set_activities(true, Some(&listed)), Verdict::Accepted);
         reply_activity_id(&mut app, &call, "id");
-        advance(&mut app, &mut caltrain_data::Caltrain, 0.);
+        advance(&mut app, &mut evaluator, 0.);
         assert!(find_node(&mut app, end).is_some());
         assert_eq!(app.set_activities(true, None), Verdict::Accepted);
         caltrain::present(&mut app);
@@ -502,7 +503,7 @@ fn seeded_activity_bulletin_dismissal_retires_the_start_receipt() {
 
 #[test]
 fn each_platform_has_its_web_deck() {
-    let app = concat!(env!("CARGO_MANIFEST_DIR"), "/app.contract");
+    let app = caltrain::app_dir().join("app.contract");
     let targets = [
         ("web", false),
         ("linux", false),
@@ -511,7 +512,7 @@ fn each_platform_has_its_web_deck() {
         ("android", true),
     ];
     for (target, drawn) in targets {
-        let compiled = contract::compile_path_ported_for_target(app.as_ref(), target);
+        let compiled = contract::compile_path_ported_for_target(&app, target);
         let contract::PortCompiled::Ordinary(plan, _) = compiled.unwrap() else {
             panic!("this app has no collection");
         };
