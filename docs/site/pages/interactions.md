@@ -2459,7 +2459,7 @@ On the web, focus a handle and press Space to lift, use the arrows to move, then
 | `longpress` | After a long press | Yes | Yes | Yes | Yes | Yes |
 | `dblclick` | After a double click or tap | Yes | Yes | Yes | Yes | Yes |
 | `swipeleft`, `swiperight` | On release after a sideways drag of at least 64 points by default | Yes | Yes | Yes | Yes | Yes |
-| `hover` | With `true` and `false` as the pointer enters and leaves | Yes | Yes | Yes | Not yet | Yes |
+| `hover` | With `true` and `false` as the pointer enters and leaves | Yes | Yes | Yes | With a `PointerEvent` | Yes |
 | `pan` | With the distance moved | Yes | Yes | Yes | Yes | Refused |
 | `pointerdown`, `pointerup` | With a `PointerEvent` | Yes | [Yes](#track-one-hold) | Yes | [Yes](#track-one-hold) | [Yes](#track-one-hold) |
 | `pointermove` | With a `PointerEvent` | Yes | [Yes](#track-one-hold) | Yes | [While held](#track-one-hold) | [Yes](#track-one-hold) |
@@ -2570,7 +2570,24 @@ While the pan is off, a drag can go to a `pan` on an element around it. A pan th
 
 ### Place a card beside the hovered element
 
-To read where the pointer entered or left a row and whether Shift was down, take a `PointerEvent` after the boolean. This works on the web, iOS, macOS and Linux.
+On the web, iOS, macOS, Android and Linux, take a `PointerEvent` to tell which pointer entered or left a toolbar item. The offsets start inside the item's border.
+
+```contract
+component App:
+  state report = ""
+  action over(inside: bool, e: PointerEvent):
+    report = `${inside} ${e.pointerType} ${e.offsetX},${e.offsetY} ${e.shiftKey}`
+  view:
+    column:
+      box id="pad" width=160 height=80 hover=over
+      text report
+```
+
+On Android, take both arguments on the canvas. A handler that takes only the boolean can receive events from a module’s native view, but the canvas won’t call it. Android refuses the pointer on text fields, `iframe` elements, native views and inline text. For a word in a paragraph, put `hover` on the outer `text`.
+
+A mouse click on the item keeps it hovered. If the item becomes disabled or covered, it gets one leave. A removed item gets no event. If an item moves under a resting pointer, it gets its entry on the next pointer event.
+
+On the web, iOS, macOS and Linux, read `e.target` to identify the row.
 
 ```contract
 component App:
