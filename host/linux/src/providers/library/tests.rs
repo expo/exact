@@ -270,7 +270,7 @@ fn write(app: &Path, files: &[(&str, &str)]) {
 }
 
 /// This computer, as Rust names it.
-fn triple() -> String {
+pub fn triple() -> String {
     let system = match consts::OS {
         "macos" => "apple-darwin",
         "windows" => "pc-windows-msvc",

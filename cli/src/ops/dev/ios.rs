@@ -4,7 +4,7 @@ use crate::ops::release;
 use exact_apple_stamp::{
     host_manifest::{HostPackManifest, HostPartPin, HOST_MANIFEST_REL_PATH},
     plist::declared_bundle_id,
-    stamp::{assemble, StampRequest, StampedProduct, Tools},
+    stamp::{assemble_selection, StampRequest, StampResult, Tools},
     SdkTarget,
 };
 use exact_apple_tool::{
@@ -63,6 +63,13 @@ pub(super) struct Modules {
     pub(super) installed: Option<InstalledPack>,
     checkout_pack: Option<PathBuf>,
     executable: module_pack::SimulatorLink,
+    preview_id: Option<String>,
+}
+
+pub(super) struct Linked {
+    pub bundle: PathBuf,
+    pub identifier: String,
+    pub setup: Option<(String, String)>,
 }
 
 impl Modules {
@@ -91,17 +98,46 @@ impl Modules {
         host: &InteractiveHost,
         app: &Path,
         out: &Path,
-    ) -> Result<(PathBuf, String)> {
-        let id = bundle_id(app, host).ok_or("Set app.id in app.json for the simulator build.")?;
+        preview: Option<&str>,
+    ) -> Result<Linked> {
         if matches!(host, InteractiveHost::Standalone(_)) {
             let product = actor::link_interactive(app, &standalone(app))?;
-            return Ok((product.bundle, product.identifier));
+            return Ok(Linked {
+                bundle: product.bundle,
+                identifier: product.identifier,
+                setup: None,
+            });
         }
-        let product = self.stamp(app, &id, out)?;
-        Ok((product.bundle, product.identifier))
+        let id = if preview.is_some() {
+            self.preview_id
+                .get_or_insert_with(|| format!("org.exact.preview.{}", super::run_id()))
+                .clone()
+        } else {
+            bundle_id(app, host).ok_or("Set app.id in app.json for the simulator build.")?
+        };
+        let result = self.stamp(app, &id, out, preview)?;
+        Ok(Linked {
+            bundle: result.product.bundle,
+            identifier: result.product.identifier,
+            setup: result.preview_setup,
+        })
     }
 
-    fn stamp(&mut self, app: &Path, id: &str, out: &Path) -> Result<StampedProduct> {
+    pub(super) fn close_preview(&mut self, sim: &str) {
+        if let Some(id) = self.preview_id.take() {
+            if let Err(why) = exact_apple_tool::simulator::simctl(&["uninstall", sim, &id]) {
+                eprintln!("exact dev (iOS): could not uninstall preview {id}: {why}");
+            }
+        }
+    }
+
+    fn stamp(
+        &mut self,
+        app: &Path,
+        id: &str,
+        out: &Path,
+        preview: Option<&str>,
+    ) -> Result<StampResult> {
         let sdk = SdkTarget::Simulator;
         let (pack, commit, pin) = if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
             self.installed_pack(app)?
@@ -111,7 +147,7 @@ impl Modules {
             let pack = kept.map_or_else(
                 || {
                     dev_host::checkout_pack(app, || {
-                        module_pack::check_sources(app)?;
+                        module_pack::check_selection(app, preview)?;
                         eprintln!(
                             "exact dev (iOS): preparing the simulator module SDK from source..."
                         );
@@ -123,7 +159,7 @@ impl Modules {
             self.checkout_pack = Some(pack.clone());
             (pack, None, None)
         };
-        let result = assemble(
+        assemble_selection(
             &StampRequest {
                 app_dir: app,
                 host_pack_dir: &pack,
@@ -138,16 +174,15 @@ impl Modules {
                 build_number_override: None,
                 part_pin: pin.as_ref(),
             },
-            |_| {},
             Tools {
                 link: Some(&|input| self.executable.link(input)),
                 icons: Some(module_pack::stamp_icons),
                 prepare_signer: Some(&|_| sign::simulator(true)),
                 archive: false,
             },
+            preview,
         )
-        .map_err(|e| e.to_string())?;
-        Ok(result.product)
+        .map_err(|e| e.to_string().into())
     }
 }
 

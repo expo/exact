@@ -396,7 +396,7 @@ fn finder_books_belong_to_the_receiving_session() -> exact_apple_tool::Result<()
 }
 
 #[test]
-fn swift_preview_setup_is_mac_only() {
+fn swift_preview_setup_is_for_mac_and_simulator_launches() {
     let app = tempfile::tempdir().unwrap();
     let entry = app.path().join("app.contract");
     fs::write(
@@ -419,11 +419,14 @@ preview "Three words"(setup="words/threeWords"):
         |target| contract::CompileSession::new().compile_dev_preview(&entry, target, "Three words");
     fs::write(&entry, sample).unwrap();
     compile("macos").unwrap();
-    assert!(compile("ios").err().unwrap()[0]
+    compile("ios").unwrap();
+    assert!(compile("android").err().unwrap()[0]
         .to_string()
-        .contains("exact dev macos"));
+        .contains("exact dev ios"));
     fs::write(&entry, sample.replace("words/threeWords", "../threeWords")).unwrap();
-    assert!(compile("macos").err().unwrap()[0]
-        .to_string()
-        .contains("setup"));
+    for host in ["macos", "ios"] {
+        assert!(compile(host).err().unwrap()[0]
+            .to_string()
+            .contains("setup"));
+    }
 }

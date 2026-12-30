@@ -908,12 +908,12 @@ fn ios_refuses_audio_controls_as_the_check_does() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn ios_preview_refuses_a_swift_module_link() {
+fn ios_preview_requires_setup_for_a_swift_module_link() {
     let app = meter();
     let path = app.path().join("app.contract");
     let mut source = fs::read_to_string(&path).unwrap();
     source.push_str("\npreview \"Meter\":\n  App()\n");
-    fs::write(path, source).unwrap();
+    fs::write(&path, &source).unwrap();
     let mut ios = IosRunner::new(app.path().to_owned());
     assert!(matches!(
         ios.preflight(io::sink()).unwrap(),
@@ -922,9 +922,18 @@ fn ios_preview_refuses_a_swift_module_link() {
     ios.preview = Some("Meter".into());
     let error = ios.preflight(io::sink()).unwrap_err().to_string();
     assert!(
-        error.contains("prebuilt iOS host") && error.contains("without --preview"),
+        error.contains("setup") && error.contains("without --preview"),
         "{error}"
     );
+    fs::write(
+        path,
+        source.replace("\"Meter\":", "\"Meter\"(setup=\"meter/seed\"):"),
+    )
+    .unwrap();
+    assert!(matches!(
+        ios.preflight(io::sink()).unwrap(),
+        InteractiveHost::Modules
+    ));
 }
 
 #[cfg(target_os = "macos")]

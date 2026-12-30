@@ -44,7 +44,7 @@ Use `reduced-motion=true` to test a reduced motion media query. To check a count
 
 The preview leaves out the app root’s background tasks. A sample that makes no app calls can open even if `app.ts` imports `exact:secrets`.
 
-Previews that need a separate native link, such as a local Swift provider or `text-wrap="balance"`, cannot run here. For example, in `apps/shop`, try `exact dev ios --preview "Skeleton · Reduced Motion"`. Both `ProductCard` examples use balanced text. A split view needs a CLI built from an Exact checkout. Swift provider setup is unsupported.
+To call a Swift provider, [seed a Swift preview](#seed-a-swift-preview). A preview that needs a standalone build, such as one with `text-wrap="balance"`, cannot run here. For example, in `apps/shop`, try `exact dev ios --preview "Skeleton · Reduced Motion"`. Both `ProductCard` examples use balanced text. A split view needs a CLI built from an Exact checkout.
 
 In a single-window Contract app on the prebuilt Simulator host without a canvas or `app.ts`, save a change to `text "Hello world"` or to the words a condition displays. In this example, change `review` to `rating` in both branches, save, then tap One.
 
@@ -67,7 +67,7 @@ The app it installs has its own bundle ID, `org.exact.skeleton.<app.id>.developm
 
 For a plain Swift provider in an [app-owned module](../../../@main/modules/AUTHORING.md) or a [standard package](../../../@main/modules/PACKAGES.md), keep `exact dev ios` running. Changing a Contract label, an event handler or `app.ts` reuses the linked executable. Changing the Swift source links a new one.
 
-If you built the CLI from an Exact checkout, the first run also builds the module SDK from that checkout, which takes several minutes and needs Git. It compiles the app’s own Swift and `app.ts` first, so a mistake there ends the run before that work. Later runs reuse the module SDK until Exact’s source files, its revision, Xcode, Rust, the CLI or a build environment variable changes. Your app’s files and uncommitted changes in `docs` or `llp` leave it as it is. Exact keeps one module SDK per checkout, in the folder `.cache/exact3/ios-development/modules` of your home folder, until the checkout is gone.
+If you built the CLI from an Exact checkout, the first run also builds the module SDK from that checkout, which takes several minutes and needs Git. It compiles the app’s own Swift and `app.ts` first, so a mistake there ends the run before that work. Later runs reuse the module SDK until Exact’s source files, its revision, Xcode, Rust, the CLI or a build environment variable changes. Your app’s files and uncommitted changes in `docs` or `llp` leave it as it is. Exact keeps one module SDK per checkout, in the folder `.cache/exact3/ios-development/modules` of your home folder, until the checkout is gone. All checkouts share the development hosts in `.cache/exact3/ios-development`. When Exact builds a new one, it removes those that no run has used for 14 days.
 
 While it runs, press `I` to pick another Simulator, `l` to show the app's logs, `w` to build and open the web app and `q` to quit. The Simulator you pick is saved in `.exact/simulator` in the app's directory.
 
@@ -92,6 +92,98 @@ The prebuilt development host cannot do everything a built app can. For most of 
 - An [`iframe`](../contract-grammar.md#open-a-document-where-the-person-left-it) with a document of the app. `exact check ios` refuses it in an app that uses a collection, draws a canvas or declares a game world.
 - The [`resize`, `intersect` and `truncationchange` events](../contract-grammar.md#scrolling-and-layout) of an element. For the size of the window alone, read `exactViewport()`. To load more rows, use `reachend` on a virtualized list. `exact check ios` also refuses these events in an app that uses a collection, draws a canvas or declares a game world.
 - Text styles that need the standalone text renderer, such as `text-wrap="balance"` and `shape-outside`. `exact check ios` warns about each one and gives its line, and `--strict` leaves the warnings out because a standalone app draws them. `overflow-wrap="anywhere"` works on a `text` that is not inside another `text`.
+
+### Seed a Swift preview
+
+For a preview that calls a Swift provider, give it a setup function. Each launcher installs a separate copy on the Simulator. Before the provider starts, Exact runs the function in a separate Simulator process with a new folder.
+
+For example, add `"packages": ["local/words"]` to `app.json`. Use the same provider to read and archive words in both previews.
+
+```contract modules/words/module.contract
+module:
+  read read() -> string
+  async archive() -> bool
+```
+
+```contract app.contract
+use { read, archive } from "local/words"
+
+component App:
+  view:
+    Words()
+
+component Words:
+  resource value = read() as shape string
+  mutation saved as shape bool then reload
+  action archiveFirst:
+    send saved = archive()
+  action reload:
+    refresh value
+  view:
+    column padding=24 gap=12:
+      text value
+      button "Archive first word" press=archiveFirst
+
+preview "Three words"(setup="words/threeWords"):
+  Words()
+
+preview "Empty"(setup="words/empty"):
+  Words()
+```
+
+Put each function in the module's `previews/` folder. These functions also work [on macOS](macos.md#run-the-app).
+
+A preview with `setup` opens at the Simulator's own size, appearance and text size, whatever its options say. On macOS it follows them.
+
+```swift modules/words/previews/threeWords.swift
+import Foundation
+
+func threeWords(_ folder: URL) throws {
+  try "one,two,three".write(to: folder.appendingPathComponent("words"), atomically: true, encoding: .utf8)
+}
+```
+
+```swift modules/words/previews/empty.swift
+import Foundation
+
+func empty(_ folder: URL) throws {
+  try "".write(to: folder.appendingPathComponent("words"), atomically: true, encoding: .utf8)
+}
+```
+
+In the provider, choose the folder before opening the file. Only providers that use this URL switch stores. For SQLite, create the database in the folder and open the same file in the provider. The two processes cannot share an in-memory database.
+
+```swift modules/words/ios/Words.swift
+import ExactAppModules
+import struct ExactModules.CallContext
+import Foundation
+
+final class WordsModule: ExactModule {
+  private var file: URL {
+    let folder = context.developmentDataDirectory ?? URL.documentsDirectory
+    return folder.appendingPathComponent("words")
+  }
+
+  private func words() throws -> [Substring] {
+    guard FileManager.default.fileExists(atPath: file.path) else { return [] }
+    return try String(contentsOf: file, encoding: .utf8).split(separator: ",")
+  }
+
+  func read(context: CallContext, args: LocalWords_ReadArgs) async throws -> String {
+    let list = try words()
+    return "\(list.count) words  \(list.joined(separator: ", "))"
+  }
+
+  func archive(context: CallContext, args: LocalWords_ArchiveArgs) async throws -> Bool {
+    let list = try words()
+    guard !list.isEmpty else { return false }
+    try list.dropFirst().joined(separator: ",").write(to: file, atomically: true, encoding: .utf8)
+    return true
+  }
+}
+```
+
+Run `exact dev ios --preview "Three words"` and `exact dev ios --preview "Empty"` in separate terminals on the same Simulator. Archive a word in the first preview and save a layout edit. The first preview keeps two words. Press `r` in its terminal to run setup again and bring back all three. The other preview stays empty. If setup throws, the terminal names the setup and its Contract line, and the previous preview keeps its files. Quit with `q` to discard that preview and its folder. App builds omit the setup files.
 
 ### Link the whole app from a checkout
 

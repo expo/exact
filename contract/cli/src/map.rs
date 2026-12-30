@@ -219,6 +219,22 @@ impl SourceMap {
         self.sources.preview.as_deref()
     }
 
+    /// Swift fixture selected for a native preview. Never encoded in the plan.
+    pub fn preview_setup(&self) -> Option<&str> {
+        self.preview_launch()?.setup()
+    }
+
+    /// Contract file, line and column of the selected setup option.
+    pub fn preview_setup_location(&self) -> Option<String> {
+        let (_, span) = self.preview_launch()?.setup.as_deref()?;
+        Some(format!(
+            "{}:{}:{}",
+            self.sources.path(*span).display(),
+            span.line,
+            span.col
+        ))
+    }
+
     pub(crate) fn parts(&self) -> (&Sites, &Sources) {
         (&self.sites, &self.sources)
     }

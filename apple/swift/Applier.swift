@@ -780,7 +780,7 @@ final class SessionView: UIView {
       set { super.automationElements = newValue }
     }
   #endif
-  func open(_ location: String, launching: Bool = false) {
+  func open(_ location: String, launching: Bool = false, restoring record: NSUserActivity? = nil) {
     guard let session else { return }
     #if CLOCK && !RESIDENT
       if !wake.live {
@@ -813,7 +813,8 @@ final class SessionView: UIView {
       if !sampled, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }
     #endif
     failure = nil
-    take()
+    // A successful restore takes the first revision itself.
+    if record.map(restoreWindowActivity) != true { take() }
     if let refusal { refuse(refusal) }
   }
   func refuse(_ message: String) {
