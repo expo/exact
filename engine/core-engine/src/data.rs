@@ -1383,6 +1383,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         let mut resource_write = None;
+        #[cfg(not(exact_core_no_std))]
         let mut held_resource_write = None;
         if let Some(answer) = committed.filter(|_| !http) {
             let mut value = String::new();
@@ -1403,9 +1404,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 _ => {
                     #[cfg(not(exact_core_no_std))]
                     {
-                        if let Some(index) = resource {
-                            held_resource_write = Some((index, answer.clone()));
-                        }
+                        held_resource_write = resource.map(|index| (index, answer.clone()));
                         None
                     }
                     #[cfg(exact_core_no_std)]
