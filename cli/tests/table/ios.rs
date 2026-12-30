@@ -1397,7 +1397,7 @@ component App:
 }
 
 #[test]
-fn apple_collections_refuse_page_scroll_without_command_delivery() {
+fn apple_collections_scroll_the_open_page() {
     let local = r#"type Note = { id: string, title: string }
 collection notes: Note key id origin:
   order (id)
@@ -1430,13 +1430,7 @@ component App:
         let files = [("app.contract", source.as_bytes()), ("app.json", manifest)];
         for host in ["ios", "macos"] {
             let (out, _) = run(&format!("exact check {host}"), &files);
-            assert!(
-                out.findings
-                    .iter()
-                    .any(|f| f.message.contains("scrollBy(x, y)")),
-                "{host}: {:?}",
-                out.findings
-            );
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }
     }
 }

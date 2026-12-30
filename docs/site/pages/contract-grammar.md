@@ -1754,7 +1754,7 @@ Linux refuses the `::slider-track` in this example. Android draws the track 6 px
 
 | Part | Element | Rows | Hosts |
 | --- | --- | --- | --- |
-| `::placeholder` | `input`, `textarea` | `color` | All five |
+| `::placeholder` | `input`, `textarea` | `color` | All five, Windows |
 | `::selection` | A field, `text`, or a container | `color`, `background-color` | Web, iOS, macOS, Android (Android draws the selection of a `text` in the platform's color) |
 | `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web, iOS painted panels, macOS panel previews, Android, Windows and Linux (colour only on Linux) |
 | `::slider-track` | A range `input` | `height`, `background-color` | Web, iOS, macOS, Android |
@@ -1774,7 +1774,13 @@ Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`
 | `:active` | Web, iOS, macOS, Android, Linux. The four native hosts take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). Windows refuses the block. |
 | `#name:` in one of these three | Web. In `:hover` also Android and Linux. In `:focus-visible` also Linux. In `:active` also iOS, Android and Linux, with the rows of the line above; macOS accepts the same rows and shows the child's resting style, and Windows refuses the block. In `:hover` and `:focus-visible`, the other hosts accept it and show the resting style. |
 | `:has(:active)` | Web and iOS. A literal `background-color` on the container while a descendant is pressed. |
-| `:disabled`, `:checked`, `:destructive` | All five. `:destructive` reads a `button`'s [`destructive` flag](styles.md#states), and other elements refuse it. |
+| `:disabled`, `:checked`, `:destructive` | All five, Windows. `:destructive` reads a `button`'s [`destructive` flag](styles.md#states), and other elements refuse it. |
+
+The table describes the default renderer. There, Windows accepts `:hover` and `:focus-visible` and shows the resting style. With the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer):
+
+- **Windows** draws `background-color`, `color`, `border-color` and `opacity` in `:hover` and `:focus-visible`, on the element or a child that it names, and refuses `scale` there. In `:active` it draws `background-color` and refuses the other rows and `#name:`. See [state styles on Windows](platforms/windows.md#before-you-ship).
+- **Linux** leaves out `scale` in `:hover`, `:focus-visible` and `:active`, also for a child that they name.
+- **Android** leaves out `:hover`, also for a child that it names.
 
 A native control draws its own states, so most state blocks need an element that you style yourself, such as a `button` with `appearance="none"` (`lower-state-target`). Native buttons and list rows still accept `:active`, list rows also accept `:has(:active)`, and native controls accept `:focus-visible` with `outline*` rows. `:hover`, `:focus-visible` and `:has(:active)` require literal rows (`lower-state-literal`), while `:active`, `:disabled`, `:checked` and `:destructive` accept expressions on an element (inside a plain `style`, all rows are literals).
 
@@ -2626,7 +2632,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Android, Linux, Windows. iOS refuses the direction. On iOS, Android and Windows, call `focus(id)` first. Windows requires an `input` or `textarea` in the app and leaves marked text alone. In a Windows password field, a selection expands to whole bullets. A caret inside a bullet moves to its start. |
 | `setSelectionRange(…, then=selected(ticket))` | Selects as above, then runs `action selected(ticket: number, outcome: string, start: number, end: number)` once. See [learn what a field selected](#learn-what-a-field-selected). | Web, iOS, macOS, Linux |
 | `setRangeText(id, text[, start, end[, mode]])` | Replaces a range of a field. The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Linux |
-| `removeAllRanges()` | Clears the text selected in the document. Fields keep theirs. | Web, macOS, Linux |
+| `removeAllRanges()` | Clears the text selected in the document. Fields keep theirs. On iOS, Canvas and Origin sessions do not support this command. | Web, iOS, macOS, Linux |
 
 In a list, the field of every row can have the same `id`. On the web, iOS, macOS and Android, a command from an action of a row then takes the field in that row. On Linux and Windows, give each field its own `id`, for example ``id=`note-${note.id}` ``.
 

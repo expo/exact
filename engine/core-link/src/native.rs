@@ -1219,9 +1219,11 @@ pub const COMPOSITION_START_REPAIR: &str = "Only the web, iOS, macOS and Android
 // A list owns the complete layer transform. A separate keyframe track cannot
 // scale or turn it about the same pivot, even when both use the same clock.
 fn check_apple_lists(p: &Plan, mac: bool) -> Result<(), String> {
+    use exact_core_plan::presentation::{may_have_gesture, transition_properties, LIST_TRANSITION};
     use exact_core_plan::{node_bindings, vocab::NodeType};
     use exact_motion::Property::{Rotate, Scale, Translate};
-    if !crate::plan_uses_box_lists(p) {
+    if !crate::plan_uses_box_lists(p) && !p.bindings.iter().any(|b| b.is_style(StyleId::Transition))
+    {
         return Ok(());
     }
     for node in p.nodes.iter() {
@@ -1232,8 +1234,20 @@ fn check_apple_lists(p: &Plan, mac: bool) -> Result<(), String> {
             continue;
         }
         let rest = node_bindings(p, &node).any(|b| b.is_style(StyleId::Transform));
+        let properties =
+            node_bindings(p, &node).fold(0, |bits, b| bits | transition_properties(p, &b));
+        let moving = properties & LIST_TRANSITION != 0;
+        if moving {
+            if may_have_gesture(p, &node) {
+                return Err("A gesture owns the layer transform. Move the `transform` transition to a box inside the gesture.".into());
+            }
+            if properties & (1 | 4 | 128) != 0 {
+                return Err("A `transform` transition owns the layer transform. Transition `translate`, `rotate` or `scale` on a surrounding `box`.".into());
+            }
+        }
         let mut listed = rest;
         let mut conflict = false;
+        let mut list_frames = false;
         for b in node_bindings(p, &node)
             .filter(|b| b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation))
         {
@@ -1245,7 +1259,9 @@ fn check_apple_lists(p: &Plan, mac: bool) -> Result<(), String> {
                     return Some(());
                 };
                 let frames = animations.0.iter().flat_map(|a| a.keyframes.0.iter());
-                let list = rest || frames.clone().any(|f| f.transform.is_some());
+                let animated = frames.clone().any(|f| f.transform.is_some());
+                let list = rest || animated;
+                list_frames |= animated;
                 listed |= list;
                 conflict |= list
                     && frames
@@ -1253,6 +1269,9 @@ fn check_apple_lists(p: &Plan, mac: bool) -> Result<(), String> {
                         .any(|(property, _)| matches!(property, Rotate | Scale | Translate));
                 Some(())
             });
+        }
+        if moving && list_frames {
+            return Err("Choose either a transition or keyframes for `transform` on this box. Move the other motion to a surrounding `box`.".into());
         }
         if conflict {
             return Err("On iOS and macOS a `transform` list cannot share a layer with `translate`, `rotate` or `scale` keyframes. Animate those properties on a surrounding `box`.".into());
@@ -1280,12 +1299,11 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         host,
         Some(AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas)
     );
-    if matches!(
-        host,
-        Some(AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)
-    ) && crate::animates_list(p)
-    {
-        return Err("A transform list in native keyframes needs the Apple presenter. Use translate, rotate and scale.".into());
+    if host == Some(AdmissionHost::Gtk) && crate::animates_list(p) {
+        return Err(
+            "This presenter cannot animate a transform list. Use translate, rotate and scale."
+                .into(),
+        );
     }
     if let Some(apple @ (AdmissionHost::UIKit | AdmissionHost::AppKit)) = host {
         check_apple_lists(p, apple == AdmissionHost::AppKit)?;

@@ -1146,8 +1146,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 && rule.is_some()
                 && opt_out(&b) == Some(false)
                 && !((uikit
-                    || host == AppKit && literal_text(p, &n, PropId::SemanticTag) == Some("article")
-                    || host == AdmissionHost::AndroidCanvas && n.node_type == NodeType::View as u8)
+                    || matches!(host, AppKit | AdmissionHost::AndroidCanvas)
+                        && n.node_type == NodeType::View as u8)
                     && links.native.is_some_and(|n| n.selection_groups)
                     && selectable_group(p, node_id, &b, leaf)
                     && (p.node(node_id).node_type != NodeType::Text as u8
