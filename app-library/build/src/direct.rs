@@ -594,7 +594,12 @@ fn render_direct_glue(decl: &ExportDecl, surface: &AppDirectSurface) -> String {
              \x20       Ok(Ok(v)) => {{ unsafe {{ *out.cast::<{ret_ty}>() = v }}; 0 }}\n\
              \x20       Ok(Err(c)) => if c == 0 {{ 1 }} else {{ c }},\n\
              \x20       Err(_) => exact_app::slab::ERR_PANIC,\n\
-             \x20   }}\n}}\n\n",
+             \x20   }}\n}}\n\
+             #[cfg(target_arch = \"wasm32\")]\n\
+             #[no_mangle]\n\
+             pub unsafe extern \"C\" fn exact_function_{name}(args: *const exact_app::abi::DirectArg, out: *mut core::ffi::c_void) -> i32 {{\n\
+             \x20   unsafe {{ __exact_direct_{name}(args, out) }}\n\
+             }}\n\n",
             param_tys.join(", ")
         );
     }

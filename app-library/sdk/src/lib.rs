@@ -35,6 +35,16 @@ macro_rules! export_wasm {
         }
 
         #[no_mangle]
+        pub extern "C" fn exact_alloc(length: usize) -> *mut u8 {
+            $crate::wasm::alloc(length)
+        }
+
+        #[no_mangle]
+        pub unsafe extern "C" fn exact_free(ptr: *mut u8, length: usize) {
+            unsafe { $crate::wasm::free(ptr, length) }
+        }
+
+        #[no_mangle]
         pub unsafe extern "C" fn exact_open(
             host: *const $crate::abi::Host,
         ) -> *mut ::core::ffi::c_void {
