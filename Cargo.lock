@@ -1623,6 +1623,7 @@ dependencies = [
  "exact-scene",
  "exact-schema",
  "exact-svg-parse",
+ "tempfile",
 ]
 
 [[package]]
@@ -2220,6 +2221,7 @@ dependencies = [
  "exact-vector",
  "exact-windows-api",
  "getrandom 0.3.4",
+ "image",
  "png",
  "ring",
  "rustix",
@@ -2233,6 +2235,7 @@ dependencies = [
  "toml",
  "url",
  "wat",
+ "windows-sys 0.61.2",
  "zlib-rs",
 ]
 
@@ -5013,6 +5016,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-fs",
+ "exact-gpu-surface",
  "exact-grants",
  "exact-js-ibex-compile",
  "exact-js-ts-build",

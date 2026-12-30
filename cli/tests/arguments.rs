@@ -90,6 +90,7 @@ fn signing_values_reach_the_handler_but_stay_out_of_public_output() {
         "--sign-identity=private=identity",
         "--provisioning-profile",
         "private profile",
+        "--provisioning-profile=private-widget",
         "--json",
     ]
     .map(String::from);
@@ -98,8 +99,8 @@ fn signing_values_reach_the_handler_but_stay_out_of_public_output() {
     assert_eq!(request.string("device"), Some("private-phone"));
     assert_eq!(request.string("sign-identity"), Some("private=identity"));
     assert_eq!(
-        request.string("provisioning-profile"),
-        Some("private profile")
+        request.strings("provisioning-profile"),
+        ["private profile", "private-widget"]
     );
     assert!(request.flag("json"));
     assert!(!request.input().to_string().contains("private"));

@@ -53,6 +53,7 @@ fn system(interface: &gio::Settings) -> System {
         accent: named.and_then(|name| accent(&name)),
         reduced: has("enable-animations") && !interface.boolean("enable-animations"),
         pointers: 0,
+        hours: appearance::hours(interface),
     }
 }
 
@@ -80,8 +81,10 @@ pub(super) fn watch(input: Sender<Action>) -> mpsc::Receiver<(Desk, System)> {
             let main = glib::MainLoop::new(Some(&context), false);
             let end = main.clone();
             interface.connect_changed(None, move |interface, key| {
-                if matches!(key, "color-scheme" | "accent-color" | "enable-animations")
-                    && input.send(Action::Appearance(system(interface))).is_err()
+                if matches!(
+                    key,
+                    "color-scheme" | "accent-color" | "enable-animations" | "clock-format"
+                ) && input.send(Action::Appearance(system(interface))).is_err()
                 {
                     end.quit();
                 }

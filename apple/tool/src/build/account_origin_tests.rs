@@ -1192,7 +1192,7 @@ fn admit(
 pub(in crate::build) fn admit_origin(
     dir: &Path,
     manifest: &contract::Manifest,
-    action: BuildAction<'_>,
+    mut action: BuildAction<'_>,
     options: Options,
     qualify_origin: bool,
 ) -> crate::Result<(core_product::Selected, admission::Admitted)> {
@@ -1203,7 +1203,7 @@ pub(in crate::build) fn admit_origin(
     own.select_watch(&action, manifest).unwrap();
     let admitted = admission::admit(
         &mut own,
-        &action,
+        &mut action,
         admission::Request {
             source: &dir.join("app.contract"),
             app_dir: dir,

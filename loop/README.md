@@ -622,7 +622,7 @@ traversal and the existing work of discovering inputs and looking up receipts.
 ### Mac desktop checks
 
 Set `EXACT_UNATTENDED_MAC=1` only on a dedicated, unlocked Mac with
-permission to post keyboard events. The daily `cli-studio-escape` check
+permission to post keyboard events. The daily `cli-studio-native` check
 sends Escape to the Mac preview and verifies that the iOS sheet stays
 open. Without the opt-in or permission, the dispatcher reports a skip
 and the daily run is incomplete.

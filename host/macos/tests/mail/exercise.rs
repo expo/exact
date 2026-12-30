@@ -86,10 +86,16 @@ pub(in super::super) fn exercise_list_fixture(
         "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
         "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement" | "Audio"), "compactToolbar":compact_toolbar}}}
     });
+    if case == "OpenURL" {
+        manifest["open_url"] = serde_json::json!({"schemes":["reader"]});
+    }
     if case == "Share" {
         manifest["grants"] = serde_json::json!(["fs.read app:/data"]);
     }
-    if matches!(case, "Tab" | "PressLook" | "PressAtoms" | "GroupKeys") {
+    if matches!(
+        case,
+        "Tab" | "Sidebar" | "PressLook" | "PressAtoms" | "GroupKeys"
+    ) {
         manifest["host"]["macos"]["keyboardNavigation"] = true.into();
     }
     if case == "Review" {

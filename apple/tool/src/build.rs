@@ -44,18 +44,22 @@ fn build_at(
     transport: bool,
     unused: bool,
     resident: Option<(&str, &Path, &prebuilt::Recipe)>,
-    action: BuildAction<'_>,
+    mut action: BuildAction<'_>,
     selected_canvas: Option<&canvas::CanvasProduct>,
 ) -> Result<Option<Product>> {
     let compile_only = matches!(action, BuildAction::Compile);
     let mut own = core_product::Selected::for_build(&action, options.development);
     let (qualify_origin, probe) = origin_product::qualification(&action);
-    let unpublished = compile_only || options.reference;
+    let embedded = own.embedded;
     let source = &std::path::absolute(source)?;
     let app_dir = source
         .parent()
         .ok_or("app source needs a parent directory")?;
-    let manifest = contract::Manifest::read(app_dir).map_err(Failure::check)?;
+    let manifest = if embedded {
+        contract::Manifest::default()
+    } else {
+        contract::Manifest::read(app_dir).map_err(Failure::check)?
+    };
     let any = manifest
         .updates_use_any_expression("ios")
         .map_err(Failure::check)?;
@@ -82,7 +86,7 @@ fn build_at(
     let (platform, _, _) = catalogue::names(simulator);
     let mut admitted = admission::admit(
         &mut own,
-        &action,
+        &mut action,
         admission::Request {
             source,
             app_dir,
@@ -145,43 +149,38 @@ fn build_at(
         archive.app_download = app_download;
         archive.app_secrets = own.config.app_secrets;
     }
-    let archive_root = if unpublished || dedicated || session_archive.is_some() {
-        root().join("target/skelios")
-    } else if let BuildAction::PrepareAndLink(prebuild) = action {
-        prebuild(simulator)?
-    } else {
-        catalogue::read(simulator)?
+    let inputs = BuildInputs {
+        options,
+        app,
+        source,
+        app_dir,
+        transport,
+        unused,
+        resident,
+        selected_canvas,
+        own,
+        probe,
+        shared_host,
+        frame_health,
+        manifest_id,
+        versions,
+        launch_link,
+        app_worlds,
+        contact_surfaces,
+        given,
+        manifest,
+        admitted,
+        declares_activities,
+        ibex_carrier,
+        dedicated,
+        session_archive,
     };
-    product_build::link(
-        BuildInputs {
-            options,
-            app,
-            source,
-            app_dir,
-            transport,
-            unused,
-            resident,
-            selected_canvas,
-            own,
-            probe,
-            shared_host,
-            frame_health,
-            manifest_id,
-            versions,
-            launch_link,
-            app_worlds,
-            contact_surfaces,
-            given,
-            manifest,
-            admitted,
-            declares_activities,
-            ibex_carrier,
-            dedicated,
-            session_archive,
-            archive_root,
-        },
-        action,
-    )
+    match action {
+        BuildAction::SignPath { out, prepare } => {
+            actor::signed_product(inputs, out, prepare).map(Some)
+        }
+        _ => product_build::link(inputs, action),
+    }
 }
 
 struct BuildInputs<'a> {
@@ -209,7 +208,6 @@ struct BuildInputs<'a> {
     ibex_carrier: bool,
     dedicated: bool,
     session_archive: Option<SessionArchive>,
-    archive_root: PathBuf,
 }
 
 mod product_build;
