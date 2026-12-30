@@ -790,6 +790,119 @@ fn a_rounded_share_of_a_minimum_height_leaves_its_rest_to_automatic_rows() {
     }
 }
 
+/// The shares round once for the content and again in the height that this gives the grid, or that
+/// a flex container does. The boxes are Chromium's.
+#[test]
+fn shares_of_the_grids_own_height_round_again() {
+    use GridTrackSize::{Auto, Fr, MinContent};
+    let filled = |least: LengthValue, height| {
+        let mut item = style(Display::Block);
+        item.min_size[1] = least;
+        let mut inner = style(Display::Block);
+        inner.size[1] = px(height);
+        node(item, vec![node(inner, vec![])])
+    };
+    let mut grid = style(Display::Grid);
+    grid.grid.rows = vec![Fr(1.3)];
+    assert_boxes(
+        node(grid.clone(), vec![filled(px(5.), 11.)]),
+        &[
+            [0., 0., 320., 10.984375],
+            [0., 0., 320., 10.96875],
+            [0., 0., 320., 11.],
+        ],
+    );
+    // Only the automatic row gets what is left, and not the one as high as its content.
+    grid.grid.rows = vec![Auto, MinContent, Fr(7.)];
+    grid.min_size[1] = px(150.);
+    assert_boxes(
+        node(grid, vec![filled(LengthValue::Auto, 25.015625)]),
+        &[
+            [0., 0., 320., 150.],
+            [0., 0., 320., 25.03125],
+            [0., 0., 320., 25.015625],
+        ],
+    );
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Length(px(60.))];
+    grid.grid_container.auto_tracks[1] = vec![Fr(1.1)];
+    let empty = || node(style(Display::Block), vec![]);
+    let grid = node(grid, vec![filled(LengthValue::Auto, 61.), empty(), empty()]);
+    assert_boxes(
+        node(style(Display::Flex), vec![grid]),
+        &[
+            [0., 0., 320., 183.],
+            [0., 0., 60., 183.],
+            [0., 0., 60., 61.],
+            [0., 0., 60., 61.],
+            [0., 61., 60., 60.984375],
+            [0., 121.984375, 60., 61.],
+        ],
+    );
+}
+
+/// The ratio takes the item's width from rows that are sized again in the height the first shares
+/// gave the grid: another part of a layout unit goes to each, or three equal rows lose one. The
+/// boxes are Chromium's.
+#[test]
+fn a_ratio_reads_shares_that_round_again_in_a_column() {
+    use GridTrackSize::{Auto, Fr};
+    let page = |height, rows, gap, items| {
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        column.size[1] = px(height);
+        let mut grid = style(Display::Grid);
+        (grid.grid.columns, grid.grid.rows) = (vec![Auto, Auto], rows);
+        grid.gap = [px(gap); 2];
+        node(column, vec![node(grid, items)])
+    };
+    let item = |over, ratio: Option<f32>, height: Option<f32>| {
+        let mut item = style(Display::Block);
+        item.grid_item.placement[1] = [GridLine::Span(over), GridLine::Auto];
+        item.aspect_ratio = ratio.map(|r| AspectRatio::new(r, 1.));
+        let mut inner = style(Display::Block);
+        inner.size[1] = height.map_or(LengthValue::Auto, px);
+        node(
+            item,
+            height.map(|_| node(inner, vec![])).into_iter().collect(),
+        )
+    };
+    let mut clipped = item(1, Some(3.), None);
+    clipped.0.overflow = [Overflow::Hidden; 2];
+    assert_boxes(
+        page(200., vec![Fr(8.), Fr(2.)], 0., vec![clipped]),
+        &[
+            [0., 0., 320., 200.],
+            [0., 0., 320., 66.65625],
+            [0., 0., 239.96875, 79.984375],
+        ],
+    );
+    assert_boxes(
+        page(200., vec![Fr(2.); 3], 0., vec![item(2, Some(3.), None)]),
+        &[
+            [0., 0., 320., 200.],
+            [0., 0., 320., 79.984375],
+            [0., 0., 239.96875, 79.984375],
+        ],
+    );
+    let items = vec![
+        item(2, Some(2.), None),
+        item(1, None, None),
+        item(2, None, Some(83.140625)),
+    ];
+    assert_boxes(
+        page(77.703125, vec![Fr(2.); 3], 4., items),
+        &[
+            [0., 0., 320., 77.703125],
+            [0., 0., 320., 126.703125],
+            [0., 0., 241.125, 120.5625],
+            [245.125, 0., 74.875, 39.5625],
+            [245.125, 43.5625, 74.875, 83.125],
+            [0., 0., 74.875, 83.140625],
+        ],
+    );
+}
+
 /// An item over two rows clips its 100px. A `min-content` or `max-content` row takes all that the
 /// other row's 10px leave of them. Two automatic rows share them. As in Chromium and Firefox.
 #[test]

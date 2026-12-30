@@ -629,6 +629,18 @@ impl AxisSizing {
                 || self.tracks.iter().any(shrinks))
     }
 
+    /// Whether several flexible tracks can get other shares once the container is given the size
+    /// that they add up to. Equal shares, at a factor of 1, 2, 4 and so on, stay unless they lost a
+    /// part of that size.
+    pub fn round_again(&self) -> bool {
+        let mut flexible = self.tracks.iter().filter(|t| t.weight() > 0);
+        let Some(first) = flexible.next() else {
+            return false;
+        };
+        let rounds = first.weight().count_ones() > 1 || unit(self.fit.total()) != self.fit.inner;
+        flexible.any(|t| rounds || t.base != first.base)
+    }
+
     /// Whether these rows tell the columns nothing new: browsers size the columns first as if rows
     /// had their fixed maximum (CSS Grid 2 §12.1).
     pub fn assumed_by_columns(&self, rows: &Range<usize>) -> bool {
