@@ -1128,7 +1128,7 @@ component App:
 
 `space.xl` defaults to 35 points on iOS and 32 on macOS and Android. The same scale applies to `gap`, `padding`, `width` and `border-radius`. Both `gap="calc(space.xl + 1px)"` and `gap=(wide ? "calc(space.xl + 1px)" : "4px")` give 36 points on iOS and 33 on macOS and Android when `wide` is true. On those three hosts, `gap` cannot use a changing number, so choose between complete lengths that resolve to points. On every host, a literal `gap` calculation refuses percentages and viewport units.
 
-For sizes and offsets, put a changing number in a `calc()`, `min()`, `max()` or `clamp()` template. The number can carry `px` or `%`, or it can multiply or divide a length. On every host but [the web](../../@main/web/REFERENCE.md#lengths-and-insets), it can also carry `rem`, a viewport unit or a container unit. This works for width, height, their minimum and maximum values, `flex-basis`, padding, margins and the four offsets. You can pass the result through a component prop, return it from a helper, or place it inside another calculation.
+For sizes and offsets, put a changing number in a `calc()`, `min()`, `max()` or `clamp()` template. The number can carry `px`, `%`, `rem`, a viewport unit or a container unit, or it can multiply or divide a length. This works for width, height, their minimum and maximum values, `flex-basis`, padding, margins and the four offsets. You can pass the result through a component prop, return it from a helper, or place it inside another calculation.
 
 ```contract
 component App:

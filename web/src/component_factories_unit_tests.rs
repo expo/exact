@@ -836,6 +836,40 @@ fn pick(points: number) -> string = points >= 16 ? "1rem" : `${{points}}%`
             ],
         ),
         (
+            "padding-top=`calc(${points}rem + 1px)`",
+            [
+                "padding-top:calc(12rem + 1px);",
+                "padding-top:calc(20rem + 1px);",
+            ],
+        ),
+        (
+            "padding-top=`max(1px, -${points}vw)`",
+            [
+                "padding-top:max(1px, -12vw);",
+                "padding-top:max(1px, -20vw);",
+            ],
+        ),
+        (
+            "padding-top=`calc(${points}ch + ${points}lh)`",
+            [
+                "padding-top:calc(96px + 12lh);",
+                "padding-top:calc(160px + 20lh);",
+            ],
+        ),
+        (
+            "line-height=`${points}ch`",
+            ["line-height:96px;", "line-height:160px;"],
+        ),
+        (
+            "line-height=`${points}rem`",
+            ["line-height:12rem;", "line-height:20rem;"],
+        ),
+        ("z-index=`-${points}`", ["z-index:-12;", "z-index:-20;"]),
+        (
+            "stroke-miterlimit=(points - 12)",
+            ["stroke-miterlimit:1;", "stroke-miterlimit:8;"],
+        ),
+        (
             "perspective=`${points - 12}px`",
             ["perspective:none;", "perspective:8px;"],
         ),
@@ -879,8 +913,132 @@ fn pick(points: number) -> string = points >= 16 ? "1rem" : `${{points}}%`
             "FontSize",
         ),
         ("letter-spacing=`${points}cqw`", "LetterSpacing"),
+        ("padding-top=`calc(${points}qu + 1px)`", "padding-top needs"),
     ] {
         let error = build(style).expect_err(style);
         assert!(error.contains(refusal), "{style}: {error}");
     }
+}
+
+/// A shared body writes a number that a call gives as the literal in its place, and refuses the
+/// numbers that the literal refuses.
+#[test]
+fn a_shared_body_prints_each_number_as_its_literal() {
+    let table: [(&str, &[f64], &[f64]); 6] = [
+        (
+            "letter-spacing text-indent outline-offset text-underline-offset inset-block-start \
+             scroll-margin-top margin-top left stroke-dashoffset",
+            &[-3.0, 0.0, 2.5, 12.0],
+            &[],
+        ),
+        (
+            "font-size row-gap column-gap border-top-width column-width scroll-padding-top \
+             -webkit-text-stroke-width perspective border-spacing outline-width \
+             shape-margin stroke-width padding-top width flex-grow flex-shrink",
+            &[0.0, 2.5, 12.0],
+            &[-3.0],
+        ),
+        ("opacity scale fill-opacity", &[-3.0, 0.0, 0.5, 12.0], &[]),
+        (
+            "z-index order",
+            &[-3.0, 0.0, 12.0],
+            &[2.5, -2147483649.0, 2147483648.0],
+        ),
+        ("font-weight", &[0.0, 400.0, 65535.0], &[-3.0, 2.5, 65536.0]),
+        (
+            "orphans widows",
+            &[1.0, 12.0, 65535.0],
+            &[-3.0, 0.0, 2.5, 65536.0],
+        ),
+    ];
+    let mut calls = String::new();
+    let mut bodies = String::new();
+    let mut literals = String::from("component App:\n  view:\n    column:\n");
+    let mut names = Vec::new();
+    for (styles, takes, refuses) in table {
+        for style in styles.split_ascii_whitespace() {
+            let name = format!("Sample{}", names.len());
+            calls.push_str(&format!(
+                "      {name}(points=points)\n      {name}(points=1)\n"
+            ));
+            bodies.push_str(&format!(
+                "\ncomponent {name}(points: number):\n  view:\n    text \"{style}\" {style}=points\n"
+            ));
+            for n in takes {
+                literals.push_str(&format!("      text \"{style} {n}\" {style}=({n})\n"));
+            }
+            for n in refuses {
+                let literal = format!("component App:\n  view:\n    text \"A\" {style}=({n})\n");
+                assert!(contract::compile(&literal).is_err(), "{style}={n}");
+            }
+            names.push((style, takes, refuses));
+        }
+    }
+    let shared = format!(
+        "component App:\n  state points = 1\n  action enlarge:\n    points = 12\n  view:\n    column:\n      \
+         button \"Enlarge\" press=enlarge\n{calls}{bodies}"
+    );
+    let js = extract_scripts(&crate::expr_tests::build(&shared).unwrap());
+    let literals = crate::expr_tests::build(&literals).unwrap();
+    let mut styles = String::new();
+    let mut expected = Vec::new();
+    for (style, takes, refuses) in names {
+        let before = js
+            .split_once(&format!(r#"}},text:"{style}""#))
+            .expect(style)
+            .0;
+        let value = before.rsplit_once("attrs:{style:").unwrap().1;
+        for n in takes.iter().chain(refuses) {
+            styles.push_str(&format!("()=>(($p)=>{value})([{n}]),"));
+        }
+        expected.extend(takes.iter().map(|n| {
+            let before = literals.split_once(&format!(">{style} {n}<")).unwrap().0;
+            let css = before.rsplit_once("style=\"").unwrap().1;
+            css.trim_end_matches('"').to_owned()
+        }));
+        expected.extend(refuses.iter().map(|_| format!("Invalid {style}")));
+    }
+    let output = crate::tests::run_js(&format!(
+        "console.log(JSON.stringify([{styles}].map(f => {{ try {{ return f() }} catch (e) {{ return e.message }} }})))"
+    ));
+    let actual: Vec<String> = serde_json::from_slice(&output).unwrap();
+    assert_eq!(actual, expected);
+}
+
+/// `-2147483648` is the lowest `z-index`, and no number after a minus sign goes below it.
+#[test]
+fn a_negated_z_index_stays_within_the_range_of_its_literal() {
+    for (n, fits) in [("2147483648", true), ("2147483649", false)] {
+        let literal = format!("component App:\n  view:\n    text \"A\" z-index=\"-{n}\"\n");
+        assert_eq!(contract::compile(&literal).is_ok(), fits, "{n}");
+    }
+    let js = extract_scripts(
+        &crate::expr_tests::build(
+            "component App:
+  state points = 1
+  action enlarge:
+    points = 12
+  view:
+    column:
+      button \"Enlarge\" press=enlarge
+      Sample(points=points)
+      Sample(points=1)
+
+component Sample(points: number):
+  view:
+    text \"Sample\" z-index=`-${points}`
+",
+        )
+        .unwrap(),
+    );
+    let before = js.split_once(r#"},text:"Sample""#).unwrap().0;
+    let value = before.rsplit_once("attrs:{style:").unwrap().1;
+    let output = crate::tests::run_js(&format!(
+        "console.log(JSON.stringify([2147483648, 2147483649, -1, 0.5].map(n => {{
+           try {{ return (($p)=>{value})([n]) }} catch (e) {{ return e.message }}
+         }})))"
+    ));
+    let actual: Vec<String> = serde_json::from_slice(&output).unwrap();
+    let invalid = "Invalid z-index";
+    assert_eq!(actual, ["z-index:-2147483648;", invalid, invalid, invalid]);
 }

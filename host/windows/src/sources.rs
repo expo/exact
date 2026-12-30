@@ -1,6 +1,10 @@
 //! What the embedding gives one window.
 use super::*;
 
+/// Keep the path and the handle that prevents replacement together.
+#[cfg(feature = "surfaces")]
+pub type SurfaceLibrary = Arc<(std::path::PathBuf, std::fs::File)>;
+
 /// The packaged application supplies both the provider and its allowed sources.
 pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     #[cfg(feature = "canvas-capture")]
@@ -10,7 +14,7 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
 
     /// The app's verified surface library, held open against replacement.
     #[cfg(feature = "surfaces")]
-    fn surface_library(&self) -> Option<Arc<std::fs::File>> {
+    fn surface_library(&self) -> Option<SurfaceLibrary> {
         None
     }
 

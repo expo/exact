@@ -16,8 +16,11 @@ fn selection_visits_the_old_and_new_key_only() {
         let p = contract::compile(&format!(
             r#"component App:
   state selected = 0
+  state history: number[] = []
   action pick(id: number):
     selected = id
+    if id == 1:
+      history = [id]
   view:
     {container}:
 {beside}      for i in range(60) key=i:
@@ -33,12 +36,13 @@ fn selection_visits_the_old_and_new_key_only() {
         if !beside.is_empty() {
             assert_eq!(s.keeps_rows(), Some(false));
         }
-        let before = state(&s);
-        s.action(ActionsId(0), &[Value::Number(3.)]).unwrap();
-        let work = state(&s) - before;
         // A virtual row also renders its wrapper.
         let nodes = 4 + usize::from(container.starts_with("list"));
-        assert_eq!(work, 2 * nodes, "{container} {beside}");
+        for id in [3., 1.] {
+            let before = state(&s);
+            s.action(ActionsId(0), &[Value::Number(id)]).unwrap();
+            assert_eq!(state(&s) - before, 2 * nodes, "{container} {beside}");
+        }
     }
 }
 

@@ -106,6 +106,8 @@ pub struct View {
     states: Vec<(State, u32)>,
     /// What the view has said that it does not draw.
     said: HashSet<String>,
+    /// Whether a part was refreshed since the last [`Self::tidy`].
+    refreshed: bool,
 }
 
 impl Surface {
@@ -212,6 +214,7 @@ impl View {
             looks: vec![],
             states: vec![],
             said: HashSet::new(),
+            refreshed: false,
         })
     }
 
@@ -433,7 +436,9 @@ impl View {
     pub fn tidy(&mut self) -> bool {
         self.end_closed();
         let done = self.gpu.poll();
-        let mut is_drawing = !self.closing.is_empty();
+        // A scroll takes back at once what is let go in the middle of it.
+        let moves = std::mem::take(&mut self.refreshed);
+        let mut is_drawing = moves || !self.closing.is_empty();
         for surface in self.surfaces.values_mut() {
             surface.layers.hear(&mut surface.tiles, done);
             is_drawing |= surface.layers.is_drawing();
@@ -444,7 +449,7 @@ impl View {
                 self.gpu.take_back(surface.tiles.returned());
             }
         }
-        let waits = self.gpu.tidy(is_drawing) || !self.closing.is_empty();
+        let waits = self.gpu.tidy(is_drawing) || moves || !self.closing.is_empty();
         if !waits {
             for surface in self.surfaces.values_mut() {
                 surface.tiles.trim();
@@ -484,6 +489,7 @@ impl View {
         if self.scene.header.revision == 0 {
             return Again::No;
         }
+        self.refreshed = true;
         self.end_closed();
         if self.gpu.show_on(display) {
             for surface in self.surfaces.values() {
@@ -751,9 +757,10 @@ fn a_page_that_rests_lends_its_pictures_to_the_system() {
     refresh(&mut view);
     view.scroll(1, [0., 10.]);
     while refresh(&mut view) == Again::Next {}
-    assert_eq!(view.gpu.lent.len(), 1);
+    assert!(view.tidy());
+    assert_eq!(view.gpu.lent.len(), 1, "the page moved a moment ago");
     while view.tidy() {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    assert!(!view.gpu.waits());
+    assert!(view.gpu.lent.is_empty());
 }

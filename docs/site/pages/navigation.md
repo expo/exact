@@ -523,10 +523,55 @@ On the web, `scroll document` makes a screen's scroller the page itself: the win
 
 A "Next" button on a page can change the page in place. Both of these leave the list under the new page:
 
-- `nav = replace(nav, path("message", id))` changes the page on top. If the address is another one, the page is a new visit: its state starts anew, and it opens at its top. If the address is the same, nothing changes.
+- `nav = replace(nav, path("message", id))` changes the page on top. Another `id` makes the page a new visit: its state starts anew, and it opens at its top. If the address is the same, nothing changes. A change to only the query can [keep the visit](#change-a-filter-or-section).
 - `nav = go(back(nav), path("message", id))` takes the page away and opens another in one step. The page is a new visit even at the same address.
 
 Neither tells a screen reader that the page is a different one. On iOS, VoiceOver stays where the button was and says nothing. Say it in a [live region](accessibility.md#announce-a-result) of the root component, outside the `outlet`, because a region on the page itself is new too. Set its text in the action that steps, as in `heard = "Message 3 of 12"`.
+
+### Change a filter or section
+
+A filter or a segmented control can keep its choice in the page's query. `replace` then changes the address without adding a page. Here the text in the search field stays when the reader switches sections:
+
+```contract
+routes nav:
+  library "/" Library
+  book "/book/:id" ?section: string = "overview" Book
+
+component App:
+  view:
+    main width="100%" height="100%" position="relative":
+      outlet
+
+component Library:
+  view:
+    column position="absolute" inset=0:
+      h1 "Library"
+      link "Book 7" href=path("book", "7")
+
+component Book(id: string, section: string):
+  state query = ""
+  action show(next: string):
+    nav = replace(nav, path("book", id, section=next))
+  view:
+    column position="absolute" inset=0:
+      h1 `Book ${id}`
+      row role="group" aria-label="Section":
+        button "Overview" press=show("overview") aria-pressed=(section == "overview")
+        button "Notes" press=show("notes") aria-pressed=(section == "notes")
+      input type="search" bind=query aria-label=`Search ${section}`
+```
+
+To start each section with an empty search field, mark the parameter with `identity`: `?section: string = "overview" identity`. A change of its value is then a new visit.
+
+From `/book/7?section=overview`, `replace` does this:
+
+| New address | `section` | Visit ID and the page's state |
+| --- | --- | --- |
+| `/book/7?section=notes` | Ordinary | Kept |
+| `/book/7?section=notes` | Marked `identity` | New |
+| `/book/8?section=overview` | Either | New |
+
+The visit ID is `top(nav).id`. State or an element that you key by it lasts as long as the visit.
 
 ## Tabs
 

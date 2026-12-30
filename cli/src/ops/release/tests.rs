@@ -194,12 +194,24 @@ pub(super) fn development_driver(cwd: &Path) -> impl Fn() -> std::process::Comma
 #[cfg(target_os = "macos")]
 #[test]
 fn seeded_development_publication() {
+    signing_fixture("publish");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links an iOS app, a WidgetKit extension and a share target with Xcode"]
+fn signed_extension_publication() {
+    signing_fixture("link");
+}
+
+#[cfg(target_os = "macos")]
+fn signing_fixture(mode: &str) {
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
 
     // Python owns the temporary keychain for the lifetime of the CLI requests.
     let mut fixture = Command::new("/usr/bin/python3")
-        .args(["-IB", "tests/build_ios/development.py", "publish"])
+        .args(["-IB", "tests/build_ios/development.py", mode])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
