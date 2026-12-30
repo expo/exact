@@ -50,11 +50,11 @@ struct App {
 
 impl App {
     fn open() -> Self {
-        Self::from_source(TALKS)
+        let plan = contract::compile(TALKS).unwrap();
+        Self::boot(&plan)
     }
 
-    fn from_source(source: &str) -> Self {
-        let plan = contract::compile(source).unwrap();
+    fn boot(plan: &exact_plan::Plan) -> Self {
         let mut session = Session::boot(
             &plan.encode(),
             1,
@@ -103,10 +103,18 @@ impl App {
         self.show();
     }
 
+    fn text(&self, name: &str) -> String {
+        self.scene.texts_under(self.node(name).0).concat()
+    }
+
+    #[cfg(any(exact_android_canvas, exact_field_commands))]
+    fn button_states(&self) -> [String; 2] {
+        ["btn-a-state", "btn-b-state"].map(|name| self.text(name))
+    }
+
     /// What the actions heard since the last call.
     fn heard(&self, before: &str) -> String {
-        let id = self.scene.by_test_id("log").unwrap();
-        let log = self.scene.texts_under(id).concat();
+        let log = self.text("log");
         log.strip_prefix(before).unwrap().to_owned()
     }
 }
@@ -189,9 +197,73 @@ fn an_element_that_left_hears_nothing_and_a_broken_record_is_refused() {
     assert_eq!(app.heard(""), "");
 }
 
+#[cfg(any(exact_android_canvas, exact_field_commands))]
+#[path = "../../../../engine/core-engine/tests/fixtures/button_core.rs"]
+mod button_core;
+
+#[cfg(exact_android_canvas)]
+#[test]
+fn button_core_android_pointer_down_up_cancel_disabled_parity() {
+    for plan in button_core::plans(false, true) {
+        assert!(exact_core_plan::pointer_events(&plan));
+        let mut app = App::boot(&plan);
+        let (a, b) = (app.node("btn-a"), app.node("btn-b"));
+        for id in [a.0, b.0] {
+            assert_eq!(app.scene.nodes[&id].pointer, Some(false));
+        }
+        let mut counts = String::from("A:0 B:0 ");
+        for (node, kind, value, note, states) in [
+            (a, DOWN, HELD, "A:down:1;", ["D:B", "U:B"]),
+            (a, UP, LIFTED, "A:up:0;", ["U:B", "U:B"]),
+            (b, DOWN, HELD, "B:down:1;", ["U:B", "D:B"]),
+            (b, CANCEL, LIFTED, "B:cancel:0;", ["U:B", "U:B"]),
+            (a, DOWN, HELD, "A:down:1;", ["D:B", "U:B"]),
+        ] {
+            assert!(app.send(node, kind, value));
+            counts.push_str(note);
+            assert_eq!(app.text("counts"), counts);
+            assert_eq!(app.button_states(), states);
+        }
+        app.press("toggle-load-a");
+        assert!(app.send(a, CANCEL, LIFTED));
+        assert!(!app.send(a, DOWN, HELD));
+        counts.push_str("A:cancel:0;");
+        assert_eq!(app.text("counts"), counts);
+        assert_eq!(app.button_states(), ["U:B", "U:B"]);
+        assert!(app.send(b, DOWN, HELD));
+        assert!(app.send(b, UP, LIFTED));
+        assert_eq!(app.text("counts"), format!("{counts}B:down:1;B:up:0;"));
+        assert_eq!(app.button_states(), ["U:B", "U:B"]);
+    }
+}
+
+#[cfg(exact_field_commands)]
+#[test]
+fn button_core_android_focus_and_disabled_parity() {
+    for plan in button_core::plans(true, false) {
+        let mut app = App::boot(&plan);
+        let (a, b) = (app.node("btn-a"), app.node("btn-b"));
+        for (command, kind) in [("cmd-focus-a", 3), ("cmd-blur-a", 4)] {
+            app.press(command);
+            assert_eq!(app.scene.reveals, [[a.0, kind, 0, 0, 0, 0]]);
+        }
+        assert!(app.send(a, NativeEvent::Focus, ""));
+        assert_eq!(app.button_states(), ["U:F", "U:B"]);
+        assert!(app.send(a, NativeEvent::Blur, ""));
+        assert!(app.send(b, NativeEvent::Focus, ""));
+        assert_eq!(app.button_states(), ["U:B", "U:F"]);
+        app.press("toggle-load-a");
+        app.now += 1;
+        assert!(!app.session.press(app.scene.revision, a.0, a.1, app.now));
+        app.press("btn-b");
+        assert_eq!(app.text("counts"), "A:0 B:1 B;");
+        assert_eq!(app.button_states(), ["U:B", "D:F"]);
+    }
+}
+
 #[test]
 fn hover_reports_the_crossing_pointer() {
-    let mut app = App::from_source(
+    let plan = contract::compile(
         r#"component App:
   state log = ""
   action over(inside: bool, e: PointerEvent):
@@ -201,7 +273,8 @@ fn hover_reports_the_crossing_pointer() {
       box testId="pad" width=160 height=80 border="4px solid red" hover=over
       text log testId="log"
 "#,
-    );
+    ).unwrap();
+    let mut app = App::boot(&plan);
     let pad = app.node("pad");
     assert_ne!(app.scene.nodes[&pad.0].flags & flag::NATIVEHOVER, 0);
     for bad in ["", "|20,20,40,130,0,0,16", "|20,20,40,130,0,0,1,2"] {
