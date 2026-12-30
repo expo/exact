@@ -391,6 +391,7 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) svg_depth: u32,
     /// The node's parent is a `div` (`view`, `column`, `row`) in a `dl`: one of its groups.
     pub(crate) in_dl_group: bool,
+    pub(crate) in_radio_row: bool,
     /// A `header` encloses the node being lowered.
     pub(crate) in_header: bool,
     /// A row that iOS shows as its bottom toolbar does.
@@ -459,6 +460,7 @@ struct Inside {
     row_depth: u8,
     site_parent: Option<u32>,
     in_dl_group: bool,
+    in_radio_row: bool,
     in_header: bool,
     in_bottom_toolbar: bool,
     in_window_toolbar: bool,
@@ -590,6 +592,7 @@ fn lower_with_sites(
         fn_budget: expr::FnBudget::new(file, root, selective, &types.shapes),
         svg_depth: 0,
         in_dl_group: false,
+        in_radio_row: false,
         in_header: false,
         in_bottom_toolbar: false,
         in_window_toolbar: false,
@@ -1411,6 +1414,7 @@ impl<'a> Lowerer<'a> {
                 n => n,
             },
             site_parent: Some(step.id.0),
+            in_radio_row: step.radio_group && step.horizontal_flex == Some(true),
             in_dl_group: parent_tag == Some("dl") && tables::is_div(step.tag),
             in_header: self.in_header || step.tag == "header",
             in_bottom_toolbar: self.in_bottom_toolbar || button_spinner::toolbar(n, "bottom"),
@@ -1438,6 +1442,7 @@ impl<'a> Lowerer<'a> {
         );
         swap(&mut self.row_depth, &mut inside.row_depth);
         swap(&mut self.site_parent, &mut inside.site_parent);
+        swap(&mut self.in_radio_row, &mut inside.in_radio_row);
         swap(&mut self.in_dl_group, &mut inside.in_dl_group);
         swap(&mut self.in_header, &mut inside.in_header);
         swap(&mut self.in_bottom_toolbar, &mut inside.in_bottom_toolbar);

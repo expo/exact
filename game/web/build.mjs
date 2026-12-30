@@ -404,10 +404,12 @@ export function bridgePublication(shape) {
   const { convert: _, ...description } = publication(shape);
   return description;
 }
-export const bridgeSchema = ({ publications = {}, messagesIn = {}, messagesOut = {} }) => ({
+/** What an app that mounts the page reads of it. `shake` says that the game reads the motion of the device. */
+export const bridgeSchema = ({ publications = {}, messagesIn = {}, messagesOut = {} }, shake = false) => ({
   publications: Object.fromEntries(Object.entries(publications).map(([name, shape]) => [name, bridgePublication(shape)])),
   messagesIn,
   messagesOut,
+  ...(shake ? { shake } : {}),
 });
 export function assertContentExports(game, exports, development) {
   assert.equal(exports.includes('presentation'), !!game.presentation, `${game.name} presentation loader and export disagree; fix: pair presentation in page.mjs with presentation = prepare in export!`);
@@ -797,7 +799,7 @@ async function buildPage(argv, game, place) {
   }
   if (argv.includes('--seed-home-path')) await writeFile(`${dist}/fixture.wasm`, Buffer.concat([wasm, Buffer.from(homedir())]));
   if (game.embed) {
-    const manifest = { files: [...files, 'names.json', 'refusals.json', 'bridge.json', ...(game.assets ? await runtimeAssets(dist) : [])], recordBytes: 262144, packetBytes: 65536, ...bridgeSchema(schemaValues), command: game.embed.command };
+    const manifest = { files: [...files, 'names.json', 'refusals.json', 'bridge.json', ...(game.assets ? await runtimeAssets(dist) : [])], recordBytes: 262144, packetBytes: 65536, ...bridgeSchema(schemaValues, game.shake), command: game.embed.command };
     await writeFile(`${dist}/bridge.json`, JSON.stringify(manifest) + '\n'); files.push('bridge.json');
   }
   const read = pageReader(dist);

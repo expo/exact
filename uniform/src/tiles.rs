@@ -19,10 +19,9 @@ const LAYERS: usize = 12;
 /// How many tiles are kept behind a scroll.
 const BEHIND: i32 = 1;
 /// Tiles away from what shows are kept too, and those of a page that is gone, the ones shown last:
-/// as many screens' worth, or this many pixels where that is more. A scroll or a page back to one
+/// as many screens' worth, or [`Memory::keeps`] where that is more. A scroll or a page back to one
 /// draws nothing, and makes none of its pictures again. The system can take their memory.
 const LENT: i64 = 12;
-const LENT_PIXELS: i64 = 12 << 20;
 /// Where the system cannot, one screen's worth is kept of a page that is gone. Of what is scrolled
 /// away only its pictures are kept, as many screens' worth. They take less memory than its tiles, and
 /// the GPU draws a tile fast once they are made.
@@ -103,6 +102,11 @@ pub trait Memory {
     /// take less memory beyond the view, and a layer has more of them.
     const TILES: i32 = 4;
     const AHEAD: i32 = 2;
+
+    /// For how many pixels of textures that no layer shows there is room, where the system can take them.
+    fn keeps(&self) -> i64 {
+        0
+    }
 
     /// A texture of a size in device pixels to draw into, of the renderer's format.
     fn target(&mut self, size: [u32; 2]) -> Handle<TextureView>;
@@ -1140,7 +1144,7 @@ impl Tiles {
         let screen = self.pixels();
         // The second is for tiles whose place shows something else.
         let mut room = match M::TAKEN {
-            true => [(LENT * screen).max(LENT_PIXELS), screen],
+            true => [(LENT * screen).max(memory.keeps()), screen],
             false => [screen, 0],
         };
         let mut away = vec![];

@@ -95,12 +95,15 @@ This RFC resolves all nine gaps through six decisions (**D1–D6**) sequenced in
 
 The device and simulator development templates link the UIKit readers for file, date and time inputs, selectable paragraphs, linear gradients, box shadows and transforms. A stamped plan can request these after the template is built. A per-app link selects each reader from its own plan. AppKit omits the file input reader because it has no document picker for that control.
 
-1. **Bounded host template set (2 templates; temporary `dev-sim` retired with `engine/interim`):**
+1. **Development host templates**
 
 | Part | Template `id` | `engine` | Boot mode | Scope & sequencing |
 |---|---|---|---|---|
 | `ios-sim-host` | `dev-sim` | `interim` -> `core` | `#if RESIDENT` (`--host-socket` OR `openInteractive` SpringBoard fallback) | **Phase 1 (S3a):** Packages today's working simulator resident host with the SpringBoard `openInteractive` fix and unsigned packing so clean-Mac simulator dev and stamping work immediately; explicitly marked temporary and deleted with `engine/interim` when `LLP 1207` D2 Tier 3 closes. |
 | `ios-dev-host` | `dev-device` | `core` | **Standalone (NO `-D RESIDENT`)** | **Phase 2 (S3b, thin Tier-1 + `URLSession` walking skeleton directly after Phase 1):** Isolated dynamic-core host link unit using `exact_core_link::dynamic(column)` with unconditional `URLSession` transport, reconciled `StyleColumn`, zero `apple/development/` coupling, and canonical E14 `SurfaceEntry` records. Initially admits `apps/hello`-tier pure-Contract plans and widens automatically as `LLP 1207` D2 Tiers 2–3 and `LLP 1208` close. |
+| `ios-dev-host` | `dev-phone` | `core` | Standalone | Only `exact dev ios --phone` selects this executable. It adds the outbound save client and the checked presentation edit to the direct session (LLP 1199 D3). |
+
+The device pack contains both standalone executables. Filter by launch mode before verification so an ineligible executable can never fall back to the other mode. Only a phone launch stamps a pairing file and supplies a local network purpose for saves. Both device templates omit the Simulator listener. Check selection, resources and ordinary bundle size with `cargo test -p exact-apple-stamp --test stamp_tests phone_saves`.
 
 2. **Fix SpringBoard boot cleanly with zero new `#if` directives in `apple/swift/` (`apple/tests/source_contract.rs:237-245`):**
    - **`dev-sim` (`#if RESIDENT`):** Calling `first.open(location, launching: true)` under `#if RESIDENT` leaves `hostStarted == false` (`Applier.swift:134`), skips `exact_session_live_clock` (`Applier.swift:450`), and short-circuits `take()` (`ApplierTake.swift:30-31`) — producing a blank screen. Instead, in `apple/swift/App.swift:159-167`, make the no-`--host-socket` fallback call **`first.openInteractive(location)`** (`apple/development/Listener.swift:47-69`, which sizes the scene, sets `hostStarted = true`, attaches the live clock, and calls `take()`, plus `pumpAppTransport(self)` when transport is linked). Verify no existing simulator test expects an idle blank screen without `--host-socket` or `--interactive`.

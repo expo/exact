@@ -1,6 +1,5 @@
 //! Edits of the design and of the presentation that a running session keeps its state across.
 use super::*;
-use exact_plan::table_id::ALL_MASK;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
@@ -9,51 +8,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// and mounted node identities. Refuses any structural plan change.
     pub fn replace_design_plan(&mut self, bytes: &[u8]) -> Result<(), String> {
         self.replace_publication(bytes, false)
-    }
-
-    /// Apply a Contract save only when all programs retained by the running
-    /// session still address the same code and the changed literals can repaint.
-    pub fn replace_presentation(&mut self, bytes: &[u8]) -> Result<(), String> {
-        self.replace_publication(bytes, true)
-    }
-
-    fn replace_publication(&mut self, bytes: &[u8], literals: bool) -> Result<(), String> {
-        let input = exact_core_plan::PlanInput::decode_product::<ALL_MASK, false>(bytes)
-            .map_err(|e| e.to_string())?;
-        let admitted = Admitted::<DATA, SELECT>::new(input, *self.admitted.links())?;
-        let (shared, links) = admitted.selection();
-        let mut sites = publication::Sites::new(shared.clone(), admitted.used(), links)?;
-        sites.back_guards = self.view.sites.back_guards;
-        #[cfg(exact_native)]
-        if self.authored_test() {
-            sites.dialogs = false;
-        }
-        sites.drawn_bars = self.view.sites.drawn_bars;
-        #[cfg(exact_canvas_images)]
-        {
-            sites.portable_symbols = self.view.sites.portable_symbols;
-        }
-        {
-            let session = self.session.as_mut().ok_or("open the app before editing")?;
-            let roots = &self.view.sites.roots;
-            if literals {
-                let edit = exact_core_plan::presentation::literals::Edit::prepare_save::<SELECT>(
-                    self.plan.clone(),
-                    shared.clone(),
-                    links,
-                )?;
-                session.apply_presentation(edit, links, roots)?;
-            } else {
-                session.replace_design_plan(shared.clone(), links, roots)?;
-            }
-        }
-        sites.roots = core::mem::take(&mut self.view.sites.roots);
-        self.plan = shared;
-        self.admitted = admitted;
-        self.view.sites = sites;
-        self.view.last = None;
-        self.view.status.changed(true);
-        Ok(())
     }
 
     fn publish_design(&mut self, plan: Plan, map: SourceMap) -> Result<(), String> {

@@ -3,6 +3,11 @@ package exact.android
 
 internal const val RUST_SOURCES = true
 
+internal fun queryOwner(context: android.content.Context, waker: AuthFenceWaker): AuthFenceWaker {
+    if (KEEPS_SECRETS) installKeptSecrets(context.applicationContext)
+    return queryFolders(context, waker)
+}
+
 internal external fun wake(handle: Long, nowMs: Long): Boolean
 
 internal external fun createStandalone(
