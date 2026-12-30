@@ -40,6 +40,11 @@ extension ExactMacAppDelegate {
     }
     let key = view("key") as! SceneControlView
     shows("at rest", "white", "white")
+    for (scheme, wanted) in [(2, "green"), (1, "blue")] as [(UInt32, String)] {
+      host.applyWindowScheme(scheme)
+      while colour(170, 20) != wanted, Date() < deadline { turn() }
+      if colour(170, 20) != wanted { fatalError("scheme \(scheme) shows \(colour(170, 20))") }
+    }
     host.updateHover(key)
     shows("under the pointer", "blue", "white")
     // The layer of the key's view, which the host scales, holds the key's drawing.

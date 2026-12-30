@@ -699,7 +699,7 @@ fn optional_display_and_computed_position_select_independent_readers() {
 }
 
 #[test]
-fn unreadable_paint_names_the_binding_at_open_and_on_a_later_mount() {
+fn unreadable_paint_is_left_unset_and_a_shown_style_names_its_binding() {
     let source = r#"keyframes wiggle:
   from rotate="0deg"
   to rotate="10deg"
@@ -772,20 +772,49 @@ component App:
                     "{missing:?}"
                 );
             }
-            let prefix = format!("Invalid `{name}` binding ");
+            let line = format!(": invalid {name} value; unset");
+            let left_unset = |session: &Session| {
+                let lines = session.journal();
+                assert!(
+                    lines.iter().any(|l| l.ends_with(&line)),
+                    "{name}: {lines:?}"
+                );
+            };
             let visible = plan(&source.replace("open = false", "open = true"));
-            let reason = open(&visible).err().expect("first publication must fail");
-            assert!(reason.starts_with(&prefix), "{name}: {reason}");
+            left_unset(&open(&visible).unwrap());
             let mut session = open(&hidden).unwrap();
-            let epoch = session.reader().epoch();
-            for _ in 0..2 {
-                let error = session.action(exact_plan::ActionsId(0), &[]).unwrap_err();
-                let ActionError::MalformedStyle { binding } = error else {
-                    panic!("{name}: {error:?}")
-                };
-                assert!(style_refusal(&hidden, binding).starts_with(&prefix));
-                assert_eq!(session.reader().epoch(), epoch);
-            }
+            assert!(session.journal().is_empty());
+            session.action(exact_plan::ActionsId(0), &[]).unwrap();
+            left_unset(&session);
+        }
+    }
+    for (style, good, name) in [
+        ("z-index", "2", "z-index"),
+        ("border-width", "2px", "border-width-top"),
+    ] {
+        let shown = plan(&format!(
+            r#"component App:
+  state value = "{good}"
+  action spoil(next: string):
+    value = next
+  view:
+    main:
+      if true:
+        view {style}=value
+"#
+        ));
+        let mut session = open(&shown).unwrap();
+        let epoch = session.reader().epoch();
+        for _ in 0..2 {
+            let error = session
+                .action(exact_plan::ActionsId(0), &[Value::str("0.5")])
+                .unwrap_err();
+            let ActionError::MalformedStyle { binding } = error else {
+                panic!("{name}: {error:?}")
+            };
+            let refusal = style_refusal(&shown, binding);
+            assert!(refusal.starts_with(&format!("Invalid `{name}` binding ")));
+            assert_eq!(session.reader().epoch(), epoch);
         }
     }
 }
