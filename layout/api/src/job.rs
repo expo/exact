@@ -532,6 +532,15 @@ pub struct LayoutJob<T: LayoutTree = SimpleTree> {
     pub(crate) state: JobState,
 }
 
+pub(crate) type Placements = HashMap<NodeKey, Option<Located>>;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Located {
+    pub fragment: FragmentId,
+    /// Extra probes into this box's children. None once they are indexed.
+    pub skipped: Option<u16>,
+}
+
 #[derive(Default)]
 pub(crate) struct JobState {
     pub(crate) session: u64,
@@ -547,7 +556,7 @@ pub(crate) struct JobState {
     pub(crate) patched_live: crate::receipt::PatchedLive,
     /// What [`LayoutJob::accepted_fragment`] found, which each operation that can change the
     /// accepted layout or free a fragment of it empties.
-    pub(crate) placed: RefCell<HashMap<NodeKey, Option<FragmentId>>>,
+    pub(crate) placed: RefCell<Placements>,
     /// For each node above a patched boundary, how many lie below it.
     pub(crate) patched_above: Pages<u32>,
     pub(crate) any_patched_descendant: bool,

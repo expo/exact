@@ -2,9 +2,11 @@ package exact.android
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ContentResolver
 import android.content.Intent
 import android.widget.Toast
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import kotlin.concurrent.thread
 
@@ -15,13 +17,20 @@ internal const val PICK_FILES = 0x3ff0
 
 /** In the flags of the scene's `FormControl` row. */
 private const val MULTIPLE = 32
+private const val FILE_FOLDERS = FOLDER != 0
 
 /** In the `native_events` of `scene/tables/scene.json`. */
 internal const val PICKED_INPUT = 19
 internal const val PICKED_CHANGE = 20
 internal const val FILE_CANCEL = 48
 
-internal class FileInput(val generation: Int, val accept: String, val multiple: Boolean, var caption: String)
+internal class FileInput(
+    val generation: Int,
+    val accept: String,
+    val multiple: Boolean,
+    var caption: String,
+    val folder: Boolean = false,
+)
 
 open class FileInputHost : DropHost() {
     internal val fileInputs = HashMap<Int, FileInput>()
@@ -29,10 +38,14 @@ open class FileInputHost : DropHost() {
 
 /** The text of the node arrives as its `accept`, and its button shows the caption instead. */
 internal fun SceneState.readFileInput(node: SceneNode, buf: ByteBuffer) {
-    val multiple = buf.int and MULTIPLE != 0
+    val flags = buf.int
+    val folder = flags and FOLDER != 0
     // A whole scene keeps the inputs, so that they keep the names of their files.
-    val old = fileInputs[node.id]?.takeIf { it.generation == node.generation }
-    fileInputs[node.id] = FileInput(node.generation, node.text, multiple, old?.caption ?: "Choose file")
+    val old = fileInputs[node.id]?.takeIf { it.generation == node.generation && it.folder == folder }
+    fileInputs[node.id] = FileInput(
+        node.generation, node.text, flags and MULTIPLE != 0,
+        old?.caption ?: if (FILE_FOLDERS && folder) "Choose folder" else "Choose file", folder,
+    )
     nameFileInput(node)
 }
 
@@ -65,7 +78,13 @@ private fun FileAccept.intent(multiple: Boolean): Intent {
     return intent
 }
 
-internal class FileRequest(val node: Int, val generation: Int, val accept: FileAccept, val multiple: Boolean)
+internal class FileRequest(
+    val node: Int,
+    val generation: Int,
+    val accept: FileAccept,
+    val multiple: Boolean,
+    val folder: Boolean,
+)
 
 /**
  * Opens the system picker for one file input at a time, and delivers copies of the chosen files.
@@ -85,10 +104,13 @@ internal class FilePicker(
     fun open(id: Int, generation: Int): Boolean {
         val input = scene.fileInputs[id] ?: return false
         if (request != null || !scene.canChoose(id, generation)) return true
-        val next = FileRequest(id, generation, FileAccept(input.accept), input.multiple)
+        val next = FileRequest(id, generation, FileAccept(input.accept), input.multiple, input.folder)
         request = next
         try {
-            activity.startActivityForResult(next.accept.intent(next.multiple), PICK_FILES)
+            val intent = if (FILE_FOLDERS && next.folder) {
+                Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            } else next.accept.intent(next.multiple)
+            activity.startActivityForResult(intent, PICK_FILES)
         } catch (_: ActivityNotFoundException) {
             request = null
             fail(next)
@@ -108,15 +130,23 @@ internal class FilePicker(
             request = null
             return send(asked, listOf(FILE_CANCEL), "") {}
         }
-        if (files.size > 1 && !asked.multiple) {
+        if (files.size > 1 && (asked.folder || !asked.multiple)) {
             request = null
             return fail(asked)
         }
         val resolver = activity.applicationContext.contentResolver
         val root = File(activity.cacheDir, "tmp/picked")
         thread(name = "ExactFiles") {
-            val copied = runCatching { resolver.copyFiles(files, asked.accept, root) }
-            activity.runOnUiThread { deliver(asked, copied.getOrNull()) }
+            val copied = runCatching {
+                if (FILE_FOLDERS && asked.folder) {
+                    val tree = files.single()
+                    if (tree.scheme != ContentResolver.SCHEME_CONTENT) throw IOException("Missing provider")
+                    val sources = resolver.folderFiles(tree, asked.accept)
+                    if (sources.isEmpty()) PickedFiles(null, "0 files", "\u0000")
+                    else resolver.copySources(sources, root)
+                } else resolver.copyFiles(files, asked.accept, root)
+            }
+            activity.runOnUiThread { deliver(asked, copied) }
         }
     }
 
@@ -127,16 +157,16 @@ internal class FilePicker(
         delivered.clear()
     }
 
-    private fun deliver(asked: FileRequest, files: PickedFiles?) {
+    private fun deliver(asked: FileRequest, copied: Result<PickedFiles>) {
         if (request !== asked) {
-            files?.discard()
+            copied.getOrNull()?.discard()
             return
         }
         request = null
-        if (files == null) return fail(asked)
+        val files = copied.getOrElse { return fail(asked, FILE_FOLDERS && it.isFolderOverflow()) }
         send(asked, listOf(PICKED_INPUT, PICKED_CHANGE), files.value) { taken ->
             if (!taken || activity.isDestroyed) return@send files.discard()
-            delivered.add(files)
+            if (files.directory != null) delivered.add(files)
             rename(asked, files.caption)
         }
     }
@@ -151,9 +181,14 @@ internal class FilePicker(
         renamed()
     }
 
-    private fun fail(asked: FileRequest) = send(asked, listOf(FILE_ERROR), "") { taken ->
-        if (!taken && scene.canChoose(asked.node, asked.generation)) {
-            Toast.makeText(activity, "The file could not be opened.", Toast.LENGTH_LONG).show()
+    private fun fail(asked: FileRequest, overflow: Boolean = false) {
+        val reason = if (FILE_FOLDERS && overflow) "too-many-files" else ""
+        send(asked, listOf(FILE_ERROR), reason) { taken ->
+            if (!taken && scene.canChoose(asked.node, asked.generation)) {
+                val message = if (FILE_FOLDERS && overflow) "Choose a folder with at most 10,000 matching files."
+                    else "The file could not be opened."
+                Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
+            }
         }
     }
 }

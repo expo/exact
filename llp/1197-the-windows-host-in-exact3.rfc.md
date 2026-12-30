@@ -1135,6 +1135,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   in separate branches. Mount only one media element at a time.
   Use an MP4 snapshot for video. Reject a mismatched file type.
   Keep the window's picture provider exclusive to the player.
+  - For a part of a file (LLP 1042), set the exclusive end on a
+    [timeline](https://learn.microsoft.com/en-us/uwp/api/windows.media.mediatimelinecontroller)
+    owned by the playback worker. Extend it when the next part starts at
+    that end. Report the crossing from the playback clock, without a seek
+    or a round trip through the app. For a jump or repeat, position the
+    next timeline before attaching it to the same player. A completed
+    timeline restarted in place can show frame zero.
+    [Read the numbered pictures](../host/windows/tests/player/parts.rs)
+    across frames 74 and 75 and through two repeats of frames 30 to 59.
+    A repeat sends no `ended`. Keep the last picture when the part ends
+    until the next part, seek or play starts.
   - Use the [MediaPlayer frame server](https://learn.microsoft.com/en-us/windows/apps/develop/media-playback/play-audio-and-video-with-mediaplayer#use-mediaplayer-in-frame-server-mode).
     Check for video dimensions before enabling sound. Accept positive
     dimensions up to 8,192 pixels per axis and 8,388,608 pixels in all.
