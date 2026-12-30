@@ -23,10 +23,9 @@ impl Drop for Held {
 struct Probe;
 
 extern "C" fn exact_library_app(_: *const abi::Platform) -> *const abi::Library {
-    static LIBRARY: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
-    LIBRARY.get_or_init(|| {
-        exact_app::__private::library::<Probe>(exact_app::__private::exports(&["held"]), &[])
-    })
+    // The host keeps the pointer for the life of the process, so the table is never freed.
+    let exports = exact_app::__private::exports(&["held"]);
+    Box::into_raw(Box::new(exact_app::__private::library::<Probe>(exports, &[])))
 }
 
 impl App for Probe {
