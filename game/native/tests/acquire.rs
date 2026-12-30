@@ -38,6 +38,7 @@ struct Run {
     acquires: Vec<Presented>,
     script: Vec<(Duration, Event)>,
     at_wait: Option<u64>,
+    capped: bool,
 }
 
 impl Run {
@@ -48,6 +49,7 @@ impl Run {
             acquires,
             script,
             at_wait: None,
+            capped: false,
         }
     }
 }
@@ -71,6 +73,9 @@ fn on_panel(run: Run, seed: Option<Seed>) -> Result<(Board, Summary, u64), Strin
     session.attach(VIEW, [544.0, 544.0], 1.0)?;
     let mut world = World::new(session, options.bindings, Box::new(gpu))?.seeded(seed);
     world.apply(Event::Period(PERIOD))?;
+    if run.capped {
+        world.max_fps(|_, _| 5);
+    }
     world.timing = true;
     world.session.advance(1)?;
     let (_events, rx) = mpsc::channel();
@@ -365,4 +370,18 @@ fn seeded_a_device_lost_at_the_acquire_recovered_without_a_rebuild_is_refused() 
         device_lost(true, Some(Seed::RebuildSkipped)),
         "stale generation",
     );
+}
+
+#[test]
+fn frame_limit_does_not_delay_device_recovery() -> Check {
+    let mut run = Run::new(false, &[Presented::Device]);
+    run.capped = true;
+    let (board, summary, _) = on_panel(run, None)?;
+    assert_eq!(board.restores, 1);
+    assert!(
+        summary.times[0].read <= PERIOD * 2,
+        "{:?}",
+        summary.times[0].read
+    );
+    Ok(())
 }

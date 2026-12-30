@@ -396,6 +396,90 @@ fn on_display<G: Game<Args = DriftArgs>>(
 }
 
 #[test]
+fn frame_limit_retries_a_busy_display_after_one_period() -> Check {
+    let count = Count::default();
+    count.missed.store(1, Ordering::SeqCst);
+    let mut world = world_moving(None, &count)?;
+    world.max_fps(|_, _| 5);
+    world.apply(Event::Period(TICK))?;
+    assert_eq!(world.turn(Duration::ZERO)?, Next::Sleep(TICK));
+    world.turn(TICK)?;
+    assert_eq!(count.presented(), 1);
+    Ok(())
+}
+
+fn capped(
+    time: Simulated,
+    mailbox: bool,
+    period: Duration,
+    rate: fn(&exact_game_core::Sim, bool) -> u32,
+) -> Result<(Count, Summary), String> {
+    let count = Count {
+        now: Some(time.now.clone()),
+        vsync: Some(period),
+        mailbox,
+        ..Count::default()
+    };
+    let mut options = drift_as::<Marked<20>>(DriftArgs::default());
+    options.bindings = None;
+    let mut world = world_of(options, None, Box::new(count.clone()))?;
+    world.apply(Event::Period(period))?;
+    world.session.advance(1)?;
+    world.max_fps(rate);
+    Ok((count, simulate(world, time)?))
+}
+
+#[test]
+fn frame_limit_collects_motion_until_focus_changes_or_the_window_closes() -> Check {
+    let ms = Duration::from_millis;
+    let mut script: Vec<_> = (1..40)
+        .map(|x| (ms(x), Event::Pointer([x as f64, 0.], PointerPhase::Move)))
+        .collect();
+    script.push((ms(40), Event::Focus(false)));
+    let (count, summary) = capped(Simulated::new(ms(45), script), true, TICK, |_, focused| {
+        if focused {
+            5
+        } else {
+            30
+        }
+    })?;
+    assert_eq!(summary.turns, 2);
+    assert_eq!(*count.at.lock().unwrap(), [ms(0), ms(40)]);
+    Ok(())
+}
+
+#[test]
+fn frame_limit_lifted_on_a_tick_draws_at_that_tick() -> Check {
+    let ms = Duration::from_millis;
+    for mailbox in [true, false] {
+        let (count, _) = capped(Simulated::new(ms(51), vec![]), mailbox, ms(5), |sim, _| {
+            if sim.tick().0 < 2 {
+                5
+            } else {
+                0
+            }
+        })?;
+        assert_eq!(*count.at.lock().unwrap(), [ms(0), ms(50)]);
+    }
+    Ok(())
+}
+
+#[test]
+fn frame_limit_keeps_the_schedule_when_timers_run_late() -> Check {
+    for mailbox in [false, true] {
+        let mut time = Simulated::new(Duration::from_secs(1), vec![]);
+        time.late = Duration::from_millis(1);
+        let (count, _) = capped(time, mailbox, TICK, |_, _| 30)?;
+        assert_eq!(count.presented(), 30);
+        assert_eq!(
+            count.at.lock().unwrap()[29],
+            TICK * 58 + Duration::from_millis(1)
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn frame_limits_follow_focus_and_game_settings_without_delaying_ticks() -> Check {
     let ms = Duration::from_millis;
     for mailbox in [false, true] {
@@ -406,18 +490,7 @@ fn frame_limits_follow_focus_and_game_settings_without_delaying_ticks() -> Check
                 (ms(450), Event::Focus(true)),
             ],
         );
-        let count = Count {
-            now: Some(time.now.clone()),
-            vsync: Some(ms(5)),
-            mailbox,
-            ..Count::default()
-        };
-        let mut options = drift_as::<Marked<20>>(DriftArgs::default());
-        options.bindings = None;
-        let mut world = world_of(options, None, Box::new(count.clone()))?;
-        world.apply(Event::Period(ms(5)))?;
-        world.session.advance(1)?;
-        world.max_fps(|sim, focused| {
+        let (count, summary) = capped(time, mailbox, ms(5), |sim, focused| {
             if !focused {
                 5
             } else if sim.tick().0 < 10 {
@@ -427,8 +500,7 @@ fn frame_limits_follow_focus_and_game_settings_without_delaying_ticks() -> Check
             } else {
                 0
             }
-        });
-        let summary = simulate(world, time)?;
+        })?;
         let frames = [
             count.between(ms(0), ms(200)),
             count.between(ms(200), ms(450)),

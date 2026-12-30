@@ -156,7 +156,8 @@ pub struct Summary {
     /// applicable reason. In order these are `suspended`, `not shown` (the
     /// display asked for a retry), `device lost`, `minimised` (zero width or
     /// height), `covered`, `surface unready`, `no texture acquired`,
-    /// `start arriving` and `nothing to draw`. Empty during ordinary play.
+    /// `start arriving`, `frame limit` and `nothing to draw`. Empty during
+    /// ordinary play.
     pub skipped: BTreeMap<&'static str, u64>,
 }
 
@@ -987,7 +988,7 @@ impl World {
         }));
     }
 
-    fn frame_deadline(&self) -> Option<Duration> {
+    fn frame_schedule(&self) -> Option<(Duration, Duration)> {
         let limit = self.limit.as_ref()?;
         let last = limit.last?;
         let fps = (limit.rate)(self.sim(), limit.focused);
@@ -995,7 +996,12 @@ impl World {
             return None;
         }
         let interval = Duration::from_nanos(NANOS_PER_SECOND.div_ceil(u64::from(fps)));
-        Some(last.saturating_add(interval.max(self.on.period)))
+        let period = interval.max(self.on.period);
+        Some((last.saturating_add(period), period))
+    }
+
+    fn frame_deadline(&self) -> Option<Duration> {
+        self.frame_schedule().map(|(deadline, _)| deadline)
     }
 
     /// One turn: follow the size, run the ticks due at `now`, and draw if the view
@@ -1077,17 +1083,21 @@ impl World {
         let draws = self.session.arrived() || self.is(Seed::DrawsArriving);
         let (mut shown, mut encoded) = (None, Duration::ZERO);
         let pending = draws && shows && !failed && (owed || wants);
-        let deferred = pending && self.frame_deadline().is_some_and(|at| now < at);
+        let schedule = self.frame_schedule();
+        let deferred = pending && schedule.is_some_and(|(deadline, _)| now < deadline);
         if pending && can_draw && !deferred {
-            if let Some(limit) = &mut self.limit {
-                limit.last = Some(now);
-            }
             if self.timing && self.summary.times.is_empty() {
                 self.display.presents(false);
             }
             shown = Some(self.draw(phase, false, &mut |_| encoded = started.elapsed())?);
         }
         let done = matches!(shown, Some(Shown::Done(_)));
+        if let (true, Some(limit)) = (done, &mut self.limit) {
+            // Late wakes skip expired slots without shifting the schedule.
+            limit.last = Some(schedule.map_or(now, |(deadline, period)| {
+                next_deadline(Some(deadline), now, period) - period
+            }));
+        }
         let assumed = self.is(Seed::PresentAssumed);
         self.on.owed = (self.on.owed || shown.is_some()) && !done && !assumed;
         if self.timing && shown.is_some() {
@@ -1265,13 +1275,8 @@ impl World {
                 };
                 let until = [until, Some(now)][usize::from(self.is(Seed::PollsAtRest))];
                 let kept = self.is(Seed::IgnoresDisconnect);
-                if !self.take(
-                    &events,
-                    &mut time,
-                    until,
-                    next == Next::Frame && deadline.is_none(),
-                    &mut publish,
-                )? && !kept
+                if !self.take(&events, &mut time, until, next == Next::Frame, &mut publish)?
+                    && !kept
                 {
                     return Ok(false);
                 }
@@ -1340,14 +1345,14 @@ impl World {
     }
 
     /// Applies the events that come until `until` (none: until the first), then
-    /// those already come; `keep` waits out `until` whatever comes. False when no
-    /// sender is left; a close ends the wait.
+    /// those already come. With `keep`, only close or a focus change that can
+    /// alter the draw limit interrupts the wait. False when no sender is left.
     fn take(
         &mut self,
         events: &Receiver<Event>,
         time: &mut impl Time,
         until: Option<Duration>,
-        keep: bool,
+        mut keep: bool,
         publish: &mut impl FnMut(&Self),
     ) -> Result<bool, String> {
         #[cfg(all(test, debug_assertions))]
@@ -1383,6 +1388,9 @@ impl World {
                                 | Event::Close
                         )
                     {
+                        if let (Some(limit), Event::Focus(focused)) = (&self.limit, &event) {
+                            keep &= limit.focused == *focused;
+                        }
                         self.apply(event)?;
                     }
                     publish(self);
