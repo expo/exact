@@ -4,7 +4,8 @@ use super::*;
 use crate::producer::models::late::{begin, room};
 use crate::{Animated, LoadRefused, ModelLoad};
 use exact_game_asset::morph::{motion, MorphModel};
-use exact_game_asset::Model;
+use exact_game_asset::{Entry, Model};
+use exact_game_core::data::Hasher;
 use exact_game_render_core::Renderer;
 
 impl<L: Layer> AnimationState<L> {
@@ -28,7 +29,12 @@ impl<L: Layer> AnimationState<L> {
             (catalogue, records, bound),
             |arrival, digest, bytes| self.0.borrow().turns.admit(arrival, digest, bytes),
             |at, entry, record| {
-                found = (at, self.0.borrow_mut().fits(record)?);
+                let fits = self.0.borrow_mut().fits(record);
+                // The arrival compares digests later: damage is no misfit.
+                found = (
+                    at,
+                    fits.map_err(|why| damaged(entry, record).unwrap_or(why))?,
+                );
                 // The place was checked for what the catalogue says.
                 if found.1 != entry.origin {
                     return Err(Refused::Unlike.into());
@@ -44,6 +50,12 @@ impl<L: Layer> AnimationState<L> {
     pub fn unload(&self, renderer: &mut Renderer, place: Model) -> Result<(), LoadRefused> {
         self.1.unload(renderer, place)
     }
+}
+
+fn damaged(entry: &Entry, record: &[u8]) -> Option<LoadRefused> {
+    let mut hash = Hasher::new();
+    hash.bytes(record);
+    (hash.finish() != entry.digest).then_some(Refused::Digest.into())
 }
 
 impl<L: Layer> Palettes<L> {

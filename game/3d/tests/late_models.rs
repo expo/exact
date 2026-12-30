@@ -7,7 +7,7 @@ use crate::model_scene::files as models;
 use crate::morphs::face;
 use exact_game_3d::*;
 use exact_game_asset::catalogue::write;
-use exact_game_asset::{Catalogue, Model, Refused, Shelf};
+use exact_game_asset::{Catalogue, Entry, Kind, Model, Refused, Shelf};
 use exact_game_clips::{Clip, ClipId, FrameClips, Library, Mode, Playback, Playing, ONE};
 use exact_game_core::math::{Pose, Quat, Vec3};
 use exact_game_core::*;
@@ -120,6 +120,42 @@ fn converted(name: &str, bytes: &[u8]) -> Converted {
 /// A textured triangle, whose four colours `turn` moves along.
 fn painted(name: &str, turn: usize) -> Converted {
     converted(name, &upload(256, turn))
+}
+/// A textured triangle that also glows with another picture.
+fn glowing(name: &str) -> Converted {
+    let (json, mut bin) = models::split(&upload(256, 0));
+    let (_, other) = models::split(&upload(256, 1));
+    let png = other[116..].to_vec();
+    let view = format!(
+        r#""byteLength":{}}},{{"buffer":0,"byteOffset":{},"byteLength":{}}}],"#,
+        bin.len() - 116,
+        bin.len(),
+        png.len()
+    );
+    let was = format!(r#""byteLength":{}}}],"#, bin.len() - 116);
+    let whole = bin.len();
+    bin.extend(png);
+    let image = r#"{"bufferView":5,"mimeType":"image/png"}"#;
+    let glow = r#""emissiveFactor":[1,1,1],"emissiveTexture":{"index":1},"pbrMetallicRoughness""#;
+    let json = json
+        .replace(&was, &view)
+        .replace(
+            &format!(r#""byteLength":{whole}}}"#),
+            &format!(r#""byteLength":{}}}"#, bin.len()),
+        )
+        .replace(image, &[image, &image.replace('5', "6")].join(","))
+        .replace(r#"{"source":0}"#, r#"{"source":0},{"source":1}"#)
+        .replace(r#""pbrMetallicRoughness""#, glow);
+    converted(name, &models::glb(&json, bin))
+}
+/// A model's catalogue with each entry changed by `edit`.
+fn listing(model: &Converted, edit: impl Fn(&mut Entry)) -> Vec<u8> {
+    let listed = catalogue(None, std::slice::from_ref(model)).unwrap();
+    let c = Catalogue::read(&listed).unwrap();
+    let mut entries: Vec<_> = (0..c.len()).filter_map(|i| c.entry(i)).collect();
+    entries.iter_mut().for_each(edit);
+    entries.sort_unstable_by_key(|e| e.handle);
+    write(c.layer, [0; 2], &entries, &[])
 }
 /// Three triangles in two parts, one of them of another material.
 fn plain(name: &str) -> Converted {
@@ -535,11 +571,7 @@ fn a_load_that_does_not_fit_leaves_the_old_model() {
     run.shoot();
     let before = run.frames.last().unwrap().clone();
     let sent = smiling(LEFT);
-    let listed = catalogue(None, std::slice::from_ref(&sent)).unwrap();
-    let listed = Catalogue::read(&listed).unwrap();
-    let mut entry = listed.entry(0).unwrap();
-    entry.origin = [0; 2];
-    let listed = write(listed.layer, [0; 2], &[entry], &[]);
+    let listed = listing(&sent, |e| e.origin = [0; 2]);
     let unlike = run.give(LEFT, &listed, sent.records()).err();
     assert_eq!(unlike, Some(Refused::Unlike.into()));
     run.shoot();
@@ -550,6 +582,48 @@ fn a_load_that_does_not_fit_leaves_the_old_model() {
     let both = catalogue(None, &[plain(LEFT), plain(RIGHT)]).unwrap();
     let two = run.give(LEFT, &both, vec![]).err();
     assert_eq!(two, Some(LoadRefused::Models(2)));
+}
+
+/// A catalogue and records that do not fit together, as a server or a creator
+/// may send them, are refused by name, and the model there stays.
+#[test]
+fn a_damaged_upload_is_refused_by_name() {
+    let sent = painted("fox.glb", 1);
+    let place = Model::named(LEFT).0;
+    let taken = listing(&sent, |e| {
+        if e.kind == Kind::ModelPicture {
+            e.handle = place;
+        }
+    });
+    let two = glowing(LEFT);
+    let shared = listing(&two, |e| e.layer = 0);
+    for moving in [false, true] {
+        let plan = Plan {
+            moving,
+            ..Plan::default()
+        };
+        let mut run = Run::late(plan);
+        run.load(LEFT, &painted(LEFT, 0));
+        run.shoot();
+        let before = run.frames.last().unwrap().clone();
+
+        // A picture with the name of the place.
+        let why = run.give(LEFT, &taken, sent.clone().records()).err();
+        assert_eq!(why, Some(Refused::Order.into()));
+        // Two pictures on one layer, of which one would be drawn as both.
+        let why = run.give(LEFT, &shared, two.clone().records()).err();
+        assert_eq!(why, Some(Refused::Place.into()));
+        // A model record with a byte changed anywhere.
+        let listed = listing(&sent, |_| {});
+        for at in [0, 5, 8, 40, 60] {
+            let mut records = sent.clone().records();
+            records[0].1[at] ^= 0x7f;
+            let why = run.give(LEFT, &listed, records).err();
+            assert_eq!(why, Some(Refused::Digest.into()), "byte {at}");
+        }
+        run.shoot();
+        assert!(run.frames.last() == Some(&before));
+    }
 }
 
 /// The arm with `more` nodes that move nothing.

@@ -11,12 +11,13 @@ const payload = 'let payload = overrides.then(';
 const resolve = 'let next = look.map(';
 const late = 'game/3d/src/model_late.rs';
 const loaded = test => ['exact-game-3d', 'suite', `late_models::${test}`];
-const [shown, refused, reserved, moving, stopped, stood, apart, early, split, attached] = [
+const [shown, refused, reserved, moving, stopped, stood, apart, early, split, attached, damaged] = [
   'a_loaded_model_draws_as_in_a_renderer_made_with_it', 'a_load_that_does_not_fit_leaves_the_old_model',
   'loading_and_unloading_keeps_what_is_reserved', 'animated_models_replace_one_another',
   'a_replaced_load_stops', 'a_stand_in_comes_back_when_its_model_goes',
   'a_load_does_not_wait_for_another', 'a_reservation_is_checked_before_the_renderer_is_made',
   'a_picture_row_wider_than_a_frames_bound_is_split', 'an_attached_model_waits_for_its_host',
+  'a_damaged_upload_is_refused_by_name',
 ].map(loaded);
 const partial = 'a frame shows a model that is not all there', opened = 'let c = Catalogue::read(catalogue)?;';
 const cases = [
@@ -36,6 +37,9 @@ const cases = [
   ['late model shown before its picture', late, '!self.layers.iter().any(waits)', 'true', shown, partial],
   ['late model waits for another place', late, '!self.layers.iter().any(waits)', '!(0..9).any(|layer| POOLS.iter().any(|pool| renderer.writing_layer(pool, layer)))', apart, 'right: 1'],
   ['late targets uncounted', 'game/3d/src/animate_late.rs', 'found.1 != entry.origin', 'false', refused, 'right: Some(Record(Unlike))'],
+  ['late picture named as the place', late, 'e.handle == model.handle', 'false', damaged, 'a catalogue the reader refuses'],
+  ['late pictures on one layer', late, 'w[0].0 == w[1].0', 'false', damaged, 'right: Some(Record(Place))'],
+  ['late damage named as a misfit', 'game/3d/src/animate_late.rs', 'hash.finish() != entry.digest', 'false', damaged, 'right: Some(Record(Digest))'],
   ['late place emptied before its producer is there', late, '!self.registered', 'false', early, 'index out of bounds'],
   ['picture row over the frame bound', 'game/3d/src/model_arrival.rs', '(renderer.layer_bound_now() / bpb).min(', '(u32::MAX).min(', split, 'keep a row within'],
   ['attached model shown before its host', 'game/3d/src/socket_motion.rs', '.filter(|n| error.is_none() && shown(n))', '.filter(|_| error.is_none())', attached, 'shows a part of the host'],
@@ -60,7 +64,7 @@ for (const [name, path, from, to, command, refusal] of cases) {
     console.log(`${name}: REFUSED by ${command[2]}`);
   } finally { await writeFile(path, original); }
 }
-for (const command of [lifecycle, normal, shown, refused, reserved, moving, stopped, stood, apart, early, split, attached]) {
+for (const command of [lifecycle, normal, shown, refused, reserved, moving, stopped, stood, apart, early, split, attached, damaged]) {
   const result = await run(command);
   assert.equal(result.code, 0, result.text);
 }

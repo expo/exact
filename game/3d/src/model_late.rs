@@ -121,13 +121,17 @@ impl Late {
     fn place(&self, place: usize, pictures: &mut [Entry]) -> Result<Vec<[u32; 2]>, LoadRefused> {
         let mut taken = Vec::new();
         for size in 0..6 {
-            let mut from: Vec<u32> = pictures
+            let mut from: Vec<_> = pictures
                 .iter()
                 .filter(|e| pool(e) == size)
-                .map(|e| e.layer)
+                .map(|e| (e.layer, e.digest))
                 .collect();
             from.sort_unstable();
             from.dedup();
+            // Only the first picture of a layer would be written.
+            if from.windows(2).any(|w| w[0].0 == w[1].0) {
+                return Err(Refused::Place.into());
+            }
             let (first, holders) = &self.layers[size];
             let free: Vec<u32> = (*first..)
                 .zip(holders)
@@ -136,7 +140,9 @@ impl Late {
                 .collect();
             room(LAYERS[size], from.len() as u32, free.len() as u32)?;
             for e in pictures.iter_mut().filter(|e| pool(e) == size) {
-                e.layer = free[from.binary_search(&e.layer).expect("a listed layer")];
+                e.layer = free[from
+                    .binary_search(&(e.layer, e.digest))
+                    .expect("a listed layer")];
             }
             let used = &free[..from.len()];
             taken.extend(used.iter().map(|&layer| [size as u32, layer]));
@@ -362,6 +368,10 @@ pub(crate) fn begin<M: Mode>(
         .any(|e| e.keepers != s.encodings[pool(e)] as u32)
     {
         return Err(Refused::UnsupportedEncoding.into());
+    }
+    // The place's name comes from the game, and a picture may have it too.
+    if entries.iter().any(|e| e.handle == model.handle) {
+        return Err(Refused::Order.into());
     }
     entries.push(model);
     entries.sort_unstable_by_key(|e| e.handle);
