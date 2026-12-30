@@ -346,14 +346,16 @@ export function convexAccount<Login extends unknown[]>(
 
     /** Rejects if the device may still keep the token. */
     async signOut(): Promise<boolean> {
-      if (client && tokens) {
-        const mutate: Mutate = client.mutation.bind(client)
+      const leaving = client
+      if (leaving && tokens) {
+        const mutate: Mutate = leaving.mutation.bind(leaving)
         // Without a connection, let the session end on the server by itself.
         await within(3000, auth.signOut(mutate, tokens.refreshToken)).catch(() => {})
       }
-      end("")
-      await kept?.remove()
-      return false
+      // A sign-in that started during the wait has ended the old one, and keeps its own token.
+      if (client === leaving) end("")
+      if (!tokens) await kept?.remove()
+      return client ? accepted : false
     },
   }
 }

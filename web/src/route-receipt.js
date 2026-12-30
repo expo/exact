@@ -9,6 +9,7 @@ else if(changed)routeBlur.restore=null;
 /*}else{*//*}commit-blur*/published=nav;}finally{publishing--;}
 }
 /*route-delivery{*//*route-gates{*/function routeGates(){
+  /*client-reset{*/$clientGates();/*}else{*//*}client-reset*/
   /*esm-sweep{*/$appPending=[];/*}else{*//*}esm-sweep*/
   /*platform-gates{*/platformReplay();/*}else{*//*}platform-gates*/
   /*gate-sweep{*/let passes=0,changed;do{changed=false;/*}else{*//*}gate-sweep*/

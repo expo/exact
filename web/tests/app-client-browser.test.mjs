@@ -951,3 +951,148 @@ export function add(kind: string): string | Promise<string> {
     expect(await saw.textContent()).toBe('row3;row6;');
   });
 }, 15000);
+
+// Each client answers once somebody signs in to it. The end of an iterator lets its client's calls
+// answer late.
+const mailbox = `let person = ""
+let waiting: ((name: string) => void)[] = []
+function answer(name: string) { for (const go of waiting.splice(0)) go(name) }
+export function signIn(name: string) {
+  person = name
+  answer(name)
+  return name
+}
+function signedIn(but: string): Promise<string> {
+  if (person !== but) return Promise.resolve(person)
+  return new Promise(resolve => { waiting.push(resolve) })
+}
+export function profile() { return signedIn("") }
+export function mail(folder: number): AsyncIterator<string> {
+  let shown = ""
+  return {
+    async next(): Promise<IteratorResult<string>> {
+      shown = await signedIn(shown)
+      return { done: false, value: shown + " " + folder }
+    },
+    async return() {
+      answer("late")
+      return { done: true, value: undefined }
+    }
+  }
+}
+`;
+const accounts = `routes nav:
+  notes "/" Notes:
+    when signedIn else redirect login
+  login "/login" Login
+
+component App:
+  state me = "ada" persist
+  state folder = 1
+  state ratio = 0
+  derive signedIn = me != ""
+  resource inbox = mail(folder) as shape string else empty()
+  resource who = profile() as shape string else empty()
+  mutation entered as shape string
+  action enter(name: string):
+    me = name
+    send entered = signIn(name)
+  action leave:
+    me = ""
+    nav = reset(nav, path("login"))
+  action switch:
+    folder = folder + 1
+    nav = reset(nav, path("notes"))
+  action refuse:
+    nav = reset(nav, path("login"))
+    ratio = 1 / 0
+  view:
+    main:
+      text \`\${inbox}/\${pending(inbox)}/\${failed(inbox)}\` testId="items"
+      text \`\${who}/\${pending(who)}/\${failed(who)}\` testId="who"
+      button "Ada" press=enter("ada")
+      button "Kit" press=enter("kit")
+      button "Leave" press=leave
+      button "Switch" press=switch
+      button "Refuse" press=refuse
+      outlet
+
+component Notes:
+  view:
+    text "Notes"
+
+component Login:
+  view:
+    text "Sign in"
+`;
+const mailing = { dataActor: { scope: 'session-reset', sources: ['signIn', 'profile', 'mail'] } };
+
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  test(`a reset clears what the last person saw and asks the next client (${engine})`, async () => {
+    site = published(app('accounts-' + engine, mailing, { 'app.contract': accounts, 'app.ts': mailbox }));
+    const other = engine === 'chromium' ? browser : await suiteBrowser(engine);
+    await open(async ({ page, press, items, errors }) => {
+      const who = () => page.getByTestId('who').textContent();
+      const shows = (mail, name) => until(`${mail} and ${name}`, async () => await items() === mail && await who() === name);
+      // What the page shows as soon as the action has run.
+      const after = name => page.getByRole('button', { name, exact: true }).evaluate(button => {
+        button.click();
+        return ['items', 'who'].map(id => document.querySelector(`[data-testid=${id}]`).textContent);
+      });
+
+      // Both reads wait for a client that has not loaded, and then for one that has.
+      let load;
+      const loads = new Promise(resolve => { load = resolve; });
+      await page.route('**/assets/app.*.mjs', async route => { await loads; await route.continue(); });
+      await page.reload();
+      await shows('/true/false', '/true/false');
+      expect(await after('Switch')).toEqual(['/true/false', '/true/false']);
+      load();
+      await press('Ada');
+      await shows('ada 2/false/false', 'ada/false/false');
+      await page.reload();
+      await shows('/true/false', '/true/false');
+      await press('Switch');
+      await press('Kit');
+      await shows('kit 2/false/false', 'kit/false/false');
+
+      // A refused turn keeps the client and what it answered.
+      expect(await after('Refuse')).toEqual(['kit 2/false/false', 'kit/false/false']);
+      await press('Ada');
+      await shows('ada 2/false/false', 'kit/false/false');
+
+      // A completed single answer is no longer a read of the client.
+      expect(await after('Leave')).toEqual(['/true/false', 'kit/false/false']);
+      await page.getByText('Sign in', { exact: true }).waitFor();
+      await press('Kit');
+      await shows('kit 2/false/false', 'kit/false/false');
+      // New arguments in the same action do not keep the old value.
+      expect(await after('Switch')).toEqual(['/true/false', 'kit/false/false']);
+      await press('Ada');
+      await shows('ada 3/false/false', 'kit/false/false');
+
+      const second = await page.context().newPage();
+      await second.goto(server.url.href);
+      await second.getByRole('button', { name: 'Kit' }).click();
+      await second.getByTestId('items').getByText('kit 1/false/false').waitFor();
+      await press('Leave');
+      await second.getByText('Sign in', { exact: true }).waitFor();
+      expect(await second.getByTestId('items').textContent()).toBe('/true/false');
+      expect(errors).toEqual([]);
+    }, other).finally(() => other === browser || other.close());
+  }, 30000);
+}
+
+test('a sign-out in another tab clears a page that has no reset of its own', async () => {
+  const contract = accounts.replace(/  action (leave|switch|refuse):\n(    .*\n)+/g, '').replace(/.*press=(leave|switch|refuse)\n/g, '');
+  site = published(app('accounts-fence', mailing, { 'app.contract': contract, 'app.ts': mailbox }));
+  await open(async ({ page, press, items }) => {
+    await press('Ada');
+    await until('the mail', async () => await items() === 'ada 1/false/false');
+    // What the browser sends when another tab clears the storage of the site.
+    await page.evaluate(() => { dispatchEvent(new StorageEvent('storage', { key: null })); });
+    expect(await items()).toBe('/true/false');
+    await press('Kit');
+    await until('the mail of the next person', async () => await items() === 'kit 1/false/false');
+  });
+}, 15000);

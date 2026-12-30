@@ -1,4 +1,5 @@
 //! The instance of `app.ts` that the sources of `dataActor` share.
+use crate::events::Template;
 use crate::plan::Plan;
 use crate::routes::{operations, refusable_tabs, select_template};
 use std::path::Path;
@@ -59,6 +60,8 @@ impl Client {
     /// The script that loads `app.ts` and keeps the instance (`app-client.js`).
     pub(super) fn runtime(&self, plan: &Plan, trusted: bool, loader: &str, load: &str) -> String {
         let source = select_template(include_str!("app-client.js"), "trusted", trusted);
+        let source = select_template(&source, "restart", restarts(plan));
+        let source = select_template(&source, "guards", !plan.route_guards.is_empty());
         let source = select_template(&source, "reset", resets(plan));
         let list = |names: &[String]| serde_json::json!(names).to_string();
         crate::events::compact_script(&source)
@@ -72,6 +75,25 @@ impl Client {
 /// Whether the script can reset the router, by an action or by a guard that refuses a tab.
 pub(crate) fn resets(plan: &Plan) -> bool {
     plan.router.is_some() && (operations(plan).reset || refusable_tabs(plan))
+}
+
+/// Whether a client can end while its page stays open: by a reset, or by a sign-out in another tab.
+pub(super) fn restarts(plan: &Plan) -> bool {
+    let client = plan.facts.app_module.client.is_some();
+    client && (resets(plan) || !plan.route_guards.is_empty())
+}
+
+/// Makes the end of the client part of the turn that resets the router.
+pub(super) fn wire(plan: &Plan, runtime: &mut String) -> Result<(), String> {
+    if plan.facts.app_module.client.is_none() || !resets(plan) {
+        return Ok(());
+    }
+    runtime.after("function release(){", "$clientTurn();")?;
+    if runtime.contains("function gates(){") {
+        runtime.after("function gates(){", "$clientGates();")?;
+    }
+    runtime.after("function snapshot(){return {", "client:$clientReset,")?;
+    runtime.after("function putBack(saved){", "$clientReset=saved.client;")
 }
 
 fn sockets(lines: &[String]) -> Result<Vec<String>, String> {

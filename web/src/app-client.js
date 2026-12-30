@@ -9,22 +9,10 @@ class $clientReader{
     this.iterator=iterator;
     this.signal=signal;
   }
-  getReader(i,seq){
-    const family=resources[i].family;
+  getReader(i){
     this.abort=()=>{
       $readers.delete(i);
       this.cancel().catch(()=>{});
-      // Let the reset finish. A changed or disabled resource already has a new sequence.
-      queueMicrotask(()=>{
-        const again=resources[i]?.seq===seq,list=resources[family],clear=list&&list.cleared!==this.signal;
-        if(!hidden&&(again||clear))turn(()=>{
-          if(again)forced.add(family??i);
-          if(!clear)return;
-          // The values can belong to the person who signed out, also those with new arguments.
-          list.cleared=this.signal;
-          for(const j of list.members)resources[j].value=list.initial();
-        });
-      });
     };
     this.signal.addEventListener('abort',this.abort);
     return this;
@@ -134,10 +122,35 @@ function $clientOpen(){
   return client;
 }
 function $clientEnd(){$client?.end();$client=null;}
-/*reset{*/// Before the committed turn sends, so that its own calls reach the next client. A field can take
-// back the reset of the turn around it, and then a visit from before it is still there.
+/*restart{*/// The reads that end with the client ask the next one in the turn that follows. A turn that is refused
+// puts the rows back.
+function $clientRestart(){
+  for(const [i,row]of resources.entries()){
+    const open=$readers.has(i);
+    if(!$clientSources.includes(row.source)||row.pageLimit||!open&&!row.pending)continue;
+    for(const j of resources[row.family]?.members??[i]){
+      const read=resources[j];
+      read.lastKey=read.signature=read.previousArgs=null;
+      // The values can belong to the person who signed out.
+      if(open)read.value=read.initial();
+    }
+  }
+}
+/*}else{*//*}restart*//*guards{*/// Another tab has signed out, which no turn of this one can refuse.
+function $clientFence(){
+  if(!$client)return;
+  $clientRestart();
+  // Before the calls of the old client fail.
+  queueMicrotask(()=>turn(()=>{}));
+  $clientEnd();
+}
+/*}else{*//*}guards*//*reset{*/// A field can take back the reset of the turn around it, and then a visit from before it is still there.
+const $clientEnds=()=>$client&&$clientReset&&!(nav.tabs?.flatMap(([,stack])=>stack)??nav.stack).some(([id])=>id<$clientNext);
+// Before the gates ask.
+function $clientGates(){if($clientEnds())$clientRestart();}
+// Before the committed turn sends, so that its own calls reach the next client.
 function $clientTurn(){
-  if($clientReset&&!(nav.tabs?.flatMap(([,stack])=>stack)??nav.stack).some(([id])=>id<$clientNext))$clientEnd();
+  if($clientEnds())$clientEnd();
   $clientReset=false;
   $clientNext=nav.next;
 }

@@ -1106,7 +1106,10 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let sweep = !options.deferred_local && crate::mutation::order_route_gates(plan, &mut source)?;
     let esm = crate::app_data::esm::enabled(plan);
     let esm_sweep = esm && crate::mutation::repeat_page_gates(plan);
-    let source = select_template(&source, "client", plan.facts.app_module.client.is_some());
+    let client = plan.facts.app_module.client.is_some();
+    let source = select_template(&source, "client", client);
+    let client_reset = client && crate::app_data::client::resets(plan);
+    let source = select_template(&source, "client-reset", client_reset);
     let source = select_template(&source, "esm-sweep", esm_sweep);
     let source = select_template(&source, "esm-batch", esm && !esm_sweep);
     let source = select_template(&source, "gate-sweep", sweep);
