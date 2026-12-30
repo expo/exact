@@ -35,6 +35,7 @@ pub(in crate::build) fn app_code_build<'a>(
         work: ctx.out.join("app-code"),
         target: catalogue::target(ctx.options.simulator),
         minimum: ctx.minimum_os,
+        plan: None,
     })
 }
 

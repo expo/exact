@@ -359,6 +359,39 @@ pub(crate) fn compile_loaded(
     refused.join(compiled)
 }
 
+pub(crate) fn compile_loaded_for_target(
+    path: &Path,
+    app_root: &Path,
+    file: File,
+    sources: sources::Sources,
+    target: Option<&str>,
+) -> Result<Plan, Vec<CompileError>> {
+    let mut cx = CompileCx::empty();
+    cx.page_target = target.map(str::to_owned);
+    let mut refused = sources::Refused::default();
+    let options = (
+        CaptureSites::None,
+        false,
+        contract_lower::Profile::Web,
+        false,
+        ComponentTier::Frames,
+        target,
+    );
+    let compiled = compile_loaded_lowered(
+        &mut cx,
+        path,
+        app_root,
+        file,
+        sources,
+        options,
+        None,
+        &mut refused,
+    )
+    .map(ordinary)
+    .map(|(plan, _)| plan);
+    refused.join(compiled)
+}
+
 /// Site capture, surface checks, profile, collection port, component tier and publication host.
 type Target<'a> = (
     CaptureSites,
