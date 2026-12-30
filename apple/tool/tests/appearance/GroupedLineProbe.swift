@@ -5,7 +5,14 @@ let groupedSeparatorEnd: CGFloat = 20
 func suppressLayerActions(_ layer: CALayer) {}
 
 enum SceneTable: UInt32 { case site, imagesource, href, entry, routesource }
-struct ExactSceneRouteSource { var source: UInt32 }
+struct ExactSceneRouteSource {
+  var node: UInt32 = 20
+  var source: UInt32
+}
+struct SceneRevision {
+  var sites: [ExactSceneSite] = []
+  var route_sources: [ExactSceneRouteSource] = []
+}
 struct ExactSceneEntry {
   var node: UInt32 = 20
   var visit: UInt64
@@ -117,7 +124,7 @@ extension GroupedLines {
   @MainActor func apply(
     _ host: SessionView, _ snapshot: Snapshot, _ touched: Set<UInt32>, _ ancestors: Set<UInt32>
   ) {
-    apply(host, snapshot, touched, ancestors, [])
+    apply(host, snapshot, touched, ancestors, SceneRevision())
   }
 }
 
@@ -222,7 +229,7 @@ final class List: UIScrollView {
     // A border that only hides a line names its row in the site records and nowhere else.
     for (mark, line) in [(UInt32(1), 76..<342), (5, nil), (1, 76..<342)] {
       scene.marks[3] = mark
-      painter.apply(host, scene, [], [], [scene.row(3, .site)!])
+      painter.apply(host, scene, [], [], SceneRevision(sites: [scene.row(3, .site)!]))
       check(20..<342, line)
     }
     scene.marks[4] = 3
@@ -407,14 +414,17 @@ final class List: UIScrollView {
       refreshSidebar(host, primary, detail, force: true)
       precondition(!first.accessibilityTraits.contains(.selected))
       scene.source = 2
-      painter.apply(host, scene, [20], [])
+      painter.apply(
+        host, scene, [], [], SceneRevision(route_sources: [scene.row(20, .routesource)!]))
       precondition(first.accessibilityTraits.contains(.selected), "cards lost the selected deck")
       scene.source = 4
-      painter.apply(host, scene, [20], [])
+      painter.apply(
+        host, scene, [], [], SceneRevision(route_sources: [scene.row(20, .routesource)!]))
       precondition(!first.accessibilityTraits.contains(.selected))
       scene.source = nil
       scene.path = "/one"
-      refreshSidebar(host, primary, detail, force: true)
+      painter.apply(host, scene, [20], [])
+      precondition(first.accessibilityTraits.contains(.selected))
       host.chromeRow.implicit_backgrounds = 1
       scene.links[3] = "/one"
       painter.apply(host, scene, [3], [9])

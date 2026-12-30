@@ -1119,10 +1119,19 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         ),
         ("section", "frame.origin.x += node.frame.minX", "_ = frame"),
         ("guide", "lines.draw(host, scene, Set(cards))", "_ = cards"),
-        ("site", "for site in sites { changed(site.node) }", ""),
+        (
+            "site",
+            "for site in revision.sites { changed(site.node) }",
+            "",
+        ),
         ("retire", "old?.removeFromSuperlayer()", "_ = old"),
         ("offset", "force: descendants", "force: true"),
         ("source", "if source == id", "if false"),
+        (
+            "remount",
+            "revision.route_sources.contains(where: { $0.node == node })",
+            "false",
+        ),
         ("ambiguous", "matches == 1", "matches > 0"),
         (
             "restore",

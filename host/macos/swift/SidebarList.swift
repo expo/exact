@@ -122,7 +122,7 @@ import AppKit
     let detail = entries.lazy.filter {
       $0.modal_group == 0 && $0.outlet == entry.outlet && $0.column == entry.column + 1
         && entryPresentedStack($0) == entryPresentedStack(entry)
-    }.min { $0.order < $1.order }
+    }.min { $0.stackOrder < $1.stackOrder }
     guard let detail else { return nil }
     return (entry, detail)
   }

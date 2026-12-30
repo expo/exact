@@ -204,7 +204,7 @@ import UIKit
 }
 
 @MainActor func updateSidebars(
-  _ host: SessionView, _ touched: Set<UInt32>, _ ancestors: Set<UInt32>
+  _ host: SessionView, _ touched: Set<UInt32>, _ ancestors: Set<UInt32>, _ revision: SceneRevision
 ) {
   let lists = host.groupedLines.sidebars
   if lists.inspectorScroll != 0, ancestors.contains(lists.inspectorScroll) {
@@ -214,7 +214,9 @@ import UIKit
     guard let primary = column.primary else { continue }
     // Moving the viewport alone leaves the card contents and selection intact.
     let descendants = ancestors.contains(column.scroll)
-    if let node = column.detailNode, touched.contains(node) {
+    if let node = column.detailNode,
+      touched.contains(node) || revision.route_sources.contains(where: { $0.node == node })
+    {
       refreshSidebar(host, primary, column.detail, force: true)
     } else if descendants || touched.contains(column.scroll)
       || column.page.map({ touched.contains(UInt32($0.tag)) }) == true
