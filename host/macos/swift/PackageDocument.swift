@@ -26,7 +26,8 @@ extension SessionView: ExactDocumentEditor {
       planData: app.planData, url: stringBytes { exact_session_url(session, $0) },
       title: macAppName,
       size: window?.contentLayoutRect.size ?? ExactWindow.openingRect.size, reuse: false,
-      epoch: exact_app_auth_epoch(handle), placement: .separate, prepare: prepare)
+      epoch: exact_app_auth_epoch(handle), placement: .separate,
+      prepare: { window, _ in prepare(window) })
   }
 
   func documentOpened() { remountMacMenus(self) }
