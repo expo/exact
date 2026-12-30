@@ -272,7 +272,7 @@ reader = ["desktop", "web-links", "exact-linux-api/reader", "exact-core-engine/d
 # Canvases that the app's own Rust types draw, from the library that the build puts beside the
 # app (LLP 1009). It adds no dependency, so the lock files of the provider SDK stay as they are.
 surfaces = ["desktop", "exact-linux-api/surfaces"]
-# The videos of the app's own files, which GStreamer decodes (LLP 1042).
+# The videos of the app's own files and of web addresses, which GStreamer decodes (LLP 1042).
 videos = ["desktop", "exact-core-engine/gtk-video", "exact-linux-api/videos", "dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
 guest-trial = ["reader", "dep:getrandom", "exact-linux-api/bundled-page"]
 page-activities = ["vulkan-canvas", "guest-trial", "exact-linux-api/page-activities"]
