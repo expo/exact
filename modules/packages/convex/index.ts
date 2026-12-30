@@ -118,8 +118,8 @@ function calls(
   current: () => ConvexClient,
   until: <T>(answer: Promise<T>) => Promise<T | undefined>
 ) {
-  // The queries on screen.
-  const shown = new Set<{ query: Query; args: FunctionArgs<Query> }>()
+  // The queries on screen, with their client. The app can still read a list of an earlier sign-in.
+  const shown = new Set<{ client: ConvexClient; query: Query; args: FunctionArgs<Query> }>()
 
   async function during<T>(answer: Promise<T>): Promise<T> {
     const done = await until(answer.then(value => ({ value })))
@@ -138,7 +138,7 @@ function calls(
     query: Query, args: FunctionArgs<Query>, show = (answer: unknown) => answer
   ): AsyncIterator<unknown> {
     const client = current()
-    const entry = { query, args }
+    const entry = { client, query, args }
     return newest<unknown>((push, fail) => {
       const stop = client.onUpdate(query, args, answer => {
         try { push(show(answer)) }
@@ -168,8 +168,8 @@ function calls(
       return during(client.mutation(mutation, args).then(async result => {
         // After a reconnect with a token, the client can end a mutation before any query has its
         // answer. It holds the others already. A failed query does not undo the write.
-        await Promise.all([...shown].map(({ query, args }) =>
-          client.query(query, args).catch(() => {})))
+        await Promise.all([...shown].filter(entry => entry.client === client)
+          .map(({ query, args }) => client.query(query, args).catch(() => {})))
         return result
       }))
     },
@@ -217,6 +217,8 @@ export function convexAccount<Login extends unknown[]>(
   // What waits for a server, to end with the sign-in.
   const waiting = new Set<() => void>()
   let client: ConvexClient | undefined
+  // Whether the deployment accepted the token of `client`.
+  let accepted = Promise.resolve(false)
   let tokens: Tokens | undefined
   let renewal: Promise<void> | undefined
   let resuming: Promise<boolean> | undefined
@@ -289,11 +291,11 @@ export function convexAccount<Login extends unknown[]>(
     account.set({ signedIn: false, refused })
   }
 
-  async function connect(first: Tokens): Promise<boolean> {
+  function connect(first: Tokens): Promise<boolean> {
     hold(first)
     // With `expectAuth`, convex 1.51.0 can leave out the message that starts the session.
     const next = client = open(address, connection.set, { initialAuthTokenReuse: true })
-    const signedIn = await until(new Promise<boolean>(resolve => {
+    return accepted = until(new Promise<boolean>(resolve => {
       next.setAuth(async ({ forceRefreshToken }) => {
         if (forceRefreshToken && tokens) await renew(tokens)
         return tokens?.accessToken
@@ -303,12 +305,11 @@ export function convexAccount<Login extends unknown[]>(
         else end(tokens ? "TOKEN_REFUSED" : "SESSION_ENDED")
         resolve(signedIn)
       })
-    }))
-    return signedIn ?? false
+    })).then(signedIn => signedIn ?? false)
   }
 
   async function restore(): Promise<boolean> {
-    if (client) return true
+    if (client) return accepted
     // If the device cannot read the token, ask for the sign-in.
     const refreshToken = kept && await until(kept.read().catch(() => null))
     if (!refreshToken) return false

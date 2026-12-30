@@ -198,9 +198,10 @@ impl World {
         let connection = plan.record("Connection", &fields);
         plan.source("connection", &[], connection);
         plan.source("messages", &[text], rows);
-        if kind == App::Live {
+        if kind != App::Account {
             plan.source("send", &[text], text);
-        } else {
+        }
+        if kind != App::Live {
             let fields = [("signedIn", bool), ("refused", text)];
             let account = plan.record("Account", &fields);
             plan.source("account", &[], account);
@@ -762,5 +763,94 @@ fn a_convex_token_is_exchanged_once_at_a_time() {
     assert_eq!(w.http.exchanges(), 3);
     assert_eq!(w.live().len(), 1);
     assert_eq!(w.seen.join(" ").matches("Ok(Bool(true))").count(), 2);
+    assert_eq!(w.actor.take_diagnostics(), []);
+}
+
+#[test]
+#[ignore = "needs the guide's app at CONVEX_ACCOUNT"]
+fn a_convex_resume_waits_for_the_sign_in_that_runs() {
+    for refuses in [true, false] {
+        let mut w = World::new();
+        w.start("account", &[]);
+        w.ignores_tokens = true;
+        w.start("signIn", &["kit", "a long password"]);
+        w.start("resume", &[]);
+        assert!(!w.saw("Ok("), "the server has not answered to the token");
+
+        w.ignores_tokens = false;
+        w.refuses = refuses;
+        let [id] = w.live().try_into().unwrap();
+        w.close(id, 1006, "");
+        w.advance(5000.);
+        let answer = format!("Ok(Bool({}))", !refuses);
+        assert_eq!(w.seen.join(" ").matches(&answer).count(), 2, "{refuses}");
+        assert_eq!(w.actor.take_diagnostics(), []);
+    }
+}
+
+#[test]
+#[ignore = "needs the guide's app at CONVEX_HTTP"]
+fn a_convex_resume_ends_with_a_sign_out_or_another_sign_in() {
+    // The answer to the exchange arrives after the other call, or just before it.
+    for before in [false, true] {
+        for next in ["signOut", "signIn"] {
+            let mut w = World::of(App::Http);
+            w.sign_in();
+            w.holds_requests = true;
+            w.restart();
+            w.seen.clear();
+            let request = w.actor.take_fetch().unwrap();
+            *w.http.token.lock().unwrap() = token(9);
+            let reply = request.send(w.http.clone());
+            let args: &[&str] = match next {
+                "signIn" => &["kit", "a long password"],
+                _ => &[],
+            };
+            let args = Value::list(args.iter().map(|&arg| Value::str(arg)).collect()).to_bytes();
+            let instance = w.actor.instance();
+            if before {
+                w.actor.complete_fetch(reply);
+                (w.actor.start_local_call(&instance, &w.app, next, &args)).unwrap();
+            } else {
+                (w.actor.start_local_call(&instance, &w.app, next, &args)).unwrap();
+                w.settle();
+                w.actor.complete_fetch(reply);
+            }
+            w.holds_requests = false;
+            w.settle();
+            let signed_in = next == "signIn";
+            assert_eq!(w.live().len(), usize::from(signed_in), "{before} {next}");
+            assert_eq!(w.kept().is_some(), signed_in, "{before} {next}");
+            assert!(w.saw("Ok(Bool(false))"), "{before} {next}");
+            for c in w.connections.values().filter(|c| !c.closed) {
+                assert_eq!(c.tokens(), [w.issued.last().unwrap()], "{before} {next}");
+            }
+            assert_eq!(w.actor.take_diagnostics(), []);
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs the guide's app at CONVEX_HTTP"]
+fn a_convex_write_belongs_to_one_sign_in() {
+    let mut w = World::of(App::Http);
+    let id = w.sign_in();
+    w.start("messages", &["general"]);
+    w.network = Network::Down;
+    w.close(id, 1006, "");
+    w.start("send", &["general"]);
+    assert!(!w.saw("Signed out"));
+    w.start("signOut", &[]);
+    assert!(w.saw("Signed out"));
+
+    // The app still reads the list of the sign-in before.
+    w.network = Network::Up;
+    *w.http.ended.lock().unwrap() = false;
+    let next = w.sign_in();
+    w.start("send", &["general"]);
+    assert!(w.saw(r#"Ok(Str("ok"))"#));
+    assert_eq!(w.rows, ["one", "sent"]);
+    let asked = |m: &&Json| m.to_string().contains("messages:list");
+    assert_eq!(w.connections[&next].heard.iter().find(asked), None);
     assert_eq!(w.actor.take_diagnostics(), []);
 }

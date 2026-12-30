@@ -1114,4 +1114,16 @@ fn the_convex_package_names_what_the_app_lacks() {
     fs::create_dir_all(app.join("node_modules/convex")).unwrap();
     let stateless = refusal(false);
     assert!(stateless.contains("`dataActor`"), "{stateless}");
+
+    let package = r#"{"name":"convex","version":"1.0.0","exports":{"./browser":"./browser.js","./server":"./browser.js"}}"#;
+    let write = |name: &str, text: &str| {
+        fs::write(app.join("node_modules/convex").join(name), text).unwrap();
+    };
+    write("package.json", package);
+    write("browser.js", "export class ConvexClient {}");
+    write("browser.d.ts", "export class ConvexClient {}");
+    let misfit = refusal(true);
+    assert!(misfit.contains("Run `bun add convex`"), "{misfit}");
+    assert!(misfit.contains("\n@exact/convex("), "{misfit}");
+    assert!(!misfit.contains("node_modules/@exact"), "{misfit}");
 }

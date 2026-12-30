@@ -411,6 +411,15 @@ export interface __ActorReads {{ account: true; connection: true; messages: true
         .replace(", convexAuth }", " }")
         .replace("import { api } from \"./convex/_generated/api\"", "import { api } from \"./convex/_generated/api\"\nimport { betterAuth } from \"./better-auth\"")
         .replace("secret.keep", "net.fetch https://happy-animal-123.convex.site\nsecret.keep");
-    write("app.ts", &http);
+    let send = "export async function send(channel: string) {
+  await client.mutation(api.messages.send, { channel })
+  return \"ok\"
+}";
+    write("app.ts", &format!("{http}\n{send}\n"));
+    let dts = dts.replace(
+        "  account()",
+        "  send(channel: string): Promise<string>; account()",
+    );
+    let sources = [&sources[..], &["send"]].concat();
     convex_product(app.path(), &dts, &sources, "CONVEX_HTTP");
 }
