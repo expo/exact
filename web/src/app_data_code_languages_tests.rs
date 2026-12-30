@@ -1,109 +1,15 @@
 use super::*;
 
-const SIMPLE_APP_C: &str = r#"#include "exact_app.h"
+const SIMPLE_APP_C: &str = r#"#include "exact_types.h"
 
-typedef struct {
-    uint8_t *buf;
-} SimpleC;
+typedef struct { int unused; } SimpleC;
 
-static void *app_open(const exact_host *host) {
-    (void)host;
-    return calloc(1, sizeof(SimpleC));
+static void greeting(SimpleC *app, exact_call *call) {
+    (void)app;
+    exact_answer_greeting(call, exact_str_lit("hello from c"));
 }
 
-static uint32_t rd_u32(const uint8_t *p) {
-    uint32_t v;
-    memcpy(&v, p, 4);
-    return v;
-}
-
-static double rd_f64(const uint8_t *p) {
-    double v;
-    memcpy(&v, p, 8);
-    return v;
-}
-
-static void wr_u32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
-static void wr_f64(uint8_t *p, double v) { memcpy(p, &v, 8); }
-
-static void skip_val(const uint8_t *b, size_t len, size_t *at) {
-    if (*at >= len) return;
-    uint8_t tag = b[(*at)++];
-    if (tag == EXACT_NUMBER) *at += 8;
-    else if (tag == EXACT_BOOL) *at += 1;
-    else if (tag == EXACT_TEXT) { uint32_t n = rd_u32(b + *at); *at += 4 + n; }
-    else if (tag == EXACT_SOME) skip_val(b, len, at);
-    else if (tag == EXACT_LIST || tag == EXACT_RECORD) {
-        uint32_t n = rd_u32(b + *at); *at += 4;
-        for (uint32_t i = 0; i < n; i++) skip_val(b, len, at);
-    }
-}
-
-static int32_t app_turn(void *ctx, const exact_batch *events, exact_batch *work) {
-    SimpleC *s = (SimpleC *)ctx;
-    work->records.data = NULL;
-    work->records.length = 0;
-    work->views = NULL;
-    work->view_count = 0;
-    if (!events->records.length) return 0;
-
-    const uint8_t *b = events->records.data;
-    size_t len = events->records.length;
-    size_t at = 0;
-    if (b[at++] != EXACT_LIST) return 0;
-    uint32_t count = rd_u32(b + at); at += 4;
-
-    double call_id = 0;
-    bool got_greeting = false;
-    for (uint32_t i = 0; i < count; i++) {
-        if (b[at++] != EXACT_LIST) return 0;
-        uint32_t fields = rd_u32(b + at); at += 4;
-        at++;
-        double kind = rd_f64(b + at); at += 8;
-        if ((int)kind == EXACT_CALL && fields >= 5) {
-            at++;
-            call_id = rd_f64(b + at); at += 8;
-            at++;
-            uint32_t slen = rd_u32(b + at); at += 4;
-            if (slen == 8 && memcmp(b + at, "greeting", 8) == 0) got_greeting = true;
-            at += slen;
-            for (uint32_t f = 3; f < fields; f++) skip_val(b, len, &at);
-        } else {
-            for (uint32_t f = 1; f < fields; f++) skip_val(b, len, &at);
-        }
-    }
-    if (!got_greeting) return 0;
-
-    const char *msg = "hello from c";
-    uint32_t mlen = (uint32_t)strlen(msg);
-    size_t need = 5 + 5 + 9 + 9 + 5 + mlen;
-    free(s->buf);
-    s->buf = (uint8_t *)malloc(need);
-    size_t o = 0;
-    s->buf[o++] = EXACT_LIST; wr_u32(s->buf + o, 1); o += 4;
-    s->buf[o++] = EXACT_LIST; wr_u32(s->buf + o, 3); o += 4;
-    s->buf[o++] = EXACT_NUMBER; wr_f64(s->buf + o, (double)EXACT_ANSWER); o += 8;
-    s->buf[o++] = EXACT_NUMBER; wr_f64(s->buf + o, call_id); o += 8;
-    s->buf[o++] = EXACT_TEXT; wr_u32(s->buf + o, mlen); o += 4;
-    memcpy(s->buf + o, msg, mlen); o += mlen;
-    work->records.data = s->buf;
-    work->records.length = o;
-    return 0;
-}
-
-static void app_release(void *ctx) {
-    SimpleC *s = (SimpleC *)ctx;
-    free(s->buf);
-    s->buf = NULL;
-}
-
-static void app_close(void *ctx) {
-    SimpleC *s = (SimpleC *)ctx;
-    free(s->buf);
-    free(s);
-}
-
-EXACT_EXPORT(app_open, app_turn, app_release, app_close, "greeting");
+EXACT_EXPORT(SimpleC, greeting);
 "#;
 
 const SIMPLE_APP_KT: &str = r#"import exact.app.*
@@ -201,8 +107,8 @@ fn app_c_builds_runs_and_handles_extra_sources_zero_sources_export_star_and_mism
     // whose exports differ from `rust_offered` is refused naming the source.
     fs::write(app.join("app.contract"), SIMPLE_CONTRACT).unwrap();
     let app_c_with_extra = SIMPLE_APP_C.replace(
-        "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\");",
-        "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\", \"iosOnly\");",
+        "EXACT_EXPORT(SimpleC, greeting);",
+        "static void iosOnly(SimpleC *app, exact_call *call) { (void)app; (void)call; }\nEXACT_EXPORT(SimpleC, greeting, iosOnly);",
     );
     fs::write(app.join("app.c"), &app_c_with_extra).unwrap();
     let diags = check_diagnostics(&app);
@@ -239,18 +145,25 @@ fn app_c_builds_runs_and_handles_extra_sources_zero_sources_export_star_and_mism
 
     let other_app = temp.path().join("other-app");
     fs::create_dir_all(&other_app).unwrap();
+    fs::write(other_app.join("app.contract"), SIMPLE_CONTRACT).unwrap();
     fs::write(
         other_app.join("app.c"),
         SIMPLE_APP_C.replace(
-            "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\");",
-            "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"other\");",
+            "EXACT_EXPORT(SimpleC, greeting);",
+            "static void other(SimpleC *app, exact_call *call) { (void)app; (void)call; }\nEXACT_EXPORT(SimpleC, other);",
         ),
     )
     .unwrap();
     let mut dummy_resolve = |p: &Path| Ok(p.to_path_buf());
-    let CompiledCode::Plain(other_wasm) =
-        compile_code(&other_app, None, false, None, &mut dummy_resolve).unwrap()
-    else {
+    let CompiledCode::Plain(other_wasm) = compile_code_lang(
+        &other_app,
+        Language::C,
+        None,
+        false,
+        None,
+        &mut dummy_resolve,
+    )
+    .unwrap() else {
         panic!("expected plain wasm");
     };
     let other_wasm_path = temp.path().join("other.wasm");
@@ -258,17 +171,24 @@ fn app_c_builds_runs_and_handles_extra_sources_zero_sources_export_star_and_mism
 
     let extra_app = temp.path().join("extra-app");
     fs::create_dir_all(&extra_app).unwrap();
+    fs::write(extra_app.join("app.contract"), SIMPLE_CONTRACT).unwrap();
     fs::write(
         extra_app.join("app.c"),
         SIMPLE_APP_C.replace(
-            "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\");",
-            "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\", \"iosOnly\", \"extra\");",
+            "EXACT_EXPORT(SimpleC, greeting);",
+            "static void iosOnly(SimpleC *app, exact_call *call) { (void)app; (void)call; }\nstatic void extra(SimpleC *app, exact_call *call) { (void)app; (void)call; }\nEXACT_EXPORT(SimpleC, greeting, iosOnly, extra);",
         ),
     )
     .unwrap();
-    let CompiledCode::Plain(extra_wasm) =
-        compile_code(&extra_app, None, false, None, &mut dummy_resolve).unwrap()
-    else {
+    let CompiledCode::Plain(extra_wasm) = compile_code_lang(
+        &extra_app,
+        Language::C,
+        None,
+        false,
+        None,
+        &mut dummy_resolve,
+    )
+    .unwrap() else {
         panic!("expected plain wasm");
     };
     let extra_wasm_path = temp.path().join("extra.wasm");

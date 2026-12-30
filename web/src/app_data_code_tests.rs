@@ -118,9 +118,15 @@ fn check_wasm_accepts_valid_library_and_refuses_bad_imports_or_exports() {
         Some(SIMPLE_APP_RS),
         None,
     );
-    let CompiledCode::Plain(wasm) =
-        compile_code(&app, None, false, None, &mut Path::canonicalize).unwrap()
-    else {
+    let CompiledCode::Plain(wasm) = compile_code_lang(
+        &app,
+        Language::Rust,
+        None,
+        false,
+        None,
+        &mut Path::canonicalize,
+    )
+    .unwrap() else {
         panic!("expected plain wasm for app.rs");
     };
     check_plain_wasm(&wasm, Language::Rust).expect("valid compiled app.rs wasm");
@@ -772,6 +778,7 @@ impl TypesApp {
         &parse_fetch_grants(&serde_json::from_str(&manifest).unwrap()).unwrap(),
         true,
         "account",
+        "app",
     )
     .unwrap();
     for (path, bytes) in &module.assets {

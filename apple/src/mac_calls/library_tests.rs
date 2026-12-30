@@ -297,166 +297,10 @@ component App:
 fn app_c_flat_record_list_crosses_into_c_source_as_ibsl_table_view() {
     use std::ffi::CString;
     use std::path::Path;
-    use std::process::Command;
 
     let dir = std::env::temp_dir().join(format!("exact-app-c-table-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let app_c = dir.join("app.c");
-    let dylib = dir.join("libapp_c_table.dylib");
-
-    // Reads the IBSL v1 table view delivered via exact_library_session::Libraries using
-    // app-library/c/exact_app.h (`exact_view_read`), verifying magic `IBSL` and summing
-    // `price * quantity` over active rows with `price >= min_price`.
-    let c_src = r#"#include "exact_app.h"
-
-typedef struct { uint8_t *buf; } State;
-
-static void *app_open(const exact_host *host) { (void)host; return calloc(1, sizeof(State)); }
-static uint32_t rd_u32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
-static double rd_f64(const uint8_t *p) { double v; memcpy(&v, p, 8); return v; }
-static void wr_u32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
-static void wr_f64(uint8_t *p, double v) { memcpy(p, &v, 8); }
-
-static void skip_val(const uint8_t *b, size_t len, size_t *at) {
-    if (*at >= len) return;
-    uint8_t tag = b[(*at)++];
-    if (tag == EXACT_NUMBER) *at += 8;
-    else if (tag == EXACT_BOOL) *at += 1;
-    else if (tag == EXACT_TEXT) { uint32_t n = rd_u32(b + *at); *at += 4 + n; }
-    else if (tag == EXACT_SOME) skip_val(b, len, at);
-    else if (tag == EXACT_LIST || tag == EXACT_RECORD) {
-        uint32_t n = rd_u32(b + *at); *at += 4;
-        for (uint32_t i = 0; i < n; i++) skip_val(b, len, at);
-    }
-}
-
-static int32_t app_turn(void *ctx, const exact_batch *events, exact_batch *work) {
-    State *s = (State *)ctx;
-    work->records.data = NULL;
-    work->records.length = 0;
-    work->views = NULL;
-    work->view_count = 0;
-    if (!events->records.length) return 0;
-
-    const uint8_t *b = events->records.data;
-    size_t len = events->records.length;
-    size_t at = 0;
-    if (b[at++] != EXACT_LIST) return 0;
-    uint32_t count = rd_u32(b + at); at += 4;
-
-    bool found = false;
-    double call_id = 0.0;
-    double min_price = 0.0;
-    size_t view_place = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        if (b[at++] != EXACT_LIST) return 0;
-        uint32_t fields = rd_u32(b + at); at += 4;
-        at++; /* EXACT_NUMBER */
-        double kind = rd_f64(b + at); at += 8;
-        if ((int)kind == EXACT_CALL && fields >= 5) {
-            at++; /* EXACT_NUMBER */
-            call_id = rd_f64(b + at); at += 8;
-            at++; /* EXACT_TEXT */
-            uint32_t slen = rd_u32(b + at); at += 4;
-            bool is_sum = (slen == 9 && memcmp(b + at, "sumOrders", 9) == 0);
-            at += slen;
-            if (is_sum && b[at] == EXACT_LIST) {
-                at++;
-                uint32_t argc = rd_u32(b + at); at += 4;
-                if (argc == 1 && b[at] == EXACT_NUMBER) {
-                    at++;
-                    min_price = rd_f64(b + at); at += 8;
-                } else {
-                    for (uint32_t a = 0; a < argc; a++) skip_val(b, len, &at);
-                }
-                if (b[at] == EXACT_LIST) {
-                    at++;
-                    uint32_t vcnt = rd_u32(b + at); at += 4;
-                    if (vcnt == 1 && b[at] == EXACT_NUMBER) {
-                        at++;
-                        view_place = (size_t)rd_f64(b + at); at += 8;
-                        found = true;
-                    } else {
-                        for (uint32_t j = 0; j < vcnt; j++) skip_val(b, len, &at);
-                    }
-                }
-                for (uint32_t f = 5; f < fields; f++) skip_val(b, len, &at);
-            } else {
-                for (uint32_t f = 3; f < fields; f++) skip_val(b, len, &at);
-            }
-        } else {
-            for (uint32_t f = 1; f < fields; f++) skip_val(b, len, &at);
-        }
-    }
-    if (!found || view_place >= events->view_count) return 0;
-
-    const exact_view *v = &events->views[view_place];
-    uint8_t hdr[64];
-    if (!exact_view_read(v, 0, sizeof(hdr), hdr)) return 0;
-    if (rd_u32(hdr + 0) != 0x4c534249u) return 0; /* "IBSL" */
-    uint32_t nrows = rd_u32(hdr + 24);
-    uint32_t stride = rd_u32(hdr + 28);
-    uint32_t rows_off = rd_u32(hdr + 40);
-    uint8_t *rows = (uint8_t *)malloc((size_t)nrows * stride);
-    if (!rows || !exact_view_read(v, rows_off, (size_t)nrows * stride, rows)) {
-        free(rows);
-        return 0;
-    }
-    double total = 0.0;
-    for (uint32_t r = 0; r < nrows; r++) {
-        const uint8_t *row = rows + (size_t)r * stride;
-        double price = rd_f64(row + 0);
-        double qty = rd_f64(row + 8);
-        uint8_t active = row[16];
-        if (active && price >= min_price) total += price * qty;
-    }
-    free(rows);
-
-    size_t need = 5 + 5 + 9 + 9 + 9;
-    free(s->buf);
-    s->buf = (uint8_t *)malloc(need);
-    size_t o = 0;
-    s->buf[o++] = EXACT_LIST; wr_u32(s->buf + o, 1); o += 4;
-    s->buf[o++] = EXACT_LIST; wr_u32(s->buf + o, 3); o += 4;
-    s->buf[o++] = EXACT_NUMBER; wr_f64(s->buf + o, (double)EXACT_ANSWER); o += 8;
-    s->buf[o++] = EXACT_NUMBER; wr_f64(s->buf + o, call_id); o += 8;
-    s->buf[o++] = EXACT_NUMBER; wr_f64(s->buf + o, total); o += 8;
-    work->records.data = s->buf;
-    work->records.length = o;
-    return 0;
-}
-
-static void app_release(void *ctx) { State *s = (State *)ctx; free(s->buf); s->buf = NULL; }
-static void app_close(void *ctx) { State *s = (State *)ctx; free(s->buf); free(s); }
-
-EXACT_EXPORT(app_open, app_turn, app_release, app_close, "sumOrders");
-"#;
-    std::fs::write(&app_c, c_src).unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let status = Command::new("xcrun")
-        .args(["clang", "-dynamiclib", "-O1"])
-        .arg("-I")
-        .arg(root.join("app-library/c"))
-        .arg("-I")
-        .arg(root.join("app-library/abi/include"))
-        .arg(&app_c)
-        .arg("-o")
-        .arg(&dylib)
-        .status()
-        .unwrap();
-    assert!(status.success(), "xcrun clang failed for app.c");
-
-    let dylib_c = CString::new(dylib.to_string_lossy().as_ref()).unwrap();
-    let sym_c = CString::new("exact_library_app").unwrap();
-    let entry: abi::Entry = unsafe {
-        let handle = libc::dlopen(dylib_c.as_ptr(), libc::RTLD_NOW);
-        assert!(!handle.is_null(), "dlopen app.c dylib failed");
-        let sym = libc::dlsym(handle, sym_c.as_ptr());
-        assert!(!sym.is_null(), "dlsym exact_library_app failed");
-        std::mem::transmute(sym)
-    };
-
     let app = r#"type Order = { price: number, quantity: number, active: bool, name: string }
 
 component App:
@@ -470,6 +314,58 @@ component App:
   view:
     text `${total}`
 "#;
+    std::fs::write(dir.join("app.contract"), app).unwrap();
+    let c_src = r#"#include "exact_types.h"
+
+typedef struct { int unused; } OrdersApp;
+
+static void sumOrders(OrdersApp *app, exact_call *call, OrderTable orders, double min_price) {
+    (void)app;
+    OrderRows rows;
+    if (!OrderTable_open(orders, &rows)) {
+        exact_fail(call, "E_TABLE", "bad orders table");
+        return;
+    }
+    double total = 0.0;
+    for (size_t i = 0; i < OrderRows_len(rows); i++) {
+        OrderRow row = OrderRows_get(rows, i);
+        if (OrderRow_active(row) && OrderRow_price(row) >= min_price) {
+            total += OrderRow_price(row) * OrderRow_quantity(row);
+        }
+    }
+    exact_answer_sumOrders(call, total);
+}
+
+EXACT_EXPORT(OrdersApp, sumOrders);
+"#;
+    std::fs::write(dir.join("app.c"), c_src).unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let compiled = contract::compile(app).unwrap();
+    let plans = contract::app_code_plans(&dir, Some(&compiled), None).unwrap();
+    let work = dir.join("work");
+    let target = exact_library_build::host_target();
+    let built = exact_library_build::Package {
+        app: &dir,
+        root,
+        work: &work,
+        target: &target,
+        crate_type: exact_library_build::CrateType::Cdylib,
+        env: &[],
+        plans: Some(&plans),
+    }
+    .build_lang(exact_library_build::Language::C, false)
+    .unwrap();
+
+    let dylib_c = CString::new(built.library.to_string_lossy().as_ref()).unwrap();
+    let sym_c = CString::new("exact_library_c").unwrap();
+    let entry: abi::Entry = unsafe {
+        let handle = libc::dlopen(dylib_c.as_ptr(), libc::RTLD_NOW);
+        assert!(!handle.is_null(), "dlopen app.c dylib failed");
+        let sym = libc::dlsym(handle, sym_c.as_ptr());
+        assert!(!sym.is_null(), "dlsym exact_library_c failed");
+        std::mem::transmute(sym)
+    };
+
     let mut window = Window::start_with_entry(app, "", true, entry);
     window.until("total", &NUMBER(79.));
     let _ = std::fs::remove_dir_all(&dir);

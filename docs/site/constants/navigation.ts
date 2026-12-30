@@ -250,6 +250,12 @@ export const sections: NavSection[] = [
         description: 'Write app logic in Rust: answer resources, send requests, keep state, use crates and call Rust from TypeScript.',
       },
       {
+        route: 'c',
+        path: '/docs/learn/c',
+        source: 'site/pages/c.md',
+        description: 'Write app logic in C11: answer resources, read and build tables in place, send concurrent requests and call C from TypeScript.',
+      },
+      {
         route: 'forma',
         path: '/docs/learn/forma',
         source: 'site/pages/forma.md',

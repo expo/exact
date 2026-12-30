@@ -98,7 +98,7 @@ pub(super) fn check_standalone(
     use exact_apple_tool::build::app_code;
     if app_code::file(root).is_some() {
         if host == "ios" {
-            let lang = app_code::detect_for(root, app_code::Host::Ios)?.unwrap().0;
+            let lang = app_code::detect_all_for(root, app_code::Host::Ios)?[0].0;
             if !source_ios {
                 return Err(app_code::ios_standalone(lang.file_name()));
             }
@@ -107,9 +107,7 @@ pub(super) fn check_standalone(
             }
         }
         if host == "macos" {
-            let lang = app_code::detect_for(root, app_code::Host::Macos)?
-                .unwrap()
-                .0;
+            let lang = app_code::detect_all_for(root, app_code::Host::Macos)?[0].0;
             if !standalone {
                 return Err(app_code::standalone(lang.file_name()));
             }

@@ -113,7 +113,7 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | TypeScript (`app.ts`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| C (`app.c`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
+| C (`app.c`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
 
@@ -121,6 +121,8 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 
 - `app.rs` on Linux (2026-12-30): Linux host carrier for app.rs direct functions is in progress on the desktop lane.
 - `app.rs` on Windows (2026-12-30): Windows host carrier for app.rs direct functions is in progress on the desktop lane.
+- `app.c` on Linux (2026-12-30): Linux host carrier for app.c direct functions is in progress on the desktop lane.
+- `app.c` on Windows (2026-12-30): Windows host carrier for app.c direct functions is in progress on the desktop lane.
 
 ### Tables
 

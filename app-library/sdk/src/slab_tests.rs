@@ -128,3 +128,70 @@ fn direct_call_thread_has_no_session_and_rejects_bad_str_arg() {
     };
     assert_eq!(unsafe { read_str_arg(&bytes) }, Err(ERR_UTF8));
 }
+
+struct OwnedOrder {
+    price: f64,
+    active: bool,
+    name: String,
+}
+
+unsafe impl Row for OwnedOrder {
+    const NAME: &'static str = "Order";
+    const SCHEMA_ID: u64 = exact_slab::GOLDEN_ORDER_SCHEMA_ID;
+    const ROW_STRIDE: usize = 24;
+    const HAS_NULL_MASK: bool = false;
+    type Ref<'a> = OrderRow<'a>;
+    unsafe fn row<'a>(row_bytes: &'a [u8], pool: &'a [u8]) -> Self::Ref<'a> {
+        OrderRow {
+            bytes: row_bytes,
+            pool,
+        }
+    }
+    fn to_owned(row: Self::Ref<'_>) -> Self {
+        Self {
+            price: row.price(),
+            active: row.active(),
+            name: row.name().to_owned(),
+        }
+    }
+}
+
+impl WriteRow for OwnedOrder {
+    fn write_row(&self, dst: &mut RowBuf<'_>) -> Result<(), &'static str> {
+        dst.write_f64(0, self.price)?;
+        dst.write_bool(8, self.active);
+        dst.write_str(12, &self.name)?;
+        Ok(())
+    }
+}
+
+#[test]
+fn table_builder_matches_golden_bytes_and_rejects_non_finite() {
+    let rows = [
+        OwnedOrder {
+            price: 12.5,
+            active: true,
+            name: "hi".into(),
+        },
+        OwnedOrder {
+            price: 4.0,
+            active: false,
+            name: "ok".into(),
+        },
+    ];
+    let built = encode_table(&rows).unwrap();
+    assert_eq!(built.as_slice(), &exact_slab::GOLDEN_ORDER_BYTES);
+    let view = unsafe { Rows::<OwnedOrder>::open(&built) }.unwrap();
+    assert_eq!(view.len(), 2);
+    assert_eq!(view.get(0).unwrap().name(), "hi");
+
+    let mut b = TableBuilder::<OwnedOrder>::new();
+    assert!(b
+        .push(&OwnedOrder {
+            price: f64::NAN,
+            active: true,
+            name: "bad".into(),
+        })
+        .is_err());
+    assert!(b.is_empty());
+}

@@ -205,7 +205,7 @@ fn table_drives_host_and_direct_refusals() {
     assert!(Language::Rust.check_host(Host::Linux).is_err());
     assert!(Language::Rust.check_host(Host::Windows).is_err());
 
-    for lang in ["c", "swift", "kotlin"] {
+    for lang in ["swift", "kotlin"] {
         let err = capabilities::check_capability("direct", lang, Host::Macos).unwrap_err();
         assert!(
             err.contains("cannot export direct functions"),
@@ -213,6 +213,7 @@ fn table_drives_host_and_direct_refusals() {
         );
     }
     assert!(capabilities::check_capability("direct", "rust", Host::Macos).is_ok());
+    assert!(capabilities::check_capability("direct", "c", Host::Macos).is_ok());
     assert!(capabilities::minimum_os("swift", Host::Macos)
         .unwrap()
         .refusal

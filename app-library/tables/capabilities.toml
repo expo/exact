@@ -556,13 +556,13 @@ linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for 
 windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.rs direct functions is in progress on the desktop lane." }
 
 [capability.cells.c]
-hostless = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-macos = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-ios = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-android = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-web = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-linux = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-windows = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
+hostless = { status = "works", tests = ["app-library/build/src/typed_c_tests.rs::c_table_builder_matches_golden_bytes_and_json_roundtrips_with_rfc6901_paths", "app-library/build/src/typed_c_tests.rs::c_check_catches_signature_errors_and_code_c_compiles_siblings_archives_and_flags"] }
+macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::direct_only_and_unused_source_app_rs_stay_used_and_non_rust_direct_is_refused"] }
+ios = { status = "works", tests = ["cli/src/ops/check_app_code_tests.rs::all_hosts_accept_direct_functions_in_check"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::check_android_refuses_unsupported_combinations_with_actionable_sentences"] }
+web = { status = "works", tests = ["web/src/app_data_direct_tests.rs::web_direct_functions_run_survive_memory_grow_and_refuse_mismatched_wasm_on_open"] }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.c direct functions is in progress on the desktop lane." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.c direct functions is in progress on the desktop lane." }
 
 [capability.cells.swift]
 hostless = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }

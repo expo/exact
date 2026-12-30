@@ -519,8 +519,20 @@ fn bench_direct_overhead() {
         unsafe {
             let handle = libc::dlopen(cpath.as_ptr(), libc::RTLD_NOW);
             assert!(!handle.is_null(), "dlopen failed for {path}");
-            let sym = libc::dlsym(handle, c"exact_library_app".as_ptr());
-            let entry: abi::Entry = if !sym.is_null() {
+            let sym = [
+                c"exact_library_rust",
+                c"exact_library_c",
+                c"exact_library_cpp",
+                c"exact_library_zig",
+                c"exact_library_laser",
+                c"exact_library_blood",
+            ]
+            .into_iter()
+            .find_map(|name| {
+                let p = libc::dlsym(handle, name.as_ptr());
+                (!p.is_null()).then_some(p)
+            });
+            let entry: abi::Entry = if let Some(sym) = sym {
                 core::mem::transmute(sym)
             } else {
                 #[repr(C)]
@@ -531,7 +543,7 @@ fn bench_direct_overhead() {
                 let libs_sym = libc::dlsym(handle, c"exact_app_libraries".as_ptr());
                 assert!(
                     !libs_sym.is_null(),
-                    "missing exact_library_app or exact_app_libraries"
+                    "missing exact_library_<lang> or exact_app_libraries"
                 );
                 let get_libs: extern "C" fn() -> *const AppLibs = core::mem::transmute(libs_sym);
                 let libs = &*get_libs();

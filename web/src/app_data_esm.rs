@@ -70,7 +70,7 @@ pub(crate) struct AppModule {
     pub(super) assets: BTreeMap<String, Vec<u8>>,
     pub(crate) local_imports: bool,
     pub(crate) client: Option<Client>,
-    pub(crate) wasm_path: Option<String>,
+    pub(crate) wasm_paths: Vec<String>,
     pub(crate) extra_modules: Vec<String>,
     pub(crate) fetch_origins: Vec<String>,
 }
@@ -88,7 +88,7 @@ impl AppModule {
     }
 
     pub(crate) fn links_wasm(&self) -> bool {
-        self.wasm_path.is_some()
+        !self.wasm_paths.is_empty()
     }
 
     pub(crate) fn has_owned_sources(&self) -> bool {
@@ -189,7 +189,7 @@ pub(crate) struct DirectLink<'a> {
         dyn FnOnce(
                 &BTreeSet<String>,
                 bool,
-            ) -> Result<(String, BTreeMap<String, Vec<u8>>, String), String>
+            ) -> Result<(String, BTreeMap<String, Vec<u8>>, Vec<String>), String>
             + 'a,
     >,
 }
@@ -435,12 +435,12 @@ pub(crate) fn prepare_with_direct(
     }
     let mut direct_assets = BTreeMap::new();
     let mut direct_extra_modules = Vec::new();
-    let mut direct_wasm_path = None;
+    let mut direct_wasm_paths = Vec::new();
     if has_direct_imports {
         let Some(direct) = direct else {
-            return Err("exact:app requires app.rs in the app directory".into());
+            return Err("exact:app requires a compiled app file (such as app.rs or app.c) in the app directory".into());
         };
-        let (direct_file, extra, wasm_path) =
+        let (direct_file, extra, wasm_paths) =
             (direct.build)(&direct_fns, direct_table).map_err(Refused::from)?;
         let rel = if grouped {
             format!("../{direct_file}")
@@ -463,7 +463,7 @@ pub(crate) fn prepare_with_direct(
             }
         }
         direct_assets = extra;
-        direct_wasm_path = Some(wasm_path);
+        direct_wasm_paths = wasm_paths;
     }
     let mut digest = Sha256::new();
     for (js, _) in &modules {
@@ -503,7 +503,7 @@ pub(crate) fn prepare_with_direct(
             client,
             exports: required_exports.iter().cloned().collect(),
             assets,
-            wasm_path: direct_wasm_path,
+            wasm_paths: direct_wasm_paths,
             extra_modules: direct_extra_modules,
             ..AppModule::default()
         },

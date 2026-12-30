@@ -222,9 +222,9 @@ pub(crate) fn compiler_refusal(
             diagnostic
         }
         "lower-collection-port" if exact_library_build::file(app).is_some() => {
-            let file = exact_library_build::detect(app)
+            let file = exact_library_build::detect_all(app)
                 .ok()
-                .flatten()
+                .and_then(|v| v.into_iter().next())
                 .map(|(lang, _)| lang.file_name())
                 .unwrap_or(exact_library_build::FILE);
             refusal(

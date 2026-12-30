@@ -300,6 +300,33 @@ export function openDirect(module, imports = []) {
     get memory() {
       return memory;
     },
+    get generation() {
+      return gen;
+    },
+
+    attachBytes(handle, sLo, sHi, bytes) {
+      if (closed) throw new Error('the library closed');
+      const existing = handles.get(handle);
+      if (existing && existing.g === gen && instance !== null) return existing;
+      ensureInstance();
+      const total = bytes.byteLength;
+      let ptr;
+      try {
+        ptr = exactAlloc(total) >>> 0;
+      } catch (err) {
+        resetAfterTrap();
+        throw new Error(`table allocation trapped: ${err.message}`);
+      }
+      const buf = memory.buffer;
+      if (ptr === 0 || (ptr & 7) !== 0 || ptr + total > buf.byteLength) {
+        throw new RangeError('the library reserved no memory for table');
+      }
+      new Uint8Array(buf, ptr, total).set(bytes);
+      const meta = { ptr, len: total, g: gen, sLo, sHi };
+      handles.set(handle, meta);
+      registry?.register(handle, { ptr, len: total, g: gen });
+      return meta;
+    },
 
     makeTable(sLo, sHi, stride, hasNull, cols, rows) {
       if (closed) throw new Error('the library closed');
@@ -498,6 +525,68 @@ export function openDirect(module, imports = []) {
       exactAlloc = null;
       exactFree = null;
       scratchPtr = 0;
+    },
+  };
+}
+
+/**
+ * Coordinates multiple direct-exporting Wasm modules in one multi-language app so a single
+ * `table.<Record>(rows)` handle can be passed to direct functions in any compiled language.
+ */
+export function openDirectPool(entries) {
+  const poolHandles = new WeakMap();
+  const directs = entries.map(([mod, imports]) => openDirect(mod, imports));
+  let closed = false;
+
+  return {
+    makeTable(sLo, sHi, stride, hasNull, cols, rows) {
+      if (closed) throw new Error('the library closed');
+      const colsCopy = cols.map((c) => c.slice());
+      const bytes = encodeIbsl(rows, sLo, sHi, stride, hasNull, colsCopy);
+      const n = rows.length;
+      const handle = Object.freeze({
+        length: n,
+        get(index) {
+          if (closed) throw new Error('the library closed');
+          if (
+            typeof index !== 'number'
+            || !Number.isInteger(index)
+            || index < 0
+            || index >= n
+          ) {
+            throw new RangeError(`table index ${index} out of bounds (length ${n})`);
+          }
+          return readIbslRow(bytes.buffer, 0, bytes.byteLength, stride, hasNull, colsCopy, index);
+        },
+      });
+      poolHandles.set(handle, { bytes, sLo, sHi });
+      return handle;
+    },
+
+    bind(modIndex, name, params, ret) {
+      const target = directs[modIndex];
+      const inner = target.bind(name, params, ret);
+      const tableIndices = [];
+      for (let i = 0; i < params.length; i++) {
+        if (params[i][0] === 'T') tableIndices.push(i);
+      }
+      if (tableIndices.length === 0) return inner;
+      return (...jsArgs) => {
+        if (closed) throw new Error('the library closed');
+        for (let k = 0; k < tableIndices.length; k++) {
+          const i = tableIndices[k];
+          const v = jsArgs[i];
+          const meta = v && typeof v === 'object' ? poolHandles.get(v) : null;
+          if (meta) target.attachBytes(v, meta.sLo, meta.sHi, meta.bytes);
+        }
+        return inner(...jsArgs);
+      };
+    },
+
+    close() {
+      if (closed) return;
+      closed = true;
+      for (const d of directs) d.close();
     },
   };
 }

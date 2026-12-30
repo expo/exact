@@ -613,201 +613,42 @@ component App:
 `;
 
 function notesAppC(apiOrigin, text = 'edit 0') {
-  return `#include "exact_app.h"
+  return `#include "exact_types.h"
 
-#define API_ORIGIN "${apiOrigin}"
-#define GREETING_TEXT "${text}"
+typedef struct { int unused; } Notes;
 
-typedef struct { uint8_t *data; size_t length, room; } out_t;
-static void put(out_t *out, const void *bytes, size_t len) {
-  if (out->length + len > out->room) {
-    size_t next = (out->length + len) * 2;
-    if (next < 64) next = 64;
-    out->room = next;
-    out->data = (uint8_t *)realloc(out->data, out->room);
-    if (!out->data) abort();
-  }
-  if (len) memcpy(out->data + out->length, bytes, len);
-  out->length += len;
-}
-static void put_tag(out_t *out, uint8_t tag) { put(out, &tag, 1); }
-static void put_count(out_t *out, uint8_t tag, uint32_t c) { put_tag(out, tag); put(out, &c, 4); }
-static void put_num(out_t *out, double n) { put_tag(out, EXACT_NUMBER); put(out, &n, 8); }
-static void put_text(out_t *out, const void *s, size_t len) { put_count(out, EXACT_TEXT, (uint32_t)len); put(out, s, len); }
-static void put_str(out_t *out, const char *s) { put_text(out, s, strlen(s)); }
-
-typedef struct { const uint8_t *at, *end; bool wrong; } in_t;
-static void take(in_t *in, void *to, size_t len) {
-  if ((size_t)(in->end - in->at) < len) { in->wrong = true; memset(to, 0, len); return; }
-  memcpy(to, in->at, len);
-  in->at += len;
-}
-static void expect_tag(in_t *in, uint8_t tag) { uint8_t g = 0; take(in, &g, 1); in->wrong |= (g != tag); }
-static uint32_t take_count(in_t *in, uint8_t tag) { uint32_t c = 0; expect_tag(in, tag); take(in, &c, 4); return in->wrong ? 0 : c; }
-static double take_num(in_t *in) { double n = 0; expect_tag(in, EXACT_NUMBER); take(in, &n, 8); return n; }
-static bool take_bool(in_t *in) { uint8_t v = 0; expect_tag(in, EXACT_BOOL); take(in, &v, 1); return v != 0; }
-static exact_bytes take_text(in_t *in) {
-  uint32_t len = take_count(in, EXACT_TEXT);
-  exact_bytes b = {in->at, len};
-  if ((size_t)(in->end - in->at) < len) { in->wrong = true; b.length = 0; return b; }
-  in->at += len;
-  return b;
-}
-static bool is_str(exact_bytes b, const char *s) {
-  size_t len = strlen(s);
-  return b.length == len && (len == 0 || memcmp(b.data, s, len) == 0);
+static void on_greeting(exact_call *call, const exact_http_reply *reply, void *ud) {
+  (void)ud;
+  if (!reply->ok) { exact_fail_str(call, exact_str_lit("E_NETWORK"), reply->error); return; }
+  exact_answer_greeting(call, exact_str_lit("${text}"));
 }
 
-typedef struct waiting { struct waiting *next; double call, request; bool is_greeting; } waiting_t;
-typedef struct {
-  waiting_t *waiting;
-  double requests;
-  out_t records;
-  uint32_t record_count;
-  uint8_t **bodies;
-  exact_view *views;
-  size_t view_count, view_cap;
-} app_t;
+static void greeting(Notes *app, exact_call *call) {
+  (void)app;
+  exact_http_req req = exact_http_post("${apiOrigin}/shown");
+  exact_http_body(&req, (const uint8_t *)"${text}", sizeof("${text}") - 1u);
+  exact_http_send(call, &req, on_greeting, NULL);
+}
 
-static out_t *work_rec(app_t *app, uint8_t kind, uint32_t fields) {
-  app->record_count++;
-  put_count(&app->records, EXACT_LIST, fields + 1);
-  put_num(&app->records, kind);
-  return &app->records;
+static void on_add(exact_call *call, const exact_http_reply *reply, void *ud) {
+  (void)ud;
+  if (!reply->ok) { exact_fail_str(call, exact_str_lit("E_NETWORK"), reply->error); return; }
+  exact_answer_addNote(call, (Added){ .status = (double)reply->status, .body = exact_str_from_bytes(reply->body) });
 }
-static void fail_call(app_t *app, double call, const char *code, const uint8_t *msg, size_t len) {
-  out_t *out = work_rec(app, EXACT_FAIL, 3);
-  put_num(out, call); put_str(out, code); put_text(out, msg, len);
+
+static void addNote(Notes *app, exact_call *call, exact_str title) {
+  (void)app;
+  exact_http_req req = exact_http_post("${apiOrigin}/notes");
+  exact_http_body(&req, (const uint8_t *)title.data, title.len);
+  exact_http_send(call, &req, on_add, NULL);
 }
-static void free_views(app_t *app) {
-  for (size_t i = 0; i < app->view_count; i++) free(app->bodies[i]);
-  app->view_count = 0;
+
+static void crash(Notes *app, exact_call *call) {
+  (void)app; (void)call;
+  abort();
 }
-static size_t push_body(app_t *app, const uint8_t *data, size_t len) {
-  if (app->view_count == app->view_cap) {
-    size_t cap = app->view_cap ? app->view_cap * 2 : 4;
-    app->bodies = (uint8_t **)realloc(app->bodies, cap * sizeof *app->bodies);
-    app->views = (exact_view *)realloc(app->views, cap * sizeof *app->views);
-    if (!app->bodies || !app->views) abort();
-    app->view_cap = cap;
-  }
-  uint8_t *copy = NULL;
-  if (len) { copy = (uint8_t *)malloc(len); if (!copy) abort(); memcpy(copy, data, len); }
-  size_t idx = app->view_count++;
-  app->bodies[idx] = copy;
-  app->views[idx].handle = 0;
-  app->views[idx].bytes.data = copy;
-  app->views[idx].bytes.length = len;
-  return idx;
-}
-static void send_post(app_t *app, double call, const char *url, const uint8_t *body, size_t len, bool is_greeting) {
-  waiting_t *w = (waiting_t *)calloc(1, sizeof *w);
-  if (!w) abort();
-  w->call = call; w->request = ++app->requests; w->is_greeting = is_greeting;
-  w->next = app->waiting; app->waiting = w;
-  size_t idx = push_body(app, body, len);
-  out_t *out = work_rec(app, EXACT_SEND, 7);
-  put_num(out, call); put_num(out, w->request); put_str(out, "POST"); put_str(out, url);
-  put_count(out, EXACT_LIST, 0); put_tag(out, EXACT_SOME); put_num(out, (double)idx); put_tag(out, EXACT_NONE);
-}
-static void forget(app_t *app, waiting_t *w) {
-  waiting_t **at = &app->waiting;
-  while (*at && *at != w) at = &(*at)->next;
-  if (*at) { *at = w->next; free(w); }
-}
-static bool hear(app_t *app, in_t *in, const exact_batch *events) {
-  uint32_t fields = take_count(in, EXACT_LIST);
-  if (fields == 0) return false;
-  switch ((int)take_num(in)) {
-  case EXACT_OPENED: (void)take_bool(in); return !in->wrong;
-  case EXACT_CALL: {
-    double call = take_num(in);
-    exact_bytes source = take_text(in);
-    uint32_t argc = take_count(in, EXACT_LIST);
-    exact_bytes arg0 = {NULL, 0};
-    if (argc == 1) arg0 = take_text(in);
-    uint32_t vc = take_count(in, EXACT_LIST);
-    for (uint32_t i = 0; i < vc; i++) (void)take_num(in);
-    if (in->wrong) return false;
-    if (is_str(source, "greeting") && argc == 0) {
-      send_post(app, call, API_ORIGIN "/shown", (const uint8_t *)GREETING_TEXT, strlen(GREETING_TEXT), true);
-    } else if (is_str(source, "addNote") && argc == 1) {
-      send_post(app, call, API_ORIGIN "/notes", arg0.data, arg0.length, false);
-    } else if (is_str(source, "crash") && argc == 0) {
-      return false;
-    } else {
-      fail_call(app, call, "E_ARGUMENTS", source.data, source.length);
-    }
-    return true;
-  }
-  case EXACT_DROPPED: {
-    double call = take_num(in);
-    for (waiting_t *w = app->waiting; w; w = w->next) { if (w->call == call) { forget(app, w); break; } }
-    return !in->wrong;
-  }
-  case EXACT_REPLY: {
-    double req = take_num(in);
-    double status = take_num(in);
-    uint32_t hc = take_count(in, EXACT_LIST);
-    for (uint32_t i = 0; i < hc && !in->wrong; i++) {
-      if (take_count(in, EXACT_LIST) != 2) { in->wrong = true; break; }
-      (void)take_text(in); (void)take_text(in);
-    }
-    size_t place = (size_t)take_num(in);
-    if (in->wrong || place >= events->view_count) return false;
-    waiting_t *w = app->waiting;
-    while (w && w->request != req) w = w->next;
-    if (!w) return true;
-    out_t *out = work_rec(app, EXACT_ANSWER, 2);
-    put_num(out, w->call);
-    if (w->is_greeting) {
-      put_str(out, GREETING_TEXT);
-    } else {
-      size_t len = events->views[place].bytes.length;
-      uint8_t *buf = len ? (uint8_t *)malloc(len) : NULL;
-      if (len && !buf) return false;
-      if (!exact_view_read(&events->views[place], 0, len, buf)) { free(buf); return false; }
-      put_count(out, EXACT_RECORD, 2); put_num(out, status); put_text(out, buf, len);
-      free(buf);
-    }
-    forget(app, w);
-    return true;
-  }
-  case EXACT_REPLY_FAILED: {
-    double req = take_num(in);
-    exact_bytes reason = take_text(in);
-    if (in->wrong) return false;
-    waiting_t *w = app->waiting;
-    while (w && w->request != req) w = w->next;
-    if (!w) return true;
-    fail_call(app, w->call, "E_NETWORK", reason.data, reason.length);
-    forget(app, w);
-    return true;
-  }
-  default: return false;
-  }
-}
-static void *app_open(const exact_host *host) { (void)host; return calloc(1, sizeof(app_t)); }
-static int32_t app_turn(void *open, const exact_batch *events, exact_batch *out) {
-  app_t *app = (app_t *)open;
-  free_views(app);
-  app->records.length = 0; app->record_count = 0;
-  put_count(&app->records, EXACT_LIST, 0);
-  in_t in = {events->records.data, events->records.data + events->records.length, false};
-  uint32_t count = take_count(&in, EXACT_LIST);
-  for (uint32_t i = 0; i < count; i++) { if (!hear(app, &in, events)) return 3; }
-  memcpy(app->records.data + 1, &app->record_count, 4);
-  out->records.data = app->records.data; out->records.length = app->records.length;
-  out->views = app->view_count ? app->views : NULL; out->view_count = app->view_count;
-  return 0;
-}
-static void app_release(void *open) { free_views((app_t *)open); }
-static void app_close(void *open) {
-  app_t *app = (app_t *)open;
-  while (app->waiting) forget(app, app->waiting);
-  free_views(app); free(app->bodies); free(app->views); free(app->records.data); free(app);
-}
-EXACT_EXPORT(app_open, app_turn, app_release, app_close, "greeting", "addNote", "crash");
+
+EXACT_EXPORT(Notes, greeting, addNote, crash);
 `;
 }
 
@@ -978,7 +819,7 @@ test('app.c works on the web in dev, release, coexistence with app.ts, and live 
   await runLanguageWebLifecycle(
     'app.c',
     notesAppC,
-    'EXACT_EXPORT(app_open, app_turn, app_release, app_close, "greeting", "addNote", "crash");\nint bad(void) { return missing; }\n',
+    '#include "exact_types.h"\ntypedef struct { int x; } Notes;\nEXACT_EXPORT(Notes, greeting, addNote, crash);\nint bad(void) { return missing; }\n',
     'compile app.c',
     false,
   );

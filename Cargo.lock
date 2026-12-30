@@ -1902,6 +1902,7 @@ dependencies = [
  "exact-js-value",
  "exact-kernel-style",
  "exact-layout",
+ "exact-library-build",
  "exact-library-session",
  "exact-loader",
  "exact-location",

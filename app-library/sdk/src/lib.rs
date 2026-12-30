@@ -18,7 +18,7 @@ pub use exact_library_abi as abi;
 pub use join::join_all;
 #[cfg(not(target_arch = "wasm32"))]
 pub use runtime::thread;
-pub use slab::{Row, Rows};
+pub use slab::{Row, Rows, TableBuilder, WriteRow};
 pub use spawn::spawn;
 pub use state::State;
 pub use table::{Kept, Table};
