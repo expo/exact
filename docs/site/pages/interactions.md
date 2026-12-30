@@ -2574,7 +2574,7 @@ On the web, macOS, Android and Linux, take a `PointerEvent` to tell which pointe
 component App:
   state report = ""
   action over(inside: bool, e: PointerEvent):
-    report = `${inside} ${e.pointerType} ${e.target} ${e.offsetX},${e.offsetY} ${e.shiftKey}`
+    report = `${inside} ${e.pointerType} ${e.offsetX},${e.offsetY} ${e.shiftKey}`
   view:
     column:
       box id="pad" width=160 height=80 hover=over

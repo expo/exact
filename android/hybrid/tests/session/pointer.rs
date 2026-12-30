@@ -267,29 +267,59 @@ fn hover_reports_the_crossing_pointer() {
         r#"component App:
   state log = ""
   action over(inside: bool, e: PointerEvent):
-    log = `${inside} ${e.pointerType} ${e.target} ${e.offsetX},${e.offsetY} ${e.clientX},${e.clientY} ${e.shiftKey} ${e.isPrimary} ${e.button} ${e.movementX} ${e.width} ${e.getModifierState("CapsLock")}`
+    log = `${inside} ${e.pointerType} ${e.offsetX},${e.offsetY} ${e.clientX},${e.clientY} ${e.shiftKey} ${e.isPrimary} ${e.button}`
+  action down(e: PointerEvent):
+    log = e.pointerType
   view:
     column id="row":
-      box testId="pad" width=160 height=80 border="4px solid red" hover=over
+      box testId="pad" width=160 height=80 border="4px solid red" hover=over pointerdown=down
       text log testId="log"
 "#,
     ).unwrap();
     let mut app = App::boot(&plan);
     let pad = app.node("pad");
     assert_ne!(app.scene.nodes[&pad.0].flags & flag::NATIVEHOVER, 0);
-    for bad in ["", "|20,20,40,130,0,0,16", "|20,20,40,130,0,0,1,2"] {
+    assert!(app.send(pad, DOWN, "20,20,40,130,0.5,1,1"));
+    assert_eq!(app.text("log"), "mouse");
+    for bad in [
+        "",
+        "20,20,40,130,0,0,97",
+        "20,20,40,130,0,0,16",
+        "20,20,40,130,0,0,1,2",
+    ] {
         assert!(!app.send(pad, NativeEvent::HoverEnter, bad));
     }
-    for (kind, flags, expected, caps) in [
-        (NativeEvent::HoverEnter, 1, "true mouse", false),
-        (NativeEvent::HoverLeave, 1, "false mouse", false),
-        (NativeEvent::HoverEnter, 33, "true pen", false),
-        (NativeEvent::HoverLeave, 97, "false pen", true),
+    for (kind, flags, expected) in [
+        (NativeEvent::HoverEnter, 1, "true mouse"),
+        (NativeEvent::HoverLeave, 1, "false mouse"),
+        (NativeEvent::HoverEnter, 33, "true pen"),
+        (NativeEvent::HoverLeave, 33, "false pen"),
     ] {
-        assert!(app.send(pad, kind, &format!("|20,20,40,130,0,0,{flags}")));
+        assert!(app.send(pad, kind, &format!("20,20,40,130,0,0,{flags}")));
         assert_eq!(
             app.heard(""),
-            format!("{expected} row 16,16 40,130 true true -1 0 1 {caps}")
+            format!("{expected} 16,16 40,130 true true -1")
         );
     }
+}
+
+#[test]
+fn boolean_hover_does_not_subscribe_a_canvas_to_crossings() {
+    let plan = contract::compile(
+        r#"component App:
+  state seen = false
+  action down(e: PointerEvent):
+    seen = e.shiftKey
+  action over(inside: bool):
+    seen = inside
+  view:
+    box testId="pad" width=40 height=40 hover=over pointerdown=down
+"#,
+    )
+    .unwrap();
+    assert!(!plan.reads_event_facts());
+    let mut app = App::boot(&plan);
+    let pad = app.node("pad");
+    assert_eq!(app.scene.nodes[&pad.0].flags & flag::NATIVEHOVER, 0);
+    assert!(app.send(pad, DOWN, "20,20,40,130,0.5,1,1"));
 }

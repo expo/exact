@@ -53,7 +53,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-disclosures", features::disclosures),
     ("--has-display-corner", features::uses_display_corner),
     ("--has-drag-timelines", link::plan_uses_drag_timelines),
-    ("--has-event-facts", link::android_event_facts),
+    ("--has-event-facts", |plan| plan.reads_event_facts()),
     ("--has-exit-motion", link::plan_uses_exits),
     ("--has-field-commands", link::plan_uses_field_commands),
     ("--has-field-decorations", features::field_decorations),

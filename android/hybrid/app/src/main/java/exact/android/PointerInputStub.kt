@@ -22,3 +22,4 @@ internal fun PointerHold.follow(event: MotionEvent) {}
 internal fun PointerHold.recheck() {}
 internal fun PointerHold.takeAway() {}
 internal fun PointerHold.hover(event: MotionEvent) = false
+internal fun PointerHold.clearHover() {}

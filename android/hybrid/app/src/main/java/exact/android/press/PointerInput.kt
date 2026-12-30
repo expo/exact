@@ -61,36 +61,66 @@ internal class PointerHold(private val view: PointerCanvas) {
     private val scene get() = canvas.scene
     private var press: Press? = null
 
-    private var over = emptyMap<Int, Any>()
+    private class Hover(val token: Any, val generation: Int, val revision: Long, val sample: String)
+    private var over = emptyMap<Int, Hover>()
+    private var hoverX = 0f
+    private var hoverY = 0f
+
+    private fun hoverPath(): Set<Int> {
+        val path = linkedSetOf<Int>()
+        canvas.run {
+            hitTestScene(
+                scene, renderRootOverride, ::restingTransform, hoverX / density, hoverY / density,
+                nativeViewsEnabled, hiddenReorderRowId(), over = path,
+            )
+        }
+        return path
+    }
+
+    private fun SceneNode.hearsHover() =
+        flags and NATIVE_HOVER != 0 && !isDisabled && kind != KIND_NATIVE_VIEW
 
     fun hover(event: MotionEvent): Boolean {
-        val facts = event.pressFacts(0)
-        if (facts and 16 != 0) return false
-        val next = if (event.actionMasked == MotionEvent.ACTION_HOVER_EXIT) emptyMap() else {
-            val path = linkedSetOf<Int>()
-            canvas.run {
-                hitTestScene(
-                    scene, renderRootOverride, ::restingTransform, event.x / density, event.y / density,
-                    nativeViewsEnabled, hiddenReorderRowId(), over = path,
-                )
-            }
-            path.mapNotNull { id ->
-                val node = scene.nodes[id] ?: return@mapNotNull null
-                if (node.flags and NATIVE_HOVER == 0 || node.isDisabled) null else id to node.inputIdentity()
-            }.toMap()
+        val type = event.pointerType(0)
+        if (type == 16) return false
+        hoverX = event.x
+        hoverY = event.y
+        val path = if (event.actionMasked == MotionEvent.ACTION_HOVER_EXIT) emptySet() else hoverPath()
+        val buttons = event.buttonState and 31
+        fun sample(id: Int): String {
+            val pressure = if (buttons == 0) "0" else event.contactPressure(0).toString()
+            return "${canvas.pointerPlace(id, event.x, event.y)},$pressure,$buttons,${type or event.heldKeys}"
+        }
+        val next = linkedMapOf<Int, Hover>()
+        for (id in path) {
+            val node = scene.nodes[id] ?: continue
+            if (!node.hearsHover()) continue
+            next[id] = Hover(node.inputIdentity(), node.generation, scene.revision, sample(id))
         }
         val previous = over
         over = next
-        fun send(id: Int, token: Any, kind: Int) {
-            if (scene.nodes[id]?.inputToken !== token) return
-            val place = canvas.pointerPlace(id, event.x, event.y)
-            val buttons = event.buttonState and 31
-            val pressure = if (buttons == 0) "0" else event.contactPressure(0).toString()
-            canvas.commitGesture(id, kind, "|$place,$pressure,$buttons,${facts or event.heldKeys}")
+        for ((id, old) in previous) if (next[id]?.token !== old.token) {
+            leave(id, old) { sample(id) }
         }
-        for ((id, token) in previous) if (next[id] !== token) send(id, token, HOVER_LEAVE)
-        for ((id, token) in next.entries.reversed()) if (previous[id] !== token) send(id, token, HOVER_ENTER)
+        for ((id, now) in next.entries.reversed()) if (previous[id]?.token !== now.token) {
+            canvas.commitGesture(id, HOVER_ENTER, now.sample)
+        }
         return next.isNotEmpty() || previous.isNotEmpty()
+    }
+
+    private inline fun leave(id: Int, old: Hover, sample: () -> String) {
+        if (scene.nodes[id]?.inputToken === old.token) {
+            canvas.commitGesture(id, HOVER_LEAVE, sample())
+        } else {
+            // A removed element's number may already belong to another mount.
+            canvas.onGestureCommit(old.revision, id, old.generation, HOVER_LEAVE, old.sample)
+        }
+    }
+
+    fun clearHover() {
+        val previous = over
+        over = emptyMap()
+        for ((id, old) in previous) leave(id, old) { old.sample }
     }
 
     fun began(id: Int, event: MotionEvent) {
@@ -121,8 +151,17 @@ internal class PointerHold(private val view: PointerCanvas) {
         }
     }
 
-    /** End the press of an element that the app disabled or covered. */
+    /** Retire crossings and presses that the new scene no longer supports. */
     fun recheck() {
+        if (over.isNotEmpty()) {
+            val path = hoverPath()
+            for ((id, old) in over) {
+                val node = scene.nodes[id]
+                if (id in path && node != null && node.inputToken === old.token && node.hearsHover()) continue
+                over = over - id
+                leave(id, old) { old.sample }
+            }
+        }
         val held = press ?: return
         val live = isCanvasTargetLive(scene, held.id, held.generation, canvas.renderRootOverride)
         if (!live || scene.nodes[held.id]?.takesPointer != true) takeAway()

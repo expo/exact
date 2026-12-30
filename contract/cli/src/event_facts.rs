@@ -51,20 +51,6 @@ pub(super) fn refusals(
         if matches!(field, "isPrimary" | "characterRange") {
             continue;
         }
-        if target == "android" && record == "PointerEvent" && field != "samples" {
-            let reads = |id: ActionsId| read.actions.contains(&id);
-            if plan.takes_record(
-                plan.handlers.iter().filter(|h| h.event == EventKind::Hover),
-                1,
-                reads,
-            ) && !plan.takes_record(
-                plan.handlers.iter().filter(|h| h.event != EventKind::Hover),
-                0,
-                reads,
-            ) {
-                continue;
-            }
-        }
         if !sends(target, record, field) {
             let hosts = match record {
                 "PointerEvent" if field == "samples" => "web or iOS",

@@ -20,31 +20,37 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         use exact_scene::NativeEvent;
         let event_kind = EventKind::Hover;
         let entered = kind == NativeEvent::HoverEnter;
-        #[cfg(any(exact_host_appkit, all(exact_android_canvas, exact_pointer_events)))]
-        let value = if exact_core_plan::EVENT_FACTS {
-            let (bounds, pointer) = value
+        #[cfg(exact_host_appkit)]
+        let (value, pointer) = if exact_core_plan::EVENT_FACTS {
+            value
                 .split_once('|')
-                .map_or((value, None), |(bounds, pointer)| (bounds, Some(pointer)));
-            let session = self.session.as_ref().expect("mounted target");
-            if session
+                .map_or((value, None), |(bounds, pointer)| (bounds, Some(pointer)))
+        } else {
+            (value, None)
+        };
+        #[cfg(all(exact_android_canvas, exact_pointer_events, not(exact_host_appkit)))]
+        let pointer = Some(value);
+        #[cfg(any(exact_host_appkit, all(exact_android_canvas, exact_pointer_events)))]
+        if (cfg!(exact_android_canvas) || exact_core_plan::EVENT_FACTS)
+            && self
+                .session
+                .as_ref()
+                .expect("mounted target")
                 .handler_row(id, event_kind)
                 .is_some_and(|h| self.plan.hover_pointer(&h))
-            {
-                let Some(mut args) = pointer.and_then(|sample| {
-                    #[cfg(exact_host_appkit)]
-                    return self.gesture_args(target, NativeEvent::PointerMove, sample, [0.; 2]);
-                    #[cfg(not(exact_host_appkit))]
-                    self.canvas_crossing(target, id, kind, sample)
-                }) else {
-                    return Verdict::AppRefused;
-                };
-                args.insert(0, Value::Bool(entered));
-                return self.deliver_action_args(id, event_kind, &args, writes);
-            }
-            bounds
-        } else {
-            value
-        };
+        {
+            #[cfg(exact_host_appkit)]
+            let (event, edge) = (NativeEvent::PointerMove, [0.; 2]);
+            #[cfg(not(exact_host_appkit))]
+            let (event, edge) = (kind, self.view.scene.snapshot().padding_edge(target.node));
+            let Some(mut args) =
+                pointer.and_then(|sample| self.gesture_args(target, event, sample, edge))
+            else {
+                return Verdict::AppRefused;
+            };
+            args.insert(0, Value::Bool(entered));
+            return self.deliver_action_args(id, event_kind, &args, writes);
+        }
         match gesture_commit::hover_args(entered, value) {
             Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
             None => Verdict::AppRefused,

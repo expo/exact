@@ -101,7 +101,6 @@ impl Handlers<'_> {
                 }
                 E::Hover if p.hover_pointer(p.handler(id)) => match host {
                     AppKit | AdmissionHost::Gtk => None,
-                    #[cfg(not(exact_core_no_std))]
                     AndroidCanvas
                         if matches!(name, Some("TextInput" | "NativeView" | "WebView"))
                             || name == Some("Text") && runs::in_text(mounts, n) =>

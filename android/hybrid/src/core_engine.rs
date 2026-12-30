@@ -312,7 +312,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "An action that takes a FocusEvent requires --cfg exact_native --cfg exact_focus_pairs"
     } else if cfg!(target_os = "android")
         && !(native && cfg!(exact_event_facts))
-        && link::android_event_facts(plan)
+        && plan.reads_event_facts()
     {
         "This action reads a field of its event that requires --cfg exact_native --cfg exact_event_facts"
     } else if !(native && cfg!(exact_geometry_observers)) && link::plan_uses_resize(plan) {

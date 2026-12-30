@@ -335,7 +335,10 @@ class ExactCanvasView(
 
     /** Neither an element nor a GPU surface hears more of the touch. */
     internal fun takeAwayPointers() {
-        if (POINTER_EVENTS) pointers.takeAway()
+        if (POINTER_EVENTS) {
+            pointers.clearHover()
+            pointers.takeAway()
+        }
         if (APP_SURFACES) cancelSurfaces()
     }
 
