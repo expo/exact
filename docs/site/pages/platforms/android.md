@@ -1,6 +1,6 @@
 # Develop and build for Android
 
-By default, Exact builds an Android app as an APK for 64-bit Arm phones and emulators. For a 32-bit Arm device, build from a source checkout on macOS or Linux with `host.android.abis` set to `["armeabi-v7a"]`. First [check the Rust target and app limits](../../../@main/contract/reference/APP-JSON.md#identity-and-install). There is no `exact dev android` yet: develop the views with `exact dev` on the web or iOS, check them with `exact check android`, then rebuild and reinstall the APK to try them on Android.
+By default, Exact builds an Android app as an APK for 64-bit Arm phones and emulators. On macOS or Linux from a source checkout, `exact dev android` runs the app on a phone or emulator with live reload, and `exact build android` writes an APK. For a 32-bit Arm device, set `host.android.abis` to `["armeabi-v7a"]` and [check the Rust target and app limits](../../../@main/contract/reference/APP-JSON.md#identity-and-install).
 
 ## Install the tools
 
@@ -22,9 +22,23 @@ Run `exact setup --check` to check the SDK platform, build tools, NDK, JDK, Kotl
 
 An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools), including `exact-ts-build`. `exact build android` names a missing one before it compiles anything.
 
+## Run the app
+
+Start an emulator (with a 64-bit Arm system image for the default ABI) or connect a phone with USB debugging enabled. On macOS or Linux, run the command in the app directory with a CLI built from an Exact checkout.
+
+```sh
+exact dev android
+```
+
+`exact dev android` checks the app with `exact check android`, builds a development APK for an ABI that both the device and `host.android.abis` support (`arm64-v8a` by default), installs it with `adb install -r` and opens it. If more than one device or emulator is connected, set `ANDROID_SERIAL` to the target serial before running it. The first build from a checkout compiles the Android host, which can take 20 minutes, and prints each step as it starts. Later builds reuse the host and take seconds, because the development build carries most host features whether the app uses them or not.
+
+When you save an edit, Exact rebuilds and reinstalls the APK and restarts the app. If a save changes only compiled app code (`app.rs`, `app.c` or `app.kt`) without changing its exported sources or direct function signatures, Exact compiles only that library (`.so` for Rust or C, `.dex` for Kotlin), pushes it to the debuggable app and restarts the app at its current page without rebuilding the APK. Apps with compiled app code keep the current page across reloads; other apps reopen at their starting screen. On a check or build error, the terminal prints the message and keeps the previous install while watching for the next save.
+
+`exact dev android` starts no web server unless you press `w`; in a terminal, press `r` to force a full rebuild and reinstall, or `q` to quit. Pass `--once` to check and build the development APK for the first ABI in `host.android.abis` without a connected device or installing the app. Apple-only options (`--pick`, `--preview`, `--data-dir`, `--agent-input` and `--phone`) are refused with `android`. On Windows, or with an installed toolchain, `exact dev android` is refused: use `exact build android` and install the APK instead.
+
 ## Build and install the app
 
-Start an emulator or connect a phone with USB debugging enabled. Run the following commands in the app directory.
+To build and install an APK directly, run these commands in the app directory.
 
 ```sh
 exact check android
@@ -32,13 +46,13 @@ exact build android
 adb install -r .exact/build/android/app.apk
 ```
 
-The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to write it elsewhere. A local test key signs it, so it installs on your own phones and emulators but is not for distribution. [Sign with your own key](#sign-with-your-own-key) to give the app to others. An emulator needs a 64-bit Arm system image. Open the app from the launcher, or start it with `adb`, replacing `com.example.myapp` with the [package name](#app-settings) from your build.
+The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to write it elsewhere. A local test key signs it, so it installs on your own phones and emulators but is not for distribution. [Sign with your own key](#sign-with-your-own-key) to give the app to others. Open the app from the launcher, or start it with `adb`, replacing `com.example.myapp` with the [package name](#app-settings) from your build.
 
 ```sh
 adb shell am start -n com.example.myapp/exact.android.ExactActivity
 ```
 
-The first build from a source checkout compiles the Android host, which can take 20 minutes. It prints each step as it starts. After an edit, build and install again: a rebuild reuses the host and takes seconds. This development build carries most host features, used or not, so an edit that starts to use one rarely compiles the host again. For an APK to give to someone, or to measure its size, run `exact build android --profile app-drop`. Its host has only what the app uses, and compiles once more when that changes. So does the host of an app with text that needs the full text engine, such as `overflow-wrap="anywhere"`.
+For an APK to give to someone, or to measure its size, run `exact build android --profile app-drop`. Its host has only what the app uses, and compiles once more when that changes. So does the host of an app with text that needs the full text engine, such as `overflow-wrap="anywhere"`.
 
 ### Sign with your own key
 
@@ -71,7 +85,7 @@ An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret) build
 
 ## Test the app on a device
 
-Test what the app does with [`exact test --target android`](../testing.md#run-the-tests-as-another-platform), which needs no device. The commands that drive a running app work on the web and iOS only, except `exact press`. For the rest, use `adb`. Both need a development build, which is what `exact build android` makes.
+Test what the app does with [`exact test --target android`](../testing.md#run-the-tests-as-another-platform), which needs no device. The commands that drive a running app work on the web and iOS only, except `exact press`. For the rest, use `adb`. Both need a development build, which `exact dev android` and `exact build android` make.
 
 ### Press by testId
 
