@@ -313,6 +313,15 @@ fn specialize_app_code(
     }
     let grants = code::parse_fetch_grants(manifest)
         .map_err(|why| refuse(diagnostic::INPUT, why, "Check grants in app.json"))?;
+    exact_library_build::check_service_grants(app, manifest, Some(code::Host::Web)).map_err(
+        |why| {
+            refuse(
+                diagnostic::INPUT,
+                why,
+                "Check grants and settings in app.json",
+            )
+        },
+    )?;
     let rust_offered = exact_library_build::check_sources(app, lang, names).map_err(|why| {
         refuse(
             diagnostic::APP_CODE,

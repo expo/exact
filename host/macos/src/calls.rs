@@ -130,6 +130,12 @@ pub(crate) fn compile_mapped(
             format!("Use {file} in a standalone app without collections and without host.macos.store.").into());
         reject_if!(dir.join("delivery.json").exists() =>
             format!("An app with {file} takes no signed updates yet. Remove delivery.json.").into());
+        let manifest_json = map
+            .and_then(|m| m.admitted_manifest())
+            .map(|(m, _)| m.json.clone())
+            .or_else(|| contract::Manifest::read(dir).ok().map(|m| m.json))
+            .unwrap_or(serde_json::Value::Null);
+        app_code::check_service_grants(dir, &manifest_json, Some(app_code::Host::Macos))?;
         let own = app_code::check_sources(dir, lang, &all_sources)?;
         uses_app_code = sources.iter().any(|source| own.contains(source));
         sources.retain(|source| !own.contains(source));

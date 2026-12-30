@@ -11,7 +11,7 @@
 //!   direct functions (`exact:app` / `exact:table`), HTTP fixtures, reload/sign-out/drop/end-of-test
 //!   closing, shared `exact check` build folder caching, and refusal messages.
 
-use exact_library_build::{Host, capabilities};
+use exact_library_build::{capabilities, Host};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1072,4 +1072,239 @@ test "second test starts with an isolated temporary folder":
     .unwrap();
     let out = exact(&["test"], dir.path());
     assert_all_tests_passed(&out, "hostless native files and life task");
+}
+
+#[test]
+fn exact_check_names_missing_service_grants_and_settings_before_build() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.contract"),
+        r#"component App:
+  resource status = run() as shape string else empty()
+  view:
+    text status
+"#,
+    )
+    .unwrap();
+    let base_manifest = |extra: &str| {
+        format!(
+            r#"{{
+  "name": "CheckServices",
+  "app": {{ "id": "dev.exact.checkservices", "name": "CheckServices" }},
+  "host": {{ "ios": {{ "minimumOS": "18.0" }}, "macos": {{ "minimumOS": "15.0" }} }}{extra}
+}}"#
+        )
+    };
+    let findings_text = |env: &exact_op::Envelope| -> String {
+        format!(
+            "{}\n{}",
+            env.text,
+            env.findings
+                .iter()
+                .map(|f| f.message.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
+    };
+
+    // 1. Missing net.fetch caught before Cargo compiles app.rs (deliberate syntax/type sentinel
+    //    proves check refuses on the missing grant before invoking rustc).
+    fs::write(dir.path().join("app.json"), base_manifest("")).unwrap();
+    fs::write(
+        dir.path().join("app.rs"),
+        r#"use exact_app::{http, Error};
+exact_app::export!(App: run);
+#[derive(Default)] struct App;
+impl App {
+    async fn run(&self) -> Result<String, Error> {
+        let _ = http::get("https://api.example.test/ok").send().await?;
+        let _: THIS_WOULD_FAIL_IF_CARGO_RAN = ();
+        Ok("ok".into())
+    }
+}
+"#,
+    )
+    .unwrap();
+    for args in [
+        &["check"][..],
+        &["check", "ios"][..],
+        &["check", "android"][..],
+        &["check", "macos"][..],
+        &["check", "web"][..],
+    ] {
+        let out = exact(args, dir.path());
+        assert_ne!(out.exit_code, 0, "{args:?} unexpectedly succeeded");
+        let text = findings_text(&out);
+        assert!(
+            text.contains("net.fetch") && !text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"),
+            "{args:?} did not fail before build naming net.fetch:\n{text}"
+        );
+    }
+
+    // 2. Missing secret.keep on Android and missing NSFaceIDUsageDescription on iOS.
+    fs::write(
+        dir.path().join("app.rs"),
+        r#"use exact_app::{secrets, Error};
+exact_app::export!(App: run);
+#[derive(Default)] struct App;
+impl App {
+    async fn run(&self) -> Result<String, Error> {
+        let opts = secrets::Options::new().unlock(secrets::UnlockPolicy::UserPresence);
+        let _ = secrets::read_with("tok", &opts).await?;
+        let _: THIS_WOULD_FAIL_IF_CARGO_RAN = ();
+        Ok("ok".into())
+    }
+}
+"#,
+    )
+    .unwrap();
+    let android_no_secret = exact(&["check", "android"], dir.path());
+    assert_ne!(android_no_secret.exit_code, 0);
+    let text = findings_text(&android_no_secret);
+    assert!(
+        text.contains("secret.keep") && !text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"),
+        "check android did not name missing secret.keep before build:\n{text}"
+    );
+
+    fs::write(
+        dir.path().join("app.json"),
+        base_manifest(r#", "grants": ["secret.keep tok"]"#),
+    )
+    .unwrap();
+    let ios_no_face = exact(&["check", "ios"], dir.path());
+    assert_ne!(ios_no_face.exit_code, 0);
+    let text = findings_text(&ios_no_face);
+    assert!(
+        text.contains("apple.permissions.NSFaceIDUsageDescription")
+            && !text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"),
+        "check ios did not name missing NSFaceIDUsageDescription before build:\n{text}"
+    );
+    let web_secret = exact(&["check", "web"], dir.path());
+    assert_ne!(web_secret.exit_code, 0);
+    assert!(
+        findings_text(&web_secret).to_lowercase().contains("web"),
+        "{}",
+        findings_text(&web_secret)
+    );
+
+    fs::write(
+        dir.path().join("app.rs"),
+        r#"use exact_app::{secrets, Error};
+exact_app::export!(App: run);
+#[derive(Default)] struct App;
+impl App {
+    async fn run(&self) -> Result<String, Error> {
+        let opts = secrets::Options::new().access_group("TEAM.shared");
+        let _ = secrets::read_with("tok", &opts).await?;
+        let _: THIS_WOULD_FAIL_IF_CARGO_RAN = ();
+        Ok("ok".into())
+    }
+}
+"#,
+    )
+    .unwrap();
+    let ios_no_kc = exact(&["check", "ios"], dir.path());
+    assert_ne!(ios_no_kc.exit_code, 0);
+    let text = findings_text(&ios_no_kc);
+    assert!(
+        text.contains("host.ios.keychainGroups") && !text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"),
+        "check ios did not name missing host.ios.keychainGroups before build:\n{text}"
+    );
+
+    // 3. Missing background.sync and missing background_tasks on iOS & Android.
+    fs::write(dir.path().join("app.json"), base_manifest("")).unwrap();
+    fs::write(
+        dir.path().join("app.rs"),
+        r#"use exact_app::{background, Error};
+exact_app::export!(App: run);
+#[derive(Default)] struct App;
+impl App {
+    async fn run(&self) -> Result<String, Error> {
+        background::register("sync", &background::TaskSpec::refresh("run")).await?;
+        let _: THIS_WOULD_FAIL_IF_CARGO_RAN = ();
+        Ok("ok".into())
+    }
+}
+"#,
+    )
+    .unwrap();
+    let no_bg_grant = exact(&["check", "ios"], dir.path());
+    assert_ne!(no_bg_grant.exit_code, 0);
+    let text = findings_text(&no_bg_grant);
+    assert!(
+        text.contains("background.sync") && !text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"),
+        "check ios did not name missing background.sync:\n{text}"
+    );
+
+    fs::write(
+        dir.path().join("app.json"),
+        base_manifest(r#", "grants": ["background.sync"]"#),
+    )
+    .unwrap();
+    for host in ["ios", "android"] {
+        let out = exact(&["check", host], dir.path());
+        assert_ne!(out.exit_code, 0);
+        let text = findings_text(&out);
+        assert!(
+            text.contains("background_tasks") && !text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"),
+            "check {host} did not name missing background_tasks:\n{text}"
+        );
+    }
+
+    // 4. Missing host.ios.appGroups / host.macos.appGroups when reading dirs.shared.
+    fs::write(dir.path().join("app.json"), base_manifest("")).unwrap();
+    fs::write(
+        dir.path().join("app.rs"),
+        r#"use exact_app::{files, Error};
+exact_app::export!(App: run);
+#[derive(Default)] struct App;
+impl App {
+    async fn run(&self) -> Result<String, Error> {
+        let dirs = files::dirs().await?;
+        let _ = dirs.shared;
+        let _: THIS_WOULD_FAIL_IF_CARGO_RAN = ();
+        Ok("ok".into())
+    }
+}
+"#,
+    )
+    .unwrap();
+    let ios_no_group = exact(&["check", "ios"], dir.path());
+    assert_ne!(ios_no_group.exit_code, 0);
+    assert!(
+        findings_text(&ios_no_group).contains("host.ios.appGroups"),
+        "{}",
+        findings_text(&ios_no_group)
+    );
+    let mac_no_group = exact(&["check", "macos"], dir.path());
+    assert_ne!(mac_no_group.exit_code, 0);
+    assert!(
+        findings_text(&mac_no_group).contains("host.macos.appGroups"),
+        "{}",
+        findings_text(&mac_no_group)
+    );
+
+    // 5. app-library/phone-check declares every grant and setting it needs and checks clean
+    //    on native hosts, while web refuses its native-only secrets/background grants.
+    let phone_check = repo_root().join("app-library/phone-check");
+    for args in [
+        &["check"][..],
+        &["check", "ios"][..],
+        &["check", "android"][..],
+        &["check", "macos"][..],
+    ] {
+        let out = exact(args, &phone_check);
+        assert_eq!(
+            out.exit_code, 0,
+            "phone-check {args:?} failed:\n{}\n{:?}",
+            out.text, out.findings
+        );
+        assert!(
+            out.findings.is_empty(),
+            "phone-check {args:?} emitted unexpected findings: {:?}",
+            out.findings
+        );
+    }
+    let web_phone_check = exact(&["check", "web"], &phone_check);
+    assert_ne!(web_phone_check.exit_code, 0);
 }

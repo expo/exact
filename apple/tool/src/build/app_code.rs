@@ -3,12 +3,12 @@
 //! A release links it.
 use super::*;
 use exact_library_build::{
-    Built, CrateType, Package, WorkLock, apple_target, apple_triple, grants, lock_work, run,
-    write_entry, xcrun_sdk_path,
+    apple_target, apple_triple, grants, lock_work, run, write_entry, xcrun_sdk_path, Built,
+    CrateType, Package, WorkLock,
 };
 pub use exact_library_build::{
-    Host, Language, capabilities, check_sources, detect, detect_for, direct, file, sends,
-    services_need, sources,
+    capabilities, check_service_grants, check_sources, detect, detect_for, direct, file, sends,
+    services_need, sources, Host, Language,
 };
 use std::{process::Command, result::Result};
 
@@ -154,6 +154,7 @@ pub fn check_ios(
     reject_if!(!app.join("app.ts").is_file() && !app.join("app.ibc").is_file()
         && activities.is_some_and(|rows| rows.iter().any(press)) => no_press(file));
     grants(&manifest.json)?;
+    check_service_grants(app, &manifest.json, Some(Host::Ios))?;
     check_sources(app, lang, &exact_core_plan::app_sources(plan))
 }
 

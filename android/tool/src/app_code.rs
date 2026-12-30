@@ -68,7 +68,7 @@ pub fn check_android(app: &Path, plan: &Plan, has_collection: bool, has_pack: bo
             "Android cannot use {file} with a prebuilt host pack yet; build from an Exact checkout on macOS or Linux without --host-pack."
         ));
     }
-    if app.join("app.json").is_file() {
+    let manifest_json = if app.join("app.json").is_file() {
         let manifest = contract::Manifest::read(app)?;
         if manifest.json.pointer("/rust/module/package").is_some() {
             return Err(format!(
@@ -81,7 +81,11 @@ pub fn check_android(app: &Path, plan: &Plan, has_collection: bool, has_pack: bo
             ));
         }
         exact_library_build::grants(&manifest.json)?;
-    }
+        manifest.json
+    } else {
+        serde_json::Value::Null
+    };
+    exact_library_build::check_service_grants(app, &manifest_json, Some(Host::Android))?;
     let contract_sources = exact_core_plan::app_sources(plan);
     let exported = exact_library_build::check_sources(app, lang, &contract_sources)?;
     if lang == Language::Kotlin {

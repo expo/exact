@@ -9,6 +9,7 @@ pub mod direct;
 mod host_test;
 mod kotlin;
 pub mod rust_naming;
+mod services;
 mod swift;
 #[cfg(test)]
 mod tests;
@@ -23,6 +24,7 @@ pub use desktop::{
 };
 pub use host_test::{BuiltHostLibrary, build_host_library};
 pub use kotlin::{KotlinDevCompiler, check_kotlin_tools, check_kotlin_wasm_tools};
+pub use services::{ServicesNeed, check_service_grants, services_need};
 
 use oxc_allocator::Allocator;
 use oxc_parser::Parser as OxcParser;
@@ -661,61 +663,6 @@ pub fn has_background_tasks(manifest: &serde_json::Value) -> bool {
                 line.as_str()
                     .is_some_and(|line| capability(line) == "background.sync")
             })
-}
-
-/// Which Step 5a host services a compiled app uses, so apps without them link zero bytes (P9).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ServicesNeed {
-    pub timers: bool,
-    pub life: bool,
-    pub secrets: bool,
-    pub files: bool,
-    pub background: bool,
-}
-
-impl ServicesNeed {
-    pub const fn any(self) -> bool {
-        self.timers || self.life || self.secrets || self.files || self.background
-    }
-}
-
-/// Detects Step 5a host services needed by compiled app code in `app` with `manifest`.
-pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
-    let secrets = keeps_secrets(manifest);
-    let background = has_background_tasks(manifest);
-    let has_cargo = app.join("Cargo.toml").is_file();
-    let has_assets = app.join("assets").is_dir();
-    let text = file(app)
-        .and_then(|path| fs::read_to_string(path).ok())
-        .unwrap_or_default();
-    let timers = has_cargo
-        || background
-        || text.contains("sleep")
-        || text.contains("interval")
-        || text.contains("timeout")
-        || text.contains("EXACT_TIMER_SET")
-        || text.contains("TIMER_SET");
-    let life = has_cargo
-        || text.contains("life::")
-        || text.contains("exact_app::life")
-        || text.contains("life()")
-        || text.contains("EXACT_LIFE")
-        || text.contains("LIFE_BEGIN_TASK");
-    let files = has_cargo
-        || has_assets
-        || background
-        || text.contains("files::")
-        || text.contains("exact_app::files")
-        || text.contains("EXACT_FILE")
-        || text.contains("FILE_DIRS")
-        || text.contains("FILE_PRIVATE");
-    ServicesNeed {
-        timers,
-        life,
-        secrets,
-        files,
-        background,
-    }
 }
 
 /// Shared Apple target decomposition for C, Swift, and Apple host linking.
