@@ -434,7 +434,7 @@ where
                     dev: dev && id == 1,
                     before_unload: entry.asks.clone(),
                     hint_delays: app.hint_delays,
-                    ..Default::default()
+                    ..Options::of(&plan)
                 };
                 #[cfg(feature = "tray")]
                 if id == 1 {

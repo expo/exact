@@ -11,7 +11,7 @@ use windows_sys::Win32::{
     Foundation::*,
     Graphics::{Dwm::*, Gdi::*},
     UI::{
-        Controls::{MARGINS, STATE_SYSTEM_INVISIBLE, STATE_SYSTEM_OFFSCREEN},
+        Controls::{STATE_SYSTEM_INVISIBLE, STATE_SYSTEM_OFFSCREEN},
         HiDpi::*,
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::*,
@@ -97,17 +97,8 @@ impl Cutout {
     }
 
     unsafe fn extend(&self, hwnd: HWND, request: Option<(i32, i32)>) -> bool {
-        let caption = captioned(hwnd).then(|| {
-            let dpi = GetDpiForWindow(hwnd);
-            border(dpi) + GetSystemMetricsForDpi(SM_CYCAPTION, dpi)
-        });
-        self.0.extend(request, caption, |(left, top)| {
-            let margins = MARGINS {
-                cxLeftWidth: left,
-                cyTopHeight: top,
-                ..Default::default()
-            };
-            DwmExtendFrameIntoClientArea(hwnd, &margins) >= 0
+        self.0.extend(request, caption_height(hwnd), |margins| {
+            crate::win32::extend_frame(hwnd, margins)
         })
     }
 }
@@ -172,7 +163,7 @@ impl TitleBar {
         let data = Rc::into_raw(bar.clone());
         if SetWindowSubclass(hwnd, Some(message), 0, data as usize) == 0 {
             drop(Rc::from_raw(data));
-            DwmExtendFrameIntoClientArea(hwnd, &MARGINS::default());
+            crate::win32::extend_frame(hwnd, (0, 0));
             return Err("could not install the title bar".into());
         }
         if SetWindowPos(
@@ -188,11 +179,16 @@ impl TitleBar {
             if RemoveWindowSubclass(hwnd, Some(message), 0) != 0 {
                 drop(Rc::from_raw(data));
             }
-            DwmExtendFrameIntoClientArea(hwnd, &MARGINS::default());
+            crate::win32::extend_frame(hwnd, (0, 0));
             return Err("could not resize the title bar".into());
         }
         bar.measure(hwnd, false);
         Ok(bar)
+    }
+
+    #[cfg(all(feature = "custom-sidebar", not(feature = "warp")))]
+    pub(crate) unsafe fn caption(&self, hwnd: HWND) -> (&Caption, Option<i32>) {
+        (&self.cutout.0, caption_height(hwnd))
     }
 
     /// Extend the system backdrop behind a left panel and a toolbar. Pass
@@ -326,6 +322,13 @@ unsafe fn caption_buttons(hwnd: HWND, origin: POINT) -> [Option<(RECT, u32)>; 3]
 }
 
 /// A full screen window has no caption, so the page keeps its whole client area.
+unsafe fn caption_height(hwnd: HWND) -> Option<i32> {
+    captioned(hwnd).then(|| {
+        let dpi = GetDpiForWindow(hwnd);
+        border(dpi) + GetSystemMetricsForDpi(SM_CYCAPTION, dpi)
+    })
+}
+
 unsafe fn captioned(hwnd: HWND) -> bool {
     GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION
 }

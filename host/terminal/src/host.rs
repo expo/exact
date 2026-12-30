@@ -427,6 +427,14 @@ impl<
         }
     }
 
+    /// Paint the next frame in the colors for a dark or a light terminal.
+    pub fn set_dark(&mut self, dark: bool) {
+        if dark != self.dark {
+            self.set_capabilities(self.colors, self.image_protocol, self.cell_px, dark);
+            self.generation = self.generation.wrapping_add(1);
+        }
+    }
+
     /// Navigate to `url` via `CoreEngine::open`.
     pub fn open_url_route(&mut self, url: &str) -> Result<(), String> {
         self.engine.open(url).map_err(|r| format!("{r:?}"))?;

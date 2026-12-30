@@ -187,6 +187,8 @@ struct MacPickerFocus {
 }"#], "false";
         "appLiveWindowCount(_ app: ExactMacAppDelegate?) -> Int" =>
             "(app?.windowRegistryStorage as? MacWindowRegistry)?.liveCount ?? 1", "1";
+        @MainActor "macSidebarWindowName(_ host: SessionView) -> String" =>
+            "(host.window?.delegate as? MacWindowRegistry)?.windowName(host.sessionId) ?? \"\"", "\"\"";
     }
 
     // A child can save its initial viewport. Defer both the URL and the default route.

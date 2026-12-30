@@ -103,10 +103,29 @@ component Drawer:
 
 - The list for `open` names no `visibility`, so an opening panel shows at once. Opening it again during the delay keeps it on screen.
 - With a duration instead of a delay, as in `visibility 600ms`, the box is visible for the whole time in both directions. `keyframes` take `visibility` too, and show the box between a `"visible"` and a `"hidden"` step.
-- The web and Linux play both. iOS, macOS and Windows refuse both and a `visibility` that changes. Put the panel under an `if` there. An [exit animation](#exit-and-layout-animations) moves it away on every host except Windows.
+- The web and Linux play both. iOS, macOS and Windows refuse both and a `visibility` that changes. On Windows, put the panel under an `if` to remove it immediately.
 - On the web and Linux an element with `visibility="visible"` stays on the screen when the box around it hides. An element with its own `transition` of `visibility`, also through `all`, starts it when the box around it hides, so it leaves later.
 - On Linux both need plain boxes between the element and the hidden box. A button, a list, a scroller or a hint hides all of its content at once, and `exact check linux` refuses `visibility="visible"` in one that can be hidden: write `"unset"` there, or put the element beside the hidden one. It also refuses `visibility` on three elements. Close a `dialog`, or hide a box inside it. Set the `fill` and the `stroke` of a shape inside an `svg` to `"none"`. Put text inside a paragraph under an `if`, or give it `color="transparent"` to keep its room; a screen reader still reads transparent text. A sticky box, a row that a drag reorders, an `svg` and a box with a `gesture` take `visibility`, but no transition of it.
 - An open popover hides with the box around it, and by its own `visibility`. A menu stays open while it is hidden: Escape or a press outside closes it. Escape also reaches what is behind a hidden hint. The arrow keys of a menu go past an item that is hidden. A dialog that `showModal` opens shows, also from inside a hidden box.
+
+On iOS and macOS, use an [exit animation](#exit-and-layout-animations) if only the picture needs to stay while the drawer closes. The panel leaves layout and stops taking input as soon as `open` becomes false. Its picture slides 100 points over the next 600 ms.
+
+```contract
+keyframes leave:
+  from translate="0 0"
+  to translate="100px 0"
+
+component Drawer:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column gap=12:
+      button "Menu" press=toggle
+      if open:
+        column -exact-exit-animation="leave 600ms ease both":
+          button "Settings" press=toggle
+```
 
 On Android a canvas panel can hide and show, but at once and without a transition:
 

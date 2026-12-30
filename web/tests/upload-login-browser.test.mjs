@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import photos from '../../modules/registry/declarations/photos.json' with {type: 'json'};
 import vision from '../../modules/registry/declarations/vision.json' with {type: 'json'};
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
-import { webPublisher, withBrowserApp } from './support/browser.mjs';
+import { publishedPage, webPublisher, withBrowserApp } from './support/browser.mjs';
 
 test('signing out fences pending file reads and upload responses', async () => {
   await withBrowserApp('upload-login', async (_, browser) => {
@@ -155,6 +156,46 @@ test('a private window of WebKit keeps a picked file for an upload', async () =>
     await browser.close();
   }
 });
+
+// The store holds a Blob in Chromium and its parts in a private window of WebKit.
+test.each(['chromium', 'webkit'])('a picked picture that app.ts keeps reaches the action and the page in %s', async engine => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-kept-picture-')), browser = await suiteBrowser(engine);
+  try {
+    writeFileSync(join(app, 'app.json'), JSON.stringify({app: {id: 'org.exact.fixture.kept', name: 'Kept'}, modules: ['app-sources']}));
+    writeFileSync(join(app, 'app.ts'), `export const grants = "fs.read app:/data";
+export async function pickFiles(files: File[]) {
+  const [file] = files, {fs} = import.meta.storage, path = "app:/data/clip";
+  await fs.writeFile(path, file);
+  const {byteLength} = await fs.readFile(path);
+  return [{path, name: file.name, type: file.type, size: byteLength}];
+}`);
+    writeFileSync(join(app, 'app.contract'), `component App:
+  state photo = ""
+  state result = ""
+  action receive(files: Picked[]):
+    match first(files)
+      case some(file)
+        photo = file.path
+        result = \`\${file.name} \${file.size}\`
+      case none
+  view:
+    column:
+      input type="file" aria-label="Files" change=receive
+      text result testId="result"
+      if photo != "":
+        image photo alt="Photo"
+`);
+    const page = await publishedPage(app, join(app, 'site'), browser);
+    // A browser draws an SVG only if the address has its type.
+    const picture = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>');
+    await page.getByLabel('Files').setInputFiles({name: 'one.svg', mimeType: 'image/svg+xml', buffer: picture});
+    await page.getByText(`one.svg ${picture.length}`, {exact: true}).waitFor();
+    await page.waitForFunction(() => document.images[0]?.naturalWidth === 20);
+  } finally {
+    await browser.close();
+    rmSync(app, {recursive: true, force: true});
+  }
+}, 30000);
 
 test.each(['picker', 'saved'])('the visitor upload sends only the selected upright pixels from %s', async source => {
   await withBrowserApp('crop', async (app, browser) => {

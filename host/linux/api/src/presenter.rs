@@ -87,6 +87,31 @@ pub const CONTEXT: &str = "+context";
 
 pub const CONTEXT_REPAIR: &str = "This presenter was built without context menus. Install it again with the `context-menus` Cargo feature.";
 
+/// Ends the protocol of a presenter that links the pane of an `aside`.
+pub const SIDEBAR: &str = "+sidebar";
+
+pub const SIDEBAR_REPAIR: &str = "This presenter was built without the sidebar of `aside toolbarPlacement=\"sidebar\"`. Install it again with the `custom-sidebar` Cargo feature.";
+
+/// Whether the app's window gives an `aside` a pane of its own. The window of a collection, an
+/// account, a drawing, a game or signed updates draws the `aside` in the page.
+pub fn sidebar(app: &App, plan: &Plan) -> bool {
+    let paned = match app.provider(plan).base() {
+        #[cfg(feature = "account")]
+        Provider::Account => false,
+        #[cfg(feature = "drawing-activities")]
+        Provider::DrawingActivities => false,
+        #[cfg(feature = "signed-live")]
+        Provider::Live => false,
+        #[cfg(feature = "providers")]
+        Provider::Providers => {
+            matches!(&app.payload, Some(Payload::Providers(data)) if data.collection.is_none())
+        }
+        Provider::Origin | Provider::World(_) => false,
+        _ => true,
+    };
+    paned && exact_core_link::plan_uses_custom_sidebar(plan)
+}
+
 /// Whether context menus are an optional part of the app's presenter.
 pub fn context_part(app: &App, plan: &Plan) -> bool {
     app.provider(plan).queries() && context_menus(plan)
