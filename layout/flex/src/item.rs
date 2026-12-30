@@ -1212,9 +1212,9 @@ impl Item {
                 false,
             );
             Some((width.min(max).max(min), definite))
-        } else if cross.is_some() || ratio_content_floor || b == 1 && self.table_height(s).is_some()
-        {
-            // A ratio-dependent auto size can grow to its content floor.
+        } else if cross.is_some() || ratio_content_floor || b == 1 && s.display == Display::Table {
+            // A ratio-dependent auto size can grow to its content floor, and that of a table to its
+            // caption.
             cross
         } else {
             self.metrics
