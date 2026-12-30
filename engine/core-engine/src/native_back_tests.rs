@@ -508,6 +508,7 @@ fn a_press_guard_is_complete_when_bars_are_built() {
                     reader: &engine.session.as_ref().unwrap().reader(),
                     numbers: &engine.view.numbers,
                     positions: &projection.rows,
+                    missing: &core::cell::Cell::new(None),
                     items: &projection.tables.items,
                 },
                 sides,
@@ -517,6 +518,23 @@ fn a_press_guard_is_complete_when_bars_are_built() {
             .unwrap();
         assert!(deferred.is_empty());
         assert_ne!(sides.chrome.values().next().unwrap().0.back, 0);
+
+        // A bar must not read the children of a different row after a splice.
+        let route = *sides.chrome.keys().next().unwrap() as u32;
+        let id = engine.view.numbers.id(route).unwrap();
+        let other = (projection.rows.index(id).unwrap() + 1) % projection.tables.items.len();
+        assert!(projection.rows.place(id, other));
+        let err = projection
+            .publish_bars_and_dialogs::<{ u32::MAX }>(
+                engine.session.as_ref().unwrap().core(),
+                &engine.view.numbers,
+                &engine.view.entries.pushed,
+                &engine.plan,
+                false,
+                None,
+            )
+            .unwrap_err();
+        assert!(err.contains("no matching published row"));
     }
 }
 
