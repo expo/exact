@@ -541,3 +541,140 @@ fn plain_windows_tests_name_the_build_prerequisites() {
         "{tools} {source}"
     );
 }
+
+fn reader() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |path: &str, text: &str| {
+        let path = dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    let sdk = dir.path().join("sdk");
+    file(
+        "sdk/rust-toolchain.toml",
+        include_str!("../../../../../rust-toolchain.toml"),
+    );
+    file("sdk/Cargo.toml", "[workspace]\n");
+    file("sdk/Cargo.lock", "version = 4\npackage=[]\n");
+    file(
+        "sdk/engine/carrier/Cargo.toml",
+        "[package]\nname='exact-engine-carrier'\nversion='0.1.0'\n",
+    );
+    file(
+        "sdk/data/seam/Cargo.toml",
+        "[package]\nname='exact-data-seam'\nversion='0.1.0'\n",
+    );
+    file("sdk/data/seam/src/lib.rs", "");
+    let seam = super::quoted(&sdk.join("data/seam")).unwrap();
+    let abi = super::quoted(&sdk.join("logic/abi")).unwrap();
+    file("Cargo.toml", "[workspace]\nresolver='2'\nmembers=['app/data', 'shared']\n[workspace.dependencies]\nshared={path='shared'}\n");
+    file(
+        "shared/Cargo.toml",
+        "[package]\nname='shared'\nversion='0.1.0'\n",
+    );
+    file("shared/src/lib.rs", "");
+    file("app/app.contract", "component App:\n  resource count = articles(1) as shape number\n  view:\n    text count.toString()\n");
+    file(
+        "app/app.json",
+        r#"{"app":{"id":"org.example.live","name":"Live"},"rust":{"module":{"package":"reader-logic"}}}"#,
+    );
+    file("app/logic/Cargo.toml", &format!("[package]\nname='reader-logic'\n[lib]\ncrate-type=['cdylib']\n[dependencies]\nreader-data={{path='../data'}}\nexact-logic-abi={{path={abi}}}\n"));
+    file(
+        "app/logic/src/lib.rs",
+        "exact_logic_abi::export!(reader_data::Queries,reader_data::Queries);",
+    );
+    file("app/data/Cargo.toml", &format!("[package]\nname='reader-data'\nversion='0.1.0'\nedition='2021'\n[dependencies]\nshared.workspace=true\nexact-data-seam={{path={seam}}}\n"));
+    file("app/data/src/lib.rs", "pub struct Queries;");
+    dir
+}
+
+#[test]
+fn reader_rebuilds_for_workspace_edits() {
+    let dir = reader();
+    let app = dir.path().join("app");
+    for name in ["shared/src/lib.rs", "Cargo.toml", "Cargo.lock"] {
+        let before = super::super::compile(&app, true).unwrap();
+        let mut inputs = super::super::watch(&app);
+        let file = dir.path().join(name);
+        let old = fs::read_to_string(&file).unwrap_or_default();
+        fs::write(file, old + "\n").unwrap();
+        let mut builds = 0;
+        inputs.rebuild(false, |_| builds += 1);
+        let after = super::super::compile(&app, true).unwrap();
+        let (_, plan) = before.modules.unwrap();
+        let changed = super::verify_providers(&app, &plan, &before.app).is_err();
+        assert_eq!(
+            (builds, before.app.providers != after.app.providers, changed),
+            (1, true, true),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn reader_builds_with_its_vendored_registry() {
+    let dir = reader();
+    let app = dir.path().join("app");
+    let data = app.join("data");
+    fs::create_dir_all(data.join(".cargo")).unwrap();
+    fs::write(
+        data.join(".cargo/config.toml"),
+        r#"
+[registries.harbor]
+index = "https://harbor.invalid/index"
+[source.harbor]
+registry = "https://harbor.invalid/index"
+replace-with = "vendored"
+[source.vendored]
+directory = "vendor"
+"#,
+    )
+    .unwrap();
+    let tides = data.join("vendor/tides");
+    fs::create_dir_all(tides.join("src")).unwrap();
+    fs::write(tides.join(".cargo-checksum.json"), r#"{"files":{}}"#).unwrap();
+    fs::write(
+        tides.join("Cargo.toml"),
+        "[package]\nname='tides'\nversion='1.0.0'\n",
+    )
+    .unwrap();
+    fs::write(tides.join("src/lib.rs"), "pub const HIGH:u8=4;").unwrap();
+    let file = data.join("Cargo.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(file, text + "tides={version='1',registry='harbor'}\n").unwrap();
+    fs::write(data.join("src/lib.rs"), "pub use tides::HIGH;").unwrap();
+    let cargo = std::path::Path::new("cargo");
+    assert!(std::process::Command::new(cargo)
+        .current_dir(&data)
+        .args(["generate-lockfile", "--offline"])
+        .status()
+        .unwrap()
+        .success());
+    let (mut stage, _) = super::super::compile(&app, true).unwrap().modules.unwrap();
+    stage.files.insert(
+        "src/main.rs".into(),
+        b"fn main(){assert_eq!(reader_data::HIGH,4);}".to_vec(),
+    );
+    let sdk = stage.queries.as_ref().unwrap().0.sdk.clone();
+    let manifest = format!("[package]\nname='reader'\nversion='0.1.0'\nedition='2021'\n[dependencies]\nreader-data={{path={}}}\n", super::quoted(&data).unwrap());
+    super::Sdk {
+        host: "Windows",
+        root: &sdk,
+        lock: &fs::read(sdk.join("Cargo.lock")).unwrap(),
+        manifest: &manifest,
+        builds: &dir.path().join("builds"),
+        key: [0; 32],
+    }
+    .build(
+        &stage,
+        cargo,
+        false,
+        ("reader", &dir.path().join("reader")),
+        |cargo, _, _| {
+            assert!(cargo.get_args().any(|arg| arg == "--locked"));
+            assert!(!cargo.get_args().any(|arg| arg == "--offline"));
+            Ok(())
+        },
+    )
+    .unwrap();
+}

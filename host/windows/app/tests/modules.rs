@@ -332,3 +332,20 @@ fn seeded_a_program_opens_only_the_app_it_was_built_with() {
     let (bytes, runner) = package(|_| ());
     assert!(error(check(&bytes, runner)).contains("cannot load native modules"));
 }
+
+#[test]
+fn a_program_without_the_data_crate_names_the_unanswered_query() {
+    let plan = contract::compile(
+        "component App:\n  resource title = article(1) as shape string\n  view:\n    text title\n",
+    )
+    .unwrap();
+    let app = App {
+        providers: Some("queries:reader".into()),
+        ..describe(&root(), false).unwrap()
+    };
+    let runner = admit(&plan, &app).unwrap();
+    assert_eq!(runner, Runner::Standard);
+    let bytes = encode(&app, &plan, &Art::default()).unwrap();
+    let error = check(&bytes, runner).err().unwrap();
+    assert!(error.contains("article"), "{error}");
+}

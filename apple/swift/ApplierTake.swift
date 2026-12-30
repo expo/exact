@@ -17,6 +17,7 @@ private func settlePageTurn(_: some UIView, _: Bool) {}
 private func refreshAccessActions(_: some UIView, _: Revision) {}
 private func refreshAccessDetails(_: some UIView, _: Revision) {}
 private func refreshSpokenText(_: some UIView, _: Revision?) {}
+private func settlingRotor(_: some UIView) -> Bool { false }
 private func flushOwnerLayout(_: some UIView, _: Revision) -> Bool { false }
 private func refreshUnpublishedPadding(_: some UIView) {}
 
@@ -435,7 +436,8 @@ extension SessionView {
     #endif
     // UIKit can commit a push or deliver another drag position before the
     // run loop waits. Finish the measured layout while the scene is held.
-    if flushOwnerLayout(self, revision) || resizingDialog {
+    // A rotor can seek again before UIKit returns to the run loop.
+    if flushOwnerLayout(self, revision) || resizingDialog || settlingRotor(self) {
       acknowledge(acknowledgement, .beforeWaiting)
     }
   }

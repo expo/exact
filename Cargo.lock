@@ -1513,7 +1513,9 @@ dependencies = [
  "exact-core-layout",
  "exact-core-link",
  "exact-core-plan",
+ "exact-data-seam",
  "exact-engine-api",
+ "exact-engine-carrier",
  "exact-engine-origin",
  "exact-grants",
  "exact-js-api",
@@ -1704,6 +1706,7 @@ version = "0.1.0"
 dependencies = [
  "exact-library-abi",
  "exact-plan",
+ "exact-slab",
 ]
 
 [[package]]
@@ -2990,6 +2993,7 @@ dependencies = [
  "exact-engine-api",
  "exact-js-value",
  "exact-plan",
+ "exact-slab",
  "sha2 0.10.9",
 ]
 
@@ -3008,7 +3012,10 @@ dependencies = [
  "exact-js-intl-catalogue",
  "exact-js-intl-pack",
  "exact-js-value",
+ "exact-library-abi",
+ "exact-library-carrier",
  "exact-plan",
+ "exact-slab",
  "getrandom 0.4.4",
  "ibex-bc",
  "ibex-compile",
@@ -3120,6 +3127,7 @@ dependencies = [
  "contract",
  "exact-grants",
  "exact-js-admit",
+ "exact-js-api",
  "exact-js-ibex-compile",
  "exact-js-prelude",
  "exact-module-schema",
@@ -3142,6 +3150,7 @@ version = "0.1.0"
 dependencies = [
  "exact-num",
  "exact-plan",
+ "exact-slab",
  "exact-sort",
  "serde_json",
 ]
@@ -3285,11 +3294,14 @@ version = "0.1.0"
 name = "exact-library-build"
 version = "0.1.0"
 dependencies = [
+ "contract-syntax",
  "exact-grants",
+ "exact-js-api",
  "oxc_allocator",
  "oxc_parser",
  "oxc_span",
  "serde_json",
+ "syn 2.0.119",
  "tempfile",
  "toml",
 ]
@@ -3323,10 +3335,12 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "exact-app",
+ "exact-engine-api",
  "exact-js-value",
  "exact-library-abi",
  "exact-library-carrier",
  "exact-library-fixtures",
+ "exact-library-session",
  "exact-plan",
  "ibex-compile",
  "ibex-seam",
@@ -3343,6 +3357,8 @@ dependencies = [
  "exact-grants",
  "exact-js-ibex",
  "exact-library-carrier",
+ "exact-plan",
+ "exact-slab",
 ]
 
 [[package]]
@@ -4431,6 +4447,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-slab"
+version = "0.1.0"
+dependencies = [
+ "exact-plan",
+]
+
+[[package]]
 name = "exact-sort"
 version = "0.1.0"
 
@@ -4463,6 +4486,7 @@ dependencies = [
  "exact-filesystem",
  "exact-forma",
  "exact-grants",
+ "exact-js-api",
  "exact-js-ts-build",
  "exact-kernel-style",
  "exact-library-build",
@@ -4480,6 +4504,7 @@ dependencies = [
  "exact-scene",
  "exact-session-host",
  "exact-shader-build",
+ "exact-slab",
  "exact-stdlib",
  "exact-style",
  "exact-style-api",

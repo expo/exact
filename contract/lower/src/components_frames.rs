@@ -152,14 +152,14 @@ pub(crate) fn copyable(c: &Component, classes: Option<&BTreeSet<&str>>) -> bool 
 pub(crate) type Signatures<'a> = BTreeMap<&'a str, Vec<Ty>>;
 
 /// Return whether the body needs a frame, and what each retained use must bind its bare
-/// `action` props to.
+/// `action` props to. `draws` tells that the host can draw an `svg` that reads the call.
 pub(crate) fn framed_candidate<'a>(
     c: &'a Component,
     (types, ct): (&Types, &ComponentTypes),
     signatures: &AllSignatures<'a>,
     classes: Option<&BTreeSet<&str>>,
     styles: &BTreeMap<&str, &[Attr]>,
-    (keyed, strict): (bool, bool),
+    (keyed, strict, draws): (bool, bool, bool),
     tied: &BTreeSet<&str>,
     views: &BTreeMap<String, crate::DeclaredView>,
 ) -> Result<(bool, Signatures<'a>), &'static str> {
@@ -202,17 +202,17 @@ pub(crate) fn framed_candidate<'a>(
     let Some(root_tag) = root_element_tag(&c.view) else {
         return Err("disallowed-view-root");
     };
-    let in_svg = root_tag == "svg";
+    let svg_root = root_tag == "svg";
     let icon = crate::components_drawings::drawings(c).is_some();
     let mut saw_framed_feature =
         !c.states.is_empty() || !c.actions.is_empty() || !action_props.is_empty();
 
     let mut scrolls = false;
     let mut placed_views = false;
-    let mut pending: Vec<&Node> = c.view.iter().rev().collect();
-    while let Some(n) = pending.pop() {
+    let mut pending: Vec<_> = c.view.iter().rev().map(|n| (n, svg_root)).collect();
+    while let Some((n, mut in_svg)) = pending.pop() {
         match n {
-            Node::When { .. } | Node::Match { .. } | Node::Each { .. } if in_svg && !icon => {
+            Node::When { .. } | Node::Match { .. } | Node::Each { .. } if svg_root && !icon => {
                 return Err("conditional-svg");
             }
             Node::Element {
@@ -257,11 +257,14 @@ pub(crate) fn framed_candidate<'a>(
                     framed_element(tag, attrs, (in_svg, classes, keyed || declared))?;
                 }
                 if tag == "svg" && !in_svg {
-                    // The vector compiler bakes a drawing before a call supplies its arguments.
-                    if !crate::components_svg_tint::is_fixed_drawing(attrs, children) {
+                    if crate::components_svg_tint::is_fixed_drawing(attrs, children) {
+                        continue;
+                    }
+                    // A native host bakes a drawing before a call supplies its arguments.
+                    if !draws {
                         return Err("computed-svg");
                     }
-                    continue;
+                    in_svg = true;
                 }
             }
             // The caller lowers `children` without the body's `with style`.
@@ -286,7 +289,7 @@ pub(crate) fn framed_candidate<'a>(
             _ => {}
         }
         for children in n.child_lists().into_iter().rev() {
-            pending.extend(children.iter().rev());
+            pending.extend(children.iter().rev().map(|n| (n, in_svg)));
         }
     }
     if placed_views && !keyed && !crate::native_typed::views_fit(c, ct, types, views) {

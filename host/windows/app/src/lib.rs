@@ -87,6 +87,8 @@ pub struct Standard {
     pub script: Option<exact_windows::Script<std::sync::Arc<exact_windows::AppFiles>>>,
     #[cfg(feature = "modules")]
     pub modules: Option<exact_windows::modules::Services>,
+    #[cfg(feature = "queries")]
+    queries: Option<Box<modules::Provider>>,
     #[cfg(feature = "web")]
     pub web: Option<std::sync::Arc<exact_windows::frames::Web>>,
 }
@@ -146,6 +148,10 @@ impl Calls for Standard {
         if let Some(modules) = &mut self.modules {
             modules.cancel(key);
         }
+        #[cfg(feature = "queries")]
+        if let Some(worker) = self.queries.as_mut().and_then(|q| q.worker.as_mut()) {
+            worker.cancel(key);
+        }
         #[cfg(feature = "script")]
         if let Some(script) = &mut self.script {
             script.cancel(key);
@@ -163,6 +169,10 @@ impl Calls for Standard {
         #[cfg(feature = "script")]
         if let Some(script) = &mut self.script {
             return script.call(source, args, answer);
+        }
+        #[cfg(feature = "queries")]
+        if let Some(worker) = self.queries.as_mut().and_then(|q| q.worker.as_mut()) {
+            return worker.call(source, args, answer);
         }
         ().call(source, args, answer);
     }
@@ -209,10 +219,17 @@ impl Sources for Standard {
     const NAMES: &'static [&'static str] = &[];
     const DATA: bool = true;
 
-    #[cfg(feature = "script")]
-    fn answers(&self, _: &str) -> bool {
-        // Loading compared the page's functions with the bytecode's exports.
-        self.script.is_some()
+    #[cfg(any(feature = "queries", feature = "script"))]
+    fn answers(&self, _name: &str) -> bool {
+        #[cfg(feature = "queries")]
+        if let Some(queries) = &self.queries {
+            return queries.names.contains(&_name);
+        }
+        #[cfg(feature = "script")]
+        if self.script.is_some() {
+            return true;
+        }
+        false
     }
 
     #[cfg(feature = "modules")]
@@ -375,12 +392,14 @@ pub fn check_linked(
         #[cfg(feature = "standard")]
         place: None,
         #[cfg(feature = "script")]
-        script: match exact_core_plan::has_app_sources(&plan) {
+        script: match app.script && exact_core_plan::has_app_sources(&plan) {
             true => Some(exact_windows::Script::sending(&plan, app.module.clone())?),
             false => None,
         },
         #[cfg(feature = "modules")]
         modules: None,
+        #[cfg(feature = "queries")]
+        queries: None,
         #[cfg(feature = "web")]
         web: Some(web(&app, _art.documents)?),
     };

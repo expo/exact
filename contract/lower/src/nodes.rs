@@ -15,6 +15,7 @@ const GROUPED: u8 = 3;
 
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
+    pub(super) radio_group: bool,
     pub(super) control_size: Option<Box<Attr>>,
     pub(super) group: Option<Box<fieldset::Group>>,
     pub(super) children: std::borrow::Cow<'n, [Node]>,
@@ -1306,6 +1307,7 @@ impl Lowerer<'_> {
             menu_rows::Parent::step(self.menu_parent, tag, control, is_button, expanded);
         Ok(ElementStep {
             id,
+            radio_group: self.radio_picker(expanded, &children, control_size.as_deref()),
             control_size,
             group,
             children,

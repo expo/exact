@@ -258,11 +258,38 @@ extension ExactMacAppDelegate {
     expect(strip == nil && ids.allSatisfy { !host.views[$0]!.isHidden })
     press("Lose")
     expect(strip != nil && names() == ["List", "Grid"])
+    let mode = scene.order.first { scene.name($0) == "Mode" }!
+    func picker() -> NSSegmentedControl {
+      let strips = host.views[mode]!.subviews.compactMap { $0 as? NSSegmentedControl }
+      expect(strips.count == 1, "expected one Mode picker")
+      return strips[0]
+    }
+    let original = picker()
+    let tookFocus = window.makeFirstResponder(original)
+    expect(tookFocus)
+    let regular = original.frame.height
+    for size in [NSControl.ControlSize.small, .large, .regular] {
+      press("Resize")
+      expect(
+        original.controlSize == size,
+        "expected \(size), got \(original.controlSize), frame \(original.frame), intrinsic \(original.intrinsicContentSize)"
+      )
+      expect(picker() === original && window.firstResponder === original)
+      expect(original.selectedSegment == 1)
+      expect(
+        original.font?.pointSize == NSFont.systemFontSize(for: size),
+        "wrong caption font for \(size)")
+      if size == .regular {
+        expect(original.frame.height == regular)
+      } else {
+        expect(size == .large ? original.frame.height > regular : original.frame.height < regular)
+      }
+    }
     let flags = scene.order.last { scene.role($0) == .radiogroup }!
     let flagged = scene.children(flags).compactMap { host.views[$0] as? SceneControlView }
     expect(flagged.count == 2 && flagged.allSatisfy { $0.symbol != nil && !$0.isHidden })
     expect(!host.views[flags]!.subviews.contains { $0 is NSSegmentedControl })
-    for (name, segments) in [("Speed", 0), ("Range", 2), ("Own range", 0)] {
+    for (name, segments) in [("Mixed", 0), ("Speed", 0), ("Range", 2), ("Own range", 0)] {
       let id = scene.order.first { scene.name($0) == name }!
       let strips = host.views[id]!.subviews.compactMap { $0 as? NSSegmentedControl }
       expect((strips.first?.segmentCount ?? 0) == segments, "\(name): \(strips)")

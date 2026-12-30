@@ -417,6 +417,7 @@ has_app_http=0
 has_app_upload=0
 has_app_download=0
 has_app_secrets=0
+has_app_direct=0
 if [ "$app_ibc" = "1" ]; then
     if [ ! -s "$stage/assets/app.ibc" ]; then
         echo "error: app sources require nonempty assets/app.ibc" >&2
@@ -427,14 +428,16 @@ if [ "$app_ibc" = "1" ]; then
     has_app_upload=$(provider_flag app_upload)
     has_app_download=$(provider_flag app_download)
     has_app_secrets=$(provider_flag app_secrets)
+    has_app_direct=$(provider_flag app_direct)
 else
+    if [ "$rust_queries" = 1 ]; then has_app_secrets=$(provider_flag app_secrets); fi
     rm -f "$stage/assets/app.ibc"
 fi
 if [ "$app_code_http" = 1 ]; then
     has_app_http=1
 fi
 app_http=$has_app_http app_upload=$has_app_upload app_download=$has_app_download
-if [ "$dev_host" = 1 ]; then has_app_http=1 has_app_upload=1 has_app_download=1; fi
+if [ "$dev_host" = 1 ]; then has_app_http=1 has_app_upload=1 has_app_download=1 has_app_direct=1; fi
 if [ "$app_vectors" = "1" ]; then
     host_tool exact-android-tool \
         bake-vectors "$stage/assets/app.plan" "$stage/assets/vectors.bin" >/dev/null
@@ -715,6 +718,7 @@ fi
 if [ "$has_app_code" = 1 ]; then
     rustflags="--cfg exact_app_library $rustflags"
     [ "$app_code_dev" = 0 ] || rustflags="--cfg exact_app_code_dev $rustflags"
+    [ "$has_ibc$has_app_direct" != 11 ] || rustflags="--cfg exact_app_direct $rustflags"
 fi
 if [ "$has_app_http" = 1 ]; then
     rustflags="--cfg exact_app_http $rustflags"
@@ -1169,6 +1173,15 @@ if [ "$has_video$has_audio" != "00" ]; then
 fi
 if [ "$has_ibc" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/ibex/ExactIbexBoot.kt"
+fi
+if [ "$rust_queries" = 1 ]; then
+    if [ "$query_files" = 1 ]; then
+        set -- "$@" "$host_dir/sources/QueryFolders.kt"
+    else
+        set -- "$@" "$host_dir/sources/QueryFoldersStub.kt"
+    fi
+fi
+if [ "$has_ibc" = 1 ] || [ "$rust_queries" = 1 ]; then
     if [ "$has_app_secrets" = 1 ]; then
         set -- "$@" "$host_dir/ibex/KeptSecrets.kt"
     else

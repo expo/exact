@@ -3,7 +3,7 @@ use super::{
     StyleType,
 };
 use crate::plan::Plan;
-use crate::resource::{comma, quote, slots};
+use crate::resource::{quote, slots};
 use crate::visit_writes::finite_writes;
 use exact_plan::bytecode::{
     js_binary_operator, js_number_literal, stdlib_list_stepped, stdlib_returns_option, Instruction,
@@ -35,6 +35,17 @@ pub(crate) fn print(form: &str, args: &[impl AsRef<str>]) -> String {
 }
 
 impl Entry {
+    pub(super) fn pure_known(&self) -> bool {
+        self.binding.is_none()
+            && self.subject.is_none()
+            && !self.failure
+            && self
+                .value
+                .as_ref()
+                .and_then(literal)
+                .is_some_and(|lit| lit == self.js)
+    }
+
     pub(super) fn simple_read(&self) -> bool {
         !self.js.starts_with('[')
             && self
@@ -340,13 +351,16 @@ pub(super) fn load_slot(
     let option = kind == TypeKind::Option;
     let bool_val = kind == TypeKind::Bool;
     let scalar_text = bool_val || kind == TypeKind::Number;
-    let mut value = scope.slot(
-        plan,
-        id,
+    // Constant and ID proofs discard the script. The plan slot already
+    // distinguishes reads without walking the page to number its live slots.
+    let index = if scope.proof_kind.is_some() {
+        id as usize
+    } else {
         slots(plan)
             .binary_search(&id)
-            .map_err(|_| crate::bindings::missing::why(plan, id, code))?,
-    );
+            .map_err(|_| crate::bindings::missing::why(plan, id, code))?
+    };
+    let mut value = scope.slot(plan, id, index);
     if scope.gesture
         && crate::control::gesture_values::slots(plan)
             .values()
@@ -593,55 +607,54 @@ pub(super) fn list_budget(plan: &Plan, ops: &[Instruction], page: bool, each: bo
 
 fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Checked<Entry> {
     use Stdlib::*;
-    let split;
-    let body = match f {
-        Range => {
-            Helper::Range.require(plan);
-            "if(Number.isInteger(a)&&a>=0)$step(a);return $range(a)"
-        }
-        Join => {
-            Helper::CheckedJoin.require(plan);
-            return Ok(entry(format!(
-                "((a,b)=>{{$step(a.length);return $checkedJoin(a,b,{})}})({},{})",
-                exact_plan::strings::MAX_STRING, args[0].js, args[1].js
-            ), true));
-        }
-        Sum => "$step(a.length);return a.reduce((s,x)=>s+x,0)",
-        Concat => "$step(a.length+b.length);return a.concat(b)",
-        Flat => "$step(a.length);for(const list of a)$step(list.length);return a.flat()",
-        Split => {
+    let (helper, js) = match f {
+        Range => (Helper::CountedRange, format!("$cr($step,{})", args[0].js)),
+        Join => (
+            Helper::CountedJoin,
+            format!(
+                "$cj($step,{},{},{})",
+                args[0].js,
+                args[1].js,
+                exact_plan::strings::MAX_STRING
+            ),
+        ),
+        Sum => (Helper::CountedSum, format!("$cm($step,{})", args[0].js)),
+        Concat => (
+            Helper::CountedConcat,
+            format!("$cc($step,{},{})", args[0].js, args[1].js),
+        ),
+        Flat => (Helper::CountedFlat, format!("$cf($step,{})", args[0].js)),
+        Split => (
+            Helper::CountedSplit,
             // One part over the whole limit is refused, whatever the turn has left. A shared
             // function receives `$step` and cannot read what is left.
-            split = format!(
-                "const parts=a.split(b,{});$step(parts.length);return parts.map(p=>p.toWellFormed())",
+            format!(
+                "$cp($step,{},{},{})",
+                args[0].js,
+                args[1].js,
                 MAX_LIST_STEPS + 1
-            );
-            &split
-        }
-        Graphemes => {
-            Helper::Graphemes.require(plan);
-            "const parts=$segments(a);$step(parts.length);return parts"
-        }
-        Slice => concat!(
-            "if(typeof a==='string')return a.slice(b,c).toWellFormed();",
-            "const index=n=>{n=Math.trunc(n)||0;return n<0?Math.max(a.length+n,0):Math.min(n,a.length)};",
-            "$step(Math.max(0,index(c)-index(b)));return a.slice(b,c)"
+            ),
         ),
-        Includes => concat!(
-            "if(typeof a==='string')return a.includes(b);",
-            "for(const x of a){$step(1);if(x===b||x!==x&&b!==b)return true}return false"
+        Graphemes => (
+            Helper::CountedGraphemes,
+            format!("$cg($step,{})", args[0].js),
         ),
-        IndexOf => concat!(
-            "if(typeof a==='string')return a.indexOf(b);",
-            "for(let i=0;i<a.length;i++){$step(1);if(a[i]===b)return i}return -1"
+        Slice => (
+            Helper::CountedSlice,
+            format!("$cs($step,{},{},{})", args[0].js, args[1].js, args[2].js),
+        ),
+        Includes => (
+            Helper::CountedIncludes,
+            format!("$ci($step,{},{})", args[0].js, args[1].js),
+        ),
+        IndexOf => (
+            Helper::CountedIndexOf,
+            format!("$cx($step,{},{})", args[0].js, args[1].js),
         ),
         _ => return Err(format!("unhandled stepped list function {f:?}")),
     };
-    let args = comma(args.iter().map(|v| v.js.as_str()));
-    let mut value = entry(
-        format!("((a,b,c)=>{{{body}}})({args})"),
-        matches!(f, Sum | Includes | IndexOf),
-    );
+    helper.require(plan);
+    let mut value = entry(js, matches!(f, Sum | Includes | IndexOf));
     if page && matches!(f, Concat | Flat | Split | Graphemes) {
         value.js = format!("pageValue({})", value.js);
     }

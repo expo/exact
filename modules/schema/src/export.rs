@@ -221,7 +221,13 @@ pub fn type_string(ty: &TypeRef, enums: &BTreeMap<&str, &[String]>) -> Result<St
         TypeRef::Bytes { .. } => "bytes".into(),
         TypeRef::Handle { handle_kind, .. } => format!("handle<{handle_kind}>"),
         TypeRef::Option { inner } => format!("option<{}>", type_string(inner, enums)?),
-        TypeRef::List { item, .. } => format!("{}[]", type_string(item, enums)?),
+        TypeRef::List { item, max_len } => {
+            let item = type_string(item, enums)?;
+            match max_len {
+                Some(n) => format!("{item}[{n}]"),
+                None => format!("{item}[]"),
+            }
+        }
         TypeRef::Named { name } => match enums.get(name.as_str()) {
             Some(m) => format!("enum<{}>", m.join("|")),
             None => name.clone(),

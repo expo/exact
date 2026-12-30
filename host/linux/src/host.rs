@@ -872,7 +872,7 @@ impl<
                     #[cfg(all(test, not(feature = "services")))]
                     Mail::Sent(call, line) => drop((call, line)),
                     Mail::Fetched(capability, reply) => self.deliver_fetch(capability, reply),
-                    #[cfg(feature = "queries")]
+                    #[cfg(any(feature = "queries", feature = "linked-queries"))]
                     Mail::Reread => {
                         self.engine.refresh_app_sources();
                     }

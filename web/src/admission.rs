@@ -46,20 +46,28 @@ pub fn test_sources_build(app: &Path, plan: &exact_plan::Plan, map: &contract::S
             // Local imports have already been checked against their generated interfaces.
             module.local_imports
                 || matches!(
-                    app_data::types::check(&root, plan, map, &inputs, None),
+                    app_data::types::check(&root, plan, map, &inputs, None, None),
                     Ok(None)
                 )
         }
         Ok(Some(Input::AppCode {
             ts_inputs,
             ts_sources,
+            direct,
             module,
             ..
         })) => {
             ts_inputs.is_empty()
                 || module.local_imports
                 || matches!(
-                    app_data::types::check(&root, plan, map, &ts_inputs, Some(&ts_sources)),
+                    app_data::types::check(
+                        &root,
+                        plan,
+                        map,
+                        &ts_inputs,
+                        Some(&ts_sources),
+                        direct.as_ref(),
+                    ),
                     Ok(None)
                 )
         }
@@ -165,6 +173,7 @@ fn check_build(
                     || w.id == crate::diagnostic::MOTION_IGNORED.name
                     || w.id == crate::diagnostic::REPEATED_SHEET.name
                     || w.id == crate::diagnostic::CANVAS_KEYBOARD.name
+                    || w.id == crate::diagnostic::SHAKE_OFF.name
                     || w.id == crate::diagnostic::KEPT_OFF.name
             })
             .collect(),

@@ -363,6 +363,8 @@ struct Around<'a> {
     tied: BTreeSet<&'a str>,
     /// Those with a `list` or a `scroll`.
     scrollers: BTreeSet<&'a str>,
+    /// Those with an `id`.
+    ids: BTreeSet<&'a str>,
     /// Whether a paragraph can hold a shared call. The Android source host takes only the runs
     /// that the plan has directly in their paragraph.
     runs: bool,
@@ -398,6 +400,7 @@ impl<'a> Around<'a> {
                 naming.contains(c.name.as_str()) || !naming.is_empty() && ids(c)
             }),
             scrollers: holding(components, |c| Node::walk(&c.view).any(scrolls)),
+            ids: holding(components, ids),
             runs,
         }
     }
@@ -792,6 +795,13 @@ pub(crate) fn prepare_with_expanded_tier(
     let signatures = std::cell::LazyCell::new(|| {
         crate::components_frames::bare_signatures(file, types, expanded, &around.tied)
     });
+    // A browser draws the elements of an `svg`. On the web an `id` in a shared body, or in the
+    // `children` of its call, is not kept apart by row, so a drawing alone shares neither.
+    let draws = |c: &Component| {
+        options.web_target
+            && !around.ids.contains(c.name.as_str())
+            && !crate::components_frames::has_children_slot(c)
+    };
     let mut untyped_actions = BTreeMap::new();
     let mut svg_tint_props: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (ci, c) in file.components.iter().enumerate().skip(1) {
@@ -859,7 +869,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 &signatures,
                 classes,
                 &style_map,
-                (keyed.contains(c.name.as_str()), strict),
+                (keyed.contains(c.name.as_str()), strict, draws(c)),
                 &around.tied,
                 &options.declared_views,
             )
@@ -876,9 +886,9 @@ pub(crate) fn prepare_with_expanded_tier(
             // it. Admission can refuse a constant one only if the prop is the number.
             let inputs = shared_inputs(
                 c,
-                ct,
-                types,
+                (ct, types),
                 file,
+                &options.declared_views,
                 &family_tokens,
                 (keep_ids, strict, keyed.contains(c.name.as_str())),
                 &style_map,
@@ -932,9 +942,9 @@ pub(crate) fn prepare_with_expanded_tier(
             }
             if let Some(mut inputs) = shared_inputs(
                 c,
-                ct,
-                types,
+                (ct, types),
                 file,
+                &options.declared_views,
                 &family_tokens,
                 (keep_ids, strict, false),
                 &style_map,

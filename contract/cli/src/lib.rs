@@ -132,6 +132,7 @@ mod pins;
 pub use pins::offers_widgets;
 mod placed;
 pub use placed::{placed_widgets, PLACED_ON_IOS};
+mod permission;
 mod pictures;
 mod share;
 mod symbols;
@@ -453,6 +454,7 @@ fn prepared(
     let mut file = contract_syntax::parse(src)?;
     contract_syntax::resolve_clock_timelines(&mut file)?;
     share::name_sends(&mut file, |_| "app.contract".into()).map_err(first)?;
+    permission::name_sends(&mut file);
     placed::name_kinds(&mut file).map_err(first)?;
     params(&mut file)?;
     warned.extend(vars(&mut file)?);
