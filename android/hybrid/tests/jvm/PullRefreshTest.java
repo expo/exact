@@ -285,7 +285,7 @@ final class PullRefreshTest {
         for (int touch = 0; touch < actions.length; touch++) {
             var test = new PullRefreshTest();
             test.list.setContentHeight(20);
-            test.list.setMotion$main(new CanvasMotion(0, 0, touch, 0, 0, 1, null, null, null, 0, 0, 0, null, 0, 1, null));
+            test.list.setMotion$main(new CanvasMotion(0, 0, touch, 0, 0, 1, null, null, null, 0, 0, 0, null, 0, 1, null, null));
             test.pull(200);
             test.lift();
             test.asks(touch == 0 || touch == 3 ? 1 : 0, "a short list with touch-action " + actions[touch]);
@@ -306,7 +306,7 @@ final class PullRefreshTest {
             box.setParentId(6);
             box.setWidth(400);
             box.setHeight(700);
-            box.setMotion$main(new CanvasMotion(0, 0, touch, 0, 0, 1, null, null, null, 0, 0, 0, null, 0, 1, null));
+            box.setMotion$main(new CanvasMotion(0, 0, touch, 0, 0, 1, null, null, null, 0, 0, 0, null, 0, 1, null, null));
             test.scene.getNodes().put(7, box);
             test.scene.getNodes().get(1).setChildren(new int[]{6});
             feed.setChildren(new int[]{7});
@@ -536,7 +536,7 @@ final class PullRefreshTest {
     private static void aPullInsideAPanHasOneOwner() {
         var test = new PullRefreshTest();
         test.scene.getNodes().get(1).setMotion$main(
-                new CanvasMotion(0, 0, 28, 0, 0, 1, null, null, null, 0, 0, 0, null, 0, 1, null));
+                new CanvasMotion(0, 0, 28, 0, 0, 1, null, null, null, 0, 0, 0, null, 0, 1, null, null));
         test.pull(200);
         test.send(ACTION_CANCEL, 80, 300, false);
         test.asks(0, "cancelled pull inside a pan");

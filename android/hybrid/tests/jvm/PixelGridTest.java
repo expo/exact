@@ -268,7 +268,7 @@ public final class PixelGridTest {
         box.setFlags(SceneKt.FLAG_SCROLLS);
         var overlay = page.node(CHILD, CLIP, 0, 0, 10, 10);
         var timing = new CanvasTiming(0, 1, 0.2f, 0, 0, 0, 0);
-        box.setMotion$main(new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0, 0, null, 0, 1, null));
+        box.setMotion$main(new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0, 0, null, 0, 1, null, null));
         page.scene.getMotionIds$main().add(CLIP);
         rebuildGestureAncestors(page.scene);
         page.scene.setGesturesVersion(1);

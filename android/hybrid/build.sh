@@ -688,6 +688,7 @@ for option in \
     "$has_window_requests:window_requests" \
     "$has_widgets:widget_values" \
     "$has_box_lists:box_transforms" \
+    "$has_list_transitions:list_transitions" \
     "$has_transforms:transforms" \
     "$has_gradients:gradients" \
     "$has_background_layers:background_layers" \
@@ -794,6 +795,7 @@ for option in \
     "$has_dialogs:dialogs:Java_exact_android_DialogNative_*;" \
     "$has_quiet_push:quiet-push:Java_exact_android_QuietPush_matches;" \
     "$has_popovers:popovers:Java_exact_android_PopoverNative_dismissPopover;" \
+    "$has_list_transitions:list-transitions:Java_exact_android_ListNative_*;" \
     "$has_keyframes:keyframes:Java_exact_android_KeyframesNative_*;" \
     "$has_layout_motion:layout:Java_exact_android_LayoutNative_*;" \
     "$has_exit_motion:exit:Java_exact_android_ExitNative_*;" \

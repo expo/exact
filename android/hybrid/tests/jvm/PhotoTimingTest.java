@@ -199,7 +199,7 @@ final class PhotoTimingTest {
     private static void keyframes() {
         for (int none : new int[] {0, 512}) {
             double[] rows = CanvasMotionKt.clocks(new CanvasMotion(0, 0, 0, 0, 0, 1, null, null, null, 0, 0,
-                    16 | 32 | 256 | none, null, 0, 1, "fade 1s"));
+                    16 | 32 | 256 | none, null, 0, 1, "fade 1s", null));
             for (int at = 0; at < 21; at += 7) {
                 if (rows[at] != (none == 0 ? -2 : -1)) throw new AssertionError("curve " + rows[at] + " for " + none);
             }

@@ -248,6 +248,18 @@ component App:
         "{:?}",
         out.findings
     );
+    let transition = app.replace(
+        "animation=\"sway 1s\"",
+        "transform=\"none\" transition=\"transform 1s\"",
+    );
+    let out = check("android", &transition);
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("`input`") && f.message.contains("`transform`")),
+        "{:?}",
+        out.findings
+    );
     let exit = app.replace("animation=", "-exact-exit-animation=");
     let out = check("android", &exit);
     assert!(
@@ -290,12 +302,36 @@ component App:
 }
 
 #[test]
+fn transform_transitions_with_different_functions_need_matrix_interpolation() {
+    let source = r#"component App:
+  state on = true
+  view:
+    box transform=(on ? "skewX(45deg)" : "scaleY(2)") transition="transform 1s linear"
+"#;
+    for host in ["android", "linux", "web"] {
+        let out = check(host, source);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    for host in ["ios", "macos"] {
+        let out = check(host, source);
+        assert!(
+            out.findings
+                .iter()
+                .any(|f| f.message.contains("same functions")),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
 fn android_checks_the_last_transition_that_matches_the_box_list() {
-    for (timing, starts) in [
+    for (timing, refused) in [
         ("transform 0s", false),
         ("transform 200ms -200ms", false),
         ("transform 1s, transform 0s", false),
-        ("transform 0s 1s", true),
+        ("transform 0s 1s", false),
+        ("transform 1s steps(3)", true),
         ("all 200ms", true),
         ("all 200ms, transform 0s", false),
     ] {
@@ -310,11 +346,11 @@ fn android_checks_the_last_transition_that_matches_the_box_list() {
             out.findings
                 .iter()
                 .any(|f| f.message.contains("cannot transition `transform`")),
-            starts,
+            refused,
             "{timing}: {:?}",
             out.findings
         );
-        if !starts && !timing.contains("all") {
+        if !refused && !timing.contains("all") {
             assert_eq!(out.exit_code, 0, "{timing}: {:?}", out.findings);
         }
     }
@@ -368,17 +404,7 @@ component App:
     ] {
         for host in ["web", "linux", "ios", "macos", "android"] {
             let out = check(host, &list);
-            if host == "android" && list.contains("transition=") {
-                assert!(
-                    out.findings
-                        .iter()
-                        .any(|f| f.message.contains("cannot transition `transform`")),
-                    "{host}: {:?}",
-                    out.findings
-                );
-            } else {
-                assert_eq!(out.exit_code, 0, "{host}: {list} {:?}", out.findings);
-            }
+            assert_eq!(out.exit_code, 0, "{host}: {list} {:?}", out.findings);
         }
         let out = check("windows", &list);
         let refusal = format!(

@@ -451,7 +451,7 @@ final class KeyframesTest {
 
     private static CanvasMotion timed(float x) {
         var timing = new CanvasTiming(0, 1f, 0f, 0f, 0f, 0f, 0f);
-        return new CanvasMotion(0, 0, 0, x, 0f, 1f, null, timing, null, 0f, 0f, 0, null, 0f, 1f, null);
+        return new CanvasMotion(0, 0, 0, x, 0f, 1f, null, timing, null, 0f, 0f, 0, null, 0f, 1f, null, null);
     }
 
     private void draws(double opacity) {
@@ -543,7 +543,27 @@ final class KeyframesTest {
         check(corner[0] == 40, "stopped animation did not restore the shear");
     }
 
+    private void transition() {
+        installAwning();
+        for (String target : new String[]{"skewX(60deg) scaleY(2)", "none"}) {
+            var text = target.getBytes(StandardCharsets.UTF_8);
+            var row = ByteBuffer.allocate(96 + text.length).order(ByteOrder.LITTLE_ENDIAN);
+            row.putInt(0x4e544f4d).putInt(1).putInt(2).putInt(0).putInt(0).putInt(0);
+            row.putFloat(0).putFloat(0).putFloat(1).putFloat(1).putInt(1024).put(new byte[24]);
+            row.putInt(0).putFloat(1).put(new byte[16]).putInt(text.length).put(text);
+            CanvasMotionKt.readMotion(scene, row.flip());
+            SceneMetadataKt.rebuildGestureAncestors(scene);
+            Native.style = new double[]{0, 0, 1, 0, 1, Double.NaN, 0, 0, 1, 1, 0, Math.sqrt(3)/2, 1.5, 0, 0};
+            update();
+            check(target.equals(ListNative.listTarget), "missing transition target");
+            canvas.draw(new Canvas());
+            check(CanvasPointerKt.hitTest(canvas, 240, 100, 0, false).getPressableId() == 2, "missed moved corner");
+            check(CanvasPointerKt.hitTest(canvas, 30, 90, 0, false).getPressableId() != 2, "hit old corner");
+        }
+    }
+
     static void run() {
+        new KeyframesTest().transition();
         new KeyframesTest().heldAwning(true);
         new KeyframesTest().heldAwning(false);
         new KeyframesTest().awning();
@@ -583,5 +603,14 @@ final class KeyframesNative {
 
     static int fill(long handle, long node, int resting) {
         return fill == null ? resting : fill;
+    }
+}
+
+final class ListNative {
+    static String listTarget;
+    static boolean observe(long handle, long id, String text, int curve, double duration, double delay,
+            double p1, double p2, double p3, double p4, double now) {
+        listTarget = text;
+        return id == (1L << 32) + 2 && curve == 0 && duration == 1;
     }
 }

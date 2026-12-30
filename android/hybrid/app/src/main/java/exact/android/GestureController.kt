@@ -109,7 +109,7 @@ class GestureController(
     internal val registrations = HashMap<Int, MotionBinding>(8)
     internal val transforms = HashMap<Int, TransformState>(8)
     private val handoffBounds = HashMap<Int, FloatArray>(4)
-    internal val sampled = DoubleArray(if (KEYFRAMES && BOX_LISTS) 15 else 9)
+    internal val sampled = DoubleArray(if (LIST_TRANSITIONS || KEYFRAMES && BOX_LISTS) 15 else 9)
     private val tmp2 = DoubleArray(2)
     private val tmp3 = DoubleArray(3)
     private val tmpNodes4 = LongArray(4)
@@ -388,7 +388,7 @@ class GestureController(
             if (id !in styleIds || scene.nodes[id]?.generation != slot.generation) {
                 if (scene.nodes[id]?.generation == slot.generation) priorScales[id] = slot.sample.factors
                 Native.gestureUnregister(h, styleKey(id), false)
-                if (BOX_LISTS && KEYFRAMES) scene.transforms.list(id)?.sample(null)
+                if (BOX_LISTS) scene.transforms.list(id)?.sample(null)
                 slots.remove()
                 composedTransforms.remove(id)
                 onTransformsChanged()
@@ -462,6 +462,9 @@ class GestureController(
             start?.let { (x, y) -> setStyle(styleKey(id), 1, null, now, x, y) }
             if (MOTION_TRANSACTION && still) m.changes(node, old?.style, old?.opacity) { prop, x, y, z, w ->
                 setStyle(styleKey(id), prop, null, now, x, y, z, w, node)
+            }
+            if (LIST_TRANSITIONS && MOTION_TRANSACTION && still) m.list?.let { list ->
+                if (list.functions != old?.style?.list?.functions) setList(h, styleKey(id), list, now, false)
             }
             val from = when {
                 old == null -> Float.NaN
