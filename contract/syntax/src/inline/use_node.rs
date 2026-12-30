@@ -141,7 +141,7 @@ fn value_names(c: &Component) -> BTreeSet<String> {
 }
 
 /// `expr`, which the root evaluates, inside the view `let`s that it reads.
-fn with_lets(mut expr: Expr, lets: &[(String, Expr)]) -> Expr {
+pub(super) fn with_lets(mut expr: Expr, lets: &[(String, Expr)]) -> Expr {
     // The type of a state is read from the outermost expression.
     if let Expr::Typed(value, ty, span) = expr {
         return Expr::Typed(Box::new(with_lets(*value, lets)), ty, span);
@@ -645,8 +645,8 @@ fn prepare_use<'a>(
             let hidden = format!("@capture:{n}:a{pi}:{j}");
             let written = j.checked_sub(inherited).and_then(|i| written.get(i));
             if written.is_some_and(|e| e.span() == arg.span()) {
-                ctx.curried_args
-                    .insert(hidden.clone(), (arg.clone(), owner));
+                let typed = with_lets(arg.clone(), &ctx.lets);
+                ctx.curried_args.insert(hidden.clone(), (typed, owner));
             }
             held.push(Expr::Ident(hidden.clone(), prop.span));
             captures.push((
@@ -756,7 +756,10 @@ fn prepare_use<'a>(
         let mut visit_subst: BTreeMap<_, _> = child_subst
             .iter()
             .filter(|(name, _)| value_names.contains(*name) || name.starts_with("./"))
-            .map(|(name, value)| (name.clone(), subst_expr(value, &mut rename)))
+            .map(|(name, value)| {
+                let value = with_lets(value.clone(), &ctx.lets);
+                (name.clone(), subst_expr(&value, &mut rename))
+            })
             .collect();
         let restore = route
             .filter(|(_, v, _)| v.parent_instance == ctx.instance)
@@ -1096,6 +1099,7 @@ fn prepare_use<'a>(
                         &t.timer.1,
                         t.timer.2,
                         child.map(),
+                        &ctx.lets,
                         || lifted(&format!("@task:{}", t.name), n),
                         &[],
                         &mut callbacks,
