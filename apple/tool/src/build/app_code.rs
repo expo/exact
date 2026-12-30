@@ -24,7 +24,7 @@ pub fn standalone(file: &str) -> String {
 
 pub fn ios_standalone(file: &str) -> String {
     format!(
-        "An app with {file} needs a standalone iOS build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source without a host pack, and add `--release` for a release."
+        "An app with {file} needs a standalone iOS build with the direct profile. Build from source without a host pack. {} Add `--release` for an unsigned release.", exact_apple_stamp::classify::STANDALONE_BUILD
     )
 }
 

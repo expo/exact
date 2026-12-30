@@ -410,6 +410,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
                 || keys
                 || hooks.gesture_commits
                 || search
+                || own.config.uikit.inline_cancel
                 || own.config.composition
                 || hooks.paste
                 || own.config.selection_events

@@ -872,7 +872,8 @@ fn live_rust_queries_require_a_linked_provider() {
             pack.findings
                 .iter()
                 .any(|d| d.message.contains("rust.module.package")
-                    && d.message.contains("standalone")),
+                    && d.message.contains("standalone")
+                    && (host != "ios" || d.message.contains("--sign-identity"))),
             "{:?}",
             pack.findings
         );

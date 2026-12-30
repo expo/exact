@@ -390,21 +390,18 @@ pub fn bake(inputs: &Inputs, memo: &Memo, seeds: Seeds) -> Result<Baked, Vec<Ref
         })
         .collect();
     let mut images = BTreeSet::new();
+    let mut buffers = BTreeMap::new();
     for path in named
         .iter()
         .filter(|p| assets.get(*p).is_some_and(|a| a.0 == Kind::Model))
     {
         let refs = crate::gltf::references(assets[path].1, path);
         match refs {
-            Err(why) => refused.push(
-                Fault::new(
-                    "A-model",
-                    why.into(),
-                    "export binary glTF (.glb) with PNG pictures",
-                )
-                .at(at(path), 0),
-            ),
-            Ok(refs) => {
+            Err(why) => refused.push(crate::gltf::model_fault(why).at(at(path), 0)),
+            Ok((refs, bin)) => {
+                if refs.iter().any(|p| p.embedded.is_some()) {
+                    buffers.insert(*path, bin);
+                }
                 for picture in refs {
                     if !assets.contains_key(picture.path.as_str()) {
                         let message = format!("model names missing PNG `{}`", picture.path);
@@ -532,13 +529,28 @@ pub fn bake(inputs: &Inputs, memo: &Memo, seeds: Seeds) -> Result<Baked, Vec<Ref
     let mut extra_variants: Vec<catalogue::Variant> = Vec::new();
     let mut extra_records: Vec<(u64, Rc<[u8]>)> = Vec::new();
     for picture in &images {
-        let png_bytes = assets[picture.path.as_str()].1;
+        let bytes = if let Some(image) = picture.embedded {
+            &buffers[picture.path.as_str()][image.offset..image.offset + image.length]
+        } else {
+            let bytes = assets[picture.path.as_str()].1;
+            if !bytes.starts_with(&png::SIGNATURE) {
+                let fault = Fault::new(
+                    "A-model-picture",
+                    "expected a PNG file at the image URI".into(),
+                    "export a PNG beside the model or embed the picture in a buffer view",
+                );
+                refused.push(fault.at(at(&picture.path), 0));
+                continue;
+            }
+            bytes
+        };
         let mut rgba_chain: Option<(u32, Vec<u8>)> = None;
         let mut made_variants: Vec<(exact_game_asset::model_picture::Encoding, Made)> =
             Vec::with_capacity(picture_encodings.len());
         let mut failed = false;
         for &enc in &picture_encodings {
             let sidecar_name = match enc {
+                _ if picture.embedded.is_some() => None,
                 exact_game_asset::model_picture::Encoding::Rgba8 => None,
                 exact_game_asset::model_picture::Encoding::Astc4x4 => {
                     Some(format!("{}.astc4x4.ktx2", picture.path))
@@ -553,7 +565,7 @@ pub fn bake(inputs: &Inputs, memo: &Memo, seeds: Seeds) -> Result<Baked, Vec<Ref
             let ktx2 = sidecar_name
                 .as_deref()
                 .and_then(|name| file(name).map(|b| (name, b)));
-            let src_bytes = ktx2.map_or(png_bytes, |(_, b)| b);
+            let src_bytes = ktx2.map_or(bytes, |(_, b)| b);
             let mut key = Hasher::new();
             key.bytes(b"model-picture-2");
             key.bytes(&[enc as u8]);
@@ -562,12 +574,16 @@ pub fn bake(inputs: &Inputs, memo: &Memo, seeds: Seeds) -> Result<Baked, Vec<Ref
             key.bytes(src_bytes);
             let key = key.finish();
             work.hashed += 1;
-            let cached = memo.0.get(&key).filter(|m| {
-                !seeds.has(Seed::DecodeAll)
-                    && hash(&m.record) == m.digest
-                    && exact_game_asset::model_picture::Mips::read(&m.record)
-                        .is_ok_and(|r| r.encoding == enc && r.srgb == picture.srgb)
-            });
+            let cached = memo_out
+                .0
+                .get(&key)
+                .or_else(|| memo.0.get(&key))
+                .filter(|m| {
+                    !seeds.has(Seed::DecodeAll)
+                        && hash(&m.record) == m.digest
+                        && exact_game_asset::model_picture::Mips::read(&m.record)
+                            .is_ok_and(|r| r.encoding == enc && r.srgb == picture.srgb)
+                });
             let made = match cached {
                 Some(m) => m.clone(),
                 None => {
@@ -578,13 +594,14 @@ pub fn bake(inputs: &Inputs, memo: &Memo, seeds: Seeds) -> Result<Baked, Vec<Ref
                     } else {
                         if rgba_chain.is_none() {
                             work.decoded += 1;
-                            match crate::model_picture::build_rgba_chain(
-                                png_bytes,
-                                picture.srgb,
-                                seeds,
-                            ) {
+                            match crate::model_picture::build_rgba_chain(bytes, picture.srgb, seeds)
+                            {
                                 Ok(chain) => rgba_chain = Some(chain),
-                                Err(f) => {
+                                Err(mut f) => {
+                                    if let Some(image) = picture.embedded {
+                                        f.message =
+                                            format!("images[{}]: {}", image.index, f.message);
+                                    }
                                     refused.push(f.at(at(&picture.path), 0));
                                     failed = true;
                                     break;
