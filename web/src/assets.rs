@@ -719,12 +719,14 @@ fn analyze_flow_range(
     returned
 }
 
+type ActionStores = OnceLock<BTreeMap<Output, AssetFlow>>;
+
 #[derive(Default)]
 pub(crate) struct SourceIndex {
     writers: BTreeMap<Output, Vec<u32>>,
     // Different image and colour bindings can read the same action. Only
     // the field selection and the caller depend on the binding.
-    stores: Vec<OnceLock<BTreeMap<Output, AssetFlow>>>,
+    stores: OnceLock<Box<[ActionStores]>>,
     handlers: BTreeMap<ActionsId, Vec<(NodesId, HandlersId)>>,
     slots: BTreeMap<ActionsId, Vec<(ComponentUsesId, usize, ComponentUseActionsId)>>,
     uses: BTreeMap<exact_plan::ComponentDefsId, Vec<ComponentUsesId>>,
@@ -735,7 +737,6 @@ impl SourceIndex {
         #[cfg(test)]
         crate::census::record_visit(&plan.facts.publication_work.asset_indexes);
         let mut index = Self::default();
-        index.stores.resize_with(plan.actions.len(), OnceLock::new);
         for (aid, action) in plan.actions.iter().enumerate() {
             let mut record = |output| index.writers.entry(output).or_default().push(aid as u32);
             for w in action.writes.iter() {
@@ -952,7 +953,11 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
             .into_iter()
             .flatten()
             .filter_map(|&aid| {
-                let stores = self.sources.stores[aid as usize].get_or_init(|| {
+                let actions = self
+                    .sources
+                    .stores
+                    .get_or_init(|| (0..plan.actions.len()).map(|_| OnceLock::new()).collect());
+                let stores = actions[aid as usize].get_or_init(|| {
                     #[cfg(test)]
                     crate::census::record_visit(&plan.facts.publication_work.asset_writers);
                     analyze_flow(plan, plan.actions[aid as usize].body)
