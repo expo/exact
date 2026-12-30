@@ -118,8 +118,15 @@ impl<'a> ResourceRows<'a> {
         self.rows.get(index)?.held.active.map(|cap| cap.ticket())
     }
 
+    /// Whether an iterator of the actor is open for this resource or for one of its members.
     pub fn is_actor_read(&self, index: usize) -> bool {
-        matches!(self.rows[index].sample.get(), SampleKind::Actor(_))
+        let row = &self.rows[index];
+        matches!(row.sample.get(), SampleKind::Actor(_))
+            || row.family().is_some_and(|family| family.live.streams())
+    }
+
+    pub fn is_family(&self, index: usize) -> bool {
+        self.rows[index].family().is_some()
     }
 
     pub fn actor_reads(&self) -> impl Iterator<Item = usize> + '_ {
@@ -183,8 +190,10 @@ impl dyn Book {
 
     /// Only the actor knows at call time whether the result is an iterator.
     pub fn open_actor_read(&mut self, cap: Capability) -> bool {
-        let Some(Target::Resource(index)) = self.target(cap) else {
-            return false;
+        let index = match self.target(cap) {
+            Some(Target::Resource(index)) => index,
+            Some(Target::Member { family, id }) => return self.open_member_read(family, id, cap),
+            _ => return false,
         };
         let row = &self.resources().rows[index];
         if row.held.active != Some(cap)
@@ -200,6 +209,18 @@ impl dyn Book {
     /// Zero until the current lease has committed its first sample.
     pub fn stream_sequence(&self, index: usize) -> Option<u64> {
         self.resources().rows.get(index)?.stream::<true>()
+    }
+
+    /// [`Self::stream_sequence`] of the resource or the member that `cap` belongs to.
+    pub fn sample_sequence(&self, cap: Capability) -> Option<u64> {
+        match self.target(cap)? {
+            Target::Resource(index) => self.stream_sequence(index),
+            Target::Member { family, id } => {
+                let family = self.resources().rows.get(family)?.family()?;
+                family.live.stream(id, cap)
+            }
+            Target::Mutation { .. } => None,
+        }
     }
 
     /// A sample can close its own gate or replace its own arguments during settlement.
@@ -917,6 +938,13 @@ book! {
         value.ok_or_else(|| self.body_failure(plan, target, body))
     }
 
+    fn open_member_read(&mut self, family: usize, id: usize, cap: Capability) -> bool {
+        MEMBERS
+            && self.resources[family]
+                .family_mut()
+                .is_some_and(|family| family.live.open_stream(id, cap))
+    }
+
     fn member_answer(
         &self,
         family: usize,
@@ -1069,9 +1097,14 @@ book! {
                 if CALLS { row.reset_stream(); }
                 row.held.active = None;
             }
-            Target::Member { .. } => {
+            Target::Member { family, id } => {
                 if let Some(cause) = refused {
                     self.pending_failures.push((target, 0, cause));
+                } else if outcome.is_ok() {
+                    // A failed read ends its iterator as its reply lands.
+                    if let Some(family) = self.resources[family].family_mut() {
+                        family.live.end_stream(id, cap);
+                    }
                 }
             }
             Target::Mutation { index, .. } => {

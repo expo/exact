@@ -435,7 +435,11 @@ class ScreenController: WindowScreen {
     return CGRect(x: area.minX, y: area.minY + h * CGFloat(index), width: area.width, height: h)
   }
   func open(_ location: String) {
-    if deferIntentURL(self, location) { return }
+    // An address can arrive after the scene connects and before its first layout.
+    if sessions.isEmpty {
+      (self.location, restorationActivity, rootedLaunch) = (location, nil, false)
+      return
+    }
     sessions.forEach { $0.open(location) }
     handled(location)
   }
@@ -601,9 +605,6 @@ class ScreenController: WindowScreen {
     #endif
   }
 #endif
-
-@inline(__always)
-private func deferIntentURL<T: UIViewController>(_: T, _: String) -> Bool { false }
 
 @inline(__always)
 private func adoptPendingSession<T: UIResponder>(_: T?, _: @autoclosure () -> CGRect)

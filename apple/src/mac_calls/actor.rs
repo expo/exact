@@ -367,7 +367,12 @@ impl Actor {
         // After everything that can retire the actor, which closes its sockets.
         for (id, request) in self.vm.take_sockets() {
             #[cfg(any(exact_app_socket, test))]
-            if self.sockets.ask(id, &request, &self.requests) {
+            if self.sockets.ask(id, &request, || {
+                let requests = self.requests.clone();
+                move |event| {
+                    let _ = requests.send(super::Request::Socket(id, event));
+                }
+            }) {
                 continue;
             }
             if let SocketRequest::Open { .. } = request {

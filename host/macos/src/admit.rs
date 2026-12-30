@@ -578,6 +578,12 @@ pub(super) fn plan_refusals(
             }
         }
     }
+    if is_origin && exact_core_plan::confirms_leave(plan) {
+        out.push(keyed(
+            "prop.confirmLeave",
+            "`-exact-confirm-leave` needs a standalone Mac app. Keep the pending move in root state and apply it on Discard.",
+        ));
+    }
     if is_origin && crate::select::uses_page_zoom(plan) {
         out.push(keyed(
             format!("command.{}", exact_core_plan::PAGE_ZOOM_COMMAND),
