@@ -122,3 +122,13 @@ fn default_toolbar() {
     fs::write(dir.join("app.contract"), include_str!("decks.contract")).unwrap();
     exercise(dir, "Decks", include_str!("Decks.swift"));
 }
+
+#[test]
+#[ignore = "compares a split route with a system sidebar in two Mac windows"]
+fn sidebar_window() {
+    exercise(
+        "tests/panes/sidebar",
+        "Study",
+        include_str!("Sidebar.swift"),
+    );
+}

@@ -200,17 +200,29 @@ pub struct Tools<'a> {
 /// Host-specific operations see only the staged bundle. No partial product replaces a good build.
 pub fn assemble(
     req: &StampRequest<'_>,
+    on_step: impl FnMut(StepEvent),
+    tools: Tools<'_>,
+) -> Result<StampResult, StampError> {
+    assemble_for_launch(req, on_step, tools, None)
+}
+
+/// Only the phone launcher supplies pairing data. A receipt records its file by
+/// name and size, and the host pack never holds it.
+pub fn assemble_for_launch(
+    req: &StampRequest<'_>,
     mut on_step: impl FnMut(StepEvent),
     tools: Tools<'_>,
+    pairing: Option<&[u8]>,
 ) -> Result<StampResult, StampError> {
     let mut steps = Vec::with_capacity(4);
 
     let finish = start_step(&mut steps, &mut on_step, "verify-host");
-    let mut verified = HostPackManifest::load_and_verify(
+    let mut verified = HostPackManifest::verify_for_launch(
         req.host_pack_dir,
         req.expected_commit,
         req.allow_unpinned_host_pack,
         req.sdk,
+        pairing.is_some(),
     )?;
     finish(
         BuildStatus::Reused,
@@ -389,6 +401,16 @@ pub fn assemble(
     plist_opts.app_fonts = crate::plist::collect_bundled_fonts(req.app_dir, &compiled.plan);
 
     let write = |name: &str, bytes: &[u8]| write_file_mode(&bundle_path.join(name), bytes, false);
+    if let Some(pairing) = pairing {
+        if plist_opts.multiple_scenes || link.is_some() {
+            return Err(StampError::new("stamp.not-stampable",
+                "For phone saves use one window and a Contract app that runs on the device template."));
+        }
+        plist_opts.local_network_usage.get_or_insert_with(|| {
+            "Connect to your Mac to display saved changes during development.".into()
+        });
+        write("ExactPhone.json", pairing)?;
+    }
     write("Info.plist", render_info_plist(&plist_opts).as_bytes())?;
     write(
         "PrivacyInfo.xcprivacy",

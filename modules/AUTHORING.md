@@ -7486,7 +7486,20 @@ transport. This includes the installed `local/speech` provider.
 
 To ring a stopped app, add [`@exact/calls`](packages/calls/README.md).
 It uses `app.launch` and `device.calls-push` to register with PushKit before
-the first window opens. Keep `device.calls` on the transport.
+the first window opens. Keep `device.calls` on the transport. Follow the
+[call events example](packages/calls/README.md) to run a transport operation
+on Answer or Decline while the phone is locked. Call the Swift module
+directly from a Contract action. It must work without a window or a user
+gesture. The app’s TypeScript, Rust queries and Contract HTTP requests
+need a scene. Apps with local or account collections and Canvas apps
+queue events until the first scene opens. Request microphone access
+beforehand.
+
+To follow CallKit audio activation, import `ExactCalls` and `AVFAudio` in
+the transport's iOS source and conform its `ExactModule` subclass to
+`ExactCallAudio`. Implement `func callAudio(_ session: AVAudioSession,
+active: Bool)` on the main actor. Forward the session and flag to the
+media engine. CallKit controls activation, so leave `setActive` to it.
 
 ### Continue audio playback on iOS
 

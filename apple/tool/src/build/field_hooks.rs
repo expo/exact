@@ -106,6 +106,8 @@ impl SwiftHooks {
         self.keyboard_context = self.field && enabled(selection::keyboard_context);
         config.uikit.keyboard_context = self.keyboard_context;
         config.uikit.keyboard_accessory = textarea && enabled(selection::keyboard_accessory);
+        config.uikit.inline_cancel = self.field && enabled(selection::inline_cancel);
+        sources.swift(config.uikit.inline_cancel, "search/InlineSearch");
         config.uikit.number_field = self.field && enabled(selection::number_field);
         sources.swift(
             config.uikit.keyboard_accessory,
@@ -175,6 +177,42 @@ fn field_sources(
         &mut sources,
     );
     (config, sources, hooks)
+}
+
+#[test]
+fn inline_search_links_cancel_only_for_a_handler_or_reload() {
+    let header = contract::compile(include_str!(
+        "../../tests/navigation/header_search.contract"
+    ))
+    .unwrap();
+    assert!(!selection::inline_cancel(&header));
+    for (attribute, reloadable, expected) in [
+        ("", false, false),
+        ("cancel=clear", false, true),
+        ("", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state query = ""
+  action clear:
+    query = ""
+  view:
+    scroll height=300:
+      column:
+        input type="search" bind=query {attribute} aria-label="Find a word"
+        text query
+"#
+        ))
+        .unwrap();
+        let (config, sources, _) = field_sources(&plan, false, reloadable);
+        assert_eq!(config.uikit.inline_cancel, expected);
+        assert_eq!(
+            sources
+                .iter()
+                .any(|path| path.ends_with("InlineSearch.swift")),
+            expected
+        );
+    }
 }
 
 #[test]

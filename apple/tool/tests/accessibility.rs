@@ -489,12 +489,37 @@ fn rotor_follows_current_rows() -> Result<()> {
 }
 
 #[test]
+#[ignore = "searches beyond the mounted list window on a simulator"]
+fn rotor_seeks_without_scroll_handlers() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("a-rotor-quiet")?,
+        serde_json::json!([{"overscan":true,"distant":true,"tail":true,"previous":true,"clamped":true}])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "searches beyond the mounted list window on a simulator"]
+fn rotor_seeks_unmounted_rows() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("a-rotor-window")?,
+        serde_json::json!([
+            {"next":"C","previous":"B","state":"Presses 0 picked none count 2000"},
+            {"previousWon":true,"superseded":true},
+            {"moved":true,"cancelled":true},
+            {"removed":true,"state":"Presses 0 picked none count 1999"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "searches from a pushed page and a presented sheet on a simulator"]
 fn rotor_follows_the_presentation() -> Result<()> {
     assert_eq!(
         accessibility_steps("a-rotor-pages")?,
         serde_json::json!([
-            {"name":"Page","next":true,"previous":true},
+            {"name":"\nPage %","next":true,"previous":true},
             {"name":"Sheet","next":true,"previous":true},
         ])
     );
