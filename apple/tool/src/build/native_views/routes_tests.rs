@@ -30,6 +30,7 @@ fn a_development_host_reads_its_routes_from_the_bundle() {
     assert_eq!(packages(true).route_source(true, None).unwrap(), {
         let mut mac = mapper(&packages(true).routes, &BTreeSet::new(), false);
         mac.push_str(MAC);
+        mac.push_str(MAC_PROTOCOL);
         mac.push_str(PROTOCOL_ROUTE);
         mac
     });
@@ -111,6 +112,7 @@ fn widget_links_keep_the_path_and_other_handlers_keep_their_template() {
     ));
     let swift = app.route_source(true, None).unwrap();
     let (mapper, open) = swift.split_once(MAC).unwrap();
+    let open = open.strip_prefix(MAC_PROTOCOL).unwrap();
     let checks = r#"
 precondition(macOpenRoute(URL(string: "exact3:///books/a%20b?q=1#p")!) == "/books/a%20b?q=1#p")
 precondition(macOpenRoute(URL(string: "EXACT3:///streak")!) == "/streak")

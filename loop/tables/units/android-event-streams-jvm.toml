@@ -12,6 +12,7 @@ paths = [
     "android/hybrid/tests/jvm_regressions.rs",
     "android/hybrid/tests/jvm/full_host.rs",
     "android/hybrid/tests/jvm/host_classes.rs",
+    "android/hybrid/tests/jvm/plain_classes.rs",
 ]
 
 reason = "Reads servers in the test process through the Android reader of declared streams, and refuses each seeded reader (LLP 1016.000 D12)."
