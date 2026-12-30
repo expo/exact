@@ -304,6 +304,33 @@ fn a_style_selection_calls_the_derives_that_it_reads() {
     assert!(selection.contains(r#"reads:["count"]"#), "{selection}");
 }
 
+/// Both styles give the same opacity, so only the selection reads `other`.
+#[test]
+fn a_page_defines_the_derives_that_only_a_style_selection_reads() {
+    let (_temp, request) = fixture(
+        r#"style On:
+  opacity=0.5
+style Off:
+  opacity=0.5
+component App:
+  state count = 1
+  derive shown = count > 5
+  derive other = count > 3
+  action more:
+    count = count + 1
+  view:
+    column:
+      button "More" press=more
+      text `${shown}` class=(other ? On : Off)
+"#,
+    );
+    let result = build(&request);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(html.contains("winner:(d1('')?0:1)"), "{html}");
+    assert!(html.contains("function d1("), "{html}");
+}
+
 #[test]
 fn consulted_inputs_skip_absent_watches_and_refuse_outside_app() {
     let temp = tempfile::tempdir().unwrap();

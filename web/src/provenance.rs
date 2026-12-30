@@ -519,8 +519,8 @@ pub(crate) fn selection_expression(
     } else {
         projected.facts.app_module = page.facts.app_module.clone();
     }
-    // The program is the page's plan with the selections after it, so a derive has the same id in
-    // both, and a selection can call the function that the page has for it.
+    // Both plans start from the compiled plan's derives, and the page's own come after them. A
+    // selection can therefore call the page's function for a derive by the same id.
     projected
         .facts
         .derive_cache
