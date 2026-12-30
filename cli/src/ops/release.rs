@@ -1309,6 +1309,7 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
         "statuses",
         "regions",
         "head_policies",
+        "permissions_policy",
         "reader_policies",
         "reader_worker",
         "local_workers",

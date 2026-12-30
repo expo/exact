@@ -1329,6 +1329,12 @@ impl Emitter<'_> {
             Stmt::Send { source, span, .. } if source == exact_plan::SHARE_SEND => {
                 return Err(refuse("the outcome of a share is outside the model", *span))
             }
+            Stmt::Send { source, span, .. } if source == exact_plan::PERMISSION_SEND => {
+                return Err(refuse(
+                    "the answer to a permission is outside the model",
+                    *span,
+                ))
+            }
             Stmt::Send {
                 target,
                 source,

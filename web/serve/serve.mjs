@@ -156,6 +156,7 @@ export async function serveStatic(dist, req, res, _listener = null, compression 
     'cache-control': status === 200 ? webCacheControl(found, body, digest) : 'no-store',
     ...(status === 200 ? { etag: `"${digest}${encoding ? `-${encoding}` : ''}"` } : {}),
     ...(found.policy ? { 'content-security-policy': found.policy } : {}),
+    ...(found.permissions ? { 'permissions-policy': found.permissions } : {}),
     ...(vary ? { vary } : {}),
     ...(encoding ? { 'content-encoding': encoding } : {}),
   };
