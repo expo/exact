@@ -659,7 +659,7 @@ preview "Dark" (scheme="dark"):
 
 An `assert` runs when the file compiles. A false top-level assertion fails with `assert-failed`, a false `expect` in a component scenario fails with `assert-state-failed`, and a type mismatch fails with `type-assert-mismatch`. `===` is valid only in `assert` and scenario `expect` lines. `assert Component(…)` names an uppercase component with `prop=expr` arguments (no positional arguments), and `do action` can omit `()`.
 
-A `preview` shows one root node. An optional `provide:` block supplies values to that node. The options are `width`, `height` and `text-scale` (positive numbers), `scheme` (`"light"` or `"dark"`), `reduced-motion` (a boolean) and `now` (milliseconds since the epoch). Run `contract previews app.contract --verify` to check the preview. It reports unknown options as `preview-unknown-option`.
+A `preview` shows one root node. An optional `provide:` block supplies values to that node. The options are `width`, `height` and `text-scale` (positive numbers), `scheme` (`"light"` or `"dark"`), `reduced-motion` (a boolean) and `now` (milliseconds since the epoch). On [macOS](platforms/macos.md), `setup="words/threeWords"` seeds a private folder for Swift providers. Run `contract previews app.contract --verify` to check the preview. It reports unknown options as `preview-unknown-option`.
 
 ## Components and actions
 
@@ -1439,15 +1439,17 @@ component App:
   view:
     column:
       text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl"
-      text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl" align-self="flex-start"
+      text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl" user-select="text" align-self="flex-start"
       text "Font size"
 ```
 
 Each column of text is 130 px tall. The first block stretches to the width of its parent. With `align-self="flex-start"`, the second takes only the width of its columns. Without `height`, the available height can limit the line length. Use `max-height` to set a limit even when the parent grows with its contents.
 
-Switch with `writing-mode=(vertical ? "vertical-rl" : "horizontal-tb")`. The default is `horizontal-tb`. On the web and macOS, add `user-select="text"` to the block to select across columns. Copy keeps the original reading order. On macOS, `selectionchange` reports UTF-16 offsets into the string and rectangles in the window. Changing direction keeps the selected range. Switching back to horizontal text wraps the lines at the block’s width.
+Switch with `writing-mode=(vertical ? "vertical-rl" : "horizontal-tb")`. The default is `horizontal-tb`. Add `user-select="text"` to the block to select across columns. On iPhone and iPad, touch and hold a word, then drag the handle down and into the next column on the left. Copy keeps the original reading order.
 
-On iPhone and iPad, vertical text supports display only. Omit `user-select="text"` on the block, its runs and its ancestors. On macOS, keep it off the runs and ancestors. On both platforms, omit `text-decoration` throughout the vertical paragraph and its ancestors. On other native hosts and in terminal entries, omit `writing-mode`.
+On iOS and macOS, `selectionchange` reports UTF-16 offsets and rectangles in window coordinates. Changing direction keeps the selected range. On iOS, a direction change alone sends no new event. The rectangles describe the layout when the selection changed. Switching back to horizontal text wraps the lines at the block’s width. Keep `user-select="text"` off runs and ancestors, and omit `text-decoration` on all three. If an older iOS host pack refuses selection, update the pack or build from source. On other native hosts and in terminal entries, omit `writing-mode`.
+
+On iOS, a horizontal selectable paragraph ignores its own padding. To keep the same padding in both directions, put it on the surrounding box.
 
 On the vertical `text` itself, use physical sides such as `padding-top` and `margin-right`. Exact refuses `padding-inline`, `margin-inline`, their `-start` and `-end` sides, `padding-block` and `margin-block` there. Keep Markdown and inline images outside the preview. Leave `text-overflow`, `line-clamp` and `text-box-trim` at their defaults. Set `hyphens="auto"` and `text-wrap="balance"` only on a surrounding box if you want the preview to inherit them. Put `columns`, `column-count` or `column-width` on a surrounding box so each vertical line can use the full height.
 
@@ -1829,7 +1831,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `selectionchange` | A text field | | `InputEvent` | Web, iOS, macOS |
 | `selectionchange` | A plain text `input` or `textarea` | | `TextRange`, in place of the `InputEvent` | Web, iOS, macOS |
 | `press` | A button with `-exact-menu="selection"` or `"selection only"` | | `MouseEvent` or [`TextRange`](#replace-a-range-later) | iOS, macOS |
-| `selectionchange` | A `text`. On macOS, Android and Linux it also needs `user-select="text"` | | `Selection` | Web, macOS, Android, Linux |
+| `selectionchange` | A `text`. On iOS, macOS, Android and Linux it also needs `user-select="text"` | | `Selection` | Web, iOS, macOS, Android, Linux |
 | `selectionchange` | A [preview column with `data-markdown-source`](../../@main/web/DATA.md#quote-across-a-markdown-preview) | | `Selection` | Web |
 | `atompress` | [Text or a field with `atoms`](#press-a-pill) | | `AtomEvent` | [Web](../../@main/web/DATA.md#open-something-from-a-label-in-a-message), iOS, macOS, Android (`text`) |
 
@@ -2084,7 +2086,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `close`, `cancel` | `dialog` | | | All five |
-| `close` | `iframe` | | | macOS, Windows and Linux with a local document, `sandbox="allow-scripts"` and a `message` handler. |
+| `close` | `iframe` | | | macOS, Windows and Linux with a local document, `sandbox="allow-scripts"` and a `message` handler. Windows and Linux also with `navigate` in place of `message`. |
 | `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS |
 | `toggle` | A `details` with `open` | | `ToggleEvent` | All five, Windows |
 | `toggle` | An `input type="search"` in a [route's `header`](navigation.md#put-controls-beside-the-search-field) | | `ToggleEvent` | iOS |
@@ -2121,7 +2123,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `message` | `canvas`, `iframe` | `data: string` | | Web, iOS, macOS, Android, Linux and Windows raise it on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. macOS and Android accept it on a bare `canvas`. Web, iOS and Linux accept it on a `canvas` with a drawing module or a game. A macOS, Windows or Linux `iframe` needs local HTML or `data:text/html` with `sandbox="allow-scripts"`. A web `iframe` needs `allow-scripts allow-same-origin` and a configured `web_previews` origin. An Android `iframe` needs [`messageOrigins`](#take-messages-from-a-web-page), and its action takes a `FrameMessage`. |
-| `navigate` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page or, with `sandbox=""`, a document of the app. iOS and macOS with `sandbox=""` |
+| `navigate` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page or a document of the app. iOS and macOS with `sandbox=""` |
 | `currententrychange`, `navigatesuccess` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page |
 | `navigateerror` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page. macOS with `sandbox=""` |
 | `newwindow` | `iframe` | | `FrameNewWindow` | Android, with a [`partition`](#open-a-link-in-a-new-tab) |
@@ -2208,7 +2210,19 @@ No external page loads in the frame, so there is no server redirect to report. U
 
 Android reads the decision before it shows the message, so it refuses a conditional veto, and a message without a veto follows its links. On Windows and Linux, a message with `navigate=` stays with or without `preventDefault()`, and its source can also be an HTML file of the app. Without `navigate=`, its links open in the browser on Linux and do nothing on Windows.
 
-`exact check` refuses `preventDefault()` in this action on a web page and on a document with `sandbox="allow-scripts"`. Android reports the links of such a document and follows them. The other platforms refuse `navigate=` on it. On the web, the parent cannot observe a cross-origin frame’s redirects. `exact check web` refuses `navigate=` on an iframe.
+On Windows and Linux, a document that runs scripts can do the same, such as a chapter that turns its own pages. It stays, and its action gets each link that the person presses. Its `message` handler is optional.
+
+```contract
+component App
+  action follow(e: FrameNavigation)
+    openURL(e.destination)
+  view
+    iframe src="data:text/html,<p id='page'>Page 1</p><button onclick='page.textContent=`Page 2`'>Turn</button> <a href='https://example.com/'>Notes</a>" sandbox="allow-scripts" height=200 navigate=follow
+```
+
+A script cannot open the browser by itself. If it presses a link, sends a form or sets `location` while the person does nothing, the document stays and the app hears nothing. As with [`window.open`](https://developer.mozilla.org/en-US/docs/Web/Security/User_activation) in a browser, a script can use the person’s press: a link that it presses while it answers a click, or shortly after, is reported too. On Windows, the same can hold for a new window or a change of `location`. Check `e.destination` before you open it if you did not write the document.
+
+Android reports the links of a document with `sandbox="allow-scripts"` and follows them. iOS and macOS refuse `navigate=` on it. `exact check android` refuses `preventDefault()` in the action of such a document, and every platform refuses it for a web page. On the web, the parent cannot observe a cross-origin frame’s redirects. `exact check web` refuses `navigate=` on an iframe.
 
 #### Give a tab its own storage
 
@@ -2788,7 +2802,7 @@ one press opens one picker:
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `openURL(url)` | Opens an address in the browser or another app. | Web, iOS, macOS, Android, Windows, Linux [in an app with an `iframe`](platforms/linux.md#show-a-page-in-an-iframe) |
+| `openURL(url)` | Opens an address in the browser or another app. | Web, iOS, macOS, Android, Windows, Linux [in most apps](platforms/linux.md#show-a-page-in-an-iframe) |
 | `canOpenURL(url, id)` | Checks a scheme in `open_url.schemes` without opening the URL. The named element’s `change` receives `"available"` or `"unavailable"`. | Standalone iOS and macOS |
 | `openURL(url, id)` | Opens the URL. The named element’s `change` receives `"opened"` if the system accepted the handoff or `"failed"` otherwise. | Standalone iOS and macOS |
 | `share(title=, text=, html=, url=, files=, preview=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. `preview="#id"` shows that element in the sheet and does not send it, on iOS and macOS only. | Web, iOS, macOS, Android. The web and Android share `text` without `html`. In `files`, iOS, macOS and Android accept `"#id"` pictures of visible elements. Standalone iOS and macOS apps also accept [app files with a read grant](../../@main/modules/BUILTINS.md#open-a-link-and-share). The web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file). |
@@ -2817,7 +2831,7 @@ one press opens one picker:
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `postMessage(text, target)` | Sends text to a `canvas` by surface name or an `iframe` by element `id`. | Android and macOS accept a `canvas`. macOS, Windows and Linux accept an `iframe` with a local HTML file or `data:text/html`, `sandbox="allow-scripts"` and a `message` handler. An `iframe` on macOS shows only the app's own documents, so there is no origin to check. iOS refuses `postMessage` to an `iframe` because the document runs no scripts. Web, iOS and Linux accept a game surface declared in `worlds`. Web, iOS, Linux and Windows also accept a canvas declared in [`surfaces`](../../@main/contract/reference/docs/recipes/gpu-module.md). |
+| `postMessage(text, target)` | Sends text to a `canvas` by surface name or an `iframe` by element `id`. | Android and macOS accept a `canvas`. macOS, Windows and Linux accept an `iframe` with a local HTML file or `data:text/html`, `sandbox="allow-scripts"` and a `message` handler. On Windows and Linux, a `navigate` handler can take the place of `message`. An `iframe` on macOS shows only the app's own documents, so there is no origin to check. iOS refuses `postMessage` to an `iframe` because the document runs no scripts. Web, iOS and Linux accept a game surface declared in `worlds`. Web, iOS, Linux and Windows also accept a canvas declared in [`surfaces`](../../@main/contract/reference/docs/recipes/gpu-module.md). |
 | `sendGameMessage(surface, topic, payload[, reply])` | Sends a message to a game (`surface` and nonempty `topic` are string literals). | Web, in an app that [mounts a game](../../@main/web/GAME-INPUT.md) |
 | `reload(id[, ignoreCache=])` | Loads an `iframe` again. | Windows and Linux. iOS and macOS with a local HTML file or `data:text/html`. Android takes `reload(id)` only. |
 | `replyMessage(id, text)` | Answers a [`FrameMessage`](#take-messages-from-a-web-page) by its `id`. | Android |

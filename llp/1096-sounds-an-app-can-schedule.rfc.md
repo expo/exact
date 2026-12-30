@@ -209,6 +209,18 @@ that lets other sound continue at a lower volume, because its `audio`
 holds the focus too. Android itself lowers the volume when another app
 allows that.
 
+## D10. Tests
+
+`expect sound has|missing "src"` reads a record of the sounds since launch or the last `reload`,
+which a test session keeps without a player. The record takes the operations that a player would
+take, from the same voice table and at the end of each turn, so limits, groups and glides need no
+second rule and a timer's sound gets the time of its timer.
+
+The end of a sound is known when it is scheduled, and a later command moves it. The step refuses
+a path that the app does not declare, because `missing` would always hold for it. A sound beyond
+the limits is dropped as a player drops it. Beside a `sequence` it fails the turn, since the
+sequence would then lose a beat unnoticed.
+
 ## D11. Commit
 
 Only committed commands reach the table, in statement order. The
