@@ -254,6 +254,10 @@ pub trait Carries: Engine {
     /// Deliver what the partition's writer answered since the last wake; nothing for an
     /// engine with no origin collection.
     fn collected(&mut self) {}
+    /// Whether the partition's writer still has to answer posted work.
+    fn collection_waits(&self) -> bool {
+        false
+    }
     /// A verification fork has no session loop to pump its private writer.
     fn settle_collection(&mut self) -> Result<(), String> {
         Ok(())

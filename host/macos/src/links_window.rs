@@ -217,6 +217,8 @@ struct MacPickerFocus {
 "#];
             selected.archive_plan.switch_control => ["  _ = macSwitchSize\n"];
             selected.sized_field => ["  _ = macFieldSamples\n"];
+            selected.sized_switch => ["  _ = macSizedSwitchSamples\n"];
+            selected.sized_checkbox => ["  _ = macCheckboxSamples\n"];
             selected.sized_select => ["  _ = macSelectSamples\n"];
             selected.sized_button => ["  _ = macButtonSamples\n"];
             selected.field => ["  _ = macFieldBorder\n"];

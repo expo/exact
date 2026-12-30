@@ -1256,7 +1256,7 @@ fn a_self_moving_inset_warns_on_the_refused_turn() {
     main width="100%" height="100%" position="relative" viewport-fit="cover":
       button "Show" testId="show" press=show
       if visible:
-        view position="absolute" top="var(--exact-safe-area-inset-top)" width=80 height=40
+        view position="relative" top="var(--exact-safe-area-inset-top)" width=80 height=40
 "#,
     )
     .unwrap()

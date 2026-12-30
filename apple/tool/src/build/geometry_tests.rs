@@ -761,6 +761,52 @@ component App
     }
 }
 
+/// A page that reports its controller needs a document as large as the window. In a smaller
+/// document the bars would take their height from the page twice.
+#[test]
+fn a_loaded_plan_gives_the_document_and_its_pages_one_viewport() {
+    let tabs = r#"
+routes nav:
+  tab one "/"
+  tab two "/two"
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back":
+      header:
+        text "One"
+      row role="tablist":
+        for tab in ["one", "two"] key=tab:
+          button role="tab" aria-selected=(nav.tab == tab) press=pick(tab):
+            image "symbol:book"
+            text tab
+"#;
+    let searched = tabs.replace(
+        "text \"One\"",
+        "input type=\"search\" aria-label=\"Search\"",
+    );
+    let favorites = include_str!("../../../../apps/duo-lab/favorites.contract");
+    for (source, enabled) in [(tabs, false), (&*searched, true), (favorites, true)] {
+        let plan = contract::compile(source).unwrap();
+        let mut owner = owner_policy(&plan);
+        assert_eq!(owner.enabled, enabled, "{source}");
+        owner.reloadable = true;
+        let mut out = String::new();
+        crate::build::swift_hooks::SwiftHooks {
+            owner,
+            window_host: true,
+            ..Default::default()
+        }
+        .emit(&mut out);
+        assert_eq!(
+            out.contains("route != 0 && usesLoadedOwners(view)"),
+            !enabled
+        );
+        assert_eq!(out.contains("(routes.insets.controller && ("), !enabled);
+    }
+}
+
 #[test]
 fn only_navigation_hierarchy_readers_observe_stack_insets() {
     for (window, chain, live, observes) in [

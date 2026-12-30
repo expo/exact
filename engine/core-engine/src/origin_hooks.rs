@@ -981,7 +981,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Why an app-call reply to `ticket` was refused when its payload failed type checks.
     pub fn call_refusal(&self, ticket: Ticket) -> Option<&str> {
-        self.calls.refusals.get(&ticket).map(String::as_str)
+        self.calls
+            .replies
+            .as_ref()?
+            .refusals
+            .get(&ticket)
+            .map(String::as_str)
     }
 
     /// Take the app-call ticket lookup counter (and arm the history-scan seed if requested).
