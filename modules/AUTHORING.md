@@ -3646,8 +3646,8 @@ checks the minimum of each library, also of the ones that it names.
 
 Choose an API from 29 through 36 that the installed NDK supports.
 Write an integer without a decimal point. Apps with an embedded game
-world require exactly 33. The app targets API 36 even if an AAR names a
-different target. Omit `android:targetSdkVersion` from your module’s own
+world default to 33 and require at least 30. The app sets the target with
+`host.android.targetSdkVersion` (36 by default, or 37). An AAR cannot change it. Omit `android:targetSdkVersion` from your module’s own
 manifest fragment. Without NDK metadata, `exact check` checks the declared
 minimum against the API bounds alone.
 On Windows, restage the host pack after changing the minimum.

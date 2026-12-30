@@ -392,11 +392,16 @@ pub(crate) fn build_package() -> Result<String> {
     normalize_package(&raw)
 }
 
-pub(crate) fn hybrid_manifest(min_sdk: u32) -> String {
-    include_str!("../../hybrid/app/src/main/AndroidManifest.xml").replace(
-        r#"android:minSdkVersion="29""#,
-        &format!(r#"android:minSdkVersion="{min_sdk}""#),
-    )
+pub(crate) fn hybrid_manifest(min_sdk: u32, target: u32) -> String {
+    include_str!("../../hybrid/app/src/main/AndroidManifest.xml")
+        .replace(
+            r#"android:minSdkVersion="29""#,
+            &format!(r#"android:minSdkVersion="{min_sdk}""#),
+        )
+        .replace(
+            r#"android:targetSdkVersion="36""#,
+            &format!(r#"android:targetSdkVersion="{target}""#),
+        )
 }
 
 pub(crate) fn with_rtl(manifest: &str) -> String {
@@ -1275,7 +1280,9 @@ fn verify_folder(
         &badge,
         &expected.package,
         expected.min_sdk,
-        TARGET_SDK,
+        expected.manifest.as_ref().map_or(Ok(TARGET_SDK), |m| {
+            contract::Manifest::android_target(&m.json)
+        })?,
         activity,
     )?;
     verify::debuggable(&badge, options.expect_app_code_dev)?;
