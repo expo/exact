@@ -1,16 +1,16 @@
 use crate::{
     batch::{self, Events, Work},
-    Asked, Failure, Library, Message, Reply, Request, Services, Table, Token, Waker,
+    Activity, Asked, Failure, Library, Message, Reply, Request, Services, Table, Token, Waker,
 };
 use exact_library_abi::{Batch, Bytes};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::c_void,
-    sync::mpsc::Receiver,
+    sync::{mpsc::Receiver, Arc},
 };
 
 /// The bytes that one library may keep.
-const KEPT: usize = 256 << 20;
+const KEPT: usize = exact_library_abi::limit::KEPT;
 
 struct Call {
     /// `None` once nobody waits for the call.
@@ -40,6 +40,7 @@ pub(crate) struct Worker<S> {
     library: Library,
     services: S,
     waker: &'static Waker,
+    activity: Arc<Activity>,
     openings: u64,
     opening: Option<Opening>,
     failed: bool,
@@ -48,11 +49,17 @@ pub(crate) struct Worker<S> {
 }
 
 impl<S: Services> Worker<S> {
-    pub fn new(library: Library, services: S, waker: &'static Waker) -> Self {
+    pub fn new(
+        library: Library,
+        services: S,
+        waker: &'static Waker,
+        activity: Arc<Activity>,
+    ) -> Self {
         Self {
             library,
             services,
             waker,
+            activity,
             openings: 0,
             opening: None,
             failed: false,
@@ -61,18 +68,27 @@ impl<S: Services> Worker<S> {
     }
 
     pub fn run(mut self, inbox: &Receiver<Message>) {
+        let mut taken = 0usize;
         loop {
             let ready = |opening: &Opening| opening.again || !opening.events.is_empty();
             if !self.opening.as_ref().is_some_and(ready) {
+                if taken > 0 {
+                    self.activity.finish(taken);
+                    taken = 0;
+                }
                 let Ok(message) = inbox.recv() else { break };
+                taken += 1;
                 if !self.take(message) {
                     break;
                 }
             }
             // One message at least, so that a library with full batches still hears that it closes.
             while let Ok(message) = inbox.try_recv() {
+                taken += 1;
                 if !self.take(message) {
-                    return self.close("the session closed");
+                    self.close("the session closed");
+                    self.activity.clear();
+                    return;
                 }
                 if (self.opening.as_ref()).is_some_and(|opening| opening.events.is_full()) {
                     break;
@@ -83,6 +99,7 @@ impl<S: Services> Worker<S> {
             }
         }
         self.close("the session closed");
+        self.activity.clear();
     }
 
     fn take(&mut self, message: Message) -> bool {
@@ -103,6 +120,11 @@ impl<S: Services> Worker<S> {
                 if let Some(opening) = &mut self.opening {
                     opening.again |= opening.number == number;
                 }
+            }
+            Message::Reset(why) => {
+                self.failed = false;
+                self.ended = None;
+                self.close(&why);
             }
             Message::Close => return false,
         }
@@ -196,9 +218,13 @@ impl<S: Services> Worker<S> {
                 if !dropped.is_empty() {
                     opening.calls.retain(|id, _| !dropped.contains(id));
                     let stopped = |_: &u64, call: &mut u64| dropped.contains(call);
-                    for (request, _) in opening.requests.extract_if(.., stopped) {
+                    for (request, call) in opening.requests.extract_if(.., stopped) {
                         let opening = opening.number;
-                        self.services.stop(Token { opening, request });
+                        self.services.stop(Token {
+                            opening,
+                            request,
+                            call,
+                        });
                     }
                 }
                 if reopen {
@@ -220,9 +246,13 @@ impl<S: Services> Worker<S> {
         let Some(opening) = self.opening.take() else {
             return;
         };
-        for request in opening.requests.into_keys() {
+        for (request, call) in opening.requests {
             let opening = opening.number;
-            self.services.stop(Token { opening, request });
+            self.services.stop(Token {
+                opening,
+                request,
+                call,
+            });
         }
         self.services.close_opening(opening.number);
         // SAFETY: `app` is open, and nothing uses it after this call. What the library kept is
@@ -361,6 +391,7 @@ impl Opening {
             Token {
                 opening,
                 request: number,
+                call: id,
             },
             request,
         );
@@ -388,7 +419,13 @@ mod tests {
         let library =
             unsafe { Library::new(exact_library_notes_c(&exact_library_abi::Platform::NONE)) }
                 .unwrap();
-        let mut worker = Worker::new(library, Nothing, Waker::new(channel().0));
+        let activity = Activity::new(None);
+        let mut worker = Worker::new(
+            library,
+            Nothing,
+            Waker::new(channel().0, activity.clone()),
+            activity,
+        );
         let ask = |source: &str| {
             Message::Ask(Asked {
                 id: 1,

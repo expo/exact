@@ -37,8 +37,9 @@ pub enum Edit {
 /// The device behind a contact. Contact zero can belong to any of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerKind {
-    /// The host did not identify the device.
+    /// The host did not identify the device. Android never does.
     Unknown,
+    /// Also a trackpad.
     Mouse,
     Touch,
     Pen,
@@ -52,7 +53,7 @@ pub struct Pointer {
     pub phase: Phase,
     /// Points from the canvas's top left corner.
     pub at: [f32; 2],
-    /// Tells fingers apart that are down together: 0 for the first and for the mouse.
+    /// Tells contacts apart that are down together: 0 for the first.
     pub contact: u8,
     /// The [`MouseEvent.button`](https://www.w3.org/TR/uievents/#dom-mouseevent-button) of a
     /// press: 0 for the main one and for a finger, 1 for the middle, 2 for the right.
@@ -80,9 +81,9 @@ pub enum Phase {
     Move,
     Up,
     Cancel,
-    /// The mouse moves over the canvas with no button down. Only a [`Pointer`] has it.
+    /// The mouse or a pen moves over the canvas with no button down. Only a [`Pointer`] has it.
     Hover,
-    /// The mouse that hovered has left the canvas.
+    /// The pointer that hovered has left the canvas.
     Leave,
 }
 
@@ -109,7 +110,7 @@ pub struct Wheel {
     pub precise: bool,
     /// None from a wheel with steps, which has no start and no end.
     pub phase: Option<Phase>,
-    /// Those of the steps that arrive as one. Steps with others arrive apart. Android, iOS and macOS report them.
+    /// Those of the steps that arrive as one. Steps with others arrive apart.
     pub modifiers: Modifiers,
     /// Whether the fingers are off the trackpad and the scroll runs out by itself. It has a
     /// `Down` and an `Up` of its own.
@@ -134,8 +135,7 @@ pub struct Key<'a> {
     pub code: &'a str,
     /// The [`KeyboardEvent.key`](https://www.w3.org/TR/uievents-key/) value of the press: the text
     /// that the keyboard's layout gives it, such as `é`, or a name, such as `Enter`. A dead key is
-    /// `Dead`, and the next press has the whole character. Empty on a host that does not say, including
-    /// Linux, Windows and the web.
+    /// `Dead`, and the next press has the whole character. A release has the value of its press.
     pub key: &'a str,
     pub down: bool,
     /// Whether the key was down already.

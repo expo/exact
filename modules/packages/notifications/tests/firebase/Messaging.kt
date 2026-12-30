@@ -15,9 +15,12 @@ object FirebaseMessaging {
     val token: Task<String>
         get() = Task(runCatching { current ?: throw refusal }).also { asked++ }
     var deletionFailure: Exception? = null
+    /** Runs after Firebase drops the token and before the app hears of it. */
+    var duringDeletion: () -> Unit = {}
     fun deleteToken(): Task<Void?> = Task(runCatching {
         deletionFailure?.let { throw it }
         current = null
+        duringDeletion()
         null
     })
 }

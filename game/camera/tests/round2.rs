@@ -6,13 +6,10 @@
 //! 4. `Director` holds at most one blend in flight across 100,000 flips and stays continuous.
 //! 6. Every rig in this crate is `Clone` and a slot copy downcasts to its own type.
 
-#[macro_use]
-mod common;
-
-use common::script::{hero_of, mode_of, Aim, Focus, Mode, Stage, StageArgs, Trauma};
-use common::Shared as Cell;
-use common::Shared as RefCell;
-use common::*;
+use crate::common::script::{hero_of, mode_of, Aim, Focus, Mode, Stage, StageArgs, Trauma};
+use crate::common::Shared as Cell;
+use crate::common::Shared as RefCell;
+use crate::common::*;
 use exact_game_camera::*;
 use exact_game_core::math::{Lerp, Pose, Vec2, Vec3};
 use exact_game_core::*;
