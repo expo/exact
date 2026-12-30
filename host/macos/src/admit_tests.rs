@@ -460,3 +460,20 @@ component App:
                 .is_some_and(|s| s.contains("scroll-timeline"))
     }));
 }
+
+#[test]
+fn companion_url_results_need_a_standalone_mac_app() {
+    let app =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apple/tool/tests/companion");
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    admit_plan(&plan, &app, false).unwrap();
+    let errors = admit_plan(&plan, &app, true).unwrap_err();
+    for key in ["command.canOpenURL", "command.openURL.reply"] {
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.key.as_deref() == Some(key) && e.message.contains("web link")),
+            "{errors:?}"
+        );
+    }
+}

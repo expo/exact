@@ -73,7 +73,7 @@ export async function extra(seed = '') {
       const s = await WebDevice.make();
       s.submit(1n, fixture(1,15,0)); await collect(s,1n);
       let count=0,records=0;const scan=testAccess(s).scan;
-      testAccess(s).scan=function(bytes){const f=scan.call(this,bytes);if(seed==='reader-allocation')for(let i=0;i<f.commands.length;i++)f.commands[i]??={};records=f.commands.filter(Boolean).length;return f;};
+      testAccess(s).scan=function(...args){const f=scan.apply(this,args);if(seed==='reader-allocation')for(let i=0;i<f.commands.length;i++)f.commands[i]??={};records=f.commands.filter(Boolean).length;return f;};
       const restores=[];
       for (const [proto,names] of [[GPUDevice.prototype,['createCommandEncoder','pushErrorScope','popErrorScope']], [GPUCommandEncoder.prototype,['beginRenderPass','finish']], [GPURenderPassEncoder.prototype,['setPipeline','setBindGroup','setVertexBuffer','setIndexBuffer','draw','end']], [GPUQueue.prototype,['writeBuffer','submit']]])
         for (const name of names) { const f=proto[name]; proto[name]=function(...args){count++; const r=f.apply(this,args); if(seed==='excess-calls' && name==='setBindGroup') for(let j=0;j<8;j++){count++; f.apply(this,args);} return r;}; restores.push(()=>proto[name]=f); }

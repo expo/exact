@@ -1514,12 +1514,15 @@ that changed.
 
 A keyed region that is the root's only content is kept one occurrence at a time. Each occurrence keeps its identity and key, the item it rendered, the cells it read, the bytes it charged to the render's budget and the slots of its rows, in order, with each identity's position. A turn renders only the occurrences a change reaches: a changed cell through the occurrences that read it, a local write through the frame address it names, and a changed subject through each item that differs or identity that is new. While the reply's keys repeat the kept order, each key is compared with the kept key and no identity is typed or counted. An unchanged occurrence keeps its rows, evaluated bindings and receipt and is not rendered; only a reply's matching reads it after the body is decoded: not at all where the reply keeps the order and its decoder named the changed places, and otherwise as its fixture's count says below. `keyed::tree::place` takes the rows that change at the parent: the removals, the rows off one longest increasing run of old positions taken to the end, then each inserted or moved row at its index, then the updated rows by slot. A plan whose code reads an index renders whole when the order changes; an occurrence whose node count changes, a rendered row whose key is not the key of the row at its slot (an `if` flipped to an `else` of the same width), or a change in key order beside other content at the root, renders whole. Every whole render keeps the occurrences again. Items and keys are compared by the evaluator's sign-preserving equivalence, so `+0` and `-0` differ. Which occurrences render again, move or go is decided before any nested region turns, and a nested region turns only in an occurrence that stays. The region's charge is its kept total less every superseded charge (an occurrence removed or rendered again, a nested region turned) plus the new charges, checked against the string limit once, so a turn whose final state fits is accepted. The current engine bounds each key alone and sums no charge across a region, so a reply whose keys and paths together pass 64 MiB is refused here and accepted there (`regions.difference.key-budget`): which aggregate limit both engines are to enforce is open. Kept rows are reached through the keyed region link, `KEYED_REGIONS`, which a product's generated links select only for a plan with a keyed region; a plan whose regions are all conditional links `REGIONS`, which carries none of the kept-row code, and its boot runs no scan for an index read.
 
-A keyed loop can narrow a turn only when every changed cell is a root
-slot and the loop compares each of them with its key. A clock tick, resource question,
-resource or mutation change, settled derive change, local write or
-pending direct host write keeps ordinary invalidation. This holds even
-when only a header reads the extra cell. A loop with a changed subject
-or an active position projection also keeps its usual update path.
+A keyed loop can narrow a turn when every changed cell is a root slot
+and every read of a changed slot in the loop compares it with the key.
+A root slot the loop never reads contributes no keys. A clock tick,
+resource question, resource or mutation change, settled derive change,
+local write or pending direct host write keeps ordinary invalidation.
+A changed subject or active position projection also keeps the loop
+on its usual update path. A window reads its bound selection for every
+mounted row outside the row expressions. Changing that binding keeps
+ordinary invalidation even when another slot selects just two keys.
 Sibling loops check the subject and key reads before looking up the
 selection.
 
@@ -1551,8 +1554,9 @@ panel order once per navigation root. A panel outside that order opens even
 after the root has made its choice. The selection tree can omit unrelated
 roles and IDs, preserving which children are direct. A selected control
 can name a panel regardless of its role. Window size invalidation and
-placement keep their usual rules. With 64 rows of four nodes, moving
-the selection renders eight nodes, plus two wrappers in a window
+placement keep their usual rules. With 60 rows of four nodes, moving
+the selection renders eight nodes, plus two wrappers in a window,
+even when the same action also saves the selection in a separate list
 (`selection_visits_the_old_and_new_key_only`).
 
 A keyed loop under a static parent can share the mounted region with a

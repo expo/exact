@@ -778,7 +778,7 @@ fn a_slider_without_a_height_fits_its_thumb_beside_a_collection() {
 
 /// Run `source` in a window that also lists a collection.
 #[cfg(feature = "origin")]
-fn beside_a_collection(
+pub(in crate::desktop) fn beside_a_collection(
     name: &str,
     source: &str,
     hand: impl std::future::Future<Output = ()> + 'static,
