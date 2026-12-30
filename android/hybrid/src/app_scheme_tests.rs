@@ -399,6 +399,33 @@ fn a_surface_gets_a_token_outside_srgb_and_the_designs_colour_for_a_role() {
     }
 }
 
+#[test]
+#[cfg(all(exact_android_canvas, exact_scene_admission, exact_dynamic_colours))]
+fn a_surface_follows_the_modes_of_its_place() {
+    let source = r#"component App
+  action more:
+    setMode("palette", "vivid")
+  view
+    column
+      button "More" press=more
+      canvas surface=board(a=color("board")) width=20 height=20
+      column color-scheme="dark" -exact-mode="palette=vivid"
+        canvas surface=board(a=color("board")) width=20 height=20
+"#;
+    let tokens = "board = #336699\n    when palette=vivid: light-dark(#ffffff, oklch(0.3 0.04 250))\n\naxes\n  palette = calm | vivid";
+    let mut session = open(&designed(tokens, source), 1, || {});
+    session.take_and_acknowledge_delta().unwrap();
+    let night = [0x1e, 0x2f, 0x41, 255];
+    let shown = passed(&session.take_shown_surfaces().unwrap());
+    assert_eq!(shown, [[0x33, 0x66, 0x99, 255], night]);
+    press(&mut session, 0);
+    // Only a canvas changes, so the scene does not.
+    assert!(session.take_and_acknowledge_delta().is_none());
+    let shown = passed(&session.take_shown_surfaces().unwrap());
+    assert_eq!(shown, [[255; 4], night]);
+    assert!(session.take_shown_surfaces().is_none());
+}
+
 /// What the scene draws for `background-color="AccentColor"` with the plan's design.
 #[cfg(all(exact_native, exact_scene_admission, exact_dynamic_colours))]
 fn accent_of_a_box(plan: &exact_plan::Plan, dark: bool) -> [u8; 4] {
@@ -449,7 +476,7 @@ fn a_surface_gets_the_nearest_accent_then_the_designs_then_the_systems() {
     // Android opens no plan whose design gives a role a colour outside hex, so the page above asks
     // for each design's colour, and only a hex one has a box to compare.
     let mut nodes = Vec::new();
-    let every = |node, _: &str| {
+    let every = |node, _: exact_core_plan::SurfaceColour<'_>| {
         nodes.push(node);
         Some([0; 4])
     };
@@ -472,11 +499,13 @@ fn a_surface_gets_the_nearest_accent_then_the_designs_then_the_systems() {
             let design = format!("AccentColor = {own}\n  board = AccentColor");
             let plan = compile_with(&design, &page(colour));
             let text = exact_core_plan::surface_colour(&plan, exact_plan::SurfaceArgsId(0));
+            let colour =
+                exact_core_plan::surface_colour_value(&plan, text.unwrap(), |_| None).unwrap();
             let given = nodes
                 .iter()
-                .map(|&node| session.colour_at(&plan, node, text.unwrap()).unwrap());
+                .map(|&node| session.colour_at(node, &colour).unwrap());
             let given: Vec<_> = given.collect();
-            assert_eq!(given, [light, dark, near, light], "{own} {colour}");
+            assert_eq!(given, [light, dark, near, light], "{own} {}", colour.value);
             if own.starts_with('#') {
                 let boxes = [false, true].map(|dark| accent_of_a_box(&plan, dark));
                 assert_eq!(boxes, [light, dark], "{own}");

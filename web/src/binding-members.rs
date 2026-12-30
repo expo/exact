@@ -1,5 +1,5 @@
 //! Covered views observe membership without evaluating their DOM bindings.
-use crate::resource::range_rows::{direct_index, simple_key};
+use crate::resource::range_rows::{pass_index, simple_key};
 use crate::{
     expr::{lower, Scope},
     plan::Plan,
@@ -235,7 +235,7 @@ pub(super) fn tree(
                     args = args.key_arguments(plan, "items");
                 }
                 let key = crate::resource::key_expr(plan, region.key, &args)?;
-                let direct = indexed && direct_index(plan, scope, false);
+                let direct = indexed && scope.flat && pass_index(plan);
                 let field =
                     simple_key(&key, if named { "v" } else { "items[0]" }).filter(|_| direct);
                 let (subject, row) = if let Some(x) = x.filter(|_| !direct) {

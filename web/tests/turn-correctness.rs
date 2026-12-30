@@ -205,11 +205,14 @@ fn enclosed_navigation_fixture_publishes() {
 
 #[test]
 fn refused_preparation_fixture_publishes() {
-    publish(
-        "refusal",
-        include_str!("fixtures/turn-refusal.contract"),
-        true,
+    let source = include_str!("fixtures/turn-refusal.contract");
+    publish("refusal", source, true);
+    // Without routes, the component keeps its state in the cells that a turn saves.
+    let (_, editor) = source.split_once("component Editor:").unwrap();
+    let source = format!(
+        "component App:\n  view:\n    column:\n      Editor() key=\"one\"\ncomponent Editor:{editor}"
     );
+    publish("refusal-local", &source, true);
 }
 
 #[test]

@@ -109,6 +109,30 @@ fn inline_and_selectable_line_boxes() {
     assert!(output.contains("READERS_PASSED"), "{output}");
     for (file, find, replace, expected) in [
         (
+            "SelectableParagraph",
+            " && white != SceneKernelWhiteSpace.pre.rawValue",
+            "",
+            "pre wrapped",
+        ),
+        (
+            "SelectableParagraph",
+            "if storage.length > 0",
+            "if false",
+            "changing clamp",
+        ),
+        (
+            "SelectableParagraph",
+            "wrap ? .byWordWrapping : mode",
+            "mode",
+            "two lines at 90",
+        ),
+        (
+            "ReaderLayout",
+            "let leading = !enabled && !fixed",
+            "let leading = !enabled",
+            "two lines at 120",
+        ),
+        (
             "Source2",
             "lineAdvances(text.attributedSubstring(from: row), within: container.size.width)",
             "text.attributedSubstring(from: row)",
