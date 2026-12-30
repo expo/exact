@@ -1,8 +1,16 @@
 import UIKit
 
 private final class BarSheet: UISheetPresentationController {
-  let material = UIWindow(frame: .zero)
+  let window = UIWindow(frame: .zero)
+  let material = UIView()
   override var presentedView: UIView? { material }
+}
+
+final class BarPageView: UIView {
+  var writes = 0
+  override var overrideUserInterfaceStyle: UIUserInterfaceStyle {
+    didSet { writes += 1 }
+  }
 }
 
 @MainActor var shownInSheet = true
@@ -333,16 +341,26 @@ extension ChromeBarItemsMain {
       "Back must show the scheme of the page below")
 
     let stack = nav as! BarNavigation
+    let parent = stack.view.superview
     if #available(iOS 26, *) {
       let presenter = UIViewController()
       _ = style([20: .dark])
       let sheet = BarSheet(presentedViewController: nav, presenting: presenter)
+      sheet.window.overrideUserInterfaceStyle = .light
+      sheet.window.addSubview(sheet.material)
+      sheet.material.addSubview(stack.view)
       stack.sheet = sheet
+      let content = page.view as! BarPageView
+      let writes = content.writes
       check(refreshBarScheme(session, entries[1]), "a late sheet missed its repaint")
       check(
         sheet.material.overrideUserInterfaceStyle == .dark
           && sheet.material.traitCollection.userInterfaceStyle == .dark,
         "a sheet missed the page scheme")
+      check(
+        barTraits(session, 10, nav.navigationBar).userInterfaceStyle == .light,
+        "the plain page below took the sheet scheme")
+      check(content.writes == writes, "a late sheet rewrote the page scheme")
       check(!refreshBarScheme(session, entries[1]), "an unchanged sheet requested a repaint")
       _ = style([:])
       check(
@@ -350,8 +368,6 @@ extension ChromeBarItemsMain {
         "a plain page kept the sheet scheme")
     }
 
-    let parent = stack.view.superview
-    stack.sheet?.presentedView?.addSubview(stack.view)
     let swipe = BackTransition(from: page, to: below, interactive: true)
     stack.swipe = swipe
     let outer = (stack.view.superview ?? session).traitCollection.userInterfaceStyle
@@ -369,6 +385,7 @@ extension ChromeBarItemsMain {
       check(
         sheet.presentedView?.overrideUserInterfaceStyle == .unspecified,
         "a cancelled swipe kept the next sheet scheme")
+      print("CHROME_SHEET")
       stack.sheet = nil
       stack.view.removeFromSuperview()
       parent?.addSubview(stack.view)

@@ -61,8 +61,8 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "a bar missed a scheme around its page",
         ),
         (
-            "for view in [stack, content] {",
-            "for view in [stack] {",
+            "apply(content)",
+            "",
             "the page behind a bar must have the scheme of the bar",
         ),
         (
@@ -71,7 +71,7 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "a page below the top changed the bar",
         ),
         (
-            "if held { old.overrideUserInterfaceStyle = outer }",
+            "if held { old.overrideUserInterfaceStyle = outerStyle(nav, host) }",
             "",
             "the departing page changed colours",
         ),
@@ -477,5 +477,33 @@ pub(super) const MENU_SEEDS: &[(&str, &str, &str)] = &[
         "|| exact_snapshot_native_chrome_control_exposed(scene.raw, id)",
         "",
         "missing placed bar command",
+    ),
+];
+
+pub(super) const SHEET_SEEDS: &[(&str, &str, &str)] = &[
+    (
+        "apply(sheetMaterial(nav))",
+        "",
+        "a late sheet missed its repaint",
+    ),
+    (
+        "nav.flatMap(sheetMaterial) ?? nav?.viewIfLoaded",
+        "nav?.viewIfLoaded",
+        "the plain page below took the sheet scheme",
+    ),
+    (
+        "guard let view, view.overrideUserInterfaceStyle != style",
+        "guard let view",
+        "a late sheet rewrote the page scheme",
+    ),
+    (
+        "apply(sheetMaterial(nav))",
+        "if style != .unspecified { apply(sheetMaterial(nav)) }",
+        "a plain page kept the sheet scheme",
+    ),
+    (
+        "apply(sheetMaterial(nav))",
+        "if nav.transitionCoordinator?.isCancelled != true { apply(sheetMaterial(nav)) }",
+        "a cancelled swipe kept the next sheet scheme",
     ),
 ];

@@ -789,6 +789,7 @@ struct ChromeBarItemsMain {
   static func checkBarItems(_ session: SessionView, _ snap: Snapshot) {
     let rootVC = UIViewController()
     let detailVC = UIViewController()
+    detailVC.view = BarPageView()
     let nav = BarNavigation(rootViewController: rootVC)
     nav.setViewControllers([rootVC, detailVC], animated: false)
     session.navigation[1] = nav

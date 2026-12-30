@@ -15,9 +15,19 @@ import UIKit
   return .unspecified
 }
 
-/// The scheme around a stack. A full screen page takes the session out of the window.
-@MainActor private func outerStyle(_ stack: UIView?, _ host: SessionView) -> UIUserInterfaceStyle {
-  (stack?.superview ?? host).traitCollection.userInterfaceStyle
+@MainActor private func sheetMaterial(_ nav: UINavigationController) -> UIView? {
+  guard #available(iOS 26, *), nav.presentingViewController != nil,
+    let sheet = nav.sheetPresentationController?.presentedView, sheet !== nav.viewIfLoaded
+  else { return nil }
+  return sheet
+}
+
+/// A plain page inherits from outside the sheet. The stack's parent can be inside its material.
+@MainActor private func outerStyle(_ nav: UINavigationController?, _ host: SessionView)
+  -> UIUserInterfaceStyle
+{
+  let surface = nav.flatMap(sheetMaterial) ?? nav?.viewIfLoaded
+  return (surface?.superview ?? host).traitCollection.userInterfaceStyle
 }
 
 /// The traits of the bar while it shows this page. The bar can show another page now.
@@ -25,7 +35,8 @@ import UIKit
   -> UITraitCollection
 {
   let style = routeStyle(host, node)
-  let own = style == .unspecified ? outerStyle(bar.superview, host) : style
+  let nav = bar.delegate as? UINavigationController
+  let own = style == .unspecified ? outerStyle(nav, host) : style
   return UITraitCollection(traitsFrom: [
     bar.traitCollection, UITraitCollection(userInterfaceStyle: own),
   ])
@@ -48,25 +59,19 @@ import UIKit
   guard let content = page.viewIfLoaded, let stack = nav.viewIfLoaded else { return false }
   let node = UInt32(truncatingIfNeeded: content.tag)
   let style = routeStyle(host, node)
-  // UIKit can install the sheet material after the stack has taken the page's scheme.
-  var sheetChanged = false
-  if #available(iOS 26, *), nav.presentingViewController != nil,
-    let sheet = nav.sheetPresentationController?.presentedView,
-    sheet !== stack, sheet.overrideUserInterfaceStyle != style
-  {
-    sheet.overrideUserInterfaceStyle = style
-    sheet.updateTraitsIfNeeded()
-    sheetChanged = true
-  }
-  guard
-    sheetChanged || stack.overrideUserInterfaceStyle != style
-      || content.overrideUserInterfaceStyle != style
-  else { return false }
-  for view in [stack, content] {
+  var changed = false
+  func apply(_ view: UIView?) {
+    guard let view, view.overrideUserInterfaceStyle != style else { return }
     view.overrideUserInterfaceStyle = style
-    // The sheet around the page is painted next, in the colours that the page has now.
+    // The sheet is painted next, in the colours that the page has now.
     if #available(iOS 17, *) { view.updateTraitsIfNeeded() }
+    changed = true
   }
+  // UIKit can install the sheet material after the stack has taken the page's scheme.
+  apply(sheetMaterial(nav))
+  apply(stack)
+  apply(content)
+  guard changed else { return false }
   updateStatusBar(host)
   paintFitSheet(host, node)
   return true
@@ -120,7 +125,6 @@ import UIKit
 @MainActor func followShownPage(
   _ host: SessionView, _ nav: UINavigationController, _ page: UIViewController
 ) {
-  let outer = outerStyle(nav.viewIfLoaded, host)
   showRouteStyle(host, nav, page)
   guard let change = nav.transitionCoordinator, let from = change.viewController(forKey: .from),
     from !== page, let old = from.viewIfLoaded
@@ -129,7 +133,7 @@ import UIKit
   let held =
     old.overrideUserInterfaceStyle == .unspecified
     && nav.view.overrideUserInterfaceStyle != .unspecified
-  if held { old.overrideUserInterfaceStyle = outer }
+  if held { old.overrideUserInterfaceStyle = outerStyle(nav, host) }
   change.animate(alongsideTransition: nil) { [weak host, weak nav, weak from, weak old] change in
     if held { old?.overrideUserInterfaceStyle = .unspecified }
     if change.isCancelled, let host, let nav, let from { showRouteStyle(host, nav, from) }
