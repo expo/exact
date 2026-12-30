@@ -181,7 +181,7 @@ extension NSWindow {
 @main
 final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   private var window: ExactWindow?
-  private var sessionView: SessionView?
+  private(set) var sessionView: SessionView?
   private(set) var started = false
   private var launchParts = MacLaunchParts()
   var retiringSessions: [ObjectIdentifier: SessionView] = [:]
@@ -272,6 +272,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     (self.window, self.sessionView) = (win, view)
     registerAppWindow(self, win, sessionId: 1)
     installMacWorkspace(win, view)
+    attachMacServices(win, view)
 
     view.bootIfNeeded()
     if !macosHasMultiWindow { planData = Data() }
@@ -320,7 +321,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   @MainActor private func finishQuit() -> NSApplication.TerminateReply {
     for sheet in window?.sheets ?? [] { window?.endSheet(sheet) }
     let delay = launchParts.quitDelay
-    guard delay > 0 else { return .terminateNow }
+    guard delay > 0 else { return reviewMacServicesQuit(sessionView) }
     // A quit from the main queue can hold that queue while AppKit runs its modal loop.
     let timer = Timer(timeInterval: delay, repeats: false) { _ in
       MainActor.assumeIsolated { NSApp.reply(toApplicationShouldTerminate: true) }
@@ -385,8 +386,10 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       editMenu,
       [
         ("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"),
-        ("Paste", #selector(NSText.paste(_:)), "v"),
       ])
+    let paste = editMenu.addItem(
+      withTitle: macMenuTitle("Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    bindMacServicePaste(paste, self)
     addMacPlainPaste(to: editMenu)
     addMacListDelete(to: editMenu)
     add(editMenu, [("Select All", #selector(NSText.selectAll(_:)), "a")])
