@@ -1519,7 +1519,7 @@ When you reopen a [named window](../../docs/site/pages/windows.md#window-size-an
 
 Exact saves the main window's frame only with `host.macos.workspace`. It saves no frame for an unnamed window.
 
-Separately, macOS can [reopen windows at their last position and size](../../docs/site/pages/platforms/macos.md#what-a-relaunch-opens) in a standalone app with [`restore` state](../../docs/site/pages/data.md#keep-a-value-with-its-window) and without Exact's sign-in. This applies to the main window and any unnamed windows. A local `collection` has only the main window.
+Separately, macOS can [reopen windows at their last position and size](../../docs/site/pages/platforms/macos.md#what-a-relaunch-opens) in a standalone app with [`restore` state](../../docs/site/pages/data.md#keep-a-value-with-its-window). This applies to the main window and any unnamed windows. A local `collection` has only the main window.
 
 ### macOS window appearance
 

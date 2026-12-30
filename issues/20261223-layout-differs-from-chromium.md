@@ -460,21 +460,20 @@ Here Exact follows Chromium and not the specification. This is not settled.
 
 - A box that is narrower than the caption around it stands at the caption's start. Chromium centers it,
   and Firefox does not.
-- A table with a ratio and a maximum height below the height of its rows, in a wrapping column, takes its width
-  from its rows: with `aspect-ratio: 3; max-height: 20px` and rows of 60px it is 180px wide in a column 100px
-  wide. In Chromium and Firefox it is as wide as the column. With `align-items: flex-start` all three differ:
-  Chromium takes the width from the maximum height, 60px, and Firefox from the content.
-- A table that its row stretches to its maximum height has its caption within that height: with
-  `max-height: 40px` and a caption 10px high it is 40px high in a row 100px high, and 50px in Chromium and Firefox.
 - In a column, a table with a ratio and a caption is as high as the ratio gives and the caption, as in a block:
   at 300px wide with `aspect-ratio: 4` and a caption 10px high it is 85px high, in Firefox too. Chromium counts the
   caption in the ratio's height, 75px. Where the table is not stretched, its width follows from that whole height
   here: with `aspect-ratio: 1/2`, a cell 46px wide and that caption it is 51 by 102px. Chromium has 46 by 92px and
   Firefox 46 by 102px.
 - Open: the height of a table's content goes through its ratio into its width, although §4.4 carries over only a
-  definite least height. In a grid with `width: min-content`, a table with `width: max-content; min-width:
-  fit-content; max-width: 50px; aspect-ratio: 2/1` around two words is 52px wide here, 50px in Firefox and 96px
-  in Chromium. With other widths Chromium is at 52px too.
+  definite least height. In a column with `align-items: flex-start`, a table with `min-width: min-content;
+  max-width: 50px; aspect-ratio: 2/1` around two words is 52 by 26px here, 50 by 26px in Firefox and 50 by 25px in
+  Chromium.
+- In a column, a table with a ratio, a maximum width and a cell over several rows gives other rows the height that
+  the cell lacks, although Chromium and Firefox both leave them alone. With `aspect-ratio: 2; max-width: 50px`, a
+  row 20px high, and in a second `tbody` a cell 12px high over two empty rows, the first row is 29px high here. The
+  browsers have different reasons: the table is 25px high in Chromium, which has no height to share out, and Firefox
+  counts the cell first (LLP 1186.000 S12.3 has both rules). The table is 38px high in Firefox and here.
 
 ## Out of an app's reach
 

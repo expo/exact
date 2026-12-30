@@ -1020,7 +1020,7 @@ fn validate(
     let mut result = Ok(());
     p.each_code(&mut |code| {
         if result.is_ok() {
-            result = check_sends(entries, p, p.code(code));
+            result = check_sends(entries, p, p.code(code), queries.is_some());
         }
     });
     result?;
@@ -1062,7 +1062,13 @@ fn validate(
     Ok(())
 }
 
-fn check_sends(entries: &mut [Placement], p: &Plan, code: &[u8]) -> Result<(), String> {
+/// With `queries`, the data crate answers each send that is no activity.
+fn check_sends(
+    entries: &mut [Placement],
+    p: &Plan,
+    code: &[u8],
+    queries: bool,
+) -> Result<(), String> {
     use Opcode::{Filter, Jump, JumpIfFalse, JumpIfNone, Map, Send};
     if !exact_plan::bytecode::instructions(code).any(|op| op.ok().is_none_or(|op| op.op == Send)) {
         return Ok(());
@@ -1081,7 +1087,9 @@ fn check_sends(entries: &mut [Placement], p: &Plan, code: &[u8]) -> Result<(), S
             start = i;
         }
         if op.op == Send {
-            check_send(entries, p, *op, &ops[start..i])?;
+            if !queries || is_send(p.str(StrId(op.args[1] as u32))) {
+                check_send(entries, p, *op, &ops[start..i])?;
+            }
             start = i + 1;
         }
     }

@@ -263,7 +263,7 @@ fn queries(
         ));
     }
     let grants = contract::data_grants(root)?;
-    let mut selected = live::resource_queries(root, package, plan, false)
+    let mut selected = live::admit(root, package, false)
         .map_err(|why| format!("Windows cannot answer {names}. {why}"))?;
     selected.grants = grants;
     Ok(Some(selected))

@@ -132,6 +132,26 @@ impl<B: AsRef<[u8]>> Iterator for Instructions<B> {
     }
 }
 
+/// The derives loaded by this body, including repeated loads. A reader
+/// counting uses needs no other operands. Stop at a malformed instruction.
+pub fn loaded_derives(mut code: &[u8]) -> impl Iterator<Item = crate::DerivesId> + '_ {
+    core::iter::from_fn(move || loop {
+        let &op = code.first()?;
+        let width = Opcode::WIDTHS[op as usize];
+        if width == 0 {
+            return None;
+        }
+        let (step, rest) = code.split_at_checked(width.into())?;
+        code = rest;
+        if op == Opcode::LoadDerive as u8 {
+            let [_, a, b, c, d] = *step else {
+                return None;
+            };
+            return Some(crate::DerivesId(u32::from_le_bytes([a, b, c, d])));
+        }
+    })
+}
+
 /// The single 32-bit operand of a load followed immediately by a return.
 #[inline]
 pub fn direct(body: &[u8], load: Opcode) -> Option<u32> {
@@ -594,6 +614,11 @@ mod tests {
                 let mut owned = instructions_of(crate::CodeSlice::borrowed(code));
                 owned.next().unwrap().unwrap();
                 assert_eq!(owned.count(), decoded - 1);
+                let loads = instructions(code)
+                    .flatten()
+                    .filter(|step| step.op == Opcode::LoadDerive)
+                    .map(|step| step.args[0] as u32);
+                assert!(loaded_derives(code).map(|id| id.0).eq(loads));
             }
         }
     }
