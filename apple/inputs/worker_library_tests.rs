@@ -25,7 +25,10 @@ struct Probe;
 extern "C" fn exact_library_app(_: *const abi::Platform) -> *const abi::Library {
     // The host keeps the pointer for the life of the process, so the table is never freed.
     let exports = exact_app::__private::exports(&["held"]);
-    Box::into_raw(Box::new(exact_app::__private::library::<Probe>(exports, &[])))
+    Box::into_raw(Box::new(exact_app::__private::library::<Probe>(
+        exports,
+        &[],
+    )))
 }
 
 impl App for Probe {
