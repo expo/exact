@@ -222,7 +222,7 @@ impl Handlers<'_> {
                 }
                 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_file_drops))]
                 E::Error if handles(p, n, E::Drop) => {
-                    let files = host == AppKit
+                    let files = matches!(host, AppKit | AdmissionHost::Gtk)
                         && file_targets
                         && literal_text(p, n, PropId::DropAccept).is_some_and(file_drop_filter);
                     (!files && !preview).then_some("handlers.drop-error")

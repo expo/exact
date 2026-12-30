@@ -161,6 +161,40 @@ entry!(exact_origin_view_delivery_checked | exact_account_view_delivery_checked(
     s.verdict("check the delivery state", |engine| engine.delivery_checked(status, seq, staged), &[Verdict::Accepted])
 });
 
+#[cfg(any(test, exact_restoration_state))]
+entry!(exact_origin_view_export_nav | exact_account_view_export_nav(s, len: *mut usize) -> *const u8 {
+    *len = 0;
+    if !s.can_save_window() {
+        return ptr::null();
+    }
+    let Some(record) = s.engine().ok().and_then(|view| view.engine.export_nav_snapshot()) else {
+        return ptr::null();
+    };
+    s.output = record;
+    *len = s.output.len();
+    s.output.as_ptr()
+});
+
+#[cfg(any(test, exact_restoration_state))]
+entry!(exact_origin_view_restore_nav | exact_account_view_restore_nav(s, bytes: *const u8, len: usize) -> bool {
+    if !s.can_save_window() || bytes.is_null() || len == 0 {
+        return false;
+    }
+    let mut ran = false;
+    let result = s.shown().and_then(|engine| {
+        let before = engine.next_turn_index();
+        let result = engine.engine_mut().restore_nav_snapshot(slice::from_raw_parts(bytes, len));
+        engine.settle(before);
+        ran = engine.next_turn_index() != before;
+        result
+    });
+    if ran {
+        s.prune();
+        s.post_released();
+    }
+    s.remember(result).is_some()
+});
+
 entry!(exact_origin_view_error | exact_account_view_error(s, len: *mut usize) -> *const u8 {
     s.output = std::mem::take(&mut s.error).into();
     *len = s.output.len();

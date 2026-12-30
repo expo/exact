@@ -500,6 +500,7 @@ final class SessionView: SessionViewBase {
     guard windowUpdates.drain(self, session) else { return }
     pumpMacCalls(self)
     defer {
+      syncMacDeparture(self)
       syncMacWakelock(self)
       protocolOpens.finish(self)
       if macCoreOffMain {

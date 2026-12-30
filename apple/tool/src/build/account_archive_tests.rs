@@ -162,7 +162,7 @@ fn password_products_select_a_native_sheet_and_no_callback_scheme() {
 }
 
 #[test]
-fn route_motion_selects_both_origin_archives_and_their_cache_folders() {
+fn route_motion_and_restoration_select_both_origin_archives_and_their_cache_folders() {
     let (_, _, origin) = account_build();
     let out = tempfile::tempdir().unwrap();
     let target = catalogue::target(true);
@@ -170,6 +170,7 @@ fn route_motion_selects_both_origin_archives_and_their_cache_folders() {
         let mut hooks = swift_hooks::SwiftHooks::default();
         hooks.route_motion = enabled;
         hooks.owner.insets.opening_display = enabled;
+        hooks.state_only_scene = !enabled;
         let (_, ordinary) = origin_product::command(
             out.path(),
             (target, false),
@@ -195,6 +196,12 @@ fn route_motion_selects_both_origin_archives_and_their_cache_folders() {
                 .to_str()
                 .unwrap();
             assert_eq!(folder.contains("-route-motion"), enabled);
+            assert_eq!(folder.contains("-restore"), !enabled);
+            assert_eq!(
+                args.iter()
+                    .any(|arg| arg.contains("exact_restoration_state")),
+                !enabled
+            );
             assert_eq!(
                 args.iter().any(|arg| arg.contains("exact_route_motion")),
                 enabled

@@ -59,6 +59,9 @@ impl Collecting {
         pub fn take_selection_clear(&mut self) -> bool;
         /// The texts of `postMessage` for the canvases of the app's own surfaces, oldest first.
         pub fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage>;
+        /// The `fastSeek` calls of the collection's actions, for a window that plays its videos.
+        #[cfg(feature = "gtk-video")]
+        pub fn take_video_seeks(&mut self) -> Vec<(String, f64)>;
         /// The next window that the app asked for, on a host that opens one.
         pub fn pop_window_intent(&mut self) -> Option<WindowIntent>;
         pub fn take_clipboard_writes(&mut self, emit: impl FnMut(&str));
@@ -135,6 +138,18 @@ impl Collecting {
     /// [`CoreEngine::set_surface_record`], which `exactSurface` reads.
     pub fn set_surface_record(&mut self, name: &str, json: Option<&str>) -> Verdict {
         self.dispatch(|engine| engine.set_surface_record(name, json))
+    }
+
+    /// [`CoreEngine::video_event`] for a video of the collection's window.
+    #[cfg(feature = "gtk-video")]
+    pub fn video_event(
+        &mut self,
+        key: (u32, u32),
+        source: &str,
+        event: exact_plan::EventKind,
+        time: Option<f64>,
+    ) -> Result<(), String> {
+        self.dispatch(|engine| engine.video_event(key, source, event, time))
     }
 
     pub fn set_modal_bounds(&mut self, group: u32, width: f32, height: f32) -> Verdict {
