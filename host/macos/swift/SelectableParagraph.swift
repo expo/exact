@@ -67,7 +67,8 @@ import AppKit
       text.translatesAutoresizingMaskIntoConstraints = false
       text.autoresizingMask = [.width, .height]
       text.textContainer?.lineFragmentPadding = 0
-      text.textContainer?.heightTracksTextView = true
+      text.textContainer?.heightTracksTextView = false
+      text.textContainer?.size.height = .greatestFiniteMagnitude
       // The links among the runs are views too. The reader stays behind them.
       view.addSubview(text, positioned: .below, relativeTo: nil)
       view.needsDisplay = true

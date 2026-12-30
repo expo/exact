@@ -872,7 +872,7 @@ impl<
                     #[cfg(all(test, not(feature = "services")))]
                     Mail::Sent(call, line) => drop((call, line)),
                     Mail::Fetched(capability, reply) => self.deliver_fetch(capability, reply),
-                    #[cfg(feature = "queries")]
+                    #[cfg(any(feature = "queries", feature = "linked-queries"))]
                     Mail::Reread => {
                         self.engine.refresh_app_sources();
                     }
@@ -998,9 +998,14 @@ impl<
             let held = self
                 .pressed
                 .filter(|&node| !self.click_canceled && self.button(node));
-            let generation = held
-                .and_then(|node| self.snapshot.item(node))
-                .map(|item| item.node.generation);
+            let tap = self.contact.and_then(|c| c.target);
+            let [click, touch] = [held, tap].map(|target| {
+                target.and_then(|node| {
+                    self.snapshot
+                        .item(node)
+                        .map(|item| (node, item.node.generation))
+                })
+            });
             self.snapshot.apply(&revision)?;
             if let Some(companion) = companion {
                 // A later turn can replace a route before GTK paints this revision.
@@ -1008,11 +1013,14 @@ impl<
                 if let Some(media) = self.media.as_deref_mut() {
                     media.read(&self.engine)?;
                 }
-                if let Some(node) = held {
-                    self.click_canceled = self.snapshot.item(node).map(|item| item.node.generation)
-                        != generation
+                let replaced = |(node, generation)| {
+                    self.snapshot.item(node).map(|item| item.node.generation) != Some(generation)
                         || self.companion.nodes.get(&node).and_then(|m| m.id.as_ref())
-                            != companion.nodes.get(&node).and_then(|m| m.id.as_ref());
+                            != companion.nodes.get(&node).and_then(|m| m.id.as_ref())
+                };
+                self.click_canceled |= click.is_some_and(replaced);
+                if let Some(contact) = &mut self.contact {
+                    contact.canceled |= touch.is_some_and(replaced);
                 }
                 self.companion = companion;
                 #[cfg(feature = "artwork")]

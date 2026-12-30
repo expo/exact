@@ -136,6 +136,15 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
     ] {
         assert!(dev.iter().any(|a| a.contains(cfg)), "{cfg} in {dev:?}");
     }
+    let phone = ios_dynamic_recipe(
+        "out",
+        "aarch64-apple-ios",
+        ("rust-typography", "inputs"),
+        &Selected::of(&BuildAction::PhoneHost),
+    );
+    let saves = |arg: &String| arg.contains("exact_phone_saves");
+    assert!(phone.iter().any(saves));
+    assert!(!dev.iter().any(saves));
     assert!(!dev.iter().any(|a| a.contains(NO_STD)), "{dev:?}");
     assert!(dev.iter().any(|a| a == "exact-apple-inputs"), "{dev:?}");
     host.config.images = true;

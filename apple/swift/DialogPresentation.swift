@@ -83,11 +83,11 @@ extension DialogHost {
   private func presentedDialogs() -> [UInt32] {
     rawChain().compactMap { id, vc in !vc.isBeingDismissed && presented[id] != nil ? id : nil }
   }
+  var frontDialog: UInt32? { presentedDialogs().last }
   func presentedChain() -> [UInt32] { banners() + presentedDialogs() }
   /// A banner shares shortcuts with its enclosing dialog or page. A dialog above blocks both.
   func hearsShortcuts(_ dialog: UInt32?) -> Bool {
-    let top = presentedDialogs().last
-    if dialog == top { return true }
+    if dialog == frontDialog { return true }
     guard let dialog, presented[dialog] != nil,
       let banner = controllers[dialog]?.viewIfLoaded as? Banner, banner.window != nil
     else { return false }
@@ -127,6 +127,20 @@ extension DialogHost {
   func dialogOrigin(_ id: UInt32, _ frame: CGRect) -> CGPoint {
     guard let panel = controllers[id] as? ContentController else { return .zero }
     let covers = panel.modalPresentationStyle == .overFullScreen
+    if covers, panel.view is Banner, let scene = host?.snapshot {
+      // The scene gives offsets from the logical parent. A banner mounts in the
+      // document, even when UIKit no longer shows the pane that declared it.
+      var origin = frame.origin
+      var parent = scene.parent(id)
+      while let node = UInt32(exactly: parent), let box = scene.node(node) {
+        // Layout keeps document coordinates under a presentation or a box with no layout.
+        if row(node) != nil || scene.displayNone(node) { return frame.origin }
+        origin.x += box.frame.minX
+        origin.y += box.frame.minY
+        parent = scene.parent(node)
+      }
+      return origin
+    }
     guard covers, let host, panel.view is SceneContent else {
       return covers || panel.lastLayout != nil ? frame.origin : .zero
     }
