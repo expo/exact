@@ -12,14 +12,6 @@ internal fun GestureController.pressSample(canvas: ExactCanvasView, event: Motio
     return "$release,${Double.fromBits(point[1])},${Double.fromBits(point[2])}"
 }
 
-/** A point of this canvas in the page. A popover can own a smaller window. Both canvases share screen coordinates. */
-internal fun ExactCanvasView.pagePoint(x: Float, y: Float): Pair<Float, Float> {
-    val viewport = pressViewport ?: return x to y
-    val origin = IntArray(2).also(::getLocationOnScreen)
-    val base = IntArray(2).also(viewport::getLocationOnScreen)
-    return x + (origin[0] - base[0]) / density to y + (origin[1] - base[1]) / density
-}
-
 /** A point of this canvas, in pixels, as a pointer record has it: in the box of a node, and in the page. */
 internal fun ExactCanvasView.pointerPlace(id: Int, x: Float, y: Float): String {
     val (left, top) = x / density to y / density

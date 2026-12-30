@@ -129,6 +129,8 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "insert_box",
             "insert_childless",
             "read_child",
+            "read_open_child",
+            "take_handed_up",
             "holds_overflow",
             "reuse_child_at",
             "known",
@@ -191,6 +193,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "bookmark_dirty",
             "bookmark_overlays",
             "patched_fragment",
+            "has_rows",
         ],
     ),
     (

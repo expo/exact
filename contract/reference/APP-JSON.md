@@ -351,8 +351,66 @@ The list starts again at each full hour while the app runs. After its last entry
 A widget that needs new data while the app is closed, such as a score, depends on the platform:
 
 - **iOS:** use [your own WidgetKit extension](#your-own-widgetkit-extension). Its `TimelineProvider` can [request the data itself](https://developer.apple.com/documentation/widgetkit/making-network-requests-in-a-widget-extension). Or a [background task](docs/recipes/background-work.md) can await a Swift module that writes to the App Group of the extension and reloads the widget. The task opens no window, so it cannot save the `refresh` value of an entry of `widgets`.
-- **Android:** not possible yet. `@exact/background` is for iOS only. A module can run its own `JobService`, but it has no function that saves the values of a widget, and it cannot declare a widget of its own. The files in which Exact keeps the values can change in any version, so do not write them.
+- **Android:** a module gives the widget new values from a job of its own, as [below](#refresh-an-android-widget-from-a-job).
 - **Mac:** export the `refresh` function from `app.ts`, as in [Mac widgets](#mac-widgets).
+
+##### Refresh an Android widget from a job
+
+`saveWidgetValues` gives a placed widget new values from the Kotlin code of a [module](../../modules/AUTHORING.md), such as a job, a receiver or a push. The app can be closed. Pass the `kind` and the JSON of the list that `refresh` names. This job of `local/score` runs about every 15 minutes, for a widget with the props `{ home: string, points: number }`.
+
+```kotlin modules/score/android/Score.kt
+package exact.local.score
+
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
+import android.util.Log
+import exact.android.ExactModuleContext
+import exact.android.saveWidgetValues
+import java.net.URL
+import kotlin.concurrent.thread
+
+suspend fun follow(context: ExactModuleContext): Boolean {
+    val app = checkNotNull(context.androidContext)
+    val job = JobInfo.Builder(1, ComponentName(app, ScoreJob::class.java))
+        .setPeriodic(15 * 60_000L).setPersisted(true)
+        .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build()
+    return app.getSystemService(JobScheduler::class.java).schedule(job) == JobScheduler.RESULT_SUCCESS
+}
+
+class ScoreJob : JobService() {
+    override fun onStartJob(params: JobParameters): Boolean {
+        thread {
+            try {
+                // Answers [{"date": 0, "props": {"home": "Oslo", "points": 3}}]
+                val entries = URL("https://scores.example.org/latest").readText()
+                saveWidgetValues(this, "score", entries)
+            } catch (error: Exception) {
+                Log.w("Score", "The widget keeps its last values", error)
+            }
+            jobFinished(params, false)
+        }
+        return true
+    }
+
+    override fun onStopJob(params: JobParameters) = true
+}
+```
+
+Declare `async follow() -> bool` in `module.contract` and call it each time the app starts. A job with the same id replaces the last one. In the module's `android/AndroidManifest.xml`, ask for `RECEIVE_BOOT_COMPLETED`, which `setPersisted` needs, and `INTERNET`, and declare the service. Then [approve them in the app](../../modules/AUTHORING.md#run-an-android-service-from-a-module).
+
+```xml
+<service android:name="exact.local.score.ScoreJob"
+         android:exported="false"
+         android:permission="android.permission.BIND_JOB_SERVICE"/>
+```
+
+- Exact checks the values against the type in `props`, by the rules for an answer of `app.ts`: it ignores fields that the type does not have. If a value does not fit, the call throws an exception that names the field, and the widget keeps its last values. It also throws for a `kind` that `app.json` does not have.
+- The call gives `false` if the values could not be saved or the APK has no widgets. Call it away from the main thread, because it reads and writes files.
+- When the app leaves the front, it saves its own `refresh` value over these, also an older one. It does the same after a change while it is in the background. So let the app load from the same source when it opens.
+- Android decides when a [periodic job](https://developer.android.com/reference/android/app/job/JobInfo.Builder#setPeriodic(long)) runs, and at most every 15 minutes. A persisted job goes on after a restart of the device. A force stop removes the job until the person opens the app and `follow` schedules it again.
 
 #### Choices in Edit Widget
 
@@ -530,7 +588,9 @@ exact build ios --sdk device --profile direct \
   --provisioning-profile keyboard.mobileprovision
 ```
 
-Omit the widget profile for the keyboard alone. Exact uses the keyboard’s `CFBundleIdentifier` to select its profile and signs the copy with its application identifier, team identifier and `get-task-allow`. If the keyboard needs additional entitlements, run `exact build ios --sdk device --unsigned` and sign the extensions yourself before signing the app. Add `--release` for an unsigned release. Rebuild the app to ship changes to the keyboard or its dictionary.
+Omit the widget profile for the keyboard alone. Exact uses the keyboard’s `CFBundleIdentifier` to select its profile and signs the copy with its application identifier, team identifier, `get-task-allow` and any [App Groups selected for the keyboard](#share-files-between-ios-apps). If the keyboard needs other entitlements, run `exact build ios --sdk device --unsigned` and sign the extensions yourself before signing the app. Add `--release` for an unsigned release. Rebuild the app to ship changes to the keyboard or its dictionary.
+
+For an unsigned device build, read the keyboard’s entitlement dictionary from `signing_inputs.extensions["PlugIns/Keyboard.appex"]` in `product.json`. Use the path of the copy in the app. Fill in the team and App ID prefix from the keyboard’s profile before signing it.
 
 ### Your own WidgetKit extension
 
@@ -994,7 +1054,7 @@ The table lists declared capabilities, including ones a host refuses.
 | `media.microphone` | `@exact/media` | `startAudioRecording`, `stopAudioRecording`, the latest-value stream `audioLevel` and all three video recording operations. For live samples on standalone iOS, macOS, Android and the web, see [`local/microphone`](../../modules/AUTHORING.md#hear-the-microphone). |
 | `net.dns-sd` | `@exact/local-network` | The `nearbyServices` stream. Write a grant for each service type, such as `net.dns-sd _example._tcp` |
 | `net.listen.loopback` | `@exact/local-server` | `bindLoopback`, `closeListener` and the `requests` stream |
-| `notifications.deliver` | `@exact/notifications` | `scheduleLocal`, `cancelLocal` (iOS, macOS, Android and Linux), `notificationSettings` (iOS, macOS and Android), `setAppBadge` and `clearAppBadge` (iOS, macOS, Linux and the web), `notificationshow` (iOS, macOS and the web), `notificationclick` (iOS and macOS) and the `actions` stream (unavailable in Contract) |
+| `notifications.deliver` | `@exact/notifications` | `scheduleLocal`, `cancelLocal` (iOS, macOS, Android and Linux), `notificationSettings` (iOS, macOS and Android), `setAppBadge` and `clearAppBadge` (iOS, macOS, Linux and the web), `notificationshow` (iOS, macOS and the web), `notificationclick` (iOS, macOS, Android and the web) and the `actions` stream (unavailable in Contract) |
 | `notifications.push` | `@exact/notifications` | `subscribePush`, `unsubscribePush`, the `pushEvents` stream (Android and the web) and the `silentPush` stream. Android requires `google-services.json` for both calls and for `pushEvents`. The web requires `config["@exact/notifications"]["web.vapidPublicKey"]` for both calls. |
 | `passkeys` | `@exact/passkeys` | `create`, `get`, `isSupported` and `getClientCapabilities` (iOS and macOS also need `config["@exact/passkeys"]["passkeys.rpId"]`) |
 | `photos.library` | `@exact/photos` | `queryLibrary` and `openPhoto`; picking photos (`pickMedia`) needs no grant |
@@ -1283,7 +1343,28 @@ Before you request profiles, run `exact check ios --sdk device --json` or `exact
 }
 ```
 
-The empty list means Exact requests no groups for the keyboard. A widget declared under `widgets` also gets the group that carries saved widget values. The report omits the countdown extension that `local/alarms` adds to device builds. That extension requests no App Groups.
+The keyboard can keep its dictionary in its own bundle. A widget declared under `widgets` also gets the group that carries saved widget values. The countdown extension of `local/alarms` appears under the app’s ID with the suffix `.widgets` and an empty group list.
+
+Both commands show `grants`, `entitlements` and `info_plist` under `result.bundle_requirements[<bundle ID>]`. The device plan leaves `$(AppIdentifierPrefix)` and `$(TeamIdentifier)` for the profile to fill in. The plist shows the planned entries. Packaging can add keys such as compiled icon names.
+
+To choose which extensions share a module’s group, give the group’s ID, module and extension bundle IDs together. For example, add these settings to the editor with the widget and keyboard above.
+
+```json
+{
+  "grants": ["group:group.example.editor/"],
+  "host": {
+    "ios": {
+      "appGroups": [{
+        "id": "group.example.editor",
+        "module": "local/group-storage",
+        "extensions": ["org.example.editor.widgets"]
+      }]
+    }
+  }
+}
+```
+
+Run `exact module install group-storage` and [call the module from the app](../../modules/AUTHORING.md#share-files-between-ios-apps). Its `module.contract` must say `requires group:group.example.editor/`. The app and widget now request the group. Change the one entry in `extensions` to `org.example.editor.keyboard` and run the commands again. Only the app and keyboard request the group. Use `[]` for the app alone. This selection shares the container without linking the module’s calls into the extension. For a compiled extension, supply a product built for that access and a profile that allows the group.
 
 To share files from Contract or TypeScript, add `"grants": ["group:group.org.example.shared/"]` and run `exact module install group-storage` in each app. The [installed provider](../../modules/AUTHORING.md#share-files-between-ios-apps) replaces each file atomically. Both apps read the last complete value.
 
