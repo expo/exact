@@ -29,6 +29,29 @@ fn field_range_in_an_action() {
 }
 
 #[test]
+fn a_range_replacement_in_an_action() {
+    for (tag, arguments) in [
+        ("textarea", ""),
+        ("input", ", 1, 2"),
+        ("input type=\"password\"", ", 1, 2, \"end\""),
+    ] {
+        let source = format!(
+            r#"component App:
+  state draft = "a🦊b"
+  action insert:
+    setRangeText("draft", "🙂"{arguments})
+  view:
+    column:
+      {tag} id="draft" bind=draft aria-label="Draft"
+      button "Insert" press=insert
+"#
+        );
+        let runner = admit(&plan(&source), &App::default());
+        assert_eq!(runner.unwrap(), Runner::Standard, "{source}");
+    }
+}
+
+#[test]
 fn a_password_cannot_start_a_composition() {
     let field = plan(
         r#"component App:
@@ -48,19 +71,21 @@ fn a_password_cannot_start_a_composition() {
 
 #[test]
 fn a_range_needs_a_field() {
-    let page = plan(
-        r#"component App:
+    for (name, arguments) in [("setSelectionRange", "2, 3"), ("setRangeText", "\"x\"")] {
+        let page = plan(&format!(
+            r#"component App:
   action choose:
-    setSelectionRange("draft", 2, 3)
+    {name}("draft", {arguments})
   view:
-    button "Select word" press=choose
-"#,
-    );
-    let message = refused(&page);
-    assert!(
-        message.contains("setSelectionRange") && message.contains("input"),
-        "{message}"
-    );
+    button "Change" press=choose
+"#
+        ));
+        let message = refused(&page);
+        assert!(
+            message.contains(name) && message.contains("input"),
+            "{message}"
+        );
+    }
 }
 
 #[test]

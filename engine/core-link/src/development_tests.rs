@@ -11,7 +11,7 @@ component App:
   view:
     column background-color="brand" align-items="center":
       text "A" color=(selected ? "brand" : "#333333")
-      text "B" color=(selected ? "#555555" : "brand")
+      text "B" background-color="#eee" color=(selected ? "#555555" : "brand")
 "##;
     contract::compile(&source.replace("#124578", ink)).unwrap()
 }
@@ -69,6 +69,10 @@ fn admission_builds_the_theme_once_and_releases_it_between_plans() {
             as fn(&Plan) -> Result<(), String>,
         |p| crate::emit_uikit(p, false, false, true, false).map(drop),
         |p| crate::admit_appkit(p, false, true, false),
+        |p| {
+            assert!(!crate::plan_paints_accent(p));
+            Ok(())
+        },
     ] {
         THEME_BUILDS.set(0);
         check(&themed).unwrap();

@@ -317,6 +317,7 @@ selection_flags! {
         background_layers: true from exact_core_link::plan_uses_background_layers(plan),
         mac_split_resize: false,
         pane_choice: true from plan.pane_slots().next().is_some(),
+        confirm_leave: true from exact_core_plan::confirms_leave(plan),
         mac_replacements: false,
         mac_focus: true derived(base.focus_events),
         focus_pairs: true derived(base.focus_pairs),

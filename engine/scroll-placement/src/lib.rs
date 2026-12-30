@@ -14,26 +14,25 @@
 //! reveal keeps its own command path and supersedes this one for its turn.
 #![no_std]
 
-/// A single reordered row cannot carry a majority away. Verify the
-/// cancellation vote in a second pass, falling back to the first survivor.
-pub fn visible_shift(shifts: impl Iterator<Item = f64> + Clone) -> f64 {
-    // Compare shifts in layout units, as both mobile presenters do.
-    let shifts = shifts.map(|s| ((s * 64. + 0.5_f64.copysign(s)) as i64) as f64 / 64.);
-    let mut first = None;
-    let (mut candidate, mut balance, mut count) = (0., 0, 0);
-    for shift in shifts.clone() {
-        first.get_or_insert(shift);
-        if balance == 0 {
-            candidate = shift;
+/// How far the reader's row moved: the first visible one that still stands between its old
+/// neighbours, so a row that a reorder takes away does not carry the reader along. Without one,
+/// the first visible row. Each of `rows`, in their old order, has its new top, its shift and
+/// whether it was visible.
+pub fn visible_shift(rows: impl Iterator<Item = (f64, f64, bool)>) -> f64 {
+    let mut rows = rows.peekable();
+    let (mut first, mut above) = (None, f64::NEG_INFINITY);
+    while let Some((top, shift, visible)) = rows.next() {
+        if visible {
+            // Layout units, as both mobile presenters use.
+            let shift = ((shift * 64. + 0.5_f64.copysign(shift)) as i64) as f64 / 64.;
+            if above < top && rows.peek().is_none_or(|below| top < below.0) {
+                return shift;
+            }
+            first.get_or_insert(shift);
         }
-        balance += if shift == candidate { 1 } else { -1 };
-        count += 1;
+        above = top;
     }
-    if balance > 0 && shifts.filter(|&shift| shift == candidate).count() > count / 2 {
-        candidate
-    } else {
-        first.unwrap_or(0.)
-    }
+    first.unwrap_or(0.)
 }
 
 /// The literal `scroll-start` value of a windowed list.
@@ -96,6 +95,8 @@ pub struct Turn {
     pub displacement: f64,
     /// The turn revealed a row through the directed command path.
     pub reveal: bool,
+    /// That reveal ends at the end. A host that is there already reports nothing.
+    pub to_end: bool,
 }
 
 /// Why a host reported its position.
@@ -345,7 +346,7 @@ impl Planner {
     }
 
     /// A mixed edit may move the rows visible at delivery even when the
-    /// majority at publication did not move.
+    /// reader's row at publication did not move.
     pub fn turn_with_vote(&mut self, turn: Turn, vote: bool) -> Option<Request> {
         self.flags &= !F_STAGED;
         if self.has(F_RETIRED) {
@@ -358,7 +359,8 @@ impl Planner {
         self.set(F_END_MEASURED, g.end_measured);
         if turn.reveal {
             self.flags = (self.flags | F_OPENED)
-                & !(F_PINNED | F_PENDING_END | F_PENDING_DELTA | F_HAS_RUN | F_END_WANTED);
+                & !(F_PENDING_END | F_PENDING_DELTA | F_HAS_RUN | F_END_WANTED);
+            self.set(F_PINNED, self.policy.follow_end && turn.to_end);
             return None;
         }
         // A measured page that fits, even an empty one, needs no report to pin the end.
@@ -423,14 +425,13 @@ impl Planner {
             self.hold_rows();
         }
         match report.origin {
-            Origin::User => {
+            Origin::User | Origin::Directed => {
                 // A reader who moved away from the end leaves it; one whose rows
-                // grew under a still finger keeps it.
+                // grew under a still finger, or after a reveal, keeps it.
                 if near || !had_pos || (report.offset - prev[0]).abs() > 1e-6 {
                     self.set(F_PINNED, self.policy.follow_end && near);
                 }
             }
-            Origin::Directed => self.set(F_PINNED, self.policy.follow_end && near),
             Origin::Layout if had_pos && prev[1] != report.maximum && self.has(F_PINNED) => {
                 self.flags |= F_END_WANTED;
             }

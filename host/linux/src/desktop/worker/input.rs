@@ -26,7 +26,7 @@ pub(in crate::desktop) struct Interactions {
 #[derive(Default)]
 pub(super) struct Visits {
     pub(super) rows: Visit,
-    serial: u64,
+    pub(super) serial: u64,
     pub(super) page: u64,
     pub(super) active: u64,
 }
