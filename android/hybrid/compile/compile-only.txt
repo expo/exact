@@ -79,6 +79,7 @@ LineRoomStubKt.class
 LinkRoleStubKt.class
 ListRevealsStubKt.class
 ListStripStubKt.class
+ListTransitionsStubKt.class
 LiveUpdateStubKt.class
 MarkdownFieldStubKt.class
 MaterialBackdropStubKt.class

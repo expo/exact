@@ -555,14 +555,14 @@ impl Services {
         self.script.is_some()
     }
 
-    /// Answer the plan's other sources with the worker in `file`. The caller joins its supervisor
-    /// once the window has dropped these services.
+    /// Answer the plan's other sources with the worker in `file`, and serve its needs from `host`.
+    /// The caller joins its supervisor once the window has dropped these services.
     #[cfg(all(feature = "queries", feature = "providers"))]
     pub(crate) fn run_queries(
         &mut self,
         file: std::path::PathBuf,
+        host: crate::live::Needs,
     ) -> Result<std::thread::JoinHandle<()>, String> {
-        let host = Box::new(exact_engine_carrier::Nothing);
         let (queries, supervisor) = crate::live::Queries::start(file, host)?;
         self.queries = Some(queries);
         Ok(supervisor)

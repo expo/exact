@@ -32,11 +32,13 @@ extension NSView {
     }
     if let first = window?.sheetParent ?? window?.parent {
       for w in sequence(first: first, next: \.sheetParent) {
-        if let s = w.contentView as? SessionView ?? pageBesideSidebar(w) { return s }
+        if let s = w.contentView as? SessionView ?? pageBesideSidebar(w) ?? previewPage(w) {
+          return s
+        }
       }
     }
     return NSApp?.windows.lazy
-      .compactMap { $0.contentView as? SessionView ?? pageBesideSidebar($0) }
+      .compactMap { $0.contentView as? SessionView ?? pageBesideSidebar($0) ?? previewPage($0) }
       .first { $0.views[nodeId] === self }
   }
 }
@@ -1040,6 +1042,7 @@ final class SceneProgressView: SceneBoxView {
 
 // An app whose tabs can be a sidebar links the concrete overload.
 @inline(__always) private func pageBesideSidebar<T>(_: T) -> SessionView? { nil }
+@inline(__always) private func previewPage<T>(_: T) -> SessionView? { nil }
 
 // An app with a heading links the concrete overload.
 @inline(__always) private func isMacHeading<T>(_: T) -> Bool { false }
