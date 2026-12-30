@@ -100,3 +100,48 @@ fn an_action_selects_whole_bullets_even_inside_a_grapheme() {
         );
     }
 }
+
+#[test]
+fn an_action_replaces_a_range_of_the_secret() {
+    use exact_windows_editor::AfterReplacement::*;
+    let mut password = Password::new(FIELD, 1, "a👍🏽b", 8).unwrap();
+    let edit = password.replace_range(None, "c", End).unwrap().unwrap();
+    assert_eq!((edit.replaced, &*edit.inserted), (6..6, "c"));
+    let edit = password.replace_range(Some([1, 5]), "xy", Select).unwrap();
+    assert_eq!(edit.unwrap().replaced, 1..5);
+    assert_eq!(password.mask().selection, 1..3);
+    let mut password = Password::new(FIELD, 1, "👍🏽", 8).unwrap();
+    for (range, text, reason) in [
+        ([1, 2], "x", Refused::Position),
+        ([0, 0], "12345", Refused::TooLong),
+    ] {
+        assert_eq!(
+            password.replace_range(Some(range), text, End).err(),
+            Some(reason)
+        );
+        assert_eq!(password.mask().selection, 1..1);
+    }
+    assert_eq!(password.mask().text, "•");
+    assert!(password
+        .replace_range(Some([0, 4]), "👍🏽", Select)
+        .unwrap()
+        .is_none());
+    assert_eq!(password.mask().selection, 0..1);
+}
+
+#[test]
+fn a_toolbar_edit_uses_the_selection_before_blur() {
+    use exact_windows_editor::AfterReplacement::Preserve;
+    let open = || Password::new(FIELD, 1, "a👍🏽b", 8).unwrap();
+    let mut password = open();
+    password.select_mask(1..2).unwrap();
+    let selection = password.mask().selection;
+    let mut reopened = open();
+    reopened.select_mask(selection.clone()).unwrap();
+    let edit = reopened
+        .replace_range(None, "…", Preserve)
+        .unwrap()
+        .unwrap();
+    assert_eq!(edit.replaced, 1..5);
+    assert_eq!(reopened.mask().selection, selection);
+}

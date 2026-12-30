@@ -97,7 +97,7 @@ impl Emit<'_> {
             let mesh = &self.geometry[geometry as usize];
             self.w.push(Command::SetVertexBuffer(
                 0,
-                mesh.vertex.unwrap(),
+                mesh.vertex.unwrap().0,
                 0,
                 mesh.vertices.byte_len(),
             ));

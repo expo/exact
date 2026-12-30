@@ -357,11 +357,16 @@ fn eligible_plan(plan: &Plan, options: &crate::Build, census: &Census) -> bool {
         && !census.split_regions
         // A sign-in or sign-out press needs a confirmed login at dispatch.
         && !crate::admission::auth::declared(plan)
-        && all_timers_cold_off(plan)
-        && can_wait_for_input(plan)
+        && can_start_late(plan)
         && !crate::web_persist::has_persisted_slots(plan)
         && !crate::tx_opt::has_virtualized_list(plan)
         && !crate::resource::sources::platforms(plan)
+}
+
+/// Whether a release page of this plan may start its script at the first input. While that
+/// input is an edit, `r._ed` holds its event.
+pub(crate) fn can_start_late(plan: &Plan) -> bool {
+    all_timers_cold_off(plan) && can_wait_for_input(plan)
 }
 
 pub(crate) fn can_wait_for_input(plan: &Plan) -> bool {
@@ -736,6 +741,19 @@ mod tests {
         maybe_wrap_documents(plan, &opts, &census, &docs, &mut files);
         let page = String::from_utf8(files.remove("index.html").unwrap()).unwrap();
         (page, files)
+    }
+
+    #[test]
+    fn only_a_page_that_an_edit_can_start_looks_for_that_edit() {
+        let timed = include_str!("../../apps/web-fixture/clock/app.contract");
+        let (before, task) = timed.split_once("  task debounce").unwrap();
+        let (_, view) = task.split_once("  view:\n").unwrap();
+        let untimed = format!("{before}  view:\n{view}");
+        for (source, late) in [(timed, false), (&untimed, true)] {
+            let html = crate::expr_tests::build(source).unwrap();
+            assert!(html.contains("const seen="), "the page adopts early text");
+            assert_eq!(html.contains("r._ed?.target===n"), late);
+        }
     }
 
     #[test]

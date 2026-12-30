@@ -245,11 +245,29 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         mounted
     }
 
-    /// Read the list anchor after measuring the rows in the current window.
+    /// Read the list anchor after an edit of the rows or the measurement of those in the window.
     #[cfg(not(exact_core_no_std))]
     pub fn display_list_offset(&self, node: u32) -> Option<f64> {
         let (session, id) = self.mounted_node(node)?;
-        Some(session.observed_window_position(id)?.0)
+        Some(session.window_position(id)?.0)
+    }
+
+    /// The row at an offset of a list, for a host that keeps an offset past the end. Rows in
+    /// front of it that are measured move it, and [`Self::display_reading_offset`] follows.
+    #[cfg(not(exact_core_no_std))]
+    pub fn display_reading_row(&self, node: u32, at: f64) -> Option<(alloc::rc::Rc<str>, f64)> {
+        let (session, id) = self.mounted_node(node)?;
+        session.reading_row(id, at)
+    }
+
+    #[cfg(not(exact_core_no_std))]
+    pub fn display_reading_offset(
+        &self,
+        node: u32,
+        row: &(alloc::rc::Rc<str>, f64),
+    ) -> Option<f64> {
+        let (session, id) = self.mounted_node(node)?;
+        session.reading_offset(id, row)
     }
 
     /// A desktop viewport may have moved since its last report. Apply the difference

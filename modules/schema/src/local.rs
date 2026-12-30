@@ -720,6 +720,7 @@ impl ModuleSchema {
 
 /// The options of `scheduleLocal` that only some hosts take. A plan records whether a call
 /// passes them.
+pub const REMINDER_ACTIONS: &str = "actions";
 pub const REMINDER_PATH: &str = "tapUrl";
 pub const REMINDER_TIMES: [&str; 2] = ["at", "daily"];
 
@@ -736,7 +737,9 @@ pub fn records_presence(package: &str, option: &str) -> bool {
     match package {
         clipboard::PACKAGE_ID => CLIPBOARD_OPTIONS.contains(&option),
         passkeys::PACKAGE_ID => option == passkeys::IMMEDIATE,
-        NOTIFICATIONS => option == REMINDER_PATH || REMINDER_TIMES.contains(&option),
+        NOTIFICATIONS => {
+            matches!(option, REMINDER_PATH | REMINDER_ACTIONS) || REMINDER_TIMES.contains(&option)
+        }
         _ => false,
     }
 }
@@ -1039,7 +1042,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
         | (photos::PACKAGE_ID, photos::PICKER, photos::PICK_MEDIA)
-        | (vision::PACKAGE_ID, "faces", _)
+        | (vision::PACKAGE_ID, "faces" | "crop", _)
         | (language_model::PACKAGE_ID, _, _)
         | (passkeys::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos" | "android")
