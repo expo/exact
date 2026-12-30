@@ -2283,7 +2283,7 @@ While the editor is open, no line stands between it and its deck. The other line
 
 ## Drag and drop
 
-A `link` with `draggable=true` and a `dataTransfer` is a drag source. A `drop` action marks a target. On iOS, a target without `dropAccept` takes any typed item dragged within the same session. Add `dropAccept="x-exact/card"` to take only cards. A bare `drop` takes files on the web. Both Apple hosts and Linux require an explicit file target such as `dropAccept="x-exact/file"` on a view. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources, but an element there can take files, text and links from outside the page. Android accepts both but does not start a drag yet. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
+A `link` with `draggable=true` and a `dataTransfer` is a drag source. A `drop` action marks a target. On iOS, a target without `dropAccept` takes any typed item dragged within the same session. Add `dropAccept="x-exact/card"` to take only cards. A bare `drop` takes files on the web. Android, iOS, macOS and Linux require an explicit file target such as `dropAccept="x-exact/file"` on a view. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources, but an element there can take files, text and links from outside the page. Android takes files from other apps but does not start a drag. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
 
 To drag files out of the app, give the link `files` and a name for each of them. This link gives another app a copy of a file that `app.ts` [saved](typescript.md#save-a-reply-to-an-app-file):
 
@@ -2377,7 +2377,27 @@ On Linux, the Mac example takes files from the file manager as it stands. The ta
 - If a file cannot be copied, or another import still runs, the target hears `dragleave`, then `error` with `"copy-failed"` once, and no `drop`.
 - The window needs [presenters with the `transfers` feature](platforms/linux.md#install-the-tools). An app with a collection, native modules, gestures, transitions, animations or transforms takes no files. Give it a file input.
 
-Android and Windows do not receive files dropped from other apps. To let a person choose files instead, use a [file input](controls.md#which-control-each-host-draws) on Android, iOS, macOS, Linux or Windows. `exact check macos` refuses a file input in an app with an `origin` collection.
+On Android, open Files beside the app in split screen. Drag one or more pictures or CSV files onto this column. It shows the types that Files offers, then the names and byte counts of the first ten files in order.
+
+```contract
+component App:
+  state status = "Drop pictures or CSV files here"
+  action enter(e: DragEvent):
+    status = e.types.slice(0, 10).join(", ")
+  action leave:
+    status = "Drop pictures or CSV files here"
+  action dropped(e: DragEvent):
+    status = e.files.slice(0, 10).map(f => f.name + " " + f.size.toString()).join(", ")
+  action failed(reason: string):
+    status = reason
+  view:
+    column height="100%" padding=24 dropAccept="image/*, .csv" dragenter=enter dragleave=leave drop=dropped error=failed:
+      text status
+```
+
+Android describes the whole drag before release. `dragenter`, `dragover` and `dragleave` report `"Files"` and the advertised media types in `e.types`. An extension such as `.csv` can light up the target before the names are known. At release every file must match. A mixed selection that includes a file the column refuses sends `dragleave` without a drop. If the source denies access or a copy fails, `error` receives `"copy-failed"` once. A successful drop gives you the same `Picked` records as a file input, with copies under `app:/tmp/picked/` that stay until the activity closes.
+
+Windows does not receive files dropped from other apps. To let a person choose files instead, use a [file input](controls.md#which-control-each-host-draws) on Android, iOS, macOS, Linux or Windows. `exact check macos` refuses a file input in an app with an `origin` collection.
 
 On the web, an element with a `drop` action takes files of any type. To take only some, list them in `dropAccept` as in the `accept` of a [file input](controls.md#which-control-each-host-draws). To show where the files can be dropped, bind `dragenter` and `dragleave`:
 

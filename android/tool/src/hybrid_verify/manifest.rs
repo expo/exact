@@ -198,9 +198,10 @@ pub(crate) fn check_vulkan(tree: &str, required: bool) -> Result<()> {
 
 /// Separate the library subtrees from the launcher protocol audit. Hash the same
 /// AAPT2 output at preview and verification, including nested filters and metadata.
-pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
+pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String, usize) {
     let mut host = String::new();
     let mut components = Sha256::new();
+    let mut aliases = 0;
     let mut required = false;
     let mut application = false;
     let mut lines = tree.split_inclusive('\n').peekable();
@@ -234,6 +235,18 @@ pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
         }
         if queries {
             host.push_str(&block);
+        }
+        if tag == Some("activity-alias") && block.lines().count() == 4 {
+            let attr = |key| verify::attribute(&block, "          E: activity-alias ", key);
+            let value = |key| attr(key)?.first().and_then(|v| verify::quoted(v));
+            if value("name(0x01010003)") == Some("exact.android.ReminderTap")
+                && value("targetActivity(0x01010202)") == Some(HYBRID_ACTIVITY)
+                && attr("exported(0x01010010)") == Some(vec!["false"])
+            {
+                aliases += 1;
+                host.push_str(&block);
+                continue;
+            }
         }
         if tag == Some("activity") {
             let attr = |key| verify::attribute(&block, "          E: activity ", key);
@@ -282,11 +295,12 @@ pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
             components.update(b"\n");
         }
     }
-    if required {
+    let (digest, host) = if required {
         (Some(components.finalize().into()), host)
     } else {
         (None, tree.into())
-    }
+    };
+    (digest, host, aliases)
 }
 
 /// A manifest reference must resolve to this file in every configuration.
