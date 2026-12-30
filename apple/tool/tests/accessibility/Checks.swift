@@ -83,6 +83,7 @@ final class AccessibilityChecks {
     }
     guard snapshot.header.revision > waitingFor, host.acknowledgement == nil, host.failure == nil
     else { return poll() }
+    if CommandLine.arguments.contains("--radio-size") { return checkRadioSize(host, snapshot) }
     if CommandLine.arguments.contains("--collection-items") { return checkItems(host, snapshot) }
     if visibilityWork { return measureVisibility(host, snapshot) }
     if CommandLine.arguments.contains("--inline-controls") { return checkInline(host, snapshot) }
@@ -642,6 +643,42 @@ final class AccessibilityChecks {
     if !control.accessibilityActivate() { failures.append("no press at step \(step)") }
     poll()
   }
+  private func checkRadioSize(_ host: SessionView, _ snapshot: Snapshot) {
+    func button(_ title: String) -> UIButton? {
+      host.views.values.first { $0 is UIButton && $0.accessibilityLabel == title } as? UIButton
+    }
+    guard let write = button("Write"), let picker = hitControl(write) as? UISegmentedControl,
+      picker.numberOfSegments == 3, picker.selectedSegmentIndex == 1,
+      let resize = button("Resize")
+    else {
+      failures.append("expected a native picker with Write selected at step \(step)")
+      return finish()
+    }
+    guard let short = button("Short"), hitControl(short) === short else {
+      failures.append("mixed sizes need separate buttons")
+      return finish()
+    }
+    let regular = picker.intrinsicContentSize.height
+    if let first = records.first?["identities"] as? UISegmentedControl, first !== picker {
+      failures.append("replaced the picker")
+    }
+    records.append([
+      "height": picker.bounds.height, "row": write.bounds.height, "identities": picker,
+    ])
+    guard picker.bounds.height == (step == 1 ? 48 : regular),
+      picker.frame.midY == write.frame.midY, picker.bounds.height <= write.bounds.height
+    else {
+      failures.append(
+        "wrong picker geometry at step \(step): \(picker.frame), button \(write.frame)")
+      return finish()
+    }
+    guard step < 2 else { return finish() }
+    waitingFor = snapshot.header.revision
+    step += 1
+    resize.sendActions(for: .touchUpInside)
+    poll()
+  }
+
   private func checkItems(_ host: SessionView, _ snapshot: Snapshot) {
     let groups = host.accessibilityElements as? [NSObject] ?? []
     guard groups.map({ $0.accessibilityLabel }) == ["Fruits", "Folders", "Seats"],

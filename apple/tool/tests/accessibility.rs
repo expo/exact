@@ -537,6 +537,16 @@ fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
 }
 
 #[test]
+#[ignore = "resizes a native radio picker on the simulator"]
+fn radio_picker_keeps_its_selection_and_control_when_resized() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("radio-size")?.as_array().unwrap().len(),
+        3
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "activates a list box option through UIKit on a simulator"]
 fn collection_items_expose_their_names_states_and_press() -> Result<()> {
     assert_eq!(

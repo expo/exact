@@ -72,6 +72,26 @@ fn clamp(a: &Attr, parent: Option<&Attr>, (lo, hi): (usize, usize)) -> Result<At
     Ok(size)
 }
 
+// A runtime caption can use the fallback button metrics. Reserve room for
+// the picker even when those metrics make a shorter button (LLP 1172.001).
+fn radio_minimum(size: &Attr) -> Result<Option<Attr>, LowerError> {
+    let mut value = size.value.clone();
+    let mut needed = false;
+    result_arms(&mut value, true, &mut |arm| {
+        let tall =
+            matches!(arm, Expr::Str(name, _) if matches!(name.as_str(), "large" | "extra-large"));
+        needed |= tall;
+        *arm = Expr::Number(if tall { 48. } else { 0. }, arm.span());
+        Ok(())
+    })?;
+    Ok(needed.then(|| Attr {
+        name: "min-height".into(),
+        value,
+        span: size.span,
+        written: crate::IMPLIED,
+    }))
+}
+
 fn sized(a: &Attr) -> bool {
     a.written && a.name == SIZE
 }
@@ -182,6 +202,17 @@ impl crate::Lowerer<'_> {
             if let Some(size) =
                 self.resolved_size(tag, index.map(|i| &attrs[i]), &self.inherited_styles)?
             {
+                if button
+                    && self.cx.ios_target
+                    && crate::menu_rows::literal(attrs, "role") == Some("radio")
+                    && !attrs
+                        .iter()
+                        .any(|a| matches!(a.name.as_str(), "height" | "min-height"))
+                {
+                    if let Some(minimum) = radio_minimum(&size)? {
+                        attrs.to_mut().push(minimum);
+                    }
+                }
                 match index {
                     Some(i) => attrs.to_mut()[i] = size,
                     None => attrs.to_mut().push(size),
