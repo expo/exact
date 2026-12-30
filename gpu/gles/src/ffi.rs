@@ -275,7 +275,49 @@ egl! {
     eglSwapBuffers(Ptr, Ptr) -> c_uint;
 }
 
+#[cfg(target_os = "android")]
+fn window_config(configs: impl IntoIterator<Item = [i32; 5]>) -> Result<usize, String> {
+    configs.into_iter().position(|attributes| attributes == [8, 8, 8, 8, 0]).ok_or_else(|| {
+        "OpenGL ES needs a single-sample RGBA8 EGL window and pbuffer; fix: use the Vulkan device".into()
+    })
+}
+
 impl Egl {
+    #[cfg(target_os = "android")]
+    fn window_config(&self, display: Ptr) -> Result<Ptr, String> {
+        // ES 3, window and pbuffer. Channel sizes in eglChooseConfig are only minima.
+        let wanted = [0x3040, 0x40, 0x3033, 5, 0x3038];
+        let mut count = 0;
+        // SAFETY: the first query sizes the array, the second writes at most its length.
+        // All handles belong to this display and each attribute has one writable integer.
+        unsafe {
+            if (self.eglChooseConfig)(display, wanted.as_ptr(), null_mut(), 0, &mut count) == 0 {
+                return Err(self.failed("eglChooseConfig"));
+            }
+            let mut configs = vec![null(); count as usize];
+            if count > 0
+                && (self.eglChooseConfig)(
+                    display,
+                    wanted.as_ptr(),
+                    configs.as_mut_ptr(),
+                    count,
+                    &mut count,
+                ) == 0
+            {
+                return Err(self.failed("eglChooseConfig"));
+            }
+            // EGL_RED_SIZE, GREEN_SIZE, BLUE_SIZE, ALPHA_SIZE, SAMPLE_BUFFERS
+            let attributes = configs[..count as usize].iter().map(|&config| {
+                [0x3024, 0x3023, 0x3022, 0x3021, 0x3032].map(|key| {
+                    let mut value = -1;
+                    (self.eglGetConfigAttrib)(display, config, key, &mut value);
+                    value
+                })
+            });
+            Ok(configs[window_config(attributes)?])
+        }
+    }
+
     fn failed(&self, what: &str) -> String {
         // SAFETY: the call reads this thread's last error.
         let code = unsafe { (self.eglGetError)() };
@@ -339,32 +381,18 @@ impl Context {
             if (egl.eglInitialize)(display, null_mut(), null_mut()) == 0 {
                 return Err(egl.failed("the display"));
             }
-            let (mut config, mut found) = (null(), 0);
-            // Android also needs EGL_WINDOW_BIT and an RGBA8 back buffer.
             #[cfg(target_os = "android")]
-            let wanted = [
-                0x3040, 0x40, 0x3033, 5, 0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8, 0x3032, 0,
-                0x3031, 0, 0x3038,
-            ];
+            let config = egl.window_config(display)?;
             #[cfg(not(target_os = "android"))]
-            let wanted = [0x3040, 0x40, 0x3033, 1, 0x3038];
-            (egl.eglChooseConfig)(display, wanted.as_ptr(), &mut config, 1, &mut found);
-            if found != 1 {
-                return Err(egl.failed("an OpenGL ES 3 configuration"));
-            }
-            #[cfg(target_os = "android")]
-            {
-                // EGL_SAMPLE_BUFFERS is a minimum. A blit needs a single-sample destination.
-                let mut buffers = 0;
-                if (egl.eglGetConfigAttrib)(display, config, 0x3032, &mut buffers) == 0 {
-                    return Err(egl.failed("EGL_SAMPLE_BUFFERS"));
+            let config = {
+                let (mut config, mut found) = (null(), 0);
+                let wanted = [0x3040, 0x40, 0x3033, 1, 0x3038];
+                (egl.eglChooseConfig)(display, wanted.as_ptr(), &mut config, 1, &mut found);
+                if found != 1 {
+                    return Err(egl.failed("an OpenGL ES 3 configuration"));
                 }
-                if buffers != 0 {
-                    return Err(
-                        "OpenGL ES needs a single-sample EGL window for presentation".into(),
-                    );
-                }
-            }
+                config
+            };
             // EGL_CONTEXT_CLIENT_VERSION 3 gives the highest version that is compatible.
             let context =
                 (egl.eglCreateContext)(display, config, null(), [0x3098, 3, 0x3038].as_ptr());
@@ -800,6 +828,9 @@ mod android {
             id: SurfaceId,
             window: *mut c_void,
         ) -> Result<(), String> {
+            if self.lost {
+                return Err("OpenGL ES device lost; fix: open another".into());
+            }
             if self.window.is_some() {
                 return Err(
                     "OpenGL ES already has a window. Detach it before attaching another.".into(),

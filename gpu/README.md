@@ -371,6 +371,8 @@ device.detach_android_surface(surface)?;
 Attach the replacement window to the same device to reuse its textures.
 Presentation scales the picture to fill the window. If either dimension is
 zero, the device reports `Presentation::PresentSkipped` and queues no buffer.
+A failed swap reports both a fault and a skipped presentation. For a frame
+with multiple presents, the last one determines the presentation reply.
 Detaching the active window releases it even if binding the pbuffer fails.
 The Android [window test](gles/src/ffi/window_tests.rs) reads both windows through
 `AImageReader`. The app builder still requires Vulkan.

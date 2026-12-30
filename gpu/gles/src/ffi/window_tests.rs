@@ -29,7 +29,9 @@ fn picture(surface: SurfaceId) -> Frame {
                 height: 2,
             },
             format: Format::Rgba8Unorm,
-            usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::COPY_DST,
+            usage: TextureUsage::RENDER_ATTACHMENT
+                | TextureUsage::COPY_DST
+                | TextureUsage::TEXTURE_BINDING,
             samples: SampleCount::One,
             layers: 0,
         },
@@ -82,7 +84,7 @@ fn a_replacement_window_shows_the_same_texture_upright_at_full_size() {
                 assert!(
                     matches!(
                         reply.body,
-                        ReplyBody::Committed | ReplyBody::Presentation(_)
+                        ReplyBody::Committed | ReplyBody::Presentation(Presentation::NotReported)
                     ),
                     "{:?}",
                     reply.body
@@ -180,20 +182,101 @@ fn a_window_without_a_size_skips_the_swap_and_preserves_frame_errors() {
             r.body,
             ReplyBody::Presentation(Presentation::PresentSkipped)
         )));
-        device.cx.glEnable(0);
+
         frame
             .commands
             .retain(|c| matches!(c, Command::Present { .. }));
+        frame.commands.push(Command::Present {
+            target: PresentTarget::SharedTexture(Handle::new(1, 1)),
+        });
         device.submit(SubmissionId(2), &frame);
+        let shared = device.poll();
+        frame.commands.pop();
+        device.cx.glEnable(0);
+        device.submit(SubmissionId(3), &frame);
+        let failed = device.poll();
+        assert!(
+            failed.iter().any(|r| matches!(
+                r.body,
+                ReplyBody::Presentation(Presentation::PresentSkipped)
+            )),
+            "{failed:?}"
+        );
+        assert!(
+            shared
+                .iter()
+                .any(|r| matches!(r.body, ReplyBody::Presentation(Presentation::NotReported))),
+            "{shared:?}"
+        );
         let expected = "OpenGL ES frame before presentation: GL_INVALID_ENUM";
         assert!(
-            device
-                .poll()
+            failed
                 .iter()
                 .any(|r| matches!(&r.body, ReplyBody::Fault { reason, .. } if reason == expected))
         );
         assert_ne!(AImageReader_acquireNextImage(reader, &mut image), 0);
         device.detach_android_surface(id).unwrap();
         AImageReader_delete(reader);
+    }
+}
+
+#[test]
+fn window_config_requires_exact_rgba8_without_multisampling() {
+    let wide = [16, 16, 16, 16, 0];
+    let msaa = [8, 8, 8, 8, 1];
+    let exact = [8, 8, 8, 8, 0];
+    let missing = super::window_config([wide, msaa]).unwrap_err();
+    assert!(
+        missing.contains("single-sample RGBA8") && missing.contains("; fix:"),
+        "{missing}"
+    );
+    assert_eq!(super::window_config([wide, msaa, exact]), Ok(2));
+}
+
+#[test]
+fn a_window_refuses_srgb_a_second_attachment_and_a_lost_device() {
+    let mut device = GlesDevice::open().unwrap();
+    let mut readers = [null_mut(); 2];
+    let mut windows = [null_mut(); 2];
+    // SAFETY: each reader owns its window through detach.
+    unsafe {
+        for i in 0..2 {
+            assert_eq!(AImageReader_new(16, 16, 1, 2, &mut readers[i]), 0);
+            assert_eq!(AImageReader_getWindow(readers[i], &mut windows[i]), 0);
+        }
+        device
+            .attach_android_surface(SurfaceId(1), windows[0])
+            .unwrap();
+        assert!(
+            device
+                .attach_android_surface(SurfaceId(2), windows[1])
+                .unwrap_err()
+                .contains("already has a window")
+        );
+        let mut srgb = picture(SurfaceId(1));
+        let Command::CreateTexture(_, desc) = &mut srgb.commands[0] else {
+            unreachable!()
+        };
+        desc.format = Format::Rgba8UnormSrgb;
+        device.submit(SubmissionId(1), &srgb);
+        let replies = device.poll();
+        assert!(
+            replies.iter().any(|r| matches!(
+                &r.body,
+                ReplyBody::Refused(e) if e.reason.contains("Android window needs Rgba8Unorm")
+            )),
+            "{replies:?}"
+        );
+        device.detach_android_surface(SurfaceId(1)).unwrap();
+        device.lost = true;
+        assert!(
+            device
+                .attach_android_surface(SurfaceId(2), windows[1])
+                .unwrap_err()
+                .contains("device lost")
+        );
+        for reader in readers {
+            AImageReader_delete(reader);
+        }
     }
 }

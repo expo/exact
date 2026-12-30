@@ -232,6 +232,7 @@ impl Encoder<'_> {
             Present {
                 target: PresentTarget::Surface { texture, .. },
             } => {
+                self.presentation = Presentation::PresentSkipped;
                 let source = self.texture(texture.index).clone();
                 self.framebuffer(&[&source], None)?;
                 self.presentation = self
@@ -239,7 +240,8 @@ impl Encoder<'_> {
                     .expect("validated surface")
                     .present(source.desc.size)?;
             }
-            Present { .. } | Destroy(..) => {}
+            Present { .. } => self.presentation = Presentation::NotReported,
+            Destroy(..) => {}
             made => debug_assert!(create_key(made).is_some(), "preflight refuses {made:?}"),
         }
         Ok(())

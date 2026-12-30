@@ -216,7 +216,7 @@ impl GlesDevice {
             objects: &self.objects,
             framebuffers: &mut self.framebuffers,
             frame,
-            presentation: Presentation::NotReported,
+            presentation: Presentation::PresentSkipped,
         };
         let encoded = encoder.run();
         let presentation = encoder.presentation;
