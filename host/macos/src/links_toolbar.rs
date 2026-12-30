@@ -276,6 +276,11 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
   installMacToolbar(host, snapshot, win, source, source, host.routeRoots.toolbarRoutes,
     host.routeRoots.showBack, host.routeRoots.backRoute)
 "#,
+        optional(selected.dialogs && selected.menus, r#"  if let menus = host.menuHostStorage as? MacMenuHost {
+    menus.publishCommands()
+    if macMenuSubmenus || macMenuGroups { menus.syncMountedProjection() }
+  }
+"#),
         optional(route_toolbars(selected), "  syncRouteToolbars(host, snapshot)\n"),
         r#"
 }

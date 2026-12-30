@@ -166,7 +166,7 @@ struct MacProjectedMenuItem: Equatable {
   let nodeId: UInt32
   let generation: UInt32
   let chord: MacKeyChord?
-  let enabled: Bool
+  var enabled: Bool
   let checked: Bool
   let startsSection: Bool
   let toolTip: String?
@@ -681,6 +681,12 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       }
     }
     if let settings { items.append(settings) }
+    // A native dialog can cover the toolbar without changing the scene commands.
+    if let host, macModalDialog(host) != nil, let snapshot = host.snapshot {
+      for index in items.indices where isAppToolbarChromeNode(snapshot, items[index].nodeId) {
+        items[index].enabled = false
+      }
+    }
     setProjectedMenuItems(items)
   }
 
@@ -947,7 +953,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       return false
     }
     if item.action == #selector(handleProjectedMenuItem(_:)) {
-      guard let main = NSApp.mainMenu,
+      guard item.isEnabled, let main = NSApp.mainMenu,
         item.menu?.supermenu === main || macSubmenuAttached(item, host, snapshot, main),
         host.hasCommandLayout(node, in: snapshot)
       else { return false }
