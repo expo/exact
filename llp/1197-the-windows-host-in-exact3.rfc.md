@@ -1696,8 +1696,10 @@ colour inherits the field ink. Selection and system contrast colours take
 precedence over the run's foreground and background. Use a multithreaded
 factory when the shaping worker can hold a brush. [Check typing and Undo at both
 edges and inside a comment](../host/windows/editor/tests/decorations.rs).
-The packaged runner must also paint the unfocused field before admitting
-`decorations`.
+The packaged runner resolves each property in span order and combines
+the lines. Its painter clips the runs to the visible paragraphs and includes
+those runs in the layout key. The editor takes the same runs only for the
+matching draft. [Check focus and scrolling](../host/windows/app/tests/fields.rs).
 
 The first W2 check connects [a Contract note](../host/windows/tests/edit.contract)
 to the [window-thread store](../host/windows/editor/src/lib.rs) through a

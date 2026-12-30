@@ -26,8 +26,6 @@ use exact_scene::{
     Kind, Metrics, TextStyle,
 };
 use exact_schema::Language;
-#[cfg(feature = "forms")]
-use exact_windows_editor::Top;
 use std::{
     cell::Cell,
     collections::HashMap,
@@ -302,6 +300,8 @@ type Shape = (Style, i32, i32, bool, u32, bool, Language);
 struct Laid {
     text: Box<str>,
     shape: Shape,
+    #[cfg(feature = "field-decorations")]
+    decorations: Option<Box<[exact_windows_editor::Decoration]>>,
     layout: IDWriteTextLayout,
     frame: u64,
 }
@@ -353,9 +353,8 @@ pub struct Labels {
     pub(super) uniform: Option<crate::uniform::Uniform>,
     /// The CPU draws this frame, so the walk can record throughout.
     pub(super) records: bool,
-    /// Where the text of each scrolled field starts.
     #[cfg(feature = "forms")]
-    pub(super) tops: HashMap<u32, Top>,
+    pub(super) fields: HashMap<u32, crate::forms::FieldPaint>,
     _apartment: Apartment,
 }
 
@@ -382,7 +381,7 @@ impl Labels {
                 uniform: None,
                 records: false,
                 #[cfg(feature = "forms")]
-                tops: HashMap::new(),
+                fields: HashMap::new(),
                 _apartment: apartment,
             })
         }
@@ -457,7 +456,11 @@ impl Labels {
         {
             true => {
                 let pitch = height.unwrap_or(face.size);
-                let top = self.tops.get(&label.id).copied().unwrap_or_default();
+                let top = self
+                    .fields
+                    .get(&label.id)
+                    .map(|p| p.top)
+                    .unwrap_or_default();
                 let (text, part) = scrolled::part(label.text, top, label.rect.h as f32 / pitch);
                 (Label { text, ..label }, Some(part))
             }
@@ -510,6 +513,12 @@ impl Labels {
             true => label.id.into(),
             false => hash(label.text, &key),
         };
+        #[cfg(feature = "field-decorations")]
+        let decorations = self.fields.get(&label.id).and_then(|paint| {
+            let runs = paint.runs.as_deref()?;
+            let start = scrolled.as_ref().map_or(0, |part| part.start);
+            crate::forms::decorations::visible(runs, start, label.text)
+        });
         let now = self.frame;
         let cached = self
             .layouts
@@ -517,7 +526,13 @@ impl Labels {
             .filter(|laid| plain && laid.shape == key && laid.text.as_ref() == label.text);
         #[cfg(exact_markdown_labels)]
         let cached = cached.filter(|_| wire.is_none());
+        #[cfg(feature = "field-decorations")]
+        let cached = cached.filter(|laid| laid.decorations == decorations);
         let mut inks = Vec::new();
+        #[cfg(feature = "field-decorations")]
+        for run in decorations.iter().flatten().filter(|r| r.rgba as u8 != 0) {
+            inks.push((run.text_range(), run.rgba));
+        }
         let (layout, lasting) = if let Some(laid) = cached {
             laid.frame = now;
             (laid.layout.clone(), true)
@@ -566,10 +581,16 @@ impl Labels {
             inks.extend(runs.spans.iter().filter_map(|s| Some((s.range, s.ink?))));
             #[cfg(exact_markdown_labels)]
             let cacheable = cacheable && wire.is_none();
+            #[cfg(feature = "field-decorations")]
+            for run in decorations.iter().flatten() {
+                run.apply_style(&layout)?;
+            }
             if cacheable {
                 let laid = Laid {
                     text: label.text.into(),
                     shape: key,
+                    #[cfg(feature = "field-decorations")]
+                    decorations: decorations.clone(),
                     layout: layout.clone(),
                     frame: now,
                 };
@@ -598,6 +619,25 @@ impl Labels {
         #[cfg(not(feature = "forms"))]
         let above = 0.;
         let rect = self.grid.rect(rect);
+        #[cfg(feature = "field-decorations")]
+        if let Some(runs) = decorations {
+            let mut hits = vec![DWRITE_HIT_TEST_METRICS::default(); 4];
+            for run in &runs {
+                let Some(style) = &run.source else { continue };
+                if style.background as u8 == 0 {
+                    continue;
+                }
+                for hit in boxes(&layout, run.text_range(), &mut hits)? {
+                    let area = Rect::snap(
+                        rect.x as f32 + hit.left * sx,
+                        rect.y as f32 + hit.top * sy - above,
+                        hit.width * sx,
+                        hit.height * sy,
+                    );
+                    fill_inline::<true>(frame, batch, self, area, clip, style.background);
+                }
+            }
+        }
         if let Some(runs) = &nested {
             fragments(&layout, label, runs, |hit, run| {
                 if run.tracks_hits() {
@@ -743,24 +783,32 @@ fn fragments(
         .of(label)
         .filter(|(run, _)| !run.backgrounds.is_empty() || run.tracks_hits());
     for (run, Span { range, .. }) in marked {
-        let mut count = 0;
-        let query = |out: &mut [DWRITE_HIT_TEST_METRICS], n: &mut u32| unsafe {
-            layout.HitTestTextRange(range.startPosition, range.length, 0., 0., Some(out), n)
-        };
-        if let Err(e) = query(&mut hits, &mut count) {
-            if e.code() != HRESULT::from_win32(ERROR_INSUFFICIENT_BUFFER.0) {
-                return Err(e);
-            }
-            hits.resize(count as usize, Default::default());
-            query(&mut hits, &mut count)?;
-        }
-        for hit in &hits[..count as usize] {
-            if !hit.isTrimmed.as_bool() {
-                visit(hit, run);
-            }
+        for hit in boxes(layout, *range, &mut hits)? {
+            visit(hit, run);
         }
     }
     Ok(())
+}
+
+fn boxes<'a>(
+    layout: &IDWriteTextLayout,
+    range: DWRITE_TEXT_RANGE,
+    hits: &'a mut Vec<DWRITE_HIT_TEST_METRICS>,
+) -> Result<impl Iterator<Item = &'a DWRITE_HIT_TEST_METRICS>> {
+    let mut count = 0;
+    let query = |out: &mut [DWRITE_HIT_TEST_METRICS], n: &mut u32| unsafe {
+        layout.HitTestTextRange(range.startPosition, range.length, 0., 0., Some(out), n)
+    };
+    if let Err(e) = query(hits, &mut count) {
+        if e.code() != HRESULT::from_win32(ERROR_INSUFFICIENT_BUFFER.0) {
+            return Err(e);
+        }
+        hits.resize(count as usize, Default::default());
+        query(hits, &mut count)?;
+    }
+    Ok(hits[..count as usize]
+        .iter()
+        .filter(|hit| !hit.isTrimmed.as_bool()))
 }
 
 pub(super) struct Ink {

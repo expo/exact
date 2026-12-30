@@ -675,6 +675,33 @@ mod painted {
     }
 
     #[test]
+    fn decorations_keep_their_colour_across_focus_and_scroll() {
+        let prefix = "row\\n".repeat(40);
+        let source = SOURCE
+            .replace("let x = 1;\\n", &prefix)
+            .replace("start=11", "start=160")
+            .replace("start=13, end=15", "start=162, end=164")
+            .replace(
+                "color=\"#15803d\"",
+                "color=\"#15803d\" background-color=\"#ffcc00\"",
+            )
+            .replace(
+                "    textarea",
+                "    column:\n      input id=\"other\" aria-label=\"Other\"\n      textarea",
+            );
+        let mut window = open(&source);
+        let yellow = |w: &Window| pixels(w).into_iter().filter(|&p| p == 0xffffcc00).count();
+        assert_eq!(yellow(&window), 0);
+        window.click("note");
+        let serial = window.active().published.serial;
+        report(&mut window, serial, 160, 0.);
+        let focused = yellow(&window);
+        assert!(focused > 10);
+        window.click("other");
+        assert_eq!(yellow(&window), focused);
+    }
+
+    #[test]
     fn seeded_a_textarea_is_painted_where_its_editor_was_scrolled_to() {
         let at = lines(0..30).len() + 1;
         let mut long = note(&lines(0..90));
@@ -981,4 +1008,35 @@ fn a_modal_field_opens_over_inert_content_without_a_page_change() {
     window.click("done");
     assert_eq!(window.display.host.snapshot().header.revision, before);
     assert!(window.shown().active.is_none());
+}
+
+const SOURCE: &str = r##"decoration comment color="#15803d" font-style="italic"
+decoration error color="#dc2626" text-decoration-line="underline"
+component Example:
+  state draft = "let x = 1;\n// note"
+  derive marks = TextDecorations(value=draft, spans=[TextDecorationSpan(name="comment", start=11, end=999), TextDecorationSpan(name="error", start=13, end=15), TextDecorationSpan(name="missing", start=0, end=18), TextDecorationSpan(name="error", start=16, end=16)])
+  action edit(value: string)
+    draft = value
+  view:
+    textarea id="note" width=250 height=60 value=draft input=edit decorations=marks font-family="monospace" aria-label="Source"
+"##;
+
+#[test]
+fn decorations_follow_the_published_text() {
+    let mut w = Window::open(SOURCE);
+    w.click("note");
+    let current = w.active();
+    assert_eq!(current.published.text, "let x = 1;\n// note");
+    let runs = current.decorations.as_deref().unwrap();
+    assert_eq!(runs.len(), 3);
+    assert_eq!(runs[0].range, 11..13);
+    assert_eq!(runs[1].range, 13..15);
+    assert_eq!(runs[2].range, 15..18);
+    assert!(runs.iter().all(|r| r.italic));
+    assert_eq!(runs[0].rgba, 0x15803dff);
+    assert_eq!(runs[1].rgba, 0xdc2626ff);
+    assert!(runs[1].source.as_ref().unwrap().underline);
+    let edit = w.append("!");
+    w.give(edit);
+    assert_eq!(w.active().decorations.unwrap()[2].range, 15..19);
 }

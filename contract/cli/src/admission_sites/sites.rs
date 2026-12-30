@@ -324,11 +324,12 @@ impl SourceMap {
                 format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source, or target web, iOS, macOS or Android."),
             ));
         }
-        if let Some((span, name, font)) = sites
-            .decoration_font
-            .as_ref()
-            .filter(|_| !matches!(target, "web" | "ios" | "macos" | "android" | "linux"))
-        {
+        if let Some((span, name, font)) = sites.decoration_font.as_ref().filter(|_| {
+            !matches!(
+                target,
+                "web" | "ios" | "macos" | "android" | "linux" | "windows"
+            )
+        }) {
             errors.push(refusal(
                 "lower-decoration-style",
                 *span,

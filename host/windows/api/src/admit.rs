@@ -652,6 +652,18 @@ impl Report<'_> {
         for index in node.bindings.iter() {
             let binding = self.plan.binding(index);
             let site = AdmissionSite::NodeBinding(id, index);
+            if binding.is_prop(PropId::Decorations) {
+                if kind != NodeType::TextInput {
+                    self.refuse("Windows draws `decorations` only on fields. Remove `decorations` from `text` or build for iOS, macOS or the web.".into(), Some(site));
+                } else if let Err(reason) = exact_core_link::check_node_decorations(
+                    self.plan,
+                    node,
+                    exact_core_plan::AdmissionHost::Portable,
+                ) {
+                    self.refuse(reason, Some(site));
+                }
+                continue;
+            }
             if canvas && binding.is_prop(PropId::InputMode) {
                 // This hint opens a software keyboard on Android. The Windows drawer
                 // keeps receiving physical keys in either mode.
@@ -790,13 +802,7 @@ impl Report<'_> {
                         self.refuse(CHORD.into(), Some(site));
                     }
                 }
-                Some(PropId::Decorations) => self.refuse(
-                    "Windows does not support `decorations`. Omit it or target the web, iOS or macOS. Android supports it on plain fields."
-                        .into(),
-                    Some(site),
-                ),
-                // The compiler adds this table to a field with `decorations`.
-                Some(PropId::DecorationStyles) => (),
+                Some(PropId::Decorations | PropId::DecorationStyles) => (),
                 Some(PropId::ButtonStyle) if on == NodeType::Control && b.direct_text(self.plan) == Some("bordered-prominent") => (),
                 Some(prop) if PROPS.contains(&prop) => (),
                 // A slider marks its suggestions. A text field cannot offer any.

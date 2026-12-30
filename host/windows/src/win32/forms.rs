@@ -583,6 +583,14 @@ impl Editor {
                 window.submit(open.control.id, 0, 0)?;
             }
         }
+        #[cfg(feature = "field-decorations")]
+        {
+            let active = open.active.borrow();
+            let runs = active.decorations.as_deref().unwrap_or_default();
+            open.control
+                .store()
+                .decorate(&active.published.text, runs.to_vec())?;
+        }
         Ok(())
     }
 

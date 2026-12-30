@@ -137,3 +137,33 @@ fn a_type_that_changes_cannot_become_a_colour() {
     let message = refused(&page("color"));
     assert!(message.contains("`color`"), "{message}");
 }
+
+#[test]
+fn decorations_belong_to_plain_fields() {
+    let source = r##"decoration comment color="#15803d" font-style="italic"
+component Example:
+  state draft = "let x = 1;\n// note"
+  derive start = draft.indexOf("//")
+  derive marks = TextDecorations(value=draft, spans=start < 0 ? [] : [TextDecorationSpan(name="comment", start=start, end=draft.length)])
+  action edit(value: string)
+    draft = value
+  view:
+    textarea value=draft input=edit decorations=marks font-family="monospace" aria-label="Source"
+"##;
+    assert_eq!(
+        admit(&plan(source), &App::default()).unwrap(),
+        Runner::Standard
+    );
+    let color = source.replace(" font-style=\"italic\"", "");
+    for tag in [
+        "input",
+        "input type=\"search\"",
+        "input type=\"tel\"",
+        "input type=\"email\"",
+        "input type=\"url\"",
+    ] {
+        admit(&plan(&color.replace("textarea", tag)), &App::default()).unwrap();
+    }
+    let label = color.replace("textarea value=draft input=edit", "text draft");
+    assert!(refused(&plan(&label)).contains("only on fields"));
+}
