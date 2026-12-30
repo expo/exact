@@ -11,8 +11,6 @@ private final class MacWindowReply: @unchecked Sendable {
       let reply = Unmanaged<MacWindowReply>.fromOpaque(context!).takeRetainedValue()
       if let ptr {
         reply.bytes = Data(bytes: ptr, count: count)
-      } else {
-        NSLog("Exact could not save this window. Check the window state size.")
       }
       reply.ready.leave()
     }

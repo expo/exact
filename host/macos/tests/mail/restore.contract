@@ -6,11 +6,14 @@ component App:
   action first:
     selection = "A"
     collapsed = true
+  action large:
+    selection = "oversized"
   action second:
     selection = "B"
   view:
     main navigationKey=`${top(nav).id}`:
       link "New" href="/" target="_blank" testId="new"
+      button "Large" press=large testId="large"
       button "First" press=first testId="first"
       button "Second" press=second testId="second"
       text `Selected ${selection} ${collapsed ? "closed" : "open"}` testId="value"

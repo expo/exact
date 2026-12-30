@@ -415,7 +415,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
   @MainActor func openAuxiliaryWindow(
     planData: Data, url: String, title: String, size: NSSize, targetId: String? = nil,
     reuse: Bool, epoch: UInt64, present: Bool = true,
-    placement: Placement = .automatic, source: NSWindow? = nil,
+    placement: Placement = .automatic, source: NSWindow? = nil, restoring: ExactWindow? = nil,
     prepare: (ExactWindow, SessionView) -> Void = { _, _ in }
   ) -> ExactWindow {
     let named = macosHasNamedWindows && targetId?.hasPrefix("exact:window:") == true
@@ -437,11 +437,13 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
       return existing
     }
     let sessionId = allocateSessionId()
-    let win = ExactWindow(
-      title: title, contentRect: NSRect(origin: .zero, size: size),
-      style: settings
-        ? [.titled, .closable, .resizable] : [.titled, .closable, .miniaturizable, .resizable],
-      named: named)
+    let win =
+      restoring
+      ?? ExactWindow(
+        title: title, contentRect: NSRect(origin: .zero, size: size),
+        style: settings
+          ? [.titled, .closable, .resizable] : [.titled, .closable, .miniaturizable, .resizable],
+        named: named)
     if named, let targetId,
       let overrides = ExactWindow.options["named"] as? [String: [String: Double]],
       let sizes = overrides[String(targetId.dropFirst("exact:window:".count))],
@@ -477,7 +479,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
       win.appearance = ap
       view.appearance = ap
     }
-    if !named && source != nil { enableMacRestoration(win, primary: false) }
+    if !named { enableMacRestoration(win, primary: false) }
     prepare(win, view)
     placeMacPage(win, view)
     win.sessionView = view

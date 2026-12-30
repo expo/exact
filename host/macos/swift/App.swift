@@ -2,13 +2,6 @@ import AppKit
 import CoreText
 import Foundation
 
-@inline(__always) private func waitsForMacRestoration(_: some NSObject) -> Bool { false }
-@inline(__always) private func finishMacRestoration(_: some NSObject) {}
-@inline(__always) private func enableMacRestoration(_: some NSWindow, primary: Bool) {}
-@inline(__always) private func saveMacWindows(
-  _: some NSObject, _ finish: @escaping @MainActor () -> Void
-) -> Bool { false }
-
 @MainActor private func receiveMacClicks(_: some NSObject) {}
 
 // NSData keeps a stable address for the lifetime of the bundle. A Data
@@ -278,9 +271,11 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     // the attached view's backing scale and safe area before it can open.
     let earlyView = macOpensStore ? makeView() : nil
     if let earlyView, !startMacCalls(earlyView, planData) { refuseLaunch(view: earlyView) }
-    let win = ExactWindow(
-      title: macAppName, contentRect: ExactWindow.openingRect,
-      style: [.titled, .closable, .miniaturizable, .resizable], named: true)
+    let win =
+      restoredMacPrimary(self, incoming)
+      ?? ExactWindow(
+        title: macAppName, contentRect: ExactWindow.openingRect,
+        style: [.titled, .closable, .miniaturizable, .resizable], named: true)
     let view = earlyView ?? makeView()
     enableMacRestoration(win, primary: true)
     prepare(win, view)
@@ -327,23 +322,20 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     let review = reviewMacQuit { approved in
-      if !approved || self.finishQuit() == .terminateNow {
-        sender.reply(toApplicationShouldTerminate: approved)
-      }
+      self.replyToQuit(approved ? self.finishQuit() : .terminateCancel)
     }
     return review == .terminateNow ? finishQuit() : review
   }
 
+  @MainActor private func replyToQuit(_ reply: NSApplication.TerminateReply) {
+    if reply != .terminateLater {
+      NSApp.reply(toApplicationShouldTerminate: reply == .terminateNow)
+    }
+  }
+
   @MainActor private func finishQuit() -> NSApplication.TerminateReply {
     for sheet in window?.sheets ?? [] { window?.endSheet(sheet) }
-    if saveMacWindows(
-      self,
-      {
-        if self.completeQuit() == .terminateNow { NSApp.reply(toApplicationShouldTerminate: true) }
-      })
-    {
-      return .terminateLater
-    }
+    if saveMacWindows(self, { self.replyToQuit(self.completeQuit()) }) { return .terminateLater }
     return completeQuit()
   }
 

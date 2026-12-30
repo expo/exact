@@ -33,6 +33,15 @@ fn standalone_appkit_links_root_settings_only_for_persisted_slots() {
             let (_, swift) = exact_macos::links::emit_links(&selection);
             assert_eq!(swift.contains("--exact-settings-dir"), expected);
             assert_eq!(swift.contains("class MacWindowRecord:"), restore);
+            for hook in [
+                "waitsForMacRestoration",
+                "finishMacRestoration",
+                "restoredMacPrimary",
+                "enableMacRestoration",
+                "saveMacWindows",
+            ] {
+                assert_eq!(swift.matches(&format!("func {hook}(")).count(), 1, "{hook}");
+            }
         }
     }
 }
