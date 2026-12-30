@@ -695,9 +695,6 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             textarea && (markdown || hooks.selection_actions),
             "selection/EditMenu",
         );
-        if paragraphs {
-            registry += include_str!("../../../swift/InlineParagraph.swift");
-        }
         swift_link::select_system_bars(&mut sources, &plan, reloadable && native_hints);
         hooks = swift_hooks::SwiftHooks {
             owner,
