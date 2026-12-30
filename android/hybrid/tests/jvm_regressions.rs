@@ -591,6 +591,8 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                                 | "SocketStreamStub.kt"
                                 // Only a linear gradient needs the alias for its single ramp.
                                 | "BackgroundLayersStub.kt"
+                                // Only a file input needs the folder stub.
+                                | "FileFoldersStub.kt"
                                 // They stand in for parts of SelectMenu.kt.
                                 | "OptionGroupsStub.kt"
                                 | "OptionLinesStub.kt"
