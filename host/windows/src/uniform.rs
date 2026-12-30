@@ -33,7 +33,14 @@ const PAGE: u32 = u32::MAX;
 pub(crate) struct File {
     bytes: FileBytes,
     size: [u32; 2],
-    codec: Codec,
+    contents: Contents,
+}
+
+#[derive(Clone)]
+enum Contents {
+    Encoded(Codec),
+    #[cfg(all(feature = "modules", feature = "own-pictures"))]
+    Rgba([u32; 2]),
 }
 
 impl File {
@@ -41,7 +48,16 @@ impl File {
         Self {
             bytes,
             size: [width, height],
-            codec: codec.clone(),
+            contents: Contents::Encoded(codec.clone()),
+        }
+    }
+
+    #[cfg(all(feature = "modules", feature = "own-pictures"))]
+    pub fn pixels(raster: exact_linux_api::Raster, natural: (u32, u32)) -> Self {
+        Self {
+            bytes: Arc::new(raster.rgba),
+            size: natural.into(),
+            contents: Contents::Rgba([raster.width, raster.height]),
         }
     }
 
@@ -51,9 +67,20 @@ impl File {
 
     fn read(&self) -> Result<exact_linux_api::Raster, String> {
         let bytes = (*self.bytes).as_ref();
-        if exact_linux_api::heif(bytes) {
-            let decode = self.codec.0.lock().unwrap();
-            return decode(bytes, u16::MAX).map(|(raster, ..)| raster);
+        match &self.contents {
+            #[cfg(all(feature = "modules", feature = "own-pictures"))]
+            Contents::Rgba([width, height]) => {
+                return Ok(exact_linux_api::Raster {
+                    width: *width,
+                    height: *height,
+                    rgba: bytes.to_vec(),
+                })
+            }
+            Contents::Encoded(codec) if exact_linux_api::heif(bytes) => {
+                let decode = codec.0.lock().unwrap();
+                return decode(bytes, u16::MAX).map(|(raster, ..)| raster);
+            }
+            Contents::Encoded(_) => (),
         }
         let whole = (u32::MAX, u32::MAX);
         exact_linux_api::own_still(bytes, whole).map(|still| still.raster)

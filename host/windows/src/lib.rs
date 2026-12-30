@@ -1069,6 +1069,8 @@ impl<C: Sources> Display<C> {
             #[cfg(feature = "picture-preview")]
             let pictures = reads::provider(
                 program.app.plan(),
+                #[cfg(all(feature = "modules", feature = "own-pictures"))]
+                pixels,
                 &calls,
                 &http,
                 notify.clone(),

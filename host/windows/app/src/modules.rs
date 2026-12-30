@@ -131,7 +131,7 @@ pub use windows_sys;
 /// its files in a folder of its own under `folder`.
 pub fn link(
     identity: &'static str,
-    packages: fn() -> Result<Vec<Package>, String>,
+    packages: impl FnOnce() -> Result<Vec<Package>, String>,
     folder: impl FnOnce(&App) -> Option<PathBuf>,
 ) -> impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String> {
     link_page(identity, move |_| packages(), folder)
@@ -163,6 +163,16 @@ fn link_page(
             folder.as_deref(),
             Target::Windows,
         )?;
+        if let Some(artwork) = &mut page.artwork {
+            let art = std::sync::Arc::make_mut(artwork);
+            if art.folder.is_some() {
+                let mut decoders = Default::default();
+                services.add_decoders(&mut decoders);
+                if !decoders.is_empty() {
+                    art.decoders.get_or_insert_with(Default::default).0 = decoders;
+                }
+            }
+        }
         page.modules = Some(services);
         Ok(())
     }

@@ -382,7 +382,10 @@ pub struct Saved {
 }
 
 pub type Decoder = std::sync::Arc<
-    dyn Fn(&[u8], (u32, u32)) -> Option<Result<(Raster, (u32, u32)), String>> + Send + Sync,
+    dyn Fn(&[u8], (u32, u32)) -> Option<Result<(Raster, (u32, u32)), String>>
+        + Send
+        + Sync
+        + std::panic::RefUnwindSafe,
 >;
 
 impl std::fmt::Debug for Saved {
@@ -393,8 +396,12 @@ impl std::fmt::Debug for Saved {
 
 impl Saved {
     pub fn decoder(&self, source: &str) -> Option<Decoder> {
+        self.decoders.get(Self::owner(source)?).cloned()
+    }
+
+    pub fn owner(source: &str) -> Option<&str> {
         let (slug, _) = source.strip_prefix("app:/data/modules/")?.split_once('/')?;
-        self.decoders.get(slug).cloned()
+        Some(slug)
     }
 
     /// A recognized file stays with its decoder even if damaged or over budget.

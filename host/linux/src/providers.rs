@@ -26,7 +26,7 @@ use std::{
 };
 
 struct Folders {
-    #[cfg(feature = "providers")]
+    #[cfg(feature = "provider-images")]
     decoder: Mutex<Option<library::Decode>>,
     app: PathBuf,
     package: PathBuf,
@@ -632,7 +632,7 @@ impl Services {
                 let slug = exact_module_schema::local::slug(package)?;
                 app_dir.map(|dir| {
                     Arc::new(Folders {
-                        #[cfg(feature = "providers")]
+                        #[cfg(feature = "provider-images")]
                         decoder: Mutex::default(),
                         app: dir.into(),
                         package: dir.join("modules").join(slug),
@@ -641,7 +641,7 @@ impl Services {
             } else if package == NOTIFICATIONS {
                 app_dir.map(|dir| {
                     Arc::new(Folders {
-                        #[cfg(feature = "providers")]
+                        #[cfg(feature = "provider-images")]
                         decoder: Mutex::default(),
                         app: dir.into(),
                         package: dir.into(),

@@ -1036,6 +1036,10 @@ impl<
             } else {
                 self.companion.revision = revision.header.revision;
             }
+            #[cfg(all(feature = "artwork", feature = "provider-images"))]
+            if let Some(artwork) = self.artwork.as_deref_mut() {
+                artwork.measure(&self.snapshot);
+            }
             self.unshown = Some(revision.header.revision);
             // What the engine now holds as a field's value replaces what was typed into it;
             // drop entries for unmounted fields and scrollers.

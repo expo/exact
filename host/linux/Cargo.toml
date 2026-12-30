@@ -243,7 +243,8 @@ clipboard-paste = ["clipboard-read", "dep:exact-pkg-clipboard", "exact-linux-api
 notifications = ["providers"]
 nearby = ["providers"]
 camera = ["providers", "dep:gstreamer", "dep:gstreamer-app"]
-providers = ["desktop", "services", "dep:exact-fs", "dep:qrcodegen", "exact-linux-api/providers"]
+providers = ["desktop", "provider-images", "dep:exact-fs", "dep:qrcodegen"]
+provider-images = ["services", "exact-linux-api/providers"]
 # Run an app's native modules for a window on any system (LLP 1271.008).
 services = ["dep:exact-js-value", "dep:exact-module-door", "dep:exact-module-schema", "dep:serde_json", "exact-core-engine/app-modules", "exact-engine-origin?/app-modules"]
 facts = ["exact-linux-api/facts"]

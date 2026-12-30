@@ -73,6 +73,8 @@ fn button_over(scene: &Snapshot, node: u32) -> Option<u32> {
 
 pub struct Artwork {
     pub(crate) artist: RefCell<Box<dyn Artist>>,
+    #[cfg(feature = "provider-images")]
+    scale: Option<(f32, f32)>,
     /// The rows last read, and the engine's turn then.
     images: Vec<ImageNodeRow>,
     rows: Vec<VectorNodeRow>,
@@ -88,12 +90,37 @@ impl Artwork {
     fn new(artist: Box<dyn Artist>) -> Self {
         Self {
             artist: RefCell::new(artist),
+            #[cfg(feature = "provider-images")]
+            scale: None,
             images: Vec::new(),
             rows: Vec::new(),
             turn: 0,
             symbols: HashMap::new(),
             vectors: HashMap::new(),
             told: HashMap::new(),
+        }
+    }
+
+    // The file worker can start before the first paint. Give it all the boxes of
+    // each saved picture before it chooses a decode size.
+    #[cfg(feature = "provider-images")]
+    pub(super) fn measure(&mut self, scene: &Snapshot) {
+        let Some((x, y)) = self.scale else { return };
+        for row in &self.images {
+            if exact_linux_api::providers::Saved::owner(&row.source).is_none() {
+                continue;
+            }
+            let Some(item) = scene.item(row.node) else {
+                continue;
+            };
+            let size = match row.fit {
+                4 => (u32::MAX, u32::MAX),
+                _ => (
+                    (item.node.width * x).round() as u32,
+                    (item.node.height * y).round() as u32,
+                ),
+            };
+            self.artist.get_mut().drawn(&row.source, size);
         }
     }
 
@@ -157,6 +184,15 @@ impl<
         self.follow_artwork()?;
         self.stale = true;
         self.settle()
+    }
+
+    /// Measure the boxes of saved pictures in device pixels before starting their workers.
+    #[cfg(feature = "provider-images")]
+    pub fn picture_scale(&mut self, scale: (f32, f32)) {
+        if let Some(artwork) = self.artwork.as_deref_mut() {
+            artwork.scale = Some(scale);
+            artwork.measure(&self.snapshot);
+        }
     }
 
     /// The images of the applied revision.

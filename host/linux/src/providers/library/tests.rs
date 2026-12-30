@@ -118,7 +118,7 @@ fn context(folder: Option<&Path>) -> Context {
         },
         folders: folder.map(|dir| {
             Arc::new(super::super::Folders {
-                #[cfg(feature = "providers")]
+                #[cfg(feature = "provider-images")]
                 decoder: Default::default(),
                 app: dir.into(),
                 package: dir.into(),
@@ -181,7 +181,7 @@ fn a_library_of_another_build_is_refused() {
     assert!(unsafe { Module::open(std::ptr::null(), BUILD) }.is_none());
 }
 
-#[cfg(feature = "providers")]
+#[cfg(feature = "provider-images")]
 #[test]
 fn a_decoder_answers_with_a_picture_of_the_right_size_or_a_reason() {
     /// The file has the five numbers of the answer, or nothing for another format.
