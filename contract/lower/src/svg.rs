@@ -47,7 +47,7 @@ pub(crate) const FE: [&str; 24] = [
 
 /// The SVG element tags inside an `svg`.
 pub(crate) fn is_element(tag: &str) -> bool {
-    FE.contains(&tag)
+    tag.starts_with("fe") && FE.contains(&tag)
         || matches!(
             tag,
             "g" | "path"
@@ -874,7 +874,7 @@ pub(crate) fn check_svg_content(
             );
         }
     }
-    if tag != "svg" && is_element(tag) && !in_svg {
+    if element && !in_svg {
         return err(
             "lower-svg-content",
             format!("`{tag}` is an SVG element: it goes inside an `svg` or a `g`"),
