@@ -184,6 +184,14 @@ impl PaintRows {
             return None;
         }
         let (id, written) = (binding.id, binding.written);
+        // Unknown input from an open cursor expression clears the declaration.
+        // Do not intern arbitrary strings from the input.
+        #[cfg(all(feature = "windows-cursor", not(exact_host_appkit)))]
+        if id == crate::vocab::StyleId::Cursor as u16
+            && (self.parse)(plan, binding, value).is_none()
+        {
+            return Some(u32::MAX);
+        }
         // A drag can change the angle or symbol level every frame. Keep its bits on the row
         // so neither the intern table nor a design reload owns the sample.
         if id == crate::vocab::StyleId::Rotate as u16 {

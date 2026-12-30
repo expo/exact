@@ -400,22 +400,6 @@ impl Navigation {
         })
     }
 
-    /// The page beneath the page `key` in the same stack.
-    fn beneath(key: u64, sides: &Sides) -> Option<&exact_scene::Entry> {
-        let page = &sides.entries.get(&key)?.0;
-        sides
-            .entries
-            .values()
-            .map(|(entry, _)| entry)
-            .filter(|entry| {
-                entry.outlet == page.outlet
-                    && entry.modal_group == page.modal_group
-                    && entry.presented_stack == page.presented_stack
-                    && entry.stack_order() < page.stack_order()
-            })
-            .max_by_key(|entry| entry.stack_order())
-    }
-
     /// The element that a route's page grows out of, on the page beneath in the same stack.
     fn source_beneath(
         &self,
@@ -426,7 +410,7 @@ impl Navigation {
         sides: &Sides,
     ) -> Option<u32> {
         let named = self.names.get(name)?;
-        let beneath = Self::beneath(route.key?, sides)?;
+        let beneath = crate::routing::source_page(route.key?, &sides.entries, true)?;
         let root = numbers.resolve(reader, beneath.node)?;
         let mut found = named.iter().copied();
         found.find(|&node| node_in_subtree(reader, numbers, node, root))
