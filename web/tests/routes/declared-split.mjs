@@ -427,8 +427,17 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.deepEqual(await sizes(), ['--exact-detail-offset']);
   });
 
-  homeTest('split-live-bounded', 1024, 'bounds the width a pane asks for', async page => {
+  regressionTest('split-live-bounded', 1024, 'bounds the width a pane asks for', async (page, url) => {
+    await page.goto(url.href);
+    const observed = await page.getByTestId('list').evaluateHandle(list => {
+      let writes = 0;
+      const observer = new MutationObserver(records => writes += records.length);
+      observer.observe(list, { attributeFilter: ['inert'] });
+      return () => { observer.disconnect(); return writes; };
+    });
     await page.getByRole('button', { name: 'Open' }).click();
+    await page.getByRole('slider').waitFor();
+    assert.equal(await observed.evaluate(stop => stop()), 0, 'opening the column keeps the list interactive');
     for (const [value, width] of [['0', 320], ['50', 200], ['900', 400], ['280', 280], ['1', 320]]) {
       await page.getByRole('slider').fill(value);
       await frames(page);
