@@ -405,6 +405,7 @@ fn bar_identifiers() -> (Probe, Probe) {
         &root.join("apple/tabs/SeparateTab.swift"),
         &root.join("apple/title/BackTitle.swift"),
         &root.join("apple/swift/ContextClick.swift"),
+        &root.join("apple/pointer/TouchFacts.swift"),
         &root.join("apple/tool/tests/navigation/BarStandIns.swift"),
         &root.join("apple/tool/tests/navigation/BarIdentifiers.swift"),
     ];

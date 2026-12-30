@@ -446,3 +446,40 @@ fn a_square_that_has_not_changed_widens_its_column_with_the_row() {
         }
     }
 }
+
+/// In 209 px, a card of 132 px in the column of `1.2fr` is as wide as its share and holds it. The
+/// other column gives up 23 px. The card gets that width in an edit, beside a row that changes.
+#[test]
+fn an_edited_card_of_the_exact_share_holds_its_column() {
+    for (factors, card) in [([0.7, 1.2], 1), ([1.2, 0.7], 0)] {
+        for before in [8, 8446, 8447, 8449] {
+            let edits = [
+                holds(card, 8448),
+                holds(card, before),
+                words(4, 5),
+                holds(card, 8448),
+                words(5, 5),
+                holds(card, before),
+            ];
+            assert_fresh_in(in_width(209), page(&factors, &column(), 6), &edits);
+        }
+    }
+}
+
+/// The text makes the row higher and the square wider, until it is as wide as its share. In
+/// binary32 that share is less, so the square holds its column.
+#[test]
+fn a_square_that_grows_to_its_exact_share_holds_its_column() {
+    let mut square = style(Display::Block);
+    square.size[0] = LengthValue::Percent(1.);
+    square.aspect_ratio = Some(AspectRatio::new(1., 1.));
+    let cards = vec![
+        text(style(Display::Block), 1),
+        node(wide(256), vec![]),
+        node(square, vec![]),
+    ];
+    let around = node(style(Display::Grid), vec![node(shares(&[1.1; 3]), cards)]);
+    let page = node(flex(FlexDirection::Row), vec![around]);
+    let edits = [Edit::Text(3, 22), Edit::Text(3, 9)];
+    assert_fresh_in(in_width(178), page, &edits);
+}

@@ -308,7 +308,7 @@ impl Patch<'_, '_> {
         let (tree, calc) = (self.ctx.tree, self.ctx.tree.calc_table());
         for &i in self.dirty {
             let [start, end] = self.cells[i].columns.map(usize::from);
-            if !exceeds_share(self.cols, &self.cols[start..end]) {
+            if !exceeds_share(self.cols, &self.cols[start..end], 0) {
                 continue;
             }
             let info = tree.node_info(self.kids[i]);
