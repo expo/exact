@@ -371,7 +371,8 @@ pub(super) fn emit_swift_hooks(
       }
     }
     var node: UInt32 = 0
-    if exact_session_motion_target(s, &node) {
+    var answered = false
+    while exact_session_motion_target(s, &node) {
       var available: Bool?
       if let world = views[node] as? WorldView, let handle = world.handle, !world.isShader {
         var enabled = false
@@ -380,6 +381,9 @@ pub(super) fn emit_swift_hooks(
         }
       }
       _ = exact_session_answer_motion(s, available != nil, available == true)
+      answered = true
+    }
+    if answered {
       DispatchQueue.main.async { [weak self] in self?.take() }
     }
   }
