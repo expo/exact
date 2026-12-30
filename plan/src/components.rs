@@ -157,6 +157,13 @@ impl Plan {
         })
     }
 
+    /// The action that `op` calls by its own index, not through a component's action prop.
+    pub fn direct_call(&self, op: &super::bytecode::Instruction) -> Option<ActionsId> {
+        let action = ActionsId(op.args[0] as u32);
+        (op.op == super::Opcode::CallActionProp && self.component_action_prop(action).is_none())
+            .then_some(action)
+    }
+
     /// Arms that enclose a component timer, through nested calls and slot fills.
     /// Each row on these paths contributes its position to the mount order.
     pub fn timed_arms(&self) -> BTreeSet<ArmsId> {

@@ -194,7 +194,13 @@ pub(crate) enum TableTracks {
 
 impl TableTracks {
     #[cold]
-    pub fn new(axis: usize, count: usize, style: &BoxStyle, kind: &QuestionKind) -> Box<Self> {
+    pub fn new(
+        axis: usize,
+        count: usize,
+        style: &BoxStyle,
+        kind: &QuestionKind,
+        again: bool,
+    ) -> Box<Self> {
         Box::new(if axis == 0 {
             // A table as wide as its `max-content` leaves the percentages out, as in browsers.
             let shares = style.size[0] != LengthValue::Keyword(SizeKeyword::MaxContent)
@@ -203,21 +209,27 @@ impl TableTracks {
             Self::Columns(TableColumns::new(count, shares))
         } else {
             // The caption is outside an authored height, and inside the size a parent
-            // gives the table (CSS Tables 3 §2.1).
+            // gives the table (CSS Tables 3 §2.1) or an earlier pass found.
             let given = match kind {
                 QuestionKind::Layout(space) | QuestionKind::Measure(space) => space.fixed[1],
                 QuestionKind::Intrinsic(_) => None,
             };
-            let inside = given.is_some();
+            let inside = again || given.is_some();
             Self::Rows(TableRows::new(count, inside))
         })
     }
 
     #[cold]
-    pub fn step(&mut self, fit: &TrackFit, tracks: &mut [Track]) -> bool {
+    pub fn step(&mut self, fit: &mut TrackFit, tracks: &mut [Track]) -> bool {
         match self {
             Self::Columns(columns) => columns.step(fit.gap, fit.basis, fit.min_content, tracks),
-            Self::Rows(rows) => rows.step(fit.gap, fit.basis.unwrap_or(fit.min), tracks),
+            Self::Rows(rows) => {
+                let done = rows.step(fit.gap, fit.basis.unwrap_or(fit.min), tracks);
+                if let Some(captions) = rows.captions_alone(fit.gap).filter(|_| done) {
+                    fit.keep_below(captions);
+                }
+                done
+            }
         }
     }
 }

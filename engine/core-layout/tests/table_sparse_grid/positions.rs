@@ -153,6 +153,45 @@ fn a_percentage_of_the_table_wrapper_or_of_the_height_by_a_ratio() {
     }
 }
 
+/// `grid-row` and `grid-column` place an absolute box only in a grid container
+/// (CSS Position 3 §2.1.1).
+#[test]
+fn a_table_ignores_the_grid_lines_of_an_absolute_box() {
+    let mut rules = plain();
+    rules[0].push(position(1));
+    for line in [P::GRID_ROW, P::GRID_COLUMN] {
+        rules[ABSOLUTE].push(rule(
+            line,
+            StyleValue::GridPlacement([1 << 30 | 2, 1 << 30 | 3]),
+        ));
+    }
+    assert_eq!(at(boxes(&page(&rules))[ABSOLUTE]), [-26., -16.]);
+}
+
+/// A table without rows is as high as its captions and its own height together
+/// (CSS Tables 3 §3.2). Firefox gives such a table no height unless it has a width.
+#[test]
+fn a_caption_alone_leaves_the_height_of_its_table_below_it() {
+    let line = [px(P::HEIGHT, 10)];
+    for property in [P::HEIGHT, P::MIN_HEIGHT] {
+        for (content, captions, expected) in [
+            (&[][..], 1, [60, 0]),
+            (&line, 1, [70, 10]),
+            (&line, 2, [80, 10]),
+        ] {
+            let table = [px(property, 60), px(P::WIDTH, 50)];
+            let mut parts: Vec<Part> = vec![(None, Table, &table, 1)];
+            for _ in 0..captions {
+                parts.push((Some(0), TableCaption, &[], 1));
+                parts.push((Some(parts.len() - 1), Container, content, 1));
+            }
+            let found = boxes(&parts);
+            let heights = [found[0].height, found[1].height].map(|height| height / 64);
+            assert_eq!(heights, expected, "{property:?}, {captions} captions");
+        }
+    }
+}
+
 fn set(session: &mut CoreSession, slot: SlotId, property: P, value: Option<StyleValue>) {
     let value = value.map(StyleOperand::Value);
     session

@@ -167,6 +167,16 @@ impl TableRows {
         true
     }
 
+    /// The height that the captions of a table without rows add to its own.
+    pub fn captions_alone(&self, gap: LayoutUnit) -> Option<LayoutUnit> {
+        let outside = if self.captions_inside {
+            0
+        } else {
+            height(&self.heights, gap.raw().into())
+        };
+        self.groups.is_empty().then(|| unit(outside))
+    }
+
     /// Rows outside any group share one with their neighbours. A group is as high as its
     /// rows or its own height, without what cells over several rows need.
     fn measure_groups(&mut self, gap: i64) {
