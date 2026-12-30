@@ -309,7 +309,37 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             env.safe_area,
             true,
         )?;
-        let (mut overlap, reach, gap, local) = session.port_observation(slot, Some(document))?;
+        #[cfg(not(exact_native))]
+        let awaits_owner = |_| false;
+        #[cfg(exact_native)]
+        let awaits_owner = |root| {
+            if !self.admitted.links().uikit_scene() {
+                return false;
+            }
+            let Some(node) = self.view.numbers.held(root) else {
+                return false;
+            };
+            let scene = self.view.scene.snapshot();
+            let Some((dialog, _)) = scene.row::<exact_scene::Dialog>(node) else {
+                return false;
+            };
+            // LLP 1123 D7. Match UIKit's document placement for painted
+            // dialogs and banners. Only sheets and anchored popovers report.
+            let painted = dialog.has_detents == 0
+                && dialog.grabber == 0
+                && scene
+                    .row::<exact_scene::Paint>(node)
+                    .is_some_and(|(paint, _)| {
+                        (paint.background_light | paint.background_dark) & 255 != 0
+                    });
+            match dialog.kind {
+                1 => !painted,
+                3 => !painted || dialog.closedby != 0,
+                _ => false,
+            }
+        };
+        let (mut overlap, reach, gap, local) =
+            session.port_observation(slot, document, awaits_owner)?;
         // System clearance must not create travel on a clipped axis. Under
         // `always` UIKit adjusts every edge, so keep the full overlap.
         let [clip_x, clip_y] = session

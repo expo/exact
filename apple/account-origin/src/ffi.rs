@@ -174,6 +174,12 @@ pub unsafe extern "C" fn exact_account_origin_begin(
         Ok(Prepared {
             #[cfg(feature = "app-sources")]
             script: Some(script),
+            #[cfg(feature = "account-actor")]
+            actor: option_env!("EXACT_DATA_ACTOR")
+                .unwrap_or_default()
+                .lines()
+                .map(String::from)
+                .collect(),
             envelope,
             backend,
             auth,
