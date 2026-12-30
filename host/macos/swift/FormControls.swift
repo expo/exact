@@ -386,7 +386,7 @@ final class SceneSwitchView: MacFormView {
 
   override var controlFrame: NSRect {
     let size = toggle.intrinsicContentSize
-    widthWarning.check(bounds.width, native: size.width)
+    widthWarning.check(nodeId, allocated: bounds.width, native: size.width)
     return NSRect(
       x: (bounds.width - size.width) * 0.5, y: (bounds.height - size.height) * 0.5,
       width: size.width, height: size.height)
@@ -395,6 +395,10 @@ final class SceneSwitchView: MacFormView {
   override func resetForRecycle(newId: UInt32) {
     super.resetForRecycle(newId: newId)
     toggle.state = .off
+    #if DEVELOPMENT
+      // A row of the same size gets no layout, which checks the width.
+      needsLayout = true
+    #endif
   }
 
   @objc func toggled() { send(String(toggle.state == .on)) }

@@ -69,7 +69,8 @@ fn a_switch_that_changes_under_the_finger_does_not_turn() -> Result<()> {
         .lines()
         .find(|line| line.starts_with("switch has"))
         .unwrap();
-    assert_eq!(error.matches("switch has").count(), 1, "{error}");
+    // One for the first row, one for the row that recycles its switch.
+    assert_eq!(error.matches("switch has").count(), 2, "{error}");
     assert!(
         error.contains(widths) && error.contains("Remove the explicit size"),
         "{error}"
