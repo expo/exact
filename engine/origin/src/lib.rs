@@ -1287,6 +1287,10 @@ fn feed_window(plan: &mut Plan, declaration: &Declaration) -> Result<SlotsId, St
 impl Engine for Collecting {
     type Capability = Capability;
 
+    fn next_limit(&mut self) -> Option<String> {
+        self.engine.next_limit()
+    }
+
     fn info(capability: &Capability) -> CapabilityInfo {
         match capability {
             Capability::Engine(capability) => <CoreEngine as Engine>::info(capability),

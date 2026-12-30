@@ -101,6 +101,23 @@ For `box-shadow` on the web, use a plain colour or a `light-dark()` pair. The we
 
 `exact check` warns when `AccentColor` is below 3:1 under the white label of a prominent button.
 
+## Override a package token
+
+Use the full token name in the app's `app.forma`. For example, a package called `ui` might supply a button fill, its label and a corner radius.
+
+```forma
+forma shop
+
+theme
+  ui.primary = light-dark(#3050b0, #8090f0)
+  ui.primary-foreground = light-dark(#ffffff, #101020)  pair=ui.primary
+  ui.radius-md = 12px
+```
+
+The app replaces each whole declaration. Changing just the fill keeps the package label's contrast check. When changing the label colour too, repeat its `pair` to keep the check. Include any scheme annotation you still need. A separate hover colour keeps its own value until you change it.
+
+Remove an override to restore the package default. The installed files stay unchanged.
+
 ## Share a text field across hosts
 
 Put the field colours in `app.forma`. Both sides of `light-dark()` can use OKLCH, including opacity.

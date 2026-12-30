@@ -1,4 +1,4 @@
-  const {decorations:[value,spans],paints}=row,text=n.value,length=text.length;
+  const {decorations:[value,spans],paints}=row,text=n.value??n.textContent,length=text.length;
   if(!spans.every(span=>Number.isFinite(span[1])&&Number.isFinite(span[2])))return;
   // The one replacement between the app's text and this one moves the ends as a DOM `Range` moves them.
   let from=0,end=value.length,to=length;

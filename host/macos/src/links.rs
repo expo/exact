@@ -314,7 +314,9 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         );
     }
     swift_sources!(swift; selected.archive_plan.field_decorations => [
-        include_str!("../../../apple/controls/FieldSpans.swift"),
+        include_str!("../../../apple/controls/FieldSpans.swift")
+    ]);
+    swift_sources!(swift; selected.field && selected.archive_plan.field_decorations => [
         include_str!("../swift/FieldDecorations.swift")
     ] else "@inline(__always) func paintMacLine<T>(_ field: T, owner: SessionView? = nil, clear: Bool = false) {}\n");
     if selected.field_atoms && !selected.markdown_editor {
