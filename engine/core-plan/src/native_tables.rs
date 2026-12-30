@@ -604,6 +604,8 @@ macro_rules! native_readers {
             pub(crate) preview: bool,
             pub(crate) restart_session: bool,
             record_commands: bool,
+            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+            pub(crate) sequence_observer: bool,
             pub(crate) unpainted: bool,
             /// The presenter measures and draws vertical paragraphs.
             pub vertical_text: bool,
@@ -635,6 +637,8 @@ macro_rules! native_readers {
                     preview: false,
                     restart_session: false,
                     record_commands: false,
+                    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+                    sequence_observer: false,
                     unpainted: false,
                     vertical_text: false,
                     selectable_paragraphs: false,
@@ -761,10 +765,22 @@ impl NativeTables {
         ..Self::DYNAMIC
     };
 
+    /// A command observer that also schedules one sequence's sounds, on a portable, GTK or
+    /// UIKit host.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    pub const SEQUENCE_OBSERVER: Self = Self {
+        sequence_observer: true,
+        ..Self::COMMAND_OBSERVER
+    };
+
     /// A resident UIKit session observes commands but cannot replace its listener.
     pub const UIKIT_OBSERVER: Self = Self::COMMAND_OBSERVER.with_vertical_text();
 
     pub(super) fn portable_metadata(&self, key: &str) -> bool {
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        if self.sequence_observer && (key == "table.sequences" || key.starts_with("sequences.")) {
+            return true;
+        }
         if self.record_commands
             && (matches!(key, "table.sounds" | "command.sendMIDI")
                 || key
