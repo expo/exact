@@ -1,10 +1,14 @@
 use writeImage from "@exact/clipboard"
 
 component App:
+  state done = false
+  mutation copied as shape unit then finish
+  action finish:
+    done = true
   action photo:
     writeImage(source="app:/data/photo.jpg")
   action badge:
-    writeImage(source="assets/badge.png")
+    send copied = writeImage(source="assets/badge.png")
   action missing:
     writeImage(source="app:/data/../photo.jpg")
   view:
@@ -12,3 +16,4 @@ component App:
       button "Copy the photo" press=photo testId="photo"
       button "Copy the badge" press=badge testId="badge"
       button "Copy what is missing" press=missing testId="missing"
+      text (done ? "Copied" : failed(copied) ? "Retry" : "Ready") testId="status"
