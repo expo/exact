@@ -397,6 +397,7 @@ selection_flags! {
         motion_transaction: true [standard_library] from exact_core_plan::uses_motion_transaction(plan),
         reveal_results: true [input] from !plan.result_actions().is_empty(),
         text_ranges: true [input] from plan.uses_text_ranges(),
+        url_results: true [input] derived(base.url_queries || base.url_replies),
         share_results: true [input] from exact_core_plan::share_results_required(plan),
         share_files: true [standard_library] from selection::share_files_required(plan, "macos"),
         share_html: true from selection::share_html_required(plan),
@@ -624,9 +625,12 @@ selection_flags! {
             || embeds_routes(plan),
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
         host_commands: true [hint, standard_library] derived(base.archive_plan.canvas_capture || base.reveal || base.share || base.open_url
+            || base.url_queries || base.url_replies
             || base.archive_plan.mac_show_file || base.archive_plan.show_picker || base.archive_plan.mac_text_export || base.archive_plan.document_commands || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
         share: true from exact_core_plan::share_required(plan),
         open_url: true from exact_core_plan::open_url_required(plan),
+        url_queries: true from exact_core_plan::calls_command(plan, "canOpenURL"),
+        url_replies: true from url_replies(plan),
         indicator_flash: true from exact_core_plan::calls_command(plan, "flashScrollIndicators"),
         reveal: true from exact_core_link::plan_uses_element_scroll(plan)
             || exact_core_plan::lists::uses_selection(plan),
@@ -935,6 +939,10 @@ pub(crate) fn embeds_routes(plan: &Plan) -> bool {
                 && b.id == PropId::NativeViewModuleName as u16
                 && selection::literal_string(plan, b.expr) == Some("route-panel")
         })
+}
+
+pub(crate) fn url_replies(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, n| name == "openURL" && n == 2)
 }
 
 pub(crate) fn uses_page_zoom(plan: &Plan) -> bool {
