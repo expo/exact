@@ -1356,6 +1356,7 @@ func matchesMacFieldView(_ view: NSView, _ node: ExactSceneNode, _ scene: Snapsh
 
 fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
     hooks! { swift, selected.uniform;
+        "prepareMacUniform()" => "exact_uniform_prepare()";
         @MainActor "applyMacUniform(_ host: SessionView, _ revision: Revision, _ snapshot: Snapshot)" =>
             "UniformPages.of(host)?.apply(revision, snapshot)";
         @MainActor "showMacUniform(_ host: SessionView)" => "UniformPages.of(host)?.show()";
