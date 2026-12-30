@@ -1724,6 +1724,17 @@ component App:
 - For `highlightColor`, use a CSS hex color or two of them in
   `light-dark(#ffe08a, #6b5200)`. The web also takes other CSS colors.
   The default is the view's accent color at a quarter of its strength.
+- Set `lang`, `font-family`, `font-size` and `color` directly on the view.
+  List installed families in order, separated by commas. Empty entries
+  are skipped. Use names such as `Hiragino Sans`. Generic families such as
+  `serif` are refused. Apple uses the first installed face for the whole
+  text, or the system font at the requested size if none is available.
+  The web uses the browser’s font fallback list. Use a positive decimal
+  size such as `21px` or `-exact-scaled(21px, -exact-headline)`. The latter
+  follows the headline size curve on iOS and stays at 21 on macOS and
+  the web. For `color`, use `-exact-label`, `-exact-secondary-label`, a hex
+  color or two hex colors in `light-dark()`. With no overrides, Apple uses
+  the body font and label color.
 - `scale` is the size of a reading relative to its base, above 0 and up
   to 1. The default is 0.5.
 - `spans` marks the parts of a base that a person can press. `start` and
@@ -1746,7 +1757,7 @@ accessible name. Let the label shrink so the count keeps its space.
 ```contract
 button press=visit aria-label="東京駅から新宿駅まで" appearance="none" width="100%" height="3.5rem":
   row width="100%" gap=8 pointer-events="none":
-    reading-text runs=route revealed=["tokyo", "shinjuku"] singleLine=true flex=1 min-width=0 min-height=1
+    reading-text lang="ja" font-family="Hiragino Sans" font-size="-exact-scaled(21px, -exact-headline)" color="-exact-secondary-label" runs=route revealed=["tokyo", "shinjuku"] singleLine=true flex=1 min-width=0 min-height=1
     text "12"
 ```
 
@@ -2463,6 +2474,9 @@ must be listed. An import used only for its type brings in no provider.
   iOS and macOS refuse it from a timer, a `focus`, a `blur` or the `input`
   of a `range` during a drag. A development build logs the refused call and
   the name of its action.
+  Exact also refuses the call with `busy` while its window is hidden, the app
+  is not active, or a sheet or another call's screen is in the way. The app's
+  log says which.
 - Read a published value or a stream as a Contract resource, for example
   `resource last = samples() when shown as shape string else empty()`.
   Closing the gate retires the request. Stop the producer on cancellation.
@@ -4927,8 +4941,12 @@ Omit `--device` to skip the check for a specific phone. Exact reads the
 team and App ID prefix separately from the profile. It signs only for
 this build. It never registers devices or creates credentials.
 
-For an app with extensions, build from an Exact checkout without a host
-pack. Supply one profile for the app and one for each extension. For
+The same command signs an app linked from source, including an app with
+`auth`, `event_streams` or `dataActor`. Use a CLI built from an Exact
+checkout and omit `--host-pack`. Set `app.id` in `app.json`. If you set
+`host.ios.bundleId`, use that ID for the profile.
+
+Supply one profile for the app and one for each generated extension. For
 example, an app with a widget and a share target uses three profiles.
 
 ```sh
@@ -4946,7 +4964,10 @@ Activities use one WidgetKit bundle. Omit the profile for an extension
 the build leaves out. Each profile must match just one bundle, include
 the same signing certificate and cover the phone you name. If the phone
 is missing from one profile, the error names that bundle. Add the phone
-to that profile and regenerate it before building again.
+to that profile and regenerate it before building again. Bundles that
+share a Keychain group need the same `ApplicationIdentifierPrefix` in
+their profiles. For compiled extensions in `host.ios.extensions`, use
+`--unsigned` and sign each extension externally before signing the app.
 
 For an app with a `watch` entry in `app.json`, `exact build ios` refuses
 `--sign-identity`, because the watch app needs a provisioning profile of
@@ -7486,7 +7507,20 @@ transport. This includes the installed `local/speech` provider.
 
 To ring a stopped app, add [`@exact/calls`](packages/calls/README.md).
 It uses `app.launch` and `device.calls-push` to register with PushKit before
-the first window opens. Keep `device.calls` on the transport.
+the first window opens. Keep `device.calls` on the transport. Follow the
+[call events example](packages/calls/README.md) to run a transport operation
+on Answer or Decline while the phone is locked. Call the Swift module
+directly from a Contract action. It must work without a window or a user
+gesture. The app’s TypeScript, Rust queries and Contract HTTP requests
+need a scene. Apps with local or account collections and Canvas apps
+queue events until the first scene opens. Request microphone access
+beforehand.
+
+To follow CallKit audio activation, import `ExactCalls` and `AVFAudio` in
+the transport's iOS source and conform its `ExactModule` subclass to
+`ExactCallAudio`. Implement `func callAudio(_ session: AVAudioSession,
+active: Bool)` on the main actor. Forward the session and flag to the
+media engine. CallKit controls activation, so leave `setActive` to it.
 
 ### Continue audio playback on iOS
 

@@ -1,0 +1,14 @@
+[package]
+name = "exact-slab"
+description = "Shared no_std IBSL v1 table format constants, row layout, schema id, encoder, and validator (LLP 1279 D4)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+plan = ["dep:exact-plan"]
+test-golden = []
+
+[dependencies]
+exact-plan = { path = "../../plan", optional = true }
