@@ -891,7 +891,33 @@ const STARTUP: &str = "../../apple/account-origin/swift/AccountStartup.swift";
 #[test]
 fn seeded_macos_account_retires_the_view_before_another_login() {
     let dir = tempfile::tempdir().unwrap();
-    let probe = account_check(dir.path(), &[STARTUP.into()], "Mount");
+    let path = editor_control(dir.path(), "", "");
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        source.replace(
+            r#"notes "/":"#,
+            r#"notes "/" split width=320 minWidth=600:"#,
+        ),
+    )
+    .unwrap();
+    let mut config = super::MacosAppConfig::load(dir.path()).unwrap();
+    let app = super::compile_presented_app(dir.path(), None, false).unwrap();
+    let (_, links) = super::emit_links(&app.select(&mut config, true));
+    let start = links.find("@MainActor func placeMacPage(").unwrap();
+    let (place, _) = links[start..].split_once("\n}").unwrap();
+    let placement = dir.path().join("Placement.swift");
+    fs::write(&placement, format!("{place}\n}}\n")).unwrap();
+    let probe = account_check(
+        dir.path(),
+        &[
+            STARTUP.into(),
+            placement,
+            "swift/SidebarPage.swift".into(),
+            "swift/ToolbarFrame.swift".into(),
+        ],
+        "Mount",
+    );
     assert_eq!(exits(&probe, "unsigned"), Some(0));
     assert_eq!(exits(&probe, "swap"), Some(0));
     assert_eq!(exits(&probe, "keep-old-view"), Some(2));
