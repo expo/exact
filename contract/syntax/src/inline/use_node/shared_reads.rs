@@ -50,11 +50,14 @@ pub(super) fn share_instance_props(
         .filter_map(|(d, e)| expr_mentions_free(e, charged).then_some(d.name.as_str()));
     let readers: BTreeSet<_> = readers.chain(charged.iter().copied()).collect();
     let shared_refs = shared.iter().map(String::as_str).collect();
-    let place = |e: &Expr| {
+    // A binder needs the names free in all replacements. Compute them once
+    // for the view, leaving each binder before the next expression.
+    let mut subst = Subst::values(&derive_map, ctx.records);
+    let mut place = |e: &Expr| {
         let expanded = if derives.is_empty() {
             Cow::Borrowed(e)
         } else {
-            Cow::Owned(subst_values(e, &derive_map))
+            Cow::Owned(subst_expr(e, &mut subst))
         };
         if !expr_mentions_free(&expanded, &shared_refs) {
             return Ok(e.clone());
@@ -92,7 +95,7 @@ pub(super) fn share_instance_props(
                 .map(|p| p.name.clone()),
         )
         .collect();
-    share_view_props(view.to_mut(), &place, &actions, ctx)
+    share_view_props(view.to_mut(), &mut place, &actions, ctx)
 }
 
 pub(super) fn computed(mut e: &Expr) -> bool {
@@ -146,7 +149,7 @@ fn clock_readers(file: &File) -> BTreeSet<Reader<'_>> {
 /// reads, and an action reference keeps the shape its callee calls.
 fn share_view_props(
     nodes: &mut [Node],
-    place: &impl Fn(&Expr) -> Result<Expr, SyntaxError>,
+    place: &mut impl FnMut(&Expr) -> Result<Expr, SyntaxError>,
     actions: &BTreeSet<String>,
     ctx: &Ctx<'_>,
 ) -> Result<(), SyntaxError> {
