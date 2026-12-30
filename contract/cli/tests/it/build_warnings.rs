@@ -417,3 +417,37 @@ component Item(id: string):
     };
     assert!(visits.contains("cap it, for example `stack(nav).slice(-20)`"));
 }
+
+/// Text says a warning of one style once, with its other places, and JSON has each place.
+#[test]
+fn a_warning_with_several_places_is_said_once_with_each_place() {
+    let app = App::new();
+    app.write(
+        "looks.contract",
+        "style Card:\n  width=\"100%\"\n  padding=16\n",
+    );
+    let card = "      view class=Card:\n        text \"a\"\n".repeat(3);
+    app.write(
+        "app.contract",
+        &format!(
+            "use Card from \"./looks.contract\"\ncomponent App:\n  view:\n    column:\n{card}"
+        ),
+    );
+    for command in ["build", "check"] {
+        let human = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+            .args([command, "app.contract"])
+            .current_dir(&app.0)
+            .output()
+            .unwrap();
+        assert!(human.status.success(), "{human:?}");
+        let stderr = String::from_utf8_lossy(&human.stderr);
+        assert_eq!(stderr.matches("[lower-width-padding]").count(), 1);
+        let style = "This comes from `style Card`, line 2 of another file\n";
+        assert!(stderr.contains(style), "{stderr}");
+        let others = "\n  also at app.contract:7:7, app.contract:9:7\n";
+        assert!(stderr.ends_with(others), "{stderr}");
+    }
+    let json = diagnostics(&app.run(&["app.contract", "--json"]), 0);
+    let lines: Vec<_> = json.iter().map(|d| d["line"].as_u64().unwrap()).collect();
+    assert_eq!(lines, [5, 7, 9]);
+}

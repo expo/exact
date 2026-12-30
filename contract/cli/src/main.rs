@@ -883,8 +883,9 @@ fn check_cmd(args: &[String]) -> ExitCode {
     } else if report.ok && report.diagnostics.is_empty() {
         println!("{}: ok", report.file);
     } else {
-        for d in &report.diagnostics {
-            eprintln!("{}{}", d.error, session.excerpt(&d.error));
+        for places in report.diagnostics.chunk_by(|a, b| a.error.same(&b.error)) {
+            let places: Vec<_> = places.iter().map(|d| &d.error).collect();
+            eprintln!("{}", session.said(&places));
         }
     }
     if report.ok {

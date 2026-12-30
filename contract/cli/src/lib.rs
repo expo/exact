@@ -294,6 +294,11 @@ impl CompileError {
             ..CompileError::from(e)
         }
     }
+    /// Whether `other` says the same of another place.
+    pub fn same(&self, other: &CompileError) -> bool {
+        (self.pass, &self.id, &self.message, &self.related)
+            == (other.pass, &other.id, &other.message, &other.related)
+    }
     /// Whether this is a warning, not a refusal.
     pub fn is_warning(&self) -> bool {
         self.pass == "warning"
