@@ -2,6 +2,7 @@
 //! (LLP 1211 D3, LLP 1259.003 "Dialog lifetime").
 use exact_scene::Text;
 use exact_terminal::{Host, Key, Mode, MouseEvent, MouseKind};
+use std::time::{Duration, Instant};
 
 const SRC: &str = r#"component App:
   state pending: string? = none
@@ -506,4 +507,120 @@ fn a_dialog_takes_the_focus_when_another_element_has_its_id() {
     assert_eq!(app.0.focused(), Some(app.node("two")));
     app.key("Escape");
     app.is(&[], "open", "none");
+}
+
+const FIELDS: &str = r#"component App:
+  state log = ""
+  action open:
+    showModal("ask")
+  action yes:
+    log = `${log}yes;`
+  action find:
+    showModal("find")
+  action mark:
+    log = `${log}mark;`
+  view:
+    column width="100%" height="100%":
+      input id="field" aria-label="Field"
+      button "Open" id="open" press=open aria-keyshortcuts="Control+O"
+      button "Find" id="find-open" press=find aria-keyshortcuts="Control+F"
+      button "Mark" id="mark" press=mark aria-keyshortcuts="m"
+      text `Log ${log}` id="state"
+      dialog id="ask" width="30ch" height="3lh" aria-label="Ask":
+        button "Yes" id="yes" press=yes
+      dialog id="find" width="30ch" height="3lh" aria-label="Find":
+        input id="query" aria-label="Query"
+        button "Go" id="go" commandfor="find" command="close"
+"#;
+
+/// LLP 1282.000 D1.
+#[test]
+fn a_dialog_over_a_field_takes_typed_keys_after_a_pause() {
+    let mut app = App::of(FIELDS);
+    let start = Instant::now();
+    let open = app.node("open");
+    app.0.press_node(open).unwrap();
+    app.0.frame();
+    for key in [Key::Char(' '), Key::Named("Enter")] {
+        app.0.handle_key_at(key, start).unwrap();
+        app.0.frame();
+    }
+    app.is(&["ask"], "yes", "Log");
+    let later = Instant::now() + Duration::from_secs(1);
+    app.0.handle_key_at(Key::Named("Enter"), later).unwrap();
+    app.0.frame();
+    app.is(&["ask"], "yes", "Log yes;");
+}
+
+#[test]
+fn a_dialog_with_a_field_takes_text_at_once_and_enter_after_a_pause() {
+    let mut app = App::of(FIELDS);
+    let start = Instant::now();
+    let find = app.node("find-open");
+    app.0.press_node(find).unwrap();
+    app.0.frame();
+    for key in [Key::Named("Enter"), Key::Char('x'), Key::Named("Enter")] {
+        app.0.handle_key_at(key, start).unwrap();
+        app.0.frame();
+    }
+    app.is(&["find"], "query", "Log");
+    assert!(app.0.frame().grid.text().contains('x'));
+    let later = Instant::now() + Duration::from_secs(1);
+    app.0.handle_key_at(Key::Named("Enter"), later).unwrap();
+    app.0.frame();
+    app.is(&[], "field", "Log");
+}
+
+#[test]
+fn a_dialog_that_the_app_closes_leaves_typed_keys_without_effect() {
+    let mut app = App::of(FIELDS);
+    app.key("Tab");
+    let start = Instant::now();
+    for id in ["find-open", "go"] {
+        let node = app.node(id);
+        app.0.press_node(node).unwrap();
+        app.0.frame();
+        app.0.handle_key_at(Key::Char(' '), start).unwrap();
+        app.0.frame();
+    }
+    app.is(&[], "open", "Log");
+}
+
+#[test]
+fn a_person_who_leaves_a_field_presses_the_next_control_at_once() {
+    let mut app = App::of(FIELDS);
+    let start = Instant::now();
+    let press = |app: &mut App, key| {
+        app.0.handle_key_at(key, start).unwrap();
+        app.0.frame();
+    };
+    // A chord opens the dialog.
+    press(&mut app, Key::Ctrl('o'));
+    press(&mut app, Key::Named("Enter"));
+    app.is(&["ask"], "yes", "Log yes;");
+    press(&mut app, Key::Named("Escape"));
+    // Tab leaves the field.
+    press(&mut app, Key::BackTab);
+    app.is(&[], "mark", "Log yes;");
+    press(&mut app, Key::Named("Enter"));
+    app.is(&[], "mark", "Log yes;mark;");
+    // A click leaves it.
+    app.tab_to("field");
+    app.click("Mark");
+    press(&mut app, Key::Named("Enter"));
+    app.is(&[], "mark", "Log yes;mark;mark;mark;");
+    // Enter in the field of a dialog closes it.
+    press(&mut app, Key::Ctrl('f'));
+    press(&mut app, Key::Named("Enter"));
+    app.is(&[], "mark", "Log yes;mark;mark;mark;");
+    press(&mut app, Key::Char('m'));
+    app.is(&[], "mark", "Log yes;mark;mark;mark;mark;");
+    // Escape closes it before a frame shows the last letter.
+    press(&mut app, Key::Ctrl('f'));
+    for key in [Key::Char('x'), Key::Named("Escape")] {
+        app.0.handle_key_at(key, start).unwrap();
+    }
+    app.0.frame();
+    press(&mut app, Key::Char('m'));
+    app.is(&[], "mark", "Log yes;mark;mark;mark;mark;mark;");
 }

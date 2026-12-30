@@ -193,7 +193,7 @@ pub(super) struct FieldEdit {
     pub(super) settling: Cell<bool>,
     deferred: Cell<bool>,
     /// Whether the current outermost buffer action has changed the text.
-    action: Cell<Option<bool>>,
+    pub(super) action: Cell<Option<bool>>,
     clear: Rc<PendingClear>,
     /// Whether the text view leaves the primary selection alone.
     #[cfg(feature = "commands")]
@@ -207,6 +207,7 @@ pub(super) struct FieldEdit {
     #[cfg(feature = "commands")]
     pub(super) markdown: Cell<bool>,
     pub(super) selection: Cell<u64>,
+    pub(super) ink: RefCell<ink::Shown>,
 }
 
 impl FieldEdit {
@@ -238,6 +239,7 @@ impl FieldEdit {
             #[cfg(feature = "commands")]
             markdown: Cell::default(),
             selection: Cell::default(),
+            ink: RefCell::default(),
         })
     }
 

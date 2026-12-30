@@ -18,9 +18,6 @@ use exact_schema::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-#[cfg(exact_field_decorations)]
-pub(super) mod decorations;
-
 #[cfg(exact_invokers)]
 mod details;
 mod navigation;
