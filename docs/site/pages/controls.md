@@ -896,6 +896,8 @@ The page updates the existing control. A text field can change its `placeholder`
 
 ## Tabs and segmented choices
 
+For an independent yes or no choice, a drawn button can use `role="checkbox"` with `aria-checked`. Reserve `aria-pressed` for a toggle button. For one choice among several, expose the group and each option. On the web, test that Tab enters at the selected option, an arrow moves the selection and Tab leaves the group.
+
 A tab bar is a `row role="tablist"` of `button role="tab"` buttons, each with `aria-selected`, and a `role="tabpanel"` for the content. A segmented choice is a `role="radiogroup"` of `button role="radio"` buttons, each with `aria-checked`. Bind each button’s state to the current choice.
 
 ```contract
@@ -1136,6 +1138,8 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux. A range
 2. A non-empty `aria-label`.
 3. For an `input`, `textarea` or `select`, the nonempty `text` title in a `label` that wraps the title and that one control.
 4. For a button, link, option or role named from its content, the text inside it or an image with nonempty `alt`.
+
+A range can show its title and current value side by side. Hide the number from assistive technology when the range already announces it. If the whole caption has `aria-hidden=true`, put the name on the range itself, as in `input(type="range", aria-label="Volume", value=volume)`. The hidden caption cannot supply a missing or blank name.
 
 An `option` always needs text, because that is what the menu shows. Its `aria-label` replaces the text for a screen reader on the web, iOS and macOS, as in `option "Arc." value="deck-42" aria-label="Archived"`. On iOS and macOS the closed control has it as its value too. The menus of Android, Linux and Windows read the text.
 

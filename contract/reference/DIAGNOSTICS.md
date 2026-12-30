@@ -6294,7 +6294,7 @@ a `…` on the slot's chain in `…`: …, and the slot's fill would not show
 ### `lower-anatomy-slot-placement`
 
 ```text
-`children` in `…` is …: a library component places its slot unconditionally
+`children` in `…` is …. Place it once outside any branch, loop or component call. For conditional or forwarded content, declare `@content: view` in place of `slot`, place `@content` in the body and fill `@content:` at the call.
 `…` declares `slot` and places no `children`: a library component places its slot once
 `…` places `children` again (the first at line …): a library component places its slot once
 ```
