@@ -172,6 +172,48 @@ export const roster = {"viewer-view": {view: class {
   }
 }, 60000);
 
+for (const lazy of [false, true]) for (const dev of [false, true])
+test(`a provider runs a WebAssembly file that it imports, lazy=${lazy}, dev=${dev}`, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'exact-module-wasm-')), out = join(root, 'site');
+  const app = writeApp(root, {...viewer,
+    // It exports `a`, which returns 42.
+    'modules/viewer/web/answer.wasm': Buffer.from('0061736d010000000105016000017f03020100070501016100000a06010400412a0b', 'hex'),
+    'modules/viewer/web/answer.mjs': `import file from "./answer.wasm";
+export const run = async () => {
+  const { instance } = await WebAssembly.instantiateStreaming(fetch(new URL(file, import.meta.url)));
+  return "answer " + instance.exports.a();
+};
+`,
+    'modules/viewer/web/index.mjs': `${lazy ? 'const answer = () => import("./answer.mjs");' : 'import * as own from "./answer.mjs"; const answer = async () => own;'}
+export const roster = {"viewer-view": {view: class {
+  constructor({element}) {
+    const button = element.appendChild(document.createElement("button"));
+    button.textContent = "Load";
+    button.onclick = async () => { button.textContent = await (await answer()).run(); };
+  }
+}}};
+`});
+  let browser, server;
+  try {
+    const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app,
+      ...dev ? ['--dev'] : [], '--out', out, '--json']);
+    expect(built.exitCode, built.stdout.toString().slice(0, 1300)).toBe(0);
+    server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: ({url}) => {
+      const path = new URL(url).pathname;
+      return new Response(Bun.file(join(out, path === '/' ? 'index.html' : path)));
+    }});
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    page.setDefaultTimeout(10000);
+    await page.goto(server.url.href);
+    await loads(page, 'answer 42');
+  } finally {
+    await browser?.close();
+    server?.stop(true);
+    rmSync(root, {recursive: true, force: true});
+  }
+}, 60000);
+
 for (const dev of [false, true]) test('a local view starts a worker of modules/web under a base path and from an older deployment, dev=' + dev, async () => {
   const root = mkdtempSync(join(tmpdir(), 'exact-module-url-'));
   const app = writeApp(root, viewer), site = join(root, 'site');

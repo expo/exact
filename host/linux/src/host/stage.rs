@@ -1158,7 +1158,7 @@ impl<
         View {
             snapshot: &self.snapshot,
             companion: &self.companion,
-            menus: Some(&self.menus),
+            menus: Some(&self.menus).filter(|_| !self.leaves_menus()),
             scroll: &self.scroll,
             #[cfg(feature = "pointing")]
             across: Some(&self.across),

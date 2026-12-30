@@ -73,6 +73,8 @@ pub mod resident;
 mod shape;
 #[cfg(feature = "modules")]
 pub use shape::{app_window, hold_shape, shaped};
+#[cfg(feature = "tray")]
+pub(crate) mod popover;
 #[cfg(feature = "shell")]
 pub mod shell;
 #[cfg(feature = "system-theme")]
@@ -858,6 +860,15 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             if foreground() {
                 event.press = Some(targets.copies.lock().unwrap().interval());
             }
+            if let Err(TrySendError::Full(_)) = tx.try_send(event) {
+                PostQuitMessage(2);
+            }
+        }
+        return 0;
+    }
+    #[cfg(feature = "tray")]
+    if message == popover::CHANGED {
+        if let Some(event) = popover::show(hwnd, &targets, foreground) {
             if let Err(TrySendError::Full(_)) = tx.try_send(event) {
                 PostQuitMessage(2);
             }

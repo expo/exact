@@ -125,6 +125,87 @@ class AVSpeechSynthesizer {
   func stopSpeaking(at: Boundary) { onStop?() }
 }
 
+struct SpeechSynthesisAudioStatus: Equatable {
+  let outputVolumeZero, secondaryAudioShouldBeSilencedHint: Bool
+}
+
+final class AVAudioSession: NSObject {
+  @MainActor static let shared = AVAudioSession()
+  @MainActor static func sharedInstance() -> AVAudioSession { shared }
+  static let routeChangeNotification = Notification.Name("route")
+  static let silenceSecondaryAudioHintNotification = Notification.Name("hint")
+  @objc dynamic var outputVolume: Float = 0
+  var secondaryAudioShouldBeSilencedHint = false
+}
+
+extension SpeechSynthesisModule {
+  fileprivate var audioObservers: [AnyObject] { monitor!.audioObservers }
+}
+
+extension SpeechAudioMonitor {
+  fileprivate var audioObservers: [AnyObject] { [volume!] + observers }
+}
+
+private final class WeakObserver {
+  weak var token: AnyObject?
+  init(_ token: AnyObject) { self.token = token }
+}
+
+@MainActor
+func checkAudioStatus() async {
+  let session = AVAudioSession.sharedInstance()
+  let module = SpeechSynthesisModule()
+  func expect(_ status: SpeechSynthesisAudioStatus?, _ zero: Bool, _ hint: Bool) {
+    precondition(
+      status
+        == SpeechSynthesisAudioStatus(
+          outputVolumeZero: zero, secondaryAudioShouldBeSilencedHint: hint))
+  }
+  let tokens: [WeakObserver]
+  do {
+    var second: AsyncStream<SpeechSynthesisAudioStatus>.Iterator
+    do {
+      var first = module.speechSynthesisAudioStatus(context: CallContext()).makeAsyncIterator()
+      expect(await first.next(), true, false)
+      session.outputVolume = 0.01
+      expect(await first.next(), false, false)
+      session.secondaryAudioShouldBeSilencedHint = true
+      NotificationCenter.default.post(
+        name: AVAudioSession.silenceSecondaryAudioHintNotification, object: session)
+      expect(await first.next(), false, true)
+      session.secondaryAudioShouldBeSilencedHint = false
+      NotificationCenter.default.post(name: SpeechReader.activation, object: nil)
+      expect(await first.next(), false, false)
+      session.secondaryAudioShouldBeSilencedHint = true
+      NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification, object: session)
+      expect(await first.next(), false, true)
+      tokens = module.audioObservers.map(WeakObserver.init)
+      precondition(tokens.count == 4)
+      second = module.speechSynthesisAudioStatus(context: CallContext()).makeAsyncIterator()
+      expect(await second.next(), false, true)
+      session.outputVolume = 0
+      expect(await first.next(), true, true)
+      expect(await second.next(), true, true)
+    }
+    session.outputVolume = 1
+    expect(await second.next(), false, true)
+    precondition(tokens.allSatisfy { $0.token != nil })
+  }
+  while tokens.contains(where: { $0.token != nil }) { await Task.yield() }
+
+  session.secondaryAudioShouldBeSilencedHint = false
+  var reopened = module.speechSynthesisAudioStatus(context: CallContext()).makeAsyncIterator()
+  expect(await reopened.next(), false, false)
+  session.outputVolume = 0
+  expect(await reopened.next(), true, false)
+  session.secondaryAudioShouldBeSilencedHint = true
+  NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification, object: session)
+  expect(await reopened.next(), true, true)
+  module.destroy()
+  let end = await reopened.next()
+  precondition(end == nil)
+}
+
 @main
 struct ReadAlong {
   @MainActor static func main() async throws {
@@ -132,6 +213,7 @@ struct ReadAlong {
       print("Speech request did not retire")
       exit(1)
     }
+    await checkAudioStatus()
     precondition(SpeechReader.activation == NSApplication.didBecomeActiveNotification)
     let reader = SpeechReader()
     var states = reader.states().makeAsyncIterator()

@@ -1117,11 +1117,11 @@ fn seeded_a_hint_is_text_that_a_button_names() {
         (&format!("{text} tabindex=0"), "`tabindex`"),
         (
             &format!("{text}\n      text \"Other\" id=\"other\" popover=\"hint\""),
-            "only as the menu of a button",
+            "a popover only as a menu",
         ),
         (
             &format!("{text}\n      button \"Icon\" -exact-menu=\"status\" popovertarget=\"tip\""),
-            "only as the menu of a button",
+            "a popover only as a menu",
         ),
     ] {
         let refused = refused(&page(hint));
@@ -1211,7 +1211,7 @@ fn seeded_only_a_get_or_a_post_loads_a_page() {
     );
 }
 
-/// A popover that is not a menu of the notification area would never open.
+/// A placed button opens its menu from the notification area.
 #[test]
 fn seeded_a_status_item_is_accepted_with_its_menu_alone() {
     const PAGE: &str = r#"component App:
@@ -1237,23 +1237,150 @@ fn seeded_a_status_item_is_accepted_with_its_menu_alone() {
         (
             "popovertarget=\"tools\" press",
             "press",
-            "opens a popover only as the menu",
+            "opens a popover only as a menu",
         ),
         (
             "role=\"menu\"",
             "role=\"dialog\"",
-            "opens a popover only as the menu",
+            "opens a popover only as a menu",
         ),
         (
             "popovertarget=\"tools\" popovertargetaction=\"hide\"",
             "popovertarget=\"tools\"",
-            "opens a popover only as the menu",
+            "opens a popover only as a menu",
         ),
     ] {
         assert!(PAGE.contains(from), "{from}");
         let message = refused(&plan(&PAGE.replace(from, to)));
         assert!(message.contains(reason), "{to}: {message}");
     }
+}
+
+/// A button in the page opens a menu of buttons and lines at the button or at a named box.
+#[test]
+fn seeded_a_button_in_the_page_opens_a_menu_of_the_system() {
+    const PAGE: &str = r#"component App:
+  state result = "ready"
+  state low = true
+  action save:
+    result = "saved"
+  view:
+    column gap=12:
+      row anchor-name="--field" gap=8:
+        text "Report.pdf"
+        button "Actions" popovertarget="actions"
+      column id="actions" popover="auto" role="menu" position-anchor="--field" position-area="block-end span-inline-end":
+        button "Save" press=save popovertarget="actions" popovertargetaction="hide"
+        hr
+        button "Pin" role="menuitemcheckbox" press=save aria-checked=low disabled=low
+      text result
+"#;
+    assert_eq!(
+        admit(&plan(PAGE), &App::default()).unwrap(),
+        Runner::Standard
+    );
+    let row = "button \"Save\" press=save";
+    for (from, to, reason) in [
+        (
+            "role=\"menu\"",
+            "role=\"dialog\"",
+            "opens a popover only as a menu",
+        ),
+        (
+            "popover=\"auto\"",
+            "popover=\"manual\"",
+            "opens a popover only as a menu",
+        ),
+        (
+            "hr",
+            "input aria-label=\"Name\"",
+            "only buttons and `hr` lines",
+        ),
+        ("hr", "text \"Recent\"", "only buttons and `hr` lines"),
+        (
+            "hr",
+            "link \"Help\" href=\"https://example.test\"",
+            "only buttons and `hr` lines",
+        ),
+        (
+            row,
+            "button \"Save\" press=save:\n          image \"symbol:star\"\n        button \"More\"",
+            "only buttons and `hr` lines",
+        ),
+        (
+            "popovertargetaction=\"hide\"",
+            "popovertargetaction=\"show\"",
+            "opens a popover only as a menu",
+        ),
+        (
+            "\"block-end span-inline-end\"",
+            "(low ? \"top\" : \"bottom\")",
+            "a literal `position-area`",
+        ),
+        (
+            "button \"Actions\"",
+            "button \"Actions\" -exact-menu=\"status\"",
+            "Remove `position-anchor`",
+        ),
+        (
+            "text result",
+            "button \"Icon\" -exact-menu=\"status\" popovertarget=\"actions\"",
+            "of its own",
+        ),
+    ] {
+        assert!(PAGE.contains(from), "{from}");
+        let message = refused(&plan(&PAGE.replacen(from, to, 1)));
+        assert!(message.contains(reason), "{to}: {message}");
+    }
+}
+
+/// A menu inside another menu would add its rows to the outer one.
+#[test]
+fn seeded_a_menu_inside_a_menu_is_refused() {
+    let page = |icon: &str, inner: &str| {
+        plan(&format!(
+            r#"component App:
+  view:
+    column:
+      button "Actions" popovertarget="outer"{icon}
+      button "More" popovertarget="inner"
+      column id="outer" popover="auto" role="menu":
+        button "Save"
+{inner}"#
+        ))
+    };
+    let menu = "column id=\"inner\" popover=\"auto\" role=\"menu\":\n";
+    let beside = format!("      {menu}        button \"Rename\"\n");
+    let inside = format!("        {menu}          button \"Rename\"\n");
+    for icon in ["", " -exact-menu=\"status\""] {
+        let result = admit(&page(icon, &beside), &App::default());
+        assert_eq!(result.unwrap(), Runner::Standard);
+        let message = refused(&page(icon, &inside));
+        assert!(
+            message.contains("a menu inside a menu"),
+            "{icon}: {message}"
+        );
+    }
+}
+
+/// A literal name can be the one that a menu computes.
+#[test]
+fn seeded_a_button_can_name_a_menu_with_a_computed_id() {
+    let page = |id: &str| {
+        plan(&format!(
+            r#"component App:
+  state name = "actions"
+  view:
+    column:
+      button "Actions" popovertarget="actions"
+      column id={id} popover="auto" role="menu":
+        button "Save"
+"#
+        ))
+    };
+    let result = admit(&page("name"), &App::default());
+    assert_eq!(result.unwrap(), Runner::Standard);
+    assert!(refused(&page("\"other\"")).contains("a popover only as a menu"));
 }
 
 /// The plain program has no menu bar, and no program receives the Windows key.

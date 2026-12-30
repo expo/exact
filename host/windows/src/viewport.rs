@@ -124,6 +124,8 @@ impl Targets {
             choice: None,
             #[cfg(all(windows, feature = "tray"))]
             status: None,
+            #[cfg(all(windows, feature = "tray"))]
+            popover: None,
             #[cfg(all(windows, feature = "authored-tests"))]
             hold: None,
             window: self.clone(),
