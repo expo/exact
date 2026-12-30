@@ -22,6 +22,17 @@ const KEPT: usize = 4 << 20;
 /// How long a finished picture waits for a page that moved on.
 const UNTAKEN: Duration = Duration::from_secs(10);
 
+#[cfg(feature = "provider-images")]
+#[derive(Clone, Default)]
+pub struct Decoders(pub BTreeMap<String, exact_linux_api::providers::Decoder>);
+
+#[cfg(feature = "provider-images")]
+impl std::fmt::Debug for Decoders {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.0.keys()).finish()
+    }
+}
+
 /// What a package holds beside its plan.
 #[derive(Clone, Debug, Default)]
 pub struct Artwork {
@@ -34,6 +45,8 @@ pub struct Artwork {
     /// Where the app saves files, which `app:/data/` names.
     #[cfg(feature = "own-pictures")]
     pub folder: Option<std::path::PathBuf>,
+    #[cfg(feature = "provider-images")]
+    pub decoders: Option<Box<Decoders>>,
     #[cfg(feature = "clipboard-read-image")]
     pub(crate) pasted: exact_linux_api::pasted::Pasted,
 }
@@ -60,6 +73,8 @@ impl Artwork {
             codec: Default::default(),
             #[cfg(feature = "own-pictures")]
             folder: None,
+            #[cfg(feature = "provider-images")]
+            decoders: None,
             #[cfg(feature = "clipboard-read-image")]
             pasted: Default::default(),
         })

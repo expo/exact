@@ -483,6 +483,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(result)
     }
 
+    /// The core's receipt for the canvas on the screen, which has a revision of its own.
+    pub fn core_receipt(&self, shown: Acknowledgement) -> Acknowledgement {
+        let revision = self.shown.map_or(shown.revision, |s| s.inner);
+        Acknowledgement { revision, ..shown }
+    }
+
     fn current_stamp(&self) -> Option<CoreStamp> {
         let session = self.core.session.as_ref()?;
         let core = session.core();

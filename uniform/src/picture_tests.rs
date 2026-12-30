@@ -164,7 +164,7 @@ fn the_shader_enlarges_a_picture_as_the_processor_does() {
         let by = image.enlarged.expect("a large box");
         assert_eq!(image.key.size, photo.size);
         let own = image.key.resample(&photo);
-        let (_, natural) = known.find("photo").unwrap();
+        let natural = known.size("photo").unwrap();
         let fit = [Fit::Fill, Fit::Fill, Fit::Contain, Fit::Cover][fit as usize];
         let key = RasterKey::new(0, natural, fit, &image.shape, 1.);
         let raster = key.resample(&photo);
@@ -520,4 +520,36 @@ fn a_picture_is_inside_the_borders_of_its_box() {
     let (border, image) = (page.quads[border as usize], page.images[image as usize]);
     assert_eq!(image.shape, border.hole);
     assert_eq!(image.shape.edges, [14., 24., 106., 56.]);
+}
+
+#[cfg(feature = "reduced-pictures")]
+#[test]
+fn enlarged_reduced_provider_raster() {
+    let photo = halves(50, 25);
+    let mut pictures = Pictures::default();
+    pictures.insert("photo", [100, 50]);
+    pictures.reduced("photo", photo.size);
+    let page = lower(
+        &[
+            image((0., 0., 200., 100.), 1),
+            image((0., 0., 200., 100.), 4),
+        ],
+        &[],
+        &pictures,
+        &Vectors::default(),
+        Scheme::Light,
+        1.,
+    )
+    .unwrap();
+    let drawn = page.images[0];
+    assert!(drawn.enlarged.is_some());
+    assert_eq!(drawn.key.size, photo.size);
+    assert_eq!(drawn.key.resample(&photo), photo.pixels);
+    // With object-fit none the original takes the centre 100 by 50 pixels.
+    let original = page.images[1].key.resample(&photo);
+    let at = |x: usize| original.as_chunks::<4>().0[50 * 200 + x];
+    assert_eq!(
+        [at(49), at(50), at(149), at(150)],
+        [CLEAR, RED, BLUE, CLEAR]
+    );
 }

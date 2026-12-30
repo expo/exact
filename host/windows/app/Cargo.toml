@@ -102,6 +102,7 @@ canvas-capture = ["surfaces", "exact-windows/canvas-capture"]
 surfaces = ["modules", "exact-windows/surfaces", "exact-windows-api/surfaces"]
 # Link an app's native modules into a program of its own (LLP 1271.008).
 login-item = ["modules", "exact-windows/login-item"]
+provider-images = ["modules", "exact-windows/provider-images"]
 modules = ["standard", "exact-windows/modules", "exact-windows/own-pictures", "exact-windows-api/modules", "dep:windows-sys"]
 # Draw the page with the uniform renderer (LLP 1172.023.007 D19).
 uniform = ["standard", "exact-windows/uniform"]

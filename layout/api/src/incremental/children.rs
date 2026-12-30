@@ -970,15 +970,11 @@ impl LayoutJob {
             return false;
         }
         let obs = self.state.caches.observation(&node);
-        let asked = obs.map_or(&[][..], |obs| obs.questions.as_slice());
-        // The caller knows that the first question is of the present environment.
-        let env = asked.first().map(|q| q.env(&self.state.arena));
-        asked.iter().any(|q| match q {
-            ObservedEntry::Intrinsic(_, held) => {
-                let input = held.input();
-                !input.max_content_only && Some(input.env) == env
-            }
-            _ => false,
+        obs.is_some_and(|obs| {
+            obs.questions.as_slice().iter().any(|q| match q {
+                ObservedEntry::Intrinsic(_, held) => !held.input().max_content_only,
+                _ => false,
+            })
         })
     }
 

@@ -10,7 +10,7 @@ private final class ReadingScrollView: NSScrollView {
   }
 }
 
-final class ReadingView: NSTextView, NSTextStorageDelegate {
+final class ReadingView: NSTextView, NSTextViewDelegate, NSTextStorageDelegate {
   weak var owner: Editor?
   private(set) var base: [NSAttributedString.Key: Any] = [:]
   private var converting = false
@@ -24,10 +24,34 @@ final class ReadingView: NSTextView, NSTextStorageDelegate {
   }
   var isConverting: Bool { converting || hasMarkedText() }
 
+  func selects(_ range: NSRange) -> Bool {
+    window?.firstResponder === self && selectedRanges == [NSValue(range: range)]
+  }
+
+  func textViewDidChangeSelection(_ notification: Notification) {
+    owner?.selectionVersion &+= 1
+  }
+
+  override func menu(for event: NSEvent) -> NSMenu? {
+    let menu = super.menu(for: event)
+    guard let menu, let owner, let choose = owner.readingAction(selection) else { return menu }
+    menu.addItem(.separator())
+    let item = menu.addItem(
+      withTitle: owner.editReadingTitle, action: #selector(editReading(_:)), keyEquivalent: "")
+    item.target = self
+    item.representedObject = choose
+    return menu
+  }
+
+  @objc private func editReading(_ item: NSMenuItem) {
+    (item.representedObject as? () -> Void)?()
+  }
+
   @objc func undo(_ sender: Any?) { undoManager?.undo() }
   @objc func redo(_ sender: Any?) { undoManager?.redo() }
 
   override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+    if item.action == #selector(editReading(_:)) { return true }
     if item.action == #selector(undo(_:)) { return undoManager?.canUndo == true }
     if item.action == #selector(redo(_:)) { return undoManager?.canRedo == true }
     return super.validateUserInterfaceItem(item)
@@ -46,6 +70,7 @@ final class ReadingView: NSTextView, NSTextStorageDelegate {
 
   func prepare(_ editor: Editor) {
     owner = editor
+    delegate = self
     storage.delegate = self
     isRichText = false
     drawsBackground = false
@@ -56,6 +81,7 @@ final class ReadingView: NSTextView, NSTextStorageDelegate {
   }
 
   func detach() {
+    delegate = nil
     if window?.firstResponder === self { window?.makeFirstResponder(nil) }
   }
 
