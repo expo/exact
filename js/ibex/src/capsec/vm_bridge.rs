@@ -29,6 +29,10 @@ pub struct CapSecResolver {
     fs: Option<Arc<ExactFsCarrier>>,
     http: Option<Arc<ExactHttpCarrier>>,
     secrets: Option<crate::capsec_secrets::Mint>,
+    #[cfg(feature = "direct")]
+    direct_app: Option<crate::capsec_direct::Mint>,
+    #[cfg(feature = "direct")]
+    direct_table: Option<crate::capsec_direct::Mint>,
     native_modules: Option<Arc<ExactNativeModuleCarrier>>,
 }
 
@@ -42,6 +46,10 @@ impl CapSecResolver {
             fs: None,
             http: None,
             secrets: None,
+            #[cfg(feature = "direct")]
+            direct_app: None,
+            #[cfg(feature = "direct")]
+            direct_table: None,
             native_modules: None,
         }
     }
@@ -85,6 +93,29 @@ impl CapSecResolver {
     pub(crate) fn with_secrets(mut self, mint: crate::capsec_secrets::Mint) -> Self {
         self.secrets = Some(mint);
         self
+    }
+
+    #[cfg(feature = "direct")]
+    pub(crate) fn with_direct_app(mut self, mint: crate::capsec_direct::Mint) -> Self {
+        self.direct_app = Some(mint);
+        self
+    }
+
+    #[cfg(feature = "direct")]
+    pub(crate) fn with_direct_table(mut self, mint: crate::capsec_direct::Mint) -> Self {
+        self.direct_table = Some(mint);
+        self
+    }
+
+    pub(crate) fn has_direct(&self) -> bool {
+        #[cfg(feature = "direct")]
+        {
+            self.direct_app.is_some() || self.direct_table.is_some()
+        }
+        #[cfg(not(feature = "direct"))]
+        {
+            false
+        }
     }
 
     pub fn with_native_modules(mut self, backend: Arc<dyn NativeModuleDispatcher>) -> Self {
@@ -328,6 +359,13 @@ fn exclude_wait(vm: &mut Vm, began: Instant) {
 impl CapabilityResolver for CapSecResolver {
     /// Lock-free Gate 1 capability ceiling check (NEVER consults narrowed `session_grant`).
     fn allows(&self, package_id: &str, cap_spec: &str) -> bool {
+        #[cfg(feature = "direct")]
+        if package_id == "app"
+            && ((cap_spec == "exact:app" && self.direct_app.is_some())
+                || (cap_spec == "exact:table" && self.direct_table.is_some()))
+        {
+            return true;
+        }
         self.session
             .policy
             .allows_capability_binding(package_id, cap_spec)
@@ -379,6 +417,24 @@ impl CapabilityResolver for CapSecResolver {
                     DenialReason::OutsideGrant.as_str(),
                     "secret.keep",
                     "exact:secrets carrier not configured",
+                )),
+            },
+            #[cfg(feature = "direct")]
+            "exact:app" => match &self.direct_app {
+                Some(mint) => mint(vm, package_id),
+                None => Err(vm.make_cap_denied_error(
+                    DenialReason::OutsideGrant.as_str(),
+                    "exact:app",
+                    "exact:app direct functions not configured",
+                )),
+            },
+            #[cfg(feature = "direct")]
+            "exact:table" => match &self.direct_table {
+                Some(mint) => mint(vm, package_id),
+                None => Err(vm.make_cap_denied_error(
+                    DenialReason::OutsideGrant.as_str(),
+                    "exact:table",
+                    "exact:table carrier not configured",
                 )),
             },
             other if other.starts_with("exact:mod/") => {

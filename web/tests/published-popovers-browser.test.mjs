@@ -82,3 +82,42 @@ published('a popover moved after startup tells its app when it opens again',
     await page.waitForFunction(() => heard.length === 2);
     expect(await page.getByTestId('log').textContent()).toBe('[closed-open][closed-open]');
   });
+
+published('each row of a component with a drawing opens its own popover',
+  'popover-rows', `component App:
+  view:
+    column:
+      for name in ["First", "Second"] key=name:
+        Tip(name=name, size=4)
+      for name in ["Third"] key=name:
+        Tip(name=name, size=8)
+component Tip(name: string, size: number):
+  state n = 0
+  action more:
+    n = n + 1
+  view:
+    column:
+      button name popovertarget="tip"
+      svg width=20 height=20 viewBox="0 0 20 20" aria-hidden=true:
+        circle cx=10 cy=10 r=size + n
+      column id="tip" popover="auto" testId="tip":
+        button "More" press=more
+        text \`\${name} \${n}\` testId="count"
+`, '/', async page => {
+    const seen = () => page.evaluate(() => ({
+      open: [...document.querySelectorAll('[data-testid=tip]')].map(tip => tip.matches(':popover-open')),
+      text: [...document.querySelectorAll('[data-testid=count]')].map(count => count.textContent),
+      radius: [...document.querySelectorAll('circle')].map(shape => shape.getBoundingClientRect().width / 2),
+    }));
+    expect(await seen()).toEqual(
+      {open: [false, false, false], text: ['First 0', 'Second 0', 'Third 0'], radius: [4, 4, 8]});
+    await press(page, 'Third');
+    await press(page, 'More');
+    expect(await seen()).toEqual(
+      {open: [false, false, true], text: ['First 0', 'Second 0', 'Third 1'], radius: [4, 4, 9]});
+    await page.keyboard.press('Escape');
+    await press(page, 'Second');
+    await press(page, 'More');
+    expect(await seen()).toEqual(
+      {open: [false, true, false], text: ['First 0', 'Second 1', 'Third 1'], radius: [4, 5, 9]});
+  }, [], {'app.json': JSON.stringify({app: {id: 'dev.exact.popovers', name: 'Popovers'}, web_mounted_references: true})});

@@ -19,7 +19,7 @@ pub(super) fn abs_child_is_simple(
     let has_kids = !cinfo.children.is_empty();
     let is_grid = cs.display == Display::Grid;
     if (!matches!(cs.display, Display::Block | Display::Flex) && !(is_grid && has_kids))
-        || !(cs.has_simple_absolute_sizing() || aligned_without_stretch(cs))
+        || !cs.has_simple_absolute_sizing()
         || cinfo.has_text
         || cinfo.deps.nan_lengths != 0
     {
@@ -243,14 +243,6 @@ fn height_proof(definite: bool) -> HeightProof {
     } else {
         HeightProof::Measured
     }
-}
-
-/// Whether only its self-alignment keeps a box from simple absolute sizing, and nothing
-/// reads that alignment's size: it changes one only between opposing insets.
-fn aligned_without_stretch(cs: &BoxStyle) -> bool {
-    (cs.inset[0].is_auto() || cs.inset[2].is_auto())
-        && cs.grid_item == GridItemStyle::default()
-        && cs.is_simple_absolute_but_for_alignment()
 }
 
 /// The static position of a box with both insets of an axis automatic: the sole item of

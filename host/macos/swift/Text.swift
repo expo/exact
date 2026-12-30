@@ -1183,6 +1183,8 @@ func macAppearanceIsDark(_ appearance: NSAppearance) -> Bool {
 
 func macViewIsDark(_ view: NSView) -> Bool { macAppearanceIsDark(macViewAppearance(view)) }
 
+@inline(__always) func macTemplateSpace<T>(_: T) -> CGColorSpace? { nil }
+
 class SceneDrawingView: SceneIdentifiedView {
   override var wantsUpdateLayer: Bool { true }
   func clearDisplay() { layer?.contents = nil }
@@ -1246,7 +1248,7 @@ class SceneBitmapView: SceneDrawingView {
       bounds.height > 0.5
     else { return clearDisplay() }
     let scale = backingScale
-    let space = space ?? macWindowRGBSpace(window)
+    let space = macTemplateSpace(self) ?? space ?? macWindowRGBSpace(window)
     let key = (bounds.size, scale, appearance, space)
     if let bitmap, bitmap == key, layer.contents != nil { return }
     guard let image = draw(scale, space) else { return clearDisplay() }

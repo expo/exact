@@ -255,7 +255,7 @@ impl Gpu {
         color_only: bool,
         samples: SampleCount,
     ) -> PipelineDesc {
-        use BlendFactor::{One, OneMinusSrcAlpha, SrcAlpha, Zero};
+        use BlendFactor::{Dst, One, OneMinusSrcAlpha, SrcAlpha, Zero};
         let add = |src, dst| BlendComponent {
             src,
             dst,
@@ -277,6 +277,10 @@ impl Gpu {
                     alpha: add(src, One),
                 })
             }
+            Blend::Multiply if !self.fault(RenderFault::BlendIgnored) => Some(BlendState {
+                color: add(Dst, OneMinusSrcAlpha),
+                alpha: add(Zero, One),
+            }),
             _ => None,
         };
         let targets = match pipeline.role {

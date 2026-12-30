@@ -436,13 +436,18 @@ impl<'a> NodeContext<'a> {
             attrs.push(format!("'{}':{node_site}", crate::scroll_clip::ATTRIBUTE));
         }
         let label = range_rows::plain_label(plan, node_id, tag);
-        for id in node.bindings.iter().chain(label.map(|l| l.text)) {
+        for (owner, id) in node
+            .bindings
+            .iter()
+            .map(|id| (node_id, id))
+            .chain(label.map(|l| (l.node, l.text)))
+        {
             let b = plan.binding(id);
             if props::inert_binding(&b)
                 || label.is_some_and(|l| l.omits(&b))
                 || crate::markup::row::source_binding(row_markup.is_some(), &b)
             {
-                census.record(format!("binding {}", id.0), "script");
+                census.record(crate::census::binding_key(owner, id), "script");
                 continue;
             }
             let site = format!("binding:{}", id.0);
@@ -722,7 +727,7 @@ impl<'a> NodeContext<'a> {
             if census.refusals.keys().any(|(owner, _, _)| owner == &site) {
                 continue;
             }
-            let key = format!("binding {}", id.0);
+            let key = crate::census::binding_key(owner, id);
             if !census.drops(&key) {
                 census.record(key, "script");
             }

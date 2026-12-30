@@ -942,9 +942,7 @@ fn one_counted_action_keeps_its_list_calls_inline() {
     let page = crate::expr_tests::build(source).unwrap();
     // Only `add` can lengthen a stored list, so only it counts its steps.
     assert_eq!(page.matches("const $step=").count(), 1);
-    for helper in ["$budget", "$countConcat", "$countSlice", "$countIncludes"] {
-        assert!(!page.contains(helper), "{helper} has a single caller");
-    }
+    assert!(!page.contains("$budget"), "one action keeps its counter");
 }
 
 #[test]

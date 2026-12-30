@@ -185,6 +185,11 @@ impl Host {
                 "Use `::view-transition-new` and `::view-transition-old` in a standalone UIKit app or remove both blocks from the embedded view.",
             ));
         }
+        if selection::inline_cancel(plan) {
+            return Err(Failure::check(
+                "Remove `cancel` from the embedded search field or use a standalone UIKit app.",
+            ));
+        }
         if selection::tab_presentation(plan) {
             return Err(Failure::check("Read `tabBarPlacement` and `isTabBarShowingSections` in a standalone app or always show the page shortcuts."));
         }
