@@ -181,6 +181,9 @@
 -keep class exact.android.DynamicPaletteNative {
     public static native <methods>;
 }
+-keep class exact.android.AtomNative {
+    public static native <methods>;
+}
 -keep class exact.android.MarkdownNative {
     public static native <methods>;
 }
