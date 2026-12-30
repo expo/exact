@@ -759,7 +759,7 @@ fn a_rest_notice_before_the_settled_report_still_breaks_the_pin() {
 }
 
 #[test]
-fn the_visible_majority_outvotes_a_single_reordered_row() {
+fn a_reordered_row_does_not_take_the_reader_along() {
     for (keys, shift) in [
         ("i == 10 ? 110 : i == 110 ? 10 : i", 0.),
         ("i == 10 ? 110 : i > 10 && i <= 110 ? i - 1 : i", 40.),
@@ -780,14 +780,27 @@ fn the_visible_majority_outvotes_a_single_reordered_row() {
 }
 
 #[test]
-fn a_prepend_remeasuring_position_dependent_rows_uses_the_visible_majority() {
+fn a_prepend_that_remeasures_the_rows_below_keeps_the_top_row() {
     let app = source("", 200)
         .replace("i == 180 && count > 200", "i >= 12")
         .replace("height=200", "height=240");
     let mut lab = Lab::from_source(&app, Some(0.5));
     lab.drag_to(400., 7800.);
     lab.press("prepend");
-    assert_eq!(lab.row().map(|row| row.total), Some(120.));
+    assert_eq!(lab.row().map(|row| row.total), Some(80.));
+}
+
+#[test]
+fn a_row_that_grows_near_the_top_of_the_list_stays_there() {
+    // Rows 10 to 14 are in view, and most of them move when row 11 grows.
+    let app = source("", 200).replace(
+        "i == 180 && count > 200 ? 60",
+        "i == 11 && count > 200 ? 100",
+    );
+    let mut lab = Lab::from_source(&app, Some(0.5));
+    lab.drag_to(400., 7800.);
+    lab.press("add");
+    assert_eq!(lab.row().map_or(0., |row| row.total), 0.);
 }
 
 #[test]
