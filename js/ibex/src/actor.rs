@@ -477,9 +477,6 @@ impl IbexActorRuntime {
                 diagnostics: &mut a.diagnostics,
                 secrets: realm.secrets.as_deref(),
             };
-            if let Some(secrets) = turn.secrets {
-                secrets.trim();
-            }
             let base = realm.exports + 1;
             if let Input::Start(source, args, sig) = input {
                 let result = turn.invoke(realm.exports, source, ArgsInput::Bytes(args), Some(sig));

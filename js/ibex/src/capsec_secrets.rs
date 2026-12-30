@@ -65,9 +65,6 @@ pub(crate) trait Watch: Send + Sync {
     /// Forget what an earlier call read or wrote.
     fn begin(&self);
 
-    /// Forget the oldest values that the earlier turns of an actor read or wrote.
-    fn trim(&self);
-
     /// Admit operations while an export runs. Module evaluation finds the gate shut.
     fn set_open(&self, open: bool);
 
@@ -101,10 +98,6 @@ impl Watch for SecretCall {
     fn begin(&self) {
         self.seen.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.disclosed.clear();
-    }
-
-    fn trim(&self) {
-        self.disclosed.trim();
     }
 
     fn set_open(&self, open: bool) {

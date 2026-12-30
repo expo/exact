@@ -20,14 +20,13 @@ use crate::faults::one_line;
 use exact_js_api::RuntimeFault;
 use exact_js_value::json::{self, Json};
 use exact_plan::Value;
-use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 /// The shortest string the check finds, in characters.
 pub const MIN_FOUND_CHARS: usize = 8;
 
-/// The values of one name that an actor's later turns look for: its current one and seven that
-/// it replaced, because an actor can renew a token for as long as the app runs.
+/// The values of one name that the check looks for: the newest and seven before it, because an
+/// actor can renew a token for as long as the app runs. The grants limit the names.
 const KEPT_VALUES: usize = 8;
 
 /// A value and its strings that the check finds.
@@ -57,20 +56,8 @@ impl Disclosure {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
-    /// Keep the last [`KEPT_VALUES`] values of each name.
-    pub(crate) fn trim(&self) {
-        let mut records = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let mut newer = BTreeMap::<String, usize>::new();
-        records.reverse();
-        records.retain(|known| {
-            let count = newer.entry(known.name.clone()).or_default();
-            *count += 1;
-            *count <= KEPT_VALUES
-        });
-        records.reverse();
-    }
-
-    /// Record `value`, which the call read from or wrote to `name`.
+    /// Record `value`, which the call read from or wrote to `name`, unless it holds no string
+    /// that the check finds. Such a value would push out one that does.
     pub(crate) fn record(&self, name: &str, value: &str) {
         let mut records = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let same = |known: &Known| known.name == name && known.value == value;
@@ -93,10 +80,19 @@ impl Disclosure {
                 path,
             }
         });
+        let found: Vec<_> = found.collect();
+        if found.is_empty() {
+            return;
+        }
+        let same_name = |known: &&Known| known.name == name;
+        if records.iter().filter(same_name).count() == KEPT_VALUES {
+            let oldest = records.iter().position(|known| known.name == name);
+            records.remove(oldest.unwrap());
+        }
         records.push(Known {
             name: name.to_owned(),
             value: value.to_owned(),
-            found: found.collect(),
+            found,
         });
     }
 
@@ -107,7 +103,7 @@ impl Disclosure {
         outcome: Result<(&[u8], &[String]), &RuntimeFault>,
     ) -> Option<RuntimeFault> {
         let records = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if records.iter().all(|known| known.found.is_empty()) {
+        if records.is_empty() {
             return None;
         }
         match outcome {

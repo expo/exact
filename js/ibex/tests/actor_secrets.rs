@@ -41,6 +41,10 @@ async function signOut() { await remove(NAME); token = null; return "signed out"
 async function other() { try { return await read("other"); } catch (error) { return why(error); } }
 async function leak() { return "it is " + token; }
 async function fling() { throw Error("refused " + token); }
+async function pins() {
+  for (let pin = 1000; pin < 1009; pin++) await write(NAME, String(pin));
+  return "kept";
+}
 async function drop() { Promise.reject(Error("lost " + token)); return "dropped"; }
 function watch() {
   const values = ["first", token];
@@ -56,9 +60,9 @@ async function exchange() {
 function __exactLocalPump() { return false; }
 "#;
 
-const SOURCES: [&str; 13] = [
+const SOURCES: [&str; 14] = [
     "started", "resume", "signIn", "renew", "change", "signOut", "other", "leak", "fling", "drop",
-    "watch", "count", "exchange",
+    "watch", "count", "exchange", "pins",
 ];
 
 /// A session with an actor of its own over `store`.
@@ -216,6 +220,21 @@ fn a_later_turn_cannot_give_away_what_an_earlier_one_kept() {
     };
     refused(&failure.message, "the answer");
     session.says("count", "7");
+}
+
+/// A name that holds short values after a token does not make the actor forget the token.
+#[test]
+fn short_values_do_not_uncover_a_token() {
+    let store = Arc::new(Store::default());
+    let mut session = Session::over(&store);
+    session.says("signIn", "signed in");
+    session.says("pins", "kept");
+    assert_eq!(kept(&store).as_deref(), Some("1008"));
+    let why = session.call("fling").unwrap_err();
+    assert!(
+        why.contains("a failure detail") && !why.contains(TOKEN),
+        "{why}"
+    );
 }
 
 /// Answers each request with a new token and passes on the one that it carried.
