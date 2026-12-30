@@ -56,6 +56,28 @@ For a file input, call `showPicker` within five seconds of a press, key down or 
 
 On the web, Linux, iOS, macOS and Android, you can [set `accept` from state](contract-grammar.md#records-and-lists). On the web, Linux, iOS and macOS, use `webkitdirectory=true` to choose a folder.
 
+On iOS and macOS, a literal `accept="image/*"` opens the files, not the photos. The photo picker needs a condition in `accept` that returns the literal, as [the rules for `accept`](contract-grammar.md#records-and-lists) say. Android refuses a condition there and shows photos for the literal, so an app for both phones has two inputs:
+
+```contract
+type Page = { platform: string }
+component App:
+  state photos = true
+  state name = ""
+  resource page = exactPage() as shape Page
+  action choose:
+    showPicker("photo")
+  action receive(files: Picked[]):
+    name = files.at(0)?.name ?? ""
+  view:
+    column:
+      button "Add a photo" press=choose
+      if page.platform == "ios":
+        input id="photo" type="file" accept=(photos ? "image/*" : "") change=receive display="none" aria-label="Photo"
+      else:
+        input id="photo" type="file" accept="image/*" change=receive display="none" aria-label="Photo"
+      text name
+```
+
 On macOS, `showPicker` opens only file inputs. The panel opens as a sheet on the input’s window. A second call while the sheet is open does nothing.
 
 On the web, call `showPicker` in the press handler and supply [`pickFiles` in a module](../../@main/web/DATA.md). The browser lets you choose the same file again. Windows refuses `showPicker`.
@@ -946,7 +968,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 On iOS and macOS, a segmented radio group takes the buttons’ shared `-exact-control-size`. Set it once on the row. Different sizes keep the buttons separate. On iOS, mini through regular use the picker’s natural height. Large and extra-large use up to 48 points, limited by the height of the buttons.
 
-Exact supplies no arrow keys for other group roles, such as `listbox` and `tree`. `exact check` warns `lower-role-keys` unless the group or its members have a `keydown` action.
+Exact supplies no arrow keys for other group roles, such as `listbox` and `tree`. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. A group named in another element’s `aria-controls` can leave the keys to that element.
 
 ## Toolbars and grids
 
@@ -1006,7 +1028,9 @@ On Android, group keys and focus recovery apply to pressable controls such as bu
 
 On Android and Linux, removing, disabling or setting `aria-hidden=true` on the focused control moves focus to the next available control in the old row, or the preceding one if none follows. If the row disappears, the grid tries the same position in the cell below, then above, then the first surviving control. This works even when a `keydown` action supplies the keys. Calling `focus(id)` in the action overrides this choice when that element is present and enabled. On Windows the action must move focus itself.
 
-On Windows, `exact check` warns `lower-role-keys` there unless you write the `keydown` action. The action of a text field in the group counts only if the field has `aria-activedescendant`. iOS accepts `role="toolbar"` only with [`toolbarPlacement="bottom"`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For a toolbar that also ships on iOS or Windows, write `role=(page.platform == "web" || page.platform == "macos" || page.platform == "linux" || page.platform == "android" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`.
+Windows supplies no arrow keys for toolbars or grids. For a literal `role="toolbar"` or `role="grid"` in the page, `exact check` warns `lower-role-keys` unless the group or a member has a `keydown` or `keycapture` action, or another element names the group in `aria-controls`. A text field's action counts only if the field has `aria-activedescendant`. On Windows, use `keydown` on the control that takes focus. Windows refuses `keycapture`.
+
+iOS accepts `role="toolbar"` only with [`toolbarPlacement="bottom"`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For a toolbar that also ships on iOS or Windows, write `role=(page.platform == "web" || page.platform == "macos" || page.platform == "linux" || page.platform == "android" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`.
 
 ## Press a widget on the web
 

@@ -2,10 +2,7 @@
 #![no_std]
 use core::ffi::c_void;
 
-pub const VERSION: u32 = 1;
-
-/// Cause of a request that belongs to the library rather than to a single call (LLP 1279.000 D3).
-pub const SESSION: u64 = 0;
+include!("constants.rs");
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -96,37 +93,6 @@ pub type DirectFn = unsafe extern "C" fn(*const DirectArg, *mut c_void) -> i32;
 // SAFETY: a library's table is constant (LLP 1279 D1).
 unsafe impl Sync for Library {}
 unsafe impl Send for Library {}
-
-/// The most that one batch of work holds. More ends the library.
-pub mod limit {
-    pub const RECORDS: usize = 4_096;
-    /// Of the records and all views together.
-    pub const BYTES: usize = 16 << 20;
-}
-
-pub mod export {
-    pub const SOURCE: u8 = 1;
-    pub const FUNCTION: u8 = 2;
-}
-
-pub mod event {
-    pub const OPENED: u8 = 1;
-    pub const CALL: u8 = 2;
-    pub const DROPPED: u8 = 3;
-    pub const REPLY: u8 = 4;
-    pub const REPLY_FAILED: u8 = 5;
-    pub const KEPT: u8 = 6;
-}
-
-pub mod work {
-    pub const ANSWER: u8 = 1;
-    pub const FAIL: u8 = 2;
-    pub const SEND: u8 = 3;
-    pub const KEEP: u8 = 4;
-    pub const RELEASE: u8 = 5;
-    pub const AGAIN: u8 = 6;
-    pub const REOPEN: u8 = 7;
-}
 
 /// Host imports of the plain WebAssembly interface (LLP 1279 D2).
 #[cfg(target_arch = "wasm32")]
