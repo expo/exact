@@ -947,5 +947,6 @@ fn solve_childless(
             child.proof,
         )
     };
+    cold.show_lines(ctx, (ch, cinfo), id, &mut child.overflow);
     Some((id, cold.alloc_serial(), child))
 }
