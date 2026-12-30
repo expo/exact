@@ -310,8 +310,6 @@ pub struct Sites {
     pub page_next: Option<Span>,
     /// First list offering a VoiceOver rotor.
     pub list_rotors: Option<Span>,
-    /// First rotor that can request an unmounted row.
-    pub window_rotors: Option<Span>,
     /// First button with other spoken names.
     pub input_labels: Option<Span>,
     /// First button with a spoken value.

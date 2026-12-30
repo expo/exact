@@ -375,6 +375,7 @@ selection_flags! {
         file_error: true [hint] from exact_core_plan::file_inputs(plan)
             .any(|id| exact_core_plan::handles(plan, &plan.node(id), Error)),
         slider_text: true derived(base.own_spinbutton || base.range_text),
+        window_rotors: true [hint] from exact_core_plan::window_rotors(plan),
         list_rotors: true [hint] from exact_core_plan::list_rotors(plan),
         slider_limits: true from exact_core_plan::slider_limits(plan),
         suggestions: true derived(base.slider_marks || base.field_suggestions),

@@ -272,6 +272,12 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     if selected.archive_plan.list_rotors {
         exact_apple_tool::build::CoreArchivePlan::emit_list_rotor(false, &mut header, &mut swift);
         swift.push_str(include_str!("../swift/ListRotors.swift"));
+        if selected.archive_plan.window_rotors {
+            swift.push_str(include_str!(
+                "../../../apple/accessibility/RotorWindow.swift"
+            ));
+            swift.push_str(include_str!("../swift/WindowRotors.swift"));
+        }
     }
     emit_session_and_input_links(selected, &mut header, &mut swift);
     emit_transport_and_clock_links(selected, &mut header, &mut swift);

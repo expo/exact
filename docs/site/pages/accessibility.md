@@ -426,7 +426,7 @@ component App:
 
 On iOS and macOS, `-exact-rotor` adds a named entry to VoiceOver's rotor. Here a person can move between missed answers while ordinary swipes still visit every answer.
 
-On iOS a virtualized list can scroll to an answer it has yet to show. In this example, Next from B scrolls to C at index 1,500 and Previous returns to B. On macOS, omit `virtualized=true` and `estimated-item-height=44` to mount all the rows.
+A virtualized list can scroll to an answer it has yet to show. In this example, Next from B scrolls to C at index 1,500 and Previous returns to B.
 
 ```contract
 component App:

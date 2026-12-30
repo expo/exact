@@ -48,7 +48,7 @@ pub(crate) fn element_access(plan: &Plan, reloadable: bool) -> Vec<&'static str>
         (exact_core_plan::list_rotors, &["accessibility/ListRotors"]),
         (
             exact_core_plan::window_rotors,
-            &["accessibility/WindowRotors"],
+            &["accessibility/RotorWindow", "accessibility/WindowRotors"],
         ),
         (
             exact_core_plan::access_actions,
