@@ -4,7 +4,7 @@ use std::fs;
 
 #[test]
 fn detailed_map_keeps_each_slot_fill_in_its_callers_branch() {
-    let app = App::new("map-detail");
+    let app = App::new();
     app.write(
         "app.contract",
         r#"component App:
@@ -76,7 +76,7 @@ component Label:
 
 #[test]
 fn map_cli_writes_a_matching_pair_and_preserves_it_on_compile_failure() {
-    let app = App::new("map-cli");
+    let app = App::new();
     app.write("app.contract", "component App\n  view\n    text \"hi\"\n");
     let result = app.run(&["--map", "app.contract", "--json", "-o", "out.plan"]);
     assert!(result.status.success(), "{result:?}");
@@ -108,7 +108,7 @@ fn map_cli_writes_a_matching_pair_and_preserves_it_on_compile_failure() {
 
 #[test]
 fn map_write_failure_is_named_and_does_not_replace_the_previous_plan() {
-    let app = App::new("map-output-error");
+    let app = App::new();
     app.write("app.contract", "component App\n  view\n    text \"new\"\n");
     app.write("out.plan", "previous bytes");
     fs::create_dir(app.0.join("out.plan.map.json")).unwrap();
@@ -132,7 +132,7 @@ fn assert_no_temporary_files(app: &App) {
 
 #[test]
 fn the_record_of_a_plan_names_what_each_canvas_passes() {
-    let app = App::new("surface-calls");
+    let app = App::new();
     let build = |canvas: &str| {
         let source = format!("component App:\n  state level = 1\n  view:\n    {canvas}\n");
         app.write("app.contract", &source);

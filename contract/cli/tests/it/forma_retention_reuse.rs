@@ -7,8 +7,8 @@
 
 use super::forma_package_params::{package, reading};
 use super::forma_serve::{digest, Serve};
+use crate::folder::Folder;
 use serde_json::{json, Value};
-use std::path::PathBuf;
 
 /// An edit between the primed server's first answer and its next.
 enum Edit<'a> {
@@ -39,9 +39,9 @@ fn bare(mut v: Value) -> Value {
 /// primed server's builds are `built` (each line of its log). Run twice:
 /// as the server runs, reusing (what the answers come from), and verifying
 /// that what it reused is what checking again gives (condition (b)).
-fn primed_as_fresh(setup: &dyn Fn(&str) -> PathBuf, edit: Edit, probes: &[&str], built: &[&str]) {
+fn primed_as_fresh(setup: &dyn Fn() -> Folder, edit: Edit, probes: &[&str], built: &[&str]) {
     for verify in [false, true] {
-        let dir = setup(if verify { "verify" } else { "reuse" });
+        let dir = setup();
         let log = dir.join("retention.log");
         let mut env = vec![("EXACT_FORMA_RETENTION_LOG", log.to_str().unwrap())];
         if verify {
@@ -81,7 +81,6 @@ fn primed_as_fresh(setup: &dyn Fn(&str) -> PathBuf, edit: Edit, probes: &[&str],
             assert_eq!(primed, bare(expected), "{p} (verify: {verify})");
         }
         drop(fresh);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -90,8 +89,8 @@ const PIN: &str = "forma t\n\ntheme\n  ink = #111111\n  ink2 = #222222\n  readin
 /// The app `reading` makes, its design `design`, and a colour row of an
 /// expression over its token `over`: a synthetic token (D3) each answer
 /// lists.
-fn with(tag: &str, design: &str, over: &str) -> PathBuf {
-    let dir = reading(tag);
+fn with(design: &str, over: &str) -> Folder {
+    let dir = reading();
     std::fs::write(dir.join("app.forma"), design).unwrap();
     std::fs::write(
         dir.join("app.contract"),
@@ -105,7 +104,7 @@ fn with(tag: &str, design: &str, over: &str) -> PathBuf {
 fn an_alias_moved_reuses_the_program_and_answers_as_fresh() {
     let moved = PIN.replace("reading.pin = reading.pin.base", "reading.pin = ink2");
     primed_as_fresh(
-        &|m| with(&format!("ret-alias-{m}"), PIN, "ink"),
+        &|| with(PIN, "ink"),
         Edit::Write("app.forma", &moved),
         &["ink", "ink2", "reading.pin.base"],
         &["built", "built reused"],
@@ -131,7 +130,7 @@ fn a_native_params_literal_edit_answers_as_fresh() {
             Some("forma reading\n\ntheme\n  reading.gap: length = space.md\n  reading.pin = reading.alias\n  reading.alias = #aabbcc\n\ncomponent Map\n  params\n    pin: color = reading.pin\n"),
         ),
     ] {
-        let dir = super::forma_serve::app(&format!("ret-native-literal-{tag}"), design);
+        let dir = super::forma_serve::app(design);
         let file = if let Some(library) = library {
             package(&dir, "reading", super::forma_package_params::CARD, library);
             std::fs::write(
@@ -168,14 +167,13 @@ fn a_native_params_literal_edit_answers_as_fresh() {
             assert_eq!(bare(answer), bare(expected), "{tag}");
         }
         drop(fresh);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
 #[test]
 fn a_param_set_to_a_token_reuses_the_program_and_answers_as_fresh() {
     primed_as_fresh(
-        &|m| with(&format!("ret-set-param-{m}"), PIN, "ink"),
+        &|| with(PIN, "ink"),
         Edit::SetParam("Map.pin", "ink"),
         &["ink", "ink2"],
         &["built", "built reused"],
@@ -188,7 +186,7 @@ fn a_role_alias_moved_by_case_reuses_the_program_and_answers_as_fresh() {
         format!("forma t\n\naxes\n  mode = a | b\n\ntheme\n  old = #111111\n  fresh = #222222\n  Canvas = old\n  CanvasText = fresh\n  pick = {to}\n\nparams\n  Map.pin = pick\n")
     };
     primed_as_fresh(
-        &|m| with(&format!("ret-case-{m}"), &design("CANVAS"), "fresh"),
+        &|| with(&design("CANVAS"), "fresh"),
         Edit::Write("app.forma", &design("CANVASTEXT")),
         &["old", "fresh"],
         &["built", "built reused"],
@@ -201,7 +199,7 @@ const ICONS: &str = "forma t\n\ntheme\n  ink = #111111\n  paper = #ffffff\n  gro
 fn an_icon_moved_to_a_token_answers_as_fresh() {
     let moved = "forma t\n\ntheme\n  ink = #111111\n  paper = #ffffff\n  ground = #eeeeee\n  text = #000000  pair=paper\n  icon.brand = icon(sf \"star\")\n";
     primed_as_fresh(
-        &|m| with(&format!("ret-icon-{m}"), ICONS, "ink"),
+        &|| with(ICONS, "ink"),
         Edit::Write("app.forma", moved),
         &["ink", "paper"],
         &["built", "built reused"],
@@ -211,7 +209,7 @@ fn an_icon_moved_to_a_token_answers_as_fresh() {
 #[test]
 fn a_pair_moved_answers_as_fresh() {
     primed_as_fresh(
-        &|m| with(&format!("ret-pair-{m}"), ICONS, "ink"),
+        &|| with(ICONS, "ink"),
         Edit::Write("app.forma", &ICONS.replace("pair=paper", "pair=ground")),
         &["ink", "ground"],
         &["built", "built reused"],
@@ -221,7 +219,7 @@ fn a_pair_moved_answers_as_fresh() {
 #[test]
 fn a_header_moved_answers_as_fresh() {
     primed_as_fresh(
-        &|m| with(&format!("ret-header-{m}"), PIN, "ink"),
+        &|| with(PIN, "ink"),
         Edit::Write("app.forma", &PIN.replace("forma t", "forma u")),
         &["ink", "ink2"],
         &["built", "built reused"],
@@ -230,8 +228,8 @@ fn a_header_moved_answers_as_fresh() {
 
 const LIB: &str = "forma reading\n\ntheme\n  reading.gap: length = space.md\n  reading.pin = #112233\n  reading.alt = #445566\n\ncomponent Map\n  params\n    pin: color = reading.pin\n";
 
-fn with_lib(tag: &str, lib: &str) -> PathBuf {
-    let dir = with(tag, PIN, "ink");
+fn with_lib(lib: &str) -> Folder {
+    let dir = with(PIN, "ink");
     package(&dir, "reading", super::forma_package_params::CARD, lib);
     dir
 }
@@ -239,7 +237,7 @@ fn with_lib(tag: &str, lib: &str) -> PathBuf {
 #[test]
 fn a_package_alias_moved_reuses_the_program_and_answers_as_fresh() {
     primed_as_fresh(
-        &|m| with_lib(&format!("ret-package-{m}"), LIB),
+        &|| with_lib(LIB),
         Edit::Write(
             "node_modules/@acme/reading/reading.forma",
             &LIB.replace("reading.pin = #112233", "reading.pin = reading.alt"),
@@ -254,12 +252,7 @@ fn a_package_alias_moved_reuses_the_program_and_answers_as_fresh() {
 #[test]
 fn a_package_header_repaired_answers_as_fresh() {
     primed_as_fresh(
-        &|m| {
-            with_lib(
-                &format!("ret-package-header-{m}"),
-                &LIB.replacen("forma reading", "forma reading2", 1),
-            )
-        },
+        &|| with_lib(&LIB.replacen("forma reading", "forma reading2", 1)),
         Edit::Write("node_modules/@acme/reading/reading.forma", LIB),
         &["ink", "ink2"],
         &["built", "built reused"],
@@ -271,7 +264,7 @@ fn a_package_header_repaired_answers_as_fresh() {
 #[test]
 fn a_design_repaired_after_a_parse_failure_answers_as_fresh() {
     for verify in [false, true] {
-        let dir = with(&format!("ret-broken-{verify}"), PIN, "ink");
+        let dir = with(PIN, "ink");
         let log = dir.join("retention.log");
         let mut env = vec![("EXACT_FORMA_RETENTION_LOG", log.to_str().unwrap())];
         if verify {
@@ -302,7 +295,6 @@ fn a_design_repaired_after_a_parse_failure_answers_as_fresh() {
             assert_eq!(primed, bare(fresh.ask(propose(p)).0), "{p}");
         }
         drop(fresh);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -312,8 +304,8 @@ fn a_design_repaired_after_a_parse_failure_answers_as_fresh() {
 #[test]
 fn a_motion_alias_moved_checks_the_program_again() {
     let design = "forma t\n\ntheme\n  ink = #111111\n  dur.fast = 200ms\n  dur.slow = 400ms\n";
-    let setup = |m: &str| {
-        let dir = with(&format!("ret-motion-{m}"), design, "ink");
+    let setup = || {
+        let dir = with(design, "ink");
         std::fs::write(
             dir.join("app.contract"),
             "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column transition-duration=\"dur.fast\"\n      Card()\n",
@@ -336,7 +328,7 @@ fn a_motion_alias_moved_checks_the_program_again() {
 #[test]
 fn a_contract_edit_checks_the_program_again() {
     primed_as_fresh(
-        &|m| with(&format!("ret-contract-{m}"), PIN, "ink"),
+        &|| with(PIN, "ink"),
         Edit::Write(
             "app.contract",
             "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column background-color=\"color-mix(in srgb, ink2 50%, white)\"\n      Card()\n",
@@ -352,7 +344,7 @@ fn a_contract_edit_checks_the_program_again() {
 #[test]
 fn a_package_contract_edit_checks_the_program_again() {
     primed_as_fresh(
-        &|m| with(&format!("ret-package-contract-{m}"), PIN, "ink"),
+        &|| with(PIN, "ink"),
         Edit::Write(
             "node_modules/@acme/reading/index.contract",
             &super::forma_package_params::CARD.replace("text \"c\"", "text \"d\""),
@@ -367,8 +359,8 @@ fn a_package_contract_edit_checks_the_program_again() {
 /// gate compares them; the sources' key doesn't hold them).
 #[test]
 fn strings_edited_with_an_alias_move_check_the_program_again() {
-    let setup = |m: &str| {
-        let dir = with(&format!("ret-strings-{m}"), PIN, "ink");
+    let setup = || {
+        let dir = with(PIN, "ink");
         std::fs::create_dir_all(dir.join("strings")).unwrap();
         std::fs::write(dir.join("strings/en.json"), r#"{"hello": "Hello"}"#).unwrap();
         dir
@@ -391,8 +383,8 @@ fn strings_edited_with_an_alias_move_check_the_program_again() {
 #[test]
 fn a_motion_argument_alias_moved_reuses_the_program_and_answers_as_fresh() {
     let design = "forma t\n\ntheme\n  ink = #111111\n  dur.fast = 200ms\n  dur.slow = 400ms\n";
-    let setup = |m: &str| {
-        let dir = with(&format!("ret-motion-arg-{m}"), design, "ink");
+    let setup = || {
+        let dir = with(design, "ink");
         std::fs::write(
             dir.join("app.contract"),
             "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column background-color=\"color-mix(in srgb, ink 50%, white)\"\n      Fade(d=\"dur.fast\")\n        Card()\ncomponent Fade\n  slot\n  props\n    d: string\n  view\n    column transition-duration=d\n      children\n",
@@ -416,7 +408,7 @@ fn a_motion_argument_alias_moved_reuses_the_program_and_answers_as_fresh() {
 /// is answered `rebuild`, as on main.
 #[test]
 fn a_build_stopping_before_the_design_caches_nothing() {
-    let dir = with("ret-before-design", PIN, "ink");
+    let dir = with(PIN, "ink");
     std::fs::write(
         dir.join("app.contract"),
         "use Card from \"@acme/reading\"\ncomponent App\n  view\n    text missing\n",
@@ -438,7 +430,6 @@ fn a_build_stopping_before_the_design_caches_nothing() {
         ["built", "built"],
         "{lines}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The oracle the answers above stand for: a reused retention build's retention and synthetic
@@ -480,7 +471,7 @@ fn the_retention_build_says_what_the_whole_build_does() {
         ),
     ];
     for (tag, before, after, over) in cases {
-        let dir = with(&format!("ret-oracle-{tag}"), &before, over);
+        let dir = with(&before, over);
         let root = dir.join("app.contract");
         let first = contract::retention_build(&root, None);
         assert!(first.retention.is_some() && !first.reused, "{tag}");
@@ -504,7 +495,6 @@ fn the_retention_build_says_what_the_whole_build_does() {
             diagnostic(contract::compile_path(&root).map(|_| ())),
             "{tag}: reused lowering"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -515,11 +505,7 @@ fn the_retention_build_says_what_the_whole_build_does() {
 /// kept, a second propose building nothing.
 #[test]
 fn an_edit_failing_after_the_design_is_classed_rebuild_while_retention_is_kept() {
-    let dir = with(
-        "ret-fails-after",
-        "forma t\n\ntheme\n  ink = #111111\n  gap = 8px\n",
-        "ink",
-    );
+    let dir = with("forma t\n\ntheme\n  ink = #111111\n  gap = 8px\n", "ink");
     std::fs::write(
         dir.join("app.contract"),
         "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column padding=\"gap\"\n      Card()\n",
@@ -557,14 +543,12 @@ fn an_edit_failing_after_the_design_is_classed_rebuild_while_retention_is_kept()
     }
     assert_eq!(builds(), n + 1, "the failing build's retention is kept");
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The press-scale app: `scale` an alias of `one`, a button's press scale,
 /// with or without a synthetic expression (`over`).
-fn press(tag: &str, over: bool) -> PathBuf {
+fn press(over: bool) -> Folder {
     let dir = super::forma_serve::app(
-        tag,
         "forma t\n\ntheme\n  ink = #111111\n  one = 1\n  neg = -1\n  zero = 0\n  scale = one\n",
     );
     let colour = if over {
@@ -587,10 +571,10 @@ fn press(tag: &str, over: bool) -> PathBuf {
 #[test]
 fn a_build_failing_after_the_design_is_rebuild_once_the_check_reports() {
     for over in [false, true] {
-        let dir = press(&format!("ret-press-{over}"), over);
+        let dir = press(over);
         // Outside the app: a file in it is an input the check fingerprints.
-        let log = PathBuf::from(format!("{}.check.log", dir.display()));
-        let _ = std::fs::remove_file(&log);
+        let aside = Folder::new();
+        let log = aside.join("log");
         let mut s = Serve::start(&dir, &[("EXACT_FORMA_CHECK_LOG", log.to_str().unwrap())]);
         let class = |s: &mut Serve| s.ask(propose("ink")).0["ok"]["class"].clone();
         assert_eq!(class(&mut s), "live");
@@ -609,17 +593,16 @@ fn a_build_failing_after_the_design_is_rebuild_once_the_check_reports() {
         set(&mut s, "one");
         assert_eq!(class(&mut s), "live", "over: {over}");
         drop(s);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
 /// The server's close never waits on a background build (condition (c)).
 #[test]
 fn closing_the_server_mid_check_exits_at_once() {
-    let dir = press("ret-close", false);
+    let dir = press(false);
     // A gate never opened: the check waits for good.
-    let gate = PathBuf::from(format!("{}.gate", dir.display()));
-    let _ = std::fs::remove_file(&gate);
+    let aside = Folder::new();
+    let gate = aside.join("gate");
     let mut s = Serve::start(&dir, &[("EXACT_FORMA_CHECK_GATE", gate.to_str().unwrap())]);
     assert!(s.ask(propose("ink")).0.get("ok").is_some());
     assert!(
@@ -627,7 +610,6 @@ fn closing_the_server_mid_check_exits_at_once() {
         "the server waited on its check"
     );
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Wait until `log` has a line `line`.
@@ -659,10 +641,10 @@ fn until(s: &mut Serve, want: &str) {
 /// known once a whole build of exactly the files as they are passes.
 #[test]
 fn a_value_edit_while_broken_is_rebuild_and_a_fixing_one_returns_to_live() {
-    let dir = press("ret-press-fix", false);
+    let dir = press(false);
     // Outside the app: a file in it is an input the check fingerprints.
-    let log = PathBuf::from(format!("{}.check.log", dir.display()));
-    let _ = std::fs::remove_file(&log);
+    let aside = Folder::new();
+    let log = aside.join("log");
     let mut s = Serve::start(&dir, &[("EXACT_FORMA_CHECK_LOG", log.to_str().unwrap())]);
     let class = |s: &mut Serve| s.ask(propose("ink")).0["ok"]["class"].clone();
     let write = |s: &mut Serve, name: &str, to: &str| {
@@ -684,7 +666,6 @@ fn a_value_edit_while_broken_is_rebuild_and_a_fixing_one_returns_to_live() {
     until(&mut s, "live");
     seen(&log, "passed");
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A result raced by an edit mid-build is dropped: the check started for a
@@ -692,17 +673,16 @@ fn a_value_edit_while_broken_is_rebuild_and_a_fixing_one_returns_to_live() {
 /// `passed`, and the state stays as the stopped build made it.
 #[test]
 fn a_check_raced_by_an_edit_mid_build_is_dropped() {
-    let dir = press("ret-press-race", false);
-    let gate = PathBuf::from(format!("{}.gate", dir.display()));
-    let _ = std::fs::remove_file(&gate);
+    let dir = press(false);
+    let aside = Folder::new();
+    let gate = aside.join("gate");
     std::fs::write(
         dir.join("app.forma"),
         "forma t\n\ntheme\n  ink = #111111\n  one = 1\n  neg = -1\n  scale = neg\n",
     )
     .unwrap();
     // Outside the app: a file in it is an input the check fingerprints.
-    let log = PathBuf::from(format!("{}.check.log", dir.display()));
-    let _ = std::fs::remove_file(&log);
+    let log = aside.join("log");
     let mut s = Serve::start(
         &dir,
         &[
@@ -726,7 +706,6 @@ fn a_check_raced_by_an_edit_mid_build_is_dropped() {
         "{lines}"
     );
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A check lost to an edit is asked for again: checking a broken design, an unrelated value
@@ -734,13 +713,12 @@ fn a_check_raced_by_an_edit_mid_build_is_dropped() {
 /// they are now, and the answers become `rebuild`.
 #[test]
 fn a_lost_check_is_asked_for_again() {
-    let dir = press("ret-press-lost", false);
-    let gate = PathBuf::from(format!("{}.gate", dir.display()));
-    let _ = std::fs::remove_file(&gate);
+    let dir = press(false);
+    let aside = Folder::new();
+    let gate = aside.join("gate");
     let open = || std::fs::write(&gate, "").unwrap();
     // Outside the app: a file in it is an input the check fingerprints.
-    let log = PathBuf::from(format!("{}.check.log", dir.display()));
-    let _ = std::fs::remove_file(&log);
+    let log = aside.join("log");
     let mut s = Serve::start(
         &dir,
         &[
@@ -780,7 +758,6 @@ fn a_lost_check_is_asked_for_again() {
     assert_eq!(class(&mut s), "rebuild");
     seen(&log, "failed");
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// An open scrub's frames follow the check: a scrub opened while the check of a broken design
@@ -788,12 +765,11 @@ fn a_lost_check_is_asked_for_again() {
 /// opened.
 #[test]
 fn an_open_scrub_follows_the_check() {
-    let dir = press("ret-press-scrub", false);
-    let gate = PathBuf::from(format!("{}.gate", dir.display()));
-    let _ = std::fs::remove_file(&gate);
+    let dir = press(false);
+    let aside = Folder::new();
+    let gate = aside.join("gate");
     // Outside the app: a file in it is an input the check fingerprints.
-    let log = PathBuf::from(format!("{}.check.log", dir.display()));
-    let _ = std::fs::remove_file(&log);
+    let log = aside.join("log");
     let mut s = Serve::start(
         &dir,
         &[
@@ -826,7 +802,6 @@ fn an_open_scrub_follows_the_check() {
     until(&mut s, "rebuild");
     assert_eq!(frame(&mut s, false, "#131313"), "rebuild");
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// two writes and no propose between. The breaking write sees the files before it; the next
@@ -835,9 +810,9 @@ fn an_open_scrub_follows_the_check() {
 /// become `rebuild`.
 #[test]
 fn a_failure_of_files_since_moved_still_marks_the_key() {
-    let dir = press("ret-press-moved", false);
-    let log = PathBuf::from(format!("{}.check.log", dir.display()));
-    let _ = std::fs::remove_file(&log);
+    let dir = press(false);
+    let aside = Folder::new();
+    let log = aside.join("log");
     let mut s = Serve::start(&dir, &[("EXACT_FORMA_CHECK_LOG", log.to_str().unwrap())]);
     let write = |s: &mut Serve, name: &str, to: &str| {
         let (w, _) = s.ask(json!({"method": "transaction", "client": "one", "files": {"app.forma": digest(&dir.join("app.forma"))}, "ops": [{"op": "set-token", "name": name, "value": to}]}));
@@ -848,7 +823,6 @@ fn a_failure_of_files_since_moved_still_marks_the_key() {
     for _ in 0..100 {
         if s.ask(propose("ink")).0["ok"]["class"] == "rebuild" {
             drop(s);
-            let _ = std::fs::remove_dir_all(&dir);
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -861,9 +835,9 @@ fn a_failure_of_files_since_moved_still_marks_the_key() {
 /// stay `rebuild`; the files back, the failure stands.
 #[test]
 fn a_scrubs_frames_never_clear_a_key_the_files_left() {
-    let dir = press("ret-press-scrub-left", false);
-    let log = PathBuf::from(format!("{}.check.log", dir.display()));
-    let _ = std::fs::remove_file(&log);
+    let dir = press(false);
+    let aside = Folder::new();
+    let log = aside.join("log");
     let mut s = Serve::start(&dir, &[("EXACT_FORMA_CHECK_LOG", log.to_str().unwrap())]);
     edit(&dir, "scale = one", "scale = zero");
     let broken = std::fs::read_to_string(dir.join("app.forma")).unwrap();
@@ -889,7 +863,6 @@ fn a_scrubs_frames_never_clear_a_key_the_files_left() {
     std::fs::write(dir.join("app.forma"), &broken).unwrap();
     assert_eq!(s.ask(propose("ink")).0["ok"]["class"], "rebuild");
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Edit the app's design on disk, past the server, as an editor does:

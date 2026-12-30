@@ -1325,6 +1325,9 @@ test "$4 $5" = "--pg-conf $nv_stage/src/layouts.pro"
 
 #[path = "build_script/abis.rs"]
 mod abis;
+
+#[path = "build_script/signing.rs"]
+mod signing;
 #[cfg(unix)]
 #[test]
 fn rust_query_services_link_only_for_their_grants() {
