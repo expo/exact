@@ -2,6 +2,8 @@
 
 An app's `app.ts` holds functions that Contract calls by name, for work that is easier to write in TypeScript than in Contract, such as parsing, formatting, checking input and calculating. The web runs `app.ts` as JavaScript modules in the browser. Native hosts compile it to bytecode and run it in ibex, Exact's JavaScript engine, and `exact test` uses ibex for ordinary sources.
 
+To write such functions in Rust instead, or beside these, see [Write app logic in Rust](rust.md).
+
 By default, a function in `app.ts` computes its answer from its arguments or awaits an operation from an [app-owned module](../../@main/modules/AUTHORING.md). For a network request, declare a `source` in Contract (see [Data on the web](../../@main/web/DATA.md)).
 
 This guide covers that default and [session state](#share-typescript-state-across-calls). For browser APIs, shared module state or dynamic imports on the web, see [Trusted browser sources](../../@main/web/DATA.md#trusted-browser-sources). With `"modules": ["app-sources"]` in `app.json` and no `modules/web` directory, the web build uses the TypeScript tools to bundle `app.ts` with the page's full privileges.
