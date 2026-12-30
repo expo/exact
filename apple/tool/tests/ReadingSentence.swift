@@ -284,6 +284,37 @@ import ExactAppModules
         id: id, base: base, reading: nil,
         spans: [ReadingSpan(id: id + "-part", start: 0, end: end)])
     }
+    func city(_ id: String) -> ReadingRun {
+      ReadingRun(
+        id: id, base: "東京", reading: "とうきょう",
+        spans: [
+          ReadingSpan(id: id + "-east", start: 0, end: 1),
+          ReadingSpan(id: id + "-capital", start: 1, end: 2),
+        ])
+    }
+    messages.removeAll()
+    try replace([
+      city("first"), ReadingRun(id: "to", base: "に", reading: nil, spans: []), city("second"),
+    ])
+    let actions = text.accessibilityCustomActions() ?? []
+    precondition(actions.map(\.name) == ["東 1", "京 2", "東 3", "京 4"], "Lookup actions: \(actions)")
+    precondition(text.accessibilityHelp() == nil)
+    text.selectAll(nil)
+    board.clearContents()
+    precondition(text.writeSelection(to: board, types: text.writablePasteboardTypes))
+    precondition(board.string(forType: .string) == "東京に東京" && messages.isEmpty)
+    precondition(actions[3].handler?() == true)
+    precondition(messages.count == 1)
+    let payload = try JSONSerialization.jsonObject(with: Data(messages[0].utf8)) as! [String: Any]
+    precondition(payload["exact:event"] as? String == "activated")
+    precondition(payload["args"] as? [String] == ["second-capital"])
+    precondition(text.selectedRange() == NSRange(0..<5))
+    props["singleLine"] = "true"
+    try instance.setProps(props)
+    precondition(
+      text.accessibilityCustomActions()?.isEmpty != false && !text.isAccessibilityElement())
+    precondition(actions[3].handler?() == false && messages.count == 1)
+    props["singleLine"] = "false"
     try replace([kana("a", "が")])
     text.selectAll(nil)
     func refusal(_ runs: [ReadingRun]) throws -> String {
