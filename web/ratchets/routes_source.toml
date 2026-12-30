@@ -94,5 +94,5 @@
 # A client shell fades between two pages, with its script, its styles and the place of the window (+50 lines).
 # Long lists of scroll boxes test one key prefix before the selectors under it (+23 lines).
 # A fragment without the split runtime chooses its own scroll code (+1 line).
-# Changes land side by side, so the limit keeps room for about thirty lines.
-lines = 5915
+# A split divider leaves keyboard shortcuts alone, and a list keeps marked text (+2 lines).
+lines = 5917

@@ -18,7 +18,7 @@ nothing.
 | `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes | No |
 | [`exactFrames`](#count-late-screen-updates) | 0 | Yes (0 before iOS 18) | Yes (0 before Android 12) | 0 | 0 (not in a game) | 0 |
-| `canOpenURL` | No | Standalone only | No | No | No | No |
+| `canOpenURL` | No | Standalone only | No | Standalone only | No | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
 | [`showFile`](#show-a-file) | With an app module | Standalone UIKit | Standalone only | Standalone only | No | From a press |
@@ -110,9 +110,10 @@ Every host accepts all nine fields of `exactTime()`.
 | `firstDayOfWeek` | `number` | First day of the week, from 1 for Monday to 7 for Sunday |
 | `seed` | `number` | Random whole number below 2^32, new at each launch |
 
-On iOS, macOS and Android, `formatLocale` includes `hc-h23` or `hc-h12`
+On iOS, macOS, Android and Linux, `formatLocale` includes `hc-h23` or `hc-h12`
 when the person chose 24- or 12-hour time and the locale has the other, as in
-`en-US-u-hc-h23`. Linux, Windows, the web and a macOS app with an account
+`en-US-u-hc-h23`. On Linux the locale is that of `LC_TIME`, and the choice is
+GNOME's time format setting. Windows, the web and a macOS app with an account
 collection do not tell this choice.
 
 On iOS, macOS and Windows, `firstDayOfWeek` follows the region and the
@@ -589,20 +590,22 @@ closes it. On macOS, the default browser opens and the app gets
 `openURL(url)` asks the system to open a link. On the web, it opens
 only `http` and `https` links, from an action that a person starts.
 
-In a standalone iOS app, declare the companion’s scheme in `app.json`,
+In a standalone iOS or macOS app, declare the companion’s scheme in `app.json`,
 for example `"open_url": { "schemes": ["reader"] }`. Call
 `canOpenURL("reader://book/1", "link")` to ask about that URL without
 opening it. The element with `id="link"` receives `"available"` or
 `"unavailable"` in its `change` handler. An undeclared scheme always
 answers `"unavailable"`. To check again when the app returns, run the
 action in a task when `page.visibilityState == "visible"` (see
-[Page fields](#page-fields)).
+[Page fields](#page-fields)). If a Mac window stays visible behind another
+app, macOS checks the last URL again for each mounted receiver when
+your app becomes active.
 
 On a press, call `openURL("reader://book/1", "link")`. The same handler
-receives `"opened"` when iOS accepts the handoff or `"failed"` if it
+receives `"opened"` when the system accepts the handoff or `"failed"` if it
 refuses. Offer the web link on failure even after a positive check.
 The companion may have been removed. Keep the receiving element mounted
-until the reply arrives. Canvas and collection apps cannot use these forms.
+until the reply arrives. Collections and UIKit Canvas apps cannot use these forms.
 
 On Android, `openURL` and `share` need a standalone hybrid app.
 `exact check android` refuses both if the app declares an origin

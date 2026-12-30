@@ -455,6 +455,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
                 || line.contains("func macReadingOrder(")
                 || line.contains("func followAppNamedBoxes(")
                 || line.contains("func carryMacReveal(")
+                || line.contains("func pruneMacURLQueries(")
                 || line.contains("func hearMacReader(")
                 || line.contains("func macDrawsTextAlone(")
                 || line.contains("func macAudioView(")
@@ -837,6 +838,7 @@ component Article:
         let (header, swift) = emit_links(&selected);
         assert_eq!(header.contains("set_split_width"), draggable);
         assert_eq!(swift.contains("class MacRouteDivider"), draggable);
+        assert_eq!(swift.contains("ExactSplit."), draggable);
     }
 }
 
@@ -880,7 +882,11 @@ component Article:
             choice,
             "{command} {read}"
         );
-        for name in ["func addMacSidebarCommand", "func toggleSidebar"] {
+        for name in [
+            "func addMacSidebarCommand",
+            "func toggleSidebar",
+            "ExactSplit.",
+        ] {
             assert_eq!(swift.contains(name), choice, "{name}: {command} {read}");
         }
     }
