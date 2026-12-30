@@ -642,8 +642,8 @@ pub(crate) fn configured(app_dir: &Path) -> Result<bool> {
     read(app_dir).map(|cfg| cfg.is_some())
 }
 
-impl core_archive::UIKitFeatures {
-    pub(super) fn link_checks(&self, prefix: &str, header: &mut String, swift: &mut String) {
+impl CoreArchivePlan {
+    pub fn link_checks(&self, prefix: &str, header: &mut String, swift: &mut String) {
         use std::fmt::Write;
         let status = if self.update_refusals {
             header.push_str("typedef struct { uint64_t sequence; uint8_t code; uint8_t reason[12]; } ExactDeliveryStatus;\n");
@@ -797,7 +797,14 @@ pub(super) fn link(
 
 /// Build the same delivery runtime on a non-UIKit Apple target.
 pub fn target_archive(plan: &CoreArchivePlan) -> Result<PathBuf> {
-    build_archive(&plan.target, "delivery", None, plan.development)
+    let (cargo, flags) = archive_variant(
+        &plan.target,
+        "delivery",
+        None,
+        plan.development,
+        plan.update_refusals,
+    )?;
+    core_product::run_archive(cargo, &flags, "exact_apple_delivery")
 }
 
 #[derive(Clone, Copy)]
