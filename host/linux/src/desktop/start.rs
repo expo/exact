@@ -614,7 +614,7 @@ pub(super) fn show<const MOTION: bool, H: Http + 'static>(
     window(name, options, start)
 }
 
-#[cfg(all(test, feature = "notifications"))]
+#[cfg(all(test, feature = "notifications", feature = "clipboard"))]
 #[path = "reminder_click_tests.rs"]
 mod reminder_click_tests;
 

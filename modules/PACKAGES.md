@@ -3480,7 +3480,9 @@ gives `e.id` of `"gate"`, `e.title` of `"Visitor"` and `e.data` of `"{}"`.
 The body defaults to an empty string, as do `action` and `reply` on Android.
 
 On Linux a click presents the window, even a hidden one, and gives the
-handler the same values. It counts as a user action. Install the Debian
+handler the same values. It counts as a user action, so the handler can
+call `copyText`. The copy needs the focus. The handler waits up to one
+second for the desktop to give it, then runs without copying. Install the Debian
 package, with xdg-desktop-portal 1.20 or later, for a click to start the app
 after exit. The action runs once the first page is up. A second click on
 the same reminder, or one after seven days, runs nothing and logs one line.

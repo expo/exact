@@ -153,3 +153,34 @@ fn a_click_that_runs_an_action_counts_as_a_press() {
         [true, false]
     );
 }
+
+#[test]
+#[ignore = "requires a GTK display"]
+fn seeded_an_action_waits_for_the_focus_that_the_desktop_gives() {
+    gtk4::init().unwrap();
+    let context = glib::MainContext::default();
+    for refused in [false, true] {
+        let window = Window::new();
+        if refused {
+            window.connect_map(|window| window.set_visible(false));
+        }
+        let (_open, requests) = unbounded();
+        let receiver = Receiver {
+            directory: PathBuf::new(),
+            requests,
+            app: None,
+            signal: None,
+            first: Some(Tap::Run(serde_json::json!({}))),
+        };
+        let (input, actions) = std::sync::mpsc::channel();
+        let listener = receiver.listen(&window, input);
+        let start = std::time::Instant::now();
+        while actions.try_recv().is_err() {
+            assert!(start.elapsed() < 5 * FOCUS, "no action");
+            context.iteration(false);
+        }
+        assert_eq!(window.is_active(), !refused);
+        listener.abort();
+        window.destroy();
+    }
+}

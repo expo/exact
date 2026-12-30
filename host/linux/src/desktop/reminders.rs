@@ -8,6 +8,9 @@ use exact_plan::{TypesId, Value};
 use gtk4::gio;
 use std::path::PathBuf;
 
+/// How long an action waits for the focus.
+const FOCUS: std::time::Duration = std::time::Duration::from_secs(1);
+
 pub(super) fn open(engine: &mut impl exact_engine_api::Engine, url: &str) {
     if let Err(refusal) = engine.open(url) {
         eprintln!("Could not open the reminder. {}", refusal.fix);
@@ -27,6 +30,16 @@ pub(super) fn run(
     if verdict != Verdict::Accepted {
         eprintln!("Could not run notificationclick: {verdict:?}");
     }
+}
+
+/// Wait until `window` has the focus, which its clipboard writes need. The desktop can also
+/// refuse it.
+async fn focused(window: &Window) {
+    let (tell, mut told) = unbounded();
+    let handler = window.connect_is_active_notify(move |_| drop(tell.unbounded_send(())));
+    let active = async { while !window.is_active() && told.next().await.is_some() {} };
+    select(Box::pin(active), glib::timeout_future(FOCUS)).await;
+    window.disconnect(handler);
 }
 
 enum Request {
@@ -174,6 +187,9 @@ impl Receiver {
                 };
                 window.unminimize();
                 window.present();
+                if let Some(Tap::Run(_)) = tap {
+                    focused(&window).await;
+                }
                 if let Some(tap) = tap {
                     let _ = input.send(Action::Reminder(tap));
                 }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::providers::{tests::private_session, Package};
+use crate::providers::{tests::private_log, Package};
 use exact_module_schema::local;
 use gtk4::{gio, glib, glib::Variant, prelude::*};
 use std::collections::BTreeMap;
@@ -18,6 +18,7 @@ component App:
   state heard = ""
   action receive(e: NotificationEvent):
     heard = `${heard}<${e.id},${e.title},${e.body},${e.action},${e.reply},${e.data}>`
+    copyText(e.title)
   action post:
     scheduleLocal(id="gate", title="Visitor", body="Door")
   action route:
@@ -30,6 +31,8 @@ component App:
       button "Route" press=route
 LIST
 "#;
+/// The window of another app, which has the focus when the person clicks.
+const OTHER: &str = "another app";
 const EVENT: &str = "<gate,Visitor,Door,,,{}>";
 
 type Post = (String, BTreeMap<String, Variant>);
@@ -43,7 +46,8 @@ struct Desk {
 fn on_window<T: Send + 'static>(run: impl Fn(&gtk4::Window) -> T + Send + 'static) -> Option<T> {
     let (tx, rx) = channel();
     glib::MainContext::default().invoke(move || {
-        let window = gtk4::Window::list_toplevels().into_iter().next();
+        let mut windows = gtk4::Window::list_toplevels().into_iter();
+        let window = windows.find(|w| w.widget_name() != OTHER);
         let _ = tx.send(window.and_downcast::<gtk4::Window>().map(|w| run(&w)));
     });
     rx.recv_timeout(LIMIT).expect("the app has stopped")
@@ -76,6 +80,19 @@ fn until(what: &str, done: impl Fn() -> bool) {
         assert!(start.elapsed() < LIMIT, "no {what}");
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// The action copies the title of its reminder.
+#[track_caller]
+fn copies() {
+    let copied = |w: &gtk4::Window| {
+        let content = w.clipboard().content()?;
+        content.value(glib::Type::STRING).ok()?.get().ok()
+    };
+    until("copy", || {
+        on_window(copied) == Some(Some("Visitor".to_owned()))
+    });
+    on_window(|w| w.clipboard().set_text(""));
 }
 
 #[track_caller]
@@ -123,6 +140,29 @@ impl Desk {
         let args = (ID,).to_variant();
         let owned = self.call(bus, "/org/freedesktop/DBus", bus, "NameHasOwner", args);
         owned.get() == Some((true,))
+    }
+
+    /// Click a reminder while another window has the focus.
+    #[track_caller]
+    fn click_from_another_app(&self, token: &str, hidden: bool) {
+        let (tx, rx) = channel();
+        glib::MainContext::default().invoke(move || {
+            let other = gtk4::Window::new();
+            other.set_widget_name(OTHER);
+            other.set_title(Some(OTHER));
+            other.present();
+            let _ = tx.send(glib::SendWeakRef::from(other.downgrade()));
+        });
+        let other = rx.recv_timeout(LIMIT).unwrap();
+        until("focus", || {
+            let focus = ["search", "--onlyvisible", "--name", OTHER, "windowfocus"];
+            let asked = std::process::Command::new("xdotool").args(focus).status();
+            asked.unwrap().success() && on_window(|w| w.is_active()) == Some(false)
+        });
+        on_window(move |w| w.set_visible(!hidden));
+        self.click(token);
+        copies();
+        on_window(move |_| other.upgrade().unwrap().destroy());
     }
 
     /// Activate the app as the portal does, once the app owns its name.
@@ -248,7 +288,10 @@ fn run(root: &Path, source: &str, service: bool) {
 }
 
 fn click_in_each_state(source: &str) {
-    if !private_session() {
+    if let Some(log) = private_log() {
+        // One line for each click on a used reminder.
+        let line = "The reminder was used, replaced or has expired. Nothing ran.\n";
+        assert_eq!(log.matches(line).count(), 3, "{log}");
         return;
     }
     let root = glib::user_data_dir().join("app");
@@ -273,13 +316,12 @@ fn click_in_each_state(source: &str) {
     let (left, exited) = channel();
     let person = std::thread::spawn(move || {
         let act = || {
-            // In front, then hidden. A second click with the same token does nothing.
+            // Behind another window, then hidden. A second click with the same token does nothing.
             let first = desk.post("Post");
-            desk.click(&first);
+            desk.click_from_another_app(&first, false);
             heard(1);
             let second = desk.post("Post");
-            on_window(|w| w.set_visible(false));
-            desk.click(&second);
+            desk.click_from_another_app(&second, true);
             until("window", || on_window(|w| w.is_visible()) == Some(true));
             heard(2);
             desk.click(&first);
@@ -298,6 +340,7 @@ fn click_in_each_state(source: &str) {
             until("exit", || !desk.runs());
             left.send(()).unwrap();
             desk.click(&last);
+            copies();
             heard(1);
             assert!(shows("Page home".into()));
             desk.click(&last);
