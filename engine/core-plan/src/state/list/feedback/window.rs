@@ -19,7 +19,13 @@ impl List {
         };
         let compact = [height * 0.25, height * 0.35];
         let lead = if self.jump_buffer.is_some() {
-            compact
+            // At the end, spend the clipped lead above the viewport. A tall
+            // row there can change the first scroll back when measured.
+            if tall::ROWS && tail == 0. && self.options.estimate > compact[1] {
+                shifted(compact)
+            } else {
+                compact
+            }
         } else {
             self.lead_mult.map(|multiple| height * multiple)
         };
@@ -73,7 +79,7 @@ impl List {
             return window(lead);
         };
         if matches!(jump, JumpBuffer::Fixed) {
-            return window(compact);
+            return window(lead);
         }
         // Try a jump threshold on each side when both extensions can fit a row.
         let side = height * JUMP_THRESHOLD;

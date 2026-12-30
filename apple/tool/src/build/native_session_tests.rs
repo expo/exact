@@ -994,18 +994,39 @@ fn only_a_plan_with_a_text_size_limit_links_it_and_captures_its_categories() {
 #[test]
 fn embedding_adapters_link_independently() {
     let plan = plan(r#"text "Notes""#);
-    for (host, title, visits) in [
-        (Host::default(), false, false),
-        (Host::default().title_sizing(), true, false),
-        (Host::default().host_visits(), false, true),
+    for (host, title, visits, scene) in [
+        (Host::default(), false, false, false),
+        (Host::default().title_sizing(), true, false, false),
+        (Host::default().host_visits(), false, true, false),
+        (Host::default().scene_sizing(), false, false, true),
     ] {
-        let files = host.emit(&plan).unwrap().required_sources;
+        let bindings = host.emit(&plan).unwrap();
+        let files = bindings.required_sources;
         let linked =
             |name: &str| files.contains(&crate::root().join(format!("apple/{name}.swift")));
         assert_eq!(linked("embedding/TitleSurface"), title);
         assert_eq!(linked("embedding/TitleFit"), title);
         assert_eq!(linked("swift/FittingWidth"), title);
         assert_eq!(linked("embedding/HostVisits"), visits);
+        assert_eq!(linked("embedding/SceneSurface"), scene);
+        assert_eq!(
+            bindings.swift.contains("let exact_session_fonts_changed ="),
+            scene
+        );
+        assert_eq!(
+            bindings
+                .header
+                .contains("bool exact_clock_shown_fonts_changed("),
+            scene
+        );
+        assert_eq!(
+            bindings.swift.contains("let exact_session_measure ="),
+            scene
+        );
+        assert_eq!(
+            bindings.header.contains("float exact_clock_shown_measure("),
+            scene
+        );
     }
 }
 

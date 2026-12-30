@@ -57,6 +57,9 @@ impl Scope {
         Ok((self.visible_frames().len() - frames.len()) as u32)
     }
     pub(crate) fn index(&self, plan: &Plan, depth: u64) -> Option<String> {
+        if let Some(row) = self.frame_region(depth) {
+            plan.facts.index_reads.borrow_mut().insert(row);
+        }
         if self.uses_route_frames(plan) {
             Some(format!("items[{}]", self.frame_offset(plan, depth) + 1))
         } else {
@@ -111,13 +114,14 @@ impl Scope {
     }
     /// A flat key receives the row separately from its parent's array.
     /// A condition takes no position in it.
-    pub(crate) fn key_arguments(mut self) -> Self {
+    pub(crate) fn key_arguments(mut self, plan: &Plan, parent: &str) -> Self {
+        let width = if indexed(plan) { 2 } else { 1 };
         self.named_key = true;
         let outer = self.frames.iter_mut().rev().skip(1);
         for (i, (value, index, ..)) in outer.filter(|frame| frame.0.is_some()).enumerate() {
-            *value = Some(format!("a[{}]", i * 2));
+            *value = Some(format!("{parent}[{}]", i * width));
             if let Some(name) = index {
-                *name = format!("a[{}]", i * 2 + 1);
+                *name = format!("{parent}[{}]", i * width + 1);
             }
         }
         self

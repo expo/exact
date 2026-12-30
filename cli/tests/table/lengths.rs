@@ -295,7 +295,7 @@ component App:
 }
 
 #[test]
-fn writing_mode_on_mac_allows_selection_but_refuses_decoration() {
+fn writing_mode_on_apple_hosts_allows_selection_but_refuses_decoration() {
     for (name, value) in [("user-select", "text"), ("text-decoration", "underline")] {
         let source = format!(
             r#"component Preview:
@@ -303,24 +303,22 @@ fn writing_mode_on_mac_allows_selection_but_refuses_decoration() {
     text "今日" writing-mode="vertical-rl" {name}="{value}"
 "#
         );
-        let (ios, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
-        assert_eq!(ios.exit_code, 1);
-        assert!(
-            ios.findings.iter().any(|d| d.message.contains(name)),
-            "{:?}",
-            ios.findings
-        );
-        let (out, _) = run("exact check macos", &[("app.contract", source.as_bytes())]);
-        if name == "user-select" {
-            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-            continue;
+        for host in ["ios", "macos"] {
+            let (out, _) = run(
+                &format!("exact check {host}"),
+                &[("app.contract", source.as_bytes())],
+            );
+            if name == "user-select" {
+                assert_eq!(out.exit_code, 0, "{host} {:?}", out.findings);
+            } else {
+                assert_eq!(out.exit_code, 1, "{host}");
+                assert!(
+                    out.findings.iter().any(|d| d.message.contains(name)),
+                    "{host} {:?}",
+                    out.findings
+                );
+            }
         }
-        assert_eq!(out.exit_code, 1, "{name}");
-        assert!(
-            out.findings.iter().any(|d| d.message.contains(name)),
-            "{:?}",
-            out.findings
-        );
     }
 }
 

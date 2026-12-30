@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 use exact_game_3d::{Animate, AnimationState, ModelAssets, ModelLook, Shadows, Solids, Sun};
-use exact_game_asset::{Cells, Entry, Kind, Model, Place, Sampling, Shelf, START};
+use exact_game_asset::START;
+use exact_game_asset::{Cells, Entry, Kind, Model, Place, Sampling, Shelf};
 use exact_game_clips::{Clip, ClipId, FrameClips, Library, Mode, Playback, Playing};
 use exact_game_core::math::{Pose, Vec3};
 use exact_game_core::*;

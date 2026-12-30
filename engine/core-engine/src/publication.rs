@@ -419,7 +419,10 @@ impl<const SELECT: u32> Sites<SELECT> {
                 isolates
             });
         #[cfg(exact_native)]
-        if kind == Kind::Select || cfg!(exact_host_appkit) && kind == Kind::Field {
+        if kind == Kind::Select
+            || cfg!(exact_host_appkit)
+                && matches!(kind, Kind::Field | Kind::Switch | Kind::Checkbox)
+        {
             #[cfg(any(not(exact_core_product), exact_search_tokens))]
             if kind == Kind::Select && row.properties.flag(PropId::Multiple as u16) == Some(true) {
                 // The label row and the edit both use NUL to separate strings.
