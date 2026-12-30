@@ -486,7 +486,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     RevealTicket(..) => cfg!(exact_list_reveals),
                     ScrollBy(..) => cfg!(exact_list_reveals),
                     #[cfg(exact_field_commands)]
-                    Focus(_) | Blur | BlurField(_) | SelectText(_) | TextRange(..) => true,
+                    Focus(_) | Blur | BlurField(_) | SelectText(_) | TextRange(..)
+                    | ReplaceText(..) => true,
                     #[cfg(exact_field_commands)]
                     Format(..) => cfg!(exact_markdown_field),
                     _ => false,
@@ -597,7 +598,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "selectText" => apple || authored || cfg!(exact_field_commands),
             #[cfg(any(exact_show_picker, not(exact_core_product)))]
             "showPicker" => n == 1,
-            "setRangeText" => apple && !authored,
+            "setRangeText" => (apple || cfg!(exact_field_commands)) && !authored,
             "format" => (apple || cfg!(exact_markdown_field)) && !authored,
             "setSelectionRange" => {
                 !authored && (appkit || (apple && n == 3) || cfg!(exact_field_commands))

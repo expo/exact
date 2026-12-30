@@ -140,7 +140,11 @@ fn each_plan_flag_has_one_searchable_name() {
 
 #[test]
 fn android_refuses_a_field_command_without_its_presenter() {
-    for command in ["blur()", r#"format("note", "bold")"#] {
+    for command in [
+        "blur()",
+        r#"format("note", "bold")"#,
+        r#"setRangeText("note", "…")"#,
+    ] {
         let source = format!(
             r#"component App:
   state note = ""

@@ -401,6 +401,54 @@ class MarkdownFieldTest {
         assertEquals(11, edit.selectionStart)
     }
 
+    @Test fun replaceSelectionDuringComposition() {
+        answer("a ")
+        fields.applyFieldCommand(field.id, blur = false)
+        val ime = keyboard
+        ime.beginBatchEdit()
+        ime.setComposingText("word", 1)
+        edit.setSelection(3, 5)
+        fields.replaceRange(field.id, "**or**", -1, -1, 0)
+        ime.endBatchEdit()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("a w**or**d", edit.text.toString())
+        assertEquals(3 to 9, edit.selectionStart to edit.selectionEnd)
+        assertEquals(-1, BaseInputConnection.getComposingSpanStart(edit.text))
+        assertTrue(edit.isFocused)
+        assertTrue(edit.onTextContextMenuItem(android.R.id.undo))
+        assertEquals("a word", edit.text.toString())
+        assertEquals(3 to 5, edit.selectionStart to edit.selectionEnd)
+    }
+
+    @Test fun replaceUsesSourceOffsetsAndNormalizesLineBreaks() {
+        answer("A😀B")
+        fields.replaceRange(field.id, "a\r\nb\rc", 2, Int.MAX_VALUE, 1)
+        assertEquals("Aa\nb\nc", edit.text.toString())
+        assertEquals(1 to 6, edit.selectionStart to edit.selectionEnd)
+        sent.clear()
+        fields.replaceRange(field.id, "a\nb\nc", 1, 6, 2)
+        assertEquals(1 to 1, edit.selectionStart to edit.selectionEnd)
+        assertTrue(sent.isEmpty())
+        fields.replaceRange(field.id, "", 1, 6, 3)
+        assertEquals("A", edit.text.toString())
+    }
+
+    @Test fun replaceInPlainField() {
+        field.fieldHints = FieldHints(0, 0)
+        answer("Hello world")
+        fields.applyFieldCommand(field.id, blur = false)
+        listOf(10 to 15, 0 to 9, 0 to 0, 9 to 9).forEachIndexed { mode, expected ->
+            edit.setSelection(6, 11)
+            sent.clear()
+            fields.replaceRange(field.id, "**Hello**", 0, 5, mode)
+            assertEquals(listOf("**Hello** world"), sent)
+            assertEquals(expected, edit.selectionStart to edit.selectionEnd)
+            assertTrue(edit.onTextContextMenuItem(android.R.id.undo))
+            assertEquals("Hello world", edit.text.toString())
+            assertEquals(6 to 11, edit.selectionStart to edit.selectionEnd)
+        }
+    }
+
     @Test fun formatEndsTheWordThatAKeyboardMarks() {
         answer("a ")
         fields.applyFieldCommand(field.id, blur = false)

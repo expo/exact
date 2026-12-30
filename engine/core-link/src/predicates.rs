@@ -410,6 +410,12 @@ fn field_command(name: &str, n: u64) -> bool {
     ) || (name == "setSelectionRange" && matches!(n, 3 | 4))
 }
 
+/// Both toolbar methods need ordered edits and selection history.
+pub fn plan_uses_field_toolbar(p: &Plan) -> bool {
+    crate::plan_uses_markdown_field(p)
+        || exact_core_plan::any_command(p, |name, _| name == "setRangeText")
+}
+
 /// UIKit can install field commands independently of app appearance.
 pub fn plan_uses_field_commands(p: &Plan) -> bool {
     p.uses_text_ranges() || exact_core_plan::any_command(p, field_command)

@@ -54,16 +54,18 @@ object MarkdownFieldTest {
         val link = intArrayOf(0, 7, 96 + texts[0].size, texts[1].size, 0, 0)
         val select = intArrayOf(7, 5, 2, 6, 0, 0)
         val focus = intArrayOf(8, 3, 0, 0, 0, 0)
-        val buf = wire(select, bold, link, focus, trailing = 3)
+        val replace = intArrayOf(7, 11, 96 + texts[0].size, texts[1].size, 2, 6)
+        val buf = wire(select, bold, replace, focus, trailing = 3)
         val rows = checkNotNull(readSceneCommands(buf))
         requireHybridEquals(3, buf.remaining(), "the tail after the texts")
         val said = mutableListOf<String>()
         rows.applyFieldCommands(
             { _, _ -> error("no reveal") }, { id, anchor, edge -> said.add("select $id $anchor $edge") },
             { id, _ -> said.add("focus $id") }, { id, words -> said.add("format $id $words") },
+            { id, text, start, end, mode -> said.add("replace $id $text $start $end $mode") },
         )
         requireHybridEquals(
-            listOf("select 7 2 6", "format 7 bold\n", "format 0 link\nhttps://e.dev/é", "focus 8"), said, "the order",
+            listOf("select 7 2 6", "format 7 bold\n", "replace 7 link\nhttps://e.dev/é 2 6 3", "focus 8"), said, "the order",
         )
         requireThrows("a text out of place") { readSceneCommands(wire(select, link, bold, focus)) }
         requireThrows("a text past the end") {

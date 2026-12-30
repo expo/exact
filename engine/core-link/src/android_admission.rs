@@ -178,9 +178,9 @@ pub fn check_android_commands(
     let mut check = Ok(());
     exact_core_plan::any_command(plan, |name, arity| {
         check = match (name, arity) {
-            ("focus" | "selectText", 1) | ("blur", 0 | 1) | ("setSelectionRange" | "format", _) if fields => Ok(()),
-            ("focus" | "selectText" | "blur" | "setSelectionRange" | "format", _) => {
-                Err("Use focus(id), selectText(id), blur(), blur(id), setSelectionRange(id, start, end) or format(id, command) with --cfg exact_field_commands")
+            ("focus" | "selectText", 1) | ("blur", 0 | 1) | ("setSelectionRange" | "setRangeText" | "format", _) if fields => Ok(()),
+            ("focus" | "selectText" | "blur" | "setSelectionRange" | "setRangeText" | "format", _) => {
+                Err("Use focus(id), selectText(id), blur(), blur(id), setSelectionRange(id, start, end), setRangeText(id, text) or format(id, command) with --cfg exact_field_commands")
             }
             ("scrollIntoView", 4 | 7) if reveals => Ok(()),
             ("scrollIntoView", _) => {

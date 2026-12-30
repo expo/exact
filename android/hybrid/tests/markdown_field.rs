@@ -19,6 +19,8 @@ const SOURCE: &str = r##"component App:
   action wrap:
     edits = edits + 1
     format("note", "bold")
+    setRangeText("note", "é", 2, 6, "end")
+    setRangeText("note", "")
     blur()
   action plain:
     markup = "none"
@@ -89,10 +91,16 @@ fn the_field_says_that_it_is_markdown_and_format_carries_its_text() {
     press(&mut session, &mut scene, "wrap");
     assert_eq!(
         scene.reveals,
-        [[field, 7, 48, 5, 0, 0], [0, 4, 0, 0, 0, 0]],
+        [
+            [field, 7, 96, 5, 0, 0],
+            [field, 11, 101, 2, 2, 6],
+            [field, 8, 103, 0, u32::MAX, u32::MAX],
+            [0, 4, 0, 0, 0, 0]
+        ],
         "an action that also changes the scene keeps its order"
     );
 
+    assert_eq!(scene.formats, ["bold\n", "é", ""]);
     press(&mut session, &mut scene, "plain");
     assert!(!shows(&scene, "note"), "markup turned off");
 }
