@@ -877,10 +877,14 @@ impl LayoutJob {
             count(Use::Attached, Lengths::Box(&style));
             count(Use::Detached, Lengths::Box(tree.style(key)));
         });
-        // An item with new lines or spans can move the others and change the implicit tracks, and
-        // one with a new alignment can take or leave the grid's baseline. Its grid counts as
-        // restyled, so that no patch keeps the cells and baselines of its earlier layout.
-        let in_grid = |s: &BoxStyle| (s.grid_item.placement, s.grid_item.align_self, s.align_self);
+        // An item with new lines or spans can move the others and change the implicit tracks, as
+        // can a positioned child that becomes an item, and one with a new alignment can take or
+        // leave the grid's baseline. Its grid counts as restyled, so that no patch keeps the cells
+        // and baselines of its earlier layout.
+        let in_grid = |s: &BoxStyle| {
+            let item = &s.grid_item;
+            (in_flow(s), item.placement, item.align_self, s.align_self)
+        };
         if in_grid(self.tree.style(key)) != in_grid(&style) {
             if let Some(grid) = self.tree.parent(key) {
                 self.save_fields(grid, false);
