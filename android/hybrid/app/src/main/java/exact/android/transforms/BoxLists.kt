@@ -32,6 +32,8 @@ internal class BoxAffine(private val values: FloatArray) {
     private val inverse = Matrix()
     private val point = FloatArray(2)
     private var animated = false
+    var hasListSample = false
+        private set
     var visible = false
         private set
 
@@ -49,6 +51,7 @@ internal class BoxAffine(private val values: FloatArray) {
 
     /** The six CSS coefficients follow the individual properties. Outside fill, use the resting list. */
     fun sample(row: DoubleArray?) {
+        hasListSample = row != null
         animated = row != null && !row[9].isNaN()
         fun value(i: Int) = if (animated) row!![9 + i].toFloat() else values[i]
         coefficients[0] = value(0)

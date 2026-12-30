@@ -349,8 +349,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     let mut moving = BTreeSet::new();
     if crate::animates_list(p) {
         for (i, node) in p.nodes.iter().enumerate() {
-            for id in node.bindings.iter() {
-                let b = p.binding(id);
+            for (id, b) in node
+                .bindings
+                .iter()
+                .zip(exact_core_plan::node_bindings(p, &node))
+            {
                 let exit = b.is_style(StyleId::ExitAnimation);
                 if !exit && !b.is_style(StyleId::Animation) {
                     continue;
@@ -405,12 +408,15 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     let listed: BTreeSet<_> = p
         .nodes
         .iter()
-        .filter(|node| {
-            exact_core_plan::vocab::NodeType::from_wire(node.node_type)
-                .is_some_and(|ty| ty.svg_tag().is_none())
-                && exact_core_plan::node_bindings(p, node).any(|b| b.is_style(StyleId::Transform))
+        .enumerate()
+        .filter(|(i, node)| {
+            moving.contains(&NodesId(*i as u32))
+                || exact_core_plan::vocab::NodeType::from_wire(node.node_type)
+                    .is_some_and(|ty| ty.svg_tag().is_none())
+                    && exact_core_plan::node_bindings(p, node)
+                        .any(|b| b.is_style(StyleId::Transform))
         })
-        .flat_map(|node| node.bindings.iter())
+        .flat_map(|(_, node)| node.bindings.iter())
         .collect();
     // A list carries its own pivot. Only a separate scale reserves translation.
     let pivots: BTreeSet<_> = p

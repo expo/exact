@@ -21,6 +21,7 @@ internal var RippleMatrices.listedLayer: Boolean
 
 internal fun ExactTransforms.list(id: Int): BoxListEntry? = null
 internal fun BoxListEntry.sample(row: DoubleArray?) {}
+internal val BoxListEntry.hasListSample get() = false
 internal val BoxListEntry.visible get() = true
 internal fun BoxListEntry.matrix(gt: GestureTransform?, width: Float, height: Float): Matrix? = null
 internal fun BoxListEntry.localPoint(gt: GestureTransform?, width: Float, height: Float, u: Float, v: Float): FloatArray? = null

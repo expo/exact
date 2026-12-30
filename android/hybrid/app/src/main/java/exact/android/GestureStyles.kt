@@ -119,7 +119,8 @@ internal fun GestureController.sampleVisuals(now: Double): Boolean {
             }
         }
         slot.active = Native.gestureSampleTransform(handle, key, now, sampled)
-        if (BOX_LISTS && KEYFRAMES) scene.transforms.list(id)?.sample(sampled)
+        // The page and its dialogs share the transform table. Only the canvas playing this row owns its sample.
+        if (BOX_LISTS && KEYFRAMES && !slot.pending) scene.transforms.list(id)?.sample(sampled)
         if (slot.active && (!KEYFRAMES || m.keyframes == null || showsKeyframes(hostView, node))) active = true
         if (KEYFRAMES && m.keyframes != null) sampleFill(slot, node)
         val sample = slot.sample

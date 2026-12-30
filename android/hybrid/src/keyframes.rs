@@ -3,7 +3,11 @@ use exact_motion::animation::Keyframe;
 use exact_motion::{
     Animation, Direction, Easing, FillMode, Keyframes, LinearStop, Property, Value,
 };
-use exact_scene::motion::{WireAnim, WireEasing, WireStop};
+#[cfg(not(all(test, not(exact_core_product), not(exact_box_transforms))))]
+pub(crate) use exact_scene::motion as wire;
+#[cfg(all(test, not(exact_core_product), not(exact_box_transforms)))]
+pub(crate) use exact_scene::motion::with_lists as wire;
+use wire::{WireAnim, WireEasing, WireStop};
 
 fn easing(wire: &WireEasing) -> Easing {
     match wire {
@@ -149,7 +153,7 @@ impl crate::gestures::HybridGestureSession {
         let motion = if wire.is_empty() {
             None
         } else {
-            Some(exact_scene::motion::decode_base64_wire(wire).ok()?)
+            Some(wire::decode_base64_wire(wire).ok()?)
         };
         #[cfg(any(test, exact_android_drag_timelines))]
         let follows = {
@@ -169,7 +173,7 @@ impl crate::gestures::HybridGestureSession {
         #[cfg(not(any(test, exact_android_drag_timelines)))]
         let follows = false;
         let mut list = exact_motion::Animations::NONE;
-        #[cfg(exact_box_transforms)]
+        #[cfg(any(test, exact_box_transforms))]
         let mut tracks = Vec::new();
         for entry in motion.into_iter().flat_map(|m| m.enter) {
             let mut anim = animation(&entry);
@@ -179,7 +183,7 @@ impl crate::gestures::HybridGestureSession {
                 }
                 (anim.duration, anim.delay) = (0., 0.);
             }
-            #[cfg(exact_box_transforms)]
+            #[cfg(any(test, exact_box_transforms))]
             if !entry.transforms.is_empty() {
                 tracks.push(ListTrack {
                     index: list.0.len(),
@@ -190,7 +194,7 @@ impl crate::gestures::HybridGestureSession {
             list.0.push(anim);
         }
         self.set_animations(node, &list, now).then_some(())?;
-        #[cfg(exact_box_transforms)]
+        #[cfg(any(test, exact_box_transforms))]
         if tracks.is_empty() {
             self.lists.remove(&node);
         } else {

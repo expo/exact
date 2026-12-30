@@ -470,7 +470,7 @@ final class KeyframesTest {
         return pressable;
     }
 
-    private void awning() {
+    private ByteBuffer installAwning() {
         box.setLabel("Awning");
         box.setX(20);
         box.setY(20);
@@ -481,6 +481,38 @@ final class KeyframesTest {
         tail.putInt(1);
         for (float v : new float[]{1, 0, 0, 1, 0, 0, 0, -40}) tail.putFloat(v);
         scene.getTransforms$main().applyTail(tail.flip(), scene);
+        return tail;
+    }
+
+    private void heldAwning(boolean dialog) {
+        var tail = installAwning();
+        var owner = canvas;
+        if (dialog) {
+            box.setFlags(FLAG_PRESSABLE | FLAG_DIALOG_ROOT);
+            owner = canvas();
+            owner.setRenderRootOverride(2);
+        }
+        Native.active = false;
+        Native.style = new double[]{0, 0, 1, 0, 0, Double.NaN, 0, 0, 1, 1, 0, 0.5, 1, 0, 0};
+        row("held");
+        if (dialog) owner.onSceneUpdated();
+        played("4294967298 held false");
+        if (dialog) {
+            Native.style[9] = Double.NaN;
+        } else {
+            tail.put(4, (byte) 5);
+            scene.getTransforms$main().applyTail(tail.rewind(), scene);
+        }
+        update();
+        if (dialog) owner.onSceneUpdated();
+        float[] corner = {0, 80};
+        BoxListsKt.list(scene.getTransforms$main(), 2).matrix(null, 200, 80).mapPoints(corner);
+        check(corner[0] == 40, dialog ? "page cleared the dialog" : "whole delta lost the hold");
+        played("4294967298 held false");
+    }
+
+    private void awning() {
+        var tail = installAwning();
         // The player sends CSS coefficients at 0%, halfway to 35%, 35%, 65% and 100%.
         for (double[] stop : new double[][]{{-3, 1.06}, {-0.5, 1.03}, {2, 1}, {-1, 1}, {0, 1}}) {
             double shear = Math.tan(Math.toRadians(stop[0])) * stop[1];
@@ -512,6 +544,8 @@ final class KeyframesTest {
     }
 
     static void run() {
+        new KeyframesTest().heldAwning(true);
+        new KeyframesTest().heldAwning(false);
         new KeyframesTest().awning();
         new KeyframesTest().drawsTheSampleOverTheRestingStyles();
         new KeyframesTest().asksForFramesOnlyWhileShown();

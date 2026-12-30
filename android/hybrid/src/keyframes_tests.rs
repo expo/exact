@@ -1,6 +1,6 @@
 use super::*;
 use crate::gestures::HybridGestureSession;
-use exact_scene::motion::{encode_base64_motion, encode_base64_wire};
+use wire::{encode_base64_motion, encode_base64_wire};
 
 const BOX: u64 = 1 << 32 | 3;
 
@@ -27,6 +27,8 @@ fn enter() -> WireAnim {
         direction: 0,
         fill_mode: 0,
         easing: WireEasing::Linear,
+        transforms: Vec::new(),
+        transform_stops: 0,
         stops: vec![stop(0., 0., [0.5, 1.]), stop(1., 1., [1., 1.])],
     }
 }
@@ -279,10 +281,8 @@ component App:
             assert_eq!(flags & !128, 16 | 32 | 256);
             let wire = (flags & 128 != 0).then(|| {
                 let len = word(take(4)) as usize;
-                let motion = exact_scene::motion::decode_base64_wire(
-                    std::str::from_utf8(take(len)).unwrap(),
-                )
-                .unwrap();
+                let motion =
+                    wire::decode_base64_wire(std::str::from_utf8(take(len)).unwrap()).unwrap();
                 (motion.enter[0].duration_ms, motion.enter[0].stops.len())
             });
             (tx, wire)
@@ -315,7 +315,7 @@ fn follow(session: &mut HybridGestureSession, source: u32, still: bool) {
         stops: vec![stop(0., 0., [1., 1.]), stop(1., 1., [1., 1.])],
         ..enter()
     };
-    let timeline = exact_scene::motion::WireTimeline {
+    let timeline = wire::WireTimeline {
         view: None,
         source,
         consumer: 1,
@@ -451,7 +451,7 @@ component App:
             let len = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
             let text = std::str::from_utf8(bytes.get(at + 4..(at + 4).checked_add(len)?)?).ok()?;
             text.starts_with("RVhLQ")
-                .then(|| exact_scene::motion::decode_base64_wire(text).ok())?
+                .then(|| wire::decode_base64_wire(text).ok())?
         });
         let timeline = texts.last().expect("no keyframes").timeline.unwrap();
         assert_eq!((timeline.range, timeline.scope.len()), ([0., -64.], 0));
@@ -580,20 +580,27 @@ component App:
     };
     let entry = &entries.entries()[0];
     let mut session = rested();
-    let mut list = exact_motion::Animations(vec![entry.animation()]);
-    assert!(session.set_animations(BOX, &list, 0.));
-    session.lists.insert(
-        BOX,
-        vec![ListTrack {
-            index: 0,
-            stops: entry.transform_stops,
-            samples: entry
-                .samples(None)
-                .iter()
-                .map(|s| s.map(f32::from_bits))
-                .collect(),
-        }],
-    );
+    let sway = WireAnim {
+        name: "sway".into(),
+        duration_ms: 1000.,
+        delay_ms: 0.,
+        fill_mode: 3,
+        transform_stops: entry.transform_stops,
+        transforms: entry
+            .samples(None)
+            .iter()
+            .map(|s| s.map(f32::from_bits))
+            .collect(),
+        stops: [0., 0.35, 0.65, 1.].map(|t| stop(t, 1., [1., 1.])).into(),
+        ..enter()
+    };
+    let first = WireAnim {
+        infinite: true,
+        paused: true,
+        ..enter()
+    };
+    let wire = encode_base64_wire(&[first, sway], &[]).unwrap();
+    assert_eq!(session.play_keyframes(BOX, &wire, 0., false), Some(false));
     for (time, angle, height) in [
         (0., -3_f64, 1.06),
         (0.175, -0.5, 1.03),
@@ -607,7 +614,14 @@ component App:
     }
     session.detach_node(BOX);
     assert!(session.sample_list(BOX).is_none());
-    list.0[0].easing = Easing::Steps {
+    let mut session = rested();
+    assert_eq!(session.play_keyframes(BOX, &wire, 0., true), Some(false));
+    assert!(!shown(&mut session, 0.).1);
+    assert_eq!(session.sample_list(BOX), Some([1., 0., 0., 1., 0., 0.]));
+    assert_eq!(session.play_keyframes(BOX, "", 0., true), Some(false));
+    assert!(!session.lists.contains_key(&BOX));
+    let mut animation = entry.animation();
+    animation.easing = Easing::Steps {
         count: 2,
         position: exact_motion::StepPosition::JumpEnd,
     };
@@ -617,6 +631,80 @@ component App:
         samples: vec![[0.; 7], [1.; 7]],
     };
     for (time, expected) in [(0.17, 0.), (0.18, 0.175), (0.4, 0.35), (0.55, 0.5)] {
-        assert!((clock.sample(&list.0[0], time).unwrap()[0] - expected).abs() < 1e-6);
+        assert!((clock.sample(&animation, time).unwrap()[0] - expected).abs() < 1e-6);
+    }
+}
+
+#[cfg(all(
+    exact_native,
+    exact_android_canvas,
+    exact_android_keyframes,
+    exact_transforms,
+    exact_box_transforms
+))]
+mod list_wire {
+    use super::*;
+
+    fn hinge() -> String {
+        use exact_engine_api::Viewport;
+        let plan = contract::compile(r#"keyframes fade:
+  from opacity=1
+  to opacity=0
+keyframes hinge:
+  from transform="skewX(0deg)" scale=1 rotate="0deg" translate="0px 0px"
+  to transform="skewX(45deg)" scale=2 rotate="30deg" translate="8px 4px"
+component App:
+  view:
+    box width=200 height=80 transform-origin="50% 0" animation="fade 4s linear infinite, hinge 1s linear both"
+"#).unwrap().encode();
+        let viewport = Viewport {
+            width: 390.,
+            height: 844.,
+            font: 16.,
+        };
+        let mut host =
+            crate::Session::boot(&plan, 1, viewport, Default::default(), crate::FixedMeasure)
+                .unwrap();
+        host.take_and_acknowledge_delta().unwrap();
+        let snap = host.snapshot();
+        let (_, wire) = snap
+            .all_reading_order()
+            .into_iter()
+            .find_map(|id| snap.row::<exact_scene::KeyframeAnim>(id))
+            .unwrap();
+        wire.clone()
+    }
+
+    #[test]
+    fn holds_the_pivot_and_uses_the_surviving_clock() {
+        let wire = hinge();
+        for still in [false, true] {
+            let mut session = rested();
+            assert_eq!(session.play_keyframes(BOX, &wire, 0., still), Some(false));
+            let (pose, active) = shown(&mut session, 0.5);
+            let t = if still { 1. } else { 0.5 };
+            assert_eq!(active, !still);
+            assert_eq!(&pose[..5], &[8. * t, 0., 1. + t, 1. + t, 30. * t]);
+            let matrix = session.sample_list(BOX).unwrap();
+            assert!((matrix[2] - (45. * t).to_radians().tan()).abs() < 1e-5);
+            assert_eq!(session.play_keyframes(BOX, "", 0.5, still), Some(false));
+            assert!(!session.lists.contains_key(&BOX));
+            assert!(session.sample_list(BOX).is_none());
+        }
+    }
+
+    #[test]
+    #[ignore = "loads the canvas JNI library into a desktop JVM"]
+    fn samples_all_fifteen_slots() {
+        let java =
+            std::path::PathBuf::from(std::env::var_os("JAVA_HOME").unwrap()).join("bin/java");
+        let library = std::env::var_os("EXACT_ANDROID_JNI").unwrap();
+        let result = std::process::Command::new(java)
+            .arg("tests/jvm/ListSample.java")
+            .arg(library)
+            .arg(hinge())
+            .status()
+            .unwrap();
+        assert!(result.success());
     }
 }

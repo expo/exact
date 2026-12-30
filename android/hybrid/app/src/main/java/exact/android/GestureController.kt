@@ -445,7 +445,17 @@ class GestureController(
             if (old?.style == m && (!m.observesOpacity || old.opacity == node.opacity)) {
                 if (KEYFRAMES && old.still != null && !reducedMotion()) old.pending = true
                 // The resting fill can change after the last frame.
-                if (KEYFRAMES && m.keyframes != null) sampleFill(old, node)
+                if (KEYFRAMES && m.keyframes != null) {
+                    sampleFill(old, node)
+                    // A whole delta replaces the transform table while the player keeps its held pose.
+                    if (BOX_LISTS && !old.pending && !old.active && !old.follows) {
+                        val list = scene.transforms.list(id)
+                        if (list != null && !list.hasListSample) {
+                            Native.gestureSampleTransform(h, styleKey(id), now, sampled)
+                            list.sample(sampled)
+                        }
+                    }
+                }
                 continue
             }
             val start = priorScales[id] ?: if (old == null && node.mountedAt != scene.revision && m.timing != null) 1f to 1f else null

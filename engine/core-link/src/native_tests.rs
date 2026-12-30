@@ -1240,3 +1240,42 @@ fn only_authored_swipe_groups_move_cell_insets() {
         }
     }
 }
+
+#[test]
+fn android_list_keyframes_share_the_origin() {
+    let plan = contract::compile(
+        r#"keyframes sway:
+  to transform="skewX(5deg)" scale=2 rotate="15deg" translate="8px 4px"
+component App:
+  view:
+    box transform-origin="50% 0" animation="sway 1s" transition="translate 300ms"
+"#,
+    )
+    .unwrap();
+    emit_android(&plan).unwrap();
+}
+
+#[test]
+fn android_list_cannot_move_a_field() {
+    let source = r#"keyframes sway:
+  to transform="skewX(5deg)"
+style Moving:
+  animation="sway 1s"
+component App:
+  state on = true
+  view:
+    column class=Moving:
+      input aria-label="Name"
+"#;
+    for attr in ["class=Moving", r#"animation=(on ? "sway 1s" : "none")"#] {
+        let plan = contract::compile(&source.replace("class=Moving", attr)).unwrap();
+        let refusal = emit_android(&plan).expect_err("the field would stay behind");
+        assert!(refusal.contains("cannot move this `input`"), "{refusal}");
+    }
+    let look = source.replace(
+        " class=Moving:",
+        ":\n      :hover:\n        animation=\"sway 1s\"",
+    );
+    let error = contract::compile(&look).err().unwrap();
+    assert_eq!(error.id, "lower-state-row");
+}
