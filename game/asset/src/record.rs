@@ -127,6 +127,11 @@ impl Refused {
     pub const fn fix(self) -> &'static str {
         use Refused::*;
         match self {
+            #[cfg(debug_assertions)]
+            Version => {
+                "bake the assets again with this build's tool, and draw models with morph targets through `morphed_models` or `morphed_socket_models`"
+            }
+            #[cfg(not(debug_assertions))]
             Version => "bake the assets again with this build's tool",
             Absent => "serve every record the catalogue names beside it, or bake again",
             Bound => "raise the bytes written a frame (`layer_bound`), or use a narrower picture",

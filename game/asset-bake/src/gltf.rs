@@ -85,7 +85,8 @@ pub fn bake_at(bytes: &[u8], path: &str, hz: u32) -> std::result::Result<BakedMo
             .get("animations")
             .optional_list()
             .map_err(model_fault)?
-            .is_empty();
+            .is_empty()
+        || crate::gltf_morph::any(&json).map_err(model_fault)?;
     if animated {
         crate::gltf_motion::build(&json, &bin, path, hz)
     } else {
@@ -114,8 +115,8 @@ pub(crate) fn geometry(
     for mesh in json.get("meshes").list()? {
         let mut primitives = Vec::new();
         for p in mesh.get("primitives").list()? {
-            if p.get("mode").index_or(4)? != 4 || !p.get("targets").absent() {
-                return Err("export triangles without morph targets");
+            if p.get("mode").index_or(4)? != 4 {
+                return Err("export triangles");
             }
             let attributes = p.get("attributes");
             if !animated
@@ -517,7 +518,7 @@ pub(crate) fn nodes(json: &Json, animated: bool) -> Result<Hierarchy> {
             return Err("node has a cycle or more than one parent");
         }
         seen[i] = true;
-        if (!animated && !n.get("skin").absent()) || !n.get("weights").absent() {
+        if !animated && !(n.get("skin").absent() && n.get("weights").absent()) {
             return Err("rigid nodes cannot name a skin or morph weights");
         }
         let matrix = matrix(n)?;

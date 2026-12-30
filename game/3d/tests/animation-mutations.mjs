@@ -5,7 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 
 // Run alone: each seed changes the production source, keeps the workload,
 // and must fail its acceptance assertion before the source is restored.
-const source = 'game/3d/src/animate.rs', draw = 'game/3d/src/animate_upload.rs', layer = 'game/3d/src/joint_layer.rs';
+const source = 'game/3d/src/animate.rs', draw = 'game/3d/src/animate_upload.rs', layer = 'game/3d/src/joint_layer.rs', morph = 'game/3d/src/morph_layer.rs', morphed = 'game/3d/src/morph.wgsl';
 const state = name => ['animation_states', name, false];
 const law = ['animated', 'palette_work_follows_playing_instances_and_views_share_composition', true];
 const cases = [
@@ -160,19 +160,44 @@ const cases = [
   ['turn-no-deadline', ['joint_turns', 'a_changed_turn_draws_until_its_interval_ends_then_costs_nothing', false],
     [source, '|| turning)', ')']],
   ['turn-held', ['joint_turns', 'a_changed_turn_draws_until_its_interval_ends_then_costs_nothing', false],
-    [layer, 'if tick > row.tick {', 'if false {']],
+    [layer, 'if tick > self.tick {', 'if false {']],
   ['turn-put-back', ['joint_turns', 'an_edit_that_puts_a_turn_back_ends_its_interval', false],
-    [layer, 'if before.is_some_and(', 'if false && before.is_some_and(']],
+    [layer, 'if self.before.other().is_some_and(', 'if false && self.before.other().is_some_and(']],
   ['turn-edit-cut', ['joint_turns', 'an_edit_of_a_tick_already_drawn_mixes_from_the_last_tick', false],
-    [layer, ' || matches!(row.before, Before::Same)', '']],
+    [layer, ' || matches!(self.before, Before::Same)', '']],
   ['turn-restored', ['joint_turns', 'a_rolled_back_turn_is_a_cut', false],
-    [layer, 'if restart || tick < row.tick {', 'if tick < row.tick {']],
+    [layer, 'if restart || tick < self.tick {', 'if tick < self.tick {']],
   ['turn-stale-node', ['joint_turns', 'a_replaced_model_finds_the_names_again', false],
     [layer, 'if !kept {', 'if false {']],
   ['turn-value', ['joint_turns', 'faults_name_their_cause_and_leave_the_other_joints_turning', false],
     [layer, 'filter(|_| self.valid())', 'filter(|_| true)']],
   ['turn-socket', ['joint_turns', 'a_socket_follows_a_turned_joint_between_ticks', false],
     ['game/3d/src/socket_motion.rs', '                self.queue_host(key);', '                let _ = key;']],
+  ...[
+    ['position', 'out.position += weight *', 'out.position += 0.0 *'],
+    ['normal', 'out.normal += weight * 2.0', 'out.normal += weight'],
+    ['last-delta', 'at < end; at', 'at + 5u < end; at'],
+  ].map(([name, from, to]) => ['morph-shader-' + name, ['morphs', 'targets_draw_as_the_vertices_moved_by_hand', true], [morphed, from, to]]),
+  ...[
+    ['row', 'weights + place / 12u', 'weights'],
+    ['lane', 'place % 12u < 8u', 'place % 12u < 1u'],
+  ].map(([name, from, to]) => ['morph-shader-' + name, ['morphs', 'a_moving_head_with_52_targets_writes_only_its_weights', true], [morphed, from, to]]),
+  ['morph-rest-shadow', ['morphs', 'targets_draw_as_the_vertices_moved_by_hand', true],
+    [source, 'if p.vertex == "model_vertex" {', 'if p.vertex == "model_vertex" && p.role == exact_game_render_core::Role::Color {']],
+  ['morph-report', ['morphs', 'a_report_places_the_face_at_its_weights', false],
+    [draw.replace('_upload', '_draw'), 'p.turns.moved(vertex, weights, &p.weights[4..], position)', 'position']],
+  ['morph-stepped', ['morphs', 'weights_mix_between_ticks_and_rest_when_they_hold', false],
+    [morph, 'from + (now - from) * phase', 'now']],
+  ['morph-default', ['morphs', 'a_named_weight_stands_in_for_the_clips_and_the_files', false],
+    [morph, 'map_or(self.defaults[weight], |v| v[0])', 'map_or(0.0, |v| v[0])']],
+  ['morph-clip', ['morphs', 'a_named_weight_stands_in_for_the_clips_and_the_files', false],
+    [morph, 'playing.iter().filter(|e| e.weight > 0.0)', 'playing.iter().filter(|_| false)']],
+  ['morph-name', ['morphs', 'faults_name_their_cause_and_leave_the_other_targets_set', false],
+    [morph, 'self.unknown |= named.is_empty();', '']],
+  ['morph-value', ['morphs', 'faults_name_their_cause_and_leave_the_other_targets_set', false],
+    [morph, 'named.iter().filter(|_| value.is_finite())', 'named.iter()']],
+  ['morph-still', ['morphs', 'a_moving_head_with_52_targets_writes_only_its_weights', true],
+    [morph, '.map(|now| now && row.morphs)', '']],
 ];
 const selected = process.argv[2];
 for (const [name, [target, test, ignored], ...edits] of cases.filter(c => !selected || selected.split(",").includes(c[0]) || selected.endsWith("*") && c[0].startsWith(selected.slice(0, -1)))) {

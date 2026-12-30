@@ -28,7 +28,7 @@ fn descriptors_are_refused_before_the_record_limit_is_exceeded() {
         })
         .collect();
     let mut budget = Budget::new(0);
-    let result = read(&json, &bin, &nodes, 1, 0, &mut budget);
+    let result = read(&json, &bin, &nodes, 1, 0, &[], &mut budget);
     assert_eq!(result.err().unwrap().id, "A-model-animation-limit");
     assert_eq!(budget.allocated, 0);
 }
@@ -50,7 +50,7 @@ fn allocation_admission_counts_work_at_two_sizes_and_refuses_an_unbounded_seed()
         let mut budget = Budget::new(0);
         budget.limit = limit;
         assert_eq!(
-            read(&json, &bin, &nodes, 1, 0, &mut budget)
+            read(&json, &bin, &nodes, 1, 0, &[], &mut budget)
                 .err()
                 .unwrap()
                 .id,
@@ -59,7 +59,7 @@ fn allocation_admission_counts_work_at_two_sizes_and_refuses_an_unbounded_seed()
         assert_eq!(budget.allocated, 0);
         assert!(judge(budget.allocated));
         let mut unbounded = Budget::new(0);
-        read(&json, &bin, &nodes, 1, 0, &mut unbounded).unwrap();
+        read(&json, &bin, &nodes, 1, 0, &[], &mut unbounded).unwrap();
         assert!(!judge(unbounded.allocated));
         println!(
             "nodes={count} limit={limit} allocated={} seed={}",

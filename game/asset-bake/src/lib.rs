@@ -22,6 +22,7 @@ mod gltf_accessor;
 mod gltf_animation;
 mod gltf_document;
 mod gltf_json;
+mod gltf_morph;
 mod gltf_motion;
 pub mod inflate;
 pub mod layout;

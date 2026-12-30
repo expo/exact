@@ -65,6 +65,14 @@ impl Budget {
                 let input = Accessor::read(json, bin, index)
                     .map_err(|w| no("A-model-keys", &location, w))?;
                 self.charge(input.count, 56, &location)?;
+                if channel.get("target").get("path").text().ok() == Some("weights") {
+                    let output = sampler
+                        .get("output")
+                        .index()
+                        .and_then(|i| Accessor::read(json, bin, i))
+                        .map_err(|w| no("A-model-keys", &location, w))?;
+                    self.charge(output.count, 56, &location)?;
+                }
             }
             for marker in animation
                 .get("extras")

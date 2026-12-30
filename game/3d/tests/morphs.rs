@@ -1,0 +1,595 @@
+//! Morph targets as drawn, judged against a mesh whose vertices were moved by hand.
+use crate::{animation_scene, device};
+use exact_game_3d::{
+    Animate, AnimationState, AtJoint, JointTurn, JointTurns, ModelLook, MorphWeights, Morphed,
+    Solids, Turned,
+};
+use exact_game_asset::morph::{self, MorphModel};
+use exact_game_asset::{skeleton::Matrix, Entry, Model};
+use exact_game_clips::{Clip, ClipId, FrameClips, Library, Mode, Playback, Playing, ONE};
+use exact_game_core::math::{Pose, Quat, Vec3};
+use exact_game_core::*;
+use exact_game_post::ViewPost;
+use exact_game_render_core::Renderer;
+use face::Face;
+
+#[path = "../../asset-bake/tests/models/morph.rs"]
+mod face;
+#[path = "../../asset-bake/tests/models/mod.rs"]
+mod models;
+
+/// What the scene's one face shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Data)]
+struct Control {
+    listed: bool,
+    smile: Option<f32>,
+    blink: Option<f32>,
+    absent: bool,
+    /// Names the 52 targets of the head, at up to this weight.
+    head: f32,
+    /// Turns the shoulder by this angle about Z.
+    turn: f32,
+    clip: bool,
+    held: bool,
+    second: bool,
+    shadows: bool,
+    /// Attaches a second model to the wrist.
+    hand: bool,
+}
+components! { resources: [Control] }
+struct Scene;
+impl Game for Scene {
+    type Args = Control;
+    fn registration() -> Registration {
+        Registration::new()
+            .list(list())
+            .list(exact_game_clips::list())
+            .list(exact_game_3d::list())
+            .list(exact_game_3d::animation_list())
+            .list(exact_game_3d::joint_list())
+            .list(exact_game_3d::morph_list())
+            .list(exact_game_3d::socket_list())
+    }
+    fn setup(w: &mut World, args: &Control) {
+        w.insert_resource(*args);
+        w.insert_resource(
+            Library::new(vec![Clip::build("turn", 1).finish().unwrap()], vec![]).unwrap(),
+        );
+        let face = w.spawn(Transform::default());
+        let mut playing = Playing::new(ClipId::of("turn"), Mode::Once);
+        if args.held {
+            playing.seek(ONE as u32);
+            playing.set_rate(0);
+        }
+        w.insert(face, playing);
+        w.spawn(Transform::default());
+    }
+    fn tick(w: &mut World, _: &Input, _: &Control) {
+        exact_game_clips::advance_into(w, &mut Vec::new());
+    }
+    fn present(w: &Read, p: &mut Present, _: &Settings) {
+        let c = *w.resource::<Control>();
+        let library = w.resource::<Library>();
+        p.global(|out| {
+            out.instance("sun").look(
+                exact_game_3d::Sun::new(Vec3::new(-0.7, -0.3, -1.0), 1000.0).shadows(c.shadows),
+            );
+            if c.shadows {
+                out.instance("receiver").look(exact_game_3d::Solid::new(
+                    exact_game_3d::ShapeId(0),
+                    exact_game_3d::MaterialId(0),
+                ));
+            }
+        });
+        p.each::<Transform>(w, |e, _, out| {
+            let model = ModelLook::of(Model(1 + u64::from(c.second)));
+            let Some(playing) = w.get::<Playing>(e) else {
+                if c.hand {
+                    out.look(model).look(AtJoint::new(face(), "wrist"));
+                }
+                return;
+            };
+            out.look(model);
+            if c.clip {
+                out.look(Animate(FrameClips::read(
+                    &library,
+                    Playback::Playing(&playing),
+                )));
+            }
+            if c.turn != 0.0 {
+                let turn = Quat::from_axis_angle(Vec3::Z, c.turn);
+                out.look(JointTurns::from([JointTurn::add("shoulder", turn)]));
+            }
+            if c.head != 0.0 {
+                let named = (0..52).map(|t| (format!("shape{t}"), share(t, c.head)));
+                out.look(named.collect::<MorphWeights>());
+            }
+            if c.listed {
+                let named = [
+                    c.smile.map(|w| ("smile", w)),
+                    c.blink.map(|w| ("blink", w)),
+                    c.absent.then_some(("frown", 1.0)),
+                ];
+                out.look(named.into_iter().flatten().collect::<MorphWeights>());
+            }
+        });
+    }
+    fn view(_: &Read, v: &mut ViewTick) {
+        v.camera(Camera::new(
+            Pose {
+                translation: Vec3::new(0.0, 0.0, 5.0),
+                ..Pose::IDENTITY
+            },
+            Lens::orthographic(3.0),
+        ));
+        // Brings the sun into range, so a shadow shows on what it lights.
+        v.post(exact_game_post::Grade {
+            exposure: -8.0,
+            ..Default::default()
+        });
+    }
+}
+fn face() -> Entity {
+    Entity {
+        index: 0,
+        generation: 0,
+    }
+}
+
+/// The records and their catalogue rows, with what each has of morph targets.
+fn listed_records(records: Vec<Vec<u8>>) -> (Vec<(u64, Vec<u8>)>, Vec<Entry>) {
+    let records: Vec<_> = (1..).zip(records).collect();
+    let entries = records.iter().map(|(handle, bytes)| {
+        let motion = morph::motion(bytes).unwrap();
+        let mut entry = animation_scene::entry(*handle, motion);
+        let mut hash = data::Hasher::new();
+        hash.bytes(bytes);
+        entry.digest = hash.finish();
+        entry.bytes = bytes.len() as u32;
+        if let Ok(m) = MorphModel::read(bytes) {
+            entry.origin = [m.weight_count(), m.words()];
+        }
+        entry
+    });
+    let entries = entries.collect();
+    (records, entries)
+}
+
+struct Run {
+    sim: Sim,
+    view: View,
+    renderer: Renderer,
+    state: AnimationState<Morphed<Turned>>,
+    drawn: bool,
+    control: Control,
+}
+impl Run {
+    fn new(control: Control) -> Self {
+        Self::with(control, vec![Face::small().record()])
+    }
+    fn with(control: Control, records: Vec<Vec<u8>>) -> Self {
+        let args = animation_scene::Args {
+            shadows: control.shadows,
+            ..Default::default()
+        };
+        let build = |solids: Solids, assets| {
+            let built = if control.hand {
+                solids.morphed_socket_models::<Turned>(assets, 2, 5)
+            } else {
+                solids.morphed_models::<Turned>(assets, 2, 5)
+            };
+            let (solids, state) = built.unwrap();
+            let assets = state.assets().clone();
+            (solids, state, assets)
+        };
+        let records = listed_records(records);
+        let (renderer, state, refused) =
+            animation_scene::renderer_listed(args, records, Some(build), false, false);
+        assert!(refused.is_none(), "{refused:?}");
+        let size = Size {
+            width: 96.0,
+            height: 64.0,
+        };
+        let mut run = Self {
+            sim: Sim::new::<Scene>(control, 1, Identity::default()).unwrap(),
+            view: View::new(ViewId(0), size, 1.0).lit(),
+            renderer,
+            state: state.unwrap(),
+            drawn: false,
+            control,
+        };
+        run.advance(0);
+        run
+    }
+    fn advance(&mut self, ticks: u64) {
+        self.renderer.advance(
+            &mut self.sim,
+            &mut [&mut self.view],
+            ticks,
+            &Settings::default(),
+        );
+    }
+    /// The next tick shows `change`.
+    fn change(&mut self, change: impl FnOnce(&mut Control)) {
+        change(&mut self.control);
+        let control = self.control;
+        self.sim.edit(|w| *w.resource_mut::<Control>() = control);
+        self.advance(1);
+    }
+    fn draw(&mut self, phase: f32) -> exact_gpu_device::Frame {
+        let create = !std::mem::replace(&mut self.drawn, true);
+        animation_scene::frame(&self.sim, &self.view, &mut self.renderer, phase, create)
+    }
+    fn place(&self, phase: f32, index: u32) -> [f32; 4] {
+        let owner = Owner::Entity(Entity {
+            index,
+            generation: 0,
+        });
+        let report = self.renderer.report(&self.sim, &self.view, phase);
+        let seen = report.seen.iter().find(|s| s.owner == owner).unwrap();
+        seen.placed.rect
+    }
+    /// The report places the face as one moved by hand to `weights`.
+    fn is(&self, phase: f32, weights: [f32; 2]) {
+        let by_hand = Run::with(
+            Control {
+                listed: false,
+                clip: false,
+                ..self.control
+            },
+            vec![Face::small().moved(&weights).record()],
+        );
+        let (drawn, expected) = (self.place(phase, 0), by_hand.place(1.0, 0));
+        assert!(
+            drawn
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| (a - b).abs() < 1e-2),
+            "phase {phase}: {drawn:?}, expected {expected:?}"
+        );
+    }
+    fn rejected(&mut self) -> Vec<&'static str> {
+        self.renderer
+            .report(&self.sim, &self.view, 1.0)
+            .rejected
+            .iter()
+            .filter(|r| r.owner == Owner::Entity(face()))
+            .map(|r| r.reason)
+            .collect()
+    }
+}
+fn listed(smile: f32, blink: f32) -> Control {
+    Control {
+        listed: true,
+        smile: Some(smile),
+        blink: Some(blink),
+        ..Control::default()
+    }
+}
+
+fn pictures(frames: impl IntoIterator<Item = exact_gpu_device::Frame>) -> Vec<Vec<u8>> {
+    let picture = |frame| {
+        // Each renderer numbers its handles from the first, so each has a device.
+        let mut gpu = device::device().expect("animation needs an adapter");
+        device::draw(&mut gpu, &[frame]).remove(0)
+    };
+    frames.into_iter().map(picture).collect()
+}
+fn differing(a: &[u8], b: &[u8]) -> usize {
+    assert_eq!(a.len(), b.len());
+    a.iter().zip(b).filter(|(a, b)| a.abs_diff(**b) > 2).count()
+}
+
+/// Colour, depth and the cast shadow, on a skinned mesh and on one that follows
+/// its node, with a joint turned.
+#[test]
+#[ignore = "animation device laws run hourly"]
+fn targets_draw_as_the_vertices_moved_by_hand() {
+    for rigid in [false, true] {
+        let small = Face {
+            rigid,
+            ..Face::small()
+        };
+        for shadows in [false, true] {
+            let mut rest = None;
+            for weights in [[0.0, 0.0], [0.5, 0.0], [0.0, 0.5], [1.0, 0.0], [1.0, 1.0]] {
+                let [smile, blink] = weights;
+                let control = Control {
+                    shadows,
+                    turn: 0.6,
+                    ..listed(smile, blink)
+                };
+                let unlisted = Control {
+                    listed: false,
+                    ..control
+                };
+                let [morphed, by_hand] = pictures([
+                    Run::with(control, vec![small.record()]).draw(1.0),
+                    Run::with(unlisted, vec![small.moved(&weights).record()]).draw(1.0),
+                ])
+                .try_into()
+                .unwrap();
+                assert_eq!(differing(&morphed, &by_hand), 0, "{weights:?} {shadows}");
+                let rest = rest.get_or_insert_with(|| morphed.clone());
+                if weights != [0.0; 2] {
+                    assert!(differing(&morphed, rest) > 100, "{weights:?} moved nothing");
+                }
+            }
+        }
+    }
+}
+
+/// Of the receiver that no face covers, a smile lights or shades some.
+#[test]
+#[ignore = "animation device laws run hourly"]
+fn the_shadow_follows_the_targets() {
+    let picture = |shadows, blink| {
+        let control = Control {
+            shadows,
+            ..listed(0.0, blink)
+        };
+        pictures([Run::new(control).draw(1.0)]).remove(0)
+    };
+    let bare = [picture(false, 0.0), picture(false, 1.0)];
+    let cast = [picture(true, 0.0), picture(true, 1.0)];
+    let moved = (0..bare[0].len())
+        .filter(|&at| bare[0][at] == 0 && bare[1][at] == 0)
+        .filter(|&at| cast[0][at].abs_diff(cast[1][at]) > 2)
+        .count();
+    assert!(moved > 100, "the shadow kept the file's face: {moved}");
+}
+
+#[test]
+#[ignore = "animation device laws run hourly"]
+fn frames_between_ticks_and_of_a_clip_draw_their_mixed_weights() {
+    let keyed = Face {
+        keys: vec![0.0, 0.0, 0.5, 1.0],
+        ..Face::small()
+    };
+    let by_hand = |weights: [f32; 2], turn| {
+        let control = Control {
+            turn,
+            ..Control::default()
+        };
+        Run::with(control, vec![Face::small().moved(&weights).record()]).draw(1.0)
+    };
+    let mut ticks = Run::new(listed(0.0, 1.0));
+    ticks.change(|c| (c.smile, c.blink) = (Some(1.0), Some(0.0)));
+    let mut clip = Run::with(
+        Control {
+            clip: true,
+            ..Control::default()
+        },
+        vec![keyed.record()],
+    );
+    clip.advance(1);
+    let half = std::f32::consts::FRAC_PI_4;
+    let [drawn, expected, played, expected_clip] = pictures([
+        ticks.draw(0.5),
+        by_hand([0.5, 0.5], 0.0),
+        clip.draw(0.5),
+        by_hand([0.25, 0.5], half),
+    ])
+    .try_into()
+    .unwrap();
+    assert_eq!(differing(&drawn, &expected), 0);
+    assert_eq!(differing(&played, &expected_clip), 0);
+}
+
+#[test]
+fn a_report_places_the_face_at_its_weights() {
+    for weights in [[0.0, 0.0], [0.5, 0.0], [0.0, 1.0], [1.0, 1.0], [-0.5, 1.5]] {
+        let control = Control {
+            turn: 0.6,
+            ..listed(weights[0], weights[1])
+        };
+        Run::new(control).is(1.0, weights);
+    }
+}
+
+#[test]
+fn weights_mix_between_ticks_and_rest_when_they_hold() {
+    let mut run = Run::new(listed(0.0, 1.0));
+    run.change(|c| (c.smile, c.blink) = (Some(1.0), Some(0.5)));
+    run.is(0.0, [0.0, 1.0]);
+    run.is(0.5, [0.5, 0.75]);
+    run.is(1.0, [1.0, 0.5]);
+    // A target no longer named eases to the file's default.
+    run.change(|c| c.smile = None);
+    run.is(0.25, [0.75, 0.5]);
+    run.is(1.0, [0.0, 0.5]);
+    run.advance(1);
+    for _ in 0..3 {
+        run.draw(0.5);
+    }
+    assert!(!run.renderer.wants_frame(&run.sim, &run.view));
+    // Adding or removing the look is a cut.
+    run.change(|c| c.listed = false);
+    run.is(0.0, [0.0; 2]);
+    run.change(|c| c.listed = true);
+    run.is(0.0, [0.0, 0.5]);
+}
+
+#[test]
+fn a_named_weight_stands_in_for_the_clips_and_the_files() {
+    let face = Face {
+        mesh_weights: vec![0.25, 0.5],
+        ..Face::small()
+    };
+    let mut run = Run::with(Control::default(), vec![face.record()]);
+    run.is(1.0, [0.25, 0.5]);
+    run.change(|c| (c.listed, c.blink) = (true, Some(1.0)));
+    run.is(1.0, [0.25, 1.0]);
+    let keyed = Face {
+        keys: vec![0.0, 0.0, 0.75, 0.5],
+        ..face
+    };
+    let held = Control {
+        clip: true,
+        held: true,
+        ..Control::default()
+    };
+    let control = |c| Control {
+        turn: std::f32::consts::FRAC_PI_2,
+        clip: false,
+        ..c
+    };
+    for (listed, weights) in [(false, [0.75, 0.5]), (true, [0.75, 1.0])] {
+        let held = Control {
+            listed,
+            blink: Some(1.0),
+            ..held
+        };
+        let run = Run::with(held, vec![keyed.record()]);
+        let by_hand = Control {
+            listed: false,
+            ..control(held)
+        };
+        let expected = Run::with(by_hand, vec![Face::small().moved(&weights).record()]);
+        let (drawn, expected) = (run.place(1.0, 0), expected.place(1.0, 0));
+        assert!(
+            drawn
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| (a - b).abs() < 1e-2),
+            "{drawn:?}, expected {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn faults_name_their_cause_and_leave_the_other_targets_set() {
+    let mut run = Run::new(Control {
+        absent: true,
+        ..listed(1.0, 0.0)
+    });
+    assert_eq!(run.rejected(), ["A-morph-name"]);
+    run.is(1.0, [1.0, 0.0]);
+    run.change(|c| (c.absent, c.blink) = (false, Some(f32::NAN)));
+    assert_eq!(run.rejected(), ["A-morph-value"]);
+    run.advance(1);
+    run.is(1.0, [1.0, 0.0]);
+    run.change(|c| c.blink = Some(0.5));
+    assert!(run.rejected().is_empty());
+    // A model without targets has none to name.
+    let plain = Face::small().moved(&[0.0; 2]).record();
+    let mut run = Run::with(listed(1.0, 0.0), vec![plain.clone()]);
+    assert_eq!(run.rejected(), ["A-morph-targets"]);
+    // An owner given another model finds the names again.
+    let mut run = Run::with(listed(1.0, 0.0), vec![Face::small().record(), plain]);
+    run.change(|c| c.second = true);
+    assert_eq!(run.rejected(), ["A-morph-targets"]);
+    run.change(|c| c.second = false);
+    assert!(run.rejected().is_empty());
+    run.is(1.0, [1.0, 0.0]);
+}
+
+#[test]
+#[ignore = "animation device laws run hourly"]
+fn a_face_with_sockets_draws_the_same_and_carries_its_hand() {
+    let control = Control {
+        turn: 0.6,
+        ..listed(1.0, 0.5)
+    };
+    let with_hand = Control {
+        hand: true,
+        ..control
+    };
+    let mut held = Run::with(with_hand, vec![Face::small().record()]);
+    let hand = held.place(1.0, 1);
+    let owner = Owner::Entity(face());
+    let wrist = |run: &Run| {
+        let at = run.state.node(None, &owner, (run.sim.tick(), 1.0), 1);
+        at.unwrap()
+    };
+    assert_eq!(wrist(&held), wrist(&Run::new(control)));
+    assert_ne!(wrist(&held), Matrix::IDENTITY);
+    held.is(1.0, [1.0, 0.5]);
+    // The hand is the same model with no weights of its own, at the wrist.
+    assert_ne!(hand, held.place(1.0, 0));
+    let [both, face] = pictures([held.draw(1.0), Run::new(control).draw(1.0)])
+        .try_into()
+        .unwrap();
+    assert!(differing(&both, &face) > 100);
+    let covered = |p: &[u8]| {
+        let lit = p.as_chunks::<4>().0.iter();
+        lit.map(|p| p[..3] != [0; 3]).collect::<Vec<_>>()
+    };
+    let missing = covered(&face)
+        .into_iter()
+        .zip(covered(&both))
+        .filter(|(face, both)| *face && !both)
+        .count();
+    assert_eq!(missing, 0, "the face lost pixels beside its hand");
+}
+
+#[test]
+fn a_producer_without_targets_refuses_the_model_and_names_the_fix() {
+    let record = Face::small().record();
+    let build = |solids: Solids, assets| {
+        let (solids, state) = solids.animated_models(assets, 2, 8).unwrap();
+        let assets = state.assets().clone();
+        (solids, state, assets)
+    };
+    let records = listed_records(vec![record]);
+    let (_, _, refused) =
+        animation_scene::renderer_listed(Default::default(), records, Some(build), false, false);
+    let (code, _) = refused.unwrap();
+    assert_eq!(code, exact_game_asset::Refused::Version);
+    #[cfg(debug_assertions)]
+    assert!(code.fix().contains("morphed_models"));
+}
+
+/// What the scene gives a target of the head at the control's `head`.
+fn share(target: usize, head: f32) -> f32 {
+    head * (target % 5) as f32 / 4.0
+}
+
+/// A frame with the weights of a 15,000-vertex head moving writes that head's
+/// matrix rows and nothing of its targets, and ends as the head moved by hand.
+#[test]
+#[ignore = "animation device laws run hourly"]
+fn a_moving_head_with_52_targets_writes_only_its_weights() {
+    let targets = Face::head(52);
+    let weights: Vec<_> = (0..52).map(|t| share(t, 0.5)).collect();
+    let pictures = [&targets, &targets.moved(&weights)].map(|face| {
+        let record = face.record();
+        let bytes = record.len();
+        let control = Control {
+            head: 0.1,
+            ..Control::default()
+        };
+        let mut run = Run::with(control, vec![record]);
+        let mut gpu = device::device().expect("animation needs an adapter");
+        run.change(|c| c.head = 0.5);
+        let mut times = [Vec::new(), Vec::new()];
+        let mut drawn = Vec::new();
+        for n in 0..=60 {
+            let start = std::time::Instant::now();
+            let frame = run.draw(n as f32 / 60.0);
+            times[0].push(start.elapsed());
+            let start = std::time::Instant::now();
+            drawn.push(device::draw(&mut gpu, &[frame]).remove(0));
+            times[1].push(start.elapsed());
+            #[cfg(debug_assertions)]
+            if n == 0 {
+                run.state.clear_work();
+            }
+        }
+        // Two joints and the five rows that hold 52 weights.
+        let moves = !face.targets.is_empty();
+        #[cfg(debug_assertions)]
+        assert_eq!(run.state.work().bytes, u64::from(moves) * 60 * 7 * 48);
+        assert_eq!(differing(&drawn[0], &drawn[60]) > 100, moves);
+        let [built, seen] = times.map(|mut times| {
+            times.sort();
+            times[30]
+        });
+        println!(
+            "{} targets, record {bytes} bytes; median frame: built {built:?}, drawn and read back {seen:?}",
+            face.targets.len(),
+        );
+        drawn.remove(60)
+    });
+    assert_eq!(differing(&pictures[0], &pictures[1]), 0);
+}

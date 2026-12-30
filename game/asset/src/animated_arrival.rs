@@ -1,11 +1,42 @@
-//! Optional version-2 admission; ordinary arrival keeps its version-1 reader.
+//! Optional version-2 and version-3 admission; ordinary arrival keeps its
+//! version-1 reader.
 
 use super::*;
+use crate::animation::AnimatedModel;
+use crate::model::ModelRecord;
+use crate::morph::MorphModel;
+
+fn animated(bytes: &[u8]) -> Result<ModelRecord<'_>, Refused> {
+    AnimatedModel::read(bytes).map(|m| m.geometry)
+}
+
+fn morphed(bytes: &[u8]) -> Result<ModelRecord<'_>, Refused> {
+    if bytes.get(5) == Some(&3) {
+        MorphModel::read(bytes).map(|m| m.motion.geometry)
+    } else {
+        animated(bytes)
+    }
+}
 
 impl Arrival {
-    /// Admits either model version with digest, catalogue and dependency checks.
+    /// Admits model versions 1 and 2 with digest, catalogue and dependency checks.
     /// Only animation producers choose this entry.
     pub fn animated_record(&mut self, digest: u64, bytes: Vec<u8>) -> Result<(), Missed> {
+        self.model_versions(digest, bytes, animated)
+    }
+
+    /// [`Self::animated_record`] that also admits models with morph targets, for
+    /// the producers that draw them.
+    pub fn morphed_record(&mut self, digest: u64, bytes: Vec<u8>) -> Result<(), Missed> {
+        self.model_versions(digest, bytes, morphed)
+    }
+
+    fn model_versions(
+        &mut self,
+        digest: u64,
+        bytes: Vec<u8>,
+        read: impl Fn(&[u8]) -> Result<ModelRecord<'_>, Refused>,
+    ) -> Result<(), Missed> {
         let waits = |w: &Wanted| w.entry.digest == digest && w.bytes.is_none();
         let rows: Vec<usize> = (self.at..self.wanted.len())
             .filter(|&i| waits(&self.wanted[i]))
@@ -20,7 +51,7 @@ impl Arrival {
             return Err(refused(Refused::Digest));
         }
         if self.model_reader.is_some() {
-            return self.animated_model_record(&rows, bytes);
+            return self.animated_model_record(&rows, bytes, read);
         }
         let p = record::opened(&bytes, Seeded::default()).map_err(refused)?;
         let mut visits = p.data(Seeded::default()).map_err(refused)?;
@@ -38,15 +69,18 @@ impl Arrival {
         Ok(())
     }
 
-    fn animated_model_record(&mut self, rows: &[usize], bytes: Vec<u8>) -> Result<(), Missed> {
+    fn animated_model_record(
+        &mut self,
+        rows: &[usize],
+        bytes: Vec<u8>,
+        read: impl Fn(&[u8]) -> Result<ModelRecord<'_>, Refused>,
+    ) -> Result<(), Missed> {
         let first = self.wanted[rows[0]].entry;
         let refused = |why| (why, first.handle);
         let mut dependencies = Vec::new();
         let (size, cells, visits) = match first.kind {
             crate::Kind::Model => {
-                let m = crate::animation::AnimatedModel::read(&bytes)
-                    .map(|m| m.geometry)
-                    .map_err(refused)?;
+                let m = read(&bytes).map_err(refused)?;
                 let n = m.counts();
                 let shelf = self.shelf.0.borrow();
                 let c = Catalogue::checked(&shelf.catalogue).ok_or(refused(Refused::Unlike))?;

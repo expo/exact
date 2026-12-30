@@ -13,7 +13,7 @@
 //! | 8 | 8 | the record's digest |
 //! | 16 | 8 | its group's hash |
 //! | 24 | 4 | the record's bytes |
-//! | 28 | 1 | kind: 1 picture, 2 sound, 5 rigid model |
+//! | 28 | 1 | kind: 1 picture, 2 sound, 5 model, 6 model picture |
 //! | 29 | 1 | place: 0 the nearest array, 1 the linear array, 2 its producer's own texture, 3 none (a sound) |
 //! | 30 | 1 | sampling: 0 nearest, 1 linear |
 //! | 31 | 1 | rectangles: 0 a grid, 1 named |
@@ -21,7 +21,7 @@
 //! | 33 | 1 | keepers: the producers that keep it as their own texture, each an array (from 1 to [`KEPT`](crate::KEPT)'s count); zero for any other place |
 //! | 34 | 2 | zero |
 //! | 36 | 4 | layer, among its group's in its array, from zero (`u32::MAX` for its own texture) |
-//! | 40 | 8 | origin in the layer, x and y |
+//! | 40 | 8 | origin in the layer, x and y; the weights and device words of a model's morph targets, zero without |
 //! | 48 | 8 | width and height; a sound's samples and channels; a model's vertices and indices |
 //! | 56 | 8 | a grid's columns and rows; the first named rectangle and the count; a sound's rate and zero; a model's parts and materials |
 //!
@@ -87,6 +87,7 @@ pub struct Entry {
     pub sampling: Sampling,
     pub border: u32,
     pub layer: u32,
+    /// A picture's place in its layer; a model's morph weights and their words.
     pub origin: [u32; 2],
     /// A picture's width and height; a sound's samples and channels.
     pub size: [u32; 2],
@@ -369,7 +370,7 @@ fn check_row(c: &Catalogue, row: &[u8], next: u64, seeds: Seeded) -> Result<u64,
             + u64::from(a) * 48
             + u64::from(b) * 96;
         let valid = [place, sampling, form, border, keepers] == [3, 0, 0, 0, 0]
-            && [w(36), x, y] == [0; 3]
+            && w(36) == 0
             && width > 0
             && height > 0
             && height.is_multiple_of(3)
