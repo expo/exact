@@ -9,6 +9,43 @@ pub(super) struct Boot {
     pub adopt: usize,
 }
 
+/// The end of a start that pauses in the document's own script, before it draws the view (`draw`)
+/// and before its first turn. A page starts at once when the address, the history or a
+/// saved state asks for something else than the document shows, or a guard refuses it.
+///
+/// No control answers in a pause. A click is held above the root, whose own listeners then hear it
+/// once, and clicked again after the first turn. A key ends the pause, so the page hears it, and
+/// what it types comes after the clicks held before it.
+fn paused(plan: &Plan, inert: crate::control::Inert, guards: bool, draw: &str) -> String {
+    use crate::regions::data_split::{redrawn, Mouse, ICON, NOT_HELD, PAUSE, UNGUARDED};
+    let drawings = crate::projection::props::artwork::pressed(plan);
+    let mouse = Mouse::of(plan, drawings);
+    format!(
+        concat!(
+            "if(coldMatch&&{unguarded}{allowed}){{{pause}let rows,waits=true;const held=[],above=r.parentNode,",
+            "hold=e=>{{if(!r.contains(e.target)||{closed})return;e.preventDefault();e.stopPropagation();{point}",
+            "{icon}held.push([{pressed},e,{pressed}.parentNode]);}},",
+            "end=()=>{{waits=false;above.removeEventListener('click',hold,true);removeEventListener('keydown',start,true);}},",
+            "start=()=>{{if(!waits)return;end();if(!r.isConnected||activate(rows??{draw})===false)return;",
+            "{redrawn}for(const[n,e]of held)if(n.isConnected&&r.contains(n)&&!{blocked})n.{click};}};",
+            "above.addEventListener('click',hold,true);addEventListener('keydown',start,true);",
+            "pause().then(()=>{{if(waits&&r.isConnected){{rows={draw};return pause();}}}}).then(start,e=>{{end();throw e;}});",
+            "}}else activate({draw});",
+        ),
+        unguarded = UNGUARDED,
+        allowed = pick(guards, "&&!r._refused"),
+        pause = PAUSE,
+        closed = inert.closest("e.target", NOT_HELD),
+        point = crate::active::events::hold_point(mouse.offsets),
+        icon = pick(drawings.any, ICON),
+        pressed = choose(drawings.any, "n", "e.target"),
+        redrawn = optional(drawings.redrawn, || redrawn(2)),
+        draw = draw,
+        blocked = inert.closest("n", ":disabled:not(fieldset),[inert]"),
+        click = mouse.replay(drawings),
+    )
+}
+
 pub(super) fn activate(
     plan: &Plan,
     (page, census): (&mut Page, &Census),
@@ -195,15 +232,22 @@ pub(super) fn activate(
             );
             js.push_if(locals, "publishedLocals=null;");
             if cooperative {
-                // The route loader owns both pauses and keeps capturing presses
+                // The route loader owns the pauses of a shared module and keeps capturing presses
                 // until it calls the continuation with the prepared descriptors.
                 let view = if isolated { "publishedView" } else { "view" };
                 js.push_str("for(const body of queued)turn(body);");
                 js.push_str(tools);
                 js.push_str("}turn.boot=[];");
                 let refused = pick(guards, "r._refused?null:");
-                write!(js, "const resume=activate.bind(null,{refused}{view}());").unwrap();
-                js.push_str("if(document.currentScript)resume();else return [coldMatch,resume];");
+                let draw = format!("{refused}{view}()");
+                if data_module {
+                    write!(js, "const resume=activate.bind(null,{draw});").unwrap();
+                    js.push_str(
+                        "if(document.currentScript)resume();else return [coldMatch,resume];",
+                    );
+                } else {
+                    js.push_str(&paused(plan, page.cold.inert, guards, &draw));
+                }
             }
         }
         js.push_if(!cooperative, tools);
