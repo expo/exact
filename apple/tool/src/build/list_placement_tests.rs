@@ -106,7 +106,7 @@ fn a_prebuilt_host_places_the_lists_of_the_apps_it_will_run() {
 }
 
 #[test]
-fn resident_and_origin_lists_can_follow_but_cannot_open_at_the_end() {
+fn a_resident_list_opens_at_its_end_but_an_origin_list_can_only_follow() {
     let dir = list_app();
     let app = dir.path();
     for (attr, end) in [
@@ -116,15 +116,13 @@ fn resident_and_origin_lists_can_follow_but_cannot_open_at_the_end() {
         std::fs::write(app.join("app.contract"), source(attr)).unwrap();
         let resident = super::super::resident::Resident::preflight("list", app);
         let origin = crate::admit_ios_plan(&plan(attr), app, true);
+        resident.unwrap();
         if end {
-            let error = resident.unwrap_err();
-            assert!(error.to_string().contains("scroll-start"), "{error}");
             assert!(origin
                 .unwrap_err()
                 .iter()
                 .any(|r| r.key.as_deref() == Some("list.window-policy")));
         } else {
-            resident.unwrap();
             origin.unwrap();
         }
     }
