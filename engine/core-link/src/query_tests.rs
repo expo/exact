@@ -193,3 +193,30 @@ component App:
         assert_eq!(crate::emit_android(&plan).is_err(), refused, "{markup}");
     }
 }
+
+#[test]
+fn android_visibility_selects_only_drawn_subtrees() {
+    let panel = |style, child| {
+        contract::compile(&format!("component Drawer:\n  state open = true\n  view:\n    column:\n      column {style}:\n        {child}\n")).unwrap()
+    };
+    let bound = r#"visibility=(open ? "visible" : "hidden")"#;
+    for style in ["", bound] {
+        let plan = panel(style, r#"text "Settings""#);
+        let source = crate::emit_android(&plan).unwrap();
+        assert_eq!(source.contains("with_canvas_visibility"), style == bound);
+        assert_eq!(
+            super::answer(&plan, "--has-visibility"),
+            Some(style == bound)
+        );
+    }
+    for (child, repair) in [
+        (r#"text "Settings" visibility="visible""#, "unset"),
+        (r#"input aria-label="Name" value="Settings""#, "input"),
+    ] {
+        let plan = panel(bound, child);
+        let refusal = crate::android_presenter_refusals(&plan)
+            .find(|r| r.key == "host.android.visibility")
+            .unwrap();
+        assert!(refusal.repair.contains(repair), "{}", refusal.repair);
+    }
+}

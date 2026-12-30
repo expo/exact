@@ -186,6 +186,9 @@ impl Features {
         flags.extend(context.then_some("--cfg=exact_context_events"));
         let sizing_titles = exact_core_plan::sizing_titles(plan);
         flags.extend(sizing_titles.then_some("--cfg=exact_sizing_titles"));
+        flags.extend(
+            exact_core_plan::visibility::declared(plan).then_some("--cfg=exact_canvas_visibility"),
+        );
         let keyframes = link::plan_uses_entry_keyframes(plan);
         flags.extend(keyframes.then_some("--cfg=exact_android_keyframes"));
         let drags = link::plan_uses_drag_timelines(plan);

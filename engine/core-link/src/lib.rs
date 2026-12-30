@@ -365,8 +365,10 @@ fn link_product<const EMIT: bool>(
     }
     native::require_presenters(p, native_target)?;
     let any = matches!(reach, Reach::Expressions | Reach::Development);
-    let session =
-        reach == Reach::Expressions || exact_core_plan::needs_session(p, used, base_links.opcodes);
+    let visible = android && exact_core_plan::visibility::selected(used);
+    let session = visible
+        || reach == Reach::Expressions
+        || exact_core_plan::needs_session(p, used, base_links.opcodes);
     let mut out = native::body_links(p, session, any)?;
     if any || p.fetches.iter().any(|row| !p.str(row.body).is_empty()) {
         out.push_str(exact_plan::code_links::REQUEST_BODIES);
@@ -814,9 +816,12 @@ fn link_product<const EMIT: bool>(
     }
     let placed =
         host == AdmissionHost::AppKit && plan::native_tables::plan_uses_menu_placement(p, "status");
-    if !own.is_empty() || placed {
+    if !own.is_empty() || placed || visible {
         let base = if panels { "TAB_COLUMNS" } else { "COLUMNS" };
         own = format!("exact_core_plan::ColumnLink {{ {own}..exact_core_plan::{base} }}");
+        if visible {
+            own.push_str(".with_canvas_visibility()");
+        }
         own = match placed {
             true => format!("Some(&const {{ {own}.with_status_items() }})"),
             false => format!("Some(&{own})"),

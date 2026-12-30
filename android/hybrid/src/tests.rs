@@ -1395,3 +1395,44 @@ fn button_core_loading_indicator_hierarchy_parity_on_android() {
         trace
     });
 }
+
+#[test]
+fn bound_visibility_covers_the_panel_without_reflow() {
+    let plan = contract::compile(
+        r#"component Drawer:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Menu" press=toggle
+      column height=80 visibility=(open ? "visible" : "hidden"):
+        button "Settings" press=toggle
+"#,
+    )
+    .unwrap()
+    .encode();
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    for (now, hidden) in [(10, false), (20, true), (30, false)] {
+        assert!(!session.take_and_acknowledge_delta().unwrap().is_empty());
+        let scene = session.snapshot();
+        let root = scene.item(session.roots()[0]).unwrap();
+        let menu = scene.item(root.children[0]).unwrap();
+        let panel = scene.item(root.children[1]).unwrap();
+        let (geom, _, _) = session.node_sent_geom(root.children[1], &panel.node, None);
+        assert_eq!(geom.h_bits, 80f32.to_bits());
+        assert_eq!(geom.wire_flags & FLAG_COVERED != 0, hidden);
+        assert!(session.press(
+            scene.header.revision,
+            root.children[0],
+            menu.node.generation,
+            now
+        ));
+    }
+}

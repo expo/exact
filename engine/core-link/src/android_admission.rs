@@ -209,6 +209,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
     enum Gap {
         Transition(Property),
+        Visibility(String),
         ListTransition,
         ListExit,
         ListControl(&'static str),
@@ -381,12 +382,34 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
         }
     }
-    if !moving.is_empty() {
+    let hides: BTreeSet<_> = p
+        .nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, node)| {
+            exact_core_plan::node_bindings(p, &node)
+                .any(|b| exact_core_plan::visibility::declaration(&b))
+                .then_some(NodesId(i as u32))
+        })
+        .collect();
+    #[cfg(not(exact_core_product))]
+    if !hides.is_empty() {
+        if let Some(child) = exact_core_plan::visibility::independent_child(p) {
+            let repair = "Write visibility=\"unset\" on the child and remove its delay, or move a visible or fixed child beside the hidden box.";
+            record(Gap::Visibility(repair.into()), AdmissionSite::Node(child));
+        }
+    }
+    if !moving.is_empty() || !hides.is_empty() {
         use exact_core_plan::vocab::NodeType;
         let mut cache = Default::default();
         let mounts = exact_core_plan::Mounts::<{ u32::MAX }>::new(p, &mut cache);
         for (i, node) in p.nodes.iter().enumerate() {
-            let kind = match NodeType::from_wire(node.node_type) {
+            let id = NodesId(i as u32);
+            let around = || mounts.ancestors(&node);
+            let inside = |set: &BTreeSet<_>| {
+                set.contains(&id) || !set.is_empty() && around().iter().any(|n| set.contains(n))
+            };
+            let native = match NodeType::from_wire(node.node_type) {
                 Some(NodeType::TextInput) => "input",
                 Some(NodeType::WebView) => "iframe",
                 Some(NodeType::Video) => "video",
@@ -397,11 +420,34 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                         _ => "input",
                     }
                 }
-                _ => continue,
+                _ => "",
             };
-            let id = NodesId(i as u32);
-            if moving.contains(&id) || mounts.ancestors(&node).iter().any(|n| moving.contains(n)) {
-                record(Gap::ListControl(kind), AdmissionSite::Node(id));
+            if !native.is_empty() && inside(&moving) {
+                record(Gap::ListControl(native), AdmissionSite::Node(id));
+            }
+            if hides.is_empty() {
+                continue;
+            }
+            let kind = if !native.is_empty() {
+                native
+            } else if exact_core_plan::node_bindings(p, &node).any(|b| b.is_prop(PropId::Popover)) {
+                "popover"
+            } else if exact_core_plan::literal_text(p, &node, PropId::SemanticTag) == Some("dialog")
+            {
+                "dialog"
+            } else if node.node_type == NodeType::Text as u8
+                && hides.contains(&id)
+                && around()
+                    .iter()
+                    .any(|n| p.node(*n).node_type == NodeType::Text as u8)
+            {
+                "text run"
+            } else {
+                continue;
+            };
+            if inside(&hides) {
+                let repair = format!("Move the {kind} outside the box with visibility, or use an if to remove the {kind}.");
+                record(Gap::Visibility(repair), AdmissionSite::Node(id));
             }
         }
     }
@@ -499,6 +545,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     }
     gaps.into_iter().map(|(gap, sites)| {
         let (key, message, repair) = match gap {
+            Gap::Visibility(repair) => (
+                "host.android.visibility".into(),
+                "Android hides a canvas box and all its contents together.".into(),
+                repair,
+            ),
             Gap::Transition(property) => {
                 let name = property.name();
                 (
