@@ -373,6 +373,7 @@ fn compile_types_digest(
     let src = match lang {
         Language::Rust => exact_library_build::codegen::types_source(app, plans).ok()?,
         Language::C => exact_library_build::c_types_source(app, plans).ok()?,
+        Language::Cpp => exact_library_build::cpp_types_source(app, plans).ok()?,
         _ => return None,
     };
     Some(Sha256::digest(src.as_bytes()).into())
@@ -399,7 +400,7 @@ pub(crate) fn compile_code_lang(
         .and_then(|p| compile_types_digest(app, lang, p));
     let current_manifest = match lang {
         Language::Rust => digest(&app.join("Cargo.toml")),
-        Language::C => digest(&app.join("app.json")),
+        Language::C | Language::Cpp => digest(&app.join("app.json")),
         _ => None,
     };
     let current_lock = (lang == Language::Rust)
@@ -428,6 +429,10 @@ pub(crate) fn compile_code_lang(
     let root = exact_root();
     if lang == Language::C {
         for file in exact_library_build::c_headers(app, &root, TARGET, &[]) {
+            let _ = resolve(&file);
+        }
+    } else if lang == Language::Cpp {
+        for file in exact_library_build::cpp_headers(app, &root, TARGET, &[]) {
             let _ = resolve(&file);
         }
     }
@@ -554,7 +559,7 @@ pub(crate) fn check_plain_wasm(module: &[u8], lang: Language) -> Result<(), Stri
     }
     let hint = match lang {
         Language::Rust => "exact_app::export!",
-        Language::C => "EXACT_EXPORT",
+        Language::C | Language::Cpp => "EXACT_EXPORT",
         _ => "exactExport",
     };
     for &(name, kind) in REQUIRED_EXPORTS {

@@ -256,6 +256,12 @@ export const sections: NavSection[] = [
         description: 'Write app logic in C11: answer resources, read and build tables in place, send concurrent requests and call C from TypeScript.',
       },
       {
+        route: 'cpp',
+        path: '/docs/learn/cpp',
+        source: 'site/pages/cpp.md',
+        description: 'Write app logic in C++20: use coroutines, RAII tables, strict JSON and direct functions from TypeScript.',
+      },
+      {
         route: 'forma',
         path: '/docs/learn/forma',
         source: 'site/pages/forma.md',

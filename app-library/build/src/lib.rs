@@ -6,8 +6,11 @@ mod cargo_toml;
 pub mod code_config;
 pub mod codegen;
 pub mod codegen_c;
+pub mod codegen_cpp;
+mod cpp;
 pub mod direct;
 mod direct_c;
+mod direct_cpp;
 mod host_test;
 pub mod ir;
 mod kotlin;
@@ -18,11 +21,14 @@ mod tests;
 #[cfg(test)]
 mod typed_c_tests;
 #[cfg(test)]
+mod typed_cpp_tests;
+#[cfg(test)]
 mod typed_tests;
 
 pub use c::{c_headers, c_types_source};
 pub use capabilities::Host;
 pub use codegen::{ContractPlans, StringEnumDecl, TaggedEnumDecl, TaggedVariantDecl};
+pub use cpp::{cpp_headers, cpp_types_source};
 pub use host_test::{build_host_libraries, BuiltHostLibrary};
 pub use kotlin::{check_kotlin_tools, check_kotlin_wasm_tools, KotlinDevCompiler};
 
@@ -43,6 +49,7 @@ pub const FILE: &str = "app.rs";
 pub enum Language {
     Rust,
     C,
+    Cpp,
     Swift,
     Kotlin,
 }
@@ -57,12 +64,13 @@ struct ExportForm {
 }
 
 impl Language {
-    pub const ALL: [Self; 4] = [Self::Rust, Self::C, Self::Swift, Self::Kotlin];
+    pub const ALL: [Self; 5] = [Self::Rust, Self::C, Self::Cpp, Self::Swift, Self::Kotlin];
 
     pub const fn id(self) -> &'static str {
         match self {
             Self::Rust => "rust",
             Self::C => "c",
+            Self::Cpp => "cpp",
             Self::Swift => "swift",
             Self::Kotlin => "kotlin",
         }
@@ -72,6 +80,7 @@ impl Language {
         match self {
             Self::Rust => "app.rs",
             Self::C => "app.c",
+            Self::Cpp => "app.cpp",
             Self::Swift => "app.swift",
             Self::Kotlin => "app.kt",
         }
@@ -81,23 +90,25 @@ impl Language {
         match self {
             Self::Rust => "exact_library_rust",
             Self::C => "exact_library_c",
+            Self::Cpp => "exact_library_cpp",
             Self::Swift => "exact_library_swift",
             Self::Kotlin => "exact_library_kotlin",
         }
     }
 
     pub const fn supports_direct(self) -> bool {
-        matches!(self, Self::Rust | Self::C)
+        matches!(self, Self::Rust | Self::C | Self::Cpp)
     }
 
     pub const fn needs_plans(self) -> bool {
-        matches!(self, Self::Rust | Self::C)
+        matches!(self, Self::Rust | Self::C | Self::Cpp)
     }
 
     pub const fn work_subdir(self) -> &'static str {
         match self {
             Self::Rust => "cargo",
             Self::C => "c",
+            Self::Cpp => "cpp",
             Self::Swift => "swift",
             Self::Kotlin => "kotlin",
         }
@@ -106,7 +117,7 @@ impl Language {
     pub const fn export_hint(self) -> &'static str {
         match self {
             Self::Rust => "exact_app::export!",
-            Self::C => "EXACT_EXPORT",
+            Self::C | Self::Cpp => "EXACT_EXPORT",
             Self::Swift | Self::Kotlin => "exactExport",
         }
     }
@@ -125,6 +136,14 @@ impl Language {
                 prefix: "EXACT_EXPORT(",
                 form: "EXACT_EXPORT",
                 example: "app.c names its sources in a line starting with EXACT_EXPORT(App, notes, addNote); (or EXACT_EXPORT_DIRECT(total); for direct functions).",
+                after_colon: false,
+                skip_leading: 1,
+                quoted: false,
+            },
+            Self::Cpp => ExportForm {
+                prefix: "EXACT_EXPORT(",
+                form: "EXACT_EXPORT",
+                example: "app.cpp names its sources in a line starting with EXACT_EXPORT(App, notes, addNote); (or EXACT_EXPORT_DIRECT(total); for direct functions).",
                 after_colon: false,
                 skip_leading: 1,
                 quoted: false,
@@ -162,6 +181,9 @@ impl Language {
         }
         if self == Self::C {
             return Ok(direct_c::parse_c_export_header(text)?.sources);
+        }
+        if self == Self::Cpp {
+            return Ok(direct_cpp::parse_cpp_export_header(text)?.sources);
         }
         let form = self.export_form();
         let file = self.file_name();
@@ -1000,6 +1022,7 @@ impl Package<'_> {
         match lang {
             Language::Rust => self.build_rust(release),
             Language::C => self.build_c(release, &source),
+            Language::Cpp => self.build_cpp(&source, release),
             Language::Swift => self.build_swift(release, &source),
             Language::Kotlin => self.build_kotlin(release, &source),
         }
@@ -1062,6 +1085,9 @@ impl Package<'_> {
                 }
                 Language::C => {
                     self.check_c(&source)?;
+                }
+                Language::Cpp => {
+                    self.check_cpp(&source)?;
                 }
                 Language::Swift | Language::Kotlin => {}
             }

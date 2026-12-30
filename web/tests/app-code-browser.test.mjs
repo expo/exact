@@ -825,6 +825,39 @@ test('app.c works on the web in dev, release, coexistence with app.ts, and live 
   );
 }, 120000);
 
+function notesAppCpp(apiOrigin, text = 'edit 0') {
+  return `#include "exact_types.hpp"
+
+struct Notes {
+  exact::Task<std::string> greeting() {
+    co_await exact::http::post("${apiOrigin}/shown").body("${text}").send();
+    co_return std::string("${text}");
+  }
+
+  exact::Task<Added> addNote(std::string title) {
+    auto reply = co_await exact::http::post("${apiOrigin}/notes").body(title).send();
+    co_return Added{ static_cast<double>(reply.status), std::string(reply.text()) };
+  }
+
+  exact::Task<std::string> crash() {
+    abort();
+  }
+};
+
+EXACT_EXPORT(Notes, greeting, addNote, crash);
+`;
+}
+
+test('app.cpp works on the web in dev, release, coexistence with app.ts, and live edit/error recovery', async () => {
+  await runLanguageWebLifecycle(
+    'app.cpp',
+    notesAppCpp,
+    '#include "exact_types.hpp"\nstruct Notes { exact::Task<std::string> greeting() { co_return missing; } };\nEXACT_EXPORT(Notes, greeting, addNote, crash);\n',
+    'compile app.cpp',
+    false,
+  );
+}, 120000);
+
 test('dropped calls cancel in-flight requests and several calls wait without blocking each other in Chrome', async () => {
   const work = mkdtempSync(join(tmpdir(), 'exact-app-code-web-conc-'));
   const app = join(work, 'app');

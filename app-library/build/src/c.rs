@@ -404,7 +404,7 @@ fn normalize_lexical(path: &Path) -> PathBuf {
     out
 }
 
-fn collect_c_deps(record: &str, base: &Path) -> Vec<PathBuf> {
+pub(crate) fn collect_c_deps(record: &str, base: &Path) -> Vec<PathBuf> {
     let mut watched = BTreeSet::new();
     for dep in depends(record) {
         let resolved = normalize_lexical(&if dep.is_absolute() {

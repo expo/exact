@@ -71,7 +71,11 @@ pub fn c_headers(app: &Path, target: &str, minimum: &str) -> Vec<PathBuf> {
     let Ok(apple) = apple_target(target) else {
         return Vec::new();
     };
-    exact_library_build::c_headers(app, &root(), target, &[(apple.min_env, minimum)])
+    let root = root();
+    let env = [(apple.min_env, minimum)];
+    let mut out = exact_library_build::c_headers(app, &root, target, &env);
+    out.extend(exact_library_build::cpp_headers(app, &root, target, &env));
+    out
 }
 
 pub fn c_headers_ios(app: &Path) -> Vec<PathBuf> {

@@ -144,7 +144,7 @@ fn every_named_host_test_exists_and_works_cells_are_covered() {
             if matches!(cell.status, capabilities::CellStatus::Works) {
                 let covered_by_suite = cap.suite
                     && cell.host.suite_runner().is_some()
-                    && matches!(cell.language, "ts" | "rust" | "c");
+                    && matches!(cell.language, "ts" | "rust" | "c" | "cpp");
                 if !covered_by_suite && cell.tests.is_empty() {
                     missing.push(format!(
                         "{}.{}.{}: `works` cell names no test and is not run by the suite",

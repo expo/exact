@@ -8,6 +8,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef struct {
     const uint8_t *data;
     size_t length;
@@ -106,5 +110,9 @@ enum {
     EXACT_RECORD = 7 /* u32 count, values */
 };
 /* END GENERATED */
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

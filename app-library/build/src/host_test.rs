@@ -2,7 +2,7 @@
 //! using the same shared work folder as `exact check` (LLP 1279.000 D6).
 
 use crate::{
-    c, cargo_toml, check_work_dir, code_config, codegen, direct, fingerprint, host_target,
+    c, cargo_toml, check_work_dir, code_config, codegen, cpp, direct, fingerprint, host_target,
     lock_work, ContractPlans, CrateType, Host, Language, Package,
 };
 use std::{
@@ -66,6 +66,12 @@ pub fn build_host_libraries(
                     "app.c requires compiled Contract plans for exact_types.h.".to_owned()
                 })?;
                 Some(c::c_types_source(&app_canon, plans)?)
+            }
+            Language::Cpp => {
+                let plans = plans.ok_or_else(|| {
+                    "app.cpp requires compiled Contract plans for exact_types.hpp.".to_owned()
+                })?;
+                Some(cpp::cpp_types_source(&app_canon, plans)?)
             }
             _ => None,
         };
@@ -199,17 +205,31 @@ fn compute_stamp(
     } else if lang == Language::C {
         let cfg = code_config::load(app, "c", target)?;
         content.extend(cfg.watch);
+    } else if lang == Language::Cpp {
+        let cfg = code_config::load(app, "cpp", target)?;
+        content.extend(cfg.watch);
     }
     let mut meta: Vec<PathBuf> = deps.to_vec();
     let abi_h = root.join("app-library/abi/include/exact_library.h");
     if abi_h.is_file() {
         meta.push(abi_h);
     }
-    if lang == Language::C {
+    if matches!(lang, Language::C | Language::Cpp) {
         for hdr in [
             "app-library/c/exact_app.h",
             "app-library/c/exact_slab.h",
             "app-library/c/exact_json.h",
+        ] {
+            let p = root.join(hdr);
+            if p.is_file() {
+                meta.push(p);
+            }
+        }
+    }
+    if lang == Language::Cpp {
+        for hdr in [
+            "app-library/cpp/exact_app.hpp",
+            "app-library/cpp/exact_wasm_std.hpp",
         ] {
             let p = root.join(hdr);
             if p.is_file() {

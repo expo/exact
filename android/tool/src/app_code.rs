@@ -242,7 +242,9 @@ pub fn c_headers(app: &Path, target: Option<&str>, api_level: u32) -> Vec<PathBu
         .filter(|p| p.is_file())
         .and_then(|p| p.to_str().map(|s| (format!("CC_{lower}"), s.to_owned())));
     let env: Vec<_> = cc.iter().map(|(k, v)| (&k[..], &v[..])).collect();
-    exact_library_build::c_headers(app, &root, target, &env)
+    let mut out = exact_library_build::c_headers(app, &root, target, &env);
+    out.extend(exact_library_build::cpp_headers(app, &root, target, &env));
+    out
 }
 
 /// Compiles app code into a stripped shared library at `out_so` exporting only
@@ -305,9 +307,17 @@ pub fn build(
     let mut tools = Vec::new();
     if let Some(ar) = &ar {
         let text = |path: &Path| path.to_str().map(str::to_owned).ok_or("non-UTF-8 NDK path");
+        let cxx = clang.with_file_name(
+            clang
+                .file_name()
+                .and_then(|s| s.to_str())
+                .map(|s| format!("{s}++"))
+                .unwrap_or_else(|| "clang++".to_owned()),
+        );
         tools = vec![
             (format!("CARGO_TARGET_{upper}_LINKER"), text(&clang)?),
             (format!("CC_{lower}"), text(&clang)?),
+            (format!("CXX_{lower}"), text(&cxx)?),
             (format!("AR_{lower}"), text(ar)?),
         ];
     }
@@ -670,5 +680,56 @@ EXACT_EXPORT(App, greeting);
         let mut names2: Vec<_> = crate::verify::export_names(&stdout2).collect();
         names2.sort_unstable();
         assert_eq!(names2, [EXPORT]);
+    }
+
+    #[test]
+    fn builds_app_cpp_shared_library_for_android_exporting_only_exact_app_libraries() {
+        let Ok(bin) = ndk_bin() else {
+            return;
+        };
+        let nm = bin.join("llvm-nm");
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("app.json"),
+            r#"{"app":{"id":"dev.exact.cpp","name":"Cpp"},"grants":["net.fetch http://127.0.0.1:4799"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app.contract"),
+            "component App:\n  resource g = greeting() as shape string\n  view:\n    text g\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app.cpp"),
+            r#"#include "exact_types.hpp"
+struct App {
+    exact::Task<std::string> greeting() { co_return std::string("cpp-ok"); }
+};
+EXACT_EXPORT(App, greeting);
+"#,
+        )
+        .unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let out_so = work.path().join("libexact_app_code.so");
+        build(
+            dir.path(),
+            work.path(),
+            "aarch64-linux-android",
+            26,
+            true,
+            &out_so,
+        )
+        .unwrap();
+        assert!(out_so.is_file());
+        let out = Command::new(&nm)
+            .args(["--dynamic", "--defined-only", "--format=posix"])
+            .arg(&out_so)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let mut names: Vec<_> = crate::verify::export_names(&stdout).collect();
+        names.sort_unstable();
+        assert_eq!(names, [EXPORT]);
     }
 }

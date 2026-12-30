@@ -239,6 +239,13 @@ file = "app.c"
 compiled = true
 
 [[language]]
+id = "cpp"
+variant = "Cpp"
+label = "C++"
+file = "app.cpp"
+compiled = true
+
+[[language]]
 id = "swift"
 variant = "Swift"
 label = "Swift"
@@ -320,6 +327,15 @@ web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.c w
 linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.c is in progress on the desktop lane." }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.c is in progress on the desktop lane." }
 
+[capability.cells.cpp]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_cpp_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.cpp works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.cpp is in progress on the desktop lane." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.cpp is in progress on the desktop lane." }
+
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
 macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::releases_link_rust_c_and_swift_with_grants_hide_other_names_and_open_cleanly"] }
@@ -380,6 +396,15 @@ web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.c w
 linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.c is in progress on the desktop lane." }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.c is in progress on the desktop lane." }
 
+[capability.cells.cpp]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_cpp_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.cpp works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.cpp is in progress on the desktop lane." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.cpp is in progress on the desktop lane." }
+
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::many_calls_at_once_can_each_send_several_requests"] }
 macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::releases_link_rust_c_and_swift_with_grants_hide_other_names_and_open_cleanly"] }
@@ -435,6 +460,15 @@ android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.r
 web = { status = "works", tests = ["app-library/web/tests/carrier.test.mjs::a write waits for its reply and delays no other call"] }
 linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.c is in progress on the desktop lane." }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.c is in progress on the desktop lane." }
+
+[capability.cells.cpp]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_cpp_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.cpp works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.cpp is in progress on the desktop lane." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.cpp is in progress on the desktop lane." }
 
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::many_calls_at_once_can_each_send_several_requests"] }
@@ -504,6 +538,15 @@ web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.c w
 linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.c is in progress on the desktop lane." }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.c is in progress on the desktop lane." }
 
+[capability.cells.cpp]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_cpp_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.cpp works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.cpp is in progress on the desktop lane." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.cpp is in progress on the desktop lane." }
+
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_dropped_call_sends_no_more_of_its_requests"] }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_dropped_call_sends_no_more_of_its_requests"] }
@@ -563,6 +606,15 @@ android = { status = "works", tests = ["android/tool/src/app_code.rs::check_andr
 web = { status = "works", tests = ["web/src/app_data_direct_tests.rs::web_direct_functions_run_survive_memory_grow_and_refuse_mismatched_wasm_on_open"] }
 linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.c direct functions is in progress on the desktop lane." }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.c direct functions is in progress on the desktop lane." }
+
+[capability.cells.cpp]
+hostless = { status = "works", tests = ["app-library/build/src/typed_cpp_tests.rs::cpp_table_builder_matches_golden_bytes_json_paths_and_exception_barrier", "app-library/build/src/typed_cpp_tests.rs::cpp_check_catches_signature_errors_and_code_cpp_compiles_siblings_archives_and_flags"] }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_cpp_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["cli/tests/app_code_suite.rs::cpp_guide_example_and_mixed_rust_cpp_ts_pass_hostless_and_web"] }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.cpp direct functions is in progress on the desktop lane." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.cpp direct functions is in progress on the desktop lane." }
 
 [capability.cells.swift]
 hostless = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
@@ -627,6 +679,15 @@ android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.r
 web = { status = "works", tests = ["app-library/web/tests/carrier.test.mjs::a source answers from a kept table through exact.read"] }
 linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.c is in progress on the desktop lane." }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.c is in progress on the desktop lane." }
+
+[capability.cells.cpp]
+hostless = { status = "works", tests = ["app-library/build/src/typed_cpp_tests.rs::cpp_table_builder_matches_golden_bytes_json_paths_and_exception_barrier"] }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_cpp_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["cli/tests/app_code_suite.rs::cpp_guide_example_and_mixed_rust_cpp_ts_pass_hostless_and_web"] }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.cpp is in progress on the desktop lane." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.cpp is in progress on the desktop lane." }
 
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::read_range_slices_in_place_on_swift"] }

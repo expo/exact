@@ -651,8 +651,8 @@ static inline bool exact_json_r_f64(
         }
         while (r->pos < r->len && r->data[r->pos] >= '0' && r->data[r->pos] <= '9') r->pos++;
     }
-    size_t n = r->pos - start;
 #ifndef __wasm__
+    size_t n = r->pos - start;
     char stack_buf[128];
     char *lex = n < sizeof(stack_buf) ? stack_buf : (char *)malloc(n + 1u);
     if (!lex) return false;

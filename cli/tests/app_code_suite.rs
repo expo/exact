@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SUITE_LANGUAGES: &[&str] = &["ts", "rust", "c"];
+const SUITE_LANGUAGES: &[&str] = &["ts", "rust", "c", "cpp"];
 const SHARED_FILES: &[&str] = &["app.json", "app.contract", "app.test.contract"];
 
 fn repo_root() -> PathBuf {
@@ -263,9 +263,12 @@ fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
         }
     }
 
+    let expected_works = 4 + (SUITE_LANGUAGES.len() - 1) * 8;
     assert_eq!(
-        works_ran, 20,
-        "expected 20 passing works cells across 4 rows x 3 langs x 2 hosts"
+        works_ran,
+        expected_works,
+        "expected {expected_works} passing works cells across 4 rows x {} langs x 2 hosts",
+        SUITE_LANGUAGES.len()
     );
     assert_eq!(
         gaps_checked, 4,
@@ -304,6 +307,12 @@ fn seeded_mistakes_fail_each_suite_row() {
             "c",
             "exact_http_spawn(exact_call_runtime(call), &req, on_bg, NULL, app);",
             "exact_http_send(call, &req, on_bg, app);",
+        ),
+        (
+            "concurrent",
+            "cpp",
+            "exact::spawn(run_bg(&bg));",
+            "// exact::spawn(run_bg(&bg));",
         ),
         ("http", "rust", "X-Client", "X-Wrong"),
         (
@@ -1157,4 +1166,222 @@ EXACT_EXPORT_APP(App, NULL, app_close, trips, summarize, addTrip);
     assert_all_tests_passed(&guide_hostless, "C guide example hostless");
     let guide_web = exact(&["test", "web"], guide.path());
     assert_all_tests_passed(&guide_web, "C guide example web");
+}
+
+#[test]
+#[ignore = "compiles app.cpp and app.rs for hostless and Chrome exact test"]
+fn cpp_guide_example_and_mixed_rust_cpp_ts_pass_hostless_and_web() {
+    // 1. Checked example from `docs/site/pages/cpp.md` (Trips app with coroutines + Table + error).
+    let guide = tempfile::tempdir().unwrap();
+    fs::write(
+        guide.path().join("app.json"),
+        r#"{"name":"Trips","app":{"id":"com.example.trips","name":"Trips"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        guide.path().join("app.contract"),
+        r#"type Trip = {
+  name: string,
+  km: number,
+  minutes: number,
+}
+
+type Summary = {
+  count: number,
+  km: number,
+  fastest: string,
+}
+
+type Saved = {
+  name: string,
+}
+
+component App:
+  state least = 0
+  state draft = ""
+  resource trips = trips() as shape Trip[] else empty()
+  resource summary = summarize(trips, least) as shape Summary
+  mutation saved as shape Saved refreshes trips
+  derive saveCode = match failure(saved) { case some(f) => f.code, case none => "" }
+  action edit(v: string):
+    draft = v
+  action save:
+    send saved = addTrip(draft, 12)
+  action onlyLong:
+    least = 10
+  view:
+    column gap=8 padding=16:
+      text `Trips: ${summary.count}, ${summary.km} km, fastest: ${summary.fastest}` testId="summary"
+      button "Only long trips" press=onlyLong testId="long"
+      input value=draft input=edit aria-label="Name" placeholder="Name" testId="draft"
+      button "Add 12 km" press=save testId="save"
+      if saveCode != "":
+        text `Not saved: ${saveCode}` role="status" testId="save-code"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        guide.path().join("app.cpp"),
+        r#"#include "exact_types.hpp"
+
+struct App {
+    std::vector<Trip> added;
+
+    exact::Task<std::vector<Trip>> trips() {
+        std::vector<Trip> list = {
+            Trip{ "Harbor", 4.0, 14.0 },
+            Trip{ "Forest", 18.0, 52.0 },
+        };
+        for (const auto &t : added) list.push_back(t);
+        co_return list;
+    }
+
+    exact::Task<Summary> summarize(exact::Table<Trip> trips, double least) {
+        co_return trips.rows([least](exact::Rows<Trip> rows) {
+            Summary out{ 0.0, 0.0, "none" };
+            double best = 0.0;
+            for (auto trip : rows) {
+                if (trip.km() < least) continue;
+                out.count += 1.0;
+                out.km += trip.km();
+                double speed = trip.km() / trip.minutes();
+                if (speed > best) {
+                    best = speed;
+                    out.fastest = std::string(trip.name());
+                }
+            }
+            return out;
+        });
+    }
+
+    exact::Task<Saved> addTrip(std::string name, double km) {
+        std::string clean = exact::detail::trim_copy(name);
+        if (clean.empty()) {
+            co_return exact::Error::code("E_EMPTY", "A name is required");
+        }
+        added.push_back(Trip{ clean, km, 30.0 });
+        co_return Saved{ clean };
+    }
+};
+
+EXACT_EXPORT(App, trips, summarize, addTrip);
+"#,
+    )
+    .unwrap();
+    fs::write(
+        guide.path().join("app.test.contract"),
+        r#"test "Adds a trip and refuses an empty name":
+  expect text "summary" == "Trips: 2, 22 km, fastest: Forest"
+  tap "save"
+  expect text "save-code" == "Not saved: E_EMPTY"
+  type "draft" "Coast"
+  tap "save"
+  expect text "summary" == "Trips: 3, 34 km, fastest: Coast"
+"#,
+    )
+    .unwrap();
+
+    let guide_hostless = exact(&["test"], guide.path());
+    assert_all_tests_passed(&guide_hostless, "C++ guide example hostless");
+    let guide_web = exact(&["test", "web"], guide.path());
+    assert_all_tests_passed(&guide_web, "C++ guide example web");
+
+    // 2. Mixed app.rs + app.cpp + app.ts with disjoint sources and shared table direct calls.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.mixed.cpp","name":"MixedCpp"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.contract"),
+        r#"type Order = { price: number, quantity: number }
+type Total = { amount: number, orders: number }
+
+component App:
+  resource r = fromRust() as shape string
+  resource c = fromCpp() as shape string
+  resource s = combined(10) as shape string
+  view:
+    column:
+      text r testId="rust"
+      text c testId="cpp"
+      text s testId="summary"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.rs"),
+        r#"use exact_app::{Error, Rows};
+use exact_types::Order;
+
+#[derive(Default)]
+struct RustPart;
+exact_app::export!(RustPart: fromRust; rustCount);
+impl RustPart {
+    async fn from_rust(&self) -> Result<String, Error> { Ok("rust-ok".into()) }
+}
+fn rustCount(orders: Rows<'_, Order>) -> f64 { orders.len() as f64 }
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.cpp"),
+        r#"#include "exact_types.hpp"
+
+struct CppPart {
+    exact::Task<std::string> fromCpp() {
+        co_return std::string("cpp-ok");
+    }
+};
+
+static Total cppTotal(exact::Rows<Order> orders, double least) {
+    Total t{ 0.0, 0.0 };
+    for (auto o : orders) {
+        if (o.price() >= least) {
+            t.amount += o.price() * o.quantity();
+            t.orders += 1.0;
+        }
+    }
+    return t;
+}
+
+EXACT_EXPORT(CppPart, fromCpp);
+EXACT_EXPORT_DIRECT(cppTotal);
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.ts"),
+        r#"import { rustCount, cppTotal } from "exact:app";
+import { table } from "exact:table";
+
+const orders = table.Order([
+  { price: 4, quantity: 10 },
+  { price: 12.5, quantity: 2 },
+  { price: 30, quantity: 1 },
+]);
+
+export function combined(least: number): string {
+  const n = rustCount(orders);
+  const t = cppTotal(orders, least);
+  return `${n}:${t.orders}:${t.amount}`;
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.test.contract"),
+        r#"test "mixed Rust + C++ + TS sources and shared table direct calls":
+  expect text "rust" == "rust-ok"
+  expect text "cpp" == "cpp-ok"
+  expect text "summary" == "3:2:55"
+"#,
+    )
+    .unwrap();
+
+    let hostless = exact(&["test"], dir.path());
+    assert_all_tests_passed(&hostless, "mixed Rust+C+++TS hostless");
+    let web = exact(&["test", "web"], dir.path());
+    assert_all_tests_passed(&web, "mixed Rust+C+++TS web");
 }

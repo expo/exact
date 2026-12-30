@@ -40,7 +40,12 @@ typedef struct { double *items; size_t len; } exact_f64_list;
 typedef struct { bool *items; size_t len; } exact_bool_list;
 typedef struct { exact_str *items; size_t len; } exact_str_list;
 
-#define exact_str_lit(LIT) ((exact_str){ (LIT), sizeof(LIT) - 1u })
+static inline exact_str exact_str_make_(const char *s, size_t n) {
+    exact_str r = { s, n };
+    return r;
+}
+
+#define exact_str_lit(LIT) exact_str_make_((LIT), sizeof(LIT) - 1u)
 
 static inline exact_str exact_str_from_cstr(const char *s) {
     exact_str r = { s ? s : "", s ? strlen(s) : 0u };
@@ -126,7 +131,7 @@ static inline bool exact_val_w_f64(exact_buf *w, double v) {
     return exact_val_w_u8(w, EXACT_NUMBER) && exact_buf_append(w, &v, 8u);
 }
 static inline bool exact_val_w_bool(exact_buf *w, bool v) {
-    uint8_t pair[2] = { EXACT_BOOL, v ? 1u : 0u };
+    uint8_t pair[2] = { EXACT_BOOL, (uint8_t)(v ? 1u : 0u) };
     return exact_buf_append(w, pair, 2u);
 }
 static inline bool exact_val_w_str(exact_buf *w, exact_str s) {

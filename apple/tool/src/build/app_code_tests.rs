@@ -718,3 +718,60 @@ EXACT_EXPORT(CPart, addNote);
     let ios_bundle = ios.compile_bundle().unwrap();
     assert!(ios_bundle.library.is_file());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn app_cpp_links_and_bundles_on_macos_and_ios() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("app.contract"), APP_CONTRACT).unwrap();
+    fs::write(
+        dir.path().join("app.cpp"),
+        r#"#include "exact_types.hpp"
+struct CppApp {
+    exact::Task<std::string> notes() { co_return std::string("from-cpp"); }
+    exact::Task<std::string> addNote() { co_return std::string("added-cpp"); }
+};
+EXACT_EXPORT(CppApp, notes, addNote);
+"#,
+    )
+    .unwrap();
+
+    let manifest = serde_json::json!({"grants": ["net.fetch http://127.0.0.1:4799"]});
+    let work = tempfile::tempdir().unwrap();
+    let mac_target = format!("{}-apple-darwin", std::env::consts::ARCH);
+    let mac = Build {
+        app: dir.path(),
+        manifest: &manifest,
+        work: work.path().join("mac"),
+        target: &mac_target,
+        minimum: "14.0",
+        plan: None,
+    };
+    let (objs, flags) = mac.objects_with_flags(true).unwrap();
+    assert_eq!(objs.len(), 2, "entry.o + cpp.o: {objs:?}");
+    assert!(
+        flags.iter().any(|f| f == "-lc++"),
+        "missing -lc++: {flags:?}"
+    );
+    let dylib = mac.compile_bundle().unwrap();
+    let exported = crate::run(
+        "xcrun",
+        &strings(&["nm", "-gUj", &dylib.library.display().to_string()]),
+    )
+    .unwrap();
+    assert_eq!(
+        exported.lines().collect::<Vec<_>>(),
+        ["_exact_app_libraries"]
+    );
+
+    let ios = Build {
+        app: dir.path(),
+        manifest: &manifest,
+        work: work.path().join("ios"),
+        target: "aarch64-apple-ios-sim",
+        minimum: "16.0",
+        plan: None,
+    };
+    let ios_bundle = ios.compile_bundle().unwrap();
+    assert!(ios_bundle.library.is_file());
+}

@@ -14,21 +14,31 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+#define EXACT_NORETURN_ [[noreturn]]
+#define EXACT_EXTERN_C_ extern "C"
+#define EXACT_EXTERN_C_DECL_ extern "C"
+#else
+#define EXACT_NORETURN_ _Noreturn
+#define EXACT_EXTERN_C_
+#define EXACT_EXTERN_C_DECL_ extern
+#endif
+
 #ifdef __wasm__
-__attribute__((import_module("exact"), import_name("read")))
-extern int32_t exact_wasm_read(uint64_t handle, size_t from, size_t length, uint8_t *into);
+EXACT_EXTERN_C_DECL_ __attribute__((import_module("exact"), import_name("read")))
+int32_t exact_wasm_read(uint64_t handle, size_t from, size_t length, uint8_t *into);
 
-__attribute__((import_module("exact"), import_name("wake")))
-extern void exact_wasm_wake(uint64_t opening);
+EXACT_EXTERN_C_DECL_ __attribute__((import_module("exact"), import_name("wake")))
+void exact_wasm_wake(uint64_t opening);
 
-static void exact_wasm_wake_trampoline_(void *context, uint64_t opening) {
+static inline void exact_wasm_wake_trampoline_(void *context, uint64_t opening) {
     (void)context;
     exact_wasm_wake(opening);
 }
 
-static _Noreturn void abort(void) { __builtin_trap(); }
+EXACT_NORETURN_ static inline void abort(void) { __builtin_trap(); }
 
-__attribute__((weak, no_builtin("memcpy")))
+EXACT_EXTERN_C_ __attribute__((weak, no_builtin("memcpy")))
 void *memcpy(void *dst, const void *src, size_t n) {
     uint8_t *d = (uint8_t *)dst;
     const uint8_t *s = (const uint8_t *)src;
@@ -36,7 +46,7 @@ void *memcpy(void *dst, const void *src, size_t n) {
     return dst;
 }
 
-__attribute__((weak, no_builtin("memmove")))
+EXACT_EXTERN_C_ __attribute__((weak, no_builtin("memmove")))
 void *memmove(void *dst, const void *src, size_t n) {
     uint8_t *d = (uint8_t *)dst;
     const uint8_t *s = (const uint8_t *)src;
@@ -48,15 +58,15 @@ void *memmove(void *dst, const void *src, size_t n) {
     return dst;
 }
 
-__attribute__((weak, no_builtin("memset")))
+EXACT_EXTERN_C_ __attribute__((weak, no_builtin("memset")))
 void *memset(void *dst, int c, size_t n) {
     uint8_t *d = (uint8_t *)dst;
     for (size_t i = 0; i < n; i++) d[i] = (uint8_t)c;
     return dst;
 }
 
-__attribute__((no_builtin("memcmp")))
-static int memcmp(const void *a, const void *b, size_t n) {
+EXACT_EXTERN_C_ __attribute__((weak, no_builtin("memcmp")))
+int memcmp(const void *a, const void *b, size_t n) {
     const uint8_t *p = (const uint8_t *)a, *q = (const uint8_t *)b;
     for (size_t i = 0; i < n; i++) {
         if (p[i] != q[i]) return (int)p[i] - (int)q[i];
@@ -64,13 +74,14 @@ static int memcmp(const void *a, const void *b, size_t n) {
     return 0;
 }
 
-static size_t strlen(const char *s) {
+EXACT_EXTERN_C_ __attribute__((weak, no_builtin("strlen")))
+size_t strlen(const char *s) {
     size_t n = 0;
     while (s[n]) n++;
     return n;
 }
 
-extern unsigned char __heap_base;
+EXACT_EXTERN_C_DECL_ unsigned char __heap_base;
 
 typedef struct exact_wasm_block_ {
     size_t size;
@@ -82,7 +93,7 @@ typedef struct exact_wasm_block_ {
 static uintptr_t exact_wasm_brk_;
 static exact_wasm_block_t_ *exact_wasm_free_;
 
-static void *malloc(size_t n) {
+static inline void *malloc(size_t n) {
     if (n > (1u << 30)) return NULL;
     size_t aligned = n ? ((n + 15u) & ~(size_t)15u) : 16u;
     for (exact_wasm_block_t_ **prev = &exact_wasm_free_; *prev; prev = &(*prev)->next) {
@@ -121,7 +132,7 @@ static void *malloc(size_t n) {
     return b + 1;
 }
 
-static void free(void *p) {
+static inline void free(void *p) {
     if (!p) return;
     exact_wasm_block_t_ *b = ((exact_wasm_block_t_ *)p) - 1;
     if (b->free) abort();
@@ -144,7 +155,7 @@ static void free(void *p) {
     }
 }
 
-static void *calloc(size_t count, size_t size) {
+static inline void *calloc(size_t count, size_t size) {
     if (count && size > SIZE_MAX / count) return NULL;
     size_t total = count * size;
     void *p = malloc(total);
@@ -152,7 +163,7 @@ static void *calloc(size_t count, size_t size) {
     return p;
 }
 
-static void *realloc(void *p, size_t size) {
+static inline void *realloc(void *p, size_t size) {
     if (!p) return malloc(size);
     if (!size) {
         free(p);
@@ -234,7 +245,7 @@ typedef void (*exact_drop_cb)(void *userdata);
 
 typedef struct exact_arena_node_ {
     struct exact_arena_node_ *next;
-    uint8_t data[];
+    uint64_t align_;
 } exact_arena_node_;
 
 typedef struct exact_drop_hook_ {
@@ -347,7 +358,7 @@ static inline void *exact_arena_alloc(exact_runtime *rt, size_t n) {
     if (!node) abort();
     node->next = rt->arena;
     rt->arena = node;
-    return node->data;
+    return (void *)(node + 1);
 }
 
 static inline void exact_arena_clear_(exact_runtime *rt) {
@@ -1257,13 +1268,13 @@ static inline void exact_app_encode_exports_all_(
 
 /* --- Internal entry emission macro used by generated `exact_types.h` --- */
 #ifdef __wasm__
-#define EXACT_EMIT_LIBRARY_C_(OPEN_FN, TURN_FN, RELEASE_FN, CLOSE_FN, SRCS, NSRCS, FNNAMES, FNDIGESTS, FNPTRS, NFNS) \
+#define EXACT_EMIT_LIBRARY_NAMED_(SYM, OPEN_FN, TURN_FN, RELEASE_FN, CLOSE_FN, SRCS, NSRCS, FNNAMES, FNDIGESTS, FNPTRS, NFNS) \
     static exact_library exact_app_library_ = {                                                   \
         EXACT_LIBRARY_VERSION, sizeof(exact_library), {NULL, 0}, NULL, 0,                         \
         (OPEN_FN), (TURN_FN), (RELEASE_FN), (CLOSE_FN)};                                          \
     static uint8_t *exact_app_reserve_buf_;                                                       \
     static size_t exact_app_reserve_cap_;                                                         \
-    __attribute__((export_name("exact_library")))                                                 \
+    EXACT_EXTERN_C_ __attribute__((export_name("exact_library")))                                 \
     const exact_library *exact_wasm_library(void) {                                               \
         if (!exact_app_library_.exports.data) {                                                   \
             exact_app_encode_exports_all_(                                                        \
@@ -1271,7 +1282,7 @@ static inline void exact_app_encode_exports_all_(
         }                                                                                         \
         return &exact_app_library_;                                                               \
     }                                                                                             \
-    __attribute__((export_name("exact_reserve")))                                                 \
+    EXACT_EXTERN_C_ __attribute__((export_name("exact_reserve")))                                 \
     void *exact_wasm_reserve(size_t length) {                                                     \
         size_t need = length ? length : 16u;                                                      \
         if (need > exact_app_reserve_cap_) {                                                      \
@@ -1282,32 +1293,32 @@ static inline void exact_app_encode_exports_all_(
         }                                                                                         \
         return exact_app_reserve_buf_;                                                            \
     }                                                                                             \
-    __attribute__((export_name("exact_alloc")))                                                   \
+    EXACT_EXTERN_C_ __attribute__((export_name("exact_alloc")))                                   \
     void *exact_wasm_alloc(size_t length) {                                                       \
         return malloc(length ? length : 8u);                                                      \
     }                                                                                             \
-    __attribute__((export_name("exact_free")))                                                    \
+    EXACT_EXTERN_C_ __attribute__((export_name("exact_free")))                                    \
     void exact_wasm_free(void *ptr, size_t length) {                                              \
         (void)length;                                                                             \
         free(ptr);                                                                                \
     }                                                                                             \
-    __attribute__((export_name("exact_open")))                                                    \
+    EXACT_EXTERN_C_ __attribute__((export_name("exact_open")))                                    \
     void *exact_wasm_open(const exact_host *host) {                                               \
         if (!host) return (OPEN_FN)(NULL);                                                        \
         exact_host bridged = {host->opening, host->context, exact_wasm_wake_trampoline_};         \
         return (OPEN_FN)(&bridged);                                                               \
     }                                                                                             \
-    __attribute__((export_name("exact_turn")))                                                    \
+    EXACT_EXTERN_C_ __attribute__((export_name("exact_turn")))                                    \
     int32_t exact_wasm_turn(void *app, const exact_batch *events, exact_batch *work) {            \
         return (TURN_FN)(app, events, work);                                                      \
     }                                                                                             \
-    __attribute__((export_name("exact_release")))                                                 \
+    EXACT_EXTERN_C_ __attribute__((export_name("exact_release")))                                 \
     void exact_wasm_release(void *app) { (RELEASE_FN)(app); }                                     \
-    __attribute__((export_name("exact_close")))                                                   \
+    EXACT_EXTERN_C_ __attribute__((export_name("exact_close")))                                   \
     void exact_wasm_close(void *app) { (CLOSE_FN)(app); }                                         \
     extern int exact_app_export_end_(void)
 #else
-#define EXACT_EMIT_LIBRARY_C_(OPEN_FN, TURN_FN, RELEASE_FN, CLOSE_FN, SRCS, NSRCS, FNNAMES, FNDIGESTS, FNPTRS, NFNS) \
+#define EXACT_EMIT_LIBRARY_NAMED_(SYM, OPEN_FN, TURN_FN, RELEASE_FN, CLOSE_FN, SRCS, NSRCS, FNNAMES, FNDIGESTS, FNPTRS, NFNS) \
     static exact_library exact_app_library_ = {                                                   \
         EXACT_LIBRARY_VERSION, sizeof(exact_library), {NULL, 0}, NULL, 0,                         \
         (OPEN_FN), (TURN_FN), (RELEASE_FN), (CLOSE_FN)};                                          \
@@ -1315,7 +1326,7 @@ static inline void exact_app_encode_exports_all_(
         exact_app_encode_exports_all_(                                                            \
             &exact_app_library_, (SRCS), (NSRCS), (FNNAMES), (FNDIGESTS), (FNPTRS), (NFNS));      \
     }                                                                                             \
-    const exact_library *exact_library_c(const exact_platform *platform) {                        \
+    EXACT_EXTERN_C_ __attribute__((visibility("default"))) const exact_library *SYM(const exact_platform *platform) { \
         (void)platform;                                                                           \
         static pthread_once_t once = PTHREAD_ONCE_INIT;                                           \
         pthread_once(&once, exact_app_init_);                                                     \
@@ -1323,5 +1334,8 @@ static inline void exact_app_encode_exports_all_(
     }                                                                                             \
     extern int exact_app_export_end_(void)
 #endif
+
+#define EXACT_EMIT_LIBRARY_C_(OPEN_FN, TURN_FN, RELEASE_FN, CLOSE_FN, SRCS, NSRCS, FNNAMES, FNDIGESTS, FNPTRS, NFNS) \
+    EXACT_EMIT_LIBRARY_NAMED_(exact_library_c, OPEN_FN, TURN_FN, RELEASE_FN, CLOSE_FN, SRCS, NSRCS, FNNAMES, FNDIGESTS, FNPTRS, NFNS)
 
 #endif
