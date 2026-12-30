@@ -13,6 +13,7 @@ import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 import {literalSource} from './admission-fixtures.mjs';
 import {countDoors, pressModule, publicationCLI, seedPress} from './literal-browser.mjs';
 import {contract, countBookkeeping, sized} from './loader-law.mjs';
+import {registerGuide} from './server-driven-guide.mjs';
 import {registerSharedUrls} from './shared-urls.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
@@ -24,9 +25,10 @@ const engines = {
 };
 let work, site, publisher;
 
-function publishSite(name, text, record = false, relativeOut = false, deferred = true, settings = {}) {
+function publishSite(name, text, record = false, relativeOut = false, deferred = true, settings = {}, assets = {}) {
   const app = join(work, name);
-  mkdirSync(app);
+  mkdirSync(join(app, 'assets'), {recursive: true});
+  for (const [file, text] of Object.entries(assets)) writeFileSync(join(app, 'assets', file), text);
   writeFileSync(join(app, 'app.contract'), text);
   const manifest = JSON.parse(readFileSync(join(fixture, 'app.json')));
   writeFileSync(join(app, 'app.json'), JSON.stringify({...manifest, ...settings}));
@@ -59,6 +61,7 @@ beforeAll(async () => {
 afterAll(() => { if (work) rmSync(work, {force: true, recursive: true}); });
 
 registerSharedUrls(engines, publishSite, follow);
+registerGuide();
 
 test('the static publication host sends the recorded policy on every cold route', () => withPublicationHost(site.out, async origin => {
   let browser;
@@ -1180,19 +1183,50 @@ for (const [name, [source, settings]] of Object.entries(views)) {
   }
 }
 
+for (const engine of ['chromium', 'firefox']) {
+  test(`${engine} runs scripts of the app beside a server-driven view under the recorded policy`, async () => {
+    const head = [
+      {script: {src: 'assets/early.js'}},
+      {script: {src: 'assets/late.mjs', type: 'module'}},
+    ];
+    const {out} = publishSite('views-head-' + engine, singleView, true, false, null, {host: {web: {head}}}, {
+      'early.js': 'window.early = true',
+      'late.mjs': 'import {mountRemoteSurface} from "exact-sdui/surface-host"; window.late = typeof mountRemoteSurface',
+    });
+    const browser = await suiteBrowser(engine, engines[engine]);
+    try {
+      await withPublicationHost(out, async origin => {
+        for (const [path, status] of [['', 200], ['absent', 404]]) {
+          const page = await browser.newPage(), errors = [];
+          page.on('pageerror', error => errors.push(String(error)));
+          const response = await page.goto(origin + path);
+          assert.equal(response.status(), status);
+          assert.match(response.headers()['content-security-policy'], /; style-src 'self'/);
+          assert.deepEqual(await page.evaluate(() => [window.early, window.late]), [true, 'function'], path);
+          assert.deepEqual(errors, []);
+        }
+      });
+    } finally {
+      await browser.close();
+    }
+  }, 60000);
+}
+
 test('the static host refuses a defective policy of a server-driven view', () => {
   const {out} = publishSite('views-defects', singleView, true, false, null);
   const record = out + '.json', path = join(out, 'sdui-csp.json');
   const envelope = JSON.parse(readFileSync(record, 'utf8')), original = JSON.parse(readFileSync(path, 'utf8'));
   const artifact = envelope.artifacts.find(artifact => artifact.path.endsWith('/sdui-csp.json'));
-  const seed = change => {
-    const policies = {...original.policies};
-    change(policies);
-    const text = JSON.stringify({...original, policies});
+  const write = text => {
     artifact.revision = createHash('sha256').update(text).digest('hex');
     writeFileSync(path, text);
     writeFileSync(record, JSON.stringify(envelope));
     return staticPublication(out);
+  };
+  const seed = change => {
+    const policies = {...original.policies};
+    change(policies);
+    return write(JSON.stringify({...original, policies}));
   };
   seed(() => {});
   for (const [change, reason] of [
@@ -1202,4 +1236,5 @@ test('the static host refuses a defective policy of a server-driven view', () =>
     [policies => policies['index.html'] = policies['index.html'].replace("style-src 'self'", "$& 'unsafe-inline'"), /Invalid recorded policy/],
     [policies => policies['index.html'] = policies['index.html'].replace(';', " 'wasm-unsafe-eval';"), /Invalid recorded policy/],
   ]) assert.throws(() => seed(change), reason);
+  for (const text of ['{"policies": ', 'null', '{}']) assert.throws(() => write(text), /Malformed policies in sdui-csp\.json/);
 });

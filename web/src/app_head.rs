@@ -75,7 +75,7 @@ impl SiteHead {
 
     pub fn check_screens(&self) -> Result<(), String> {
         if self.needs_policy {
-            return Err("Remove scripts and stylesheets from host.web.head and remove host.web.csp for server-driven screens".into());
+            return Err("For server-driven screens, host.web.head takes scripts only as files, such as {\"script\": {\"src\": \"assets/setup.js\", \"defer\": true}}. Remove other scripts, styles and stylesheets, and host.web.csp".into());
         }
         Ok(())
     }
@@ -226,7 +226,16 @@ fn entry(
     if let Some(owner) = owner {
         return Err(format!("Exact writes this {tag}. Leave it to {owner}"));
     }
-    site.needs_policy |= matches!(tag, "script" | "style") || tag == "link" && has("stylesheet");
+    // The policy of a server-driven screen has `script-src 'self'`, which covers a local script.
+    let local = attrs
+        .get("src")
+        .and_then(Value::as_str)
+        .is_some_and(|src| super::local_asset(src).is_some());
+    site.needs_policy |= match tag {
+        "script" => !local,
+        "link" => has("stylesheet"),
+        _ => tag == "style",
+    };
     let text = values.get("text");
     if tag == "script" {
         if kind == "importmap" && (site.module || site.map.is_some() || attrs.contains_key("src")) {

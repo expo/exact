@@ -1193,18 +1193,6 @@ fn prepare_inner(
         &collected.head_sources,
     )
     .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the region boot"))?;
-    if uses_sdui {
-        let mut workers = plan.facts.modules.workers;
-        workers.own |= plan.facts.replies.reads() && manifest.get("web_source_worker").is_some();
-        sdui::publish::attach(
-            &document_files,
-            &mut files,
-            expr::dataset::has_custom_properties(&plan),
-            plan.facts.links_wasm() || plan.facts.replies.reads(),
-            workers,
-        )
-        .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
-    }
     if !census.edit_only && census.embed.is_none() {
         files.entry("404.html".into()).or_insert_with(|| {
             let mut page = projection::Page::default();
@@ -1221,6 +1209,21 @@ fn prepare_inner(
                 + output::DOCUMENT_END)
                 .into_bytes()
         });
+    }
+    if uses_sdui {
+        let mut workers = plan.facts.modules.workers;
+        workers.own |= plan.facts.replies.reads() && manifest.get("web_source_worker").is_some();
+        // A script of the app also runs in the default not-found page.
+        let not_found = String::from("404.html");
+        let scripted = collected.head_sources.active() && !document_files.contains(&not_found);
+        sdui::publish::attach(
+            document_files.iter().chain(scripted.then_some(&not_found)),
+            &mut files,
+            expr::dataset::has_custom_properties(&plan),
+            plan.facts.links_wasm() || plan.facts.replies.reads(),
+            workers,
+        )
+        .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
     }
     if census.agent_manifest && options.fragment.is_none() && !census.edit_only {
         agent_manifest::attach(&compiled, &mut files, &collected.fingerprints)?;
@@ -1318,7 +1321,7 @@ fn prepare_inner(
         })
         .transpose()?;
     let reader = plan.facts.replies.reads();
-    let head_policies = if collected.head_sources.active() && !census.edit_only {
+    let head_policies = if collected.head_sources.active() && !census.edit_only && !uses_sdui {
         let docs = document_files
             .iter()
             .filter(|file| {

@@ -580,6 +580,9 @@ fn web_head_manifest_rules_agree() {
         json!({"head":[{"style":{"text":"body{}"}}]}),
         json!({"head":[{"link":{"rel":"stylesheet","href":"https://example.com/site.css"}}]}),
         json!({"head":[{"script":{"type":"application/ld+json","text":{}}}]}),
+        json!({"head":[{"script":{"text":"start()"}}]}),
+        json!({"head":[{"script":{"src":"https://example.com/a.js"}}]}),
+        json!({"head":[{"script":{"type":"importmap","text":{"imports":{"lib":"/lib.js"}}}}]}),
         json!({"csp":{}}),
     ] {
         assert!(
@@ -589,5 +592,8 @@ fn web_head_manifest_rules_agree() {
             "{web}"
         );
     }
-    assert!(check_web(&json!({"head":[{"meta":{"name":"verification"}}]})).is_empty());
+    std::fs::create_dir(app.join("assets")).unwrap();
+    std::fs::write(app.join("assets/setup.js"), "").unwrap();
+    let head = json!([{"meta":{"name":"verification"}}, {"script":{"src":"assets/setup.js"}}]);
+    assert!(check_web(&json!({"head":head})).is_empty());
 }

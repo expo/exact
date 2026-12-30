@@ -16,7 +16,7 @@ use crate::sdui::{
     emit_module_js, CELL_GRAPH_MJS, CHART_MJS, DIAGRAM_MJS, HOST_CORE_MJS, MATH_MJS,
     SURFACE_HOST_MJS,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 fn surface(plan: &crate::plan::Plan, site: usize) -> Option<&'static str> {
     let tag =
@@ -262,8 +262,8 @@ fn inline_hashes<'a>(
 }
 
 /// Attach SDUI modules, the integrity map and the document policy.
-pub(crate) fn attach(
-    document_files: &BTreeSet<String>,
+pub(crate) fn attach<'a>(
+    document_files: impl IntoIterator<Item = &'a String>,
     files: &mut BTreeMap<String, Vec<u8>>,
     custom: bool,
     links_wasm: bool,
@@ -310,7 +310,9 @@ pub(crate) fn attach(
         let Some(head_close) = updated.find("</head>") else {
             continue;
         };
-        updated.insert_str(head_close, &scripts.html);
+        // A module script of the app can import the library only after the map.
+        let first = updated[..head_close].find("<script");
+        updated.insert_str(first.unwrap_or(head_close), &scripts.html);
 
         let style_hashes: Vec<_> = inline_hashes(&updated, "style", |_| true).collect();
         let mut script_hashes = vec![scripts.map_hash.clone()];
