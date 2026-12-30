@@ -655,7 +655,8 @@ fn inspect(
         admission.push(message.into(), message.into());
     }
     let checks = [
-        sharing::command_refusal(plan, !canvas.drawers.is_empty(), false),
+        sharing::command_refusal(plan, !canvas.drawers.is_empty(), false)
+            .or_else(|| classify::unlinked_template(plan)),
         classify::unlinked_list_strip(plan),
         classify::unlinked_list_placement(plan),
         classify::unlinked_list_pins(plan),

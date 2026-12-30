@@ -989,6 +989,10 @@ final class SessionView: UIView {
           s.firstIndex(of: upper).map { $0 > 0 && s[$0 - 1] === layer }
         }) != true
     else { return }
+    guard !wouldCycle(layer, under: parent) else {
+      NSLog("Refusing to mount a layer inside itself")
+      return
+    }
     parent.insertSublayer(layer, below: upper)
   }
   private func childPositions<T: AnyObject>(_ children: [T]) -> [ObjectIdentifier: Int] {
