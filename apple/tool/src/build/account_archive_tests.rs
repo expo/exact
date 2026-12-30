@@ -208,10 +208,13 @@ fn account_actor_archives_distinguish_source_lists() {
     )
     .unwrap();
     let mut origin = origin.unwrap();
-    let mut command = |name: &str| {
+    let mut command = |name: &str, app_socket: bool| {
         origin.account_actor = vec!["visit".into(), name.into()];
-        let archive =
-            origin_product::account_archive("rust", origin.archive, &origin, &Default::default());
+        let hooks = swift_hooks::SwiftHooks {
+            app_socket,
+            ..Default::default()
+        };
+        let archive = origin_product::account_archive("rust", origin.archive, &origin, &hooks);
         let (_, args) = delivery::archive_command(
             catalogue::target(true),
             "account-origin",
@@ -223,13 +226,19 @@ fn account_actor_archives_distinguish_source_lists() {
         let plan = CoreArchivePlan {
             piece: "account-origin".into(),
             data_actor: origin.account_actor.clone(),
+            app_socket,
             ..Default::default()
         };
         let mac = origin_product::target_directory(app.path(), origin.archive, false, &plan, &[]);
         (args[at + 1].clone(), args, mac)
     };
-    let first = command("add");
-    let second = command("remove");
+    let first = command("add", false);
+    let second = command("remove", false);
+    let socket = command("add", true);
+    assert_ne!(first.0, socket.0);
+    assert_ne!(first.2, socket.2);
+    assert!(socket.1.iter().any(|arg| arg == "account-sockets"));
+    assert!(!first.1.iter().any(|arg| arg == "account-sockets"));
     assert_ne!(first.0, second.0);
     assert_ne!(first.2, second.2);
     for (args, name) in [(first.1, "add"), (second.1, "remove")] {

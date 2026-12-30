@@ -253,9 +253,10 @@ than the beta still needs that reason answered.
   actor in ordinary standalone iOS and macOS development apps. The owner
   waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
   `exact test` runs it.
-  The owner also released shared in-memory state and grant-scoped
-  `exact:http` fetch in single-window iOS and macOS account development apps. The account host retires the actor on a change
-  of login and keeps it across a token refresh.
+  In single-window iOS and macOS account development apps, the owner
+  released shared in-memory state, grant-scoped `exact:http` fetch, timers,
+  WebSockets and async iterators under the same waiver. The account host
+  retires the actor on a change of login and keeps it across a token refresh.
   The Apple worker retains its realm from first use until navigation
   resets, the session ends or code changes. Apps without a host login must reset
   navigation on every account change. Changing only the user in state
@@ -489,7 +490,8 @@ than the beta still needs that reason answered.
   Windows in stages beyond the Win32 tally. Start with `apps/hello` and the tally on
   the shared CPU painter. Keep the hardware measurements and W1–W4 qualification
   requirements. The beta platforms and release criteria stay unchanged. Direct3D 12
-  remains deferred.
+  remains deferred. The owner waiver of 2026-12-23 for requested improvements covers one Tab
+  stop, arrow keys and focus recovery in toolbars and grids (LLP 1271.002 D9).
 
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.
