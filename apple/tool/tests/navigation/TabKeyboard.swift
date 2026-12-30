@@ -77,6 +77,8 @@ struct TabKeyboardMain {
       }
       let page = nav.topViewController!.view!
       if inner {
+        // A scene rounds its boxes independently of UIKit.
+        mount.frame.size.height -= 0.2
         session.layoutTabBarHost()
         for top in [floor - 300, nil] as [CGFloat?] {
           UIView.animate(withDuration: 0.2) {

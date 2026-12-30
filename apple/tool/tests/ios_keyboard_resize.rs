@@ -198,6 +198,36 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "missed keyboard edge",
         ),
         (
+            "composer_still_moves",
+            "composer?.layer.removeAnimation(forKey: \"keyboardEdge\")",
+            "",
+            "interrupted composer still moves",
+        ),
+        (
+            "composer_finishes_on_reversal",
+            "resize.stopAnimation(true)",
+            "resize.stopAnimation(false)\n    resize.finishAnimation(at: .end)",
+            "keyboard jumped on reversal",
+        ),
+        (
+            "composer_moves_panel",
+            "lift > 1, move > 1",
+            "move > 1",
+            "composer moved the whole page",
+        ),
+        (
+            "composer_uses_page_spring",
+            "raised(keyboardRate)",
+            "raised(pageRate)",
+            "composer missed the inherited spring",
+        ),
+        (
+            "composer_fixed_height",
+            "guard abs(edge) < 1",
+            "guard before.height == after.height, abs(edge) < 1",
+            "missed keyboard edge",
+        ),
+        (
             "swipe_stale_top",
             "y: guide.minY, width: bounds.width",
             "y: local.minY, width: bounds.width",

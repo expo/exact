@@ -257,10 +257,10 @@ final class KeyboardHost: NSObject {
         #selector(focusMoved(_:)), UITextField.textDidBeginEditingNotification,
         UITextView.textDidBeginEditingNotification)
     #endif
-    guard onRest != nil else { return }
     observe(
       #selector(editingBegan(_:)), UITextField.textDidBeginEditingNotification,
       UITextView.textDidBeginEditingNotification)
+    guard onRest != nil else { return }
     observe(
       #selector(expire(_:)), UIWindow.didResignKeyNotification, UIWindow.didBecomeHiddenNotification
     )
@@ -422,18 +422,29 @@ final class KeyboardHost: NSObject {
       let move = opening ? before.maxY - after.maxY : after.maxY - before.maxY
       let gap = abs(travel) - move
       let edge = opening ? end.maxY - after.maxY : start.maxY - before.maxY
-      guard abs(after.height - before.height) < 1, abs(edge) < 1, move > 1, gap > 1,
+      // A page that only shortens at its bottom must keep its header still.
+      let lift = opening ? before.minY - after.minY : after.minY - before.minY
+      guard abs(edge) < 1, lift > 1, move > 1, gap > 1,
         let spring = row.layer.animation(forKey: "position") as? CASpringAnimation
       else { continue }
       let correction = CAKeyframeAnimation(keyPath: "position.y")
-      let rate = (spring.stiffness / spring.mass).squareRoot()
-      let steps = 96
+      // UIKit's keyboard and our interruptible resize can have different stiffness
+      // even at the same duration. Read the enclosing animation on a detached view.
+      let probe = UIView()
+      probe.center.y = 1
+      let keyboard = probe.layer.animation(forKey: "position") as? CASpringAnimation ?? spring
+      let pageRate = (spring.stiffness / spring.mass).squareRoot()
+      let keyboardRate = (keyboard.stiffness / keyboard.mass).squareRoot()
+      let steps = 192
       correction.values = (0...steps).map { step -> CGFloat in
         if step == 0 || step == steps { return 0 }
-        let t = rate * spring.duration * CGFloat(step) / CGFloat(steps)
-        let remaining = (1 + t) * exp(-t)
-        let raised = opening ? 1 - remaining : remaining
-        return min(move * raised, gap * (1 - raised))
+        let time = spring.duration * CGFloat(step) / CGFloat(steps)
+        func raised(_ rate: CGFloat) -> CGFloat {
+          let t = rate * time
+          let remaining = (1 + t) * exp(-t)
+          return opening ? 1 - remaining : remaining
+        }
+        return move * raised(pageRate) - max(0, abs(travel) * raised(keyboardRate) - gap)
       }
       correction.isAdditive = true
       correction.duration = spring.duration
@@ -496,6 +507,10 @@ final class KeyboardHost: NSObject {
       let controller, let host = controller.viewIfLoaded?.window,
       host.screen === window.screen
     else { return }
+    if onRest == nil {
+      if window === host { editor = input }
+      return
+    }
     let target = window === host ? controller.sessions.first { Self.owns(input, in: $0) } : nil
     if target !== owner { retireEditor() }
     if let target {

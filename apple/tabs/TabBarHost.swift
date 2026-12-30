@@ -450,14 +450,16 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     // The scene can resize a full-height mount one pass after the session.
     let cover = keyboardCover(session)
     let frame = target.convert(targetBounds, to: session)
+    func matches(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) <= 0.5 }
+    let bounds = session.bounds
     let lags =
       UIView.inheritedAnimationDuration > 0 && (cover > 0 || underKeyboard > 0)
-      && frame.height == filledHeight
+      && filledHeight.map { matches(frame.height, $0) } == true
     let fills =
-      target === session || frame == session.bounds
-      || (lags
-        && frame.origin == session.bounds.origin && frame.width == session.bounds.width)
-    filledHeight = fills ? frame.height : nil
+      target === session
+      || (matches(frame.minX, bounds.minX) && matches(frame.minY, bounds.minY)
+        && matches(frame.width, bounds.width) && (matches(frame.height, bounds.height) || lags))
+    if !lags || !fills { filledHeight = fills ? frame.height : nil }
     if fills { targetBounds.size.height = session.bounds.height }
     underKeyboard = fills ? cover : 0
     targetBounds.size.height += underKeyboard
@@ -1486,8 +1488,6 @@ extension SessionView {
     TabBarHost.detach(from: self)
   }
 }
-
-private func usesOwnerViewport(_: some UIView) -> Bool { false }
 
 #if NAVIGATION && NATIVE_HINTS
   @MainActor func prepareTabStack(

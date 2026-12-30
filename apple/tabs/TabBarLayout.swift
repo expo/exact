@@ -169,3 +169,5 @@ extension TabBarHost {
     UIView.performWithoutAnimation { page.frame = frame }
   }
 }
+
+private func usesOwnerViewport(_: some UIView) -> Bool { false }
