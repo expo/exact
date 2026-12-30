@@ -337,6 +337,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     #[cfg(feature = "uniform")]
     let mut painter = uniform::Painter::new(&catalogue, scale);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
+    // The app opened with this choice.
+    let mut hours = seen.system.hours;
     #[cfg(feature = "tray")]
     let mut icons = tray::Reader::default();
     let mut serial = 0;
@@ -458,6 +460,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
             }
             host.follow_window(seen.facts())?;
+            if hours != seen.system.hours {
+                hours = seen.system.hours;
+                host.follow_hours(hours)?;
+            }
             if let fill @ Some(_) = host.take_screen() {
                 let _ = frames.unbounded_send(Ok(Frame {
                     fill,

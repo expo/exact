@@ -83,6 +83,10 @@ pub(super) trait Backend {
     fn follow_window(&mut self, _facts: WindowFacts) -> Result<(), String> {
         Ok(())
     }
+    /// Tell the app that the person chose another clock. Games and drawings ignore it.
+    fn follow_hours(&mut self, _hours: Option<language::Hours>) -> Result<(), String> {
+        Ok(())
+    }
     /// Tell the app where its window shows its open dialog and menus. A game and a drawing cannot
     /// read it.
     fn show_layers(&mut self, _layers: Vec<exact_core_engine::ShownLayer>) {}
@@ -240,6 +244,16 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     }
     fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
         self.follow_window(facts)
+    }
+    fn follow_hours(&mut self, hours: Option<language::Hours>) -> Result<(), String> {
+        #[cfg(feature = "activities")]
+        if let Some(service) = &mut self.activities {
+            service.hours = hours;
+        }
+        if language::follow(&mut self.engine, hours) {
+            self.settle()?;
+        }
+        Ok(())
     }
     fn show_layers(&mut self, layers: Vec<exact_core_engine::ShownLayer>) {
         self.engine.show_layers(layers);

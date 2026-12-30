@@ -54,8 +54,6 @@ pub const TRAY: &str = "+tray";
 
 pub(super) const ANSWERS_REFUSAL: &str = "A Linux window that shows a collection cannot say what a field has selected or where it draws its text. Remove `then=` from `setSelectionRange`, and `rangeFrame`, in this entry.";
 
-pub(super) const SCROLL_BY_REFUSAL: &str = "A Linux window that shows a collection cannot run `scrollBy` yet. Remove it from this entry. Its scrollers still answer `scrollMetrics` and send `scroll`.";
-
 pub const OPEN_REPAIR: &str = "On Linux only an app with an `iframe` runs `openURL`. In an app without one, use a link with the address in `href`, which opens in the browser.";
 
 pub const TRAY_REPAIR: &str = "This presenter was built without status items. Install it again with the `tray` Cargo feature.";

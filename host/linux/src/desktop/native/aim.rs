@@ -1,5 +1,6 @@
 //! Bind a command to the mounted control before GTK allocates its frame.
 use super::*;
+use crate::host::reveal::{Align, RowAim};
 use crate::host::Aimed;
 use exact_engine_api::MouseRelease;
 
@@ -35,9 +36,10 @@ pub(in crate::desktop) fn bind(
 }
 
 pub(in crate::desktop) enum Request {
-    Scroll(Widget, bool),
+    Focus(Widget),
     ScrollBy(ScrolledWindow, [f32; 2]),
-    ScrollWithin(ScrolledWindow, [f64; 2]),
+    Align(Widget, Align),
+    ScrollWithin(ScrolledWindow, RowAim),
     #[cfg(feature = "commands")]
     Open(Widget, Option<forms::picker::Field>),
     #[cfg(feature = "commands")]
@@ -69,13 +71,12 @@ pub(in crate::desktop) fn mount(
                     let port = native.scroll.as_ref()?.window.clone();
                     Request::ScrollBy(port, delta.map(f32::from_bits))
                 }
-                Aimed::ScrollWithin(span) => {
+                Aimed::ScrollWithin(aim) => {
                     let port = native.scroll.as_ref()?.window.clone();
-                    Request::ScrollWithin(port, span.map(f64::from_bits))
+                    Request::ScrollWithin(port, aim)
                 }
-                Aimed::Focus | Aimed::Reveal => {
-                    Request::Scroll(native.widget.clone(), matches!(action, Aimed::Focus))
-                }
+                Aimed::Focus => Request::Focus(native.widget.clone()),
+                Aimed::Reveal(align) => Request::Align(native.widget.clone(), align),
                 #[cfg(feature = "commands")]
                 Aimed::Picker => Request::Open(native.widget.clone(), native.picker.clone()),
                 #[cfg(feature = "commands")]
@@ -112,9 +113,10 @@ pub(in crate::desktop) fn run(batch: Vec<Request>) {
     let mut writes = Vec::new();
     for request in batch {
         match request {
-            Request::Scroll(widget, focus) => scroll::reveal(&widget, focus),
+            Request::Focus(widget) => scroll::reveal(&widget, true),
+            Request::Align(widget, how) => scroll::align(&widget, how),
             Request::ScrollBy(port, delta) => scroll::scroll_by(&port, delta),
-            Request::ScrollWithin(port, span) => scroll::scroll_within(&port, span),
+            Request::ScrollWithin(port, aim) => scroll::scroll_within(&port, aim),
             #[cfg(feature = "commands")]
             Request::Open(_, Some(field)) => field.open(),
             // A `GtkDropDown` opens its list.

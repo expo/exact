@@ -410,7 +410,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
                 || own.config.reader
                 || own.config.reveal_results
                 || own.config.share_results
-                || own.config.uikit.url_results
+                || own.config.url_results
                 || own.config.text_ranges
                 || own.config.atom_press,
         );
@@ -583,7 +583,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
                         || own.config.reveal_results
                         || own.config.text_ranges
                         || own.config.share_results
-                        || own.config.uikit.url_results,
+                        || own.config.url_results,
                 ),
             )
             .or(elapsed_only.then_some(CapturedInputs {

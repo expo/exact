@@ -894,6 +894,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .collect()
     }
 
+    /// Drain the `scrollIntoView` and `scrollBy` of an action in their order, for a window that
+    /// scrolls by itself.
+    pub fn take_scroll_commands(&mut self) -> Vec<(String, Vec<Value>)> {
+        self.session.as_mut().map_or_else(Vec::new, |session| {
+            session.drain_matching_commands(|name| matches!(name, "scrollIntoView" | "scrollBy"))
+        })
+    }
+
     /// Run the action that a `setSelectionRange` names with `then=`, once.
     #[cfg(any(not(exact_core_product), exact_reveal_results))]
     pub fn terminal_selected(&mut self, ticket: u32, outcome: &str) -> exact_engine_api::Verdict {
