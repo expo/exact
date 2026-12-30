@@ -76,7 +76,7 @@ component App:
             let args = (
                 "open-reminder",
                 vec![token.to_variant()],
-                BTreeMap::<String, glib::Variant>::new(),
+                BTreeMap::from([("activation-token", "click".to_variant())]),
             );
             let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
             bus.call(
@@ -95,10 +95,11 @@ component App:
             );
         });
         let mut entry = LaunchUrl::default();
-        let _receiver = Receiver::register(&app, &plan, &mut entry, true)
+        let receiver = Receiver::register(&app, &plan, &mut entry, true)
             .unwrap()
             .unwrap();
         assert!(!ticket.exists());
+        assert_eq!(receiver.token().as_deref(), Some("click"));
         if name == "notes" {
             let limit = std::time::Instant::now() + std::time::Duration::from_secs(10);
             while fs::read_dir(&tickets).unwrap().count() != 128 {

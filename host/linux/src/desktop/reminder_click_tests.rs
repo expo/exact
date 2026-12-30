@@ -165,10 +165,12 @@ impl Desk {
         on_window(move |_| other.upgrade().unwrap().destroy());
     }
 
-    /// Activate the app as the portal does, once the app owns its name.
+    /// Activate the app as the portal does, once the app owns its name. The token has the
+    /// time of the click, by which an X11 desktop decides whether to give the focus.
     fn click(&self, token: &str) {
         until("app on the bus", || self.runs());
-        let platform = BTreeMap::<String, Variant>::new();
+        let activation = format!("click_TIME{}", glib::monotonic_time() / 1000);
+        let platform = BTreeMap::from([("activation-token", activation.to_variant())]);
         let args = ("open-reminder", vec![token.to_variant()], platform).to_variant();
         let path = format!("/{}", ID.replace('.', "/"));
         let interface = "org.freedesktop.Application";

@@ -42,6 +42,53 @@ async fn focused(window: &Window) {
     window.disconnect(handler);
 }
 
+mod installed {
+    use super::*;
+    use gio::{prelude::*, subclass::prelude::*};
+
+    #[derive(Default)]
+    pub struct State(std::cell::RefCell<Option<String>>);
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for State {
+        const NAME: &'static str = "ExactInstalledApp";
+        type Type = Installed;
+        type ParentType = gio::Application;
+    }
+
+    impl ObjectImpl for State {}
+
+    impl ApplicationImpl for State {
+        fn before_emit(&self, platform: &glib::Variant) {
+            let platform = glib::VariantDict::new(Some(platform));
+            self.0
+                .replace(platform.lookup("activation-token").ok().flatten());
+        }
+
+        // This also runs while the object is freed, when the default would panic.
+        fn dbus_unregister(&self, _: &gio::DBusConnection, _: &str) {}
+    }
+
+    glib::wrapper! {
+        /// The app's name on the session bus.
+        pub struct Installed(ObjectSubclass<State>) @extends gio::Application,
+            @implements gio::ActionGroup, gio::ActionMap;
+    }
+
+    impl Installed {
+        pub fn new(id: &str) -> Self {
+            glib::Object::builder()
+                .property("application-id", id)
+                .build()
+        }
+
+        /// The activation token of the last click or launch.
+        pub fn token(&self) -> Option<String> {
+            self.imp().0.take()
+        }
+    }
+}
+
 enum Request {
     Present,
     Open(String, Option<String>),
@@ -50,7 +97,7 @@ enum Request {
 pub(super) struct Receiver {
     directory: PathBuf,
     requests: futures_channel::mpsc::UnboundedReceiver<Request>,
-    app: Option<gio::Application>,
+    app: Option<installed::Installed>,
     signal: Option<gio::SignalSubscription>,
     /// The click that started the app, until its root can hear it.
     first: Option<Tap>,
@@ -73,7 +120,7 @@ impl Receiver {
             first: None,
         };
         if notifications::installed(&receiver.directory) {
-            let application = gio::Application::new(Some(&app.id), gio::ApplicationFlags::empty());
+            let application = installed::Installed::new(&app.id);
             let action = gio::SimpleAction::new("open-reminder", Some(glib::VariantTy::STRING));
             let open = send.clone();
             action.connect_activate(move |_, value| {
@@ -157,6 +204,10 @@ impl Receiver {
         gio::spawn_blocking(move || notifications::prune(&folder, installed))
     }
 
+    fn token(&self) -> Option<String> {
+        self.app.as_ref()?.token()
+    }
+
     async fn next(&mut self) -> Option<Option<Tap>> {
         if self.first.is_some() {
             return Some(self.first.take());
@@ -185,6 +236,10 @@ impl Receiver {
                 let Some(window) = window.upgrade() else {
                     break;
                 };
+                // The desktop gives the focus for the token of the person's click.
+                if let Some(token) = self.token() {
+                    window.set_startup_id(&token);
+                }
                 window.unminimize();
                 window.present();
                 if let Some(Tap::Run(_)) = tap {
