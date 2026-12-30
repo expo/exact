@@ -95,6 +95,8 @@ pub struct Turn {
     pub displacement: f64,
     /// The turn revealed a row through the directed command path.
     pub reveal: bool,
+    /// That reveal ends at the end. A host that is there already reports nothing.
+    pub to_end: bool,
 }
 
 /// Why a host reported its position.
@@ -357,7 +359,8 @@ impl Planner {
         self.set(F_END_MEASURED, g.end_measured);
         if turn.reveal {
             self.flags = (self.flags | F_OPENED)
-                & !(F_PINNED | F_PENDING_END | F_PENDING_DELTA | F_HAS_RUN | F_END_WANTED);
+                & !(F_PENDING_END | F_PENDING_DELTA | F_HAS_RUN | F_END_WANTED);
+            self.set(F_PINNED, self.policy.follow_end && turn.to_end);
             return None;
         }
         // A measured page that fits, even an empty one, needs no report to pin the end.
@@ -422,14 +425,13 @@ impl Planner {
             self.hold_rows();
         }
         match report.origin {
-            Origin::User => {
+            Origin::User | Origin::Directed => {
                 // A reader who moved away from the end leaves it; one whose rows
-                // grew under a still finger keeps it.
+                // grew under a still finger, or after a reveal, keeps it.
                 if near || !had_pos || (report.offset - prev[0]).abs() > 1e-6 {
                     self.set(F_PINNED, self.policy.follow_end && near);
                 }
             }
-            Origin::Directed => self.set(F_PINNED, self.policy.follow_end && near),
             Origin::Layout if had_pos && prev[1] != report.maximum && self.has(F_PINNED) => {
                 self.flags |= F_END_WANTED;
             }

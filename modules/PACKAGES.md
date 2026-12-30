@@ -90,7 +90,8 @@ draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
 package.
 
 On **Windows**, a Contract action can [copy a picture](#copy-a-picture-by-its-address)
-with `writeImage` or [paste one](#paste-a-picture) with `readImage`.
+with `writeImage`, a button press can [paste one](#paste-a-picture) with `readImage`,
+and apps can [open at login](#exactlogin-item) with `@exact/login-item`.
 `appIcon()` reports that the app keeps its original icon. A call to
 `setAppIcon` fails because Windows keeps the icon fixed.
 

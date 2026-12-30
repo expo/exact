@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { marked } from 'marked';
 import { sections } from '../constants/navigation.ts';
 import { nonPageRules } from '../constants/redirects.ts';
+import { clientSearch, search } from '../constants/search.ts';
 import { site as siteConfig } from '../constants/site.ts';
 import { archivedVersions, CURRENT_DOCS_VERSION, LATEST_VERSION } from '../constants/versions.ts';
 import pages from '../content/pages.json';
@@ -684,4 +685,72 @@ for (const archived of archivedVersions) test(`${archived.label} serves the arch
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_page_markdown', arguments: { path: `${prefix}/start` } } }),
   });
   expect((await mcpRes.json()).result.content[0].text).toBe(md);
+});
+
+test('the bundled WebMCP script preserves redirect fragments and uses clientSearch without workerKey', async () => {
+  const routes = await Bun.file(resolve(site, 'dist.pages/routes.json')).json();
+  const webmcpFile = Object.values(routes.files as Record<string, string>).find(file => /^webmcp-[^/]+\.js$/.test(file));
+  expect(webmcpFile).toBeDefined();
+  const code = await Bun.file(resolve(site, 'dist.pages', webmcpFile!)).text();
+  expect(code).toContain(clientSearch.appId);
+  expect(code).toContain(clientSearch.searchKey);
+  expect(code).toContain(clientSearch.index);
+  expect(code).not.toContain(search.workerKey);
+
+  const tools = new Map<string, { execute: (input: Record<string, unknown>) => Promise<Record<string, unknown>> }>();
+  const navigated: string[] = [];
+  const searchRequests: { url: string; headers: Record<string, string> }[] = [];
+  const fakeLocation = {
+    href: `${origin}/docs/start`,
+    origin,
+    pathname: '/docs/start',
+    search: '',
+    hash: '',
+    assign(target: string) {
+      navigated.push(target);
+    },
+  };
+  const fakeDocument = {
+    modelContext: {
+      registerTool(tool: { name: string; execute: (input: Record<string, unknown>) => Promise<Record<string, unknown>> }) {
+        tools.set(tool.name, tool);
+        return Promise.resolve();
+      },
+    },
+    getElementById: () => null,
+  };
+  const fakeFetch = async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith('/')) return fetch(`${origin}${url}`, init);
+    searchRequests.push({ url, headers: Object.fromEntries(new Headers(init?.headers).entries()) });
+    return Response.json({ hits: [] });
+  };
+  new Function('document', 'window', 'location', 'fetch', code)(fakeDocument, {}, fakeLocation, fakeFetch);
+
+  const call = (name: string, input: Record<string, unknown>) => tools.get(name)!.execute(input);
+  expect(await call('navigate_page', { path: '/docs/recipes/persisted-setting' })).toEqual({ outcome: 'ok', value: 'Opened /docs/learn/data.' });
+  expect(await call('navigate_page', { path: '/docs/recipes/persisted-setting?utm=1' })).toEqual({ outcome: 'ok', value: 'Opened /docs/learn/data.' });
+  expect(await call('navigate_page', { path: '/docs/recipes/persisted-setting#ignored' })).toEqual({ outcome: 'ok', value: 'Opened /docs/learn/data.' });
+  expect(await call('navigate_page', { path: '/docs/latest/recipes/persisted-setting' })).toEqual({ outcome: 'ok', value: 'Opened /docs/learn/data.' });
+  expect(await call('navigate_page', { path: '/recipes/website#routes-with-parameters' })).toEqual({ outcome: 'ok', value: 'Opened /docs/start-site.' });
+  expect(navigated).toEqual([
+    '/docs/learn/data#save-a-small-value',
+    '/docs/learn/data?utm=1#save-a-small-value',
+    '/docs/learn/data#save-a-small-value',
+    '/docs/learn/data#save-a-small-value',
+    '/docs/start-site#routes-with-parameters',
+  ]);
+
+  const info = await call('get_page_info', { path: '/docs/recipes/persisted-setting' });
+  expect(info.outcome).toBe('ok');
+  expect(JSON.parse(String(info.value))).toMatchObject({ path: '/docs/learn/data' });
+
+  expect(await call('search_docs', { query: 'tabs', limit: 3 })).toEqual({ outcome: 'ok', value: '[]' });
+  expect(searchRequests).toEqual([{
+    url: `https://${clientSearch.appId}-dsn.algolia.net/1/indexes/${clientSearch.index}/query`,
+    headers: {
+      'x-algolia-api-key': clientSearch.searchKey,
+      'x-algolia-application-id': clientSearch.appId,
+    },
+  }]);
 });
