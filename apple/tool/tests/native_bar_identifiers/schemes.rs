@@ -60,6 +60,57 @@ component Plain:
       Bars(name="Plain page", close=close, edit=close, share=close)
 "##;
 
+/// Two tabs with bars. In the second, Edit scrolls the page, so its large title becomes compact,
+/// and makes the app dark later: a touch at that time gives the bar the new look by itself.
+const SCROLLED: &str = r##"routes nav:
+  tab home "/" Home
+  tab long "/long" Long
+
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%" display="flex" flex-direction="column" background-color="light-dark(#ffffff, #000000)" color="light-dark(#000000, #ffffff)":
+      column flex=1 min-height=0 position="relative":
+        outlet
+      row role="tablist":
+        button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home") flex=1:
+          image "symbol:list" width=22 height=22
+          text "Home"
+        button role="tab" aria-controls="panel-long" aria-selected=(nav.tab == "long") press=pick("long") flex=1:
+          image "symbol:list" width=22 height=22
+          text "Long"
+
+component Home:
+  view:
+    column position="absolute" inset=0 background-color="light-dark(#ffffff, #000000)":
+      header:
+        text "Home" role="heading" aria-level=1
+      text "First tab"
+
+component Long:
+  state scrolled = false
+  task turn when scrolled:
+    after(8000, dark)
+  action down:
+    scrollIntoView("row-12", block="start", behavior="instant")
+    scrolled = true
+  action dark:
+    setScheme("dark")
+  action light:
+    setScheme("light")
+  view:
+    column navigationScroll="rows" position="absolute" inset=0 display="flex" flex-direction="column" background-color="light-dark(#ffffff, #000000)":
+      header display="flex":
+        text "Long page" role="heading" aria-level=1 flex=1
+        button "Edit" press=down testId="edit"
+        button "Share" press=light testId="share"
+      scroll id="rows" flex=1 min-height=0:
+        column padding=16 gap=12:
+          for i in range(30) key=i:
+            text `Row ${i}` id=`row-${i}`
+"##;
+
 const TEST: &str = r#"import XCTest
 
 final class Observe: XCTestCase {
@@ -93,6 +144,21 @@ final class Observe: XCTestCase {
     try check("Own page", dark: own, "sheet")
     app.buttons["share"].tap()
     try check("Plain page", dark: phone, "pushed in the sheet")
+  }
+
+  @MainActor func testScrolled() throws {
+    app.launch()
+    app.tabBars.buttons["Long"].tap()
+    let bar = app.navigationBars["Long page"].firstMatch
+    XCTAssertTrue(bar.waitForExistence(timeout: 10), app.debugDescription)
+    let large = bar.frame.height
+    app.buttons["edit"].tap()
+    try check("Long page", dark: false, "scrolled")
+    sleep(8)
+    try check("Long page", dark: true, "after the app turned dark")
+    app.buttons["share"].tap()
+    try check("Long page", dark: false, "after the app turned light")
+    XCTAssertLessThan(bar.frame.height, large - 30, "the large title came back")
   }
 
   /// The buttons have the scheme of the page. The title and the clock are readable.
@@ -186,4 +252,30 @@ fn bars_follow_the_scheme_of_a_covering_page() -> exact_apple_tool::Result<()> {
         "bar-schemes-cover",
         r#"viewport-fit="cover" status-bar-style="auto""#,
     )
+}
+
+/// A scrolled bar takes the look that `setScheme` gives the app (LLP 1172.007).
+#[test]
+#[ignore = "drives a linked release app on the iOS simulator"]
+fn a_scrolled_bar_takes_a_new_look() -> exact_apple_tool::Result<()> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let source = dir.path().join("app.contract");
+    fs::write(&source, SCROLLED).map_err(|e| e.to_string())?;
+    let name = "bar-schemes-scrolled";
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let app = build::build_app_core_from(options, name, &source)?;
+    let mut device = Simulator::named_for_automation(&format!("{name}-{}", std::process::id()))?;
+    let result = device.install(&app).and_then(|()| {
+        let test = TEST
+            .replace("PRODUCT_IDENTIFIER", &app.identifier)
+            .replace("OWN", "false");
+        ui::run_xctest(&device, "testScrolled", &test)
+    });
+    let deleted = device.delete();
+    result?;
+    deleted
 }
