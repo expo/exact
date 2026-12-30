@@ -88,10 +88,12 @@ fn page_fence_drops_the_previous_login_even_when_the_query_stays_the_same() {
     assert_eq!(super::account_script(false).unwrap(), auth);
     let auth = [
         "public",
+        "library",
         "esm",
         "settings",
         "source-host",
         "module-login",
+        "shown",
         "partition",
         "observers",
         "instances",

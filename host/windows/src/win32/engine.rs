@@ -1,6 +1,17 @@
 //! The engine thread of one window: it takes the messages, wakes for timers and shows each frame.
 use super::*;
 
+pub(super) fn tick(window: &Targets, sender: &Option<std::sync::Weak<Sender<Message>>>) {
+    if let Some(tx) = sender.as_ref().and_then(std::sync::Weak::upgrade) {
+        let turn = window.capture(Input::Tick);
+        #[cfg(feature = "fields")]
+        tx.wake(turn);
+        // A full channel already has a turn waiting to drain the mailbox.
+        #[cfg(not(feature = "fields"))]
+        let _ = tx.try_send(turn);
+    }
+}
+
 pub(super) fn engine<C: crate::Sources>(
     handle: usize,
     mut app: App<C>,
@@ -16,12 +27,17 @@ pub(super) fn engine<C: crate::Sources>(
 ) -> Result<(), String> {
     #[cfg(feature = "player")]
     let audio = app.calls.media();
+    #[cfg(feature = "outside")]
+    let preview = exact_core_plan::show_file_required(app.program.app.plan())
+        .then(|| app.calls.preview_files())
+        .flatten();
+    #[cfg(feature = "controls")]
+    let mut files = exact_core_plan::needs_file_picker(app.program.app.plan())
+        .then(Box::<crate::files::Files>::default);
     let window = targets.clone();
-    let wake = move || {
-        if let Some(tx) = sender.as_ref().and_then(std::sync::Weak::upgrade) {
-            // A full channel already has a turn waiting to drain the mailbox.
-            let _ = tx.try_send(window.capture(Input::Tick));
-        }
+    let wake = {
+        let sender = sender.clone();
+        move || tick(&window, &sender)
     };
     let mut display = Display::start(
         &app.program,
@@ -31,6 +47,10 @@ pub(super) fn engine<C: crate::Sources>(
         targets.clone(),
         wake.clone(),
     )?;
+    #[cfg(all(windows, feature = "uniform"))]
+    let elsewhere = display.present_uniform(handle, wake.clone())?;
+    #[cfg(not(all(windows, feature = "uniform")))]
+    let elsewhere = false;
     #[cfg(feature = "picker-result")]
     if let Some((slot, _)) = &app.choice {
         if display.host.root_string(slot) != Some("") {
@@ -44,23 +64,36 @@ pub(super) fn engine<C: crate::Sources>(
     #[cfg(feature = "copy-text")]
     let press = {
         let current = std::rc::Rc::new(std::cell::Cell::new(None));
+        // A report of an `iframe` brings the press of its link, which the message does not have.
+        let press = {
+            let message = current.clone();
+            #[cfg(feature = "web")]
+            let targets = targets.clone();
+            move || {
+                let press = message.get();
+                #[cfg(feature = "web")]
+                let press = targets.told_press().or(press);
+                press
+            }
+        };
         #[cfg(feature = "text-export")]
         if C::TEXT_EXPORT {
-            let turn = current.clone();
+            let press = press.clone();
             let copies = targets.copies.clone();
             display.host.on_text_export(move |name, text| {
                 copies
                     .lock()
                     .unwrap()
-                    .offer(turn.get(), name, text, || unsafe {
+                    .offer(press(), name, text, || unsafe {
                         PostMessageW(handle as HWND, save::PICK, 0, 0) != 0
                     });
             });
         }
-        let turn = current.clone();
+        #[cfg(feature = "outside")]
+        let file_press = press.clone();
         let copies = targets.copies.clone();
         let queue = move |output| {
-            let queued = copies.lock().unwrap().queue(turn.get(), output, || unsafe {
+            let queued = copies.lock().unwrap().queue(press(), output, || unsafe {
                 PostMessageW(handle as HWND, WRITE, 0, 0) != 0
             });
             if !queued {
@@ -70,8 +103,31 @@ pub(super) fn engine<C: crate::Sources>(
         #[cfg(feature = "outside")]
         if C::OUTSIDE {
             let queue = queue.clone();
-            let open = move |address: &str| queue(copies::Output::Open(address.into()));
-            display.host.on_browse(open);
+            let show = preview.map(|files| {
+                let copies = targets.copies.clone();
+                preview::worker(files, move |press, file| {
+                    if let Err(reason) = copies::preview(
+                        &copies,
+                        press,
+                        move || file.launch(),
+                        || unsafe { PostMessageW(handle as HWND, WRITE, 0, 0) != 0 },
+                    ) {
+                        eprintln!("showFile: {reason}");
+                    }
+                })
+            });
+            use display::host::Launch;
+            display.host.on_launch(move |request| match request {
+                Launch::Web(address) => queue(copies::Output::Open(address.into())),
+                Launch::File { path, title } => {
+                    let (Some(worker), Some(token)) = (&show, file_press()) else {
+                        return eprintln!("showFile: no current press or file viewer");
+                    };
+                    if !worker.offer((token, path.to_owned(), title.to_owned())) {
+                        eprintln!("showFile: viewer queue unavailable");
+                    }
+                }
+            });
         }
         display
             .host
@@ -157,11 +213,16 @@ pub(super) fn engine<C: crate::Sources>(
             }
         });
         let show = move |frame: Frame, batch: Vec<Quad>, pixels, text| {
+            if elsewhere {
+                return Ok((frame, batch));
+            }
             frames
                 .send((frame, batch, pixels, text))
                 .map_err(|_| "presenter stopped")?;
             done.recv().map_err(|_| "presenter stopped")?
         };
+        #[cfg(feature = "authored-tests")]
+        let (mut buttons, mut hold) = (Some(0), None);
         let mut input = targets.capture(Input::Tick);
         let mut pending = None;
         let mut minimized = false;
@@ -171,6 +232,9 @@ pub(super) fn engine<C: crate::Sources>(
         let mut minimized_at = 0;
         #[cfg(feature = "tray")]
         let (mut icons, mut commands) = (tray::Painter::default(), None);
+        #[cfg(feature = "tray")]
+        let mut needs_icon =
+            targets.look.kept.now().0 && !app.shell.as_ref().is_some_and(|s| s.keep);
         let mut caption = String::new();
         #[cfg(not(feature = "shell"))]
         let untitled = "Exact".to_owned();
@@ -180,6 +244,10 @@ pub(super) fn engine<C: crate::Sources>(
             None => ("Exact".to_owned(), None),
         };
         loop {
+            #[cfg(feature = "authored-tests")]
+            {
+                hold = input.hold.take().or(hold);
+            }
             #[cfg(feature = "slider")]
             if let Some(drag) = input.drag.take() {
                 if let Some(x) = drag.lock().unwrap().take() {
@@ -191,6 +259,15 @@ pub(super) fn engine<C: crate::Sources>(
             #[cfg(feature = "text-export")]
             if let Some(job) = input.save.take() {
                 job.write(handle, &targets)?;
+            }
+            #[cfg(feature = "controls")]
+            if let Some(files) = &mut files {
+                if let Some(why) = files.finish(&mut display.host)? {
+                    let why = options::failure(why);
+                    if unsafe { PostMessageW(handle as HWND, options::FAILED, why, 0) } == 0 {
+                        return Err(error("posting a file import error"));
+                    }
+                }
             }
             #[cfg(feature = "system-theme")]
             display
@@ -239,6 +316,15 @@ pub(super) fn engine<C: crate::Sources>(
             if let (Input::Expose, Some(player)) = (&input.input, &playback) {
                 player.expose();
             }
+            #[cfg(feature = "authored-tests")]
+            if observations::button(&input.input) {
+                let accepted = display.view.accept_for::<C>(&input);
+                buttons = if accepted.as_ref().is_some_and(observations::button) {
+                    buttons.map(|n| n + 1)
+                } else {
+                    None
+                };
+            }
             let running = if cfg!(feature = "quads") {
                 let animation = app.animation.as_mut().map(|a| (a, start.elapsed()));
                 display.composed_text(input, animation, &show)?
@@ -284,6 +370,10 @@ pub(super) fn engine<C: crate::Sources>(
             // The window hides only once an icon can bring it back.
             #[cfg(feature = "tray")]
             {
+                // Only the first frame can tell whether a conditional status item is present.
+                if std::mem::take(&mut needs_icon) && display.host.statuses().is_empty() {
+                    resident::ask(handle, true);
+                }
                 icons.publish(&display.host, &targets.tray);
                 bar::publish(&display.host, &targets.bar, &mut commands, handle);
             }
@@ -329,8 +419,10 @@ pub(super) fn engine<C: crate::Sources>(
             #[cfg(feature = "web")]
             frames::publish(handle, &mut display)?;
             #[cfg(feature = "controls")]
-            if !minimized {
-                options::queue(handle, &mut display);
+            if minimized {
+                targets.options.lock().unwrap().hide(&mut display.host);
+            } else {
+                options::queue(handle, &mut display, files.as_deref_mut(), &sender);
             }
             #[cfg(feature = "hints")]
             let active = !minimized && targets.look.active();
@@ -396,6 +488,11 @@ pub(super) fn engine<C: crate::Sources>(
                     }
                 }
             }
+            // The window has its messages about fields and documents by now.
+            #[cfg(feature = "authored-tests")]
+            if observations::publish(&display, handle, buttons, !elsewhere, hold)? {
+                observations::keep_still(hold.take())?;
+            }
             let clock = start.elapsed();
             let deadline = display
                 .host
@@ -406,6 +503,10 @@ pub(super) fn engine<C: crate::Sources>(
                 .as_ref()
                 .filter(|_| !minimized)
                 .and_then(Animation::deadline);
+            #[cfg(feature = "motion")]
+            let motion = display.motion_due(appearance::frame_time);
+            #[cfg(feature = "motion")]
+            let sample = sample.into_iter().chain(motion.map(|wait| clock + wait));
             #[cfg(feature = "hints")]
             let sample = sample.into_iter().chain(display.hint_due());
             input = if let Some(event) = pending.take() {

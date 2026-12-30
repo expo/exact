@@ -552,7 +552,10 @@ fn a_recreated_window_has_its_restored_values_with_or_without_routes() {
     let source = r#"component App:
   state selection = "" restore
   action choose:
-    selection = "A"
+    if selection == "":
+      selection = "A"
+    else:
+      forget selection
   view:
     button (selection == "" ? "None" : selection) testId="choose" press=choose
 "#;
@@ -592,6 +595,10 @@ fn a_recreated_window_has_its_restored_values_with_or_without_routes() {
         let mut again = boot(Some(&saved));
         assert_eq!(again.take_error(), "");
         assert_eq!(selection(&again), Value::str("A"));
+        press(&mut again, 1);
+        let cleared = again.export_nav_snapshot().unwrap();
+        assert!(!cleared.windows(10).any(|part| part == b"selection="));
+        assert_eq!(selection(&boot(Some(&cleared))), Value::str(""));
         assert_eq!(selection(&boot(None)), Value::str(""));
     }
 }
@@ -621,6 +628,10 @@ fn preferences(store: &Store) -> Arc<dyn RootSettings> {
     Arc::new(super::settings::Preferences(
         move |key: &str, value: Option<&str>| {
             let mut entries = store.lock().unwrap();
+            if value == Some("") {
+                entries.remove(key);
+                return None;
+            }
             if let Some(value) = value {
                 entries.insert(key.to_owned(), value.to_owned());
                 return None;
@@ -865,6 +876,41 @@ const LAUNCH: &str = r#"openURL("https://example.com")
     share(text="Hi")"#;
 #[cfg(exact_android_share)]
 const LAUNCHED: [&str; 2] = ["https://example.com", "\0\0\0Hi"];
+
+#[test]
+fn root_settings_forget_removes_the_choice_across_launches() {
+    let store = Store::default();
+    let plan = contract::compile(
+        r#"component App:
+  state units = "C" persist
+  action toggle:
+    if units == "C":
+      units = "F"
+    else:
+      forget units
+  view:
+    button units press=toggle
+"#,
+    )
+    .unwrap();
+    let launch = || open_with_kept(&store, &plan, None);
+    press(&mut launch(), 1);
+    let mut session = launch();
+    assert_eq!(
+        session.engine().slot_by_name("units"),
+        Some(&Value::str("F"))
+    );
+    press(&mut session, 2);
+    assert_eq!(
+        session.engine().slot_by_name("units"),
+        Some(&Value::str("C"))
+    );
+    assert!(store.lock().unwrap().is_empty());
+    assert_eq!(
+        launch().engine().slot_by_name("units"),
+        Some(&Value::str("C"))
+    );
+}
 
 #[test]
 fn root_settings_survive_a_cold_start_before_dependent_initializers() {
@@ -1165,6 +1211,40 @@ fn style_refusal_names_the_action_and_repair_without_echoing_values() {
 }
 
 #[test]
+fn a_style_left_unset_at_launch_warns_with_its_repair_and_without_its_value() {
+    let plan = contract::compile(
+        r#"component App:
+  state size = "40px" persist
+  state level = 1 persist
+  action change:
+    size = "50px"
+    level = 2
+  view:
+    column:
+      button "Change" press=change
+      view width=size height=40 z-index=level
+"#,
+    )
+    .unwrap();
+    let store = Store::default();
+    for (slot, value) in [("size", "\"private\""), ("level", "0.7")] {
+        store.lock().unwrap().insert(slot.into(), value.into());
+    }
+    let mut session = open_with_kept(&store, &plan, None);
+    assert_eq!(session.unset_warnings().count(), 0, "launch logged them");
+    session.next_line = 0;
+    let mut warnings: Vec<_> = session.unset_warnings().collect();
+    warnings.sort();
+    assert_eq!(
+        warnings,
+        [
+            "`width` left unset. Check the computed value and its units.",
+            "`z-index` left unset. Use an integer or auto for z-index.",
+        ]
+    );
+}
+
+#[test]
 fn a_self_moving_inset_warns_on_the_refused_turn() {
     use exact_engine_api::{Answered, Engine, Question, SafeAreaInsets};
     let plan = contract::compile(
@@ -1176,7 +1256,7 @@ fn a_self_moving_inset_warns_on_the_refused_turn() {
     main width="100%" height="100%" position="relative" viewport-fit="cover":
       button "Show" testId="show" press=show
       if visible:
-        view position="absolute" top="var(--exact-safe-area-inset-top)" width=80 height=40
+        view position="relative" top="var(--exact-safe-area-inset-top)" width=80 height=40
 "#,
     )
     .unwrap()
@@ -1216,6 +1296,48 @@ fn a_self_moving_inset_warns_on_the_refused_turn() {
     let named = "turn CommitRefused. Action `show` refused because of layout.unstable-insets";
     assert!(warning.starts_with(named), "{warning}");
     assert!(warning.contains("inset") && warning.contains("padding"));
+    assert_eq!(session.take_error(), warning);
+}
+
+#[test]
+fn a_refused_press_leaves_its_reason_and_an_accepted_one_leaves_none() {
+    use exact_engine_api::{Answered, Engine, Question, SafeAreaInsets};
+    let source = r#"component App:
+  state count = 3
+  state part = 0
+  action divide:
+    count = count / part
+  action start:
+    part = 1
+  view:
+    column:
+      button "Divide" press=divide testId="divide"
+      button "Start" press=start testId="start"
+"#;
+    let plan = contract::compile(source).unwrap().encode();
+    let window = Viewport {
+        width: 402.,
+        height: 874.,
+        font: 16.,
+    };
+    let bars = SafeAreaInsets::default();
+    let mut session = Session::boot(&plan, 1, window, bars, crate::FixedMeasure).unwrap();
+    let mut press = |test_id: &str| {
+        let _ = session.take_and_acknowledge_delta();
+        let question = Question::Find {
+            test_id: test_id.into(),
+        };
+        let Answered::Node(Some(node)) = session.engine.sync(question).unwrap() else {
+            panic!("missing {test_id}");
+        };
+        let snapshot = session.snapshot();
+        let generation = snapshot.item(node).unwrap().node.generation;
+        session.press(snapshot.header.revision, node, generation, 0);
+        session.take_error()
+    };
+    assert_eq!(press("divide"), r#"NonFiniteValue { name: "count" }"#);
+    assert_eq!(press("start"), "");
+    assert_eq!(press("divide"), "");
 }
 
 #[test]

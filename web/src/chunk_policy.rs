@@ -110,10 +110,23 @@ impl HeadSources {
         Ok(())
     }
 
-    /// Pictures of sources have `blob:` addresses. A policy without `img-src` already takes them.
+    /// Pictures of sources and pasted pictures have `blob:` addresses. A policy without `img-src`
+    /// already takes them.
     pub fn pictures(&mut self) {
         if let Some(values) = self.0.get_mut("img-src") {
             values.push("blob:".into());
+        }
+    }
+
+    /// The origins of the app's WebSockets join a list of connections. Without a list the browser
+    /// limits no connection, and a new one would also stop the app's requests.
+    pub fn connect(&mut self, sockets: &[String]) {
+        if let Some(values) = self.0.get_mut("connect-src") {
+            for socket in sockets {
+                if !values.contains(socket) {
+                    values.push(socket.clone());
+                }
+            }
         }
     }
 

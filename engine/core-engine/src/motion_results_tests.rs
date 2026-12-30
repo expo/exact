@@ -343,3 +343,21 @@ fn playback_that_the_system_discards_still_runs_the_action() {
     assert_eq!(screen.answer(ticket, "cancelled"), Verdict::Accepted);
     assert_eq!(screen.log(), "tick, 1, ");
 }
+
+#[test]
+fn restart_session_discards_unfinished_motions() {
+    let mut screen = Screen::open();
+    screen.press("grade");
+    screen.show(&["opacity"]);
+    let engine = &mut screen.engine;
+    assert_eq!(engine.window.motions.len(), 1);
+    engine
+        .window
+        .pending_host_commands
+        .push(HostCommand::RestartSession("/".into()));
+    assert!(matches!(
+        engine.take_host_commands()[..],
+        [HostCommand::RestartSession(_)]
+    ));
+    assert!(engine.window.motions.is_empty());
+}

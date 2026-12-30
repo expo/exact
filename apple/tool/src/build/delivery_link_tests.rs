@@ -17,6 +17,27 @@ fn a_signed_update_needs_row_toggle_reporting() {
 }
 
 #[test]
+fn an_ios_update_needs_the_window_counter_in_the_binary() {
+    let plan = contract::compile(
+        r#"type Counts = { late: number }
+component App:
+  resource frames = exactFrames() as shape Counts
+  view:
+    text `${frames.late}`
+"#,
+    )
+    .unwrap();
+    let needs = ios_needs(&plan);
+    let mut update = signed::Fixture::new().manifest(&[]);
+    update.linked_capabilities.clear();
+    let error = check_ios_update(None, &plan, &update).unwrap_err();
+    assert!(error.contains("exactFrames()"), "{error}");
+    check_ios_update(Some(&plan), &plan, &update).unwrap();
+    assert_ne!(stage(&Names::new(), &plan, needs.clone()), "staged");
+    assert_eq!(stage(&needs, &plan, needs.clone()), "staged");
+}
+
+#[test]
 fn only_a_binary_with_a_store_can_stage_a_secret_call() {
     use crate::build::{core_product::Own, prebuilt_reader_tests::Linked};
     let dir = tempfile::tempdir().unwrap();
@@ -72,4 +93,36 @@ fn only_a_binary_with_a_store_can_stage_a_secret_call() {
     let reason = stage(&plain, &plan, needed.clone());
     assert!(reason.contains("exact:secrets"), "{reason}");
     assert_eq!(stage(&needed, &plan, needed.clone()), "staged");
+}
+
+#[test]
+fn an_ios_update_needs_the_screen_orientation_reader() {
+    let screen = |field: &str, ty: &str| {
+        contract::compile(&format!(
+            "type Screen = {{ {field}: {ty} }}\ncomponent App:\n  resource v = exactViewport() as shape Screen\n  view:\n    text `${{v.{field}}}`\n"
+        )).unwrap()
+    };
+    let width = screen("width", "number");
+    let kind = screen("orientationType", "string");
+    let angle = screen("orientationAngle", "number");
+    let installed = ios_needs(&width);
+    let check = |next: &exact_plan::Plan, fields: &[&str]| {
+        let mut update = signed::Fixture::new().manifest(&[]);
+        let error = check_ios_update(Some(&width), next, &update).unwrap_err();
+        assert!(fields.iter().all(|field| error.contains(field)), "{error}");
+        update.linked_capabilities = ios_needs(next);
+        check_ios_update(Some(&width), next, &update).unwrap();
+    };
+    let glass = screen("liquidGlassAvailable", "bool");
+    let needs = ios_needs(&glass);
+    assert!(stage(&installed, &glass, needs.clone()).contains("glass_availability"));
+    assert_eq!(stage(&needs, &glass, needs.clone()), "staged");
+    check(&glass, &["liquidGlassAvailable"]);
+    for next in [&angle, &kind] {
+        let needs = ios_needs(next);
+        let refusal = stage(&installed, next, needs.clone());
+        assert!(refusal.contains("screen_turn"), "{refusal}");
+        assert_eq!(stage(&ios_needs(&angle), next, needs.clone()), "staged");
+        check(next, &["orientationType", "orientationAngle"]);
+    }
 }

@@ -1,4 +1,4 @@
-check = "cargo test -p exact-auth-door --lib --test links --test account --test sessions"
+check = "cargo test -p exact-auth-door --lib --test sessions --test all"
 measured_ms = 1717
 budget_ms = 3500
 readings_ms = [1717, 1474, 1166, 1486, 1562]

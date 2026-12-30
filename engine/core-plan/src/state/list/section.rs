@@ -23,16 +23,37 @@ pub(super) struct Band {
     bottom: bool,
 }
 
+// At 64 units per point these values take at most 52 bits. The sum of
+// a loop's height and its origin is exact as well.
+const LIMIT: f64 = (1_u64 << 45) as f64;
+
+fn aligned(value: f64) -> bool {
+    value.abs() <= LIMIT && (value * 64.) as i64 as f64 == value * 64.
+}
+
 /// How far a row's top is from the next row's top.
 #[derive(Clone, Copy, Default)]
 struct Extent {
-    /// Nothing before the row's first measurement.
-    size: Option<f64>,
+    size: f64,
+    /// False until the first measurement.
+    known: bool,
+    /// Height through this row when the loop is indexed.
+    end: f64,
     /// Whether the size is from the row as it is now, and no more than an estimate otherwise.
     fresh: bool,
     /// Whether the reader has seen the row at this size. A row that comes into the scene with
     /// an estimate has to be measured first.
     seen: bool,
+}
+
+impl Extent {
+    fn height(&self, estimate: f64) -> f64 {
+        if self.known {
+            self.size
+        } else {
+            estimate
+        }
+    }
 }
 
 /// A row of a section: the loop that repeats it, and its place there.
@@ -45,6 +66,7 @@ struct Loop {
     path: String,
     rows: Rc<Vec<Keyed>>,
     extents: Rc<Vec<Extent>>,
+    indexed: bool,
     /// How far its first row is from the end of the loop before it, or from the section's top.
     lead: f64,
     /// How many of the card's nodes stand before its own.
@@ -100,6 +122,7 @@ impl Loop {
             path: path.into(),
             rows: Default::default(),
             extents: Default::default(),
+            indexed: false,
             lead: 0.,
             before: 0,
             built: 0..0,
@@ -107,6 +130,45 @@ impl Loop {
             spacers: [0.; 2],
             held: None,
         }
+    }
+
+    // Prefix differences are exact in layout units. A changed lead can move the
+    // whole loop without changing this index.
+    fn index(&mut self, estimate: f64) {
+        if self.indexed || self.extents.len() <= WHOLE {
+            return;
+        }
+        // A loop still shared with the previous scene has not changed.
+        // Don't copy it to retry an index that didn't fit.
+        let Some(rows) = Rc::get_mut(&mut self.extents) else {
+            return;
+        };
+        let mut end = 0.;
+        for row in rows {
+            let size = row.height(estimate);
+            if size.is_sign_negative() || !aligned(size) {
+                return;
+            }
+            end += size;
+            row.end = end;
+        }
+        self.indexed = end <= LIMIT;
+    }
+
+    fn measure(&mut self, row: usize, size: f64) {
+        let old = self.extents[row];
+        if !old.known || old.size.to_bits() != size.to_bits() {
+            self.indexed = false;
+        } else if old.fresh && old.seen {
+            return;
+        }
+        Rc::make_mut(&mut self.extents)[row] = Extent {
+            size,
+            known: true,
+            fresh: true,
+            seen: true,
+            ..old
+        };
     }
 
     /// Take the rows that the loop has now. A row keeps its extent under its key.
@@ -131,6 +193,7 @@ impl Loop {
         if !same_keys(&self.rows, &rows) {
             self.held = None;
         }
+        self.indexed = false;
         (self.rows, self.extents) = (Rc::new(rows), Rc::new(extents));
     }
 
@@ -183,11 +246,12 @@ impl Section {
             let mut loops = scene.iter().flat_map(|scene| &scene.loops);
             let known = loops.find(|known| known.path == each.path);
             let shown = known.map(Loop::shown).unwrap_or_default();
-            let extents = Rc::make_mut(&mut each.extents);
             for row in each.built.clone() {
                 let same = |old: &Keyed| old.identity == each.rows[row].identity;
-                let extent = &mut extents[row];
-                extent.seen &= extent.fresh || shown.iter().any(same);
+                let extent = each.extents[row];
+                if extent.seen && !extent.fresh && !shown.iter().any(same) {
+                    Rc::make_mut(&mut each.extents)[row].seen = false;
+                }
             }
         }
     }
@@ -200,16 +264,28 @@ impl Section {
         })
     }
 
-    fn places(&self) -> impl Iterator<Item = Place> + '_ {
-        let loops = self.loops.iter().enumerate();
-        loops.flat_map(|(at, each)| (0..each.rows.len()).map(move |row| (at, row)))
+    fn places(&self, first: Place) -> impl Iterator<Item = Place> + '_ {
+        let loops = self.loops.iter().enumerate().skip(first.0);
+        loops.flat_map(move |(at, each)| {
+            let start = if at == first.0 { first.1 } else { 0 };
+            (start..each.rows.len()).map(move |row| (at, row))
+        })
     }
 
     fn extent(&self, (at, row): Place) -> f64 {
-        self.loops[at].extents[row].size.unwrap_or(self.estimate)
+        self.loops[at].extents[row].height(self.estimate)
     }
 
     fn sum(&self, at: usize, rows: Range<usize>) -> f64 {
+        let each = &self.loops[at];
+        if each.indexed && !rows.is_empty() {
+            let above = if rows.start == 0 {
+                0.
+            } else {
+                each.extents[rows.start - 1].end
+            };
+            return each.extents[rows.end - 1].end - above;
+        }
         rows.map(|row| self.extent((at, row))).sum()
     }
 
@@ -263,6 +339,15 @@ impl Section {
         let (mut nearest, mut bottom) = (None, 0.);
         for (of, each) in self.loops.iter().enumerate() {
             bottom += each.lead;
+            if each.indexed && aligned(bottom) && !at.is_nan() {
+                let row = each.extents.partition_point(|e| bottom + e.end <= at);
+                if row < each.rows.len() {
+                    return Some((of, row));
+                }
+                nearest = Some((of, row - 1));
+                bottom += each.extents[row - 1].end;
+                continue;
+            }
             for row in 0..each.rows.len() {
                 nearest = Some((of, row));
                 bottom += self.extent((of, row));
@@ -365,14 +450,11 @@ impl Section {
         for id in nodes {
             place(id, false, &mut rest)?;
         }
-        let extent = |size| Extent {
-            size: Some(size),
-            fresh: true,
-            seen: true,
-        };
         let Some((bottom, _)) = above else {
             for each in &mut next.loops {
-                Rc::make_mut(&mut each.extents)[each.built.clone()].fill(extent(0.));
+                for row in each.built.clone() {
+                    each.measure(row, 0.);
+                }
             }
             return Some(next);
         };
@@ -394,7 +476,7 @@ impl Section {
                     next.loops[at].lead += core::mem::take(&mut lead);
                 }
                 Some((at, Some(row))) => {
-                    Rc::make_mut(&mut next.loops[at].extents)[row] = extent(part.size);
+                    next.loops[at].measure(row, part.size);
                     total += part.size;
                     shown += f64::from(u8::from(part.top.is_some()));
                 }
@@ -403,7 +485,13 @@ impl Section {
         next.tail = frame(wrapper)?[3] - origin - (end - next.gap);
         if !next.measured && shown > 0. {
             next.measured = true;
+            for each in &mut next.loops {
+                each.indexed = false;
+            }
             next.estimate = crate::vocab::float::ceil(total / shown * 64.) / 64.;
+        }
+        for each in &mut next.loops {
+            each.index(next.estimate);
         }
         Some(next)
     }
@@ -430,11 +518,11 @@ impl Section {
         if let Some(held) = held.filter(|held| (first..=last).contains(held)) {
             return Some((held, by(held, held)));
         }
-        let mut rows = self.places().peekable();
-        if rows.peek().is_some_and(|row| at < self.top(row.0)) {
+        let start = self.loops.iter().position(|each| !each.rows.is_empty())?;
+        if at < self.top(start) {
             return None;
         }
-        let mut rows = rows.skip_while(|place| *place < first);
+        let mut rows = self.places(first);
         if measured {
             let row = rows.find(|(at, row)| self.loops[*at].extents[*row].seen);
             return row.map(|row| (row, by(row, row)));
@@ -863,4 +951,46 @@ impl List {
         });
         stretches.filter(|[top, bottom]| top < bottom)
     }
+}
+
+#[test]
+fn a_section_index_skips_hidden_rows_and_shares_confirmed_heights() {
+    let mut section = Section::new(&Value::Number(0.), 0, ROW);
+    let mut rows = Loop::new("rows");
+    let len = WHOLE + 1;
+    rows.take(Occurrences {
+        len,
+        keyed: (0..len)
+            .map(|i| {
+                let key = Value::Number(i as f64);
+                let row = Keyed {
+                    identity: i.to_string(),
+                    key: key.clone(),
+                    item: key,
+                    bytes: 0,
+                    own: true,
+                };
+                (i, row)
+            })
+            .collect(),
+        runs: None,
+    });
+    rows.measure(0, 40.);
+    rows.measure(1, 0.);
+    rows.index(ROW);
+    assert!(rows.indexed);
+    section.loops.push(rows);
+    assert_eq!(section.row_at(40.), Some((0, 2)));
+    assert_eq!(section.sum(0, 1..3), ROW);
+
+    let mut next = section.clone();
+    let rows = &mut next.loops[0];
+    rows.measure(0, 40.);
+    assert!(Rc::ptr_eq(&rows.extents, &section.loops[0].extents));
+    rows.measure(0, 40.1);
+    assert!(!rows.indexed);
+    rows.index(ROW);
+    assert!(!rows.indexed);
+    assert_eq!(next.row_at(40.), Some((0, 0)));
+    assert_eq!(section.row_at(40.), Some((0, 2)));
 }

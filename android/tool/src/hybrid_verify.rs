@@ -10,6 +10,7 @@
 //! `extractNativeLibs=false`, release-not-debuggable, no default cleartext traffic, cryptographic
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
+pub(crate) mod app_code;
 pub(crate) mod assets;
 mod collection;
 pub(crate) mod delivery;
@@ -23,7 +24,7 @@ mod symbols;
 pub(crate) mod uniform;
 mod version;
 pub(crate) mod widgets;
-pub use identity::{check_secret_owner, SECRET_OWNER};
+pub use identity::{app_package, check_secret_owner, SECRET_OWNER};
 pub(crate) use identity::{hybrid_package, normalize_package};
 
 use crate::build::linked_symbols;
@@ -168,7 +169,17 @@ fn check_host_library(
     library: &[u8],
     tools: &dyn HybridTools,
 ) -> Result<()> {
-    check_needed(name, &tools.needed(name, library)?, &native::PLATFORM)?;
+    let section = tools.needed(name, library)?;
+    if name == uniform::LIB {
+        let engine = "libexact_android.so";
+        reject_if!(!game::needed(&section).any(|lib| lib == engine) =>
+            "{name} needs {engine} for its fonts. Rebuild the APK.");
+        let mut provided = native::PLATFORM.to_vec();
+        provided.push(engine);
+        check_needed(name, &section, &provided)?;
+    } else {
+        check_needed(name, &section, &native::PLATFORM)?;
+    }
     let exports = tools.exported(name, library)?;
     let mut exports: Vec<_> = verify::export_names(&exports).collect();
     exports.sort_unstable();
@@ -216,6 +227,8 @@ pub fn check_play_input(stage: &Path) -> Result<()> {
         let bytes = io(fs::read(dir.join(name)), "read staged DEX")?;
         game::collect_dex_classes(&bytes, &mut dex)?;
     }
+    reject_if!(dex.contains(crate::app_code::DEV_CLASS) =>
+        "Play cannot take an app that loads edited code");
     check_play_providers(stage, &dex)?;
     library::check_stage(stage, &plan, &dex, |entry| {
         let library = stage.join(entry);
@@ -379,11 +392,16 @@ pub(crate) fn build_package() -> Result<String> {
     normalize_package(&raw)
 }
 
-pub(crate) fn hybrid_manifest(min_sdk: u32) -> String {
-    include_str!("../../hybrid/app/src/main/AndroidManifest.xml").replace(
-        r#"android:minSdkVersion="29""#,
-        &format!(r#"android:minSdkVersion="{min_sdk}""#),
-    )
+pub(crate) fn hybrid_manifest(min_sdk: u32, target: u32) -> String {
+    include_str!("../../hybrid/app/src/main/AndroidManifest.xml")
+        .replace(
+            r#"android:minSdkVersion="29""#,
+            &format!(r#"android:minSdkVersion="{min_sdk}""#),
+        )
+        .replace(
+            r#"android:targetSdkVersion="36""#,
+            &format!(r#"android:targetSdkVersion="{target}""#),
+        )
 }
 
 pub(crate) fn with_rtl(manifest: &str) -> String {
@@ -540,11 +558,17 @@ fn verify_folder(
 ) -> Result<HybridSizes> {
     // Stage 1: pre-strip symbol audit on private unstripped .so copies.
     let mut unstripped_has_views = None;
+    let mut unstripped_has_ibex = None;
     if let Some(unstripped_android) = &options.unstripped_android {
         let symbols = tools.unstripped_symbols(HYBRID_LIB, unstripped_android)?;
         verify::no_driver(&symbols)?;
         check_dynamic_colour_symbols(options.expect_dynamic_colours, &symbols)?;
         unstripped_has_views = Some(symbols.contains("exact_android::native_views::"));
+        unstripped_has_ibex = Some(
+            symbols.contains("ibex_vm::")
+                || symbols.contains("ibex_bc::")
+                || symbols.contains("ibex_heap::"),
+        );
     }
     let shader = first_shader(bytes);
     if let (Some(_), Some(name)) = (&expected.world, &shader) {
@@ -726,7 +750,14 @@ fn verify_folder(
                 sizes.plan += len;
                 continue;
             }
-            name if [uniform::LIB, delivery::LIB, sounds::LIB, widgets::LIB].contains(&name)
+            name if [
+                uniform::LIB,
+                delivery::LIB,
+                sounds::LIB,
+                widgets::LIB,
+                crate::app_code::LIB,
+            ]
+            .contains(&name)
                 || library::is_library(name) =>
             {
                 item.require_stored("zip -0")?;
@@ -864,19 +895,32 @@ fn verify_folder(
             tools.exported(entry, library)?,
         ])
     })?;
-    let recorded = native_views::push::recorded(&decoded_plan);
+    let mut recorded = native_views::push::recorded(&decoded_plan);
+    // Without app.json the APK's release record identifies the optional provider.
+    let google = local::uses_sign_in(&decoded_plan, "google");
+    if let Some(app) = options.app_dir.as_deref() {
+        if google && local::legacy_google(&app_config(app)?)? {
+            recorded.insert(local::SIGN_IN);
+        }
+    }
     let mut routes = BTreeMap::new();
     let mut local_calls = false;
     let mut local_views = false;
     if let Some(bytes) = modules {
         let release = module_release(bytes)?;
         check_launch(&dex_classes, Some(&release))?;
+        if google
+            && options.app_dir.is_none()
+            && release.implementations.contains_key(local::SIGN_IN)
+        {
+            recorded.insert(local::SIGN_IN);
+        }
         let ids = release.implementations.keys().map(String::as_str);
         for entry in &release.surface.entries {
             match entry.symbol_kind.as_str() {
                 "operation" | "published-value" | "stream" => local_calls = true,
                 "view" => {
-                    local_views = true;
+                    local_views |= native_views::shows_views(&decoded_plan, &entry.package_id);
                     local_calls |= !entry.view_commands.is_empty();
                 }
                 _ => bail!("unsupported symbol in {MODULES}"),
@@ -915,6 +959,11 @@ fn verify_folder(
                 "Android protocol routes and push need {required} in {HYBRID_LIB}");
         }
     }
+    let rust = dex_classes.contains("exact.android.RustSources");
+    let folders = dex_classes.contains("exact.android.QueryFolders");
+    reject_if!(dex_classes.contains("exact.android.QueryFoldersStubKt") =>
+        "DEX leaked the compile-only QueryFoldersStubKt class");
+    reject_if!(folders && !rust => "DEX contains QueryFolders without RustSources");
     {
         let plan = &decoded_plan;
         let needs_vectors = exact_core_link::plan_uses_vectors(plan);
@@ -929,12 +978,25 @@ fn verify_folder(
         } else if vectors_bytes.is_some() {
             bail!("{HYBRID_VECTORS} present on non-vector plan (violates P9)");
         }
-        let needs_ibc = crate::queries::needs_bytecode(
+        let app_code_sources = app_code::check(
+            options,
             plan,
+            &entries,
             &dex_classes,
             &android_exports,
-            ibc_bytes.is_some(),
+            tools,
         )?;
+        let needs_ibc = match &app_code_sources {
+            Some(sources) if options.app_dir.is_some() => exact_core_plan::app_source_names(plan)
+                .any(|name| !sources.iter().any(|own| own == name)),
+            Some(_) => ibc_bytes.is_some(),
+            None => crate::queries::needs_bytecode(
+                plan,
+                &dex_classes,
+                &android_exports,
+                ibc_bytes.is_some(),
+            )?,
+        };
         let has_ibex_native_class = dex_classes.contains(IBEX_NATIVE_CLASS);
         if needs_ibc {
             let Some(ibc) = ibc_bytes else {
@@ -943,14 +1005,21 @@ fn verify_folder(
             let keeps = !exact_js_ibex::secret_grants(ibc)
                 .map_err(|e| format!("{HYBRID_IBC} grants: {e}"))?
                 .is_empty();
-            let verify = if keeps {
-                exact_js_ibex::IbexAppCarrier::verify_sending_and_keeping
+            let native_sources = app_code_sources.as_deref().unwrap_or(&[]);
+            let parity = if app_code_sources.is_some() {
+                exact_js_ibex::IbexAppCarrier::verify_sending_with_direct(
+                    plan,
+                    ibc,
+                    native_sources,
+                    keeps,
+                )
+            } else if keeps {
+                exact_js_ibex::IbexAppCarrier::verify_sending_and_keeping(plan, ibc, native_sources)
             } else {
-                exact_js_ibex::IbexAppCarrier::verify_sending
+                exact_js_ibex::IbexAppCarrier::verify_sending(plan, ibc, native_sources)
             };
-            verify(plan, ibc, &[])
-                .map_err(|e| format!("{HYBRID_IBC} export parity failed: {e}"))?;
-            // Only an app whose bytecode keeps a secret links the Keystore store (P9).
+            parity.map_err(|e| format!("{HYBRID_IBC} export parity failed: {e}"))?;
+            // The bytecode and the Keystore store must agree on secret grants (P9).
             reject_if!(keeps != android_exports.contains(KEPT_SECRETS_EXPORT) =>
                 "{HYBRID_IBC} {} secrets but {HYBRID_LIB} {} JNI export {KEPT_SECRETS_EXPORT}",
                 if keeps { "keeps" } else { "keeps no" },
@@ -967,12 +1036,24 @@ fn verify_folder(
                 "{HYBRID_IBC} present on plan with no app sources (violates P9)");
             reject_if!(has_ibex_native_class =>
                 "non-ibc APK DEX leaked {IBEX_NATIVE_CLASS} (violates P9)");
+            let installed = android_exports.contains(KEPT_SECRETS_EXPORT);
+            if let Some(app) = options.app_dir.as_deref().filter(|_| rust) {
+                let grants = contract::data_grants(app)?;
+                let keeps = grants.lines().any(|line| line.starts_with("secret.keep "));
+                let files = grants.lines().any(|line| line.starts_with("fs."));
+                reject_if!(files != folders =>
+                    "Rust file grants and QueryFolders must ship together");
+                reject_if!(keeps != installed =>
+                    "Rust secret.keep grants and {KEPT_SECRETS_EXPORT} must ship together");
+            }
             if let Some(leaked) = android_exports.iter().find(|&&sym| {
-                sym == KEPT_SECRETS_EXPORT
+                (!rust && sym == KEPT_SECRETS_EXPORT)
                     || (!options.all_features && sym.starts_with(IBEX_NATIVE_EXPORT_PREFIX))
             }) {
                 bail!("non-ibc APK {HYBRID_LIB} leaked JNI export {leaked} (violates P9)");
             }
+            reject_if!(!options.all_features && unstripped_has_ibex == Some(true) =>
+                "non-ibc {HYBRID_LIB} linked JavaScript engine symbols (violates P9)");
         }
     }
 
@@ -1099,6 +1180,7 @@ fn verify_folder(
                 | NATIVE_VIEW_EVENTS_CLASS
                 | "exact.android.ExactModuleEntry"
                 | "exact.android.ExactModuleContext"
+                | "exact.android.ExactMicrophone"
                 | "exact.android.ExactTicket"
                 | "exact.android.ExactFrameTick"
                 | "exact.android.ExactCallFailure"
@@ -1198,9 +1280,12 @@ fn verify_folder(
         &badge,
         &expected.package,
         expected.min_sdk,
-        TARGET_SDK,
+        expected.manifest.as_ref().map_or(Ok(TARGET_SDK), |m| {
+            contract::Manifest::android_target(&m.json)
+        })?,
         activity,
     )?;
+    verify::debuggable(&badge, options.expect_app_code_dev)?;
     if let Some(manifest) = &expected.manifest {
         options.apk_version(manifest)?.verify(&tree)?;
     }
@@ -1216,9 +1301,11 @@ fn verify_folder(
         entries.contains_key(crate::activity::LOCALES),
         tools,
     )?;
-    native_views::car::verify(
+    native_views::wear::verify(&tree, expected.manifest.as_ref())?;
+    let messaging = native_views::car::verify(
         &tree,
         entries.contains_key(native_views::car::FILE),
+        resource_inventory.is_some(),
         expected.manifest.as_ref(),
         || {
             Ok((
@@ -1227,10 +1314,25 @@ fn verify_folder(
             ))
         },
     )?;
-    native_views::network::verify(
+    reject_if!(dex_classes.contains(native_views::car::MESSAGING) != messaging.is_some() =>
+        "The Android Auto messaging service must match the DEX. Rebuild the APK.");
+    let tree = if modules.is_none() {
+        messaging.unwrap_or(tree)
+    } else {
+        tree
+    };
+    let app_code_plain_http = match (options.app_dir.as_deref(), expected.manifest.as_ref()) {
+        (Some(app), Some(manifest)) => crate::app_code::plain_http(app, &manifest.json)?,
+        _ => exact_grants::PlainHttp::NONE,
+    };
+    native_views::network::verify_with_app_code(
         &tree,
         &entries,
         ibc_bytes,
+        &native_views::network::with_video(
+            app_code_plain_http,
+            exact_core_plan::native_tables::video_start(&decoded_plan),
+        ),
         expected.allow_cleartext,
         |file| tools.compiled_xml(file),
     )?;
@@ -1246,7 +1348,12 @@ fn verify_folder(
         tree: &tree,
     };
     delivery::check(&apk, tools)?;
-    uniform::check(expected.manifest.as_ref(), &entries, tools)?;
+    uniform::check(
+        expected.manifest.as_ref(),
+        &entries,
+        &android_exports,
+        tools,
+    )?;
     if !options.all_features || exact_core_plan::sounds_required(&decoded_plan) {
         sounds::check(&decoded_plan, &entries, tools)?;
     }
@@ -1282,7 +1389,9 @@ fn verify_folder(
         expected.manifest.as_ref(),
         tools,
     )?;
-    let (components, host) = component_tree(&tree);
+    let (components, host, aliases) = component_tree(&tree);
+    reject_if!(aliases != usize::from(local::notification_clicks(&decoded_plan)) =>
+        "The private reminder tap entry must match notificationclick. Rebuild the APK.");
     native_views::check_release_class(
         &dex_classes,
         modules,

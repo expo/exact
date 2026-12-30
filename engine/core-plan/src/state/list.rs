@@ -23,7 +23,7 @@ pub(in crate::state) mod forest;
 pub(crate) use forest::Windows;
 mod generations;
 mod invalidation;
-pub use feedback::WindowFeedback;
+pub use feedback::{ListName, WindowFeedback};
 use invalidation::EnclosingChange;
 mod nodes;
 mod place;
@@ -81,6 +81,8 @@ pub(crate) struct List {
     /// Whether any kept row carries a numbered duplicate identity (`d<n>:...`).
     duplicates: bool,
     index: Rc<RefCell<SizeIndex>>,
+    #[cfg(exact_window_rotors)]
+    rotor_changed: bool,
     sections: section::Sections,
     subject: Rc<BTreeSet<usize>>,
     subject_props: Rc<BTreeSet<u32>>,
@@ -459,12 +461,20 @@ const FNS: rows::Fns = rows::Fns {
 };
 impl Patch {
     fn install(self, target: &mut List, live: &mut Instances<Value>) {
+        // An edit rebuilds the mounted sequence even when only distant keys
+        // move. A scroll that confirms the same window retains it.
+        #[cfg(exact_window_rotors)]
+        let changed = self.index_turn.is_some() && !Rc::ptr_eq(&target.mounted, &self.list.mounted);
         if let Some(armed) = self.index_turn {
             armed.0.borrow_mut().disarm();
             armed.1.borrow_mut().disarm();
         }
         *live = self.live;
         *target = self.list;
+        #[cfg(exact_window_rotors)]
+        {
+            target.rotor_changed |= changed;
+        }
         target.fold();
         target.measured_reads.settle();
     }
@@ -527,13 +537,18 @@ impl List {
         let parent = p.regions[site.region as usize]
             .parent
             .ok_or(Trap::Malformed { pc: 0 })?;
-        let options = Options::read(
+        let mut options = Options::read(
             p,
             parent,
             crate::AdmissionHost::CURRENT,
             crate::lists::Follow::Mount(program.bodies),
         )
         .map_err(|_| Trap::Malformed { pc: 0 })?;
+        options.read_policy(&site, p, scope)?;
+        if options.initial == 0 {
+            options.initial =
+                crate::vocab::float::ceil(512.0 / options.estimate).clamp(1.0, 16.0) as usize;
+        }
         let index = SizeIndex::new(options.estimate).map_err(corrupt)?;
         let placement = placement::Placement::new(&options);
         let mut list = List {
@@ -556,6 +571,8 @@ impl List {
             #[cfg(all(test, debug_assertions))]
             compare_unchanged: false,
             index: Rc::new(RefCell::new(index)),
+            #[cfg(exact_window_rotors)]
+            rotor_changed: false,
             sections: section::Sections::new(p, parent),
             subject: Default::default(),
             subject_props: Default::default(),
@@ -588,7 +605,6 @@ impl List {
         };
         #[cfg(all(target_os = "ios", exact_list_selection))]
         list.read_editing(p, scope)?;
-        list.read_policy(p, scope)?;
         list.replace(program, p, scope, false)?;
         list.fold();
         let window = list.children()?;
@@ -684,7 +700,14 @@ impl List {
                 || !r.reads.is_disjoint(changed)
                 || !writes.is_empty() && next.enclosing_reads(r.reads.iter().copied(), writes)
         }) {
-            next.read_policy(p, scope)?;
+            next.options.read_policy(&next.site, p, scope)?;
+            let follow = next.options.follow_end;
+            if placement::PLACES && follow != self.options.follow_end {
+                let gap = self
+                    .port
+                    .map(|(h, ..)| self.index.borrow().max_offset(h) - self.offset);
+                next.placement.planner.set_follow_end(follow, gap);
+            }
         }
         #[cfg(all(target_os = "ios", exact_list_selection))]
         next.read_editing(p, scope)?;
@@ -885,6 +908,7 @@ impl List {
                     || (old_start == removed
                         && removed <= self.prefix.len() - self.staged_pop_front));
             if grows || trims {
+                self.placement.steps_back = 0;
                 let front = old_start != 0 || new_start != 0;
                 if trims || body_changed || front {
                     self.remember_rows(&index, self.offset);
@@ -1009,6 +1033,7 @@ impl List {
             visits += kept.len() as u64;
             items.extend(kept.map(|i| self.row(i).clone()));
         }
+        self.placement.steps_back = 0;
         self.remember_rows(&index, self.offset);
         let summary = index
             .replace_key_strs(items.iter().map(|r| r.identity.as_str()), anchor.as_mut())
@@ -1242,6 +1267,8 @@ impl List {
         let selected = (!self.duplicates && self.subject.is_disjoint(changed))
             .then(|| program.forest()?.selected_keys(p, self.site.region, scope))
             .flatten();
+        #[cfg(exact_list_selection)]
+        let selected = selected.filter(|_| !self.bound_selection_changed(p, changed));
         for child in window {
             let prior = prior_mount(child);
             let held = prior.map(|at| &old.mounted[at]);

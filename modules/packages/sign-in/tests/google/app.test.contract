@@ -1,0 +1,27 @@
+answer fetch "https://example.org/nonce" with 200 { "nonce": "0123456789abcdef0123456789abcdef" }
+answer fetch "https://example.org/session" method POST with 200 { "accountId": "account-7" }
+answer call "signInWithGoogle" with { "provider": "google", "identityToken": "header.claims.signature", "userId": "1077" }
+
+test "The server exchanges the token for its own account":
+  clock settle
+  tap "google"
+  clock settle
+  expect sent signInWithGoogle.0.nonce == "0123456789abcdef0123456789abcdef"
+  expect fetch "https://example.org/session" method POST times == 1
+  expect text "account" == "account-7"
+
+test "A dismissed sheet sends nothing and shows no error":
+  clock settle
+  fail call "signInWithGoogle" as error "Cancelled" times 1
+  tap "google"
+  clock settle
+  expect fetch "https://example.org/session" method POST times == 0
+  expect text "problem" == ""
+  expect enabled "google"
+
+test "A device without an account says what to do":
+  clock settle
+  fail call "signInWithGoogle" as error "AccountUnavailable" times 1
+  tap "google"
+  clock settle
+  expect text "problem" == "Add a Google account to this device, then try again."

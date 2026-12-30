@@ -61,6 +61,29 @@ fn call(name: &str) -> Vec<u8> {
     Value::record(vec![Value::str(name), Value::list(vec![])]).to_bytes()
 }
 
+const HISTORY: &str =
+    "i32.const 1 global.get $calls i32.const 1 i32.gt_u i32.store8 i64.const 8589934592";
+
+#[test]
+fn resource_query_refuses_a_reply_that_changes_on_replay() {
+    use exact_data_seam::{DataError, DataSource};
+
+    let plan = contract::compile(
+        r#"component App
+  resource flag = readFlag() as shape bool
+  view
+    main
+      text "${flag}"
+"#,
+    )
+    .unwrap();
+    let mut queries = fixture(HISTORY).resource_queries(&plan);
+    assert!(matches!(
+        queries.query("readFlag", &[]),
+        Err(DataError::Interface(detail)) if detail.contains("replies differ")
+    ));
+}
+
 #[test]
 fn seeded_preview_refuses_history_trailing_bytes_and_fuel_exhaustion() {
     let request = call("countLetters");
@@ -70,10 +93,7 @@ fn seeded_preview_refuses_history_trailing_bytes_and_fuel_exhaustion() {
     batch.evaluate(&request).unwrap();
     batch.finish().unwrap();
     for (body, id) in [
-        (
-            "i32.const 1 global.get $calls i32.const 1 i32.gt_u i32.store8 i64.const 8589934592",
-            "web.rust-bake-history",
-        ),
+        (HISTORY, "web.rust-bake-history"),
         ("i64.const 12884901888", "web.rust-bake-reply"),
         ("loop br 0 end unreachable", "web.rust-bake-execution"),
     ] {

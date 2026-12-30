@@ -304,7 +304,9 @@ func searchToolbarItem(_ item: UINavigationItem) -> UIBarButtonItem? {
 private func placeSearch(_ controller: UIViewController, _ row: ExactSceneChromeItem) {
   let item = controller.navigationItem
   let search = item.searchController as? HeaderSearch
-  guard #available(iOS 16.0, *), search?.isActive != true else { return }
+  guard search?.isActive != true else { return }
+  search?.applyBarVisibility(row.flags)
+  guard #available(iOS 16.0, *) else { return }
   let stacked = row.flags & (1 << 16) != 0
   let placement: UINavigationItem.SearchBarPlacement = stacked ? .stacked : .automatic
   guard item.preferredSearchBarPlacement != placement else { return }
@@ -324,6 +326,13 @@ private func placeSearch(_ controller: UIViewController, _ row: ExactSceneChrome
 @MainActor
 private final class HeaderSearch: UISearchController {
   let events = SearchEvents()
+
+  func applyBarVisibility(_ flags: UInt32) {
+    let hides = flags & (1 << 27) == 0
+    if hidesNavigationBarDuringPresentation != hides {
+      hidesNavigationBarDuringPresentation = hides
+    }
+  }
 }
 
 // A search bar can exchange its editor when the sidebar moves. Restore
@@ -472,6 +481,7 @@ func prepareHeaderSearch(
     let old = item.searchController as? HeaderSearch
     let chrome: ExactSceneChrome? = scene.row(entry.node, .chrome)
     var field: ExactSceneNode?
+    var fieldFlags: UInt32 = 0
     if let chrome, chrome.bar != 2 {
       let bars = [chrome.header, bottomToolbar(entry.node, chrome, in: scene) ?? 0]
         .filter { $0 != 0 }
@@ -486,6 +496,7 @@ func prepareHeaderSearch(
         }
         placeSearch(controller, row)
         field = node
+        fieldFlags = row.flags
         break
       }
     }
@@ -526,6 +537,7 @@ func prepareHeaderSearch(
     let id = node.node
     let search = HeaderSearch(searchResultsController: nil)
     search.obscuresBackgroundDuringPresentation = false
+    search.applyBarVisibility(fieldFlags)
     search.events.host = host
     search.events.id = id
     search.events.generation = node.generation

@@ -1,4 +1,4 @@
-check = "cargo test --locked -p exact-js-ibex --test ibc_fuzz --test fault_locations"
+check = "cargo test --locked -p exact-js-ibex --test all -- ibc_fuzz:: fault_locations::"
 measured_ms = 984
 budget_ms = 2000
 readings_ms = [955, 979, 934, 983, 984]

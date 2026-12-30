@@ -42,23 +42,34 @@ impl Stops {
 
     // Same range projection and tie break as the native SnapAreas reader.
     pub fn destination(&self, value: f64, page: f64, upper: f64) -> f64 {
-        let mut best = value;
+        self.nearest(value, page, upper, |_| true).unwrap_or(value)
+    }
+
+    /// The stop nearest to `value` of those that `may` admits, if it takes hold there.
+    fn nearest(&self, value: f64, page: f64, upper: f64, may: impl Fn(f64) -> bool) -> Option<f64> {
+        let mut best = None;
         let mut distance = f64::INFINITY;
         for area in &self.areas {
-            let Some(candidate) = self.rest(area, value, page, upper) else {
+            let Some(candidate) = self.rest(area, value, page, upper).filter(|at| may(*at)) else {
                 continue;
             };
             let d = (candidate - value).abs();
-            if d < distance || (d == distance && candidate < best) {
-                best = candidate;
+            if d < distance || (d == distance && best.is_some_and(|best| candidate < best)) {
+                best = Some(candidate);
                 distance = d;
             }
         }
-        if self.mandatory || distance <= self.room(page) / 3. {
-            best
-        } else {
-            value
-        }
+        best.filter(|_| self.mandatory || distance <= self.room(page) / 3.)
+    }
+
+    /// Where `scrollBy` from `from` to `wanted` rests: at a stop ahead, never back at `from`.
+    /// With no stop in reach, `proximity` leaves it at `wanted`.
+    #[cfg(feature = "pointing")]
+    pub fn moved(&self, from: f32, wanted: f32, page: f64, upper: f64) -> Option<f32> {
+        let ahead = |at: f64| (at as f32 - from) * (wanted - from) > 0.;
+        let stop = self.nearest(wanted.into(), page, upper, ahead);
+        stop.map(|at| at as f32)
+            .or_else(|| (!self.mandatory).then_some(wanted))
     }
 
     /// Where a step from `from` to `wanted` rests. A step that would fall back goes on to the

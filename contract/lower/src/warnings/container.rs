@@ -16,7 +16,8 @@
 //! `lower-button-stacks`: an icon and a label directly in such a button, with nothing said
 //! about their layout. An HTML author expects them side by side. Contract's `text` is a block,
 //! so the icon takes a line of its own. The native hosts lay an `svg` out as a block at the
-//! left edge, and the web leaves it inline, where the button's `text-align` centres it.
+//! left edge, and the web leaves it inline, where the button's `text-align` centres it. A `width`
+//! on the icon is enough to make the button a box. iOS draws the tabs of a tab bar itself.
 //!
 //! `lower-align-self-on-block`: `align-self` on a child of such a block. It places a flex or grid
 //! item, or a box that `position` takes out of the flow (CSS Box Alignment 3 §6.2).
@@ -103,10 +104,16 @@ fn block_tag(tag: &str) -> bool {
         || matches!(tag, "scroll" | "button" | "link")
 }
 
-pub(super) fn flex_on_block(view: &[Node], styles: &[StyleDecl], out: &mut Vec<LowerError>) {
+/// `ios`: the warnings are for iOS alone.
+pub(super) fn flex_on_block(
+    view: &[Node],
+    styles: &[StyleDecl],
+    ios: bool,
+    out: &mut Vec<LowerError>,
+) {
     let mut seen = BTreeSet::new();
     let mut aligned = Aligned::new();
-    walk(view, styles, None, &mut seen, &mut aligned, out);
+    walk(view, styles, ios, None, &mut seen, &mut aligned, out);
     // A component can be a flex item in one use and a block's child in another.
     for (row, parent) in aligned.into_values() {
         out.extend(parent.and_then(|parent| align_self(row, parent)));
@@ -120,6 +127,7 @@ type Aligned<'a> = BTreeMap<(u32, u32, u32), (&'a Attr, Option<&'a str>)>;
 fn walk<'a>(
     nodes: &'a [Node],
     styles: &'a [StyleDecl],
+    ios: bool,
     block: Option<&'a str>,
     seen: &mut BTreeSet<(u32, u32, u32, u32)>,
     aligned: &mut Aligned<'a>,
@@ -144,15 +152,16 @@ fn walk<'a>(
                         *known = known.and(parent);
                     }
                     inner = block_display(tag, &all).map(|_| &**tag);
-                    if tag == "button" && bare(&all) && stacks(&all, children, styles) {
+                    let own = !is(&all, "appearance", "auto") && !(ios && is(&all, "role", "tab"));
+                    if tag == "button" && own && stacks(&all, children, styles) {
                         stacked(*span, seen, out);
                     }
                 }
-                walk(children, styles, inner, seen, aligned, out);
+                walk(children, styles, ios, inner, seen, aligned, out);
             }
             node => {
                 for list in node.child_lists() {
-                    walk(list, styles, block, seen, aligned, out);
+                    walk(list, styles, ios, block, seen, aligned, out);
                 }
             }
         }
@@ -228,6 +237,10 @@ fn check(
         message: message(tag, display, &named),
         span,
     });
+}
+
+fn is(rows: &[&Attr], name: &str, value: &str) -> bool {
+    last(rows, name).is_some_and(|a| matches!(&a.value, Expr::Str(v, _) if v == value))
 }
 
 /// Whether a block button holds just an icon and a label. Only literal children are read, and

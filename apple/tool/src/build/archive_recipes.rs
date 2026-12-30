@@ -159,3 +159,39 @@ fn archive_recipes(simulator: bool) -> Vec<Vec<String>> {
     add("rust", &native);
     recipes
 }
+
+/// The WidgetKit extension lays out its own plans, with no window or app modules.
+pub fn mac_widget_archive(
+    target: &str,
+    minimum_os: &str,
+    release: bool,
+    refresh: bool,
+    authenticated: bool,
+) -> Result<PathBuf> {
+    let directory = if authenticated {
+        "target/mac-widget-auth"
+    } else if refresh {
+        "target/mac-widget-ibex"
+    } else {
+        "target/mac-widget"
+    };
+    let mut args = rust_archive_in(target, directory, "exact-apple-session");
+    if refresh {
+        args.extend(strings(&["--features", "ibex-carrier"]));
+    }
+    let mut flags = Vec::new();
+    catalogue_flags(&mut flags, "rust-native", true);
+    flags.extend(["--cfg", "exact_host_appkit"]);
+    flags.extend(cfgs([
+        (authenticated, "exact_app_http"),
+        (authenticated, "exact_app_secrets"),
+    ]));
+    flags.extend_from_slice(release_size_flags(target, !release));
+    push_rustflags(&mut args, &flags);
+    push_quick(&mut args, !release);
+    push_own_std(&mut args, target, !release);
+    args.push("--message-format=json-render-diagnostics".into());
+    let mut cargo = catalogue::device_cargo(&root(), Path::new(directory), &mut args)?;
+    cargo.env("MACOSX_DEPLOYMENT_TARGET", minimum_os);
+    core_archive::run_archive(cargo, &args, "exact_apple_session")
+}

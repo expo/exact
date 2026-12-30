@@ -450,20 +450,18 @@ component App:
     }
 
     #[cfg(exact_app_calls)]
-    #[test]
-    fn take_cancelled_settles_canvas_resource_and_wakes_draws() {
-        use exact_engine_api::Calls;
+    fn resource_chart() -> CoreDrawing {
         let source = "\
 type Reading = {
   value: number,
 }
-component App
+component App:
   state k = 1
   resource r = readData(k) as shape Reading else empty()
-  action bump
+  action bump:
     k = k + 1
-  view
-    column width=200 height=200
+  view:
+    column width=200 height=200:
       button \"Bump\" press=bump testId=\"bump\"
       canvas surface=chart(r.value) width=120 height=80
 ";
@@ -485,7 +483,67 @@ component App
         let mut session = DrawSession::new(1);
         let mut engine = CoreDrawing::new(core, session.advance(), &["chart"], 1.0).unwrap();
         engine.open("/").unwrap();
+        engine
+    }
+
+    #[cfg(exact_app_calls)]
+    fn reading() -> Reply {
+        Reply::Called(Ok(exact_plan::Value::record(vec![
+            exact_plan::Value::Number(42.0),
+        ])
+        .to_bytes()))
+    }
+
+    #[cfg(exact_app_calls)]
+    #[test]
+    fn replacement_answer_wakes_chart_without_taking_cancellations() {
+        use exact_engine_api::Calls;
+        let mut engine = resource_chart();
+        present(&mut engine);
+        assert!(engine.take_draws().unwrap().is_empty());
+        assert_eq!(engine.take_calls().len(), 1);
+        press_test_id(&mut engine, "bump");
+        let replacement = engine.take_calls();
+        assert_eq!(replacement.len(), 1);
+        assert!(engine.take_draws().unwrap().is_empty());
+        assert_eq!(
+            engine.deliver(&replacement[0].capability, reading()),
+            Verdict::Accepted
+        );
+        assert_eq!(engine.take_draws().unwrap().len(), 1);
+    }
+
+    #[cfg(exact_app_calls)]
+    #[test]
+    fn draw_reply_is_stale_before_host_takes_replacement_call() {
+        use exact_engine_api::Calls;
+        let mut engine = resource_chart();
+        present(&mut engine);
+        let calls = engine.take_calls();
+        assert_eq!(
+            engine.deliver(&calls[0].capability, reading()),
+            Verdict::Accepted
+        );
+        let draws = engine.take_draws().unwrap();
+        assert_eq!(draws.len(), 1);
+        press_test_id(&mut engine, "bump");
+        assert_eq!(
+            engine.deliver(&draws[0].capability, empty_draw_reply()),
+            Verdict::StaleGeneration
+        );
+        assert_eq!(engine.take_calls().len(), 1);
+    }
+
+    #[cfg(exact_app_calls)]
+    #[test]
+    fn take_cancelled_settles_canvas_resource_and_wakes_draws() {
+        use exact_engine_api::Calls;
+        let mut engine = resource_chart();
         let pub1 = present(&mut engine);
+        assert!(
+            engine.take_draws().unwrap().is_empty(),
+            "the host may request a drawing before it takes the resource call"
+        );
         let calls1 = engine.take_calls();
         assert_eq!(calls1.len(), 1);
         assert!(
@@ -504,13 +562,7 @@ component App
         );
 
         assert_eq!(
-            engine.deliver(
-                &calls2[0].capability,
-                Reply::Called(Ok(exact_plan::Value::record(vec![
-                    exact_plan::Value::Number(42.0)
-                ])
-                .to_bytes()))
-            ),
+            engine.deliver(&calls2[0].capability, reading()),
             Verdict::Accepted
         );
         let draws = engine.take_draws().unwrap();

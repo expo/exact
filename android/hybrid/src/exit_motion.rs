@@ -5,9 +5,19 @@ use exact_scene::motion::anim_flag;
 use exact_scene::{Authored, KeyframeAnim, Revision, Role, Snapshot, Table};
 use std::collections::BTreeSet;
 
-/// The elements that `change` takes out of `before` and that play an exit, each with its
-/// keyframes. A page plays none, and neither does an element inside another one that goes.
-pub(crate) fn leaving(before: &Snapshot, change: &Revision) -> Vec<(u32, String)> {
+/// An element that leaves the scene and plays an exit.
+pub(crate) struct Leaving {
+    /// The element that the canvas plays: the item that a list has around a row, or the element.
+    pub shown: u32,
+    /// The element that has the exit.
+    #[cfg(exact_motion_results)]
+    pub own: u32,
+    keyframes: String,
+}
+
+/// The elements that `change` takes out of `before` and that play an exit. A page plays none, and
+/// neither does an element inside another one that goes.
+pub(crate) fn leaving(before: &Snapshot, change: &Revision) -> Vec<Leaving> {
     let gone: BTreeSet<u32> = (change.removals.iter())
         .filter(|r| r.table == Table::Node as u32)
         .map(|r| r.key as u32)
@@ -29,11 +39,16 @@ pub(crate) fn leaving(before: &Snapshot, change: &Revision) -> Vec<(u32, String)
                 && exits(item).is_none()
                 && before.item(item).is_some_and(|i| i.children == [id])
         });
-        let root = item.unwrap_or(id);
+        let shown = item.unwrap_or(id);
         let inside = before
-            .parent(root)
+            .parent(shown)
             .is_some_and(|around| gone.contains(&around));
-        (!inside && !page(root)).then(|| (root, wire.clone()))
+        (!inside && !page(shown)).then(|| Leaving {
+            shown,
+            #[cfg(exact_motion_results)]
+            own: id,
+            keyframes: wire.clone(),
+        })
     });
     leaving.collect()
 }
@@ -47,9 +62,9 @@ impl Session {
         }
         *buf.last_mut().expect("the kind of the frame") = 3;
         push_u32(buf, leaving.len() as u32);
-        for (id, wire) in leaving {
-            push_u32(buf, id);
-            push_str(buf, &wire);
+        for exit in leaving {
+            push_u32(buf, exit.shown);
+            push_str(buf, &exit.keyframes);
         }
     }
 }

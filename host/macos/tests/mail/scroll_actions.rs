@@ -167,3 +167,16 @@ pub(super) fn exercise_scroll_actions(worker: bool) {
         false,
     );
 }
+
+#[test]
+#[ignore = "samples scroll and view timelines in a background AppKit window"]
+fn timelines_follow_the_clip_without_a_session_turn() {
+    let home = super::exercise_list_fixture(
+        false,
+        "Timelines",
+        include_str!("timelines.contract"),
+        include_str!("TimelineWindow.swift"),
+    );
+    let readings = fs::read_to_string(home.path().join("report.json")).unwrap();
+    eprintln!("{readings}");
+}

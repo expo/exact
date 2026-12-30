@@ -70,7 +70,7 @@ impl Parser<'_> {
                 Expr::List(items, span)
             }
             TokenKind::Str(_) => self.primary()?,
-            TokenKind::Ident(word) if matches!(word.as_str(), "true" | "false" | "none") => {
+            TokenKind::Ident(word) if matches!(word.as_ref(), "true" | "false" | "none") => {
                 self.primary()?
             }
             _ => {
@@ -215,7 +215,7 @@ impl Parser<'_> {
                 && self.at_ident("is")
                 && matches!(
                     self.peek2(),
-                    TokenKind::Ident(w) if matches!(w.as_str(), "Ok" | "Failed" | "Pending" | "Idle")
+                    TokenKind::Ident(w) if matches!(w.as_ref(), "Ok" | "Failed" | "Pending" | "Idle")
                 )
             {
                 if let Some(is_expr) = self.try_outcome_is(left)? {
@@ -408,6 +408,20 @@ impl Parser<'_> {
         let called = self.at_punct("(")
             && next.line == span.line
             && next.col == span.col + field.chars().count() as u32;
+        if let Expr::Ident(alias, _) = &e {
+            if self.namespaces.contains_key(alias) {
+                if called {
+                    let name = self.namespace_member(alias, field, span);
+                    return self.namespace_call(name, span);
+                }
+                let error = self.not_a_call(alias, &field);
+                if let Some((_, uncalled)) = self.namespaces.get_mut(alias) {
+                    if !uncalled.contains(&error) {
+                        uncalled.push(error);
+                    }
+                }
+            }
+        }
         // `Enum.Variant(args…)` or `Enum.Variant` (LLP 1196 D2b).
         if matches!(
             &e,
@@ -494,6 +508,15 @@ impl Parser<'_> {
             args,
             span,
         })
+    }
+
+    #[inline(never)]
+    fn namespace_call(&mut self, name: String, span: Span) -> R<Expr> {
+        let below = self.last;
+        self.bump();
+        let args = self.call_args()?;
+        self.built(below.max(self.last), span)?;
+        Ok(Expr::Call(name, args, span))
     }
 
     #[inline(never)]
@@ -737,9 +760,9 @@ impl Parser<'_> {
     }
 
     #[inline(never)]
-    fn primary_ident(&mut self, word: String, span: Span) -> R<Expr> {
+    fn primary_ident(&mut self, word: Cow<'_, str>, span: Span) -> R<Expr> {
         // `none(value=1)`: a reserved word names no shape (LLP 1088 D5).
-        if matches!(word.as_str(), "true" | "false" | "none") && self.at_punct("(") {
+        if matches!(word.as_ref(), "true" | "false" | "none") && self.at_punct("(") {
             return Err(SyntaxError {
                 id: "syntax-keyword-as-value",
                 message: format!(
@@ -749,7 +772,7 @@ impl Parser<'_> {
                 span,
             });
         }
-        match word.as_str() {
+        match word.as_ref() {
             "true" => Ok(Expr::Bool(true, span)),
             "false" => Ok(Expr::Bool(false, span)),
             "none" => Ok(Expr::None(span)),
@@ -765,8 +788,8 @@ impl Parser<'_> {
                 ),
                 span,
             }),
-            _ if self.eat_punct("(") => self.call_expression(word, span),
-            _ => Ok(Expr::Ident(word, span)),
+            _ if self.eat_punct("(") => self.call_expression(word.into_owned(), span),
+            _ => Ok(Expr::Ident(word.into_owned(), span)),
         }
     }
 
@@ -963,7 +986,7 @@ impl Parser<'_> {
 
     /// The parser of one `${…}`, boxed because one is open for each nested template.
     #[inline(never)]
-    fn interpolation(&self, inner: &str, col: u32, span: Span) -> R<Box<Parser<'static>>> {
+    fn interpolation<'a>(&self, inner: &'a str, col: u32, span: Span) -> R<Box<Parser<'a>>> {
         let origin = Span::at(span.line, col, col, span.source_id);
         let (mut tokens, scanned, errors) = Lexer::tokenize_with_raw(inner, origin);
         if let Some(error) = errors.into_iter().next() {
@@ -991,6 +1014,7 @@ impl Parser<'_> {
         sub.depth = self.depth;
         sub.view_depth = self.view_depth;
         sub.in_block = self.in_block;
+        sub.namespaces.clone_from(&self.namespaces);
         Ok(sub)
     }
 
@@ -1001,6 +1025,7 @@ impl Parser<'_> {
         self.retired.append(&mut sub.retired);
         self.edits.append(&mut sub.edits);
         self.methods.append(&mut sub.methods);
+        self.namespaces = std::mem::take(&mut sub.namespaces);
         if !matches!(sub.peek_kind(), TokenKind::Newline | TokenKind::Eof) {
             self.expression_ranges.truncate(mark);
             return sub.err("syntax-template-expr", "unexpected token in `${…}`");
@@ -1018,7 +1043,7 @@ impl Parser<'_> {
 
 #[cold]
 #[inline(never)]
-fn expected_expression(kind: &TokenKind, span: Span) -> SyntaxError {
+fn expected_expression(kind: &WordKind<'_>, span: Span) -> SyntaxError {
     // `press={() => add()}`: a JSX handler.
     let hint = if matches!(kind, TokenKind::Punct("{")) {
         "; Contract has no `{…}`: a handler names an action (`press=add`, `press=add(item)`) and a value is written directly (`width=10`)"
@@ -1066,7 +1091,7 @@ mod extent_work {
         for count in [10, 100, 1_000] {
             let input = format!("fn f() -> string = `{}`\n", "${(0)}".repeat(count));
             let started = std::time::Instant::now();
-            let tokens = Lexer::tokenize(&input, 1).unwrap();
+            let tokens = Lexer::source_tokens(&input, 1).unwrap();
             let mut parser = Parser::for_file(tokens, &input);
             let file = parser.file().unwrap();
             let Expr::Template(parts, _) = &file.fns[0].body else {

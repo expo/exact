@@ -166,6 +166,8 @@ test "mouse"
   tap "go" drag 0 9 mouse into keyboard
 test "import"
   pick "go" error
+test "draw"
+  tap "pad" drag 0 10 release 20 30
 "#;
     let (out, _) = run(
         "exact test web screen.test.contract",
@@ -182,6 +184,7 @@ test "import"
         (19, "without a host, from a file of its own"),
         (21, "needs a finger"),
         (23, "has no `error` action on the web"),
+        (25, "without a host"),
     ];
     assert_eq!(out.findings.len(), refused.len());
     for (i, (line, reason)) in refused.into_iter().enumerate() {
@@ -225,6 +228,25 @@ fn burst_needs_the_hostless_reply_schedule() {
             "{refusal:?}"
         );
         assert_eq!(refusal.range.as_ref().unwrap().line, 2);
+    }
+}
+
+#[test]
+fn a_separate_drag_release_requires_a_hostless_test() {
+    let suite = br#"test "draw"
+  tap "pad" drag 0 10 release 20 30
+"#;
+    for host in ["web", "ios"] {
+        let (out, _) = run(
+            &format!("exact check {host} app.test.contract"),
+            &[("app.test.contract", suite)],
+        );
+        assert!(
+            out.findings.iter().any(|f| f.message.contains("release")
+                && f.message.contains("without a host")
+                && f.range.as_ref().is_some_and(|r| r.line == 2)),
+            "{out:?}"
+        );
     }
 }
 
@@ -283,6 +305,8 @@ test "keys" on ios
   tap "add" hover
 test "diagonal"
   tap "list" drag 10 -20
+test "draw"
+  tap "pad" drag 0 10 release 20 30
 "#;
     let files: super::Files = &[("app.contract", b"broken"), ("app.test.contract", suite)];
     let (out, _) = run("exact test ios --json", files);
@@ -296,6 +320,7 @@ test "diagonal"
         (0, 1, "requires a host from web"),
         (1, 5, "hover"),
         (2, 7, "drag"),
+        (3, 9, "without a host"),
     ] {
         let row = &out.result["tests"][i];
         assert!(row["unknown"].as_str().unwrap().contains(why));
@@ -1056,6 +1081,7 @@ tap "id" mediasession "play" expect refusal
             "release emit first",
             "answer socket \"wss://a.test/\"",
             "expect sent \"wss://a.test/\"",
+            "expect sound",
         ];
         if matches!(
             case.steps[0],
@@ -1063,6 +1089,7 @@ tap "id" mediasession "play" expect refusal
                 | Step::ReleaseEmit { .. }
                 | Step::AnswerSocket { .. }
                 | Step::ExpectSocket { .. }
+                | Step::ExpectSound { .. }
         ) {
             assert!(hostless.iter().any(|words| finding.message.contains(words)));
             assert!(finding.message.contains("`exact test` without a host"));
@@ -1206,12 +1233,13 @@ test "read":
     assert_eq!(out.findings[0].range.as_ref().unwrap().line, 5);
     assert_eq!(check("exact check web", source).exit_code, 0);
     let app = Scratch::new(&[("app.contract", source.as_bytes()), ("app.json", manifest)]);
-    for host in ["ios", "windows"] {
-        let errors = contract::compile_path_ported_for_target(&app.0.join("app.contract"), host)
-            .err()
-            .expect("native publication must agree with admission");
-        assert_eq!(errors[0].id, "screenshot-target");
-    }
+    let build =
+        |host| contract::compile_path_ported_for_target(&app.0.join("app.contract"), host).err();
+    let errors = build("ios").expect("native publication must agree with admission");
+    assert_eq!(errors[0].id, "screenshot-target");
+    // `exact test windows` compares them.
+    assert_eq!(check("exact check windows", source).exit_code, 0);
+    assert!(build("windows").is_none());
     let web = source.replace("\"read\":", "\"read\" on web:");
     assert_eq!(check("exact check ios", &web).exit_code, 0);
 }

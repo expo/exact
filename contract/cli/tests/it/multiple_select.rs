@@ -1,5 +1,7 @@
 //! `select multiple`: what it takes, and the hosts that refuse it.
 
+use crate::folder::Folder;
+
 const APP: &str = r#"component App:
   state deck = true
   state verbs = false
@@ -15,8 +17,7 @@ const APP: &str = r#"component App:
 
 #[test]
 fn only_the_web_takes_an_unpaired_multiple_select() {
-    let dir = std::env::temp_dir().join(format!("exact-multiple-select-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, APP).unwrap();
     contract::compile_path_ported_for_target(&path, "web").unwrap();
@@ -26,17 +27,19 @@ fn only_the_web_takes_an_unpaired_multiple_select() {
             .unwrap_or_else(|| panic!("{host} took a multiple select"));
         assert_eq!((errors[0].span.line, errors[0].span.col), (9, 14));
         assert!(
-            errors[0].message.contains(if host == "ios" {
-                "toolbarPlacement"
-            } else {
-                "works only on the web"
-            }) && errors[0]
+            errors[0]
                 .message
-                .contains(r#"`input type="checkbox" switch`"#),
+                .contains(if matches!(host, "ios" | "macos") {
+                    "toolbarPlacement"
+                } else {
+                    "works only on the web"
+                })
+                && errors[0]
+                    .message
+                    .contains(r#"`input type="checkbox" switch`"#),
             "{errors:?}"
         );
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -129,12 +132,12 @@ component App:
         for t in tokens key=t.id:
           option t.label value=t.id selected=t.active
 "#;
-    let dir = std::env::temp_dir().join(format!("search-tokens-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, source).unwrap();
     contract::compile_path_ported_for_target(&path, "ios").unwrap();
-    for host in ["web", "android", "linux", "windows", "macos"] {
+    contract::compile_path_ported_for_target(&path, "macos").unwrap();
+    for host in ["web", "android", "linux", "windows"] {
         let errors = contract::compile_path_ported_for_target(&path, host)
             .err()
             .unwrap();
@@ -163,5 +166,4 @@ component App:
             .unwrap();
         assert!(errors[0].message.contains(fix), "{errors:?}");
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }

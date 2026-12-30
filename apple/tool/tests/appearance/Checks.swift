@@ -376,6 +376,7 @@ final class AppearanceChecks {
       } else {
         check(false, "pager missing")
       }
+      checkVerticalPages(host)
       checkHeaders(host)
       if let scroll = host.views.values.compactMap({ $0 as? UIScrollView }).first(where: {
         $0.bounds.height == 100
@@ -433,6 +434,36 @@ final class AppearanceChecks {
     }
   }
   #if SNAP
+    private func checkVerticalPages(_ host: SessionView) {
+      let scrolls = host.views.values.compactMap { $0 as? SnapScroll }
+      guard let pages = scrolls.first(where: { $0.bounds.size == CGSize(width: 120, height: 64) }),
+        let list = scrolls.first(where: { $0.bounds.size == CGSize(width: 140, height: 64) })
+      else {
+        check(false, "vertical pager missing")
+        return
+      }
+      host.scrollViewWillBeginDragging(list)
+      check(list.isPagingEnabled == (stage == 0), "vertical list paging selection")
+      host.scrollViewWillBeginDragging(pages)
+      check(pages.isPagingEnabled == (stage == 0), "vertical scroll paging selection")
+      // UIKit can project back to the first page. The solver skips a missing stop
+      // in the second stage and stops at the start of the tall page in the third.
+      var target = CGPoint.zero
+      host.scrollViewWillEndDragging(
+        pages, withVelocity: CGPoint(x: 0, y: 1), targetContentOffset: &target)
+      check(target.y == [0, 128, 64][stage], "vertical destination \(target.y)")
+      guard stage == 0 else { return }
+      check(host.snapshot?.snapAreas.hasRows(UInt32(list.tag)) == true, "missing list runs")
+      pages.contentInset.top = 10
+      host.scrollViewWillBeginDragging(pages)
+      check(!pages.isPagingEnabled, "vertical pager with a top inset")
+      pages.contentInset.top = 0
+      pages.contentSize.width += 10
+      host.scrollViewWillBeginDragging(pages)
+      check(!pages.isPagingEnabled, "vertical pager with horizontal travel")
+      pages.contentSize.width -= 10
+    }
+
     private func checkNarrowRail(_ host: SessionView, _ pages: UIScrollView, reverse: Bool) {
       // Use the same five 100-point cards in a port wide enough to disable native paging.
       let rail = NarrowRail(frame: CGRect(x: 0, y: 0, width: 200, height: 40))

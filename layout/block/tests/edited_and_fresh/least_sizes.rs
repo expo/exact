@@ -1,6 +1,6 @@
 //! Resizes of a line whose item has a flex base size and an automatic minimum (CSS Flexbox 1
 //! §4.5). They cost what they do with a minimum that is given.
-use super::wrapping_columns::UNBROKEN;
+use super::wrapping_columns::{ONE_WORD, UNBROKEN};
 use super::*;
 
 fn root(width: f32, height: f32) -> Edit {
@@ -116,6 +116,164 @@ fn a_label_in_a_button_of_a_line_that_shrinks_keeps_an_edit() {
         assert_fresh(page.clone(), &edits)[0][6]
     };
     assert_eq!(work(2), work(1));
+}
+
+/// The buttons do not fit into the row, and none can shrink below its label. An edit of a label
+/// lays out what it changes, not the whole row again.
+#[test]
+fn an_edit_in_a_row_that_its_buttons_overflow_costs_less_than_its_layout() {
+    for basis in [LengthValue::Auto, px(0.)] {
+        let title = BoxStyle {
+            flex_basis: basis.clone(),
+            ..style(Display::Block)
+        };
+        let button = |_| {
+            let mut button = style(Display::Block);
+            button.padding = [px(4.); 4];
+            node(button, vec![text(style(Display::Block), ONE_WORD[1])])
+        };
+        let items = vec![text(title, ONE_WORD[1])].into_iter();
+        let line = BoxStyle {
+            align_items: AlignItems::Center,
+            ..flex(FlexDirection::Row)
+        };
+        let row = node(line, items.chain((0..8).map(button)).collect());
+        let page = node(sized(px(90.), px(100.)), vec![row]);
+        let [longest, short, long] = ONE_WORD.map(|words| move |at| Edit::Text(at, words));
+        let edits = [long(4), long(8), longest(4), short(4), long(2), long(12)];
+        let [work, _] = assert_fresh(page, &edits);
+        assert!(
+            work[1..].iter().all(|edit| edit * 5 < work[0] * 3),
+            "{basis:?}: {work:?}"
+        );
+    }
+}
+
+/// The row holds the title to its longest word, and to a shorter one after an edit.
+#[test]
+fn a_title_with_a_basis_follows_its_longest_word_down() {
+    for (basis, grow) in [(0., 0.), (0., 1.), (60., 0.), (60., 1.)] {
+        let title = BoxStyle {
+            flex_basis: px(basis),
+            flex_grow: grow,
+            ..style(Display::Block)
+        };
+        let row = node(flex(FlexDirection::Row), vec![text(title, ONE_WORD[0])]);
+        let page = node(sized(px(100.), px(100.)), vec![row]);
+        let edits = [1, 0, 2].map(|word| Edit::Text(2, ONE_WORD[word]));
+        assert_fresh(page, &edits);
+    }
+}
+
+/// An edit of one label lays out none of the other boxes again, also after a resize, and does not
+/// lay out its own at the width of their content.
+#[test]
+fn an_edit_in_a_row_after_a_resize_costs_little() {
+    let button = |_| {
+        let label = |words| text(style(Display::Block), words);
+        let row = |inside| node(flex(FlexDirection::Row), vec![inside, label(2)]);
+        node(padded(4.), vec![row(row(label(3)))])
+    };
+    let line = BoxStyle {
+        align_items: AlignItems::Center,
+        ..flex(FlexDirection::Row)
+    };
+    let row = node(line, (0..8).map(button).collect());
+    let page = node(sized(px(90.), px(100.)), vec![row]);
+    let wider = Edit::Style(0, sized(px(97.), px(100.)));
+    let words = |words| Edit::Text(5, words);
+    let edits = [words(2), words(5), wider, words(4), words(6)];
+    let [work, _] = assert_fresh(page, &edits);
+    assert!(work[1..].iter().all(|edit| edit * 5 < work[0]), "{work:?}");
+}
+
+/// Four words of 40px are as wide in one line as one of 160px. Only the longest word tells them
+/// apart. The title has a height of its own, so that its lines do not.
+#[test]
+fn a_row_follows_the_longest_word_of_content_as_wide_as_before() {
+    for basis in [LengthValue::Auto, px(60.)] {
+        let title = BoxStyle {
+            flex_basis: basis,
+            ..sized(LengthValue::Auto, px(80.))
+        };
+        let boxed = node(title.clone(), vec![text(style(Display::Block), 4)]);
+        let rigid = BoxStyle {
+            flex_shrink: 0.,
+            ..sized(px(100.), px(10.))
+        };
+        for (at, title) in [(2, text(title, 4)), (3, boxed)] {
+            let items = vec![title, node(rigid.clone(), vec![])];
+            let row = node(flex(FlexDirection::Row), items);
+            let page = node(sized(px(150.), LengthValue::Auto), vec![row]);
+            assert_fresh(page, &[ONE_WORD[0], 4].map(|words| Edit::Text(at, words)));
+        }
+    }
+}
+
+/// In a line that shrinks, content wider than the maximum of its box weighs more.
+#[test]
+fn a_row_follows_content_that_the_maximum_of_its_box_hides() {
+    for max in [100., 140.] {
+        let held = BoxStyle {
+            max_size: [px(max), LengthValue::Auto],
+            ..sized(LengthValue::Auto, px(80.))
+        };
+        let label = |words| text(style(Display::Block), words);
+        let items = vec![node(held.clone(), vec![label(5)]), label(4), label(3)];
+        let page = node(
+            sized(px(200.), LengthValue::Auto),
+            vec![node(flex(FlexDirection::Row), items)],
+        );
+        assert_fresh(page, &[9, 5, 3, 9].map(|words| Edit::Text(3, words)));
+    }
+}
+
+/// The text is as wide as its longest word, up to its own width.
+#[test]
+fn a_text_with_a_width_of_its_own_shrinks_to_its_longest_word() {
+    let word = |width| shown_lines::WORD + width;
+    let title = text(sized(px(120.), LengthValue::Auto), word(60));
+    let line = node(flex(FlexDirection::Row), vec![title]);
+    let page = node(sized(px(60.), LengthValue::Auto), vec![line]);
+    let edits = [120, 90, 150, 60].map(|width| Edit::Text(2, word(width)));
+    assert_fresh(page, &edits);
+}
+
+/// The grid asks the row twice, and the text is then once at its maximum and once at its longest
+/// word.
+#[test]
+fn a_text_wider_than_its_maximum_shrinks_to_its_longest_word() {
+    for basis in [LengthValue::Auto, px(60.)] {
+        let title = BoxStyle {
+            flex_basis: basis,
+            max_size: [px(130.), LengthValue::Auto],
+            ..style(Display::Block)
+        };
+        let picture = natural_heights::image(images::loaded(40, 20));
+        let line = node(flex(FlexDirection::Row), vec![picture, text(title, 5)]);
+        let page = node(grid(Display::Grid, 1), vec![line]);
+        let page = node(sized(px(70.), LengthValue::Auto), vec![page]);
+        let edits = [2, 5, ONE_WORD[0], 9].map(|words| Edit::Text(4, words));
+        assert_fresh(page, &edits);
+    }
+}
+
+/// By its ratio the box is at least 100px wide, and by its longest word 160px.
+#[test]
+fn a_box_with_a_ratio_shrinks_to_its_longest_word() {
+    let ratio = BoxStyle {
+        flex_basis: px(20.),
+        aspect_ratio: Some(AspectRatio::new(2., 1.)),
+        ..sized(LengthValue::Auto, px(50.))
+    };
+    let row = |words| {
+        let boxed = node(ratio.clone(), vec![text(style(Display::Block), words)]);
+        node(flex(FlexDirection::Row), vec![boxed])
+    };
+    let page = |words| node(sized(px(10.), LengthValue::Auto), vec![row(words)]);
+    for words in ONE_WORD {
+        assert_fresh(page(ONE_WORD[0]), &[Edit::Text(3, words)]);
+    }
 }
 
 /// The outer row shrinks to the longest word of a label in a button. The label's record also

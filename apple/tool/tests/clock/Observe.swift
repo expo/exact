@@ -114,3 +114,62 @@ extension FrameHealth {
     XCTAssertEqual(root.attempts, before + 1, "external dismissal must allow another report")
   }
 }
+
+final class FrameCounts: XCTestCase {
+  func testReleaseReader() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "org.exact.frame-counts")
+    app.launch()
+    let read = app.buttons["Read"]
+    XCTAssertTrue(read.waitForExistence(timeout: 8))
+    let label = app.staticTexts.matching(NSPredicate(format: "label CONTAINS ' late of '"))
+      .firstMatch
+    let idle = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Idle '")).firstMatch
+    XCTAssertTrue(idle.waitForExistence(timeout: 8), app.debugDescription)
+    print("Frame counts during a read and idle: \(idle.label)")
+    XCTAssertEqual(idle.label, "Idle 0")
+    let first = label.label
+    print("Frame counts after 100 ms: \(first)")
+    XCTAssertTrue(app.staticTexts["Added 1 of 1"].exists, app.debugDescription)
+    read.tap()
+    let changed = NSPredicate(format: "label != %@", first)
+    let refresh = XCTNSPredicateExpectation(predicate: changed, object: label)
+    XCTAssertEqual(XCTWaiter.wait(for: [refresh], timeout: 4), .completed)
+    let refreshed = label.label
+    print("Frame counts on refresh: \(refreshed)")
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(
+      app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
+    app.activate()
+    XCTAssertTrue(read.waitForExistence(timeout: 5))
+    XCTAssertNotEqual(label.label, refreshed)
+    print("Frame counts on return: \(label.label)")
+  }
+  func testClearedReport() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "org.exact.frame-counts")
+    app.launch()
+    let label = app.staticTexts.matching(NSPredicate(format: "label CONTAINS ' late of '"))
+      .firstMatch
+    XCTAssertTrue(app.staticTexts["Idle 0"].waitForExistence(timeout: 8), app.debugDescription)
+    let read = app.buttons["Read"]
+    // Closing the report draws updates too. Start with more than those.
+    for _ in 0..<12 { read.tap() }
+    let counts = { label.label.split(separator: " ").compactMap { Int($0) } }
+    let before = counts()
+    let window = try XCTUnwrap(app.windows.firstMatch.otherElements.allElementsBoundByIndex.last)
+    window.tap(withNumberOfTaps: 1, numberOfTouches: 4)
+    let report = app.alerts["Frame Health"]
+    XCTAssertTrue(report.waitForExistence(timeout: 5))
+    report.buttons["Clear"].tap()
+    XCTAssertTrue(report.waitForNonExistence(timeout: 5))
+    read.tap()
+    let changed = NSPredicate(format: "label != %@", "\(before[0]) late of \(before[1])")
+    let refresh = XCTNSPredicateExpectation(predicate: changed, object: label)
+    XCTAssertEqual(XCTWaiter.wait(for: [refresh], timeout: 4), .completed)
+    let after = counts()
+    print("Frame counts around a cleared report: \(before) -> \(after)")
+    XCTAssertGreaterThanOrEqual(after[0], before[0])
+    XCTAssertGreaterThan(after[1], before[1])
+  }
+}

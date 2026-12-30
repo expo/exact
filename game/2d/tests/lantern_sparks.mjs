@@ -16,7 +16,7 @@ async function run(args, extra = {}) {
   const p = Bun.spawn(args, { env: { ...env, ...extra }, stdout: 'inherit', stderr: 'inherit' });
   assert.equal(await p.exited, 0, args.join(' '));
 }
-await run(['cargo', 'test', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-2d', '--test', 'lantern_sparks'], { PARTICLE_RECORD: dir });
+await run(['cargo', 'test', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-2d', '--test', 'all', 'lantern_sparks::'], { PARTICLE_RECORD: dir });
 await writeFile(`${dir}/lantern.html`, '<!doctype html><meta charset="utf-8"><style>body{margin:0}canvas{display:block}</style><canvas width="640" height="360"></canvas>');
 await writeFile(`${dir}/lantern-check.mjs`, `import { make, decodeReplies } from './page.mjs';
 let device, frames;

@@ -133,6 +133,19 @@ fn duplicate_spans_share_one_lowered_slice() {
     assert_eq!(LOWERED.get(), 2);
 }
 
+fn forest(p: &Plan) -> template::Forest {
+    template::Template::declared(
+        p,
+        Vec::new(),
+        None,
+        |_, _| Some(LayoutKind::Container),
+        |_, _| Ok(None),
+    )
+    .unwrap()
+    .lower_forest(p, lower)
+    .unwrap()
+}
+
 #[test]
 fn refused_first_key_does_not_reserve_for_remaining_rows() {
     struct ListScope(Value);
@@ -162,16 +175,7 @@ fn refused_first_key_does_not_reserve_for_remaining_rows() {
     let (region, _) = b.region(RegionKind::Each, Some(root), None, 0, subject, key, 1);
     let p = b.finish().unwrap();
 
-    let forest = template::Template::declared(
-        &p,
-        Vec::new(),
-        None,
-        |_, _| Some(LayoutKind::Container),
-        |_, _| Ok(None),
-    )
-    .unwrap()
-    .lower_forest(&p, lower)
-    .unwrap();
+    let forest = forest(&p);
     let mut scope = ListScope(Value::list(
         (0..1_000_000).map(|i| Value::Number(i as f64)).collect(),
     ));
@@ -194,4 +198,25 @@ fn refused_first_key_does_not_reserve_for_remaining_rows() {
         allocated < 64 * 1024,
         "refused first key reserved room for remaining rows ({allocated} bytes allocated)"
     );
+}
+
+#[test]
+fn finding_the_ancestors_of_one_tab_does_not_allocate_per_sibling() {
+    use exact_core::keyed::schedule::Site;
+    let mut b = PlanBuilder::new(1, 1);
+    let root = b.node(0, None, None, 0, &[], &[], None);
+    let yes = b.constant(&Value::Bool(true));
+    let (when, arms) = b.region(RegionKind::When, Some(root), None, 0, yes, yes, 2);
+    for i in 0..256 {
+        b.node(0, None, Some(arms[0]), i, &[], &[], None);
+    }
+    let selected = b.node(0, None, Some(arms[1]), 0, &[], &[], None);
+    let p = b.finish().unwrap();
+    let forest = forest(&p);
+
+    let before = CALLS.get();
+    let sites = forest.sites_over(&p, |id| id == selected.0);
+    let calls = CALLS.get() - before;
+    assert!(sites == [Site::Branch(when.0), Site::Node(selected.0)].into());
+    assert!(calls < 16, "{calls} allocations for one path");
 }

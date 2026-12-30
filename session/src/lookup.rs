@@ -364,7 +364,7 @@ fn mounted_declaration(
     site: &Site,
     sources: &crate::authored::Sources,
 ) -> Result<MountedDeclaration, Diagnostic> {
-    let verify = r.host.is_some_and(crate::is_ios)
+    let verify = (r.host.is_some_and(crate::is_ios) || r.host == Some("macos"))
         && (site.instance.is_some() || site.contract_revision.is_some());
     let changed = || {
         failure(format!(

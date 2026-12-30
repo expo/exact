@@ -1,12 +1,12 @@
 //! JNI bridge for `dev/exact/shell/ExactAppSurface`, the view of a canvas that an app's own
 //! `Surface` draws (LLP 1009). `ExactWorldSurface`, which it extends, has every other callback.
 use super::Activity;
-use crate::drawn::phase;
+use crate::drawn::{modifiers, phase};
 use crate::Drawn;
-use exact_gpu_surface::{Input, Pinch, Pointer, Wheel};
+use exact_gpu_surface::{Input, Key, Pinch, Wheel};
 use jni::errors::{Result, ThrowRuntimeExAndDefault};
 use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
-use jni::sys::jlong;
+use jni::sys::{jboolean, jlong, JNI_FALSE, JNI_TRUE};
 use jni::{jni_sig, jni_str, Env, EnvUnowned, JavaVM, NativeMethod};
 use std::ffi::c_void;
 use std::sync::Arc;
@@ -72,9 +72,9 @@ entry!(take_message(env, activity) -> JString<'local> {
     text.map_or(Ok(JString::null()), |text| env.new_string(text))
 });
 
-entry!(set_reading(_env, activity, reading: jni::sys::jboolean) -> () {
+entry!(set_reading(_env, activity, reading: jboolean) -> () {
     if let Some(drawn) = &activity.drawn {
-        drawn.set_reading(reading == jni::sys::JNI_TRUE);
+        drawn.set_reading(reading == JNI_TRUE);
     }
     Ok(())
 });
@@ -84,12 +84,9 @@ entry!(take_description(env, activity) -> JString<'local> {
     text.map_or(Ok(JString::null()), |text| env.new_string(text))
 });
 
-entry!(pointer(_env, activity, action: i32, slot: i32, x: f32, y: f32) -> () {
+entry!(pointer(_env, activity, action: i32, slot: i32, x: f32, y: f32, tool: i32, buttons: i32, meta: i32) -> () {
     if let Some(drawn) = &activity.drawn {
-        drawn.step(Input::Pointer(Pointer {
-            contact: slot as u8,
-            ..Pointer::new(phase(action), [x, y])
-        }));
+        drawn.step(Input::Pointer(crate::drawn::pointer(action, slot, [x, y], tool, buttons, meta)));
     }
     Ok(())
 });
@@ -101,13 +98,27 @@ entry!(pinch(_env, activity, action: i32, x: f32, y: f32, scale: f32) -> () {
     Ok(())
 });
 
-entry!(wheel(_env, activity, x: f32, y: f32, dx: f32, dy: f32) -> () {
+entry!(wheel(_env, activity, x: f32, y: f32, dx: f32, dy: f32, meta: i32) -> () {
     if let Some(drawn) = &activity.drawn {
         drawn.step(Input::Wheel(Wheel {
             at: [x, y], delta: [dx, dy], precise: false, phase: None, momentum: false,
+            modifiers: modifiers(meta),
         }));
     }
     Ok(())
+});
+
+entry!(key(env, activity, code: JString<'local>, key: JString<'local>, meta: i32, down: jboolean) -> jboolean {
+    let Some(drawn) = &activity.drawn else {
+        return Ok(JNI_FALSE);
+    };
+    let (code, key) = (code.try_to_string(env)?, key.try_to_string(env)?);
+    let heard = drawn.key(Key {
+        key: &key,
+        modifiers: modifiers(meta),
+        ..Key::new(&code, down == JNI_TRUE)
+    });
+    Ok(if heard { JNI_TRUE } else { JNI_FALSE })
 });
 
 pub(super) unsafe fn register(vm: &JavaVM) -> bool {
@@ -115,7 +126,7 @@ pub(super) unsafe fn register(vm: &JavaVM) -> bool {
         [
             NativeMethod::from_raw_parts(
                 jni_str!("nativePointer"),
-                jni_str!("(JIIFF)V"),
+                jni_str!("(JIIFFIII)V"),
                 pointer as *mut c_void,
             ),
             NativeMethod::from_raw_parts(
@@ -125,8 +136,13 @@ pub(super) unsafe fn register(vm: &JavaVM) -> bool {
             ),
             NativeMethod::from_raw_parts(
                 jni_str!("nativeWheel"),
-                jni_str!("(JFFFF)V"),
+                jni_str!("(JFFFFI)V"),
                 wheel as *mut c_void,
+            ),
+            NativeMethod::from_raw_parts(
+                jni_str!("nativeTyped"),
+                jni_str!("(JLjava/lang/String;Ljava/lang/String;IZ)Z"),
+                key as *mut c_void,
             ),
             NativeMethod::from_raw_parts(
                 jni_str!("nativeSetArgs"),
@@ -163,7 +179,6 @@ pub(super) unsafe fn register(vm: &JavaVM) -> bool {
 mod editor {
     use super::*;
     use exact_gpu_surface::Edit;
-    use jni::sys::{jboolean, JNI_FALSE, JNI_TRUE};
 
     entry!(text(env, activity, value: JString<'local>, from: i32, to: i32) -> jboolean {
         let text = value.try_to_string(env)?;

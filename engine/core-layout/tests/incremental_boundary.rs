@@ -4,9 +4,7 @@
 #[path = "generated/revalidate.rs"]
 mod validation;
 use exact_layout::*;
-use exact_layout_block::{
-    block_factory_without_inline, button_fits, configure_button_content, ButtonFrame,
-};
+use exact_layout_block::{block_factory_without_inline, configure_button_content};
 use exact_layout_flex::register_flex;
 use std::{cell::Cell, rc::Rc};
 use validation::revalidate;
@@ -359,18 +357,7 @@ fn block_text_fills_root_and_fits_inside_button_frame() {
     );
 
     // Button box with BlockText child: shrinks to fit "Save" (32px)!
-    let btn_node = std::rc::Rc::new(std::cell::Cell::new(None));
-    let btn_capture = btn_node.clone();
-    let mut reg2 =
-        SolverRegistry::new(block_factory_without_inline).with_configured_factory(move |q| {
-            let node = q.node;
-            if btn_capture.get() == Some(node) {
-                return Some(Ok(Box::new(ButtonFrame::new(&q.kind, true, move |k| {
-                    block_factory_without_inline(node, k)
-                }))));
-            }
-            None
-        });
+    let mut reg2 = SolverRegistry::new(block_factory_without_inline);
     reg2.register_measured_leaves();
     let releases = LayoutReleases::default();
     let mut job2 = releases.job(1, 1, SimpleTree::default(), reg2);
@@ -387,9 +374,7 @@ fn block_text_fills_root_and_fits_inside_button_frame() {
         ..Default::default()
     };
     configure_button_content(&mut btn_style).unwrap();
-    assert!(button_fits(&btn_style, Some(Display::Block)));
     let btn = job2.txn_insert(Some(outer), btn_style);
-    btn_node.set(Some(btn));
     let label = job2.txn_insert(
         Some(btn),
         BoxStyle {

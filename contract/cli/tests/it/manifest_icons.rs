@@ -1,4 +1,5 @@
 //! The PNG that a host takes from `icons` as the app's icon.
+use crate::folder::Folder;
 use contract::Manifest;
 use std::fs;
 
@@ -10,8 +11,7 @@ fn png(width: u32) -> Vec<u8> {
 
 #[test]
 fn a_host_takes_the_largest_png_for_its_purpose() {
-    let dir = std::env::temp_dir().join(format!("contract-manifest-icons-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = Folder::new();
     let app = dir.join("app");
     fs::create_dir_all(app.join("assets")).unwrap();
     for width in [192, 512, 1024] {
@@ -41,13 +41,39 @@ fn a_host_takes_the_largest_png_for_its_purpose() {
         let error = pick(&format!(r#"[{{"src":"{src}"}}]"#), "any").unwrap_err();
         assert!(error.contains(src) && error.contains(reason), "{error}");
     }
-    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_square_icon_is_taken_before_a_wider_picture() {
+    let dir = Folder::new();
+    let draw = |name: &str, width, height: u32| {
+        let bytes = [png(width), height.to_be_bytes().to_vec()].concat();
+        fs::write(dir.join(name), bytes).unwrap();
+    };
+    draw("banner.png", 640, 320);
+    draw("small.png", 192, 192);
+    draw("large.png", 512, 512);
+    draw("mask.png", 1024, 1024);
+    let pick = |icons: &str| {
+        let app_json = format!(r#"{{"app":{{"id":"test.icons","name":"Icons"}},"icons":{icons}}}"#);
+        fs::write(dir.join("app.json"), app_json).unwrap();
+        let icon = Manifest::read(&dir).unwrap().square_png_icon(&dir);
+        icon.unwrap().map(|(src, _)| src)
+    };
+    let banner = r#"{"src":"banner.png"}"#;
+    let mask = r#"{"src":"mask.png","purpose":"maskable"}"#;
+    let all = format!(r#"[{banner},{{"src":"small.png"}},{{"src":"large.png"}},{mask}]"#);
+    assert_eq!(pick(&all).as_deref(), Some("large.png"));
+    assert_eq!(
+        pick(&format!("[{banner},{mask}]")).as_deref(),
+        Some("mask.png")
+    );
+    assert_eq!(pick(&format!("[{banner}]")), None);
 }
 
 #[test]
 fn an_android_check_reads_the_tv_banner() {
-    let dir = std::env::temp_dir().join(format!("contract-tv-banner-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = Folder::new();
     fs::create_dir_all(dir.join("assets")).unwrap();
     let draw = |name: &str, width: u32| {
         let mut bytes = Vec::new();
@@ -100,13 +126,11 @@ fn an_android_check_reads_the_tv_banner() {
         let error = check(&format!(r#"{{"television":{television}}}"#)).unwrap_err();
         assert!(error.contains(reason), "{television}: {error}");
     }
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn a_car_service_names_a_class_a_category_and_a_level() {
-    let dir = std::env::temp_dir().join(format!("contract-car-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let check = |name: &str, category: &str, level: &str| {
         let text = format!(
             r#"{{"app":{{"id":"test.car","name":"Car"}},"host":{{"android":{{"carAppService":{{"name":"{name}","category":"{category}","minCarApiLevel":{level}}}}}}}}}"#
@@ -134,5 +158,4 @@ fn a_car_service_names_a_class_a_category_and_a_level() {
             "{name} {category} {level}"
         );
     }
-    fs::remove_dir_all(dir).unwrap();
 }

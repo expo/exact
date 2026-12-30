@@ -1295,3 +1295,84 @@ fn a_line_of_an_item_with_a_negative_margin_is_not_below_zero_after_an_edit() {
     let shape = edited.iter().find(|(node, ..)| *node == held).unwrap();
     assert_eq!(shape.1.height, px(20.));
 }
+
+/// An edit in an item lays out that item alone and moves what follows it, in a column and in a
+/// wrapping row. A relative item without insets stands where a static one does.
+#[test]
+fn an_edit_in_a_relative_item_costs_no_more_than_in_a_static_one() {
+    let item = |position| BoxStyle {
+        position,
+        size: [LengthValue::Px(100.), LengthValue::Auto],
+        flex_shrink: 0.,
+        ..column()
+    };
+    let wrapping = BoxStyle {
+        size: [LengthValue::Px(320.), LengthValue::Auto],
+        flex_wrap: FlexWrap::Wrap,
+        ..container()
+    };
+    for around in [column(), wrapping] {
+        for at in [0, 7, 23] {
+            let build = |position, height| {
+                let (mut tree, root) = flat(around.clone(), &[]);
+                let mut leaves = vec![];
+                for i in 0..24 {
+                    let item = tree.insert(Some(root), item(position));
+                    let height = if i == at { height } else { 20. };
+                    leaves.push(tree.insert(Some(item), sized(height)));
+                }
+                (tree, root, leaves[at])
+            };
+            let charges = [Position::Static, Position::Relative].map(|position| {
+                let (tree, root, leaf) = build(position, 20.);
+                edited(tree, root, (leaf, sized(30.))).1
+            });
+            assert!(charges[1] <= charges[0], "{at}: {charges:?}");
+            let (tree, root, leaf) = build(Position::Relative, 20.);
+            let turns = [(leaf, sized(30.)), (leaf, sized(50.))];
+            let (fresh, top, _) = build(Position::Relative, 50.);
+            assert_eq!(relaid(tree, root, &turns), relaid(fresh, top, &[]), "{at}");
+        }
+    }
+}
+
+/// The fast path patches a line of up to 32 items and leaves longer ones to a full layout. An edit
+/// that lowers the highest item measures and stretches all the others on its line.
+#[test]
+fn an_edit_in_a_line_of_about_32_relative_items_equals_a_fresh_layout() {
+    for on_a_line in [31, 32, 33] {
+        let around = BoxStyle {
+            size: [LengthValue::Px(10. * on_a_line as f32), LengthValue::Auto],
+            flex_wrap: FlexWrap::Wrap,
+            ..container()
+        };
+        for at in [0, on_a_line - 1, on_a_line, 2 * on_a_line - 1] {
+            let build = |height| {
+                let (mut tree, root) = flat(around.clone(), &[]);
+                let mut leaves = vec![];
+                for i in 0..3 * on_a_line {
+                    let item = BoxStyle {
+                        position: Position::Relative,
+                        size: [LengthValue::Px(10.), LengthValue::Auto],
+                        ..column()
+                    };
+                    let item = tree.insert(Some(root), item);
+                    let height = if i == at { height } else { 20. };
+                    leaves.push(tree.insert(Some(item), sized(height)));
+                }
+                (tree, root, leaves[at])
+            };
+            for heights in [[40., 10.], [10., 30.], [30., 25.]] {
+                let (tree, root, leaf) = build(20.);
+                let turns = heights.map(|height| (leaf, sized(height)));
+                let (fresh, top, _) = build(heights[1]);
+                let place = (on_a_line, at, heights);
+                assert_eq!(
+                    relaid(tree, root, &turns),
+                    relaid(fresh, top, &[]),
+                    "{place:?}"
+                );
+            }
+        }
+    }
+}

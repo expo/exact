@@ -130,7 +130,7 @@ globalThis.advance = to => {
 globalThis.window = globalThis;
 globalThis.self = globalThis;
 globalThis.innerWidth = 390;
-globalThis.location = { search: '', hash: '' };
+globalThis.location = { pathname: '/', search: '', hash: '' };
 globalThis.scrollTo = () => {};
 globalThis.structuredClone = globalThis.structuredClone || (v => new Map([...v].map(([k, val]) => [k, { ...val }])));
 // Run activation script with cold-adopt turned into a full initial patch onto `root`.

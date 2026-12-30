@@ -1,5 +1,5 @@
 //! The UIKit consumer of windowed lists' placement requests (LLP 1172.002.001),
-//! linked only into a product with a windowed list (P9).
+//! linked only into a prebuilt host or a product with a windowed list (P9).
 use super::*;
 
 pub(super) const WINDOWED: &str = "@MainActor func placesListRows(_ view: SessionView, _ id: UInt32) -> Bool { view.session.map { exact_session_windowed_list($0, id) } ?? false }\n";
@@ -23,20 +23,36 @@ pub(super) const HOOKS: &str = "\
 @MainActor @inline(__always) func resumeListPlacementsHook(_ view: SessionView, _ scroll: UIScrollView) { view.resumeListPlacements(scroll) }
 ";
 
-/// A per-app captured session can answer a placement request.
+pub(super) fn check_unlinked(plan: &exact_plan::Plan) -> crate::Result<()> {
+    use exact_apple_stamp::classify;
+    let errors = [
+        classify::unlinked_list_strip(plan),
+        classify::unlinked_list_placement(plan),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|(key, message)| format!("{key}: {message}"))
+    .collect::<Vec<_>>();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("\n").into())
+    }
+}
+
+/// A captured session can answer a placement request.
 pub(super) fn select(
     plan: &exact_plan::Plan,
     captured: bool,
-    resident: bool,
+    prebuilt: bool,
     sources: &mut Vec<PathBuf>,
 ) -> crate::Result<bool> {
-    if !captured || resident {
-        if let Some((key, message)) = exact_apple_stamp::classify::unlinked_list_placement(plan) {
-            return Err(format!("{key}: {message}").into());
-        }
+    if !captured {
+        check_unlinked(plan)?;
         return Ok(false);
     }
-    let selected = exact_core_plan::lists::places(plan);
+    // A prebuilt host is linked once, for the lists of every app that it will run.
+    let selected = prebuilt || exact_core_plan::lists::places(plan);
     sources.swift(selected, "list-placement/ListPlacement");
     sources.swift(selected, "list-placement/AppliedPlacement");
     Ok(selected)

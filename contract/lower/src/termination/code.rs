@@ -24,6 +24,8 @@ pub(super) struct Frame {
 #[derive(Clone, Copy, Default)]
 pub(super) struct Scope<'a> {
     pub(super) action: Option<ActionsId>,
+    /// The arguments of a direct call.
+    pub(super) params: &'a [Value],
     pub(super) frames: &'a [Frame],
     pub(super) member: Option<(ResourcesId, Value)>,
     pub(super) previous_cursor: Option<usize>,
@@ -451,6 +453,10 @@ impl Pass<'_> {
                 }
                 Opcode::LoadParam => {
                     *reads_scope = true;
+                    if let Some(value) = scope.params.get(a as usize) {
+                        work.stack.push(*value);
+                        continue;
+                    }
                     match (a, scope.member, scope.previous_cursor) {
                         (0, Some((_, value)), _) => value,
                         (1, _, Some(i)) => self.values[i],
@@ -541,13 +547,39 @@ impl Pass<'_> {
                     self.origins.write();
                     continue;
                 }
-                // The pass visits a bound action at its declaration.
-                Opcode::Command | Opcode::Send | Opcode::CallActionProp => {
+                Opcode::Command | Opcode::Send => {
                     work.discard(if ins.op == Opcode::Send {
                         c as usize
                     } else {
                         b as usize
                     })?;
+                    self.origins.write();
+                    continue;
+                }
+                Opcode::CallActionProp => {
+                    let params = work.take(b as usize)?;
+                    let target = ActionsId(a);
+                    // The pass visits an action bound to a prop at its declaration.
+                    if self.plan.component_action_prop(target).is_none() {
+                        let body = self.plan.action(target).body;
+                        let called = Scope {
+                            action: Some(target),
+                            params: &params,
+                            code_offset: body.offset,
+                            ..Scope::default()
+                        };
+                        let steps = self
+                            .block(
+                                &mut Reader::new(self.plan.code(body)),
+                                body.len as usize,
+                                called,
+                                State::default(),
+                                0,
+                                &mut false,
+                            )?
+                            .steps;
+                        work.steps = self.graph.pair(Op::Sum, work.steps, steps);
+                    }
                     self.origins.write();
                     continue;
                 }

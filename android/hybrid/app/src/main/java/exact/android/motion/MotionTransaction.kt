@@ -7,7 +7,7 @@ internal const val MOTION_TRANSACTION = true
 /** `"EXMT"`, on a scene that `motion(transition="none")` made. */
 private const val STILL_MAGIC = 0x45584D54
 
-open class MotionOwner : ShortcutOwner() {
+open class MotionOwner : MotionResultsOwner() {
     /** The scene that was applied last shows its changes without a transition. */
     internal var still = false
 

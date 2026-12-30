@@ -41,7 +41,7 @@ const IO_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_HEADER_LINE: usize = 8 * 1024;
 const MAX_HEADER_BYTES: usize = 32 * 1024;
 const MAX_HEADERS: usize = 64;
-const MAX_RETAINED_SCRIPT_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_RETAINED_SCRIPT_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Clone, Debug, serde::Deserialize)]
 pub struct RouteRow {
@@ -54,12 +54,32 @@ pub struct RouteRow {
     pub redirect: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+struct IosRevision {
+    revision: String,
+    plan: Vec<u8>,
+    sites: Vec<u8>,
+    ibc: Option<Vec<u8>>,
+}
+
 #[derive(Debug, Default)]
 struct ActiveState {
     revision: String,
     retained: Vec<PathBuf>,
+    ios_revisions: Vec<Arc<IosRevision>>,
     routes: Vec<RouteRow>,
     error_html: Option<String>,
+}
+
+impl ActiveState {
+    fn version(&self, ios: bool) -> &str {
+        if ios {
+            // A web build can finish without publishing an iOS manifest.
+            self.ios_revisions.last().map_or("", |r| &r.revision)
+        } else {
+            &self.revision
+        }
+    }
 }
 
 struct Publication {
@@ -82,10 +102,14 @@ pub struct DevServer {
     run_id: String,
     run_root: PathBuf,
     bound: SocketAddr,
+    public_url: String,
     generation: u64,
     session: exact_static_web::DevSession,
+    ios_compiler: Option<Box<contract::CompileSession>>,
     state: Arc<Publication>,
     warnings: Vec<String>,
+    /// The last `app.rs` compile error kept off screen while a working build stayed up.
+    last_app_code_error: Option<String>,
     /// The last build, if it matched the shown one. The next build links its assets from here.
     unshown: Option<PathBuf>,
     worker: Option<(Wake, JoinHandle<()>)>,
@@ -106,6 +130,16 @@ impl DevServer {
         let bound = listener
             .local_addr()
             .map_err(|e| format!("read bound address: {e}"))?;
+        let override_url = match std::env::var("EXACT_DEV_PUBLIC_URL") {
+            Ok(value) => Some(value),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(std::env::VarError::NotUnicode(_)) => {
+                return Err(
+                    "Set EXACT_DEV_PUBLIC_URL to a UTF-8 URL or unset it to use loopback.".into(),
+                );
+            }
+        };
+        let public_url = public_url_for(bound.port(), override_url.as_deref())?;
         listener
             .set_nonblocking(true)
             .map_err(|e| format!("configure listener: {e}"))?;
@@ -132,20 +166,23 @@ impl DevServer {
             run_id,
             run_root,
             bound,
+            public_url,
             generation: 0,
             session: exact_static_web::DevSession::with_surfaces(crate::web_surfaces::compile),
+            ios_compiler: (std::env::var_os("EXACT_DEV_EMIT_IOS").as_deref() == Some("1".as_ref()))
+                .then(|| Box::new(contract::CompileSession::new())),
             state,
             warnings: Vec::new(),
+            last_app_code_error: None,
             unshown: None,
             worker: Some((wake, worker)),
         })
     }
 
-    pub fn url(&self) -> String {
-        format!("http://127.0.0.1:{}/", self.bound.port())
+    pub fn url(&self) -> &str {
+        &self.public_url
     }
 
-    #[cfg(test)]
     pub fn port(&self) -> u16 {
         self.bound.port()
     }
@@ -170,22 +207,64 @@ impl DevServer {
         let gen = self.generation;
         let mut revision = format!("{}-{gen}", self.run_id);
         let out = self.run_root.join(format!("gen-{gen}"));
-        let (envelope, source_paths) = self.session.build_observed(&exact_static_web::Build {
+        let (envelope, mut source_paths) = self.session.build_observed(&exact_static_web::Build {
             app: self.app.clone(),
             out: out.clone(),
             development: true,
             fragment: None,
         });
         let passed = envelope.verdict == Verdict::Pass;
+        let app_code_error = !passed
+            && !envelope.findings.is_empty()
+            && envelope.findings.iter().all(|f| f.id == "web.app-code");
         let mut warnings: Vec<_> = envelope.findings.iter().map(exact_diag::render).collect();
         let compiler = envelope.result["layout_warnings"].as_array();
         let compiler = compiler.into_iter().flatten().filter_map(|w| w.as_str());
         warnings.extend(compiler.map(|warning| format!("warning: {warning}")));
         let mut summary = envelope.text;
         let active = Arc::clone(&self.state.active.lock().unwrap());
+        // An error in `app.rs` leaves the running web app untouched (LLP 1279 D2).
+        if app_code_error && !active.retained.is_empty() && active.error_html.is_none() {
+            let _ = fs::remove_dir_all(&out);
+            if !warnings.is_empty() {
+                summary = warnings.join("\n\n");
+                warnings.clear();
+            }
+            let repeated = !force && self.last_app_code_error.as_deref() == Some(summary.as_str());
+            self.last_app_code_error = Some(summary.clone());
+            return BuildOutcome {
+                source_paths,
+                passed: false,
+                revision: active.revision.clone(),
+                summary,
+                warnings,
+                repeated,
+            };
+        }
+        self.last_app_code_error = None;
+        let ios_candidate = self
+            .ios_compiler
+            .as_deref_mut()
+            .filter(|_| passed)
+            .and_then(|compiler| {
+                let (candidate, paths) = compiler.observe_source_paths(|compiler| {
+                    compile_ios_revision(compiler, &self.app, &revision)
+                });
+                source_paths.extend(paths);
+                source_paths.extend(exact_js_ts_build::calls::watch_inputs(&self.app));
+                candidate
+            })
+            .filter(|candidate| {
+                force
+                    || active.ios_revisions.last().is_none_or(|prev| {
+                        prev.plan != candidate.plan
+                            || prev.ibc != candidate.ibc
+                            || prev.sites != candidate.sites
+                    })
+            });
         let mut next = ActiveState {
-            revision: revision.clone(),
             retained: active.retained.clone(),
+            ios_revisions: active.ios_revisions.clone(),
             ..ActiveState::default()
         };
         let same = if passed {
@@ -201,20 +280,31 @@ impl DevServer {
             next.error_html = Some(render_error_page(&summary));
             next.error_html == active.error_html
         };
-        let repeated = same && !force && warnings == self.warnings;
+        let publish_web = force || !same;
+        let repeated = !publish_web && warnings == self.warnings;
         self.warnings.clone_from(&warnings);
         // A refused build leaves the assets of the last good one in use.
         if passed {
-            let unshown = (same && !force).then(|| out.clone());
+            let unshown = (!publish_web).then(|| out.clone());
             let old = std::mem::replace(&mut self.unshown, unshown);
             let _ = old.map(fs::remove_dir_all);
         }
-        if same && !force {
+        if !publish_web {
             revision.clone_from(&active.revision);
-        } else {
-            if passed {
+        }
+        if publish_web || ios_candidate.is_some() {
+            next.revision.clone_from(&revision);
+            if !publish_web {
+                next.routes.clone_from(&active.routes);
+            } else if passed {
                 next.routes = read_routes(&out);
                 next.retained.push(out);
+            }
+            if let Some(ios) = ios_candidate {
+                next.ios_revisions.push(Arc::new(ios));
+                if next.ios_revisions.len() > 4 {
+                    next.ios_revisions.remove(0);
+                }
             }
             let expired = (next.retained.len() > 2).then(|| next.retained.remove(0));
             *self.state.active.lock().unwrap() = Arc::new(next);
@@ -569,21 +659,22 @@ fn handle_connection(mut stream: TcpStream, bound: SocketAddr, state: &Publicati
     let head = request.head;
     let raw_target = request.target.as_str();
     let (path, previous) = raw_target.split_once('?').unwrap_or((raw_target, ""));
-    let version = path == "/__exact_dev/version";
+    let ios = path == "/__exact_dev/ios/version";
+    let version = ios || path == "/__exact_dev/version";
     let state = {
         let mut active = state.active.lock().unwrap();
         if version && !head {
             (active, _) = state
                 .changed
                 .wait_timeout_while(active, Duration::from_millis(400), |s| {
-                    s.revision == previous
+                    s.version(ios) == previous
                 })
                 .unwrap();
         }
         active.clone()
     };
     if version {
-        return write_text(&mut stream, 200, &state.revision, head);
+        return write_text(&mut stream, 200, state.version(ios), head);
     }
     let revision = &state.revision;
     let _ = match resolve_request(&state, raw_target) {
@@ -617,8 +708,94 @@ enum Resolved {
     Inline(u16, &'static str, Vec<u8>),
 }
 
+fn compile_ios_revision(
+    compiler: &mut contract::CompileSession,
+    app: &Path,
+    revision: &str,
+) -> Option<IosRevision> {
+    let app_dir = app.canonicalize().ok()?;
+    let entry = app_dir.join("app.contract");
+    match compiler.compile_path_ported_for_target(&entry, "ios") {
+        Ok(contract::PortCompiled::Ordinary(ios_plan, ios_map)) => {
+            let plan = ios_plan.encode();
+            let sites = ios_map
+                .development_table(&plan, &app_dir)
+                .inspect_err(|err| eprintln!("exact dev: skipped iOS revision {revision} ({err})"))
+                .ok()?;
+            match exact_apple_tool::build::resolve_app_bytecode(
+                &app_dir, &ios_plan, &ios_map, true, false,
+            ) {
+                Ok(ibc) => Some(IosRevision {
+                    revision: revision.to_owned(),
+                    plan,
+                    sites,
+                    ibc,
+                }),
+                Err(err) => {
+                    eprintln!("exact dev: skipped iOS revision {revision} ({err})");
+                    None
+                }
+            }
+        }
+        Ok(_) => None,
+        Err(errs) => {
+            eprintln!(
+                "exact dev: skipped iOS revision {revision} ({} errors)",
+                errs.len()
+            );
+            None
+        }
+    }
+}
+
+fn resolve_ios_revision(revisions: &[Arc<IosRevision>], raw_path: &str) -> Option<Resolved> {
+    let rest = raw_path.strip_prefix("/__exact_dev/ios/")?;
+    let (rev_id, artifact) = rest.split_once('/')?;
+    let rev = revisions.iter().rev().find(|r| r.revision == rev_id)?;
+    match artifact {
+        "manifest.json" => {
+            let ibc = rev
+                .ibc
+                .as_ref()
+                .map(|_| format!("/__exact_dev/ios/{rev_id}/ios.ibc"));
+            let body = serde_json::json!({
+                "revision": rev.revision,
+                "plan": format!("/__exact_dev/ios/{rev_id}/ios.plan"),
+                "sites": format!("/__exact_dev/ios/{rev_id}/ios.sites"),
+                "ibc": ibc,
+            })
+            .to_string()
+            .into_bytes();
+            Some(Resolved::Inline(
+                200,
+                "application/json; charset=utf-8",
+                body,
+            ))
+        }
+        "ios.plan" => Some(Resolved::Inline(
+            200,
+            "application/octet-stream",
+            rev.plan.clone(),
+        )),
+        "ios.sites" => Some(Resolved::Inline(
+            200,
+            "application/octet-stream",
+            rev.sites.clone(),
+        )),
+        "ios.ibc" => rev
+            .ibc
+            .as_ref()
+            .map(|bytes| Resolved::Inline(200, "application/octet-stream", bytes.clone())),
+        _ => None,
+    }
+}
+
 fn resolve_request(state: &ActiveState, raw_target: &str) -> Resolved {
     let raw_path = raw_target.split('?').next().unwrap_or("/");
+    if raw_path.starts_with("/__exact_dev/ios/") {
+        return resolve_ios_revision(&state.ios_revisions, raw_path)
+            .unwrap_or_else(|| Resolved::Inline(404, TEXT, b"Not Found".to_vec()));
+    }
     // A document can reach its development scripts after a rebuild. Only immutable
     // scripts named by their own digest can come from a previous publication.
     let retained_script = |dirs: &[PathBuf]| {
@@ -955,6 +1132,21 @@ fn inject_reload(
     stream.write_all(&tail[..at])?;
     stream.write_all(script.as_bytes())?;
     stream.write_all(&tail[at..])
+}
+
+fn public_url_for(port: u16, override_url: Option<&str>) -> Result<String, String> {
+    let Some(value) = override_url.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(format!("http://127.0.0.1:{port}/"));
+    };
+    url::Url::parse(value)
+        .ok()
+        .filter(|url| {
+            matches!(url.scheme(), "http" | "https") && !value.chars().any(char::is_control)
+        })
+        .map(String::from)
+        .ok_or_else(|| {
+            "Set EXACT_DEV_PUBLIC_URL to an HTTP or HTTPS URL, or unset it to use loopback.".into()
+        })
 }
 
 #[cfg(test)]

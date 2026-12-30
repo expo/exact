@@ -11,6 +11,21 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   var edgeLayers: MacBorderLayers?
   private var boxPaint: SceneTextView.LabelPaint?
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    edgeLayers?.layout(self)
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    edgeLayers?.layout(self)
+  }
+
+  override func layout() {
+    super.layout()
+    edgeLayers?.layout(self)
+  }
+
   // A box can change while the glyphs and their ink stay the same.
   private func setBoxPaint(_ paint: ExactScenePaint?) {
     guard !macPaintMatches(boxPaint?.row, paint) else { return }

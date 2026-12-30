@@ -177,6 +177,15 @@ fn a_native_source_rectangle_needs_a_web_alternative() {
     let panel = source(r#"      column popover="auto" id="definition""#)
         .replace("testId=\"reveal\"", "id=\"page\"")
         .replace("showModal(\"confirm\")", r#"showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18))"#);
+    let range = panel.replace(
+        "sourceRect=DOMRect(x=20, y=32, width=64, height=18)",
+        "selectionStart=2, selectionEnd=4",
+    );
+    let error = crate::expr_tests::build(&range).unwrap_err();
+    assert!(
+        error.contains("selectionStart") && error.contains("popovertarget"),
+        "{error}"
+    );
     let refusal = crate::expr_tests::build(&panel).unwrap_err();
     assert!(
         refusal.contains("sourceRect") && refusal.contains("popovertarget"),

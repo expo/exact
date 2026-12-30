@@ -3,7 +3,7 @@ use super::{
     StyleType,
 };
 use crate::plan::Plan;
-use crate::resource::{comma, quote, slots};
+use crate::resource::{quote, slots};
 use crate::visit_writes::finite_writes;
 use exact_plan::bytecode::{
     js_binary_operator, js_number_literal, stdlib_list_stepped, stdlib_returns_option, Instruction,
@@ -35,6 +35,16 @@ pub(crate) fn print(form: &str, args: &[impl AsRef<str>]) -> String {
 }
 
 impl Entry {
+    pub(super) fn pure_known(&self) -> bool {
+        self.binding.is_none()
+            && self.subject.is_none()
+            && !self.failure
+            && self.value.as_ref().is_some_and(|value| {
+                self.const_literal && self.js.starts_with("$ct_")
+                    || literal(value).is_some_and(|lit| lit == self.js)
+            })
+    }
+
     pub(super) fn simple_read(&self) -> bool {
         !self.js.starts_with('[')
             && self
@@ -62,6 +72,7 @@ pub(super) fn option_test(top: &mut Entry, depth: usize, scope: &Scope, traps: b
         // and its arm share a name until the two paths meet.
         let name = format!("m{depth}");
         let argument = std::mem::replace(&mut top.js, name.clone());
+        top.const_literal = false;
         test.condition_key = scope.alternatives.then(|| format!("{name}={argument}"));
         test.subject = Some(std::rc::Rc::new(Subject { name, argument }));
     }
@@ -91,9 +102,10 @@ impl Condition {
     }
 
     pub(super) fn branch(&self, yes: &str, no: &str) -> String {
-        let body = format!("if({}){{{yes}}}else{{{no}}}", self.js);
+        let between = if no.is_empty() { "" } else { "}else{" };
+        let body = ["if(", &self.js, "){", yes, between, no, "}"].concat();
         match &self.subject {
-            Some(s) => format!("{{const {}={};{body}}}", s.name, s.argument),
+            Some(s) => ["{const ", &s.name, "=", &s.argument, ";", &body, "}"].concat(),
             None => body,
         }
     }
@@ -103,16 +115,18 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
     let negated = condition
         .strip_prefix("(!")
         .and_then(|test| test.strip_suffix(')'));
-    // A known right side that decides nothing leaves the left side.
+    // The short arm supplies a literal. Older plans repeat the left operand.
+    if yes == "true" && no == "false" {
+        return condition.into();
+    }
     if yes == "true" && condition == no || yes == "false" && negated == Some(no) {
         return no.into();
     }
-    // A short-circuit branch keeps its left operand on the stack. Printing
-    // that operand twice doubles the script at each link in a chain.
-    // Keep the established spelling for a single test. Fold a conjunction
-    // when its operand already contains a branch.
-    if condition == no && (no.contains('?') || no.contains("||") || no.contains("&&")) {
-        return format!("({no}&&{yes})");
+    if no == "false" || condition == no {
+        return format!("({condition}&&{yes})");
+    }
+    if yes == "true" {
+        return format!("({condition}||{no})");
     }
     if negated == Some(no) {
         return format!("({no}||{yes})");
@@ -127,44 +141,43 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
 pub(crate) use exact_plan_analysis::arguments::primitive_arity;
 
 pub(crate) fn primitive(op: Opcode, args: &[impl AsRef<str>], scalar: bool) -> String {
-    if matches!(op, Opcode::Eq | Opcode::Ne) {
-        let (a, b) = (args[0].as_ref(), args[1].as_ref());
-        match (op, scalar) {
-            (Opcode::Eq, true) => format!("({a}==={b})"),
-            (Opcode::Ne, true) => format!("({a}!=={b})"),
-            (Opcode::Eq, false) => format!("(equal({a},{b}))"),
-            _ => format!("(!equal({a},{b}))"),
+    let (open, separator, close) = match (op, scalar) {
+        (Opcode::Eq, true) => ("(", "===", ")"),
+        (Opcode::Ne, true) => ("(", "!==", ")"),
+        (Opcode::Eq, false) => ("(equal(", ",", "))"),
+        (Opcode::Ne, false) => ("(!equal(", ",", "))"),
+        _ if let Some(bin) = js_binary_operator(op) => ("(", bin, ")"),
+        _ => {
+            let Disposition::Lowered(form) = opcode(op) else {
+                unreachable!("primitive opcode {op:?}");
+            };
+            return print(form, args);
         }
-    } else if let Some(bin) = js_binary_operator(op) {
-        format!("({}{bin}{})", args[0].as_ref(), args[1].as_ref())
-    } else {
-        let Disposition::Lowered(form) = opcode(op) else {
-            unreachable!("primitive opcode {op:?}");
-        };
-        print(form, args)
-    }
+    };
+    [open, args[0].as_ref(), separator, args[1].as_ref(), close].concat()
 }
 
 pub(super) fn merge_entries(
     no: &mut [Entry],
     yes: Vec<Entry>,
+    start: usize,
     test: &Condition,
     mut arms: Option<(&mut String, &mut String, String)>,
     scope: &super::Scope,
 ) -> Checked<()> {
-    if no.len() != yes.len() {
+    if no.len() != start + yes.len() {
         return Err("resource conditional arms need equal stack and local shapes".into());
     }
     fn source(value: &Entry) -> &str {
         value.binding.as_ref().map_or(&value.js, |(js, _)| js)
     }
-    for (index, (no, yes)) in no.iter_mut().zip(yes).enumerate() {
+    for (index, (no, yes)) in no[start..].iter_mut().zip(yes).enumerate() {
         no.needs_resource_projection |= yes.needs_resource_projection;
         let (yes_js, no_js) = (source(&yes), source(no));
         if yes_js != no_js {
             scope.spend(test.printed_len() + yes_js.len() + no_js.len())?;
             let js = if let Some((yes, no, prefix)) = arms.as_mut() {
-                let name = format!("{prefix}{index}");
+                let name = format!("{prefix}{}", index + start);
                 yes.push_str(&format!("var {name}={yes_js};"));
                 no.push_str(&format!("var {name}={no_js};"));
                 name
@@ -271,45 +284,53 @@ pub(crate) fn event_arguments(
     } else {
         (handler.args, body)
     };
-    let authored = args.len as usize;
-    if authored == 0 {
+    if args.len == 0 {
         return body;
     }
     let mut scope = scope.clone();
     scope.ordered = true;
-    let mut parameters = Vec::with_capacity(authored);
-    let mut values = Vec::with_capacity(authored);
+    let (bindings, checks, end) = action_arguments(plan, handler.action, args, |_, code| {
+        census.expression(plan, code, &scope, site)
+    });
+    bindings + &checks + &body + &end
+}
+
+// Return the bindings, checks and closing code separately. A callback can
+// stop propagation between evaluating all its arguments and checking them.
+pub(crate) fn action_arguments(
+    plan: &Plan,
+    action: exact_plan::ActionsId,
+    args: exact_plan::ArgsRange,
+    mut expression: impl FnMut(usize, Code) -> String,
+) -> (String, String, String) {
+    use std::fmt::Write;
+    let params = plan.action(action).params;
+    let mut bindings = String::new();
     let mut checks = String::new();
-    for (index, (arg, param)) in args.iter().zip(action.params.iter()).enumerate() {
+    for (index, (arg, param)) in args.iter().zip(params.iter()).enumerate() {
         let code = plan.arg(arg).expr;
-        let mut value = census.expression(plan, code, &scope, site);
-        let local = format!("p{index}");
+        let mut value = expression(index, code);
         let place = finite_writes::Site::Argument(code);
-        if let Some(check) = finite_writes::argument_check(plan, handler.action, param, place) {
+        if let Some(check) = finite_writes::argument_check(plan, action, param, place) {
             let name = quote(plan.str(plan.param(param).name));
-            if authored == 1 {
+            if args.len == 1 {
                 value = format!("{check}({value},{name})");
             } else {
-                checks.push_str(&format!("{check}({local},{name});"));
+                checks.push_str(&format!("{check}(p{index},{name});"));
             }
         }
-        parameters.push(local);
-        values.push(value);
+        // Keep the compact single call. The extra declaration costs more
+        // after compression on pages with a pair of navigation buttons.
+        if args.len == 1 {
+            return ("((p0)=>{".into(), checks, format!("}})({value});"));
+        }
+        bindings.push_str(if index == 0 { "const " } else { "," });
+        write!(bindings, "p{index}={value}").unwrap();
     }
-    if checks.is_empty() {
-        return parameters
-            .into_iter()
-            .zip(values)
-            .rev()
-            .fold(body, |body, (local, value)| {
-                format!("(({local})=>{{{body}}})({value});")
-            });
+    if !bindings.is_empty() {
+        bindings.push(';');
     }
-    format!(
-        "(({})=>{{{checks}{body}}})({});",
-        parameters.join(","),
-        values.join(",")
-    )
+    (bindings, checks, String::new())
 }
 
 pub(super) fn load_slot(
@@ -330,13 +351,16 @@ pub(super) fn load_slot(
     let option = kind == TypeKind::Option;
     let bool_val = kind == TypeKind::Bool;
     let scalar_text = bool_val || kind == TypeKind::Number;
-    let mut value = scope.slot(
-        plan,
-        id,
+    // Constant and ID proofs discard the script. The plan slot already
+    // distinguishes reads without walking the page to number its live slots.
+    let index = if scope.proof_kind.is_some() {
+        id as usize
+    } else {
         slots(plan)
             .binary_search(&id)
-            .map_err(|_| crate::bindings::missing::why(plan, id, code))?,
-    );
+            .map_err(|_| crate::bindings::missing::why(plan, id, code))?
+    };
+    let mut value = scope.slot(plan, id, index);
     if scope.gesture
         && crate::control::gesture_values::slots(plan)
             .values()
@@ -351,6 +375,23 @@ pub(super) fn load_slot(
         slot: (option || scope.swatch.is_some() || scope.validate_only).then_some(id),
         ..entry(value, false)
     })
+}
+
+// Only skip later rows for comparisons that cannot refuse or run another callback.
+pub(super) fn find_first(plan: &Plan, ops: &[Instruction], end: usize) -> bool {
+    use Opcode::*;
+    for op in ops {
+        if op.pc >= end {
+            return op.pc == end && op.op == Call && op.args[0] == Stdlib::First as u64;
+        }
+        match op.op {
+            LoadLocal | LoadParam | LoadSlot | LoadItem | LoadIndex | LoadBound | Field
+            | Number | Bool | Str | Eq | Ne | Lt | Le | Gt | Ge | Not => (),
+            LoadDerive if !crate::derive::read_may_refuse(plan, op.args[0] as u32) => (),
+            _ => return false,
+        }
+    }
+    false
 }
 
 pub(super) fn selection_slot(
@@ -393,8 +434,98 @@ pub(super) fn membership_count(visible: &str, selected: &str, budget: Option<boo
     }
 }
 
-pub(super) fn joins_strings(instruction: &Instruction) -> bool {
-    instruction.op == Opcode::Call && instruction.args[0] == Stdlib::Join as u64
+/// A constructor can take its first fields from a wider record. Copy only
+/// the output width, even when every output field is a direct projection.
+pub(super) fn record_update(plan: &Plan, values: &[Entry], inline_bytes: usize) -> Option<String> {
+    use std::fmt::Write;
+    fn projected((index, field): (usize, &Entry)) -> Option<&str> {
+        let (base, id) = field.projection.as_ref()?;
+        (*id as usize == index && field.js == format!("{base}[{index}]")).then_some(base.as_str())
+    }
+    let mut counts = std::collections::HashMap::new();
+    let mut best = None;
+    let mut kept = 0;
+    for base in values.iter().enumerate().filter_map(projected) {
+        if base.is_empty()
+            || !base
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$'))
+        {
+            continue;
+        }
+        let count = counts.entry(base).or_insert(0);
+        *count += 1;
+        if *count > kept {
+            kept = *count;
+            best = Some(base);
+        }
+    }
+    let base = best?;
+    if kept < 5 {
+        return None;
+    }
+    let width = values.len();
+    if kept == width {
+        return Some(format!("{base}.slice(0,{width})"));
+    }
+    let mut call = format!("$ru({base},{width}");
+    for (index, field) in values.iter().enumerate() {
+        if projected((index, field)) != Some(base) {
+            write!(call, ",{index},{}", field.js).unwrap();
+        }
+    }
+    call.push(')');
+    let helper = Helper::RecordUpdate;
+    let overhead = if helper.needed(plan) {
+        0
+    } else {
+        helper.source().len()
+    };
+    if call.len() + overhead >= inline_bytes {
+        return None;
+    }
+    helper.require(plan);
+    Some(call)
+}
+
+// Each node costs at least one source byte and escaping never shrinks
+// UTF-8. A reference hides the size of its target, so keep the runtime check.
+pub(super) fn bounded_const_literal(js: &str) -> bool {
+    if js.len() as u64 >= MAX_VALUE_BYTES.min(MAX_VALUE_NODES) {
+        return false;
+    }
+    let mut depth = 0u32;
+    let mut bounded = true;
+    super::fns::scan_js_code(js, |start, end| {
+        for b in js[start..end].bytes() {
+            match b {
+                b'[' => {
+                    depth += 1;
+                    bounded &= depth <= MAX_VALUE_DEPTH;
+                }
+                b']' => depth = depth.saturating_sub(1),
+                b'$' => bounded = false,
+                _ => {}
+            }
+        }
+    });
+    bounded
+}
+
+// A flat list has one root and one node per item. Only text consumes bytes.
+pub(super) fn bounded_list(values: &[Entry]) -> bool {
+    MAX_VALUE_DEPTH > 0
+        && values.len() < MAX_VALUE_NODES as usize
+        && values
+            .iter()
+            .try_fold(MAX_VALUE_BYTES, |left, item| {
+                let bytes = match item.value.as_ref()? {
+                    Value::Bool(_) | Value::Number(_) => 0,
+                    s => s.as_str()?.len(),
+                };
+                left.checked_sub(bytes as u64)
+            })
+            .is_some()
 }
 
 pub(super) fn check_list(plan: &Plan, value: &mut Entry) {
@@ -403,6 +534,7 @@ pub(super) fn check_list(plan: &Plan, value: &mut Entry) {
         "$checkedList({},{MAX_VALUE_BYTES},{MAX_VALUE_NODES},{MAX_VALUE_DEPTH})",
         value.js
     );
+    value.const_literal = false;
 }
 
 pub(super) fn inline_derive(
@@ -422,11 +554,15 @@ pub(super) fn inline_derive(
     if scope.string_choices && value.condition_key.is_none() {
         value.condition_key = Some(value.js.clone());
     }
-    *traps |= finite_writes::finish_derive(plan, id, &mut value.js, false);
+    let bytes = value.js.len();
+    *traps |= finite_writes::finish_derive(plan, id, &mut value.js);
+    // A check or a count around a literal runs before the writes, as a read does.
+    value.const_literal &= value.js.len() == bytes;
     value.option = option;
     // A settled derive is an evaluation of its own.
     if Helper::ListSteps.needed(plan) && !d.unsettled {
         value.js = format!("$derive('',false,()=>{})", value.js);
+        value.const_literal = false;
     }
     Ok(value)
 }
@@ -473,6 +609,7 @@ pub(crate) fn page_read(plan: &Plan, op: Opcode, id: u32) -> Option<String> {
 fn request_scope(plan: &Plan) -> Scope {
     let page = !plan.resource_pages.is_empty();
     Scope {
+        shares_fns: true,
         page,
         turns: page,
         visit: (!plan.visit_inputs.is_empty()).then_some("p0"),
@@ -500,81 +637,107 @@ pub(super) fn joins_lists(i: &Instruction) -> bool {
     i.op == Opcode::Call && i.args[0] == Stdlib::Concat as u64
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ListWork {
+    None,
+    Steps,
+    Callbacks,
+}
+
+pub(super) fn list_work(ops: &[Instruction]) -> ListWork {
+    let mut work = ListWork::None;
+    for i in ops {
+        if matches!(i.op, Opcode::Map | Opcode::Filter) {
+            return ListWork::Callbacks;
+        }
+        if i.op == Opcode::Call
+            && Stdlib::from_wire(i.args[0] as u8).is_some_and(stdlib_list_stepped)
+        {
+            work = ListWork::Steps;
+        }
+    }
+    work
+}
+
 // Each evaluation gets one counter, shared by calls and their nested callbacks. Only a page of
 // a resource has a limit on the size of a value.
-pub(super) fn list_budget(ops: &[Instruction], page: bool, each: bool) -> String {
+pub(super) fn list_budget(plan: &Plan, ops: &[Instruction], page: bool, each: bool) -> String {
     let mut out = String::new();
-    let callbacks = ops
-        .iter()
-        .any(|i| matches!(i.op, Opcode::Map | Opcode::Filter));
-    if callbacks
-        || ops.iter().any(|i| {
-            i.op == Opcode::Call
-                && Stdlib::from_wire(i.args[0] as u8).is_some_and(stdlib_list_stepped)
-        })
-    {
+    let work = list_work(ops);
+    if work != ListWork::None {
         out.push_str(
             "let $left=pageSteps;const $step=n=>{if(($left-=n)<0)throw Error('IterationLimit');};",
         );
     }
-    if callbacks && each {
-        out.push_str(concat!(
-            "const $each=(items,filter,fn)=>{let size;const kept=[];",
-            "for(let i=0;i<items.length;i++){$step(1);const v=fn(items[i],i);",
-            "if(filter&&!v)continue;const item=filter?items[i]:v;",
-            "size=pageSize(item,size);kept.push(item)}return kept};"
-        ));
+    if work == ListWork::Callbacks && each {
+        if page {
+            out.push_str(concat!(
+                "const $each=(items,filter,fn)=>{let size;const kept=[];",
+                "for(let i=0;i<items.length;i++){$step(1);const v=fn(items[i],i);",
+                "if(filter&&!v)continue;const item=filter?items[i]:v;",
+                "size=pageSize(item,size);kept.push(item)}return kept};"
+            ));
+        } else {
+            Helper::ActionEach.require(plan);
+            out.push_str("const $each=(a,f,g)=>$ae($step,a,f,g);");
+        }
     }
     if page {
         return out;
     }
     out.replace("pageSteps", &MAX_LIST_STEPS.to_string())
-        .replace("let size;", "")
-        .replace("size=pageSize(item,size);", "")
 }
 
 fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Checked<Entry> {
     use Stdlib::*;
-    let body = match f {
-        Range => {
-            Helper::Range.require(plan);
-            "if(Number.isInteger(a)&&a>=0)$step(a);return $range(a)"
-        }
-        Join => {
-            Helper::CheckedJoin.require(plan);
-            return Ok(entry(format!(
-                "((a,b)=>{{$step(a.length);return $checkedJoin(a,b,{})}})({},{})",
-                exact_plan::strings::MAX_STRING, args[0].js, args[1].js
-            ), true));
-        }
-        Sum => "$step(a.length);return a.reduce((s,x)=>s+x,0)",
-        Concat => "$step(a.length+b.length);return a.concat(b)",
-        Flat => "$step(a.length);for(const list of a)$step(list.length);return a.flat()",
-        Split => "const parts=a.split(b,$left+1);$step(parts.length);return parts.map(p=>p.toWellFormed())",
-        Graphemes => {
-            Helper::Graphemes.require(plan);
-            "const parts=$segments(a);$step(parts.length);return parts"
-        }
-        Slice => concat!(
-            "if(typeof a==='string')return a.slice(b,c).toWellFormed();",
-            "const index=n=>{n=Math.trunc(n)||0;return n<0?Math.max(a.length+n,0):Math.min(n,a.length)};",
-            "$step(Math.max(0,index(c)-index(b)));return a.slice(b,c)"
+    let (helper, js) = match f {
+        Range => (Helper::CountedRange, format!("$cr($step,{})", args[0].js)),
+        Join => (
+            Helper::CountedJoin,
+            format!(
+                "$cj($step,{},{},{})",
+                args[0].js,
+                args[1].js,
+                exact_plan::strings::MAX_STRING
+            ),
         ),
-        Includes => concat!(
-            "if(typeof a==='string')return a.includes(b);",
-            "for(const x of a){$step(1);if(x===b||x!==x&&b!==b)return true}return false"
+        Sum => (Helper::CountedSum, format!("$cm($step,{})", args[0].js)),
+        Concat => (
+            Helper::CountedConcat,
+            format!("$cc($step,{},{})", args[0].js, args[1].js),
         ),
-        IndexOf => concat!(
-            "if(typeof a==='string')return a.indexOf(b);",
-            "for(let i=0;i<a.length;i++){$step(1);if(a[i]===b)return i}return -1"
+        Flat => (Helper::CountedFlat, format!("$cf($step,{})", args[0].js)),
+        Split => (
+            Helper::CountedSplit,
+            // One part over the whole limit is refused, whatever the turn has left. A shared
+            // function receives `$step` and cannot read what is left.
+            format!(
+                "$cp($step,{},{},{})",
+                args[0].js,
+                args[1].js,
+                MAX_LIST_STEPS + 1
+            ),
+        ),
+        Graphemes => (
+            Helper::CountedGraphemes,
+            format!("$cg($step,{})", args[0].js),
+        ),
+        Slice => (
+            Helper::CountedSlice,
+            format!("$cs($step,{},{},{})", args[0].js, args[1].js, args[2].js),
+        ),
+        Includes => (
+            Helper::CountedIncludes,
+            format!("$ci($step,{},{})", args[0].js, args[1].js),
+        ),
+        IndexOf => (
+            Helper::CountedIndexOf,
+            format!("$cx($step,{},{})", args[0].js, args[1].js),
         ),
         _ => return Err(format!("unhandled stepped list function {f:?}")),
     };
-    let args = comma(args.iter().map(|v| v.js.as_str()));
-    let mut value = entry(
-        format!("((a,b,c)=>{{{body}}})({args})"),
-        matches!(f, Sum | Includes | IndexOf),
-    );
+    helper.require(plan);
+    let mut value = entry(js, matches!(f, Sum | Includes | IndexOf));
     if page && matches!(f, Concat | Flat | Split | Graphemes) {
         value.js = format!("pageValue({})", value.js);
     }
@@ -586,13 +749,12 @@ fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Chec
 pub(super) fn call(
     plan: &Plan,
     stack: &mut Vec<Entry>,
-    id: u32,
+    f: Stdlib,
     traps: &mut bool,
     ordered: bool,
     budget: Option<bool>,
     analysed: Option<&Entry>,
 ) -> Checked<Entry> {
-    let f = Stdlib::from_wire(id as u8).ok_or("resource standard function")?;
     let args = stack.split_off(stack.len().checked_sub(f.arity()).ok_or("call arguments")?);
     if let Some(page) = budget.filter(|_| stdlib_list_stepped(f)) {
         *traps = true;
@@ -727,6 +889,7 @@ pub(super) fn call(
                 let mut e = args.into_iter().next().unwrap();
                 if e.number_text {
                     e.js = format!("{}.replace('+','%2B')", e.js);
+                    e.const_literal = false;
                     // Only `+` in scientific notation (`1e+21`) escapes to `%2B` (+2 bytes).
                     e.text_bound = e.text_bound.map(|b| b + 2);
                 }
@@ -735,13 +898,15 @@ pub(super) fn call(
                 e.scalar = true;
                 Ok(e)
             } else {
-                let mut args = args.into_iter().map(|a| a.js).collect();
-                Ok(entry(crate::routes::call(plan, f, &mut args)?, false))
+                Ok(entry(crate::routes::call(plan, f, &args)?, false))
             }
         }
         _ => Err(format!("resource standard function:{f:?}")),
     }?;
-    value.js = steps.unwrap_or(value.js);
+    if let Some(steps) = steps {
+        value.js = steps;
+        value.const_literal = false;
+    }
     value.style_type = style_type;
     value.empty = empty;
     // The escape helper checks expansion before allocating its output on every path.
@@ -755,11 +920,8 @@ pub(super) fn call(
     {
         Helper::CheckedText.require(plan);
         *traps = true;
-        value.js = format!(
-            "$checkedText({},{})",
-            value.js,
-            exact_plan::strings::MAX_STRING
-        );
+        value.js = format!("$checkedText({})", value.js);
+        value.const_literal = false;
     }
     Ok(value)
 }
@@ -767,3 +929,12 @@ pub(super) fn call(
 #[cfg(test)]
 #[path = "expr_print_tests.rs"]
 mod tests;
+
+#[test]
+fn literal_bounds_ignore_quoted_brackets_and_keep_hidden_values_checked() {
+    let limit = MAX_VALUE_DEPTH as usize;
+    let nested = |n| format!("{}\"[$ct_\"{}", "[".repeat(n), "]".repeat(n));
+    assert!(bounded_const_literal(&nested(limit)));
+    assert!(!bounded_const_literal(&nested(limit + 1)));
+    assert!(!bounded_const_literal("[$ct_0123456789ab]"));
+}

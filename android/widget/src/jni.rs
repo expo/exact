@@ -1,5 +1,5 @@
-//! The native method of `exact.android.WidgetNative`.
-use super::{frame, Lines, Moment, Viewport};
+//! The native methods of `exact.android.WidgetNative`.
+use super::{frame, save, Lines, Moment, Viewport};
 use exact_engine_api::Metrics;
 use exact_scene::text::ResolvedStyle;
 use jni::errors::{Error, Result, ThrowRuntimeExAndDefault};
@@ -94,6 +94,20 @@ pub extern "system" fn Java_exact_android_WidgetNative_frame<'frame>(
             env.delete_local_ref(item);
         }
         Ok(out)
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_exact_android_WidgetNative_save<'frame>(
+    mut env: EnvUnowned<'frame>,
+    _class: JClass<'frame>,
+    plan: JByteArray<'frame>,
+    entries: JString<'frame>,
+) -> JString<'frame> {
+    env.with_env(|env: &mut Env| -> Result<_> {
+        let (plan, entries) = (env.convert_byte_array(&plan)?, entries.try_to_string(env)?);
+        env.new_string(save(&plan, &entries).map_err(Error::ParseFailed)?)
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }

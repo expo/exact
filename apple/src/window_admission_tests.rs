@@ -19,18 +19,26 @@ fn window_admission_belongs_to_one_app_and_inset() {
             Admission::new(product.app.plan_input(), links)
         })
     };
-    let original = read(&first, 10).unwrap();
+    let compact = exact_core_plan::UIKitRowInsets {
+        inner: 1280,
+        outer: 1024,
+    };
+    let regular = exact_core_plan::UIKitRowInsets {
+        outer: 1280,
+        ..compact
+    };
+    let original = read(&first, compact).unwrap();
     assert_eq!(
-        read(&first, 20).unwrap().selection().1.uikit_row_inset,
-        Some(20)
+        read(&first, regular).unwrap().selection().1.uikit_row_inset,
+        Some(regular)
     );
     let cached = first
-        .admitted(Some(10), || panic!("repeated inspection"))
+        .admitted(Some(compact), || panic!("repeated inspection"))
         .unwrap();
     assert!(std::ptr::eq(original.plan(), cached.plan()));
     assert!(!std::ptr::eq(
         original.plan(),
-        read(&second, 10).unwrap().plan()
+        read(&second, compact).unwrap().plan()
     ));
 }
 

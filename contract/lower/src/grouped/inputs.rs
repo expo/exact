@@ -105,14 +105,9 @@ pub(super) fn automatic_switch(parts: &mut [Node], labelled: bool) {
             if labelled
                 && contract_syntax::input_control(tag, attrs) == Some("checkbox")
                 && positional.is_empty()
+                && !attrs.iter().any(|a| a.name == "role")
             {
-                if let Some(role) = attrs.iter_mut().find(|a| a.name == "role") {
-                    if matches!(&role.value, Expr::Str(v, _) if v == "checkbox") {
-                        role.value = Expr::Str("switch".into(), role.span);
-                    }
-                } else {
-                    positional.push(Expr::Ident("switch".into(), *span));
-                }
+                positional.push(Expr::Ident("switch".into(), *span));
             }
         } else {
             automatic_switch(children, labelled || tag == "label");

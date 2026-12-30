@@ -15,13 +15,12 @@ const BODY_CACHE_LIMIT: usize = 256;
 const BODY_CACHE_STEP_LIMIT: usize = 4096;
 type Lower = fn(&[u8]) -> Result<Vec<Step>, String>;
 
-pub(crate) fn body_hash(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    })
-}
+// Hash the two halves of a code range in a single write.
+type Span = u64;
 
-type Span = (u32, u32);
+fn span(code: Code) -> Span {
+    (u64::from(code.offset) << 32) | u64::from(code.len)
+}
 
 #[derive(Default)]
 struct BodyCache {
@@ -46,17 +45,19 @@ impl Bodies {
     }
 
     pub fn resolve(&self, plan: &Plan, code: Code) -> Result<Rc<[Step]>, String> {
-        let key = (code.offset, code.len);
+        let key = span(code);
         let cache = self.cache.borrow();
         if let Some(steps) = cache.by_span.get(&key) {
             return Ok(steps.clone());
         }
         let bytes = plan.code_at(code);
-        let hash = body_hash(&bytes);
+        let hash = bytes.digest();
         let shared = cache
             .by_hash
             .get(&hash)
-            .filter(|&&(offset, len)| {
+            .filter(|&&span| {
+                let offset = (span >> 32) as u32;
+                let len = span as u32;
                 len == code.len && plan.code_at(Code { offset, len }) == bytes
             })
             .map(|span| cache.by_span[span].clone());
@@ -221,27 +222,13 @@ impl Sites {
             }
         }
         let mut params = evaluate(handler.args)?;
-        // Only append optional host values when the action takes another argument.
+        // The compiler requires a parameter for each value that an action must take. An event also
+        // offers values that the action can leave out.
         let takes = p
             .actions
             .get(handler.action.0 as usize)
             .map_or(0, |a| a.params.len);
-        if !matches!(
-            kind,
-            EventKind::Navigate
-                | EventKind::Toggle
-                | EventKind::Keyboardgeometrychange
-                | EventKind::Dragenter
-                | EventKind::Dragover
-                | EventKind::Dragleave
-                | EventKind::Dragend
-                | EventKind::Drop
-                | EventKind::Paste
-                | EventKind::Playing
-                | EventKind::Ratechange
-                | EventKind::Load
-        ) || params.len() < takes as usize
-        {
+        if params.len() < takes as usize {
             params.extend(payload);
         }
         Ok((handler.action, params))

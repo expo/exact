@@ -71,10 +71,10 @@ fn macos_selection_links_follow_the_owner() {
             swift.matches("struct TextReplacement {").count(),
             usize::from(replace)
         );
-        if replace {
+        if replace || reader {
             exact_core_link::admit_ios(&plan, false).unwrap();
         }
-        if field || reader {
+        if field {
             assert!(exact_core_link::admit_ios(&plan, false).is_err());
         }
     }
@@ -275,6 +275,12 @@ fn macos_block_moves_link_only_for_a_plan_that_offers_or_names_one() {
         ),
         (
             r#" markup="markdown""#,
+            r#"setRangeText("draft", "bold")"#,
+            false,
+            false,
+        ),
+        (
+            r#" markup="markdown""#,
             r#"format("draft", "moveBlockUp")"#,
             true,
             true,
@@ -303,8 +309,9 @@ fn macos_block_moves_link_only_for_a_plan_that_offers_or_names_one() {
         let (_, swift) = emit_links(&selected);
         assert!(swift.contains("struct TextReplacement {"));
         assert!(!swift.contains(".rangereplacement, record"));
-        let refuses = "func macMarkdownFormat(_: NSView, _: String) -> (() -> Void)? { nil }";
+        let refuses = "func formatMarkdown<T>(_: T, owner: UInt32?) -> Bool { false }";
         assert_eq!(swift.contains(refuses), !formats, "{command}{markup}");
+        assert_eq!(swift.contains("class WaitingFormats"), formats);
         assert_eq!(
             swift.contains("struct BlockMove"),
             moves,
@@ -421,7 +428,19 @@ fn selectable_paragraph_menus_require_both_features_and_a_static_decision() {
     text "Read" user-select="text" contextmenu=aim
 "#;
     let dir = tempfile::tempdir().unwrap();
+    let inherited = source.replace(
+        r#"text "Read" user-select="text" contextmenu=aim"#,
+        "column user-select=\"text\":\n      text \"Read\" contextmenu=aim",
+    );
     for (app, paired) in [
+        (inherited.clone(), true),
+        (
+            source.replace(
+                r#"text "Read" user-select="text" contextmenu=aim"#,
+                "column contextPopover=\"actions\":\n      row user-select=\"text\":\n        text \"Read\"",
+            ),
+            true,
+        ),
         (source.to_owned(), true),
         (
             source.replace(
@@ -477,16 +496,41 @@ component Reader:
             "{extra}"
         );
     }
-    let conditional = source.replace("marked = true", "if marked:\n      preventDefault()");
-    let plan = contract::compile(&conditional).unwrap();
-    let refusals = exact_macos::admit_plan(&plan, dir.path(), true).unwrap_err();
-    assert!(refusals.iter().any(|r| {
-        r.key.as_deref() == Some("handlers.contextmenu-conditional") && !r.sites.is_empty()
-    }));
-    let report = exact_core_link::DYNAMIC.admit_appkit(&plan).unwrap();
-    assert!(report
-        .missing
-        .contains_key("handlers.contextmenu-conditional"));
+    for app in [source, &inherited] {
+        let conditional = app.replace("marked = true", "if marked:\n      preventDefault()");
+        let plan = contract::compile(&conditional).unwrap();
+        let report = exact_core_link::DYNAMIC.admit_appkit(&plan).unwrap();
+        assert!(report
+            .missing
+            .contains_key("handlers.contextmenu-conditional"));
+        let refusals = exact_macos::admit_plan(&plan, dir.path(), true).expect_err(&conditional);
+        assert!(refusals.iter().any(|r| {
+            r.key.as_deref() == Some("handlers.contextmenu-conditional") && !r.sites.is_empty()
+        }));
+    }
+}
+
+#[test]
+fn inherited_reader_handles_its_own_text_menu() {
+    for (style, needs_hit_test) in [(r#"user-select="text""#, false), ("", true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state seen = false
+  action inspect:
+    seen = true
+  view:
+    column {style}:
+      text "Read" contextmenu=inspect
+"#
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Reader"), true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(
+            swift.contains("return appContextText(host, text) != nil"),
+            needs_hit_test
+        );
+    }
 }
 
 #[test]

@@ -107,6 +107,7 @@ final class Snapshot {
   var texts: [UInt32: String] = [:]
   var inertNodes: Set<UInt32> = []
   var paint: [UInt32: ExactScenePaint] = [:]
+  func displayNone(_: UInt32) -> Bool { false }
   func parent(_: UInt32) -> Int64 { -1 }
   func subtree(_ roots: [UInt32]) -> [UInt32] { all }
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }

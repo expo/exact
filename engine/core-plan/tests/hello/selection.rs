@@ -146,8 +146,10 @@ fn a_selection_group_cannot_split_an_inline_paragraph() {
         let report = links.admit_on(UIKit, &plan, |_, _| {}).unwrap();
         assert_eq!(report.missing.get("value.style.user_select"), Some(&1));
     }
-    let error = exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap_err();
-    assert!(error.contains("value.style.user_select"), "{error}");
+    for emit in [exact_core_link::emit_uikit, exact_core_link::emit_appkit] {
+        let error = emit(&plan, false, false, true, false).unwrap_err();
+        assert!(error.contains("value.style.user_select"), "{error}");
+    }
     assert!(!plan.is_code_materialized());
 }
 
@@ -500,7 +502,7 @@ fn selectable_paragraph_checks_every_component_mount_and_slot() {
 }
 
 #[test]
-fn uikit_selection_groups_share_only_inherited_paragraphs() {
+fn apple_selection_groups_share_only_inherited_paragraphs() {
     for source in [
         "    column user-select=\"text\":\n      text \"One\"\n      text \"Two\"",
         "    column user-select=\"text\":\n      text \"Skip\" user-select=\"none\"\n      text \"Keep\"",
@@ -516,10 +518,10 @@ fn uikit_selection_groups_share_only_inherited_paragraphs() {
             .filter_map(|(_, row)| row.selection)
             .collect();
         assert_eq!(declared, if source.contains("Skip") { vec![true, false] } else { vec![true] });
-        for host in [Portable, AppKit] {
-            let result = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
-            assert!(result.missing.contains_key("value.style.user_select"));
-        }
+        exact_core_link::emit_appkit(&plan, false, false, true, false).unwrap();
+        assert!(exact_core_link::emit_appkit(&plan, false, false, false, false).is_err());
+        let result = DYNAMIC.admit_on(Portable, &plan, |_, _| {}).unwrap();
+        assert!(result.missing.contains_key("value.style.user_select"));
     }
     for value in ["none", "text"] {
         let plain = compile(&format!(
@@ -540,6 +542,10 @@ fn uikit_selection_groups_share_only_inherited_paragraphs() {
     ] {
         let plan = compile(&format!("component App:\n  state on = true\n  action toggle():\n    on = !on\n  view:\n{body}\n"));
         assert!(exact_core_link::admit_ios(&plan, false).is_err(), "{body}");
+        assert!(
+            exact_core_link::emit_appkit(&plan, false, false, true, false).is_err(),
+            "{body}"
+        );
     }
 }
 
@@ -565,10 +571,21 @@ fn appkit_admits_literal_user_select_none_on_unselectable_nodes() {
     for body in [
         "    input aria-label=\"Field\" user-select=\"none\"",
         "    column user-select=(on ? \"none\" : \"text\"):\n      text \"Hello\"",
-        "    column user-select=\"text\":\n      text \"Hello\"",
+        "    column hover=track user-select=\"text\":\n      text \"Hello\"",
+        "    row tabindex=0 user-select=\"text\":\n      text \"Hello\"",
         "    button press=toggle:\n      text \"Press\" user-select=\"text\"",
     ] {
-        let plan = compile(&format!("component App:\n  state on = true\n  action toggle():\n    on = !on\n  view:\n{body}\n"));
+        let plan = compile(&format!(
+            "component App:
+  state on = true
+  action toggle():
+    on = !on
+  action track(hovered: bool):
+    on = hovered
+  view:
+{body}
+"
+        ));
         assert!(
             exact_core_link::emit_appkit(&plan, false, false, true, false).is_err(),
             "{body}"

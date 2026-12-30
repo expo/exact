@@ -1,4 +1,5 @@
 // SwiftUI over one settled frame, for WidgetKit's archive (LLP 1126.000 D5).
+import ImageIO
 import SwiftUI
 import WidgetKit
 
@@ -10,8 +11,16 @@ struct WidgetContent: View {
   @Environment(\.colorScheme) private var scheme
   @Environment(\.displayScale) private var scale
 
+  private var inline: Bool {
+    #if os(macOS)
+      false
+    #else
+      family == .accessoryInline
+    #endif
+  }
+
   var body: some View {
-    if family == .accessoryInline {
+    if inline {
       content(entry.size)
     } else {
       GeometryReader { geometry in
@@ -39,7 +48,7 @@ struct WidgetContent: View {
       }
     }
     if let items = drawn {
-      if family == .accessoryInline {
+      if inline {
         // The system draws this family as one line of its own text, with one picture before it.
         Label {
           items.compactMap(\.paragraph).reduce(Text(verbatim: "")) { line, paragraph in
@@ -51,7 +60,7 @@ struct WidgetContent: View {
         .widgetURL(items.lazy.compactMap(\.link).first)
       } else {
         ZStack(alignment: .topLeading) {
-          ForEach(items) { WidgetItemView(item: $0, date: entry.date) }
+          ForEach(items) { WidgetItemView(item: $0, date: entry.date, container: true) }
           if !small {
             ForEach(items.filter { $0.link != nil }) { WidgetLink(item: $0) }
           }
@@ -59,11 +68,7 @@ struct WidgetContent: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .widgetURL(small ? items.lazy.compactMap(\.link).first : nil)
         .containerBackground(for: .widget) {
-          if let ground = ground(items, scheme) {
-            ground
-          } else {
-            Rectangle().fill(.background)
-          }
+          widgetBackground(items, scheme)
         }
       }
     } else {
@@ -76,8 +81,12 @@ struct WidgetContent: View {
 extension DynamicTypeSize {
   /// The size of a text without one.
   var body: CGFloat {
-    let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(self))
-    return UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize
+    #if os(macOS)
+      NSFont.preferredFont(forTextStyle: .body).pointSize
+    #else
+      let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(self))
+      return UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize
+    #endif
   }
 }
 
@@ -89,6 +98,17 @@ func ground(_ items: [WidgetItem], _ scheme: ColorScheme) -> Color? {
   return colour(paint.background_light, paint.background_dark, scheme)
 }
 
+@ViewBuilder func widgetBackground(_ items: [WidgetItem], _ scheme: ColorScheme) -> some View {
+  ZStack {
+    if let ground = ground(items, scheme) {
+      ground
+    } else {
+      Rectangle().fill(.background)
+    }
+    items.first?.gradient?.fill(scheme)
+  }
+}
+
 private func colour(_ light: UInt32, _ dark: UInt32, _ scheme: ColorScheme) -> Color {
   let rgba = scheme == .dark ? dark : light
   return Color(
@@ -96,15 +116,45 @@ private func colour(_ light: UInt32, _ dark: UInt32, _ scheme: ColorScheme) -> C
     blue: Double(rgba >> 8 & 255) / 255, opacity: Double(rgba & 255) / 255)
 }
 
+/// Copy the stops before the scene is released. Only boxes with a gradient keep ramps.
+struct WidgetGradient: Sendable {
+  let start, end: UnitPoint
+  let light, dark: [Gradient.Stop]
+
+  init(_ row: ExactSceneLinearGradient) {
+    func stops(_ ramp: ExactSceneGradientRamp) -> [Gradient.Stop] {
+      withUnsafeBytes(of: ramp.stops) { bytes in
+        bytes.bindMemory(to: ExactSceneGradientStop.self).prefix(Int(ramp.count)).map {
+          Gradient.Stop(color: colour($0.rgba, $0.rgba, .light), location: CGFloat($0.at))
+        }
+      }
+    }
+    start = UnitPoint(x: CGFloat(row.start_x), y: CGFloat(row.start_y))
+    end = UnitPoint(x: CGFloat(row.end_x), y: CGFloat(row.end_y))
+    light = stops(row.light)
+    dark = stops(row.dark)
+  }
+
+  func fill(_ scheme: ColorScheme) -> LinearGradient {
+    LinearGradient(stops: scheme == .dark ? dark : light, startPoint: start, endPoint: end)
+  }
+}
+
 struct WidgetItemView: View {
   let item: WidgetItem
   let date: Date
+  var container = false
   @Environment(\.colorScheme) private var scheme
 
   var body: some View {
     ZStack(alignment: .topLeading) {
       // The system draws the first box's background to the widget's edge.
-      if let paint = item.paint { WidgetPaint(paint: paint, ground: !item.root) }
+      if let paint = item.paint {
+        WidgetPaint(
+          paint: paint, ground: !item.root, gradient: item.root && container ? nil : item.gradient)
+      } else if !(item.root && container) {
+        item.gradient?.fill(scheme)
+      }
       if let picture = item.picture {
         WidgetPictureView(picture: picture, size: item.frame.size)
           .clipShape(WidgetOutline(radii: item.paint?.radii ?? []))
@@ -181,7 +231,12 @@ extension WidgetPicture {
   /// The picture at the size of its box: the system gives the extension little memory.
   fileprivate func image(_ size: CGSize, _ scale: CGFloat) -> Image? {
     if symbol { return Image(systemName: source) }
-    let app = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+    let parent = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+    #if os(macOS)
+      let app = parent.appendingPathComponent("Resources")
+    #else
+      let app = parent
+    #endif
     let file = app.appendingPathComponent(source)
     guard file.standardizedFileURL.path.hasPrefix(app.standardizedFileURL.path + "/assets/"),
       let source = CGImageSourceCreateWithURL(file as CFURL, nil),
@@ -200,7 +255,7 @@ extension WidgetPicture {
         kCGImageSourceThumbnailMaxPixelSize: max(1, max(width, height) * min(1, box)),
       ] as CFDictionary
     return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
-      .map { Image(uiImage: UIImage(cgImage: $0, scale: scale, orientation: .up)) }
+      .map { Image(decorative: $0, scale: scale) }
   }
 }
 
@@ -241,7 +296,7 @@ private struct WidgetParagraphView: View {
   }
 
   /// A time that the system keeps is one line in the box that the layout reserved.
-  private func lines(_ font: UIFont) -> [Text] {
+  private func lines(_ font: WidgetPlatformFont) -> [Text] {
     if paragraph.time != nil { return [paragraph.spoken(from: date)] }
     let style = paragraph.style
     let lines = widgetLines(
@@ -251,7 +306,7 @@ private struct WidgetParagraphView: View {
     return lines.texts.map { Text(verbatim: $0) }
   }
 
-  private func styled(_ line: Text, _ font: UIFont) -> Text {
+  private func styled(_ line: Text, _ font: WidgetPlatformFont) -> Text {
     let decoration = paragraph.style?.decoration ?? 0
     return line.font(Font(font as CTFont))
       .foregroundColor(paragraph.colour.map { colour($0.light, $0.dark, scheme) } ?? .primary)
@@ -301,12 +356,16 @@ extension ExactScenePaint {
 private struct WidgetPaint: View {
   let paint: ExactScenePaint
   let ground: Bool
+  let gradient: WidgetGradient?
   @Environment(\.colorScheme) private var scheme
 
   var body: some View {
     let radii = paint.radii
     WidgetOutline(radii: radii)
       .fill(ground ? colour(paint.background_light, paint.background_dark, scheme) : .clear)
+      .overlay {
+        if let gradient { WidgetOutline(radii: radii).fill(gradient.fill(scheme)) }
+      }
       .overlay {
         // The compiler admits one border for all four sides.
         if paint.top > 0 {

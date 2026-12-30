@@ -234,6 +234,7 @@ internal class NativeBinding(
     /** What the instance was last told. */
     var colours: NativeColours? = null
     var mountedView: View? = null
+    var slots: SlotCard? = null
     var nonce: Long = 0L
     var shown: NativeViewProjection? = null
     var leftPx: Int = Int.MIN_VALUE

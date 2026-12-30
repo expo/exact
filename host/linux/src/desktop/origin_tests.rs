@@ -9,6 +9,8 @@ pub(in crate::desktop) mod clipboard;
 mod intersect;
 #[path = "origin_tests/menus.rs"]
 mod menus;
+#[path = "origin_tests/motions.rs"]
+mod motions;
 #[path = "origin_tests/pickers.rs"]
 mod pickers;
 #[path = "origin_tests/pointers.rs"]
@@ -81,6 +83,7 @@ pub(in crate::desktop) fn channels(
         streams: String::new(),
         settings: None,
         seen: Default::default(),
+        turns: None,
         entry,
         #[cfg(feature = "commands")]
         commands,

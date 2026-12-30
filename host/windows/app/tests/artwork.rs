@@ -11,7 +11,7 @@ use exact_linux::frame::Grid;
 use exact_windows::Display;
 use exact_windows_api::{describe, encode, Art, Runner};
 use exact_windows_app::{check, Standard};
-use large::{framed, jpeg, near, padded, striped, turned, TURNED};
+use large::{framed, jpeg, near, padded, png, striped, turned, TURNED};
 use std::path::Path;
 use support::*;
 
@@ -478,16 +478,44 @@ fn corners_are(display: &Display<Standard>, expected: [[u8; 3]; 4], of: &str) {
 fn seeded_a_phones_photo_shows_upright_from_the_package_and_the_network() {
     let photo = jpeg(4000, 3000);
     for (orientation, corners) in (1..).zip(TURNED) {
-        let bytes = turned(&photo, orientation);
-        let web = serve(bytes.clone());
-        for source in ["assets/photo.jpg", web.as_str()] {
-            let mut page = photo_page(&bytes, source);
-            page.says("told loaded.");
-            show(&mut page.display);
-            corners_are(&page.display, corners, &format!("{source} {orientation}"));
-            assert_eq!(page.display.host.text("told").unwrap(), "told loaded.");
+        for bytes in [turned(&photo, orientation), png(400, 300, orientation)] {
+            let web = serve(bytes.clone());
+            for source in ["assets/photo.jpg", web.as_str()] {
+                let mut page = photo_page(&bytes, source);
+                page.says("told loaded.");
+                show(&mut page.display);
+                corners_are(&page.display, corners, &format!("{source} {orientation}"));
+                assert_eq!(page.display.host.text("told").unwrap(), "told loaded.");
+            }
         }
     }
+}
+
+#[test]
+fn an_image_load_reports_each_upright_source_once_in_a_fixed_box() {
+    let source = r#"component App:
+  state second = false
+  state told = ""
+  action loaded(e: ImageLoadEvent):
+    told = `${told}${e.naturalWidth}x${e.naturalHeight}.`
+  action change:
+    second = true
+  view:
+    column:
+      image (second ? "NEXT" : "assets/photo.jpg") width=100 height=100 load=loaded
+      button "Change" press=change testId="change"
+      text told testId="told"
+"#;
+    let next = serve(png(40, 20, 1));
+    let mut page = photo_app(
+        &turned(&jpeg(4032, 3024), 6),
+        &source.replace("NEXT", &next),
+    );
+    page.says("3024x4032.");
+    click(&mut page.display, "change");
+    page.says("40x20.");
+    show(&mut page.display);
+    assert_eq!(page.display.host.text("told").unwrap(), "3024x4032.40x20.");
 }
 
 #[test]
@@ -496,27 +524,21 @@ fn seeded_a_photo_keeps_the_size_of_its_file_in_the_layout() {
         "width=(wide ? 2000 : 80) height=(wide ? 1500 : 60) ",
         "width=80 ",
     );
-    let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir(root.path().join("assets")).unwrap();
-    std::fs::write(
-        root.path().join("assets/photo.jpg"),
-        turned(&jpeg(4000, 3000), 6),
-    )
-    .unwrap();
     let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/apple-images");
-    let plan = contract::compile(&source.replace("SOURCE", "assets/photo.jpg")).unwrap();
-    let mut page = Page::open(|wake| {
-        launch(
-            root.path(),
-            describe(&apps, false).unwrap(),
-            plan,
-            None,
-            wake,
-        )
-    });
-    page.says("told loaded.");
-    let [_, _, w, h] = bounds(&page.display, "photo");
-    assert_eq!((w, h), (80, 107));
+    for (name, bytes) in [
+        ("assets/photo.jpg", turned(&jpeg(4000, 3000), 6)),
+        ("assets/photo.png", png(400, 300, 6)),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("assets")).unwrap();
+        std::fs::write(root.path().join(name), bytes).unwrap();
+        let plan = contract::compile(&source.replace("SOURCE", name)).unwrap();
+        let app = describe(&apps, false).unwrap();
+        let mut page = Page::open(|wake| launch(root.path(), app, plan, None, wake));
+        page.says("told loaded.");
+        let [_, _, w, h] = bounds(&page.display, "photo");
+        assert_eq!((w, h), (80, 107), "{name}");
+    }
 }
 
 #[test]
@@ -561,22 +583,23 @@ fn seeded_a_photo_gets_more_pixels_when_its_box_grows() {
 
 #[test]
 fn seeded_a_photo_stays_when_its_file_is_evicted_and_cannot_load_again() {
-    // The window keeps 32 MiB, which is less than two of these files.
+    // The window keeps 64 MiB of files, which is less than three of these.
     const SECOND: &str = r#"
       button press=add testId="add":
         text "Add"
       if more:
         image "SOURCE?second" width=8 height=8 load=loaded
+        image "SOURCE?third" width=8 height=8 load=loaded
 "#;
     let source = PHOTO.replace(
         "  action grow:",
         "  state more = false\n  action add:\n    more = true\n  action grow:",
     ) + SECOND;
-    let photo = padded(&jpeg(4000, 3000), 20 << 20);
+    let photo = padded(&jpeg(4000, 3000), 25 << 20);
     let (asked, requests) = std::sync::mpsc::channel();
     let web = serve_each(move |turn| {
         asked.send(turn).unwrap();
-        if turn < 2 {
+        if turn < 3 {
             photo.clone()
         } else {
             b"gone".to_vec()
@@ -586,12 +609,12 @@ fn seeded_a_photo_stays_when_its_file_is_evicted_and_cannot_load_again() {
     page.says("told loaded.");
     show(&mut page.display);
     click(&mut page.display, "add");
-    page.says("told loaded.loaded.");
+    page.says("told loaded.loaded.loaded.");
     show(&mut page.display);
     while page.woken.try_recv().is_ok() {}
     click(&mut page.display, "grow");
     let limit = std::time::Duration::from_secs(20);
-    for turn in 0..3 {
+    for turn in 0..4 {
         assert_eq!(requests.recv_timeout(limit), Ok(turn));
     }
     page.woken.recv_timeout(limit).unwrap();
@@ -606,7 +629,7 @@ fn seeded_a_photo_stays_when_its_file_is_evicted_and_cannot_load_again() {
     assert!(near([r, g, b], TURNED[0][0]), "{r},{g},{b}");
     assert_eq!(
         page.display.host.text("told").unwrap(),
-        "told loaded.loaded."
+        "told loaded.loaded.loaded."
     );
 }
 
@@ -675,4 +698,121 @@ component App:
         assert!(ink > 10);
         assert_eq!(count(&display, "token", GREEN), ink, "{list}");
     }
+}
+
+#[cfg(feature = "picture-cache")]
+#[test]
+fn a_cached_picture_reopens_for_its_account_only() {
+    let root = tempfile::tempdir().unwrap();
+    let json = r#"{"app":{"id":"org.example.photos","name":"Photos"},"host":{"windows":{"pictureCache":{"account":"userId","sources":["thumb"]}}}}"#;
+    std::fs::write(root.path().join("app.json"), json).unwrap();
+    let app = describe(root.path(), false).unwrap();
+    let folder = root.path().join("data");
+    let (seen, requests) = std::sync::mpsc::channel();
+    let url = serve_each(move |i| {
+        seen.send(i).unwrap();
+        png(40, 20, (i + 1) as u8)
+    });
+    let source = r#"source thumb(id: string, token: string) -> Image:
+  url "ORIGIN/{id}"
+  header "Authorization" "Bearer {token}"
+
+component App:
+  state userId = "USER"
+  state token = "TOKEN"
+  resource cover = thumb("a1", token) when userId != ""
+  state loaded = false
+  action ready:
+    loaded = true
+  action leave:
+    userId = ""
+    token = ""
+  view:
+    column align-items="start":
+      image cover.src alt="Cover" width=40 height=20 load=ready testId="photo"
+      text (loaded ? "Ready" : "Waiting")
+      button "Sign out" press=leave testId="leave"
+"#;
+    let open = |user: &str, token: &str, corners, gets| {
+        let source = source
+            .replace("ORIGIN", &url)
+            .replace("USER", user)
+            .replace("TOKEN", token);
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(
+            exact_windows_api::admit(&plan, &app).unwrap(),
+            Runner::PictureCache
+        );
+        let mut page = Page::open(|wake| {
+            launch(
+                root.path(),
+                app.clone(),
+                plan,
+                Some((&folder, |e| panic!("{e}"))),
+                wake,
+            )
+        });
+        page.says("Ready");
+        corners_are(&page.display, corners, user);
+        assert_eq!(requests.try_iter().count(), gets);
+        page
+    };
+    drop(open("one", "first", TURNED[0], 1));
+    drop(open("one", "next", TURNED[0], 0));
+    drop(open("two", "next", TURNED[1], 1));
+    let mut page = open("one", "next", TURNED[0], 0);
+    click(&mut page.display, "leave");
+    drop(page);
+    drop(open("one", "first", TURNED[2], 1));
+}
+
+/// Photographs in rows of five, in a window that shows the first few rows.
+const GALLERY: &str = r##"component App:
+  state told = 0
+  action loaded:
+    told = told + 1
+  view:
+    column:
+      text `told ${told}.` testId="told"
+      scroll width=300 height=100 testId="page":
+        column gap=10:
+          for row in range(20) key=row:
+            row gap=10:
+              for column in range(5) key=column:
+                image `ORIGIN${row * 5 + column}` width=40 height=40 object-fit="cover" testId=`photo${row * 5 + column}` alt="" load=loaded
+"##;
+
+#[test]
+fn a_photo_far_from_the_view_reports_its_load_and_is_there_when_it_scrolls_in() {
+    let photo = jpeg(4000, 3000);
+    let (asked, requests) = std::sync::mpsc::channel();
+    let web = serve_each(move |turn| {
+        asked.send(turn).unwrap();
+        photo.clone()
+    });
+    let source = GALLERY.replace("ORIGIN", &format!("{web}?"));
+    let mut page = photo_app(&jpeg(8, 8), &source);
+    page.says("told 100.");
+    let [x, y, ..] = bounds(&page.display, "page");
+    send(
+        &mut page.display,
+        exact_windows::Input::Wheel(x + 20, y + 20, 5000.),
+    );
+    // The last row ends at the bottom of the scroller.
+    let start = std::time::Instant::now();
+    let limit = std::time::Duration::from_secs(20);
+    let shown = |page: &Page| {
+        (0..5).all(|column| {
+            let [_, r, g, b] = pixel(&page.display, x + column * 50, y + 60).to_be_bytes();
+            near([r, g, b], TURNED[0][0])
+        })
+    };
+    while !shown(&page) {
+        assert!(start.elapsed() < limit, "the last row has no photos");
+        let _ = page.woken.recv_timeout(limit / 100);
+        send(&mut page.display, exact_windows::Input::Tick);
+        show(&mut page.display);
+    }
+    assert_eq!(page.display.host.text("told").unwrap(), "told 100.");
+    assert_eq!(requests.try_iter().count(), 100);
 }

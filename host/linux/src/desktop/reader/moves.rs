@@ -104,7 +104,7 @@ struct Place {
 }
 
 /// Whether `to` is a place in the page at `from`, so that going there starts no page.
-fn within(from: &str, to: &str) -> bool {
+pub(super) fn within(from: &str, to: &str) -> bool {
     to.contains('#') && from.split('#').next() == to.split('#').next()
 }
 
@@ -256,6 +256,13 @@ impl Load {
 
     /// Where the page is. While another one is on its way, WebKit gives the address of that.
     fn here(&self) -> Option<Place> {
+        if !self.web() {
+            // A document of the app has no address, title or history to tell.
+            return Some(Place {
+                url: "about:blank".into(),
+                ..Place::default()
+            });
+        }
         let view = self.view()?;
         if loads(&view) && !self.moves.arrived.get() {
             return None;
@@ -321,6 +328,11 @@ impl Load {
         }
     }
 
+    /// The person has pressed a link of a document, which stays.
+    pub(super) fn presses(&self, link: String) {
+        self.tells(Navigate, link, Default::default());
+    }
+
     /// The page that is on its way, or that still loads, has failed. The one before it stays.
     pub(super) fn breaks(self: &Rc<Self>, webkit: &Rc<WebKit>, error: &glib::Error) {
         // Of `WebKitNetworkError` and of `WebKitPolicyError`.
@@ -377,7 +389,11 @@ impl Load {
     }
 
     fn tells(&self, event: EventKind, destination: String, why: (&'static str, String)) {
-        if !matches!(self.page, Some(Page::Web { listens: true, .. })) {
+        let listens = matches!(
+            self.page,
+            Some(Page::Web { listens: true, .. } | Page::Document { links: true, .. })
+        );
+        if !listens {
             return;
         }
         let moves = &self.moves;

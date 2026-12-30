@@ -20,6 +20,8 @@ const source=`component App:
     marks = [3]
   action long:
     selection = "${'é'.repeat(8192)}"
+  action clear:
+    forget selection
   action warm:
     units = "F"
   view:
@@ -29,6 +31,7 @@ const source=`component App:
       button "A" press=choose("A")
       button "B" press=choose("B")
       button "Long" press=long
+      button "Clear" press=clear
       button "Warm" press=warm
 `;
 // The guard of the second app sends a tab that hears of a sign-out to the login page.
@@ -76,13 +79,16 @@ component App:
       button "Leave" press=leave
       text(selection, testId="kept")
 `;
+// The hourly units also run this file in Firefox and WebKit.
+const engine=process.env.EXACT_WINDOW_BROWSER||'chromium';
 const key='exact:persist:v1:dev.exact.tabs:selection';
 const servers={};
-let root,browser,signedIn=true,edit=html=>html;
+let root,browser,signedIn=true;
 beforeAll(async()=>{
   root=mkdtempSync(join(tmpdir(),'exact-restore-'));
   servers.release=publish('release',source);
   servers.development=publish('development',source,['--dev']);
+  servers.shared=publish('shared',source,[],html=>html.replaceAll('sessionStorage','localStorage'));
   servers.plain=publish('plain',routed('','/'));
   // Development has every route operation, also those that the source does not call.
   servers.unreset=publish('unreset',routed('','/').replace('reset(','go('),['--dev']);
@@ -93,7 +99,7 @@ beforeAll(async()=>{
   // Without tabs, a login page has no refused page under it and stays where it is.
   servers.pages=publish('pages',guarded.replaceAll('  tab ','  '));
   servers.session=publish('session',session);
-  browser=await suiteBrowser();
+  browser=await suiteBrowser(engine);
 },120000);
 afterAll(async()=>{
   await browser?.close();
@@ -101,7 +107,7 @@ afterAll(async()=>{
   if(root)rmSync(root,{recursive:true,force:true});
 });
 
-function publish(name,source,flags=[]){
+function publish(name,source,flags=[],edit=html=>html){
   const app=join(root,name),out=app+'-site';
   mkdirSync(app);
   writeFileSync(join(app,'app.json'),JSON.stringify({name:'Tabs',app:{id:'dev.exact.tabs',name:'Tabs'}}));
@@ -161,6 +167,17 @@ async function chosenInTwo(server){
 }
 
 for(const name of ['release','development']){
+  test(`${name}: forget removes one restored choice in one tab`,()=>tabs(servers[name],async open=>{
+    const [a,b]=[await open(),await open()];
+    await press(a,'A');
+    await press(b,'B');
+    expect(await stored(a,'sessionStorage')).toContain(key);
+    await press(a,'Clear');
+    expect(await stored(a,'sessionStorage')).not.toContain(key);
+    for(const page of [a,b])await page.reload();
+    expect([await read(a),await read(b)]).toEqual([' true A 3','B true B 3']);
+  }));
+
   test(`${name}: each tab keeps its own choice through a reload`,async()=>{
     expect(await chosenInTwo(servers[name])).toEqual(['A true A 3','B true B 3']);
   });
@@ -187,10 +204,7 @@ for(const name of ['release','development']){
 }
 
 test('the check of two tabs refuses a page that keeps the values for all of them',async()=>{
-  const before=edit;
-  edit=html=>html.replaceAll('sessionStorage','localStorage');
-  try{expect(await chosenInTwo(servers.release)).toEqual(['B true B 3','B true B 3']);}
-  finally{edit=before;}
+  expect(await chosenInTwo(servers.shared)).toEqual(['B true B 3','B true B 3']);
 });
 
 test('every frame after Back from another page has the kept value',()=>tabs(servers.release,async open=>{
@@ -261,7 +275,8 @@ for(const [name,path] of [['plain','/'],['guarded','/'],['pages','/login']])
     expect(await read(other)).toBe('A');
   }));
 
-test('a sign-out clears the value of a page that Back brings to life again',async()=>{
+// Only Chromium can be told to keep a page for Back while a test drives it.
+test.skipIf(engine!=='chromium')('a sign-out clears the value of a page that Back brings to life again',async()=>{
   const kept=await suiteBrowser('chromium',{needs:['bfcache'],ignoreDefaultArgs:['--disable-back-forward-cache']});
   try{
     await tabs(servers.plain,async open=>{
@@ -282,6 +297,49 @@ test('a sign-out clears the value of a page that Back brings to life again',asyn
     },kept);
   }finally{await kept.close();}
 },20000);
+
+for(const name of ['plain','guarded'])test(`${name}: clearing the storage in another tab ends the value, and the tab then keeps a new one`,()=>tabs(servers[name],async open=>{
+  const [here,other]=[await open(),await open()];
+  await press(here,'Enter');
+  await shows(other,'ann','token');
+  await press(other,'Choose');
+  await shows(other,'A');
+  await here.evaluate(()=>localStorage.clear());
+  await shows(other,'');
+  expect(await other.evaluate(key=>sessionStorage.getItem(key),key)).toBe('""');
+  await press(other,'Choose');
+  await shows(other,'A');
+  await other.reload();
+  expect(await read(other)).toBe('A');
+}));
+
+for(const how of ['sign-out','clear'])
+  test(`a tab that missed a ${how} ends the value when a person comes back to it`,()=>tabs(servers.plain,async open=>{
+    const here=await open(),other=await here.context().newPage();
+    other.setDefaultTimeout(5000);
+    // A sign-out before this one gives the tab a number that a clear takes away.
+    await press(here,'Leave');
+    await other.addInitScript(()=>addEventListener('storage',event=>event.stopImmediatePropagation()));
+    await other.goto(servers.plain.url.href);
+    await press(other,'Choose');
+    await shows(other,'A');
+    if(how==='clear')await here.evaluate(()=>localStorage.clear());
+    else await press(here,'Leave');
+    const visit=hidden=>other.evaluate(hidden=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value:hidden});
+      document.dispatchEvent(new Event('visibilitychange'));
+    },hidden);
+    await visit(true);
+    expect(await read(other)).toBe('A');
+    await visit(false);
+    await shows(other,'');
+    expect(await other.evaluate(key=>sessionStorage.getItem(key),key)).toBe('""');
+    // Coming back once more ends nothing.
+    await press(other,'Choose');
+    await shows(other,'A');
+    await visit(false);
+    expect(await read(other)).toBe('A');
+  }));
 
 test('a sign-out that only the server records clears the value of another open tab',()=>tabs(servers.session,async open=>{
   const [here,other]=[await open(),await open()];

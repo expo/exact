@@ -474,9 +474,20 @@ fn sources(args: &[String]) -> ExitCode {
     }
 }
 
+/// Shapes are all a declaration file needs: a game's surface arguments never stop it, and
+/// are named as warnings.
+fn advice(surfaces: Option<contract::SurfaceFindings>, clocks: Vec<contract::CompileError>) {
+    if let Some(surfaces) = surfaces {
+        surface_warnings(&surfaces);
+    }
+    for finding in clocks {
+        eprintln!("{}", warning(finding));
+    }
+}
+
 fn declarations(path: &Path, command: &str, sources: bool) -> Result<String, String> {
     if command == "rust" {
-        let (plan, records) = contract::compile_path_for_rust(path)
+        let (plan, records) = contract::compile_path_for_rust_advised(path, advice)
             .map_err(|mut all| all.swap_remove(0).to_string())?;
         let mut options = contract::RustOptions::default();
         if sources {
@@ -485,10 +496,15 @@ fn declarations(path: &Path, command: &str, sources: bool) -> Result<String, Str
         }
         contract::rust_with_options(&plan, &records, &options)
     } else {
-        // The union of tokens a binding may name follows the design's `exports` (LLP 1121 D7).
-        let (plan, _) = contract::compile_path_all_unchecked(path, false)
+        let advised = contract::compile_path_advised(path, true, contract_lower::Profile::Web);
+        advice(advised.surfaces.ok(), advised.clocks);
+        let (plan, map) = advised
+            .compiled
+            .0
             .map_err(|mut all| all.swap_remove(0).to_string())?;
-        contract::typescript_exporting(&plan, contract::design_exports(path).as_deref(), &[])
+        map.expect("requested source map")
+            .publication_declarations(&plan, true, false)
+            .map(|decl| decl.expect("requested TypeScript declarations").text)
     }
     .map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -521,17 +537,7 @@ fn types(command: &str, args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    // Shapes are all a declaration file needs: a game's surface arguments never stop it, and
-    // are named as warnings.
     let path = Path::new(input);
-    if let Ok(surfaces) = contract::surface_findings(path) {
-        surface_warnings(&surfaces);
-    }
-    if let Ok(warnings) = contract::resource_clock_warnings(path) {
-        for finding in warnings {
-            eprintln!("{}", warning(finding));
-        }
-    }
     let text = match declarations(path, command, option == Some("--sources")) {
         Ok(text) => text,
         Err(error) => {

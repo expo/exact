@@ -1,0 +1,104 @@
+use super::*;
+
+#[test]
+fn field_range_in_an_action() {
+    for tag in ["textarea", "input"] {
+        let source = format!(
+            r#"component App:
+  state draft = "😀猫B"
+  action choose:
+    focus("draft")
+    setSelectionRange("draft", 2, 3)
+  view:
+    column:
+      {tag} id="draft" bind=draft aria-label="Draft"
+      button "Select word" press=choose
+"#
+        );
+        assert_eq!(
+            admit(&plan(&source), &App::default()).unwrap(),
+            Runner::Standard
+        );
+        let answer = source.replace("2, 3)", "2, 3, then=selected)\n  action selected(outcome: string, start: number, end: number):\n    draft = outcome");
+        let refusal = refused(&plan(&answer));
+        assert!(
+            refusal.contains("setSelectionRange") && refusal.contains("then="),
+            "{refusal}"
+        );
+    }
+}
+
+#[test]
+fn a_range_replacement_in_an_action() {
+    for (tag, arguments) in [
+        ("textarea", ""),
+        ("input", ", 1, 2"),
+        ("input type=\"password\"", ", 1, 2, \"end\""),
+    ] {
+        let source = format!(
+            r#"component App:
+  state draft = "a🦊b"
+  action insert:
+    setRangeText("draft", "🙂"{arguments})
+  view:
+    column:
+      {tag} id="draft" bind=draft aria-label="Draft"
+      button "Insert" press=insert
+"#
+        );
+        let runner = admit(&plan(&source), &App::default());
+        assert_eq!(runner.unwrap(), Runner::Standard, "{source}");
+    }
+}
+
+#[test]
+fn a_password_cannot_start_a_composition() {
+    let field = plan(
+        r#"component App:
+  state count = 0
+  action begin(value: string):
+    count = count + 1
+  view:
+    input type="password" compositionstart=begin aria-label="Secret"
+"#,
+    );
+    let message = refused(&field);
+    assert!(
+        message.contains("compositionstart") && message.contains("password"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_range_needs_a_field() {
+    for (name, arguments) in [("setSelectionRange", "2, 3"), ("setRangeText", "\"x\"")] {
+        let page = plan(&format!(
+            r#"component App:
+  action choose:
+    {name}("draft", {arguments})
+  view:
+    button "Change" press=choose
+"#
+        ));
+        let message = refused(&page);
+        assert!(
+            message.contains(name) && message.contains("input"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn the_file_button_takes_filters_several_files_and_folders() {
+    let input = |folder: bool| {
+        view(&format!(
+            r#"input type="file" accept=".csv" multiple webkitdirectory={folder} aria-label="Import""#
+        ))
+    };
+    for folder in [false, true] {
+        assert_eq!(
+            admit(&input(folder), &App::default()).unwrap(),
+            Runner::Standard
+        );
+    }
+}

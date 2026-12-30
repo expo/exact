@@ -206,14 +206,6 @@ pub(super) struct Publisher {
     pub refuse: bool,
 }
 
-/// What a revision carries beyond the roots.
-#[derive(Default)]
-pub(super) struct Change<'a> {
-    pub items: Vec<&'a Item>,
-    pub rows: Sides,
-    pub removals: Vec<Removal>,
-}
-
 impl Publisher {
     pub fn new(session: u64, generation: u32) -> Result<Self, String> {
         if session == 0 || generation == 0 {
@@ -291,15 +283,19 @@ impl Publisher {
     pub fn change(
         &mut self,
         roots: &[u32],
-        change: Change<'_>,
+        items: Vec<&Item>,
+        rows: &Sides,
+        removals: Vec<Removal>,
     ) -> Result<Option<Revision>, String> {
         if !self.based() {
             return Err("a change needs an acknowledged base; publish whole".into());
         }
-        let mut rows = 0;
-        each_side(&mut Count(&change.rows, &mut rows));
-        if change.items.is_empty() && rows == 0 && change.removals.is_empty() {
-            return Ok(None);
+        if items.is_empty() && removals.is_empty() && rows.texts.is_empty() {
+            let mut count = 0;
+            each_side(&mut Count(rows, &mut count));
+            if count == 0 {
+                return Ok(None);
+            }
         }
         #[cfg(test)]
         if core::mem::take(&mut self.refuse) {
@@ -308,9 +304,9 @@ impl Publisher {
         let r = encode_iter(
             self.header(false),
             roots,
-            change.items.iter().copied(),
-            &change.rows,
-            change.removals,
+            items.iter().copied(),
+            rows,
+            removals,
         )?;
         self.publish(r).map(Some)
     }

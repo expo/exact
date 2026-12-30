@@ -2,6 +2,8 @@
 //! origin products share the input calls. Only archives with native events publish dialogs.
 use super::{account_origin::Account, origin_product};
 
+pub const LIST_TRANSITION: &str = include_str!("../../../transform/ListTransition.swift");
+
 pub const DIRECT_INPUTS: &str = r#"
 @inline(__always) func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snapshot) {}
 func postAppPress(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot) -> Bool {

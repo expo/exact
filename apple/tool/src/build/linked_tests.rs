@@ -308,6 +308,33 @@ fn an_app_whose_link_reads_further_is_linked_each_time() {
 }
 
 #[test]
+fn the_phone_host_uses_the_target_sdk() {
+    let root = root();
+    let app = root.join("apps/hello");
+    for (simulator, sdk) in [(false, "iphoneos"), (true, "iphonesimulator")] {
+        assert_eq!(phone_inputs(&root, &app, simulator).unwrap().1, sdk);
+    }
+}
+
+#[test]
+fn the_phone_host_ignores_edits_even_in_hello() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let app = root.join("apps/hello");
+    fs::create_dir_all(&app).unwrap();
+    let source = app.join("app.contract");
+    fs::write(&source, "first").unwrap();
+    crate::run_in(&root, "git", &strings(&["init", "-q"])).unwrap();
+    crate::run_in(&root, "git", &strings(&["add", "-A"])).unwrap();
+    let key = || checkout(&root, &phone_inputs(&root, &app, false).unwrap().0).unwrap();
+    let first = key();
+    fs::write(source, "edited").unwrap();
+    assert_eq!(key(), first);
+    fs::write(root.join("Host.swift"), "edited").unwrap();
+    assert_ne!(key(), first);
+}
+
+#[test]
 fn the_checkout_key_follows_each_edit_that_git_shows() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();

@@ -70,19 +70,7 @@ impl LanesParams<'_> {
         let (gap, env) = (self.shape.grid_gap, self.space.env);
         starts.into_iter().all(|lane| {
             let end = lane + at.span;
-            check_auto_min_col(
-                ctx,
-                node,
-                lane,
-                end,
-                &self.tracks,
-                gap,
-                env,
-                cold,
-                budget,
-                0,
-            )
-            .is_some()
+            check_auto_min_col(ctx, node, lane, end, &self.tracks, gap, env, cold, budget).is_some()
         })
     }
 
@@ -215,12 +203,18 @@ fn solve_lanes_child(
         if fitted {
             return None;
         }
-        let (cid, run, _) =
-            cold.layout_child(ctx, (ch, &cinfo), item_geom.space, None, child_prev, budget)?;
+        let (cid, run, _) = cold.layout_child(
+            ctx,
+            (ch, &cinfo),
+            &item_geom.space,
+            None,
+            child_prev,
+            budget,
+        )?;
         (cid, run, ctx.arena.read_child(cid, cs)?)
     } else {
         let solved = solve_childless_item(tree, ch, cs, &mut item_geom, is_leaf, cold.leaf_memos)?;
-        publish_childless(ctx.arena, cold, (ch, &cinfo), &item_geom.space, solved)
+        publish_childless(ctx, cold, (ch, &cinfo), &item_geom.space, solved)
     };
     let axis = p.grid_axis;
     let extent = [child.size.width, child.size.height];
@@ -763,7 +757,7 @@ pub(crate) fn try_answer_cold_grid_lanes(
         || s.is_scroll_container()
         || s.block.is_some()
         || s.uses_intrinsic_keyword(0)
-        || intrinsic_row_bounds(s, kind) != [false; 2]
+        || intrinsic_row_bounds(s, kind, tree.calc_table()) != [false; 2]
         || info.has_text
         || info.has_leaf
         || tree.text_style(node).properties.is_some()

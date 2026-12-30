@@ -18,7 +18,7 @@ fn seeded_worker_and_window_lifetimes_are_bounded() {
     let menus = include_str!("../../swift/Menus.swift");
     let windows = include_str!("../../src/links_window.rs");
     let hooks = include_str!("../../src/updates.rs");
-    let (setup, window) = app.split_once("let win = ExactWindow(").unwrap();
+    let (setup, window) = app.split_once("ExactWindow(").unwrap();
     assert!(setup.contains("startMacCalls(earlyView, planData)"));
     // The kept plan stays clean, evictable file pages instead of a heap copy.
     assert!(setup.contains("Data(contentsOf: planURL, options: .mappedIfSafe)"));

@@ -1,4 +1,6 @@
+use super::native_model::desk_app;
 use super::*;
+use exact_session_verify::{verify_with_native, NativeModel};
 
 /// `on failed` presents a failure when something on screen reads what it wrote (LLP 1172.025 A8).
 #[test]
@@ -169,4 +171,43 @@ fn a_failure_handler_counts_again_over_the_failure_before_it() {
         let r = r.unwrap();
         assert_eq!(said(&r, Fact::Requests).0, expected, "{name}: {r}");
     }
+}
+
+/// A press that only sends changes nothing that the screen shows. The waiting call alone makes the
+/// state after it a new one, whose failures the walk tries (LLP 1172.025 A8).
+#[test]
+fn a_press_that_only_sends_has_its_failures_tried() {
+    let silent = LOCAL.replace("    asked = asked + 1\n", "");
+    let unhandled =
+        silent.replace("      if failed(reply):\n        text \"Failed\" testId=\"failed\"\n", "");
+    let hidden = silent
+        .replace("if failed(reply)", "if asked > 9:\n        if failed(reply)")
+        .replace("        text \"Failed\"", "          text \"Failed\"");
+    for (name, source, expected) in [
+        ("a failure view", &silent, "held"),
+        ("no failure view", &unhandled, "unknown"),
+        ("a failure view that is not on screen", &hidden, "false"),
+    ] {
+        let (r, text) = native(source, "ask", "\"A\"");
+        assert_eq!(said(&r, Fact::Requests).0, expected, "{name}: {text}");
+        let requests = r.claim(Fact::Requests).to_string();
+        assert!(requests.contains("3 app-call failure outcomes"), "{name}: {requests}");
+    }
+}
+
+/// No app can show that a call without an answer failed, so repeating one reaches no new state.
+#[test]
+fn a_press_that_only_sends_a_call_without_an_answer_stays_in_its_state() {
+    let source = r#"use cancelLocal from "{scope}/notifications"
+component App:
+  action press:
+    cancelLocal(id="a")
+  view:
+    column:
+      button "Ask" press=press testId="ask"
+"#
+    .replace("{scope}", "@exact");
+    let (r, text) = native(&source, "cancelLocal", "null");
+    assert_eq!(said(&r, Fact::Requests).0, "held", "{text}");
+    assert_eq!(walk(&r, Fact::Requests).unwrap().states, 1, "{text}");
 }

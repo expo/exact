@@ -846,7 +846,7 @@ final class RowRasterHost {
         isButton ? (Self.disqualifiedFlags & ~SceneFlag.focusable) : Self.disqualifiedFlags
       guard n.flags & effectiveDisqualified == 0 else { return nil }
       // Single O(1) FFI table-mask check (LLP 1250.002 D3).
-      let mask = exact_snapshot_node_table_mask(snapshot.raw, id)
+      let mask = exact_snapshot_node_table_mask(snapshot.raw, id, .max)
       let permitted =
         Self.allowedTableMask | (isImageNode ? Self.imageTableMask : 0)
         | ((isBox || isText || isImageNode) ? (Self.clipRectBit | Self.paintOrderBit) : 0)
@@ -1005,7 +1005,7 @@ final class RowRasterHost {
       let orderedKids: [UInt32]
       if kids.count > 1,
         kids.contains(where: {
-          (exact_snapshot_node_table_mask(snapshot.raw, $0) & Self.paintOrderBit) != 0
+          exact_snapshot_node_table_mask(snapshot.raw, $0, Self.paintOrderBit) != 0
         })
       {
         orderedKids = kids.enumerated().sorted { a, b in

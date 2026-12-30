@@ -164,6 +164,66 @@ fn overwide_words_split_only_at_grapheme_boundaries() {
 }
 
 #[test]
+fn a_soft_hyphen_breaks_a_word_where_its_hyphen_fits() {
+    use WhiteSpace::*;
+    // A line that ends in a soft hyphen shows a hyphen there.
+    let cases = [
+        (
+            "one ab\u{ad}cd",
+            "one ab-",
+            false,
+            vec!["one ab\u{ad}", "cd"],
+        ),
+        ("one ab\u{ad}cd", "one ab", false, vec!["one", "abcd"]),
+        ("ab\u{ad}cd", "abcd", false, vec!["abcd"]),
+        ("ab\u{ad}cd", "", false, vec!["ab\u{ad}", "cd"]),
+        ("a\u{ad}b\u{ad}cde", "ab-", false, vec!["ab\u{ad}", "cde"]),
+        // The hyphen after `b` has no room beside `one`, and has it on the next line.
+        (
+            "one a\u{ad}b\u{ad}cccccccc",
+            "one ab",
+            false,
+            vec!["one a\u{ad}", "b\u{ad}", "cccccccc"],
+        ),
+        ("ab\u{ad} cd\u{ad}", "ab", false, vec!["ab", "cd"]),
+        ("\u{ad}ab \u{ad}cd", "ab", false, vec!["ab", "cd"]),
+        (
+            "ab\u{ad}\u{ad}cd",
+            "ab-",
+            false,
+            vec!["ab\u{ad}\u{ad}", "cd"],
+        ),
+        #[cfg(feature = "bitmap-wrap")]
+        ("ab\u{ad}cd", "ab", true, vec!["ab", "cd"]),
+        #[cfg(feature = "bitmap-wrap")]
+        ("ab\u{ad}cdef", "ab-", true, vec!["ab\u{ad}", "cd", "ef"]),
+    ];
+    for (text, capacity, break_words, want) in cases {
+        for space in [Normal, PreLine, PreWrap, Pre, Nowrap] {
+            let mut lines = Vec::new();
+            let limit = Some(width(capacity));
+            each_line(text, limit, space, break_words, &mut |line, ink| {
+                let shown = hyphenated(line);
+                assert_eq!(
+                    ink,
+                    width(shown.trim_end_matches(' ')),
+                    "{text:?} {space:?}"
+                );
+                let end = &line[line.trim_end_matches(SOFT_HYPHEN).len()..];
+                let line = line.trim_end_matches(' ').replace(SOFT_HYPHEN, "");
+                lines.push(line + end);
+                true
+            });
+            if matches!(space, Pre | Nowrap) {
+                assert_eq!(lines, [text.replace(SOFT_HYPHEN, "")]);
+            } else {
+                assert_eq!(lines, want, "{text:?} {space:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn seeded_intrinsic_width_keeps_words_except_under_anywhere() {
     use exact_scene::text::{Paragraph, ResolvedStyle, TextRun};
     use exact_schema::OverflowWrap::*;

@@ -82,6 +82,11 @@ macro_rules! core_entries {
             exact_session_wakelock(raw: *const $crate::Session, out: *mut $crate::WakeRecord) -> bool
                 => "wakelock";
             /// # Safety
+            /// The caller owns this session.
+            #[cfg(exact_window_requests)]
+            exact_session_screen_brightness(raw: *const $crate::Session) -> f64
+                => "screen_brightness";
+            /// # Safety
             /// The session is live and exclusive. The receiver must not reenter it.
             #[cfg(exact_sounds)]
             exact_session_take_sounds(raw: *mut $crate::Session, context: *mut c_void, emit: $crate::sounds::SoundEmit)
@@ -110,7 +115,7 @@ macro_rules! core_entries {
             /// # Safety
             /// The session is live and exclusive.
             #[cfg(not(exact_apple_canvas))]
-            exact_session_delivery_checked(raw: *mut $crate::Session, status: u8, seq: u64, staged: bool)
+            exact_session_delivery_checked(raw: *mut $crate::Session, status: $crate::DeliveryStatus, seq: u64, staged: bool)
                 -> bool => "delivery_checked";
             // Canvas drains haptics from its drawing session through the unprefixed entry.
             #[cfg(not(exact_apple_canvas))]

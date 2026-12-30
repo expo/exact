@@ -59,7 +59,7 @@ fn cell(name: &str, key: &str) -> String {
 
 #[test]
 fn base_names_are_rows_read_from_the_kernel_with_the_apps_override() {
-    let dir = app("base", DESIGN);
+    let dir = app(DESIGN);
     std::fs::write(
         dir.join("app.json"),
         r#"{"app": {"id": "com.x.base", "name": "Base"}, "host": {"ios": {}, "macos": {}}, "deploy": {"store": {"steam": "0"}}}"#,
@@ -213,7 +213,6 @@ fn base_names_are_rows_read_from_the_kernel_with_the_apps_override() {
         scale::of("space.md", Column::Web),
         scale::of("space.md", Column::Neutral)
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Stage 12 D1 (*1.15*): a length over unset base names answers each
@@ -222,9 +221,7 @@ fn base_names_are_rows_read_from_the_kernel_with_the_apps_override() {
 /// none, has no columns.
 #[test]
 fn a_length_over_base_names_answers_each_column() {
-    let dir = app(
-        "base-columns",
-        "forma t
+    let dir = app("forma t
 
 axes
   density = roomy | tight
@@ -252,8 +249,7 @@ theme
   wide = calc(space.lg * 2)
   plain = 8px
   alias = space.md
-",
-    );
+");
     let mut s = Serve::start(&dir, &[]);
     // Each column's px, from the kernel's own table (not its evaluator):
     // `space.md` twice; the larger of `space.sm` and 12px.
@@ -405,7 +401,6 @@ theme
     );
     let (wide, _) = s.ask(json!({"method": "resolve", "token": "wide"}));
     assert_eq!(wide["ok"]["tuples"][0]["value"], "40px");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Stage 12 B3 (*1.15*): a shadow token's lengths over base names are
@@ -414,7 +409,6 @@ theme
 #[test]
 fn a_shadow_over_base_names_answers_its_lengths_as_written() {
     let dir = app(
-        "base-shadow",
         "forma t\n\ntheme\n  card.shadow: box-shadow = 0 space.md calc(space.sm * 2) #000\n  plain.shadow: box-shadow = 0 1px 2px #000\n",
     );
     let mut s = Serve::start(&dir, &[]);
@@ -475,7 +469,7 @@ theme
   dep = space.lg
   other = space.xl
 ";
-    let dir = app("base-by-tuple", design);
+    let dir = app(design);
     let mut s = Serve::start(&dir, &[]);
     let by = |s: &mut Serve, name: &str| {
         s.ask(json!({"method": "explain", "token": name})).0["ok"]["bases_by_tuple"].clone()
@@ -500,7 +494,6 @@ theme
     assert_eq!(by(&mut s, "hidden"), both(&["space.lg"], &[]));
     assert_eq!(by(&mut s, "other"), both(&["space.xl"], &["space.xl"]));
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Why `bases_by_tuple`'s light and dark are always alike: a base name is a length's, and a

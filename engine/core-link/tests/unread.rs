@@ -54,15 +54,23 @@ const COUNTED: Links = Links {
 };
 
 /// The paint walk asks the table whether a row is read before it makes a literal: a
-/// session that boots a plan declaring a row with no unit asks its parser about the
-/// painted row beside it, and about the row with no unit not once.
+/// session that reads the paint of a box declaring a row with no unit asks its parser
+/// about the painted row beside it, and about the row with no unit not once.
 #[test]
 fn no_parser_is_asked_about_a_row_with_no_unit() {
     for (name, value, id) in ROWS {
         let plan = page(&format!(" {name}=\"{value}\""));
         ASKED.with(|asked| asked.borrow_mut().clear());
         let links = COUNTED.in_column(StyleColumn::Web);
-        exact_core_plan::boot_selected(&plan, 7, Default::default(), "/", 0., links).unwrap();
+        let session =
+            exact_core_plan::boot_selected(&plan, 7, Default::default(), "/", 0., links).unwrap();
+        for site in 0..plan.nodes.len() as u32 {
+            let row = session.reader().node_at(site).unwrap();
+            session
+                .style_reader()
+                .paint(site, &row, [100., 24.])
+                .unwrap();
+        }
         let asked = ASKED.with(|asked| asked.borrow().clone());
         assert!(
             asked.contains(&(StyleId::BackgroundColor as u16)),

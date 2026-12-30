@@ -225,6 +225,7 @@ fn intersect_tracks_only_the_current_row_in_the_moving_clip() {
             "swiftc",
             "-parse-as-library",
             "-DCAPTURED_SHOWN",
+            "-DTYPOGRAPHY",
             "-target",
             &format!("{arch}-apple-ios17.0-simulator"),
             "-import-objc-header",
@@ -305,6 +306,16 @@ fn a_smooth_reveal_ends_at_its_row() -> Result<()> {
 #[ignore = "drives the linked release app on the iOS simulator"]
 fn pages_at_the_start_leave_the_reader_on_their_row() -> Result<()> {
     observes("pages", "testPages", include_str!("list/Pages.swift"))
+}
+
+#[test]
+#[ignore = "drives the linked release app on the iOS simulator"]
+fn a_row_that_unfolds_near_the_top_stays_there() -> Result<()> {
+    let app = "unfolded-row";
+    let device = Simulator::named_for_automation(&format!("{app}-{}", std::process::id()))?;
+    let path = root().join("host/macos/tests/mail/unfolded-row.contract");
+    let source = include_str!("list/Unfolded.swift");
+    observe_fixture(&device, app, "testUnfolded", source, &path)
 }
 
 #[test]

@@ -149,6 +149,8 @@ fn the_watch_app_starts_once_and_again_after_an_edit_of_its_own() {
     assert_eq!(save(), (None, String::new()));
     write("watch.contract", &screen("Set 2"));
     assert_eq!(save().1, install);
+    write("app.json", &manifest(r#","bundleIdSuffix":"watch""#));
+    assert_eq!(save().1, install.replace(".watchkitapp", ".watch"));
     write("app.json", &manifest(r#","sync":{"state":["sets"]}"#));
     assert_eq!(save().1, install);
 

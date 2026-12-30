@@ -773,13 +773,31 @@ fn opening_a_panel_by_scroll_publishes_the_same_journal_as_an_action() {
     }
 }
 
+#[test]
+fn copying_tab_properties_keeps_inline_and_shared_text_without_allocating() {
+    use super::{Entry, Value, CONTROLS, ROLE};
+
+    let role = Value::str("tab");
+    let target = Value::str("inventory-by-category");
+    let mut copy = Entry::default();
+    let allocations = state::work_tests::allocations(|| {
+        let mut row = Entry::default();
+        row.read(ROLE, Some(&role));
+        row.read(CONTROLS, Some(&target));
+        copy.strings = row.strings.clone();
+    });
+    assert_eq!(copy.str(ROLE), role.as_str());
+    assert_eq!(copy.str(CONTROLS), target.as_str());
+    assert_eq!(allocations, 0);
+}
+
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn a_tab_fact_has_no_window_path_storage() {
     use super::{Fact, Facts};
 
-    // The five property strings and the two panel and keyed-region sites.
-    assert_eq!(std::mem::size_of::<Fact>(), 184);
+    // The five property values and the two panel and keyed-region sites.
+    assert_eq!(std::mem::size_of::<Fact>(), 144);
     assert_eq!(
         std::mem::size_of::<Facts>(),
         std::mem::size_of::<(Vec<Fact>, Vec<u32>, Vec<String>)>(),

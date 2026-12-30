@@ -797,6 +797,35 @@ struct HatchProbeMain {
       sRecy.poolRemovedView(9, overlay) && overlay.attachedAtReset == false
         && sRecy.takePooledView(PoolPaintProbe.self) === overlay,
       "a pooled view must leave the screen before its paint is cleared")
+    for paired in [false, true] {
+      let box = UIView()
+      check(sRecy.views[4] == nil, "recycle destination already occupied")
+      let kept = UIView()
+      let internalView = UIView()
+      kept.tag = 3
+      internalView.tag = 3
+      box.addSubview(kept)
+      box.addSubview(internalView)
+      sRecy.views[3] = kept
+      sRecy.addSubview(box)
+      if paired {
+        let label = UILabel()
+        label.tag = 5
+        box.addSubview(label)
+        sRecy.views[2] = box
+        sRecy.views[5] = label
+        sRecy.adoptRecycledViews(sRecy.detachRecycledViews([(2, 4), (5, 6)]))
+        check(label.superview === box && sRecy.views[6] === label, "the paired label moved")
+      } else {
+        check(sRecy.poolRemovedView(2, box), "the outgoing box was not pooled")
+        sRecy.views[4] = sRecy.takePooledView(UIView.self)
+      }
+      check(sRecy.views[4] === box && internalView.superview === box, "lost the box or its content")
+      check(kept.superview == nil, "the reused box still contains its new parent")
+      kept.addSubview(box)
+      check(box.layer.superlayer === kept.layer, "the reused box did not mount")
+      sRecy.views.removeAll()
+    }
     let outCtrl = UIControl()
     outCtrl.tag = 10
     outCtrl.alpha = 0.8

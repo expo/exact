@@ -1,10 +1,10 @@
-//! What the driver and the bytecode compiler admit in calls without state (LLP 1207 D3).
+//! Which native products may rely on Ibex confinement (LLP 1192.001 D2).
 
 use super::{driver_output, resolve_tools_or_skip, run_driver};
 use exact_js_ts_build::{BuildMode, BuildRequest};
 
 #[test]
-fn seeded_only_stateless_bytecode_admits_computed_keys() {
+fn seeded_only_confined_bytecode_admits_computed_keys() {
     use exact_js_ts_build::{app_bytecode, native_product, PublicEnv};
     use std::fs;
     if resolve_tools_or_skip("stateless keys").is_none() {
@@ -67,6 +67,7 @@ fn seeded_only_stateless_bytecode_admits_computed_keys() {
             req.expected_sources,
             true,
             &env,
+            |_| false,
         ),
     ];
     for result in shared {
@@ -96,22 +97,36 @@ fn seeded_only_stateless_bytecode_admits_computed_keys() {
     };
     assert!(device(true, &[]).unwrap().starts_with(b"XSC1"));
     let stateless = device(false, &[]).unwrap();
+    let actor = device(false, req.expected_sources).unwrap();
+    assert!(actor.starts_with(b"XAC1"));
     for kept in [None, Some(&Default::default())] {
         assert!(hostless(kept, &[]).unwrap() == stateless);
-        let refusal = hostless(kept, req.expected_sources).unwrap_err();
-        assert_eq!(refusal, device(false, req.expected_sources).unwrap_err());
-        assert!(refusal.contains("[<dynamic>]"), "{refusal}");
+        assert!(hostless(kept, req.expected_sources).unwrap() == actor);
     }
-    let [esm, manifest, hex] = driver_output(serde_json::json!({
-        "app_dir": req.app_dir, "contract_dts": req.contract_dts,
-        "sources": req.expected_sources, "dev": false,
-        "skip_typecheck": false, "stateless_native": true
-    }))
+    for (actor, magic) in [(false, "58534331"), (true, "58414331")] {
+        let [esm, manifest, hex] = driver_output(serde_json::json!({
+            "app_dir": req.app_dir, "contract_dts": req.contract_dts,
+            "sources": req.expected_sources, "dev": false, "skip_typecheck": false,
+            "stateless_native": !actor, "actor": actor, "actor_native": actor
+        }))
+        .unwrap();
+        assert!(esm.is_none());
+        assert!(hex.unwrap().starts_with(magic));
+        let manifest: serde_json::Value = serde_json::from_str(&manifest.unwrap()).unwrap();
+        assert_eq!(manifest["runtime_keys"]["node_modules/lookup"], 3);
+    }
+    fs::copy(package.join("index.ts"), app.path().join("app.ts")).unwrap();
+    let refusal = device(false, req.expected_sources).unwrap_err();
+    assert!(refusal.contains("[<dynamic>]"), "{refusal}");
+
+    fs::write(
+        app.path().join("app.ts"),
+        "export function run(key: string) { return key.length }",
+    )
     .unwrap();
-    assert!(esm.is_none());
-    assert!(hex.unwrap().starts_with("58534331"));
-    let manifest: serde_json::Value = serde_json::from_str(&manifest.unwrap()).unwrap();
-    assert_eq!(manifest["runtime_keys"]["node_modules/lookup"], 3);
+    let raw = native_product(&req, &env, true).unwrap().2;
+    assert!(raw.starts_with(b"IBC0"));
+    assert!(device(true, req.expected_sources).unwrap() == raw);
 }
 
 #[test]

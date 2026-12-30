@@ -5,7 +5,7 @@
 //! on this machine's adapter; with the seed that finds the picture from each
 //! vertex's own place.
 
-mod support;
+use crate::support;
 
 use exact_game_2d::{Atlas, Glyph, GlyphSet, GlyphSetId, Sprites, Text};
 #[cfg(debug_assertions)]

@@ -286,7 +286,7 @@ impl super::Running {
     /// A live timer can change the app between any two records. Keep no replay
     /// inputs or text snapshots for this host.
     pub(super) fn drive_live(&mut self, name: &str, record: Record) -> Result<Answer, Refused> {
-        if !crate::is_ios(name) {
+        if !crate::is_ios(name) && !self.live(name) {
             return Err(Refused::new(Code::NoHost, "Use `exact open ios / --live`."));
         }
         let first = !self.held.contains_key(name);

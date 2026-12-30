@@ -5,6 +5,7 @@ class Node {
   get id(){return this.attrs.id??'';}
   get isConnected(){return roots.includes(this)||this.parentElement?.isConnected===true;}
   querySelectorAll(){return this.children.flatMap(n=>[...(n.id?[n]:[]),...n.querySelectorAll()]);}
+  querySelector(selector){const id=/^#(.+)$/.exec(selector)?.[1];if(!id)throw Error('unsupported selector '+selector);return this.querySelectorAll().find(n=>n.id===id)??null;}
   matches(selector){if(selector!==':modal')throw Error('unsupported selector '+selector);return this.open===true;}
   showModal(){this.open=true;modalEffects++;}
   close(){this.open=false;}
@@ -25,7 +26,7 @@ class Node {
 const {html,steps,ids,copies=1,inspect=false,inspectCommands=false}=JSON.parse(await Bun.stdin.text());
 const roots=Array.from({length:copies},()=>new Node('body')),requests=[],pending=[],cancelled=[];
 const document={currentScript:null,createElement:tag=>new Node(tag),addEventListener(){}};
-const context=vm.createContext({document,crypto,URL,location:new URL('https://app.example'),
+const context=vm.createContext({document,CSS:{escape:id=>id},crypto,URL,location:new URL('https://app.example'),
   BroadcastChannel:class{postMessage(){}},navigator:{locks:{request:async(name,options,run)=>{await null;return run();}}},
   AbortController,console,performance,structuredClone,queueMicrotask,setTimeout,clearTimeout,addEventListener(){},
   fetch:(url,options)=>{

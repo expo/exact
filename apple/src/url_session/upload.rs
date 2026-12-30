@@ -1,6 +1,6 @@
 //! The sender's half for a body that is an open app file. The host reads the file while it
 //! sends, so no byte of it crosses into Rust.
-use exact_js_ibex::upload::{FilePart, Progress};
+use exact_service_http::upload::{FilePart, Progress};
 use std::ffi::c_void;
 use std::fs::File;
 use std::os::fd::{FromRawFd, IntoRawFd};
@@ -83,6 +83,6 @@ unsafe extern "C" fn event(
     sent
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, feature = "ibex-carrier", target_os = "macos"))]
 #[path = "upload_tests.rs"]
 pub(super) mod tests;

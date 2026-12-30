@@ -5,6 +5,7 @@
 
 use crate::{err, LowerError};
 use contract_syntax::{Attr, Expr, Span, TemplatePart};
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 mod data;
@@ -13,7 +14,7 @@ mod tint;
 pub(crate) use data::in_data;
 use exact_kernel_style::generated::{symbol_role, SYMBOL_ROLES};
 pub(crate) use ink::symbol_ink;
-pub(crate) use tint::tints;
+pub(crate) use tint::{symbol, tints};
 
 /// The role whose Apple name an SF Symbol is, exactly (LLP 1121 D10: `symbol:sf/chevron.backward`
 /// draws `back` where no SF Symbol is).
@@ -52,35 +53,37 @@ fn literal(cx: &mut crate::cx::LowerCx, source: &str) -> Option<String> {
 /// holds it, or `None` when none changes. A source computed otherwise may name any icon, so
 /// the plan keeps every one.
 pub(crate) fn roles(cx: &mut crate::cx::LowerCx, e: &Expr) -> Option<Expr> {
-    match e {
-        Expr::Str(s, span) => literal(cx, s).map(|s| Expr::Str(s, *span)),
-        Expr::Ternary(cond, a, b, span) => {
-            let (na, nb) = (roles(cx, a), roles(cx, b));
-            if na.is_none() && nb.is_none() {
-                return None;
+    let (mut new, mut changed) = (e.clone(), false);
+    crate::attrs::result_arms(&mut new, false, &mut |arm| {
+        if let Some(text) = text(arm) {
+            if let Some(role) = literal(cx, &text) {
+                *arm = Expr::Str(role, arm.span());
+                changed = true;
             }
-            let arm = |new: Option<Expr>, old: &Expr| Box::new(new.unwrap_or_else(|| old.clone()));
-            Some(Expr::Ternary(cond.clone(), arm(na, a), arm(nb, b), *span))
-        }
-        // A template of literals alone (a component's argument, inlined, as
-        // `symbol:sf/${symbol}` with `symbol="paintpalette"`) is the literal
-        // it folds to.
-        Expr::Template(parts, span) if constant(parts).is_some() => {
-            let text = constant(parts)?;
-            literal(cx, &text).map(|s| Expr::Str(s, *span))
-        }
-        // A template that starts with other text (`https://…`) names no icon;
-        // one that starts with a part of `symbol:` may.
-        Expr::Template(parts, _)
-            if matches!(parts.first(), Some(TemplatePart::Text(t))
-                if !t.starts_with("symbol:") && !"symbol:".starts_with(t.as_str())) =>
-        {
-            None
-        }
-        _ => {
+        } else if !names_no_icon(arm) {
             crate::icons::computed(cx);
-            None
         }
+        Ok(())
+    })
+    .ok()?;
+    changed.then_some(new)
+}
+
+/// Whether `e` is a template that starts with other text (`https://…`). One that starts with a
+/// part of `symbol:` may name an icon.
+fn names_no_icon(e: &Expr) -> bool {
+    matches!(e, Expr::Template(parts, _)
+        if matches!(parts.first(), Some(TemplatePart::Text(t))
+            if !t.starts_with("symbol:") && !"symbol:".starts_with(t.as_str())))
+}
+
+/// The text of a literal, or of a template of literals alone (a component's argument, inlined,
+/// as `symbol:sf/${symbol}` with `symbol="paintpalette"`).
+fn text(e: &Expr) -> Option<Cow<'_, str>> {
+    match e {
+        Expr::Str(s, _) => Some(Cow::Borrowed(s)),
+        Expr::Template(parts, _) => constant(parts).map(Cow::Owned),
+        _ => None,
     }
 }
 
@@ -116,93 +119,88 @@ pub(crate) fn aliases(
     platform: &mut Vec<LowerError>,
     seen: &mut Seen,
 ) -> Vec<LowerError> {
-    match e {
-        // A template of literals is linted as the literal it folds to.
-        Expr::Template(parts, span) if constant(parts).is_some() => aliases(
-            cx,
-            &Expr::Str(constant(parts).unwrap_or_default(), *span),
-            platform,
-            seen,
-        ),
-        Expr::Str(s, span) => {
-            if !s.starts_with("symbol:") || !seen.insert((*span, s.clone())) {
-                return Vec::new();
-            }
-            let alias = |message| LowerError {
-                id: "lower-symbol-alias",
-                message,
-                span: *span,
-            };
-            // @ref LLP 1121 D10 — an SF Symbol an icon token names, or one no host but Apple's draws.
-            if let Some(sf) = s.strip_prefix("symbol:sf/") {
-                if let Some(icon) = crate::icons::named(cx, &format!("sf/{sf}")) {
-                    return vec![alias(format!(
-                        "symbol `sf/{sf}` is the icon `{}`: write `symbol:{}`",
-                        icon.name, icon.name
-                    ))];
-                }
-            }
-            if let Some((name, role)) = role_of(s) {
-                return vec![alias(format!(
-                    "symbol `{name}` is the role `{role}`: write `symbol:{role}`"
-                ))];
-            }
-            let Some(sf) = s.strip_prefix("symbol:sf/") else {
-                return Vec::new();
-            };
-            let targets = crate::icons::non_apple_targets(cx);
-            if sf.is_empty() || targets.is_empty() {
-                return Vec::new();
-            }
-            let token = sf.replace('.', "-");
-            // A role by the same name draws everywhere, by its own Apple name.
-            let same = symbol_role(sf)
-                .and_then(|r| Some((r, exact_kernel_style::generated::symbol(r)?.0)));
-            let names = targets
-                .iter()
-                .map(|t| t.name.as_str())
-                .collect::<Vec<_>>()
-                .join(" and ");
-            if !platform.is_empty() {
-                platform.push(LowerError {
-                    id: "lower-symbol-platform",
-                    message: match same {
-                        Some((r, _)) => format!("symbol `sf/{sf}` is blank on {names} too: write `symbol:{r}`, the role, which draws on every host"),
-                        None => format!("symbol `sf/{sf}` is blank on {names} too: declare `icon.{token}` as the first `lower-symbol-platform` warning shows, and write `symbol:icon.{token}`"),
-                    },
-                    span: *span,
-                });
-                return Vec::new();
-            }
-            let role = same
-                .map(|(r, apple)| format!("The role `{r}` draws on every host (Apple's `{apple}`): write `symbol:{r}`. Or declare"))
-                .unwrap_or_else(|| "Declare".into());
-            let stop: Vec<String> = targets
-                .iter()
-                .filter_map(|t| {
-                    crate::icons::without(&t.name)
-                        .map(|step| format!("not shipping {}? {step} removes it", t.name))
-                })
-                .collect();
-            platform.push(LowerError {
-                id: "lower-symbol-platform",
-                message: format!(
-                    "symbol `sf/{sf}` draws only on Apple, and the app ships {}, where it is blank. {role} an icon in app.forma's `icons` block, for example `icon.{token} = icon(sf \"{sf}\", role \"pencil\")`. Choose a role from `contract vocab symbol` or replace `role \"pencil\"` with `svg \"icons/{token}.svg\"` and draw `assets/icons/{token}.svg` as {}. Use `symbol:icon.{token}`{}",
-                    targets.iter().map(|t| t.described()).collect::<Vec<_>>().join(" and "),
-                    crate::icons::TEMPLATE,
-                    if stop.is_empty() { String::new() } else { format!("; {}", stop.join("; ")) }
-                ),
-                span: *span,
-            });
-            Vec::new()
-        }
-        Expr::Ternary(_, a, b, _) => {
-            let mut out = aliases(cx, a, platform, seen);
-            out.extend(aliases(cx, b, platform, seen));
-            out
-        }
-        _ => Vec::new(),
+    literals(e)
+        .filter_map(|(s, span)| alias(cx, &s, span, platform, seen))
+        .collect()
+}
+
+/// The `lower-symbol-alias` of one literal source; its `lower-symbol-platform` goes to `platform`.
+fn alias(
+    cx: &crate::cx::LowerCx,
+    s: &str,
+    span: Span,
+    platform: &mut Vec<LowerError>,
+    seen: &mut Seen,
+) -> Option<LowerError> {
+    if !s.starts_with("symbol:") || !seen.insert((span, s.to_string())) {
+        return None;
     }
+    let alias = |message| LowerError {
+        id: "lower-symbol-alias",
+        message,
+        span,
+    };
+    // @ref LLP 1121 D10 — an SF Symbol an icon token names, or one no host but Apple's draws.
+    if let Some(sf) = s.strip_prefix("symbol:sf/") {
+        if let Some(icon) = crate::icons::named(cx, &format!("sf/{sf}")) {
+            return Some(alias(format!(
+                "symbol `sf/{sf}` is the icon `{}`: write `symbol:{}`",
+                icon.name, icon.name
+            )));
+        }
+    }
+    if let Some((name, role)) = role_of(s) {
+        return Some(alias(format!(
+            "symbol `{name}` is the role `{role}`: write `symbol:{role}`"
+        )));
+    }
+    let Some(sf) = s.strip_prefix("symbol:sf/") else {
+        return None;
+    };
+    let targets = crate::icons::non_apple_targets(cx);
+    if sf.is_empty() || targets.is_empty() {
+        return None;
+    }
+    let token = sf.replace('.', "-");
+    // A role by the same name draws everywhere, by its own Apple name.
+    let same = symbol_role(sf).and_then(|r| Some((r, exact_kernel_style::generated::symbol(r)?.0)));
+    let names = targets
+        .iter()
+        .map(|t| t.name.as_str())
+        .collect::<Vec<_>>()
+        .join(" and ");
+    if !platform.is_empty() {
+        platform.push(LowerError {
+            id: "lower-symbol-platform",
+            message: match same {
+                Some((r, _)) => format!("symbol `sf/{sf}` is blank on {names} too: write `symbol:{r}`, the role, which draws on every host"),
+                None => format!("symbol `sf/{sf}` is blank on {names} too: declare `icon.{token}` as the first `lower-symbol-platform` warning shows, and write `symbol:icon.{token}`"),
+            },
+            span,
+        });
+        return None;
+    }
+    let role = same
+        .map(|(r, apple)| format!("The role `{r}` draws on every host (Apple's `{apple}`): write `symbol:{r}`. Or declare"))
+        .unwrap_or_else(|| "Declare".into());
+    let stop: Vec<String> = targets
+        .iter()
+        .filter_map(|t| {
+            crate::icons::without(&t.name)
+                .map(|step| format!("not shipping {}? {step} removes it", t.name))
+        })
+        .collect();
+    platform.push(LowerError {
+        id: "lower-symbol-platform",
+        message: format!(
+            "symbol `sf/{sf}` draws only on Apple, and the app ships {}, where it is blank. {role} an icon in app.forma's `icons` block, for example `icon.{token} = icon(sf \"{sf}\", role \"pencil\")`. Choose a role from `contract vocab symbol` or replace `role \"pencil\"` with `svg \"icons/{token}.svg\"` and draw `assets/icons/{token}.svg` as {}. Use `symbol:icon.{token}`{}",
+            targets.iter().map(|t| t.described()).collect::<Vec<_>>().join(" and "),
+            crate::icons::TEMPLATE,
+            if stop.is_empty() { String::new() } else { format!("; {}", stop.join("; ")) }
+        ),
+        span,
+    });
+    None
 }
 
 /// `lower-symbol-variant`: an image that asks for the filled form of a symbol whose name states it.
@@ -210,7 +208,7 @@ pub(crate) fn variant(source: &Expr, attrs: &[Attr]) -> Option<LowerError> {
     let asked = attrs.iter().rev().find(|a| {
         a.name == "-exact-symbol-variant" && matches!(&a.value, Expr::Str(v, _) if v == "fill")
     })?;
-    let filled = |source: &&str| {
+    let filled = |source: &str| {
         source.strip_prefix("symbol:").is_some_and(|name| {
             let apple = name.strip_prefix("sf/").or_else(|| {
                 let role = symbol_role(name)?;
@@ -219,8 +217,10 @@ pub(crate) fn variant(source: &Expr, attrs: &[Attr]) -> Option<LowerError> {
             apple.is_some_and(|name| name.split('.').any(|part| part == "fill"))
         })
     };
-    let names = literals(source);
-    let name = names.first().filter(|_| names.iter().all(filled))?;
+    if !crate::roles::results(source).all(|arm| text(arm).is_some_and(|s| filled(&s))) {
+        return None;
+    }
+    let (name, _) = literals(source).next()?;
     Some(LowerError {
         id: "lower-symbol-variant",
         message: format!("`{name}` is a filled symbol already, so `-exact-symbol-variant=\"fill\"` changes nothing here: drop it, or name the symbol without its fill"),
@@ -229,32 +229,15 @@ pub(crate) fn variant(source: &Expr, attrs: &[Attr]) -> Option<LowerError> {
 }
 
 /// Every literal source of `e`, at the top and in each arm of a choice.
-pub(crate) fn literals(e: &Expr) -> Vec<&str> {
-    match e {
-        Expr::Str(s, _) => vec![s],
-        Expr::Ternary(_, a, b, _) => [literals(a), literals(b)].concat(),
-        _ => Vec::new(),
-    }
+pub(crate) fn literals(e: &Expr) -> impl Iterator<Item = (Cow<'_, str>, Span)> {
+    crate::roles::results(e).filter_map(|arm| Some((text(arm)?, arm.span())))
 }
 
 /// A source that is not a role (or `sf/` and a name) is refused, naming the role one spelling
 /// edit away and where the roles are listed (LLP 1116.021 D3), so a refusal does
 /// not repeat the full list. `e` is already written with roles (see [`roles`]).
 pub(crate) fn check(cx: &crate::cx::LowerCx, e: &Expr, span: Span) -> Result<(), LowerError> {
-    // A template of literals is checked as the literal it folds to, in
-    // either arm of a choice too.
-    match e {
-        Expr::Template(parts, at) if constant(parts).is_some() => {
-            return check(
-                cx,
-                &Expr::Str(constant(parts).unwrap_or_default(), *at),
-                span,
-            );
-        }
-        Expr::Ternary(_, a, b, _) => return check(cx, a, span).and_then(|()| check(cx, b, span)),
-        _ => {}
-    }
-    for source in literals(e) {
+    for (source, _) in literals(e) {
         let Some(role) = source.strip_prefix("symbol:") else {
             continue;
         };

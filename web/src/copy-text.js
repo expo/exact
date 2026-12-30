@@ -4,6 +4,6 @@ function copyText(text){
     r._copying.clipboardData.setData('text/plain',text);
     return r._copying.preventDefault();
   }
-/*}else{*//*}event*/  new Promise(done=>done(navigator.clipboard.writeText(text))).catch(error=>
-    console.error('exact: copyText copied nothing. A browser gives a page its clipboard over HTTPS or on localhost, while the page has the focus.',error));
+/*}else{*//*}event*/  /*order*/new Promise(done=>done(navigator.clipboard.writeText(text))).catch(error=>
+    console.error('exact: copyText copied nothing. A browser gives a page its clipboard over HTTPS or on localhost, while the page has the focus.',error))/*order.end*/;
 }

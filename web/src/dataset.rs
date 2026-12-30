@@ -1,4 +1,4 @@
-use super::{collect, entry, known, lower_checked, quote, Checked, Entry, Helper};
+use super::{collect, entry, known, quote, Checked, Entry, Helper};
 use crate::events::Template;
 use crate::projection::props::{html_attribute, part_rule};
 use crate::{active, plan::Plan};
@@ -275,7 +275,39 @@ fn native_json(schema: &serde_json::Value, value: &str) -> Checked<String> {
     Ok(format!("{{{}}}", members.join(",")))
 }
 
-fn lower_native(plan: &Plan, pairs: Vec<Entry>) -> Checked<Entry> {
+// If every value is required, a single object literal replaces a spread per
+// live field. Keep the original omission rules for the entire object otherwise.
+fn required_props(plan: &Plan, inputs: &[Instruction]) -> bool {
+    use exact_plan::TypeKind;
+    let mut ops = inputs.iter().peekable();
+    while let Some(key) = ops.next() {
+        let Some(value) = ops.next().filter(|_| key.op == Opcode::Str) else {
+            return false;
+        };
+        let id = value.args[0] as usize;
+        let mut ty = match value.op {
+            Opcode::Str | Opcode::Bool | Opcode::Number => continue,
+            Opcode::LoadDerive => plan.derives[id].ty,
+            Opcode::LoadSlot => plan.slots[id].ty,
+            _ => return false,
+        };
+        while let Some(field) = ops.next_if(|i| i.op == Opcode::Field) {
+            let Some(next) = plan.field_type(ty, field.args[0] as usize) else {
+                return false;
+            };
+            ty = next;
+        }
+        if !matches!(
+            plan.type_(ty).kind,
+            TypeKind::String | TypeKind::Number | TypeKind::Bool
+        ) {
+            return false;
+        }
+    }
+    true
+}
+
+fn lower_native(plan: &Plan, pairs: Vec<Entry>, required: bool) -> Checked<Entry> {
     let mut fields = Vec::with_capacity(pairs.len() / 2);
     let mut pairs = pairs.into_iter();
     while let (Some(key), Some(value)) = (pairs.next(), pairs.next()) {
@@ -293,11 +325,17 @@ fn lower_native(plan: &Plan, pairs: Vec<Entry>) -> Checked<Entry> {
             ));
             continue;
         }
-        let raw_key = key
-            .value
-            .as_ref()
-            .and_then(Value::as_str)
-            .ok_or_else(|| "native view prop needs a literal name".to_string())?;
+        let Some(key_name) = key.value else {
+            Helper::Data.require(plan);
+            fields.push(format!(
+                "...((k,v)=>{{if(v===null)return {{}};if(typeof k!=='string')throw Error('native view prop name needs text');return {{[k]:$dataValue(k,v)}}}})({},{})",
+                key.js, value.js
+            ));
+            continue;
+        };
+        let raw_key = key_name
+            .as_str()
+            .ok_or("native view prop name needs text")?;
         let quoted_key = quote(raw_key);
         match value.value {
             Some(v) => match format::text(&v) {
@@ -311,10 +349,12 @@ fn lower_native(plan: &Plan, pairs: Vec<Entry>) -> Checked<Entry> {
             },
             None => {
                 Helper::Data.require(plan);
-                fields.push(format!(
-                    "...((v)=>v===null?{{}}:{{{quoted_key}:v}})($dataValue({quoted_key},{}))",
-                    value.js
-                ));
+                let text = format!("$dataValue({quoted_key},{})", value.js);
+                fields.push(if required && raw_key != "__proto__" {
+                    format!("{quoted_key}:{text}")
+                } else {
+                    format!("...((v)=>v===null?{{}}:{{{quoted_key}:v}})({text})")
+                });
             }
         }
     }
@@ -339,7 +379,6 @@ pub(super) enum Scope {
     #[default]
     Off,
     Live,
-    Layout,
     NativeView,
 }
 
@@ -352,24 +391,8 @@ impl Scope {
         !matches!(self, Self::Off)
     }
 
-    pub(super) fn string(
-        &self,
-        plan: &Plan,
-        id: u32,
-        ops: &[Instruction],
-        at: usize,
-    ) -> Option<Entry> {
-        let mut entry = known(Value::str(plan.str(exact_plan::StrId(id))))?;
-        if matches!(self, Self::Layout) {
-            entry.data_key = ops.get(at + 1).map(|next| (ops[at].pc, next.pc));
-        }
-        Some(entry)
-    }
-
     pub(super) fn group(&self, ops: &[Instruction], at: usize) -> bool {
-        matches!(self, Self::Live | Self::Layout | Self::NativeView)
-            && at + 2 == ops.len()
-            && ops[at + 1].op == Opcode::Return
+        self.enabled() && at + 2 == ops.len() && ops[at + 1].op == Opcode::Return
     }
 
     pub(super) fn lower_group(
@@ -377,7 +400,7 @@ impl Scope {
         plan: &Plan,
         stack: &mut Vec<Entry>,
         count: u32,
-        end: usize,
+        inputs: &[Instruction],
     ) -> Checked<Entry> {
         let start = stack
             .len()
@@ -385,54 +408,81 @@ impl Scope {
             .ok_or("dataset word and value arguments")?;
         let pairs = stack.split_off(start);
         if matches!(self, Self::NativeView) {
-            return lower_native(plan, pairs);
+            lower_native(plan, pairs, required_props(plan, inputs))
+        } else {
+            lower(plan, pairs)
         }
-        if !matches!(self, Self::Layout) {
-            return lower(plan, pairs);
-        }
-        // Use the bytecode keys left on the expression stack. A string inside
-        // a value can have the same spelling as a key.
-        let mut words = Vec::with_capacity(count as usize);
-        let mut end = end;
-        for pair in pairs.chunks_exact(2).rev() {
-            let key = &pair[0];
-            let (pc, start) = key.data_key.ok_or("dataset needs a literal bytecode key")?;
-            if start >= end {
-                return Err("dataset needs a complete value for every key".into());
-            }
-            words.push(Word {
-                name: word(key)?,
-                range: start..end,
-            });
-            end = pc;
-        }
-        words.reverse();
-        Ok(Entry {
-            data_words: words,
-            ..Entry::default()
-        })
     }
 }
 
-#[derive(Clone)]
-pub(super) struct Word {
+struct Word {
     name: String,
     range: Range<usize>,
 }
 
-fn layout_words(plan: &Plan, code: Code, mut scope: super::Scope) -> Checked<Vec<Word>> {
-    // Find the keys on the expression stack, before any JavaScript is emitted.
-    let draft = Plan::new(plan);
-    scope.authored_data = Scope::Layout;
-    Ok(lower_checked(
-        &draft,
-        code,
-        &scope,
-        Some(&mut Vec::new()),
-        &mut false,
-        None,
-    )?
-    .data_words)
+fn layout_words(plan: &Plan, code: Code) -> Checked<Vec<Word>> {
+    let ops = crate::plan::decode(plan, code).map_err(|e| format!("{e:?}"))?;
+    let [.., group, last] = ops.as_slice() else {
+        return Err("dataset needs a group".into());
+    };
+    if group.op != Opcode::NativeProps || last.op != Opcode::Return {
+        return Err("dataset needs a group".into());
+    }
+    // The group reads keys from even slots. Keep only the last writer
+    // to each slot. It must be a literal that no forward jump can skip.
+    // The branch walk skips callback bodies and carries only the depth.
+    let mut keys = Vec::new();
+    let mut furthest = 0;
+    let mut reached = false;
+    let complete = exact_plan_analysis::arguments::forward(
+        ops.iter().copied().map(Some),
+        |depth: &mut usize, incoming| (*depth == incoming).then_some(()),
+        |depth, op| {
+            let (count, pushes) = plan.stack_effect(op)?;
+            if op.pc == group.pc {
+                reached = *depth == count;
+                keys.truncate(count / 2);
+                return Some(());
+            }
+            *depth = depth.checked_sub(count)?;
+            if matches!(
+                op.op,
+                Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone
+            ) {
+                furthest = furthest.max(op.args[0] as usize);
+            }
+            if pushes {
+                if *depth % 2 == 0 {
+                    keys.resize(*depth / 2, None);
+                    keys.push((op.op == Opcode::Str && op.pc >= furthest).then_some(op.pc));
+                }
+                *depth += 1;
+            }
+            Some(())
+        },
+    );
+    if !reached || complete != Some(true) || keys.len() != group.args[0] as usize {
+        return Err("dataset word and value arguments".into());
+    }
+    let mut end = group.pc;
+    let mut words = Vec::with_capacity(keys.len());
+    let mut ranges = ops.windows(2).rev();
+    for key in keys.into_iter().rev() {
+        let pair = key
+            .and_then(|pc| ranges.find(|pair| pair[0].pc == pc))
+            .ok_or("dataset needs a literal bytecode key")?;
+        let start = pair[1].pc;
+        if start >= end {
+            return Err("dataset needs a complete value for every key".into());
+        }
+        words.push(Word {
+            name: field_name(plan.str(exact_plan::StrId(pair[0].args[0] as u32)))?,
+            range: start..end,
+        });
+        end = pair[0].pc;
+    }
+    words.reverse();
+    Ok(words)
 }
 
 pub(crate) fn block_handles(plan: &Plan, site: usize) -> Checked<bool> {
@@ -448,7 +498,7 @@ pub(crate) fn block_handles(plan: &Plan, site: usize) -> Checked<bool> {
     }) {
         return Ok(false);
     }
-    Ok(layout_words(plan, code, Default::default())?
+    Ok(layout_words(plan, code)?
         .iter()
         .any(|word| word.name.strip_prefix("data-") == Some(key)))
 }
@@ -474,7 +524,7 @@ pub(crate) fn surface_parts<'a>(
         return Ok(Vec::new());
     }
     let mut parts = Vec::new();
-    for Word { name, range } in layout_words(plan, code, Default::default())? {
+    for Word { name, range } in layout_words(plan, code)? {
         if let Some(prop) = name.strip_prefix("data-").and_then(property) {
             let mut ops = exact_plan::bytecode::instructions(&bytes[range]);
             let text = ops
@@ -489,11 +539,11 @@ pub(crate) fn surface_parts<'a>(
     Ok(parts)
 }
 
-pub(crate) fn snapshot_words(plan: &Plan, code: Code, scope: super::Scope) -> Checked<Vec<String>> {
+pub(crate) fn snapshot_words(plan: &Plan, code: Code) -> Checked<Vec<String>> {
     if !dataset_reads_runtime(plan, code) {
         return Ok(Vec::new());
     }
-    let words = layout_words(plan, code, scope)?;
+    let words = layout_words(plan, code)?;
     Ok(words
         .into_iter()
         .filter_map(|Word { name, range }| {

@@ -1,0 +1,102 @@
+test "slow server holds one reply while another source answers":
+  answer fetch "https://api.example.test/slow" with 200 "arrived"
+  defer fetch "https://api.example.test/slow"
+  expect text "fast" == "fast:0"
+  tap "start-slow"
+  expect request GET "https://api.example.test/slow"
+  expect text "slow" == "none"
+  tap "bump"
+  expect text "fast" == "fast:1"
+  expect no requests
+  release fetch "https://api.example.test/slow"
+  expect text "slow" == "arrived"
+  expect no failures
+
+test "refuses a bad call while another source still answers":
+  tap "refuse-slow"
+  expect tree has "slow-failed"
+  expect text "err-code" == "E_REFUSED"
+  tap "bump"
+  expect text "fast" == "fast:1"
+
+test "cancels a waiting call without blocking later calls":
+  answer fetch "https://api.example.test/slow" with 200 "too-late"
+  defer fetch "https://api.example.test/slow"
+  tap "start-slow"
+  expect request GET "https://api.example.test/slow"
+  tap "toggle"
+  tap "bump"
+  expect text "fast" == "fast:1"
+  tap "toggle"
+  expect text "slow" == "none"
+
+test "account change closes waiting call and lets later calls run":
+  answer call "exactSignIn" with { "ok": true }
+  answer fetch "https://api.example.test/slow" with 200 "late"
+  defer fetch "https://api.example.test/slow"
+  tap "sign-in"
+  expect text "acct" == "signed-in"
+  tap "start-slow"
+  tap "sign-out"
+  expect text "acct" == "signed-out"
+  expect text "slow" == "none"
+  tap "bump"
+  expect text "fast" == "fast:1"
+
+test "holds 50 concurrent requests at once and releases them out of order":
+  answer fetch "https://api.example.test/fan/0/" with 200 "p0"
+  answer fetch "https://api.example.test/fan/1/" with 200 "p1"
+  answer fetch "https://api.example.test/fan/2/" with 200 "p2"
+  defer fetch "https://api.example.test/fan/0/"
+  defer fetch "https://api.example.test/fan/1/"
+  defer fetch "https://api.example.test/fan/2/"
+  tap "fan-out"
+  expect fetch "https://api.example.test/fan/0/" times == 17
+  expect fetch "https://api.example.test/fan/1/" times == 17
+  expect fetch "https://api.example.test/fan/2/" times == 16
+  expect text "fan" == "none"
+  tap "bump"
+  expect text "fast" == "fast:1"
+  release fetch "https://api.example.test/fan/2/"
+  expect text "fan" == "none"
+  release fetch "https://api.example.test/fan/0/"
+  expect text "fan" == "none"
+  release fetch "https://api.example.test/fan/1/"
+  expect text "fan" == "50:p0:p1:p2"
+  expect no failures
+
+test "session-owned work outlives its call and stops on reload or account change":
+  answer call "exactSignIn" with { "ok": true }
+  answer fetch "https://api.example.test/bg" method POST with 200 "done"
+  defer fetch "https://api.example.test/bg" method POST
+  expect text "bg-state" == "idle"
+  tap "start-bg"
+  expect text "bg-started" == "started"
+  expect request POST "https://api.example.test/bg" "audit"
+  tap "toggle"
+  tap "bump"
+  expect text "bg-state" == "idle"
+  release fetch "https://api.example.test/bg" method POST
+  tap "bump"
+  expect text "bg-state" == "done"
+  expect no failures
+
+  reload
+  expect text "bg-state" == "idle"
+  defer fetch "https://api.example.test/bg" method POST
+  tap "start-bg"
+  expect text "bg-started" == "started"
+  expect request POST "https://api.example.test/bg" "audit"
+  reload
+  expect text "bg-state" == "idle"
+
+  tap "sign-in"
+  expect text "acct" == "signed-in"
+  defer fetch "https://api.example.test/bg" method POST
+  tap "start-bg"
+  expect request POST "https://api.example.test/bg" "audit"
+  tap "sign-out"
+  expect text "acct" == "signed-out"
+  release fetch "https://api.example.test/bg" method POST
+  tap "bump"
+  expect text "bg-state" == "idle"

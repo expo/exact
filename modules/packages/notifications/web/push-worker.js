@@ -11,7 +11,7 @@ function destination(raw) {
   }
 }
 
-function publish(kind, notification, action = "") {
+/*push{*/function publish(kind, notification, action = "") {
   const channel = new BroadcastChannel(self.location.href);
   channel.postMessage({...notification, kind, action, data: JSON.stringify(notification.data)});
   channel.close();
@@ -34,13 +34,17 @@ self.addEventListener("push", event => {
   }).then(() => publish("push", notification)));
 });
 
+/*}else{*//*}push*/
 self.addEventListener("notificationclick", event => {
-  const {title, body, tag, data} = event.notification;
-  const note = {title, body, tag, data: data?.data ?? null, navigate: destination(data?.navigate)};
+  const {data} = event.notification;
+  const navigate = destination(data?.navigate);
   event.notification.close();
   event.waitUntil((async () => {
-    publish("notificationclick", note, event.action);
-    const target = note.navigate || root.href;
+    /*push{*/if (!data?.local) {
+      const {title, body, tag} = event.notification;
+      publish("notificationclick", {title, body, tag, data: data?.data ?? null, navigate}, event.action);
+    }
+    /*}else{*//*}push*/const target = navigate || root.href;
     const windows = await self.clients.matchAll({type: "window", includeUncontrolled: true});
     const page = windows.find(client => client.url === target);
     if (page) await page.focus();

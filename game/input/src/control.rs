@@ -10,6 +10,8 @@ pub enum DeviceKind {
     Keyboard,
     Gamepad,
     Pointer,
+    /// The device itself, moved in the hand.
+    Motion,
 }
 /// A physical device descriptor owned by the host; never enters a simulation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +59,7 @@ macro_rules! controls {
         pointers: [$($pointer:ident = $pointer_name:literal),+ $(,)?],
         motion: $motion:literal, travel: $travel:literal,
         wheel: [$($wheel:ident = $wheel_name:literal),+ $(,)?],
+        shake: $shake:literal,
         axes: [$($axis:ident = $axis_name:literal),+ $(,)?],
         sources: [$($source:ident = $source_name:literal => [$($part:ident),+]);+ $(;)?]
     ) => {
@@ -76,25 +79,29 @@ macro_rules! controls {
         named_enum! { /// A pointer axis whose value is a displacement during one tick.
             pub enum RelativeAxis { Motion = $motion, Wheel = $travel } }
         pub const POINTER_MOTION: &str = $motion;
-        /// A digital binding source for keys, buttons and directional wheel steps.
+        const SHAKE_NAME: &str = $shake;
+        /// A digital binding source for keys, buttons, directional wheel steps and a shake.
         #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum Control {
             Key(String),
             GamepadButton(GamepadButton),
             PointerButton(PointerButton),
             Wheel(Wheel),
+            /// One shake of the device, which the host recognizes from its motion.
+            Shake,
         }
         impl Control {
             /// Every accepted binding source name, generated from the acceptance table.
             pub const ALL: &'static str = concat!(
                 $($key, " ",)+ $($button_name, " ",)+ $($pointer_name, " ",)+
-                $($source_name, " ",)+ $($wheel_name, " ",)+ $motion, " ", $travel,
+                $($source_name, " ",)+ $($wheel_name, " ",)+ $motion, " ", $travel, " ", $shake,
             );
             pub fn kind(&self) -> DeviceKind {
                 match self {
                     Self::Key(_) => DeviceKind::Keyboard,
                     Self::GamepadButton(_) => DeviceKind::Gamepad,
                     Self::Wheel(_) | Self::PointerButton(_) => DeviceKind::Pointer,
+                    Self::Shake => DeviceKind::Motion,
                 }
             }
             pub fn as_str(&self) -> &str {
@@ -103,6 +110,7 @@ macro_rules! controls {
                     Self::GamepadButton(b) => b.as_str(),
                     Self::PointerButton(b) => b.as_str(),
                     Self::Wheel(b) => b.as_str(),
+                    Self::Shake => SHAKE_NAME,
                 }
             }
             pub fn parse(name: &str) -> Result<Self, BindingError> {
@@ -110,6 +118,7 @@ macro_rules! controls {
                     .map(Self::GamepadButton)
                     .or_else(|| Wheel::parse(name).map(Self::Wheel))
                     .or_else(|| PointerButton::parse(name).map(Self::PointerButton))
+                    .or_else(|| (name == SHAKE_NAME).then_some(Self::Shake))
                     .or_else(|| is_known_key_code(name).then(|| Self::Key(name.into())))
                     .ok_or_else(|| BindingError::UnknownControl(name.into()))
             }
@@ -119,7 +128,7 @@ macro_rules! controls {
         pub(crate) fn is_known_key_code(name: &str) -> bool { key_number(name).is_some() }
         #[cfg(test)]
         pub(crate) fn is_known_control(name: &str) -> bool {
-            is_known_key_code(name) || GamepadButton::parse(name).is_some()
+            is_known_key_code(name) || name == SHAKE_NAME || GamepadButton::parse(name).is_some()
                 || Wheel::parse(name).is_some() || RelativeAxis::parse(name).is_some() || PointerButton::parse(name).is_some() || AxisSource::parse(name).is_some()
         }
     };
@@ -138,6 +147,7 @@ controls! {
     pointers: [Left = "MouseLeft", Right = "MouseRight", Middle = "MouseMiddle", Back = "MouseBack", Forward = "MouseForward"],
     motion: "PointerMotion", travel: "WheelTravel",
     wheel: [Up = "WheelUp", Down = "WheelDown", Left = "WheelLeft", Right = "WheelRight"],
+    shake: "Shake",
     axes: [LeftX = "GamepadLeftX", LeftY = "GamepadLeftY", RightX = "GamepadRightX", RightY = "GamepadRightY", LeftTrigger = "GamepadLeftTrigger", RightTrigger = "GamepadRightTrigger"],
     sources: [LeftStick = "GamepadLeftStick" => [LeftX, LeftY]; RightStick = "GamepadRightStick" => [RightX, RightY]; Triggers = "GamepadTriggers" => [LeftTrigger, RightTrigger]; LeftX = "GamepadLeftX" => [LeftX]; LeftY = "GamepadLeftY" => [LeftY]; RightX = "GamepadRightX" => [RightX]; RightY = "GamepadRightY" => [RightY]; LeftTrigger = "GamepadLeftTrigger" => [LeftTrigger]; RightTrigger = "GamepadRightTrigger" => [RightTrigger]]
 }
@@ -235,6 +245,7 @@ pub(crate) const POINTER_BASE: u16 = BUTTON_BASE + GamepadButton::ALL.len() as u
 pub(crate) const AXIS_BASE: u16 = POINTER_BASE + PointerButton::ALL.len() as u16;
 pub(crate) const WHEEL_BASE: u16 = AXIS_BASE + GamepadAxis::ALL.len() as u16;
 pub(crate) const MOTION: u16 = WHEEL_BASE + Wheel::ALL.len() as u16;
+pub(crate) const SHAKE: u16 = MOTION + RelativeAxis::ALL.len() as u16;
 pub(crate) fn key_number(name: &str) -> Option<u16> {
     KEYS.iter().position(|&key| key == name).map(|i| i as u16)
 }
@@ -252,8 +263,10 @@ pub(crate) fn control_kind(number: u16) -> DeviceKind {
         DeviceKind::Keyboard
     } else if number < POINTER_BASE {
         DeviceKind::Gamepad
-    } else {
+    } else if number < SHAKE {
         DeviceKind::Pointer
+    } else {
+        DeviceKind::Motion
     }
 }
 pub(crate) fn control_name(number: u16) -> &'static str {
@@ -261,6 +274,8 @@ pub(crate) fn control_name(number: u16) -> &'static str {
         KEYS[number as usize]
     } else if number < POINTER_BASE {
         GamepadButton::ALL[(number - BUTTON_BASE) as usize].as_str()
+    } else if number == SHAKE {
+        SHAKE_NAME
     } else if number >= WHEEL_BASE {
         Wheel::ALL[(number - WHEEL_BASE) as usize].as_str()
     } else {
@@ -274,6 +289,7 @@ impl Control {
             Self::GamepadButton(button) => BUTTON_BASE + *button as u16,
             Self::Wheel(wheel) => WHEEL_BASE + *wheel as u16,
             Self::PointerButton(button) => POINTER_BASE + *button as u16,
+            Self::Shake => SHAKE,
         })
     }
 }

@@ -406,10 +406,10 @@ component App:
         let [finding] = out.findings.as_slice() else {
             panic!("{host}: {:?}", out.findings);
         };
-        let remedy = if host == "web" {
-            "auth.web"
-        } else {
-            "partition account"
+        let (host, remedy) = match host {
+            "web" => (host, "auth.web"),
+            "android" => ("Android", "exactAccount()"),
+            _ => (host, "partition account"),
         };
         assert!(
             finding.message.contains(host)
@@ -549,11 +549,14 @@ component Notes:
     };
     refuse(&bundled, "bundled `app.ibc`");
     let window = "supports plain windows";
-    let inputs = "Remove delivery.json, app.ts, worlds, surfaces and host.macos.store from";
+    let inputs =
+        "Remove delivery.json, worlds, surfaces, shader canvases and host.macos.store from";
     let native = "supports plain text";
-    for file in ["delivery.json", "app.ts"] {
-        refuse(&[account[0], account[1], (file, b"")], inputs);
-    }
+    refuse(&[account[0], account[1], ("delivery.json", b"")], inputs);
+    refuse(
+        &[account[0], account[1], ("app.ts", b"")],
+        "Declare dataActor",
+    );
     use serde_json::json;
     for (path, value, reason) in [
         ("/host/macos/window/keepRunning", json!(true), window),
@@ -613,6 +616,7 @@ component Notes:
         &[("app.contract", opens.as_bytes()), account[1]],
     );
     assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+    change("whoAmI() when", "readProfile() when", "Declare dataActor");
     change(
         column,
         &linked(""),
@@ -624,7 +628,6 @@ component Notes:
             "action signIn:\n    openURL(\"https://example.org/\")",
         ),
         ("font-weight=500", "font-family=\"Menlo\""),
-        ("whoAmI() when", "readProfile() when"),
         (
             column,
             "main navigationKey=`${top(nav).id}` navigate=typeDraft:",
@@ -662,7 +665,7 @@ fn seeded_account_typescript_call_selects_the_host_product() {
     let (mac, _) = super::run("exact check macos", files);
     assert_eq!(mac.verdict, Verdict::Findings, "{:?}", mac.findings);
     let why = &mac.findings[0].message;
-    assert!(why.contains("Remove delivery.json, app.ts"), "{why}");
+    assert!(why.contains("Declare dataActor"), "{why}");
     if cfg!(target_os = "macos") {
         let (build, dir) = super::run("exact build macos --unsigned", files);
         assert_eq!(build.verdict, Verdict::Findings, "{build:?}");

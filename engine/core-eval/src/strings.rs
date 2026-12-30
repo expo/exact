@@ -264,6 +264,12 @@ pub(crate) fn replace_all_opt(
     with: &str,
     limit: usize,
 ) -> Result<Option<String>, TooLong> {
+    let unchanged = || (s.len() <= limit).then_some(None).ok_or(TooLong);
+    // Cover CRLF and multibyte scalars. Probing single bytes or long patterns
+    // can nearly double the search cost when the first match comes late.
+    if (2..=4).contains(&find.len()) && !s.contains(find) {
+        return unchanged();
+    }
     let mut b = Built::new(limit);
     if !find.is_empty() && !with.contains('$') {
         let mut end = 0;
@@ -276,7 +282,7 @@ pub(crate) fn replace_all_opt(
             end = at + m.len();
         }
         if end == 0 {
-            return (s.len() <= limit).then_some(None).ok_or(TooLong);
+            return unchanged();
         }
         b.text(&s[end..])?;
         return b.finish().map(Some);

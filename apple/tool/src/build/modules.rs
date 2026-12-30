@@ -1,6 +1,7 @@
 pub mod account_origin;
 mod action;
 use action::BuildAction;
+pub use action::{embedded_delegate, embedded_swift, embedded_swift_for_sdk, EmbeddedSwift};
 mod admission;
 use admission::build_fix;
 mod ahap;
@@ -9,16 +10,20 @@ mod auth;
 mod canvas;
 pub mod clipboard;
 pub mod delivery;
+pub mod extensions;
 pub mod haptics;
 mod motion;
+pub use motion::{motion_wire, timelines, NO_VIEW_TIMELINE};
 pub mod native_session;
 pub mod native_views;
 mod sdui;
 mod surface;
 pub use surface::{
-    canvas_refusals, drawn_selector, given as given_to_surfaces, has_drawer, hears_surfaces,
-    linux_library, repairs as surface_repairs, swift_hooks as surface_swift_hooks,
-    web_module as web_surface_module, Given as GivenToSurfaces, WebModule as WebSurfaceModule,
+    apple_shaders, canvas_refusals, capture_folders, capture_links, drawn_selector, draws_with_gpu,
+    given as given_to_surfaces, has_drawer, has_shader, hears_surfaces, linux_library,
+    repairs as surface_repairs, surface_args_header, surface_editor,
+    swift_hooks as surface_swift_hooks, web_module as web_surface_module, Given as GivenToSurfaces,
+    WebModule as WebSurfaceModule, CAPTURE_HEADER, EDITOR_HEADER,
 };
 mod uniform;
 pub use uniform::uniform_archive;
@@ -26,7 +31,9 @@ mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
 pub(crate) use world::manifest_range;
-pub use world::{check_worlds, link_swift_product, world_surface_selector, world_table_name};
+pub use world::{
+    check_worlds, default_world, link_swift_product, world_surface_selector, world_table_name,
+};
 pub use world_target::build_target_world_archive_with_options;
 pub mod button_metrics;
 mod captured_inputs;
@@ -62,7 +69,8 @@ pub use origin_product::{
     origin_session_links,
 };
 mod app_bytecode;
-pub use app_bytecode::admit_kept;
+pub mod app_code;
+pub use app_bytecode::{admit_account_actor, admit_kept, resolve as resolve_app_bytecode};
 
 pub mod actor;
 
@@ -71,12 +79,13 @@ pub use drag_files::emit_drag_files;
 pub use exact_apple_stamp::drag_files::{drag_reads, stage_file_reads};
 mod http_links;
 pub use http_links::{
-    app_download, app_http, app_socket, app_upload, http_reader_link, APP_DOWNLOAD_HEADER,
-    APP_DOWNLOAD_STUB, APP_HTTP_HEADER, APP_HTTP_STUB, APP_SOCKET_HEADER, APP_SOCKET_STUB,
-    APP_UPLOAD_HEADER, APP_UPLOAD_STUB,
+    app_direct, app_download, app_http, app_socket, app_upload, http_reader_link,
+    APP_DOWNLOAD_HEADER, APP_DOWNLOAD_STUB, APP_HTTP_HEADER, APP_HTTP_STUB, APP_SOCKET_HEADER,
+    APP_SOCKET_STUB, APP_UPLOAD_HEADER, APP_UPLOAD_STUB, LIBRARY_HTTP_HEADER, LIBRARY_HTTP_STUB,
 };
 
 pub(crate) mod activities;
+pub mod hover_look;
 pub mod measured;
 mod page;
 mod products;
@@ -103,6 +112,7 @@ mod session_archive;
 pub(crate) mod widgets;
 use session_archive::SessionArchive;
 pub use widgets::tools::lower as lower_app_intents;
+mod push_answers;
 pub(crate) mod share_target;
 pub use share_target::check_handler as check_share_handler;
 pub(crate) mod sharing;
@@ -136,3 +146,6 @@ pub mod streams;
 mod system_colours;
 mod vectors;
 pub mod wakelock;
+
+#[cfg(all(test, target_os = "macos"))]
+mod extension_tests;

@@ -1,5 +1,5 @@
 //! What sampling a cursor every tick costs, printed and not asserted:
-//! `cargo test --release -p exact-game-clips --test measure -- --ignored --nocapture`.
+//! `cargo test --release -p exact-game-clips --test all measure:: -- --ignored --nocapture`.
 
 use exact_game_clips::{Clip, Cursor, Key, Kind, Mode, ONE};
 use exact_game_core::Tick;

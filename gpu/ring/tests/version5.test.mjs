@@ -3,7 +3,7 @@ import { RingDevice } from '../ring.mjs';
 import { decodeReplies } from '../../web/shared/replies.mjs';
 import { nativeOnlyFrames } from './native-only-frames.mjs';
 
-function refuseBeforeGpu(bytes) {
+function refuseBeforeGpu(bytes, index) {
   let gpuCalls = 0;
   const ring = new RingDevice({
     lost: new Promise(() => {}),
@@ -22,12 +22,12 @@ function refuseBeforeGpu(bytes) {
     const [reply, ...rest] = decodeReplies(ring.poll());
     expect(rest).toEqual([]);
     expect(reply.body.name).toBe('Refused');
-    expect(reply.body.refusal).toMatchObject({ command_index: 0, reason: expect.stringContaining('unknown wire tag') });
+    expect(reply.body.refusal).toMatchObject({ command_index: index, reason: expect.stringContaining('unknown wire tag') });
     expect(gpuCalls).toBe(0);
   } finally {
     ring.free();
   }
 }
-for (const [name, bytes] of nativeOnlyFrames()) {
-  test(`wire five refuses ${name} before the ring touches the GPU`, () => refuseBeforeGpu(bytes));
+for (const [name, bytes, , index] of nativeOnlyFrames()) {
+  test(`wire five refuses ${name} before the ring touches the GPU`, () => refuseBeforeGpu(bytes, index));
 }

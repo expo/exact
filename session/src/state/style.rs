@@ -41,8 +41,13 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         Ok(Answer::Style(scene.map_or(Ok(None), read)))
     }
 
-    /// The source as opened with each typed edit before between-turn call `cursor` applied.
-    pub(super) fn source_at(&self, opened: &[u8], cursor: usize) -> Result<Vec<u8>, String> {
+    /// The file at `path` as opened, with its typed edits before between-turn call `cursor`.
+    pub(super) fn source_at(
+        &self,
+        path: &Path,
+        opened: &[u8],
+        cursor: usize,
+    ) -> Result<Vec<u8>, String> {
         let mut text = String::from_utf8_lossy(opened).into_owned();
         for (_, entry) in &self.between[..cursor] {
             if let Between::Call {
@@ -52,12 +57,15 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         property,
                         value,
                     },
-                source,
+                source: Some((file, source)),
                 ..
             } = entry
             {
+                if file != path {
+                    continue;
+                }
                 let place = match source {
-                    Some(SourceEdit::Argument(place, replacement)) => {
+                    SourceEdit::Argument(place, replacement) => {
                         let cut = place.start..place.end;
                         if text.get(cut.clone()) != Some(place.was.as_str()) {
                             return Err("The recorded component argument changed before replay. Reopen on the recorded source.".into());
@@ -65,11 +73,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         text.replace_range(cut, replacement);
                         continue;
                     }
-                    Some(SourceEdit::Declaration(place)) => Some(place),
-                    None => None,
+                    SourceEdit::Declaration(place) => place,
                 };
-                (text, _) = crate::edit::replay(&text, place, test_id, property, value.into())
-                    .map_err(|r| format!("a typed edit replays refused: {}", r.message()))?;
+                (text, _) =
+                    crate::edit::replay(&text, Some(place), test_id, property, value.into())
+                        .map_err(|r| format!("a typed edit replays refused: {}", r.message()))?;
             }
         }
         Ok(text.into_bytes())
@@ -101,6 +109,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             return compile(error);
         }
         let mut target = crate::edit::StyleTarget::new(test_id, selected.as_ref(), expect);
+        target.entry_only = false;
         if let Some(platform) = self.mode.platform() {
             target.platform = Some(platform);
             target.compiler = contract::CompileSession::for_test;
@@ -110,21 +119,22 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Err(r) => return refused(r),
         };
         let place = edit.place();
+        let file = edit.name();
         let range = [place.start as u32, place.end as u32];
         let sources = self.authored.get().and_then(Option::as_ref);
         let graph = sources.and_then(|sources| {
             let before = sources.as_ref().ok()?;
-            if before.text("app.contract")? != edit.before {
+            if before.text(file)? != edit.before {
                 return None;
             }
             let mut after = before.clone();
-            after.accept("app.contract", &edit.after);
+            after.accept(file, &edit.after);
             Some((
                 before.contract_revision().into(),
                 after.contract_revision().into(),
             ))
         });
-        let shift = crate::authored::Shift::new("app.contract", &edit.before, &edit.after, range)
+        let shift = crate::authored::Shift::new(file, &edit.before, &edit.after, range)
             .with_graph(graph)
             .with_held(selected.and_then(|site| site.held));
         let staged = match crate::edit::stage(&edit) {
@@ -172,7 +182,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         if let Err(error) = replayed {
             return compile(error.message);
         }
-        self.source = Some(match self.source.take() {
+        let tracked = match self.typed.remove(&edit.path) {
             None => TrackedFile::UnchangedOutside {
                 opened: edit.before.into_bytes(),
                 written: edit.after.into_bytes(),
@@ -186,11 +196,13 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 }
             }
             Some(_) => TrackedFile::ExternallyChanged,
-        });
+        };
+        self.typed.insert(edit.path.clone(), tracked);
         let source = match edit.argument_replacement {
             Some(replacement) => Some(SourceEdit::Argument(place.clone(), replacement)),
             None => edit.declaration.map(SourceEdit::Declaration),
         };
+        let source = source.map(|source| (edit.path, source));
         self.journal_call_at(op, source);
         self.source_shifts.push((self.between.len(), shift));
         Ok(api::EditedStyle {

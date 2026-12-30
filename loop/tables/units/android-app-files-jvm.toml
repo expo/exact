@@ -13,6 +13,7 @@ paths = [
     "android/hybrid/tests/jvm_regressions.rs",
     "android/hybrid/tests/jvm/full_host.rs",
     "android/hybrid/tests/jvm/host_classes.rs",
+    "android/hybrid/tests/jvm/plain_classes.rs",
 ]
 
 reason = "Run the app file and image retention checks on the JVM even when the Android SDK is unavailable."

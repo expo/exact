@@ -197,6 +197,36 @@ fn frame_health_requires_the_app_window_delegate() {
 }
 
 #[test]
+fn an_account_collection_links_the_text_fallback_without_the_file_reader() {
+    let source = include_str!("../../../../contract/tests/fixtures/account/app.contract")
+        .replace(
+            "type Note",
+            "type Page = { canShareFiles: bool }\ntype Note",
+        )
+        .replace(
+            "  view:",
+            r#"  resource page = exactPage() as shape Page
+  action send:
+    if page.canShareFiles:
+      share(files=["app:/data/words.csv"])
+    else:
+      share(text="Words")
+  view:"#,
+        )
+        .replace(
+            "    column:",
+            "    column:\n      button \"Share\" press=send",
+        );
+    let app = App::new("account-share", &source).with_sign_in();
+    let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
+    let plan = compiled.plan.plan();
+    let commands = sharing::select(plan, false, true, false).unwrap();
+    assert!(commands.share);
+    assert!(!commands.share_files);
+    assert!(!delivery::ios_needs(plan).contains("host.ios.v1.share_files"));
+}
+
+#[test]
 fn standalone_ios_selects_local_rows_without_account_links() {
     use crate::selection::OriginCollection::{Flat, Projected};
     let source = include_str!("../../tests/origin/outbox.contract");
@@ -314,6 +344,14 @@ fn local_origin_refuses_what_its_archive_lacks_at_the_collection() {
             "image",
             child(r#"image "https://example.org/picture.png" alt="Cover" width=22 height=22"#),
             "images or vector drawings",
+        ),
+        (
+            "frames",
+            child("text `${frames.late}`").replace(
+                "component App:",
+                "type Frames = { late: number }\ncomponent App:\n  resource frames = exactFrames() as shape Frames",
+            ),
+            "`exactFrames()`",
         ),
         (
             "page",
@@ -689,21 +727,29 @@ fn ordered(name: &str, order: &str) -> (App, contract::CompiledCollection) {
 fn local_archives_with_and_without_native_controls_build_separately() -> Result<()> {
     let (app, compiled) = ordered("local-controls", "  order (id desc)\n");
     let archive = crate::selection::OriginArchive::for_envelope(&compiled.envelope)?;
-    let command = |catalogue| {
+    let command = |catalogue, app_modules| {
         let (_, args) = origin_product::command(
             &app.0,
             (catalogue::target(true), true),
             (catalogue, "shown"),
-            (false, archive, &swift_hooks::SwiftHooks::default()),
+            (
+                false,
+                archive,
+                &swift_hooks::SwiftHooks {
+                    app_modules,
+                    ..Default::default()
+                },
+            ),
         )
         .unwrap();
         args
     };
-    let plain = command("rust");
-    let fields = command("rust-native");
+    let plain = command("rust", false);
+    let fields = command("rust-native", false);
     let directory =
         |args: &[String]| args.windows(2).find(|a| a[0] == "--target-dir").unwrap()[1].clone();
     assert_ne!(directory(&plain), directory(&fields));
+    assert_ne!(directory(&plain), directory(&command("rust", true)));
     for flag in ["exact_native", "exact_typography"] {
         assert!(!plain.iter().any(|s| s.contains(flag)));
         assert!(fields.iter().any(|s| s.contains(flag)));
@@ -1191,22 +1237,26 @@ fn search_and_arrangement_share_one_pane_controller_when_needed() {
 
 #[test]
 fn a_hidden_checkbox_still_needs_a_uikit_presenter() {
-    let app = App::new(
-        "hidden-checkbox",
-        r#"component App
-  view
-    column
-      Panel(shown=false)
-component Panel(shown: bool)
-  view
+    let plan = contract::compile(
+        r#"component App:
+  state shown = false
+  action show:
+    shown = true
+  view:
+    column:
+      button "Show" press=show
+      Panel(shown=shown)
+component Panel(shown: bool):
+  view:
     if shown:
       input type="checkbox" aria-label="Agree"
     else:
       text "Ready"
 "#,
-    );
-    let error = build_preparing(OPTIONS, &app.source(), no_catalogue).unwrap_err();
-    assert!(error.to_string().contains("checkbox"), "{error}");
+    )
+    .unwrap();
+    crate::admit_ios_plan(&plan, &root().join("apps/hello"), false).unwrap();
+    assert!(exact_core_plan::needs_checkbox(&plan));
 }
 
 #[test]
@@ -1342,9 +1392,11 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         let typography = crate::selection::typography(&plan);
         let catalogue = swift_hooks::scene_catalogue(bound, bound, false, typography, bound);
         let hooks = swift_hooks::SwiftHooks {
+            hover_pointer: bound,
             link_moves: bound,
             drag_results: bound,
             access_focus: bound,
+            focus_pairs: bound,
             access_disabled: bound,
             images: bound,
             ..Default::default()
@@ -1380,6 +1432,10 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             archives.push(origin);
         }
         for args in archives {
+            assert_eq!(
+                args.iter().any(|s| s.contains("exact_hover_pointer")),
+                bound
+            );
             // Without this choice the engine keeps every resolver, also that of `aria-actions`.
             assert!(!args.iter().any(|s| s.contains("exact_core_product")));
             let dir = args.windows(2).find(|a| a[0] == "--target-dir").unwrap();
@@ -1421,6 +1477,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 ("exact_link_drags", bound),
                 ("exact_drag_results", bound),
                 ("exact_access_focus", bound),
+                ("exact_focus_pairs", bound),
                 ("exact_access_disabled", bound),
                 ("exact_native", bound),
                 ("exact_vectors", bound),

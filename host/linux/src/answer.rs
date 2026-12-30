@@ -18,6 +18,9 @@ pub(crate) enum Mail {
     /// The stream that this call opened has values.
     #[cfg(any(test, feature = "services"))]
     Sent(u64, Arc<crate::providers::Line>),
+    /// The app's data source asks for its live queries to be read again.
+    #[cfg(any(feature = "queries", feature = "linked-queries"))]
+    Reread,
     /// What was typed on the system's keyboard, or nothing if it was put away.
     Typed(Option<String>),
 }
@@ -68,6 +71,18 @@ impl Mailbox {
             wake();
         }
     }
+
+    #[cfg(feature = "app-code")]
+    pub(crate) fn put_quiet(&self, mail: Mail) {
+        held(&self.mail).push(mail);
+    }
+
+    #[cfg(feature = "app-code")]
+    pub(crate) fn wake(&self) {
+        if let Some(wake) = held(&self.wake).as_ref() {
+            wake();
+        }
+    }
 }
 
 /// A pending request keeps its original engine capability, even if the
@@ -99,8 +114,13 @@ impl HttpAnswer {
         }
     }
 
+    /// Whether nothing waits for the reply: the session ended, or no resource wants the picture.
     pub fn closed(&self) -> bool {
-        self.mailbox.strong_count() == 0
+        self.mailbox.strong_count() == 0 || self.picture().is_some_and(|picture| !picture.live())
+    }
+
+    pub(crate) fn picture(&self) -> Option<&exact_core_engine::Picture> {
+        self.capability.as_ref()?.picture.as_ref()
     }
 
     pub fn give(mut self, reply: Reply) {
@@ -144,12 +164,24 @@ impl Answer {
         self.call
     }
 
-    #[cfg(any(test, feature = "services"))]
-    pub(crate) fn mailbox(&self) -> Arc<Mailbox> {
-        self.mailbox.clone()
+    #[cfg(any(
+        test,
+        feature = "app-code",
+        feature = "services",
+        feature = "queries",
+        feature = "linked-queries"
+    ))]
+    pub(crate) fn mailbox(&self) -> &Arc<Mailbox> {
+        &self.mailbox
     }
 
-    #[cfg(any(test, feature = "services"))]
+    #[cfg(any(
+        test,
+        feature = "app-code",
+        feature = "services",
+        feature = "queries",
+        feature = "linked-queries"
+    ))]
     pub(crate) fn discard(mut self) {
         self.given = true;
     }
@@ -184,9 +216,14 @@ impl Answer {
 
     pub(crate) fn fail_or(self, value: Result<Vec<u8>, String>, kind: CallFailureKind) {
         self.complete(value.map_err(|message| {
-            // The word that the other hosts give for it (LLP 1172.008.003 D4).
-            let denied = message.starts_with("PermissionDenied: ");
-            let code = denied.then(|| "PermissionDenied".to_owned());
+            // The words that the other hosts give for it (LLP 1172.008.003 D4). A message such as
+            // `INVALID_IMAGE` is its own code.
+            let named =
+                !message.is_empty() && message.bytes().all(|b| b.is_ascii_uppercase() || b == b'_');
+            let code = match message.starts_with("PermissionDenied: ") {
+                true => Some("PermissionDenied".to_owned()),
+                false => named.then(|| message.clone()),
+            };
             CallFailure::with_source_code(kind, message, code)
         }));
     }
@@ -194,6 +231,12 @@ impl Answer {
     pub(crate) fn complete(mut self, reply: Result<Vec<u8>, CallFailure>) {
         self.given = true;
         self.mailbox.put(Mail::Called(self.call, reply));
+    }
+
+    #[cfg(feature = "app-code")]
+    pub(crate) fn complete_quiet(mut self, reply: Result<Vec<u8>, CallFailure>) {
+        self.given = true;
+        self.mailbox.put_quiet(Mail::Called(self.call, reply));
     }
 }
 

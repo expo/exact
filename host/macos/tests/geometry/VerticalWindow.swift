@@ -23,6 +23,13 @@ extension ExactMacAppDelegate {
       while preview()?.label?.font.pointSize != size && Date() < deadline {
         _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
+      let fractional = MacParagraph.reader(host.views[id("fractional")!] as! SceneTextView)!
+      fractional.frame.size.height = 80
+      fractional.frame.size.height = 56.5
+      let manager = fractional.textLayoutManager!
+      manager.ensureLayout(for: manager.documentRange)
+      let lines = manager.textLayoutFragment(for: manager.documentRange.location)!.textLineFragments
+      require(lines.count == 3, "\(lines.count) lines in \(fractional.bounds)")
       let runs = host.views[id("runs")!] as! SceneTextView
       require(runs.label!.runs.joined != nil && MacParagraph.reader(runs) == nil)
       runs.updateLayer()

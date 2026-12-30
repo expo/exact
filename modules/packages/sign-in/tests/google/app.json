@@ -1,0 +1,7 @@
+{
+  "app": {"id": "dev.example.preview", "name": "Preview"},
+  "host": {"android": {}, "web": {}},
+  "packages": ["@exact/sign-in"],
+  "grants": ["signin.google"],
+  "config": {"@exact/sign-in": {"google.serverClientId": "1234-server.apps.googleusercontent.com"}}
+}

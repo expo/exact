@@ -632,6 +632,25 @@ fn accessibility_hidden_follows_the_hidden_state_binding() {
 }
 
 #[test]
+fn display_none_on_a_container_selects_hidden_projection() {
+    for (body, hidden) in [
+        ("text \"Leaf\" display=(off ? \"none\" : \"flex\")", false),
+        ("column display=\"flex\":\n      text \"Leaf\"", false),
+        (
+            "column display=(off ? \"none\" : \"flex\"):\n      text \"Leaf\"",
+            true,
+        ),
+    ] {
+        let source = format!("component App:\n  state off = false\n  view:\n    {body}\n");
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(accessibility_hidden(&plan), hidden, "{body}");
+        if hidden {
+            assert!(accessibility(&plan), "{body}");
+        }
+    }
+}
+
+#[test]
 fn accessibility_hidden_follows_each_region_parent() {
     for (form, region) in [
         ("if", "if present"),

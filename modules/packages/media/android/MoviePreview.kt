@@ -6,8 +6,10 @@ import android.hardware.camera2.CameraDevice
 import android.os.Handler
 import android.os.Looper
 import android.view.Surface
+import exact.android.ExactCallFailure
 import exact.android.ExactModuleContext
 import exact.modules.exact_media.PreviewLease
+import java.util.concurrent.CompletableFuture
 import kotlin.coroutines.suspendCoroutine
 
 internal suspend fun borrowCamera(context: ExactModuleContext, lost: () -> Unit): PreviewLease? =
@@ -45,6 +47,7 @@ internal class Shutter : CameraShutter() {
     private inner class Lens(activity: Activity, facing: String, refuse: (Preview, String) -> Unit) :
         LivePreview(activity, facing, refuse) {
         private var end: (() -> Unit)? = null
+        private var restoring: ((Boolean) -> Unit)? = null
         private var retired: SurfaceTexture? = null
         override val available get() = super.available && end == null
 
@@ -56,6 +59,7 @@ internal class Shutter : CameraShutter() {
 
         override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
             super.onSurfaceTextureUpdated(texture)
+            if (available) restoring?.invoke(true)
             if (available) waitingForPicture?.invoke(true)
         }
 
@@ -64,13 +68,16 @@ internal class Shutter : CameraShutter() {
             val surface = target ?: unavailable()
             if (!available) unavailable()
             end = lost
-            return Triple(camera, surface) {
+            val started = onRequest?.let { notify ->
+                { request: android.hardware.camera2.CaptureRequest ->
+                    activity.mainExecutor.execute { if (end === lost) notify(request) }
+                }
+            }
+            return PreviewLease(camera, surface, started) { restored ->
                 activity.mainExecutor.execute {
                     end = null
                     if (surface === target) {
-                        try {
-                            configure(camera, surface)
-                        } catch (_: Exception) { fail("failed") }
+                        restore(camera, surface, restored)
                     } else {
                         camera.close()
                         surface.release()
@@ -80,9 +87,25 @@ internal class Shutter : CameraShutter() {
                         val resume = deferred?.second
                         deferred = null
                         resume?.invoke()
+                        restored.complete(Unit)
                     }
                 }
             }
+        }
+
+        private fun restore(camera: CameraDevice, surface: Surface, restored: CompletableFuture<Unit>) {
+            val handler = Handler(Looper.getMainLooper())
+            val timeout = Runnable { restoring?.invoke(false) }
+            restoring = { ready ->
+                restoring = null
+                handler.removeCallbacks(timeout)
+                if (ready) restored.complete(Unit)
+                else restored.completeExceptionally(ExactCallFailure("CameraUnavailable", "Wait for a live picture."))
+            }
+            handler.postDelayed(timeout, 5000)
+            try {
+                configure(camera, surface)
+            } catch (_: Exception) { fail("failed") }
         }
 
         override fun release(camera: CameraDevice?, surface: Surface) {
@@ -94,6 +117,8 @@ internal class Shutter : CameraShutter() {
         override fun close() {
             if (deferred?.first === this) deferred = null
             super.close()
+            // A removed view needs no picture. A camera failure closes a view that is still mounted.
+            restoring?.invoke(active?.live !== this)
         }
 
         override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {

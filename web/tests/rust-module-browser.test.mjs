@@ -1,5 +1,5 @@
 import {afterAll, beforeAll, expect, test} from 'bun:test';
-import {cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
@@ -11,6 +11,7 @@ let root, site, browser, script, first;
 
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), 'exact-rust-module-'));
+  copyFileSync('rust-toolchain.toml', join(root, 'rust-toolchain.toml'));
   site = join(root, 'site');
   // Cargo's folder in the app is not part of the fixture.
   cpSync(fixture, join(root, 'app'), {recursive: true, filter: path => !path.endsWith('/target')});

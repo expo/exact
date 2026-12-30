@@ -85,6 +85,36 @@ fn a_disabled_box_fades_whole_unless_its_author_drew_that_state() {
     assert_eq!(sent(30)[0], 0, "enabled again");
 }
 
+#[cfg(all(exact_native, exact_android_toggles))]
+#[test]
+fn a_switch_without_a_press_handler_leaves_no_session_error() {
+    let plan = contract::compile(
+        r#"component App:
+  state on = false
+  action set(next: bool):
+    on = next
+  view:
+    input type="checkbox" switch checked=on change=set aria-label="Wi-Fi"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let viewport = exact_engine_api::DEFAULT_VIEWPORT;
+    let insets = SafeAreaInsets::default();
+    let mut session = Session::boot(&plan, 1, viewport, insets, FixedMeasure).unwrap();
+    session.take_and_acknowledge_delta().unwrap();
+    let scene = session.snapshot();
+    let mut switch = session.roots()[0];
+    while let Some(&child) = scene.item(switch).unwrap().children.first() {
+        switch = child;
+    }
+    let generation = scene.item(switch).unwrap().node.generation;
+    assert!(session.press(scene.header.revision, switch, generation, 1));
+    session.take_and_acknowledge_delta().unwrap();
+    assert_eq!(fields::checked(session.snapshot(), switch), Some(true));
+    assert_eq!(session.last_error(), "");
+}
+
 #[test]
 fn short_java_strings_borrow_only_the_encoded_prefix() {
     let mut scratch = [0xffff; 64];
@@ -1327,4 +1357,114 @@ component App:
         // Without exact_back_fence / exact_dialogs, post_back_fenced fails closed before draining.
         assert_eq!(sess.back_top_visit(), Some(detail_visit));
     }
+}
+
+#[path = "../../../engine/core-engine/tests/fixtures/button_hierarchy.rs"]
+mod button_hierarchy;
+
+#[test]
+fn button_core_loading_indicator_hierarchy_parity_on_android() {
+    button_hierarchy::check(&["android"], |plan| {
+        let mut session = Session::boot(
+            &plan.encode(),
+            1,
+            exact_engine_api::DEFAULT_VIEWPORT,
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let present = |session: &mut Session| {
+            session.take_and_acknowledge_delta().expect("scene delta");
+            button_hierarchy::frame(session.snapshot())
+        };
+        let mut trace = vec![present(&mut session)];
+        for (i, name) in button_hierarchy::PRESSES.into_iter().enumerate() {
+            let id = session
+                .test_ids
+                .iter()
+                .find_map(|(&id, n)| (n == name).then_some(id))
+                .unwrap_or_else(|| panic!("no {name}"));
+            let scene = session.snapshot();
+            let generation = scene.item(id).unwrap().node.generation;
+            assert!(
+                session.press(scene.header.revision, id, generation, (i as u64 + 1) * 10),
+                "{name}"
+            );
+            trace.push(present(&mut session));
+        }
+        trace
+    });
+}
+
+#[test]
+fn bound_visibility_covers_the_panel_without_reflow() {
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    for word in ["hidden", "collapse"] {
+        let plan = contract::compile(&format!(
+            r#"component Drawer:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Menu" press=toggle
+      column height=80 visibility=(open ? "visible" : "{word}"):
+        button "Settings" press=toggle
+"#,
+        ))
+        .unwrap()
+        .encode();
+        let mut session =
+            Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+        for (now, hidden) in [(10, false), (20, true), (30, false)] {
+            assert!(!session.take_and_acknowledge_delta().unwrap().is_empty());
+            let scene = session.snapshot();
+            let root = scene.item(session.roots()[0]).unwrap();
+            let panel = scene.item(root.children[1]).unwrap();
+            let (geom, _, _) = session.node_sent_geom(root.children[1], &panel.node, None);
+            assert_eq!(geom.h_bits, 80f32.to_bits());
+            assert_eq!(geom.wire_flags & FLAG_COVERED != 0, hidden);
+            let revision = scene.header.revision;
+            let id = panel.children[0];
+            let generation = scene.item(id).unwrap().node.generation;
+            let menu = root.children[0];
+            let menu_generation = scene.item(menu).unwrap().node.generation;
+            assert_eq!(scene.inert(id), hidden);
+            if hidden {
+                assert!(!session.press(revision, id, generation, now - 1));
+            }
+            assert!(session.press(revision, menu, menu_generation, now));
+            if now == 10 {
+                // A second tap on the old frame must not reopen the panel.
+                session.press(revision, id, generation, now + 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn dynamic_visibility_refuses_independent_children() {
+    let plan = contract::compile(
+        r#"component Drawer:
+  state open = true
+  view:
+    column visibility=(open ? "visible" : "hidden"):
+      text "Settings" visibility="visible"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let error = Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure)
+        .err()
+        .unwrap();
+    assert!(error.contains("unset"), "{error}");
 }

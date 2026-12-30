@@ -150,8 +150,16 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
 /// Whether `attr` can hand its action a `record` ([`event_record`]). A field's selection can
 /// come as a `TextRange`, which `commitTextRange` takes back (LLP 1258.001 D3.2).
 pub fn event_hands(attr: &str, record: &str) -> bool {
-    event_record(attr) == Some(record)
-        || record == exact_plan::TEXT_RANGE && matches!(attr, "fieldselection" | "selectionpress")
+    event_record(attr) == Some(record) || alternate_event_record(attr) == Some(record)
+}
+
+/// A second record that an action can request by type.
+pub fn alternate_event_record(attr: &str) -> Option<&'static str> {
+    match attr {
+        "hover" => Some("PointerEvent"),
+        "fieldselection" | "selectionpress" => Some(exact_plan::TEXT_RANGE),
+        _ => None,
+    }
 }
 
 pub(super) fn declare(file: &File, shapes: &mut Shapes) {
@@ -368,6 +376,25 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("isComposing".into(), Ty::Bool),
         ],
     );
+    // Reuse the package record when imported. A reader alone needs no clipboard grant.
+    let fields = ["data", "text", "type"];
+    let item = match file.shapes.iter().find(|s| s.name == "ClipboardItem") {
+        Some(shape)
+            if shape.fields.len() == fields.len()
+                && shape.fields.iter().zip(fields).all(|(f, name)| {
+                    f.name == name && matches!(&f.ty, TypeExpr::Named(t, _) if t == "string")
+                }) =>
+        {
+            "ClipboardItem"
+        }
+        _ => {
+            shapes.map.insert(
+                "@ClipboardItem".into(),
+                fields.map(|name| (name.into(), Ty::String)).into(),
+            );
+            "@ClipboardItem"
+        }
+    };
     // Paste carries plain text and the same records as a file input. Copy and cut
     // start empty because the action provides the contents with `copyText`.
     // `html` is `getData("text/html")`. It stays last: lowering leaves it out
@@ -379,6 +406,10 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             (
                 "files".into(),
                 Ty::List(Box::new(Ty::Record("Picked".into()))),
+            ),
+            (
+                "items".into(),
+                Ty::BoundedList(Box::new(Ty::Record(item.into())), 256),
             ),
             ("html".into(), Ty::Option(Box::new(Ty::String))),
         ],
@@ -616,8 +647,17 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
     );
 }
 
-/// Whether a handler of `event` takes its record after `scalars` other values.
+/// Whether a handler of `event` takes its record after `scalars` other values. In an app where no
+/// action names that record, one that names the event's second record does not count.
 fn takes_record(file: &File, event: &str, scalars: usize) -> bool {
+    let mut params =
+        (file.components.iter()).flat_map(|c| c.actions.iter().flat_map(|a| &a.params));
+    let names = |ty: &Option<TypeExpr>| matches!(ty, Some(TypeExpr::Named(name, _)) if event_record(event) == Some(name.as_str()));
+    let other = alternate_event_record(event).filter(|_| !params.any(|p| names(&p.ty)));
+    let named = |ty: Option<&TypeExpr>| match ty {
+        Some(TypeExpr::Named(name, _)) => other != Some(name.as_str()),
+        _ => true,
+    };
     file.components.iter().any(|c| {
         Node::walk(&c.view).any(|node| {
             let Node::Element { attrs, .. } = node else { return false };
@@ -631,10 +671,11 @@ fn takes_record(file: &File, event: &str, scalars: usize) -> bool {
                     _ => return false,
                 };
                 if let Some(action) = c.actions.iter().find(|action| action.name == *name) {
-                    return action.params.len() == bound + scalars + 1;
+                    return action.params.len() == bound + scalars + 1
+                        && named(action.params.last().and_then(|p| p.ty.as_ref()));
                 }
                 c.props.iter().any(|p| p.name == *name &&
-                    matches!(&p.ty, Some(TypeExpr::Action(Some(params), _)) if params.len() == bound + scalars + 1))
+                    matches!(&p.ty, Some(TypeExpr::Action(Some(params), _)) if params.len() == bound + scalars + 1 && named(params.last())))
             })
         })
     })
@@ -664,7 +705,8 @@ const CHARACTER_FIELD: &str = "characterRange";
 const PRIMARY_FIELD: &str = "isPrimary";
 /// The event fields that only an app that reads them has, in the order of each record.
 /// `getModifierState` of a lock key is one field for each name (`contract_syntax`'s parser).
-pub const OPTIONAL_EVENT_FIELDS: [&str; 19] = [
+pub const OPTIONAL_EVENT_FIELDS: [&str; 20] = [
+    "ClipboardEvent.items",
     "PointerEvent.isPrimary",
     "PointerEvent.characterRange",
     "PointerEvent.samples",
@@ -711,7 +753,10 @@ pub(super) fn is_character(shape: &str, field: &str) -> bool {
 /// The place in [`OPTIONAL_EVENT_FIELDS`] of a field of an event.
 pub fn optional_field(shape: &str, field: &str) -> Option<usize> {
     // Every read of a record comes here, and few are of an event.
-    if !matches!(shape, "KeyboardEvent" | "MouseEvent" | "PointerEvent") {
+    if !matches!(
+        shape,
+        "KeyboardEvent" | "MouseEvent" | "PointerEvent" | "ClipboardEvent"
+    ) {
         return None;
     }
     OPTIONAL_EVENT_FIELDS
@@ -866,6 +911,35 @@ pub(super) fn popover_args(
                 && infer(source, scope, shapes)?.is_string()
                 && match tail {
                     [] => true,
+                    [Expr::NamedArg(a, start, _), Expr::NamedArg(b, end, _)]
+                        if name == "showPopover"
+                            && matches!(
+                                (a.as_str(), b.as_str()),
+                                ("selectionStart", "selectionEnd")
+                                    | ("selectionEnd", "selectionStart")
+                            ) =>
+                    {
+                        let (start, end) = if a == "selectionStart" {
+                            (start, end)
+                        } else {
+                            (end, start)
+                        };
+                        let offset = |e: &Expr| match e {
+                            Expr::Number(n, _) => {
+                                n.fract() == 0. && (0.0..=u32::MAX as f64).contains(n)
+                            }
+                            Expr::Unary(contract_syntax::UnOp::Neg, n, _) => {
+                                !matches!(n.as_ref(), Expr::Number(..))
+                            }
+                            _ => true,
+                        };
+                        matches!(source.as_ref(), Expr::Str(id, _) if !id.is_empty())
+                            && infer(start, scope, shapes)? == Ty::Number
+                            && infer(end, scope, shapes)? == Ty::Number
+                            && offset(start)
+                            && offset(end)
+                            && !matches!((start.as_ref(), end.as_ref()), (Expr::Number(a, _), Expr::Number(b, _)) if a >= b)
+                    }
                     [Expr::NamedArg(key, rect, _)] if key == "sourceRect" => {
                         super::frame_commands::is_dom_rect(infer(rect, scope, shapes)?)
                     }
@@ -879,7 +953,7 @@ pub(super) fn popover_args(
     }
     err(
         "type-popover-command",
-        r#"Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=."#,
+        r#"Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=. For a plain text editor, use showPopover("reading", source="sentence", selectionStart=start, selectionEnd=end) with integer UTF-16 offsets 0 <= start < end <= text length."#,
         span,
     )
 }
