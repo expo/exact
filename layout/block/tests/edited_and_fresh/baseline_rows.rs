@@ -2,7 +2,7 @@
 use super::*;
 
 /// A block of the padding `top`, ten in all, around a text and a list.
-fn entry(top: f32) -> BoxStyle {
+pub fn entry(top: f32) -> BoxStyle {
     BoxStyle {
         padding: [px(top), px(0.), px(10. - top), px(0.)],
         ..style(Display::Block)

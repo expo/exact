@@ -1199,6 +1199,9 @@ struct TreeNode {
     deps: SubtreeDeps,
     hints: SubtreeHints,
     has_leaf: bool,
+    /// Whether an edit once stopped at a box in it whose baseline moved and that nobody read. The
+    /// layout of this box can then have baselines of before the edit.
+    has_old_baselines: core::cell::Cell<bool>,
     unsupported_boxes: u32,
     refusal: Option<Box<LayoutRefusal>>,
     refusing_children: RefusingChildren,
@@ -1263,8 +1266,12 @@ pub struct SimpleTree {
     natural_gen: u64,
     /// Changes with what a box can read of the boxes in it, or of which boxes.
     readers_gen: u64,
+    /// The boxes with old baselines that an edit makes readable. The turn lays them out anew.
+    pub(crate) read_anew: Vec<NodeKey>,
     /// Never taken back.
     holds_row_pictures: bool,
+    /// Whether any box has `has_old_baselines`, or one removed had.
+    any_old_baselines: core::cell::Cell<bool>,
     text_identity: core::cell::OnceCell<TextSourceId>,
     pub calc: CalcTable,
     /// Box-local summaries only. A weak key cannot alias a later style at the same address.
