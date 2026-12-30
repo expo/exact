@@ -484,6 +484,8 @@ fn build_window_fixture(
             .replace("NSApplication.shared", "ReviewApplication.shared")
             .replace("reviewMacQuit {", "reviewForTest {")
             .replace("reviewMacServicesQuit(sessionView)", "reviewApp.services")
+    } else if name == "Fieldbook" {
+        fixture.replace("NSApplication.shared", "FieldbookApplication.shared")
     } else if matches!(name, "ListWindows" | "Links") {
         fixture.replace("NSApplication.shared", "PageApplication.shared")
     } else {

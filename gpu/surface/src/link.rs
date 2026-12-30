@@ -193,6 +193,21 @@ impl Link {
         });
         true
     }
+    /// End the responder's presses in typing order, even if the frame has yet to take them.
+    pub fn release_keys(&self) -> bool {
+        let mut passed = self.passed();
+        let any = !passed.held.is_empty();
+        while let Some(code) = passed.held.pop() {
+            passed.typed.push(Typed::Key {
+                code,
+                key: String::new(),
+                down: false,
+                modifiers: Modifiers::default(),
+            });
+        }
+        any
+    }
+
     /// Keys and edits wait in order. A cancel always finds room, for when the editor leaves, and
     /// one after another adds nothing.
     #[cfg(feature = "edits")]

@@ -25,7 +25,7 @@ fn page(items: AlignSelf, make: impl Fn(&mut BoxStyle)) -> Node {
 type Case = (AlignSelf, fn(&mut BoxStyle), [f32; 2]);
 
 /// The table's left edge and width. A percentage column makes the table wider than its content,
-/// also where the table fits it, and a table that stretches fills the block, whatever its margins.
+/// also where the table fits it, and a table that stretches fills the block between its margins.
 const CASES: [Case; 12] = [
     (AlignSelf::End, |_| (), [276., 44.]),
     (AlignSelf::Center, |_| (), [138., 44.]),
@@ -64,10 +64,11 @@ const CASES: [Case; 12] = [
         |s| s.size[0] = LengthValue::Keyword(SizeKeyword::FitContent),
         [0., 44.],
     ),
+    // An automatic margin takes the room instead (CSS Box Alignment 3 §6.1). Chromium stretches it.
     (
         AlignSelf::Stretch,
         |s| s.margin[3] = LengthValue::Auto,
-        [0., 320.],
+        [276., 44.],
     ),
     (
         AlignSelf::Stretch,

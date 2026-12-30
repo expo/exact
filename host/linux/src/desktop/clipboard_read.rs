@@ -2,9 +2,9 @@
 use crate::providers::{Json, Notice, Package, Sender};
 #[cfg(feature = "clipboard-paste")]
 use exact_module_schema::local::clipboard::READ_IMAGE;
-#[cfg(feature = "clipboard-image")]
-use exact_module_schema::local::clipboard::WRITE_IMAGE;
 use exact_module_schema::local::clipboard::{CHANGES, MAX_READ_BYTES, READ_TEXT};
+#[cfg(feature = "clipboard-image")]
+use exact_module_schema::local::clipboard::{WRITE_IMAGE, WRITE_PNG};
 use futures_channel::mpsc::{unbounded, UnboundedReceiver};
 use futures_util::{
     future::{select, Either},
@@ -89,8 +89,8 @@ impl Reads {
                     return request.finish(result);
                 }
                 #[cfg(feature = "clipboard-image")]
-                if request.operation == WRITE_IMAGE {
-                    let result = pictures.write(parent, &request).await;
+                if matches!(&*request.operation, WRITE_IMAGE | WRITE_PNG) {
+                    let result = pictures.write(parent, &mut request).await;
                     return request.finish(result);
                 }
                 #[cfg(feature = "clipboard-image")]
@@ -447,6 +447,25 @@ mod tests {
         serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
     }
 
+    /// The size and the pixels of the picture that another app finds, with nothing private beside it.
+    #[cfg(feature = "clipboard-image")]
+    fn found_picture(test: &str) -> ((u32, u32), Vec<u8>) {
+        let held = found(test);
+        let kinds: Vec<_> = held.as_object().unwrap().keys().collect();
+        assert_eq!(kinds, ["image/png"]);
+        let png: Vec<u8> = serde_json::from_value(held["image/png"].clone()).unwrap();
+        let text = String::from_utf8_lossy(&png);
+        for private in ["taken at home", "private note", "eXIf", "tEXt"] {
+            assert!(!text.contains(private), "the picture holds {private}");
+        }
+        let mut picture = png::Decoder::new(std::io::Cursor::new(&png))
+            .read_info()
+            .unwrap();
+        let mut pixels = vec![0; picture.output_buffer_size().unwrap()];
+        picture.next_frame(&mut pixels).unwrap();
+        (picture.info().size(), pixels)
+    }
+
     /// An app of `clipboard_app` in a window that has the focus.
     #[cfg(feature = "clipboard-rich")]
     struct Page {
@@ -467,6 +486,11 @@ mod tests {
             let registry = views::Registry::bind(&plan, &calls, &[]).unwrap();
             #[cfg_attr(not(feature = "clipboard-image"), allow(unused_mut))]
             let mut inbox = editor::Inbox::connect(&mut calls, &[], &registry).unwrap();
+            #[cfg(all(feature = "script", feature = "clipboard-image"))]
+            if app == "picture" {
+                let module = crate::providers::tests::picture_module();
+                calls.run_script(&plan, module).unwrap();
+            }
             #[cfg(feature = "clipboard-image")]
             if app == "image" {
                 let reads = inbox.as_mut().unwrap().reads.as_mut().unwrap();
@@ -626,25 +650,35 @@ mod tests {
             until(button, || {
                 clipboard.formats().contain_mime_type("image/png")
             });
-            let held = found(name);
-            let kinds: Vec<_> = held.as_object().unwrap().keys().collect();
-            assert_eq!(kinds, ["image/png"]);
-            let png: Vec<u8> = serde_json::from_value(held["image/png"].clone()).unwrap();
-            let text = String::from_utf8_lossy(&png);
-            for private in ["taken at home", "private note", "eXIf", "tEXt"] {
-                assert!(!text.contains(private), "{button} holds {private}");
-            }
-            let mut picture = png::Decoder::new(std::io::Cursor::new(&png))
-                .read_info()
-                .unwrap();
-            assert_eq!(picture.info().size(), size, "{button}");
-            let mut pixels = vec![0; picture.output_buffer_size().unwrap()];
-            picture.next_frame(&mut pixels).unwrap();
+            let (held, pixels) = found_picture(name);
+            assert_eq!(held, size, "{button}");
             for (corner, wanted) in [(&pixels[..3], first), (&pixels[pixels.len() - 3..], last)] {
                 let near = corner.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) < 8);
                 assert!(near, "{button}: {corner:?} is not {wanted:?}");
             }
         }
+    }
+
+    #[gtk4::test]
+    #[ignore = "requires a GTK display with xdotool"]
+    #[cfg(all(feature = "script", feature = "clipboard-image"))]
+    fn app_ts_copies_a_png_and_a_damaged_one_leaves_the_clipboard() {
+        if let Some(file) = std::env::var_os(READER) {
+            return read_as_another_app(&file);
+        }
+        let page = Page::open("picture");
+        page.window.clipboard().set_text("Tea");
+        let name = "desktop::clipboard_read::tests::app_ts_copies_a_png_and_a_damaged_one_leaves_the_clipboard";
+        for damaged in ["invalid", "unreadable"] {
+            page.press(damaged);
+            assert_eq!(page.text("status").as_deref(), Some("Copying"));
+            page.shows("status", "INVALID_PNG");
+            assert_eq!(found(name), json!({"text/plain;charset=utf-8": "Tea"}));
+        }
+        page.press("copy");
+        page.shows("status", "Copied");
+        let red_and_green = vec![255, 0, 0, 0, 255, 0];
+        assert_eq!(found_picture(name), ((2, 1), red_and_green));
     }
 
     /// Makes a second process of this test the app that copied a photo.

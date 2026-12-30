@@ -9,7 +9,7 @@ To have a coding agent build the site, replace the first line of this prompt wit
 ```prompt Build a website with Exact
 Build this website with Exact: <describe the site and its pages>.
 
-Read https://exact.expo.dev/docs/start.md to install `exact`, then https://exact.expo.dev/docs/start-site.md for routes, page metadata and static builds. Ask before installing any missing tools. Look up Contract's functions and tags in https://exact.expo.dev/docs/agents/contract-card.md.
+Read https://exact.expo.dev/docs/start.md to install `exact`, then https://exact.expo.dev/docs/start-site.md for routes, page metadata and static builds. Ask before installing any missing tools. Look up Contract's functions and tags in https://exact.expo.dev/docs/agents/contract-card.md, which is `contract/reference/CARD.md` in the Exact clone.
 
 Write `app.json` and `app.contract` in a new directory:
 - Declare each page under `routes nav:` with its path and `render=build`, and add `notfound render=build`.

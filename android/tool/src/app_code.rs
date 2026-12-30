@@ -7,6 +7,7 @@ use crate::Result;
 pub use exact_library_build::{
     check_kotlin_tools, detect, detect_for, direct, Host, KotlinDevCompiler, Language,
 };
+use exact_grants::PlainHttp;
 use exact_library_build::{CrateType, Package};
 use exact_plan::Plan;
 use std::fs;
@@ -135,7 +136,7 @@ pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Re
         is_kotlin: has_app_code && lang == Language::Kotlin,
         needs_ts,
         sends_http: has_app_code && exact_library_build::sends(&config),
-        plain_http: has_app_code && exact_library_build::sends_plain_http(&config)?,
+        plain_http: has_app_code && exact_library_build::plain_http(&config)? != PlainHttp::NONE,
     })
 }
 
@@ -173,11 +174,11 @@ pub fn find_android_jar() -> Result<PathBuf> {
     find_sdk_jar("platforms", "android-", "android.jar")
 }
 
-pub(crate) fn plain_http(app: &Path, config: &serde_json::Value) -> Result<bool> {
+pub(crate) fn plain_http(app: &Path, config: &serde_json::Value) -> Result<PlainHttp> {
     if !present(app) {
-        return Ok(false);
+        return Ok(PlainHttp::NONE);
     }
-    exact_library_build::sends_plain_http(config)
+    exact_library_build::plain_http(config)
 }
 
 pub(crate) fn sends_http(app: &Path, config: &serde_json::Value) -> bool {

@@ -1,9 +1,12 @@
 package exact.android
 
 import android.content.ContextWrapper
+import android.graphics.Bitmap
 import exact.android.images.IMAGE_LOAD
 import exact.android.images.ImageResults
 import exact.android.images.ImageStore
+import exact.android.images.shrunk
+import exact.android.images.shrunkSide
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -17,16 +20,24 @@ import javax.imageio.ImageIO
 /** A page with more pictures than the cache has room for. */
 internal object ImageRoomTest {
     private const val SIDE = 1024
+    /** The uniform renderer has room for twice the pixels, and at this size has each picture as its file has it. */
+    private const val FILE_SIDE = 1440
     private const val PICTURES = 20
 
     fun run() {
+        // The cache has to know the size of a picture before it is decoded.
+        for (side in listOf(96, 191, 192, 777, 1500)) for (target in listOf(96, 333)) {
+            if (side < target) continue
+            val shrunk = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888).shrunk(target, target, exact = false)
+            check(shrunk.width == shrunkSide("image/png", side, target)) { "$side for $target became ${shrunk.width}" }
+        }
         val root = Files.createTempDirectory("image-room").toFile()
         val context = object : ContextWrapper(null) {
             override fun getCacheDir(): File = root
             override fun getFilesDir(): File = File(root, "files")
         }
         val photo = ByteArrayOutputStream().also {
-            ImageIO.write(BufferedImage(SIDE, SIDE, BufferedImage.TYPE_INT_RGB), "png", it)
+            ImageIO.write(BufferedImage(FILE_SIDE, FILE_SIDE, BufferedImage.TYPE_INT_RGB), "png", it)
         }.toByteArray()
         val asked = ConcurrentHashMap<String, Int>()
         val replied = AtomicInteger()
@@ -86,7 +97,7 @@ internal object ImageRoomTest {
                 store.looking { here = store.getUnlessGiven(url(id), SIDE, SIDE, FIT_FILL, asks = false) != null }
                 here
             }
-            // 32 MiB is room for eight of them.
+            // The cache has room for eight of them.
             val first = (1..8).toList()
             check(show().sorted() == first && here() == first) { "at the start ${here()}" }
             check(loads == (1..PICTURES).toSet()) { "a picture that was not decoded had no load: $loads" }
@@ -99,8 +110,9 @@ internal object ImageRoomTest {
             val last = (PICTURES - 7..PICTURES).toList()
             check(show().sorted() == last && here() == last) { "at the end ${here()}" }
             check(asked.values.all { it == 1 }) { "a decode asked the server again: $asked" }
-            val gone = generateSequence(store::evicted).toList()
-            check(!UNIFORM || gone.toSet() == first.map(::url).toSet()) { "the renderer keeps what the cache dropped: $gone" }
+            val gone = HashSet<String>()
+            store.evicted(gone::add)
+            check(!UNIFORM || gone == first.map(::url).toSet()) { "the renderer keeps what the cache dropped: $gone" }
 
             // Twelve on the screen at once need more room than the cache has otherwise.
             page.scrollY = 0f
