@@ -84,8 +84,14 @@ pub(super) fn label(tag: &str, children: &[Node], span: Span) -> (String, Span) 
 }
 
 fn shape(tag: &str, children: &[Node]) -> String {
-    if tag == "header" && !matches!(children, [Node::When { .. } | Node::Match { .. }]) {
-        return "Put one `text`, one `strong` for a prominent heading, a `button` with `aria-expanded` and `press`, or a `column` of text labels in the section header. A label in the column can be a `row` of one `text` and its images. For a trailing count or control, put a `row` directly in the header with a `text` title, an empty `box flex=1` and one `text`, `select` or `button`.".into();
+    if tag == "header" {
+        const ROW: &str = "For a trailing count or control, put one `row` in the header with a `text` title, an empty `box flex=1` and one `text`, `select` or `button`.";
+        if !matches!(children, [Node::When { .. } | Node::Match { .. }]) {
+            return format!("Put one `text`, one `strong` for a prominent heading, a `button` with `aria-expanded` and `press`, or a `column` of text labels in the section header. A label in the column can be a `row` of one `text` and its images. {ROW}");
+        }
+        if Node::walk(children).any(|node| is(node, "row")) {
+            return format!("{ROW} Use one condition to show the row, with no `else`. To change the title, choose its text inside the row.");
+        }
     }
     match children {
         [chain] => match texts_chosen(chain) {

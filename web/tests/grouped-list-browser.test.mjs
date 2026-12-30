@@ -1438,3 +1438,31 @@ test('grouped cards take only the title as their name and preserve title styles'
     });
   }
 });
+
+test('repeated grouped titles keep their IDs and follow the authored role', async () => {
+  for (const fixture of ['header-ids', 'header-literal']) {
+    for (const tab of [cold, page]) {
+      await navigate(tab, fixture + '-false', tab === cold);
+      const titles = await tab.evaluate(`Array.from(document.querySelectorAll('section'), section => {
+        const title = section.querySelector('header>div>:first-child');
+        const ref = section.querySelector('[role=list]').getAttribute('aria-labelledby');
+        return [title.id, ref, getComputedStyle(title).fontSize];
+      })`);
+      const ids = titles.map(([id]) => id);
+      if (fixture === 'header-ids') {
+        expect(titles).toEqual([['h-Books', null, '16px'], ['h-Authors', null, '16px']]);
+      } else {
+        expect(new Set(ids).size).toBe(2);
+        expect(titles).toEqual(ids.map(id => [id, id, '16px']));
+      }
+      const headings = async () => (await tab.send('Accessibility.getFullAXTree')).nodes
+        .filter(n => n.role?.value === 'heading').map(n => n.name.value);
+      expect(await headings()).toEqual(['Books', 'Authors']);
+      if (tab === page) {
+        await tab.evaluate("document.querySelector('button').click()");
+        await fixtureReady(page, 'title role', "document.querySelector('header>div>:first-child').role==='none'");
+        expect(await headings()).toEqual([]);
+      }
+    }
+  }
+});

@@ -390,15 +390,27 @@ fn grouped_header_row_keeps_the_title_style_and_heading_role() {
 }
 
 #[test]
-fn grouped_header_explicit_heading() {
-    for (attrs, size, weight) in [
-        ("", None, None),
-        ("font-size=21 font-weight=800", Some(21.), Some(800.)),
+fn grouped_header_respects_authored_roles_and_fonts() {
+    use exact_kernel_style::PropId::AccessibilityRole;
+    for (attrs, role, size, weight) in [
+        (r#"role="heading""#, "heading", None, None),
+        (
+            r#"role="heading" font-size=21 font-weight=800"#,
+            "heading",
+            Some(21.),
+            Some(800.),
+        ),
+        (r#"role="none""#, "none", None, None),
+        (
+            r#"role=(filter == "all" ? "none" : "heading")"#,
+            "none",
+            None,
+            None,
+        ),
     ] {
-        let src = HEADER_ROW.replace("TRAILING", "text \"Count\"").replace(
-            "testId=\"title\"",
-            &format!("testId=\"title\" role=\"heading\" {attrs}"),
-        );
+        let src = HEADER_ROW
+            .replace("TRAILING", "text \"Count\"")
+            .replace("testId=\"title\"", &format!("testId=\"title\" {attrs}"));
         let r = Runner::boot(
             contract::compile(&src).unwrap(),
             NoData,
@@ -407,6 +419,9 @@ fn grouped_header_explicit_heading() {
             "/",
         )
         .unwrap();
+        let title = r.kernel().find_by_test_id("title")[0];
+        let props = &r.kernel().node_by_key(title).unwrap().props;
+        assert_eq!(props.str(AccessibilityRole), Some(role));
         for (style, expected) in [(StyleId::FontSize, size), (StyleId::FontWeight, weight)] {
             assert_eq!(
                 number(&r, "title", style),
@@ -426,7 +441,9 @@ fn grouped_header_spacer() {
 
 #[test]
 fn grouped_header_conditional() {
-    let src = r#"component App:
+    let source = |alternative| {
+        format!(
+            r#"component App:
   state shown = true
   view:
     list listStyle="inset-grouped":
@@ -434,11 +451,66 @@ fn grouped_header_conditional() {
         header:
           if shown:
             row:
-              text "Books"
+              text "Books" aria-level=3
               box flex=1
-              text "3 of 8"
+              text "3 of 8"{alternative}
         row:
           text "One"
-"#;
-    contract::compile(src).unwrap();
+"#
+        )
+    };
+    let (result, warnings) = contract::compile_warned(&source(""));
+    result.unwrap();
+    assert!(!warnings
+        .iter()
+        .any(|w| w.id == "lower-level-without-heading"));
+    let alternative = r#"
+          else:
+            row:
+              text "Authors"
+              box flex=1
+              text "2 of 6""#;
+    let error = contract::compile(&source(alternative)).unwrap_err();
+    assert_eq!(error.id, "lower-grouped-list");
+    assert!(
+        error.message.contains("box flex=1") && error.message.contains("one condition"),
+        "{error}"
+    );
+}
+
+#[test]
+fn only_a_direct_header_button_discloses_the_section() {
+    use exact_core_plan::{presentation, AdmissionHost};
+    let nested = HEADER_ROW.replace(
+        "TRAILING",
+        r#"button "Filter" aria-expanded=(filter == "all") press=clear"#,
+    );
+    let direct = include_str!("../../../../apps/apple-list/disclosure.contract");
+    for (source, expected) in [(nested.as_str(), false), (direct, true)] {
+        let plan = contract::compile(source).unwrap();
+        assert_eq!(presentation::has_section_disclosures(&plan), expected);
+        for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
+            let rows = presentation::resolve_for(&plan, None, host);
+            assert_eq!(
+                rows.iter()
+                    .any(|(_, row)| row.grouped_edges & presentation::SECTION_DISCLOSURE != 0),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn grouped_header_level_belongs_to_the_title_only() {
+    let source = HEADER_ROW
+        .replace("testId=\"title\"", "aria-level=3")
+        .replace("TRAILING", "text \"Count\" aria-level=3");
+    let (result, warnings) = contract::compile_warned(&source);
+    result.unwrap();
+    let lines: Vec<_> = warnings
+        .iter()
+        .filter(|w| w.id == "lower-level-without-heading")
+        .map(|w| w.span.line)
+        .collect();
+    assert_eq!(lines, [19]);
 }

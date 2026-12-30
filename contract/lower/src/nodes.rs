@@ -1176,7 +1176,15 @@ impl Lowerer<'_> {
                 &self.components,
             )?;
         }
-        self.record_text_style(tag, native_font, expanded, *span, *instance);
+        self.record_text_style(
+            tag,
+            native_font,
+            t.fixed_props
+                .contains(&(exact_kernel_style::PropId::AccessibilityRole, "heading")),
+            expanded,
+            *span,
+            *instance,
+        );
         // Before the node is made: a refusal leaves no node behind.
         let looks = states.as_ref().map_or(&[][..], |s| s.looks.as_slice());
         let class = class_label.as_deref().map(|label| (label, &class_spans));

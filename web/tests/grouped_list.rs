@@ -321,6 +321,27 @@ fn grouped_list_browser_products() {
 "#
             .into(),
         );
+        let repeated = r#"component App:
+  state deep = true
+  action toggle:
+    deep = !deep
+  view:
+    list listStyle="inset-grouped":
+      for item in ["Books", "Authors"] key=item:
+        section:
+          header:
+            row:
+              text item id=`h-${item}` role=(deep ? "heading" : "none") aria-level=(deep ? 3 : 2)
+              box flex=1
+              button "Toggle" press=toggle
+          row:
+            text "One"
+"#;
+        emit(format!("header-ids-{development}"), repeated.into());
+        emit(
+            format!("header-literal-{development}"),
+            repeated.replace("`h-${item}`", "\"title\""),
+        );
         let window = r#"component App:
   state listed = true
   state groups = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
