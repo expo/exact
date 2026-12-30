@@ -323,9 +323,9 @@ fn appending_a_page_numbers_duplicate_keys_across_the_boundary() {
     deliver(&mut s, 3..5, 2);
     let list = s.list(id).unwrap();
     assert_eq!(list.len(), 6);
-    assert_eq!(&*list.row(3).identity, "n:3");
-    assert_eq!(&*list.row(4).identity, "d1:n:3");
-    assert_eq!(&*list.row(5).identity, "n:4");
+    assert_eq!(list.row(3).identity, "n:3");
+    assert_eq!(list.row(4).identity, "d1:n:3");
+    assert_eq!(list.row(5).identity, "n:4");
 }
 
 #[test]

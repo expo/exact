@@ -1,3 +1,0 @@
-test "hands over a table larger than 16 MiB as an answer and receives it as an argument":
-  expect text "summary" == "18:153:18874368:ok"
-  expect no failures

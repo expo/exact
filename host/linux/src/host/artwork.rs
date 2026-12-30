@@ -89,7 +89,12 @@ fn button_over(scene: &Snapshot, node: u32) -> Option<u32> {
     std::iter::successors(scene.parent(node), |&id| scene.parent(id)).find(is_button)
 }
 
+#[cfg(feature = "provider-images")]
+type Measure = Box<dyn Fn(&Snapshot, &[ImageNodeRow], (f32, f32))>;
+
 pub struct Artwork {
+    #[cfg(feature = "provider-images")]
+    measure: Option<Measure>,
     pub(crate) artist: RefCell<Box<dyn Artist>>,
     /// The rows last read, and the engine's turn then.
     images: Vec<ImageNodeRow>,
@@ -111,6 +116,8 @@ impl Artwork {
     fn new(artist: Box<dyn Artist>, scale: (f32, f32)) -> Self {
         Self {
             artist: RefCell::new(artist),
+            #[cfg(feature = "provider-images")]
+            measure: None,
             images: Vec::new(),
             rows: Vec::new(),
             turn: 0,
@@ -141,6 +148,10 @@ impl Artwork {
             .filter(|row| row.kind == 2)
             .map(|row| (row.node, symbol(row)))
             .collect();
+        #[cfg(feature = "provider-images")]
+        if let Some(measure) = &self.measure {
+            measure(scene, &images, self.scale);
+        }
         self.images = images;
         self.vectors.clear();
         for row in &rows {
@@ -187,6 +198,26 @@ impl<
         self.follow_artwork()?;
         self.stale = true;
         self.settle()
+    }
+
+    /// A decoder can need the current boxes even when the page already has pixels.
+    #[cfg(feature = "provider-images")]
+    pub fn measure_pictures(&mut self, measure: Measure) {
+        if let Some(artwork) = self.artwork.as_deref_mut() {
+            measure(&self.snapshot, &artwork.images, artwork.scale);
+            artwork.measure = Some(measure);
+        }
+    }
+
+    /// A change of density alone gives no new layout to measure.
+    #[cfg(feature = "provider-images")]
+    pub fn remeasure_pictures(&mut self) {
+        if let Some(artwork) = self.artwork.as_deref() {
+            if let Some(measure) = &artwork.measure {
+                measure(&self.snapshot, &artwork.images, artwork.scale);
+                self.refresh();
+            }
+        }
     }
 
     /// The window moved to a display of another density.

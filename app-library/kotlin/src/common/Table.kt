@@ -63,7 +63,7 @@ class Table internal constructor(
  */
 class Kept internal constructor(
     private val shared: SharedState,
-    internal val handle: Long,
+    private val handle: Long,
     val length: Int,
     private val raw: PlatformView,
 ) : AutoCloseable {
