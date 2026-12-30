@@ -553,7 +553,7 @@ impl LiveRows {
         self.exits |= other.exits;
         self.symbols |= other.symbols;
         self.artwork |= other.artwork;
-        self.file_mask |= other.file_mask;
+        self.file_mask = self.file_mask.max(other.file_mask);
         self.kept |= other.kept;
         self.lines |= other.lines;
     }
