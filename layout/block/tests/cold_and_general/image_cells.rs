@@ -269,10 +269,10 @@ fn an_image_that_has_not_loaded_has_the_sizes_of_its_style() {
     for (change, [in_block, in_column, in_row], [first, w, h]) in cases {
         let mut image = style(Display::Block);
         change(&mut image);
-        // The general solver lays out what holds an image of automatic width, a flex container
-        // around one of a least height, and a row that shrinks one.
+        // The general solver lays out a block or a grid around an image of automatic width, a flex
+        // container around one of a least height, and a row that shrinks one.
         let given = !image.size[0].is_auto();
-        let is_free = given && image.min_size[1].is_auto();
+        let is_free = image.min_size[1].is_auto();
         let children = || {
             let mut image = host_image(image.clone());
             image.1 = Source::Unloaded;
@@ -321,5 +321,208 @@ fn an_image_that_has_not_loaded_has_the_sizes_of_its_style() {
         if given {
             assert_cold_with_flex(&page(cells.clone()));
         }
+    }
+}
+
+/// An SVG without a `viewBox` is 300 by 150 and has no ratio. The columns of a grid as wide as its
+/// content take that width where the SVG's own is a percentage.
+#[test]
+fn a_drawing_without_a_ratio_keeps_its_height_at_any_width() {
+    // The size of the drawing in a block 100px wide, and in the grid, whose width comes first.
+    type Case = (fn(&mut BoxStyle), [f32; 2], [f32; 3]);
+    let cases: [Case; 5] = [
+        (
+            |s| s.size[0] = LengthValue::Percent(0.5),
+            [50., 150.],
+            [300., 150., 150.],
+        ),
+        (|s| s.size[0] = px(60.), [60., 150.], [60., 60., 150.]),
+        (
+            |s| s.size = [LengthValue::Percent(1.), px(30.)],
+            [100., 30.],
+            [300., 300., 30.],
+        ),
+        (
+            |s| (s.size[0], s.min_size[0]) = (px(60.), px(350.)),
+            [350., 150.],
+            [350., 350., 150.],
+        ),
+        (
+            |s| (s.size[0], s.max_size[1]) = (px(60.), px(20.)),
+            [60., 20.],
+            [60., 60., 20.],
+        ),
+    ];
+    for (change, [w, h], [grid, cell_w, cell_h]) in cases {
+        let page = |display, width| {
+            let mut image = style(Display::Block);
+            change(&mut image);
+            let mut image = host_image(image);
+            image.1 = Source::Drawing;
+            let mut around = style(display);
+            around.size[0] = width;
+            node(style(Display::Block), vec![node(around, vec![image])])
+        };
+        let block = page(Display::Block, px(100.));
+        assert_cold_with_blocks(&block);
+        assert_boxes(
+            block,
+            &[[0., 0., 320., h], [0., 0., 100., h], [0., 0., w, h]],
+        );
+        let grid_page = page(Display::Grid, LengthValue::Keyword(SizeKeyword::MaxContent));
+        let boxes = [
+            [0., 0., 320., cell_h],
+            [0., 0., grid, cell_h],
+            [0., 0., cell_w, cell_h],
+        ];
+        assert_cold_with_blocks(&grid_page);
+        assert_boxes(grid_page, &boxes);
+    }
+}
+
+/// A grid at its maximum height sizes its rows again if an item in it asks a box for its width, and
+/// the box is a picture or has a ratio and no width of its own, and its height follows the row. The
+/// boxes are Chromium's, and also Firefox's where the row shrinks.
+#[test]
+fn a_grid_at_its_maximum_shrinks_its_rows_around_pictures_and_ratios() {
+    type Change = fn(&mut BoxStyle);
+    const NONE: Change = |_| {};
+    const WHOLE: Change = |s| s.max_size[1] = LengthValue::Percent(1.);
+    // Each picture is 80px high by its width of 160px, and each box with a ratio 160px by one of 320px.
+    const PICTURE: bool = true;
+    const RATIO: bool = false;
+    let sixty: Change = |s| s.grid.columns = vec![GridTrackSize::Length(px(60.))];
+    let cases: [(Display, Change, bool, Change, [f32; 3]); 15] = [
+        (Display::Block, NONE, PICTURE, WHOLE, [40., 160., 40.]),
+        (
+            Display::Block,
+            NONE,
+            PICTURE,
+            |s| s.size[1] = LengthValue::Percent(1.),
+            [40., 160., 40.],
+        ),
+        (
+            Display::Block,
+            NONE,
+            PICTURE,
+            |s| s.min_size[1] = LengthValue::Percent(1.),
+            [40., 160., 80.],
+        ),
+        (Display::Block, NONE, PICTURE, NONE, [80., 160., 80.]),
+        (
+            Display::Block,
+            |s| s.size[0] = px(200.),
+            PICTURE,
+            WHOLE,
+            [80., 160., 80.],
+        ),
+        (Display::Flex, NONE, PICTURE, NONE, [40., 160., 40.]),
+        (
+            Display::Flex,
+            NONE,
+            PICTURE,
+            |s| s.align_self = AlignSelf::Start,
+            [80., 160., 80.],
+        ),
+        (Display::Grid, NONE, PICTURE, NONE, [80., 160., 80.]),
+        (
+            Display::Grid,
+            NONE,
+            PICTURE,
+            |s| s.align_self = AlignSelf::Stretch,
+            [40., 160., 80.],
+        ),
+        (Display::Grid, NONE, PICTURE, WHOLE, [40., 160., 80.]),
+        (Display::Grid, sixty, PICTURE, WHOLE, [80., 160., 80.]),
+        (Display::Block, NONE, RATIO, WHOLE, [40., 80., 40.]),
+        (
+            Display::Block,
+            NONE,
+            RATIO,
+            |s| s.max_size = [px(100.), LengthValue::Percent(1.)],
+            [40., 80., 40.],
+        ),
+        (Display::Block, NONE, RATIO, NONE, [160., 320., 160.]),
+        (
+            Display::Block,
+            NONE,
+            RATIO,
+            |s| (s.size[0], s.max_size[1]) = (px(160.), LengthValue::Percent(1.)),
+            [80., 160., 80.],
+        ),
+    ];
+    for (display, change_item, is_picture, change, [height, w, h]) in cases {
+        let mut item = style(display);
+        item.min_size[1] = px(20.);
+        change_item(&mut item);
+        let width = if item.size[0].is_auto() { 320. } else { 200. };
+        let mut inner = style(Display::Block);
+        if is_picture {
+            inner.size[0] = px(160.);
+        } else {
+            inner.aspect_ratio = Some(AspectRatio::new(2., 1.));
+        }
+        change(&mut inner);
+        let inner = if is_picture {
+            host_image(inner)
+        } else {
+            node(inner, vec![])
+        };
+        let mut grid = style(Display::Grid);
+        grid.max_size[1] = px(40.);
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        let grid = node(grid, vec![node(item, vec![inner])]);
+        assert_boxes(
+            node(column, vec![grid]),
+            &[
+                [0., 0., 320., 40.],
+                [0., 0., 320., 40.],
+                [0., 0., width, height],
+                [0., 0., w, h],
+            ],
+        );
+    }
+}
+
+/// An item in several columns adds only to the flexible ones (CSS Grid 2 §12.5). If these start at a
+/// length nobody asks for its width, and a grid at its maximum height leaves the item's row as it
+/// is. The boxes are Chromium's, and also Firefox's where the row stays.
+#[test]
+fn a_picture_that_adds_to_no_column_does_not_shrink_its_row() {
+    let length = |v| GridTrackSize::Length(px(v));
+    let from = |v, fr| GridTrackSize::MinMax(Box::new((length(v), GridTrackSize::Fr(fr))));
+    let fitted = || GridTrackSize::FitContent(px(50.));
+    let cases = [
+        (vec![fitted(), from(20., 2.)], 15.),
+        (vec![GridTrackSize::Auto, from(0., 1.)], 15.),
+        (vec![from(20., 1.), from(0., 2.)], 15.),
+        (vec![GridTrackSize::Auto, GridTrackSize::Fr(1.)], 4.),
+        (vec![from(20., 1.), GridTrackSize::Fr(1.)], 4.),
+    ];
+    for (columns, y) in cases {
+        // 15px high by its width.
+        let mut picture = style(Display::Block);
+        (picture.size[0], picture.min_size[1]) = (px(30.), LengthValue::Percent(1.));
+        picture.grid_item.placement = [
+            [GridLine::Line(1), GridLine::Line(-1)],
+            [GridLine::Line(1), GridLine::Auto],
+        ];
+        let mut below = style(Display::Block);
+        below.size = [px(10.), px(36.)];
+        below.grid_item.placement[1][0] = GridLine::Line(2);
+        let mut grid = style(Display::Grid);
+        grid.max_size[1] = px(40.);
+        grid.grid.columns = columns;
+        let grid = node(grid, vec![host_image(picture), node(below, vec![])]);
+        assert_boxes(
+            node(style(Display::Block), vec![grid]),
+            &[
+                [0., 0., 320., 40.],
+                [0., 0., 320., 40.],
+                [0., 0., 30., 15.],
+                [0., y, 10., 36.],
+            ],
+        );
     }
 }

@@ -189,6 +189,7 @@ pub fn schema() -> ModuleSchema {
     schema.views.insert(
         0,
         ViewDecl {
+            slot: false,
             name: "WebView".into(),
             slice: "embed".into(),
             props: vec![

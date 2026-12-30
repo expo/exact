@@ -37,6 +37,77 @@ test('element geometry tracks border boxes, transformed frames and natural heigh
   });
 });
 
+test('a resize action that mounts observed boxes raises no loop error', async () => {
+  const html = publish('geometry-mounts', `component App:
+  state shown = false
+  state log = ""
+  action outer(w: number, h: number):
+    shown = true
+    log = \`\${log}outer \${h}, \`
+  action inner(w: number, h: number):
+    log = \`\${log}inner \${h}, \`
+  action beside(w: number, h: number):
+    log = \`\${log}beside \${h}, \`
+  view:
+    column:
+      column resize=outer flex-shrink=0:
+        column height=10 flex-shrink=0
+        if shown:
+          column resize=inner height=20 flex-shrink=0
+      if shown:
+        column resize=beside height=30 flex-shrink=0
+      text log testId="log"
+`, false);
+  await visit(html, async (page, url) => {
+    // Every browser sends the loop error to the window, but only WebKit's driver reports it.
+    await page.addInitScript(() => {
+      window.failures = [];
+      addEventListener('error', event => failures.push(event.message));
+    });
+    await page.goto(url.href);
+    await settled(page, 'log', 'outer 10, inner 20, outer 30, beside 30, ');
+    expect(await page.evaluate(() => failures)).toEqual([]);
+  });
+});
+
+test('an embedded app that ends in the frame of a resize observes nothing again', async () => {
+  const {result, out} = build('geometry-ended', `component App:
+  state log = ""
+  action sized(w: number, h: number):
+    log = \`\${log}\${w}, \`
+  view:
+    column:
+      column resize=sized height=20
+      text log testId="log"
+`, false, {}, ['--embed']);
+  expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
+  const script = readFileSync(`${out}/index.js`, 'utf8');
+  await visit('<!doctype html><div id="host" style="width:500px"></div>', async (page, url) => {
+    await page.goto(url.href);
+    await page.evaluate(async () => {
+      const {mount} = await import('/index.js'), {observe} = ResizeObserver.prototype, end = new AbortController();
+      window.again = 0;
+      window.finish = width => new Promise(done => {
+        const box = document.querySelector('[data-testid=log]');
+        // This observer is newer than the app's, so it runs after the app in the same frame.
+        observe.call(new ResizeObserver((_, self) => {
+          if (box.offsetWidth !== width) return;
+          self.disconnect();
+          end.abort();
+          ResizeObserver.prototype.observe = function (...args) { again++; return observe.apply(this, args); };
+          requestAnimationFrame(() => requestAnimationFrame(done));
+        }), box);
+        host.style.width = `${width}px`;
+      });
+      mount(host, {signal: end.signal, shadow: false});
+    });
+    await settled(page, 'log', '500, ');
+    await page.evaluate(() => finish(400));
+    expect(await read(page, 'log')).toBe('500, 400, ');
+    expect(await page.evaluate(() => again)).toBe(0);
+  }, path => path === '/index.js' && new Response(script, {headers: {'content-type': 'text/javascript'}}) || undefined);
+});
+
 registerReveals(publish, visit, settled);
 registerTruncation(publish, visit, settled, build);
 

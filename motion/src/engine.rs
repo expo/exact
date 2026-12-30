@@ -747,7 +747,7 @@ impl Engine {
                             basis,
                         );
                         running.pending = pend;
-                        let presented = running.sample_value(now).0;
+                        let presented = change.property.shown(running.sample_value(now).0);
                         slot.set_running(Some(running));
                         slot.set_presented(presented);
                     }
@@ -767,7 +767,8 @@ impl Engine {
                     return Ok(());
                 }
                 slot.set_owner(None);
-                let current = running.sample(now);
+                let mut current = running.sample(now);
+                current.value = change.property.shown(current.value);
                 slot.set_target(after);
                 let inherited = change.velocity.unwrap_or(current.velocity);
                 let Some(declaration) = declaration.filter(|t| {
@@ -809,7 +810,7 @@ impl Engine {
                     basis,
                 );
                 next.pending = pend;
-                let presented = next.sample_value(now).0;
+                let presented = change.property.shown(next.sample_value(now).0);
                 slot.set_running(Some(next));
                 slot.set_presented(presented);
             }
@@ -884,7 +885,11 @@ impl Engine {
                 let (value, done) = slot.running().expect("indexed curve").sample_value(now);
                 // Done presents the target in its own encoding: the curve may
                 // have run in Oklab (LLP 1100 D2).
-                slot.set_presented(if done { slot.target } else { value });
+                slot.set_presented(if done {
+                    slot.target
+                } else {
+                    key.1.shown(value)
+                });
                 if done {
                     slot.set_running(None);
                     slot.set_owner(None);
@@ -1046,8 +1051,13 @@ impl Engine {
     /// or a colour change reads the same at 60 Hz, so a slow breathing
     /// opacity need not hold a 120 Hz display at 120 Hz.
     pub fn spatial(&self) -> bool {
-        let spatial =
-            |p: Property| !p.is_color() && !matches!(p, Property::Opacity | Property::BoxShadow);
+        let spatial = |p: Property| {
+            !p.is_color()
+                && !matches!(
+                    p,
+                    Property::Opacity | Property::BoxShadow | Property::Visibility
+                )
+        };
         self.running.iter().any(|&(_, p)| spatial(p))
             || self
                 .animating

@@ -49,8 +49,9 @@ impl<L: Surfaces> Product for DrawnProduct<L> {
         run::<L>(boot, frame).map_err(|Refusal(why)| why)
     }
 
-    fn claims_key(code: i32) -> bool {
-        crate::android_keycode_to_physical(code).is_some()
+    /// `ExactAppSurface.key` passes them.
+    fn claims_key(_code: i32) -> bool {
+        false
     }
 }
 

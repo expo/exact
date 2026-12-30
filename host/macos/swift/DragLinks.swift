@@ -23,7 +23,9 @@ extension SessionView {
   ) {
     guard !retired, let session else { return }
     let target = ExactSceneTarget(revision: scene.header.revision, node: id, generation: generation)
-    if postAppNativeEvent(session, target, kind.rawValue, value, scene) { take() }
+    if postAppNativeEvent(session, target, kind.rawValue, value, scene) || !macCoreOffMain {
+      take()
+    }
   }
 }
 

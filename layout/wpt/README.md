@@ -15,9 +15,12 @@ git -C "$EXACT_WPT_DIR" remote add wpt https://github.com/web-platform-tests/wpt
 git -C "$EXACT_WPT_DIR" fetch --depth=1 --filter=blob:none wpt "$(head -n 1 layout/wpt/manifest.txt)"
 git -C "$EXACT_WPT_DIR" sparse-checkout set resources fonts css/support css/CSS2 \
     css/css-flexbox css/css-grid css/css-sizing css/css-position css/css-align \
-    css/css-box css/css-display css/css-values
+    css/css-box css/css-display css/css-values css/css-text
 git -C "$EXACT_WPT_DIR" checkout --detach FETCH_HEAD
 ```
+
+For a sparse checkout at the same revision that lacks CSS Text, run
+`git -C "$EXACT_WPT_DIR" sparse-checkout add css/css-text`.
 
 The manifest pins the Git commit and SHA-256 of every selected file. For
 each file in bytewise path order, the digest reads the UTF-8 relative path,
@@ -754,11 +757,11 @@ refuse lost matches by name, and the ordinary replay names new matches.
   a preferred ratio, static positioning throughout and no floats or generated
   content. Check only the target's border-box sizes. Both browser documents
   keep the text and run the original measurement and checker call.
-- **Fonts.** Only the pinned regular Ahem face supplies glyph advances.
-  Measuring text requires the Ahem sheet. The page can wait for
-  `document.fonts.ready`. A static single-axis subgrid or a flex line
-  can also check geometry in a load handler. Since the font set may
-  still be loading, require the sole
+- **Fonts.** Measure text with the pinned regular Ahem face or, for the
+  digit paragraphs below, regular serif. Ahem requires its stylesheet.
+  The page can wait for `document.fonts.ready`. A static single-axis
+  subgrid or a flex line can also check geometry in a load handler.
+  For Ahem checks at load, require the sole
   [font face](https://www.w3.org/TR/css-font-loading-3/#dom-fontface-status)
   to be Ahem with status `loaded` at the start of every checker call in
   both documents. Observe the face without requesting it or delaying
@@ -812,7 +815,46 @@ refuse lost matches by name, and the ordinary replay names new matches.
   require uniform `white-space` within each run. Mixing preserved and
   collapsed spaces can change line breaks or count a hanging tab twice.
 
-  Once ready, `ch` uses the pinned face’s zero advance and `ex` its
+  Cascade the legacy [`word-wrap` alias](https://www.w3.org/TR/css-text-3/#overflow-wrap-property)
+  as `overflow-wrap`. Both names accept `normal`, `anywhere` and `break-word`
+  in static declarations. In a block with empty inlines, out-of-flow
+  boxes or changes in `white-space`, exclude changes into or out of
+  `anywhere`. The solver can take the wrong rule when it computes the
+  minimum content width. Inline bidi controls can also affect breaks at
+  a fixed width. Require uniform `overflow-wrap` and `white-space` in
+  blocks with these controls. Exclude floats inside or between
+  measured inline runs because they can displace or split a line. Preserved
+  whitespace and inline boxes can each form a run without visible text.
+
+  On either side of an atomic inline, require the nearest measured Ahem
+  character other than CSS white space to be an ASCII letter or digit.
+  The browser and solver can disagree on a break next to punctuation or
+  a nonbreaking space. Check across nested spans, hidden elements and
+  out-of-flow boxes. Where measured text, a preserved space or another
+  atom follows before a forced break, require the atom and adjoining
+  spans to agree with the surrounding box on whether lines can wrap.
+  The solver can take this rule from the atom.
+
+  For regular horizontal serif at each whole size from 6 to 64 px,
+  check `10ch` and the maximum content width of the ten ASCII digits
+  against five ems. Check each digit paired with zero against one em.
+  With `anywhere`, each run still fits if the block is 1/64 px narrower
+  and wraps if it is 2/64 px narrower. Require the solver and the
+  browser to agree on both line counts.
+
+  Use half an em per digit for wrapping and `ch` widths in plain blocks
+  directly under the body. Every block and span must contain digits.
+  Exclude the pair `11`, even across inline boundaries. The browser can
+  kern it to 61.625 px at 64 px, so it fits in a 62 px block.
+  Spans can change wrapping and must share the block’s font and explicit
+  whole-pixel line height. Require a line height of at least one em
+  because shorter lines can leave text outside the viewport.
+  Check only block sizes in a single static call. Exclude generated
+  boxes and first-line styles.
+  At 13 px, six digits have a minimum content width of 6.5 px with
+  `anywhere` and 39 px with `break-word`.
+
+  Once Ahem is ready, `ch` uses the pinned face’s zero advance and `ex` its
   x-height. At a CSS font size of 7.009 px, `100ch` is 700 px and
   `100ex` is 560 px. If truncation leaves the face with zero x-height,
   `ex` falls back to half the CSS font size. At 0.009 px, `1000ex`

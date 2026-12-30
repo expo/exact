@@ -151,7 +151,7 @@ import UIKit
           area.unmarkText()
           area.resignFirstResponder()
           self.tap("begin")
-          self.wait({ self.boxes().count == 2 }) { self.tasks(area) }
+          self.wait({ self.boxes().count == 3 }) { self.tasks(area) }
         }
       }
     }
@@ -182,16 +182,50 @@ extension AtomPressChecks {
   }
 
   private func tasks(_ area: UITextView) {
-    guard let first = boxes().first, boxes().count == 2, let window = area.window else {
+    guard let first = boxes().first, boxes().count == 3, let window = area.window else {
       check(false, "missing task checkboxes")
       return finish()
     }
+    let marks = area.subviews.filter { $0 is MarkdownMarkerView }
+    let dots = marks.filter { $0.frame.height == $0.frame.width && !$0.frame.isEmpty }
+    let bars = marks.filter { $0.frame.height > $0.frame.width }
+    check(dots.count == 2 && bars.count == 7, "missing bullets or bars")
+    if dots.count == 2 {
+      check(
+        dots[0].frame.midX < area.bounds.midX && dots[1].frame.midX > area.bounds.midX,
+        "bullet direction")
+    }
+    if bars.count == 7 {
+      check(
+        bars[1].frame.midX < area.bounds.midX && bars[2].frame.midX > area.bounds.midX,
+        "quote direction")
+      check(
+        bars[0].frame.maxX <= boxes()[2].frame.minX
+          && bars[0].frame.intersects(boxes()[2].frame.insetBy(dx: -30, dy: 0)),
+        "quoted task overlaps its bar")
+      for i in [3, 5] {
+        check(
+          bars[i].frame.maxX < bars[i + 1].frame.minX
+            && bars[i].frame.midY == bars[i + 1].frame.midY, "nested quote")
+      }
+    }
+    for mark in marks {
+      let point = CGPoint(x: mark.frame.midX, y: mark.frame.midY)
+      area.setContentOffset(CGPoint(x: 0, y: point.y - area.bounds.height / 2), animated: false)
+      let target = area.hitTest(point, with: nil)
+      check(target != nil && target !== mark && !(target is UIButton), "mark intercepted press")
+    }
+    area.setContentOffset(.zero, animated: false)
     let original =
-      "- [ ] Send the notes to everyone who came to the meeting\n- [X] Book **the** [rooms](who:1)\ncontinuation"
+      "- [ ] Send the notes to everyone who came to the meeting\n- [X] Book **the** [rooms](who:1)\ncontinuation\n> - [x] Milk\n- Bread\n* אורז\n> Tea\n> שלום\n>> text\n> > text"
     let checked = original.replacingOccurrences(of: "[ ]", with: "[x]")
     let range = (original as NSString).range(of: "Book")
     area.selectedRange = range
-    check(first.frame.height >= 24 && first.currentImage != nil, "missing or small box")
+    check(first.tintColor.resolvedColor(with: first.traitCollection) == UIColor.red, "task accent")
+    check(
+      first.frame.height >= 44 && first.image(for: .normal) == UIImage(systemName: "circle")
+        && first.image(for: .selected) == UIImage(systemName: "checkmark.circle.fill"),
+      "missing or small box")
     check(
       first.accessibilityLabel == "Send the notes to everyone who came to the meeting"
         && !first.isSelected && boxes()[1].isSelected,
@@ -261,7 +295,7 @@ extension AtomPressChecks {
         self.check(
           delivered(2, original) && area.text == original && area.selectedRange == range,
           "one task undo")
-        guard let second = self.boxes().last else {
+        guard let second = self.boxes().dropFirst().first else {
           self.check(false, "lost box on undo")
           return self.finish()
         }
@@ -279,9 +313,28 @@ extension AtomPressChecks {
           self.check(area.text == off, "Undo changed a read-only task")
           area.isEditable = true
           area.becomeFirstResponder()
-          self.compose(area)
+          self.revealMarks(area)
         }
       }
+    }
+  }
+
+  private func revealMarks(_ area: UITextView) {
+    let text = area.text as NSString
+    let bullet = text.range(of: "- Bread").location
+    let quote = text.range(of: "> Tea").location
+    area.selectedRange = NSRange(bullet..<(quote + 2))
+    func revealed() -> Bool {
+      area.layoutIfNeeded()
+      return area.subviews.filter { $0 is MarkdownMarkerView }.count < 9
+        && [bullet, quote].allSatisfy { offset in
+          (area.textStorage.attribute(.foregroundColor, at: offset, effectiveRange: nil) as? UIColor)?
+            .cgColor.alpha ?? 0 > 0
+        }
+    }
+    wait(revealed) {
+      self.check(revealed(), "selected marks stayed hidden")
+      self.compose(area)
     }
   }
 
@@ -296,14 +349,14 @@ extension AtomPressChecks {
     }) {
       self.check(area.markedTextRange != nil, "composition ended before the press")
       let selection = area.selectedRange
-      self.boxes().last?.sendActions(for: .touchUpInside)
+      self.boxes()[1].sendActions(for: .touchUpInside)
       let expected = source.replacingOccurrences(of: "[ ] Book", with: "[x] Book")
       self.check(
         area.text == expected && area.markedTextRange.flatMap { area.text(in: $0) } == "字",
         "press on \(source.debugDescription) made \(area.text.debugDescription), mark \(String(describing: area.markedTextRange))"
       )
       self.check(area.selectedRange == selection, "press moved the caret in the marked word")
-      self.wait({ self.boxes().last?.isSelected == true }) {
+      self.wait({ self.boxes()[1].isSelected == true }) {
         area.insertText("文字")
         self.check(
           area.text == expected.replacingOccurrences(of: "字", with: "文字"), "lost candidate")
@@ -329,12 +382,12 @@ extension AtomPressChecks {
     check(area.text == committed, "Redo lost the word or the task")
     area.selectedRange = NSRange(location: position, length: 2)
     area.setMarkedText("文字", selectedRange: NSRange(location: 2, length: 0))
-    wait({ self.boxes().last?.isSelected == true }) {
+    wait({ self.boxes()[1].isSelected == true }) {
       // UIKit can keep the marked word while the selection moves outside it.
       let before = NSRange(location: 0, length: 0)
       area.selectedRange = before
       self.check(area.markedTextRange != nil, "moving the caret ended composition")
-      self.check(self.boxes().last?.accessibilityActivate() == true, "press before commit")
+      self.check(self.boxes()[1].accessibilityActivate() == true, "press before commit")
       self.check(
         area.selectedRange == before
           && area.markedTextRange.flatMap { area.text(in: $0) } == "文字",

@@ -2,6 +2,46 @@
 use super::*;
 
 impl Collecting {
+    /// Wait to start a subscription whose first sample can write to the collection.
+    #[cfg(feature = "app-modules")]
+    pub fn collection_opening(&self) -> bool {
+        self.state().is_some_and(|state| state.opening())
+    }
+
+    /// Sample this window when the partition finishes opening. The scene can change
+    /// while the collection writer is preparing its first answer.
+    #[cfg(exact_page)]
+    pub fn set_initial_page(&mut self, page: fn(u64) -> (bool, bool)) {
+        if let Some(pending) = &mut self.pending {
+            pending.page = Some(page);
+        }
+    }
+
+    /// Read the display of the window that owns this mount, including after a login change.
+    #[cfg(exact_account_display)]
+    pub fn set_initial_display(&mut self, display: fn(u64) -> u32) {
+        if let Some(pending) = &mut self.pending {
+            pending.display = Some(display);
+        }
+    }
+
+    #[cfg(exact_account_display)]
+    pub(super) fn sample_display(&mut self, bits: u32) -> Result<(), Refusal> {
+        let prior = self.engine.viewport_sample().preferences;
+        let mask = WindowInsets::DISPLAY;
+        match self
+            .engine
+            .resize_preferences((prior & !mask) | (bits & mask))
+        {
+            Verdict::Idle | Verdict::Accepted => Ok(()),
+            _ => Err(Refusal {
+                reason: exact_location::Reason::Table,
+                detail: "window display refused".into(),
+                fix: "sample the display before opening the collection",
+            }),
+        }
+    }
+
     /// The inner engine. The host calls [`Collecting::settle`] before another action runs.
     pub fn engine_mut(&mut self) -> &mut CoreEngine {
         &mut self.engine

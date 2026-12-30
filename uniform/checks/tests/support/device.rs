@@ -1,9 +1,10 @@
 //! One GPU of this machine, and a page drawn on it into bytes.
 use exact_gpu_device::*;
 use exact_uniform::{
-    Again, COPY_WGSL, Copier, PAGE_WGSL, Page, Picture, Pull, Renderer, Shows, Stand, Stood, Tiles,
-    Whole, again, vertex_layout,
+    Again, Copier, Page, Picture, Pull, Renderer, Shows, Stand, Stood, Tiles, Whole, again,
 };
+#[cfg(not(target_os = "android"))]
+use exact_uniform::{COPY_WGSL, PAGE_WGSL, vertex_layout};
 
 #[path = "../../../../gpu/measurements/readback.rs"]
 mod readback;
@@ -15,8 +16,20 @@ pub fn open() -> (exact_gpu_metal::MetalDevice, [ShaderKey; 2]) {
     let math = exact_gpu_manifest::MetalMathMode::Safe;
     let bake = |wgsl, layout| exact_gpu_bake::bake_metal(wgsl, layout, target, math).unwrap();
     let shaders = [bake(PAGE_WGSL, &[vertex_layout()]), bake(COPY_WGSL, &[])];
-    let mut device = exact_gpu_metal::MetalDevice::new(Capabilities::default()).unwrap();
+    let mut device = exact_gpu_metal::MetalDevice::new(Capabilities::BASE_INSTANCE).unwrap();
     let keys = shaders.each_ref().map(|shader| shader.reflection.key);
+    device.register_shaders(shaders.into()).unwrap();
+    (device, keys)
+}
+
+#[cfg(target_os = "windows")]
+fn open() -> (exact_gpu_d3d11::D3d11Device, [ShaderKey; 2]) {
+    use exact_gpu_d3d11::{D3d11Device, compile};
+    let bake = |wgsl, layout| exact_gpu_bake::bake_dxbc(wgsl, &[layout], compile).unwrap();
+    let shaders = [bake(PAGE_WGSL, &[vertex_layout()]), bake(COPY_WGSL, &[])];
+    let keys = shaders.each_ref().map(|shader| shader.reflection.key);
+    let mut device = D3d11Device::open(false).unwrap();
+    eprintln!("drawing on {:?}", device.adapter());
     device.register_shaders(shaders.into()).unwrap();
     (device, keys)
 }
@@ -39,16 +52,39 @@ fn open() -> (exact_gpu_vulkan::VulkanDevice, [ShaderKey; 2]) {
         digest,
         "the shader changed; fix: write the digest on the right to uniform/checks/tests/vulkan.sha256"
     );
-    let mut device = exact_gpu_vulkan::VulkanDevice::for_readback(Capabilities::default()).unwrap();
+    (admit(&bundle), keys)
+}
+
+/// With the shaders that Android's library is built with.
+#[cfg(target_os = "android")]
+fn open() -> (exact_gpu_vulkan::VulkanDevice, [ShaderKey; 2]) {
+    let bundle = exact_uniform_android::MANIFEST;
+    let shaders = exact_gpu_manifest::decode_vulkan_manifest(bundle).unwrap();
+    let key = |entry: &str| {
+        let shaders = shaders.iter().map(|shader| &shader.reflection);
+        let mut has = shaders.filter(|it| it.entries.iter().any(|it| it.name == entry));
+        has.next().unwrap().key
+    };
+    let keys = [key("fs_core"), key("vs_copy")];
+    (admit(bundle), keys)
+}
+
+/// A device that draws with the shaders of `bundle`.
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn admit(bundle: &[u8]) -> exact_gpu_vulkan::VulkanDevice {
+    let mut device =
+        exact_gpu_vulkan::VulkanDevice::for_readback(Capabilities::BASE_INSTANCE).unwrap();
     eprintln!("drawing on {}", device.name());
-    device.register_manifest(&bundle).unwrap();
-    (device, keys)
+    device.register_manifest(bundle).unwrap();
+    device
 }
 
 #[cfg(target_os = "macos")]
 type Gpu = exact_gpu_metal::MetalDevice;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "android", target_os = "linux"))]
 type Gpu = exact_gpu_vulkan::VulkanDevice;
+#[cfg(target_os = "windows")]
+type Gpu = exact_gpu_d3d11::D3d11Device;
 
 pub struct Screen {
     device: Gpu,
@@ -62,7 +98,7 @@ impl Screen {
         let (device, [key, _]) = open();
         Self {
             device,
-            renderer: Renderer::new(key, Format::Rgba8Unorm, 1),
+            renderer: Renderer::new(key, Format::Rgba8Unorm, 1).on(Capabilities::BASE_INSTANCE),
             // Above the handles that the renderer takes.
             next: 4096,
         }
@@ -146,7 +182,10 @@ impl Pages {
             self.next
         };
         let mut of = |page: &Page| {
-            let mut tiles = Tiles::new(Renderer::new(self.keys[0], Format::Rgba8Unorm, next()));
+            let mut tiles = Tiles::new(
+                Renderer::new(self.keys[0], Format::Rgba8Unorm, next())
+                    .on(Capabilities::BASE_INSTANCE),
+            );
             tiles.show(page).unwrap();
             tiles
         };
@@ -276,7 +315,9 @@ impl Window {
         let (device, [key, _]) = open();
         Self {
             device,
-            tiles: Tiles::new(Renderer::new(key, Format::Rgba8Unorm, 1)),
+            tiles: Tiles::new(
+                Renderer::new(key, Format::Rgba8Unorm, 1).on(Capabilities::BASE_INSTANCE),
+            ),
             next: 4096,
             drawn: 0,
         }

@@ -133,6 +133,14 @@ pub struct EntityKind {
 use exact_plan::entry_identifier;
 
 impl Manifest {
+    /// On iOS the app's own bundle replaces `widgets`. The other platforms still offer them.
+    pub fn for_ios(mut self) -> Self {
+        if self.json.pointer("/host/ios/widgetBundle").is_some() {
+            self.json.as_object_mut().unwrap().remove("widgets");
+        }
+        self
+    }
+
     /// Read widget entries, refusing malformed declarations.
     pub fn widgets(&self) -> Result<Vec<Widget>, String> {
         let entities = &self.json["intents"]["entities"];

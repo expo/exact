@@ -74,7 +74,8 @@ internal fun SceneState.pressShortcut(
 
 /** The dialog that a node is in, or 0 for the page. */
 private fun SceneState.windowRoot(node: SceneNode): Int =
-    generateSequence(node) { nodes[it.parentId] }.take(MAX_SCENE_DEPTH).find { it.isDialogRoot }?.id ?: 0
+    generateSequence(node) { nodes[it.parentId] }.take(MAX_SCENE_DEPTH)
+        .find { it.isDialogRoot && !(NATIVE_SLOTS && isSlotted(it.id)) }?.id ?: 0
 
 /** The buttons that a person can press now and whose chords match: the front window first, each in reading order. */
 private fun SceneState.shortcutButtons(dialogs: ExactDialogHost, matches: (List<Chord>) -> Boolean): List<SceneNode> {
@@ -82,7 +83,8 @@ private fun SceneState.shortcutButtons(dialogs: ExactDialogHost, matches: (List<
     for ((node, chords) in shortcuts) {
         if (!node.isPressable || node.isDisabled || node.width <= 0f && node.height <= 0f || !matches(chords)) continue
         val root = windowRoot(node)
-        if (dialogs.isExposed(root) && isCanvasTargetLive(this, node.id, node.generation, root)) found += node
+        val surface = (if (NATIVE_SLOTS) slotOf(node.id)?.node else null) ?: root
+        if (dialogs.isExposed(root) && isCanvasTargetLive(this, node.id, node.generation, surface)) found += node
     }
     if (found.size < 2) return found.toList()
     val ordered = ArrayList<SceneNode>(found.size)

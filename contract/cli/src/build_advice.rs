@@ -86,7 +86,7 @@ pub(crate) fn compile_in(
         }
         Err(errors) => Err(errors),
     };
-    let (root, file, sources) = match loaded {
+    let (root, file, mut sources) = match loaded {
         Ok(loaded) => loaded,
         Err(errors) => {
             let errors = refused.join::<()>(Err(errors)).unwrap_err();
@@ -123,6 +123,7 @@ pub(crate) fn compile_in(
             ..sources.resolve(e)
         }));
     }
+    sources.allow_web_options = publication.flatten() == Some("web");
     let mut declaration = None;
     let compiled = crate::lowered::compile_loaded_lowered(
         cx,
@@ -170,6 +171,22 @@ pub(crate) fn compile_in(
         surfaces,
         clocks,
         declaration,
+    })
+}
+
+/// [`crate::compile_path_for_rust`], giving `advise` the surface and clock advice from the
+/// same load before the compile, which can still refuse.
+pub fn compile_path_for_rust_advised(
+    path: &Path,
+    advise: impl FnOnce(Option<SurfaceFindings>, Vec<CompileError>),
+) -> Found<(exact_plan::Plan, std::collections::BTreeSet<String>)> {
+    crate::rust::compile_with(path, |root, file, sources| {
+        if file.collections().is_empty() {
+            advise(
+                surface_advice(root, file, sources).ok(),
+                clock_advice(file, sources),
+            );
+        }
     })
 }
 
@@ -237,6 +254,17 @@ mod tests {
             sources::LOADS.with(|loads| loads.set(0));
             let advised = compile_path_advised(&path, true, contract_lower::Profile::Web);
             assert_eq!(sources::LOADS.with(|loads| loads.get()), 1);
+            sources::LOADS.with(|loads| loads.set(0));
+            let mut rust_clocks = Vec::new();
+            let mut rust_surfaces = None;
+            let rust = compile_path_for_rust_advised(&path, |surfaces, clocks| {
+                rust_surfaces = surfaces;
+                rust_clocks = clocks;
+            });
+            assert_eq!(sources::LOADS.with(|loads| loads.get()), 1);
+            assert_eq!(rust.is_ok(), advised.compiled.0.is_ok());
+            assert_eq!(diagnostics(&rust_clocks), diagnostics(&advised.clocks));
+            assert_eq!(rust_surfaces.is_some(), advised.surfaces.is_ok());
             let (compiled, warnings) = crate::compile_path_all_warned(&path, true);
             assert_eq!(diagnostics(&warnings), diagnostics(&advised.compiled.1));
             match (compiled, advised.compiled.0) {

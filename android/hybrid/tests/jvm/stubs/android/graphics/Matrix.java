@@ -66,6 +66,12 @@ public class Matrix {
         v[3] = n3; v[4] = n4; v[5] = n5;
     }
 
+    public boolean preConcat(Matrix other) {
+        float[] m = other.v;
+        preConcat(m[0], m[1], m[2], m[3], m[4], m[5]);
+        return true;
+    }
+
     public boolean preTranslate(float dx, float dy) {
         preConcat(1f, 0f, dx, 0f, 1f, dy);
         return true;

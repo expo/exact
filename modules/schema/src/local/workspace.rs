@@ -102,9 +102,18 @@ impl Workspace {
         }
         if !targets.is_empty() {
             unit.schema.providers[0].targets.clear();
-            add_sources(&root, targets, &mut unit.schema, &mut ws.consulted)?;
+            add_sources(&root, targets, &mut unit.schema, &mut ws.consulted, bound)?;
             if let [target] = targets {
-                install::document_provider(&mut unit.schema, *target);
+                install::select_provider(&mut unit.schema, *target);
+                // Starting a monitor needs the person's action but presents no window.
+                if *target == Target::Windows && id == "local/global-pointer" {
+                    for op in &mut unit.schema.operations {
+                        if op.name == "startListening" && op.requires_user_activation {
+                            op.affinity = crate::ExecutionAffinity::Pool;
+                            op.requires_foreground = false;
+                        }
+                    }
+                }
             }
         }
         unit.schema.validate().map_err(|errors| {

@@ -36,6 +36,8 @@ fn only_picture_shares_link_the_private_png_provider() {
             assert_eq!(out.join(file).is_file(), pictures, "{arguments}: {file}");
         }
         if pictures {
+            let rules = std::fs::read_to_string(out.join("activities.pro")).unwrap();
+            assert!(rules.contains("-keep class exact.modules.exact_share.SharedPngs {"));
             assert!(manifest.contains(r#"android:authorities="dev.exact.cards.exact-share""#));
             assert!(manifest.contains(r#"android:exported="false""#));
             assert!(manifest.contains(r#"android:grantUriPermissions="true""#));
@@ -167,26 +169,22 @@ fn only_an_app_that_floats_a_video_declares_the_small_window() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path().join("app");
     fs::create_dir(&app).unwrap();
-    let staged = |name: &str, manifest: &str, option: &str| {
+    let staged = |name: &str, manifest: &str, source: &str| {
         fs::write(app.join("app.json"), manifest).unwrap();
-        let source = format!(
-            "component App:\n  action float:\n    requestPictureInPicture(\"film\")\n  view:\n    column:\n      video \"film.mp4\" id=\"film\"\n      button \"Float\" {option}\n"
-        );
-        let source = if option.is_empty() {
-            "component App:\n  view:\n    video \"film.mp4\" controls=true\n"
-        } else {
-            &source
-        };
         let out = tmp.path().join(name);
         stage_android_native_views(&contract::compile(source).unwrap(), &app, &out).unwrap();
         fs::read_to_string(out.join("AndroidManifest.xml")).ok()
     };
-    assert_eq!(staged("plain", "{}", ""), None);
-    for (name, manifest) in [
-        ("alone", "{}"),
-        ("turned", r#"{"orientation":"landscape"}"#),
+    let plain = "component App:\n  view:\n    video \"film.mp4\" controls=true\n";
+    let home = "component App:\n  view:\n    video \"film.mp4\" canStartPictureInPictureAutomaticallyFromInline=true\n";
+    let button = "component App:\n  action float:\n    requestPictureInPicture(\"film\")\n  view:\n    column:\n      video \"film.mp4\" id=\"film\"\n      button \"Float\" press=float\n";
+    assert_eq!(staged("plain", "{}", plain), None);
+    for (name, manifest, source) in [
+        ("home", "{}", home),
+        ("alone", "{}", button),
+        ("turned", r#"{"orientation":"landscape"}"#, button),
     ] {
-        let xml = staged(name, manifest, "press=float").unwrap();
+        let xml = staged(name, manifest, source).unwrap();
         let (_, activity) = xml
             .split_once("android:name=\"exact.android.ExactActivity\"")
             .unwrap();
@@ -363,6 +361,8 @@ fn a_shown_file_stages_its_provider_and_the_granted_folders() {
         ] {
             assert!(manifest.contains(part), "{part}: {manifest}");
         }
+        let rules = read("activities.pro").unwrap();
+        assert!(rules.contains("-keep class exact.modules.exact_share.ShownFiles {"));
         read("ShownFiles.kt").unwrap();
         read("LentFiles.kt").unwrap();
         assert!(read("SharedPngs.kt").is_err());

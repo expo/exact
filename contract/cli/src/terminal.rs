@@ -69,6 +69,16 @@ pub(crate) fn no_interval_progress(target: &str) -> String {
     format!("`{target}` cannot show `progress start=… end=…`. Use `progress value=…` with a fraction from 0 to 1, or target iOS, macOS or Android.")
 }
 
+pub(crate) fn no_scaled_font(target: &str) -> String {
+    if target == "terminal" {
+        return "A terminal has one text size. Omit `font-size` and its `-exact-scaled()` value."
+            .into();
+    }
+    format!(
+        r#"`{target}` cannot scale `font-size` with `-exact-scaled()`. Use `font-size=20` for a fixed size or `font-size="-exact-title2"` for the platform size."#
+    )
+}
+
 /// What to write for a target that cuts a line only at its end.
 pub(crate) fn no_middle_ellipsis(target: &str) -> String {
     format!("`{target}` cannot shorten the middle of a line. Give the part that has to stay, such as a file name, a `text` of its own, or write `text-overflow=\"ellipsis\"`.")
@@ -77,11 +87,6 @@ pub(crate) fn no_middle_ellipsis(target: &str) -> String {
 /// What to write for a target that does not know the box around a corner.
 pub(crate) fn no_concentric_corner(target: &str) -> String {
     format!("`{target}` cannot fit a corner to the box around it. Write the radius of that box less the distance between the two edges, such as `border-radius=16` in a card with `border-radius=24 padding=8`.")
-}
-
-/// What to write for a target whose host does not report the display's corners yet.
-pub(crate) fn no_display_corner(target: &str) -> String {
-    format!("`{target}` does not report the corner radius of the display yet, so it has no `env(-exact-display-corner-radius)`. Write a length of your own there, such as `border-radius=44`, or `border-radius=\"-exact-concentric\"` for a box in a card with round corners.")
 }
 
 /// What to write for a target that cannot put room between lines.
@@ -208,6 +213,14 @@ impl Scope<'_> {
             };
             for row in rows.iter() {
                 match admission(*row) {
+                    None if *row == StyleId::FontSize && says(&a.value, "-exact-scaled(") => {
+                        errors.push(refusal(
+                            "terminal-refused",
+                            no_scaled_font("terminal"),
+                            a.span,
+                        ));
+                        break;
+                    }
                     None => {
                         let instead = match row {
                             StyleId::Fit => ". A cell has one size: cut a long line off with `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`",

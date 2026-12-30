@@ -124,7 +124,10 @@ pub fn apply_text_transform(text: &str, transform: u8) -> alloc::borrow::Cow<'_,
 const ANCESTOR_DECORATION: P = P(0x7ffc);
 /// The colours of the underline and the line through a text, each from the box that draws the line.
 #[cfg(exact_decoration_ink)]
-const LINE_INKS: [P; 2] = [P(0x7ffa), P(0x7ffb)];
+pub(super) const LINE_INKS: [P; 2] = [P(0x7ffa), P(0x7ffb)];
+/// How far below the baseline the underline is, in points, from the box that draws it.
+#[cfg(exact_decoration_ink)]
+const LINE_OFFSET: P = P(0x7ff9);
 
 /// Resolved rows for native text measurement and presentation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -143,7 +146,8 @@ pub struct TypographyRows {
     pub text_box: u8,
     /// `0` = `none`, `1` = `uppercase`, `2` = `lowercase`, `3` = `capitalize`.
     pub text_transform: u8,
-    /// Counts the changes of [`ComputedStyle::line_inks`], outside the layout wire format.
+    /// Counts the changes of [`ComputedStyle::line_inks`] and [`ComputedStyle::underline_offset`],
+    /// outside the layout wire format.
     #[cfg(exact_decoration_ink)]
     pub line_inks: u8,
     pub language: super::Language,
@@ -173,7 +177,7 @@ const FIRST_TYPOGRAPHY: u16 = P::LETTER_SPACING.0 | 0x8000;
 impl ComputedStyle {
     pub fn typography(&self) -> TypographyRows {
         let mut rows = self.measurement_typography().unwrap_or_default();
-        rows.decoration = self.decoration();
+        rows.decoration = self.text_decoration_line();
         #[cfg(exact_numerals)]
         if let Some(V::Keyword(mode)) = self.extension(P::CONTENT_TRANSITION) {
             rows.text_box |= (mode as u8) << 6;
@@ -183,7 +187,7 @@ impl ComputedStyle {
 
     /// Terminal-order white-space code (`0=normal, 1=nowrap, 2=pre, 3=pre-wrap, 4=pre-line`).
     pub fn white_space(&self) -> u8 {
-        match self.typography().whitespace {
+        match self.text_keyword(P::WHITE_SPACE) {
             2 => 1,
             4 => 2,
             1 => 3,
@@ -193,15 +197,19 @@ impl ComputedStyle {
     }
 
     pub fn text_overflow(&self) -> u8 {
-        self.typography().overflow
+        self.text_keyword(P::TEXT_OVERFLOW)
     }
 
     pub fn text_decoration_line(&self) -> u8 {
-        self.typography().decoration
+        self.text_keyword(P::TEXT_DECORATION)
     }
 
     pub fn text_transform(&self) -> u8 {
-        match self.extension(P::TEXT_TRANSFORM) {
+        self.text_keyword(P::TEXT_TRANSFORM)
+    }
+
+    fn text_keyword(&self, property: P) -> u8 {
+        match self.extension(property) {
             Some(V::Keyword(k)) => k as u8,
             _ => 0,
         }
@@ -281,20 +289,9 @@ impl ComputedStyle {
             && (self.text_fit().is_none() || self.text.start == other.text.start)
     }
 
-    fn decoration(&self) -> u8 {
-        match self.extension(P::TEXT_DECORATION) {
-            Some(V::Keyword(lines)) => lines as u8,
-            _ => 0,
-        }
-    }
-
     #[cfg(exact_typography)]
     pub(crate) fn effective_decoration(&self) -> u8 {
-        let ancestor = match self.extension(ANCESTOR_DECORATION) {
-            Some(V::Keyword(lines)) => lines as u8,
-            _ => 0,
-        };
-        self.decoration() | ancestor
+        self.text_decoration_line() | self.text_keyword(ANCESTOR_DECORATION)
     }
 
     /// The light and dark colour of the underline and of the line through the text, where the box
@@ -309,9 +306,55 @@ impl ComputedStyle {
         [None; 2]
     }
 
+    /// How far the top of the underline is below the baseline, in points, where the box that draws
+    /// the line sets it. The font decides otherwise.
+    pub fn underline_offset(&self) -> Option<f32> {
+        #[cfg(exact_decoration_ink)]
+        if let Some(V::Points(offset)) = self.extension(LINE_OFFSET) {
+            return Some(f32::from_bits(offset));
+        }
+        None
+    }
+
+    /// The offset that the box gives an underline of its own. A percentage is of its font size.
     #[cfg(exact_decoration_ink)]
-    fn resolve_line_inks(&mut self, parent: Option<&Self>) -> Result<(), CoreFault> {
-        let own = self.decoration();
+    fn own_offset(
+        &mut self,
+        resolve: impl Fn((u32, f64), f32) -> Option<crate::layout_seam::FontCalculation>,
+    ) -> Result<Option<V>, CoreFault> {
+        let size = self.text.size(self.font_size);
+        let share =
+            |basis_points: i32| (f64::from(size) * f64::from(basis_points) / 10_000.) as f32;
+        let points = match self.extension(P::TEXT_UNDERLINE_OFFSET) {
+            Some(V::Length(units)) => super::range::points(units, 0),
+            Some(V::Points(bits)) => f32::from_bits(bits),
+            Some(V::Percent(share_of_font)) => share(share_of_font),
+            Some(V::Calc(sum)) => super::range::points(sum.length, 0) + share(sum.basis_points),
+            Some(value) if let Some(calculation) = value.math_input() => {
+                let used = resolve(calculation, size).ok_or(super::MalformedStyle)?;
+                let read = match self.extension(super::INSETS_READ) {
+                    Some(V::Keyword(read)) => read,
+                    _ => 0,
+                };
+                let read = read | u16::from(used.readers());
+                if read != 0 {
+                    self.set_extension(super::INSETS_READ, V::Keyword(read))?;
+                }
+                used.points
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(V::Points(points.to_bits())))
+    }
+
+    /// The looks of the lines on this box, its own and those of the boxes around it.
+    #[cfg(exact_decoration_ink)]
+    pub(super) fn resolve_line_inks(
+        &mut self,
+        parent: Option<&Self>,
+        resolve: impl Fn((u32, f64), f32) -> Option<crate::layout_seam::FontCalculation>,
+    ) -> Result<(), CoreFault> {
+        let own = self.text_decoration_line();
         for (i, line) in LINE_INKS.into_iter().enumerate() {
             let ink = if own & (1 << i) != 0 {
                 self.extension(P::TEXT_DECORATION_COLOR)
@@ -321,6 +364,14 @@ impl ComputedStyle {
             if let Some(ink) = ink {
                 self.set_extension(line, ink)?;
             }
+        }
+        let offset = if own & 1 != 0 {
+            self.own_offset(resolve)?
+        } else {
+            parent.and_then(|p| p.extension(LINE_OFFSET))
+        };
+        if let Some(offset) = offset {
+            self.set_extension(LINE_OFFSET, offset)?;
         }
         Ok(())
     }
@@ -353,6 +404,10 @@ impl ComputedStyle {
             LINE_INKS[0],
             #[cfg(exact_decoration_ink)]
             LINE_INKS[1],
+            #[cfg(exact_decoration_ink)]
+            LINE_OFFSET,
+            #[cfg(exact_decoration_ink)]
+            P::TEXT_UNDERLINE_OFFSET,
         ]
         .iter()
         .any(|&p| self.extension(p) != other.extension(p))
@@ -375,15 +430,10 @@ impl ComputedStyle {
                 && P::LANGUAGE.0 >= P::LETTER_SPACING.0
         );
         self.inherit_typography(parent, kind)?;
-        #[cfg(exact_decoration_ink)]
-        self.resolve_line_inks(parent)?;
         #[cfg(exact_face_options)]
         {
             use crate::layout_seam::LayoutKind::Image;
-            let set = |prop| match self.extension(prop) {
-                Some(V::Keyword(value)) => value as u8,
-                _ => 0,
-            };
+            let set = |prop| self.text_keyword(prop);
             let options = match kind {
                 Image => set(P::SYMBOL_VARIANT) << 3,
                 _ => set(P::FONT_VARIANT_CAPS) << 1 | set(P::ALLOWS_TIGHTENING) << 4,
@@ -441,6 +491,12 @@ impl ComputedStyle {
                         self.set_extension(prop, v)?;
                     }
                 }
+                #[cfg(exact_decoration_ink)]
+                (P::TEXT_UNDERLINE_OFFSET, Some(v)) => {
+                    if self.extension(prop).is_none() {
+                        self.set_extension(prop, v)?;
+                    }
+                }
                 // An inner limit can only lower an outer one.
                 #[cfg(exact_text_limit)]
                 (P::MAX_TEXT_SIZE, Some(v @ V::Keyword(outer))) => {
@@ -457,7 +513,7 @@ impl ComputedStyle {
         }
         #[cfg(exact_typography)]
         if parent_dec != 0 {
-            let ancestor = parent_dec & !self.decoration();
+            let ancestor = parent_dec & !self.text_decoration_line();
             if ancestor != 0 {
                 self.set_extension(ANCESTOR_DECORATION, V::Keyword(ancestor.into()))?;
             }

@@ -37,7 +37,7 @@ fn seeded_a_windows_plan_names_its_program_and_what_blocks_it() {
     // Plain `check` includes Windows because app.json has the host.
     write(
         "app.contract",
-        "component App:\n  view:\n    text \"Hi\" text-transform=\"uppercase\"\n",
+        "component App:\n  view:\n    text \"Hi\" box-shadow=\"0 1px 2px #000\"\n",
     );
     for args in [&["check", "windows", "--json"][..], &["check", "--json"]] {
         let (status, refusal) = run(args);
@@ -54,12 +54,12 @@ fn seeded_a_windows_plan_names_its_program_and_what_blocks_it() {
     // The compiler leaves out what a literal argument never shows.
     write(
         "app.contract",
-        "component App:\n  view:\n    Note(loud=false)\ncomponent Note(loud: bool):\n  view:\n    column:\n      text \"Hi\"\n      if loud:\n        text \"Ho\" text-transform=\"uppercase\"\n",
+        "component App:\n  view:\n    Note(loud=false)\ncomponent Note(loud: bool):\n  view:\n    column:\n      text \"Hi\"\n      if loud:\n        text \"Ho\" box-shadow=\"0 1px 2px #000\"\n",
     );
     let (status, refusal) = run(&plan);
     assert_eq!(status, 1, "{refusal}");
     let message = refusal["findings"][0]["message"].as_str().unwrap();
-    assert!(message.contains("text-transform"), "{refusal}");
+    assert!(message.contains("box-shadow"), "{refusal}");
 }
 
 /// Hello compiles its program, so its plan needs the linker as well.

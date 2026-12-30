@@ -1,29 +1,10 @@
 //! Check the compiler's development records beside its ordinary plan && map.
+use crate::folder::Folder;
 use contract_lower::CaptureSites;
 use exact_plan::bytecode as vm;
 use exact_plan::{Opcode, Operand, Plan};
 use serde_json::{json, Value as Json};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("contract-attribute-{name}-{}", std::process::id()));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use std::{fs, path::Path};
 
 fn capture(path: &Path) -> (Plan, contract::SourceMap, Vec<u8>, Json) {
     let (plan, map) =
@@ -103,10 +84,10 @@ fn arm_capture_leaves_all_other_conditionals_without_records() {
             "column gap=(flag ? `${count}px` : \"12px\")",
         ),
     ];
-    let tmp = Scratch::new("excluded-forms");
-    let path = tmp.0.join("app.contract");
+    let tmp = Folder::new();
+    let path = tmp.join("app.contract");
     fs::write(
-        tmp.0.join("app.forma"),
+        tmp.join("app.forma"),
         "forma conditional\n\ntheme\n  choice.space = 14px\n",
     )
     .unwrap();
@@ -121,7 +102,7 @@ fn arm_capture_leaves_all_other_conditionals_without_records() {
             || payload["rows"]
                 .as_object()
                 .is_some_and(|rows| rows.values().any(|row| row.get("arms").is_some()));
-        if has_arms || table != mapped.selection_table(&other.encode(), &tmp.0).unwrap() {
+        if has_arms || table != mapped.selection_table(&other.encode(), &tmp).unwrap() {
             failures.push(name);
         }
     }
@@ -173,8 +154,8 @@ fn check_string_operands(payload: &Json) -> Result<(), &'static str> {
 
 #[test]
 fn winner_code_is_fixed_width_and_the_suffix_is_linear() {
-    let tmp = Scratch::new("winner-width");
-    let path = tmp.0.join("app.contract");
+    let tmp = Folder::new();
+    let path = tmp.join("app.contract");
     for size in [1, 8, 64] {
         let mut source = String::from("component App\n  state flag = true\n  view\n    column\n");
         source.push_str("      column margin-top=(flag ? -(12) : - 9)\n");
@@ -211,14 +192,14 @@ fn winner_code_is_fixed_width_and_the_suffix_is_linear() {
 
 #[test]
 fn a_new_selection_envelope_costs_only_its_own_source_digest() {
-    let tmp = Scratch::new("envelope-cost");
-    let path = tmp.0.join("app.contract");
+    let tmp = Folder::new();
+    let path = tmp.join("app.contract");
     let mut growth = Vec::new();
     for size in [1, 20] {
         let mut source = String::new();
         for i in 0..size {
             fs::write(
-                tmp.0.join(format!("child{i}.contract")),
+                tmp.join(format!("child{i}.contract")),
                 format!("component Child{i}\n  view\n    column\n"),
             )
             .unwrap();
@@ -234,7 +215,7 @@ fn a_new_selection_envelope_costs_only_its_own_source_digest() {
         }
         fs::write(&path, source).unwrap();
         let (plan, map, selection, payload) = capture(&path);
-        let locations = map.development_table(&plan.encode(), &tmp.0).unwrap();
+        let locations = map.development_table(&plan.encode(), &tmp).unwrap();
         let delta = selection.len() - locations.len();
         growth.push(delta);
         let digests = payload["inputs"].as_array().unwrap().len();
@@ -255,9 +236,9 @@ fn a_new_selection_envelope_costs_only_its_own_source_digest() {
     );
 }
 
-fn condition_record(fixture: &str, condition: &str) -> (String, Json) {
-    let tmp = Scratch::new(fixture);
-    let path = tmp.0.join("app.contract");
+fn condition_record(condition: &str) -> (String, Json) {
+    let tmp = Folder::new();
+    let path = tmp.join("app.contract");
     let source = format!(
         "component App\n  state flag = true\n  view\n    column gap=({condition} ? 0 : 12)\n"
     );
@@ -272,7 +253,7 @@ fn condition_record(fixture: &str, condition: &str) -> (String, Json) {
 
 #[test]
 fn condition_range_includes_the_closing_parenthesis() {
-    let (source, condition) = condition_record("condition-range", "!(flag)");
+    let (source, condition) = condition_record("!(flag)");
     let [start, end] = serde_json::from_value::<[usize; 2]>(condition["range"].clone()).unwrap();
     assert_eq!(
         &source[start..end],
@@ -283,7 +264,7 @@ fn condition_range_includes_the_closing_parenthesis() {
 
 #[test]
 fn condition_lists_exactly_its_two_leaves() {
-    let (_, condition) = condition_record("condition-leaves", "flag");
+    let (_, condition) = condition_record("flag");
     assert_eq!(
         condition["leaves"],
         json!([0, 1]),
@@ -293,11 +274,11 @@ fn condition_lists_exactly_its_two_leaves() {
 
 #[test]
 fn component_copies_report_the_guard_in_the_declaring_file() {
-    let tmp = Scratch::new("component-guard");
-    let path = tmp.0.join("app.contract");
+    let tmp = Folder::new();
+    let path = tmp.join("app.contract");
     let child =
         "component Panel:\n  props:\n    flag: bool\n  view:\n    column gap=(!(flag) ? 0 : 12)\n";
-    fs::write(tmp.0.join("panel.contract"), child).unwrap();
+    fs::write(tmp.join("panel.contract"), child).unwrap();
     fs::write(
         &path,
         "use Panel from \"./panel.contract\"\ncomponent App\n  state show = true\n  view\n    column\n      Panel(flag=show)\n      Panel(flag=show)\n",
@@ -318,8 +299,8 @@ fn component_copies_report_the_guard_in_the_declaring_file() {
 
 #[test]
 fn mapped_class_conditions_keep_the_authored_guard() {
-    let tmp = Scratch::new("mapped-class-guard");
-    let path = tmp.0.join("app.contract");
+    let tmp = Folder::new();
+    let path = tmp.join("app.contract");
     let source = "style A:\n  gap=3\nstyle B:\n  gap=4\ncomponent App:\n  state flag = true\n  view:\n    column class=(!(flag) ? A : (flag) ? B : none)\n";
     fs::write(&path, source).unwrap();
     let (plan, map) = contract::compile_path_mapped(&path).unwrap();
@@ -327,7 +308,7 @@ fn mapped_class_conditions_keep_the_authored_guard() {
         plan.encode(),
         contract::compile_path(&path).unwrap().encode()
     );
-    let table = map.selection_table(&plan.encode(), &tmp.0).unwrap();
+    let table = map.selection_table(&plan.encode(), &tmp).unwrap();
     let start = 40 + u32::from_le_bytes(table[36..40].try_into().unwrap()) as usize;
     let payload: Json = serde_json::from_slice(&table[start..table.len() - 32]).unwrap();
     let rows = payload["rows"].as_object().unwrap();
@@ -346,8 +327,8 @@ fn mapped_class_conditions_keep_the_authored_guard() {
 
 #[test]
 fn style_candidates_keep_byte_offsets_through_unicode_and_crlf() {
-    let scratch = Scratch::new("style-ranges");
-    let path = scratch.0.join("app.contract");
+    let scratch = Folder::new();
+    let path = scratch.join("app.contract");
     const SOURCE: &str = "component App\n  state busy = true\n  view\n    column\n      text \"Café 🍎\"\n      button \"Pick\" appearance=\"none\" disabled=busy\n        :disabled\n          opacity=0.5";
     for source in [SOURCE.to_owned(), SOURCE.replace('\n', "\r\n")] {
         fs::write(&path, &source).unwrap();

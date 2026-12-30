@@ -1,6 +1,6 @@
 //! Items that share cells in a grid with a height: a scrolling body and a panel over all its rows.
 use super::*;
-use GridTrackSize::{Auto, Fr, Length, MinMax};
+use GridTrackSize::{Auto, Fr, Length, MaxContent, MinContent, MinMax};
 
 const HEAD: usize = 0;
 const BODY: usize = 1;
@@ -398,6 +398,100 @@ fn a_flexible_row_without_a_height_grows_under_the_content_over_it() {
             &rows,
             |grid, _| grid.size[1] = LengthValue::Auto,
             high(236.),
+        );
+    }
+}
+
+/// A title that is cut off, over a text, beside a picture over both rows. The boxes are Chromium's,
+/// and Firefox's but where a comment says otherwise.
+#[test]
+fn a_content_row_keeps_the_height_of_its_content_beside_an_item_over_several_rows() {
+    let card = |rows: [GridTrackSize; 2],
+                minimum: fn(&mut BoxStyle),
+                (height, content): (LengthValue, f32)| {
+        let mut grid = style(Display::Grid);
+        grid.grid.columns = vec![Length(px(100.)), Fr(1.)];
+        grid.grid.rows = rows.into();
+        let item = |lines: [[i32; 2]; 2], height| {
+            let mut content = style(Display::Block);
+            content.size[1] = px(height);
+            let mut s = style(Display::Block);
+            s.grid_item.placement = lines.map(|axis| axis.map(GridLine::Line));
+            node(s, vec![node(content, vec![])])
+        };
+        let mut title = item([[2, 3], [1, 2]], 60.);
+        minimum(&mut title.0);
+        let mut page = style(Display::Block);
+        page.size[0] = px(300.);
+        let mut picture = item([[1, 2], [1, 3]], content);
+        picture.0.size[1] = height;
+        node(
+            page,
+            vec![node(
+                grid,
+                vec![picture, title, item([[2, 3], [2, 3]], 20.)],
+            )],
+        )
+    };
+    let cut: fn(&mut BoxStyle) = |title| title.overflow = [Overflow::Hidden; 2];
+    let low: fn(&mut BoxStyle) = |title| title.min_size[1] = px(5.);
+    let pair = |min, max| MinMax(Box::new((min, max)));
+    let given = (px(100.), 0.);
+    let mut cards = vec![];
+    for row in [
+        MinContent,
+        MaxContent,
+        pair(MinContent, Auto),
+        pair(MaxContent, Auto),
+    ] {
+        cards.push((card([row.clone(), Fr(1.)], cut, given), 60.));
+        cards.push((card([row, Fr(1.)], low, given), 60.));
+    }
+    // The picture's content adds to the flexible row while the title's is at its minimum, 0.
+    // In Firefox the text's row is only 20 high.
+    for row in [MinContent, MaxContent] {
+        let rows = [pair(Length(px(0.)), MaxContent), pair(row, Fr(1.))];
+        cards.push((card(rows, cut, (LengthValue::Auto, 40.)), 60.));
+    }
+    // Without a flexible row, both rows share what the picture has over them.
+    for rows in [[MinContent, Auto], [MaxContent, Auto], [Auto, MinContent]] {
+        cards.push((card(rows.clone(), cut, given), 70.));
+        cards.push((card(rows, low, given), 70.));
+    }
+    for (root, height) in &cards {
+        for tree in [solve(root, u32::MAX), solve(root, 1), solve_in_turn(root)] {
+            let [grid, title, text] = [1, 4, 6].map(|i| boxes(&tree)[i]);
+            assert_eq!(grid, [0., 0., 300., 100.]);
+            assert_eq!(title, [100., 0., 200., *height]);
+            assert_eq!(text, [100., *height, 200., 100. - height]);
+        }
+    }
+}
+
+/// The boxes are those of Chromium and Firefox.
+#[test]
+fn a_flexible_row_with_a_content_minimum_does_not_shrink_under_a_greatest_height() {
+    for minimum in [MinContent, MaxContent] {
+        let mut grid = style(Display::Grid);
+        grid.max_size[1] = px(70.);
+        grid.grid.rows = vec![MinMax(Box::new((minimum, Fr(1.)))), Auto];
+        let item = |height, overflow| {
+            let mut content = style(Display::Block);
+            content.size[1] = px(height);
+            let mut s = style(Display::Block);
+            s.overflow = [overflow; 2];
+            node(s, vec![node(content, vec![])])
+        };
+        let title = item(60., Overflow::Hidden);
+        assert_boxes(
+            node(grid, vec![title, item(20., Overflow::Visible)]),
+            &[
+                [0., 0., 320., 70.],
+                [0., 0., 320., 60.],
+                [0., 0., 320., 60.],
+                [0., 60., 320., 20.],
+                [0., 0., 320., 20.],
+            ],
         );
     }
 }

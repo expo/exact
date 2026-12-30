@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn view_box_requires_a_separator_between_each_pair_only() {
+fn view_box_refuses_a_stray_comma_and_a_negative_size() {
     for malformed in ["1,,2 3 4", "1, ,2 3 4", ",0 0 3 4", "0 0 3 4,", "0 0 3-4"] {
         assert_eq!(parse_view_box(malformed), None, "{malformed}");
     }

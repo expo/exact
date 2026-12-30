@@ -55,6 +55,7 @@ public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.I
     private static native boolean nativeKey(long handle, KeyEvent event);
     private static native boolean nativeGenericMotion(long handle, MotionEvent event);
     private static native void nativePadRemoved(long handle, int deviceId);
+    private static native void nativeShake(long handle);
     private static native int nativeTakeHaptics(
             long handle, byte[] kinds, float[] intensities, float[] sharpnesses);
 
@@ -70,6 +71,7 @@ public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.I
     private final Activity activity;
     private final Listener listener;
     private final InputManager inputs;
+    private final ExactShake shake;
     final Object handleLock = new Object();
     private final Map<Object, Long> holders = new IdentityHashMap<>();
     private long nextHolder = 0;
@@ -94,6 +96,7 @@ public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.I
         this.activity = activity;
         this.listener = listener;
         inputs = activity.getSystemService(InputManager.class);
+        shake = new ExactShake(activity, this::shaken);
         System.loadLibrary("exact_surface");
     }
 
@@ -145,6 +148,12 @@ public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.I
         return view;
     }
 
+    /** The owner may check for hardware without starting a subscription on main. */
+    public Boolean accelerometerAvailable() {
+        if (!ready || destroyed) return null;
+        return ExactShake.accelerometer(activity.getSystemService(android.hardware.SensorManager.class)) != null;
+    }
+
     public int postMessage(String text) {
         if (text == null) {
             return POST_OVERSIZED;
@@ -172,6 +181,7 @@ public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.I
                 listener.onReady();
             } else {
                 ready = false;
+                shake.close();
                 if (terminalFailureReported) return;
                 terminalFailureReported = true;
                 Log.e("ExactWorldSurface", "world refusal: " + failure);
@@ -183,6 +193,16 @@ public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.I
     private void onNativeRecord(String json) {
         if (json != null) {
             listener.onRecord(json);
+        }
+    }
+
+    private void onNativeShakeWanted(boolean wanted) {
+        activity.getMainExecutor().execute(() -> shake.want(wanted));
+    }
+
+    private void shaken() {
+        synchronized (handleLock) {
+            if (ready && handle != 0) nativeShake(handle);
         }
     }
 
@@ -330,6 +350,7 @@ public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.I
     }
 
     public void onPause() {
+        shake.resumed(false);
         synchronized (handleLock) {
             if (handle != 0) nativePause(handle);
         }
@@ -339,11 +360,13 @@ public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.I
         synchronized (handleLock) {
             if (handle != 0) nativeResume(handle);
         }
+        shake.resumed(true);
     }
 
     public void onDestroy() {
         destroyed = true;
         ready = false;
+        shake.close();
         inputs.unregisterInputDeviceListener(this);
         if (view != null) {
             view.setOnApplyWindowInsetsListener(null);
@@ -359,6 +382,7 @@ public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.I
         synchronized (handleLock) {
             if (handle != 0) nativeWindowFocus(handle, focused);
         }
+        shake.focused(focused);
     }
 
     public void onTrimMemory(int level) {

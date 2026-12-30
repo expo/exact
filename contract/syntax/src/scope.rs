@@ -422,6 +422,7 @@ fn walk(file: &mut File, mut r: Rewriter<'_>) -> R {
                 // a roster function (`LLP 1235` D1). A `fn` in another file that this file
                 // did not `use` never captures an external data source name (`scope_review.rs`).
                 match (&*field.name, &mut field.value) {
+                    ("default", _) => {}
                     ("pages", Expr::Call(source, args, span))
                         if !r.scope.names.contains_key(&(Kind::Call, source.clone()))
                             && !r.scope.roster.is_some_and(|f| f(source))
@@ -620,6 +621,13 @@ impl<'a> Rewriter<'a> {
             self.ty(&mut res.shape)?;
             if let Some(p) = &mut res.placeholder {
                 self.source(&p.source, p.span);
+                // The `fn` or shape that this file sees by the name, for the checker to refuse.
+                let visible = self.scope.get(Kind::Call, &p.source);
+                if let Some(to) = visible.filter(|to| !self.scope.modules.contains(*to)) {
+                    if p.source != "empty" {
+                        p.source = to.to_owned();
+                    }
+                }
                 self.exprs(&mut p.args)?;
             }
         }

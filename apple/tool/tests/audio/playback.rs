@@ -249,14 +249,15 @@ fn foreground_audio_symbols_are_absent_from_hello() {
         let product = build_app_core_from(options, app, &entry).unwrap();
         let symbols =
             fs::read_to_string(product.bundle.parent().unwrap().join("symbols.txt")).unwrap();
-        for token in ["SceneAudioView", "OBJC_CLASS_$_AVPlayer", "ExactAppFiles"] {
-            assert_eq!(symbols.contains(token), selected, "{app}: {token}");
+        let index = exact_apple_tool::selection::SymbolIndex::parse(&symbols).unwrap();
+        for name in ["SceneAudioView", "AVPlayer", "ExactAppFiles"] {
+            assert_eq!(index.has_root(name), selected, "{app}: {name}");
         }
         let reports = app == "audio-restored";
         for token in ["reportAudio", "AudioPlayerC4seek"] {
             assert_eq!(symbols.contains(token), reports, "{app}: {token}");
         }
-        assert!(!symbols.contains("SceneVideoView"));
+        assert!(!index.has_root("SceneVideoView"));
     }
 }
 
@@ -275,6 +276,8 @@ fn only_audible_players_continue_and_a_system_pause_survives_foregrounding() {
         video_seeked: false,
         video_policy: true,
         part: false,
+        video_start: false,
+        poster: false,
         audio_part: true,
         picture: false,
         background: true,
@@ -284,6 +287,7 @@ fn only_audible_players_continue_and_a_system_pause_survives_foregrounding() {
     .swift();
     let files = include_str!("../../../image-pipeline/ExactAppFiles.swift");
     let audio = player(Some("playback"));
+    let resolution = include_str!("../../../video/VideoResolution.swift");
     let video = include_str!("../../../video/VideoView.swift")
         .split_once("extension SessionView {")
         .unwrap()
@@ -292,7 +296,7 @@ fn only_audible_players_continue_and_a_system_pause_survives_foregrounding() {
     let clip = include_bytes!("../../../../host/macos/tests/mail/clip.mp4");
     let probe =
         include_str!("../BackgroundPlayback.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
-    let host = format!("{policy}{files}\n{audio}\n{video}\n{controls}")
+    let host = format!("{policy}{files}\n{audio}\n{resolution}\n{video}\n{controls}")
         .replace(".setActive(true)", ".recordActivation()")
         .replace("MPNowPlayingInfoCenter.default()", "checkedCenter()")
         .replace(".removeTarget(self)", ".unregister(self)");

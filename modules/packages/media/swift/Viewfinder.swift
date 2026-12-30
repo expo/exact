@@ -1,5 +1,5 @@
 @preconcurrency import AVFoundation
-import ExactAppModules
+@_spi(Camera) import ExactAppModules
 import UIKit
 
 import struct ExactModules.CallContext
@@ -37,7 +37,11 @@ final class PhotoProvider: PhotoBase {
 
   func takePhoto(context call: CallContext, args: ExactMedia_TakePhotoArgs) async throws -> String {
     guard !Task.isCancelled, call.foreground, let active else { throw unavailable }
-    return try await active.capture()
+    let id = try await active.capture()
+    #if EXACT_CAMERA_SHOTS
+      try context.registerShot(active, for: call)
+    #endif
+    return id
   }
 }
 
@@ -220,6 +224,40 @@ private final class Finder: ExactMedia_Viewfinder {
     return id
   }
 }
+
+#if EXACT_CAMERA_SHOTS
+  extension Finder: ExactShotSource {
+    func shot(_ id: String) async throws -> CGImage? {
+      guard let photo, photo.id == id, let frames = owner?.frames,
+        let image = photo.image.cgImage
+      else { return nil }
+      if photo.image.imageOrientation == .up && max(image.width, image.height) <= 4096 {
+        return image
+      }
+      let turn: CGImagePropertyOrientation =
+        switch photo.image.imageOrientation {
+        case .leftMirrored: .leftMirrored
+        case .right: .right
+        case .rightMirrored: .rightMirrored
+        case .left: .left
+        case .downMirrored: .downMirrored
+        case .down: .down
+        case .upMirrored: .upMirrored
+        default: .up
+        }
+      return try await withCheckedThrowingContinuation { reply in
+        frames.queue.async {
+          let source = CIImage(cgImage: image).oriented(turn)
+          let scale = min(1, 4096 / max(source.extent.width, source.extent.height))
+          let output = source.transformed(by: .init(scaleX: scale, y: scale))
+          guard let result = frames.context.createCGImage(output, from: output.extent)
+          else { return reply.resume(throwing: CocoaError(.fileReadCorruptFile)) }
+          reply.resume(returning: result)
+        }
+      }
+    }
+  }
+#endif
 
 /// The camera queue creates the renderer on the first shot and reuses it across retakes.
 private final class FrameQueue: @unchecked Sendable {

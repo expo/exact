@@ -1,0 +1,27 @@
+check = "cargo test -p exact-slab && cargo test -p exact-library-session && cargo test -p exact-js-value golden_tests && cargo test -p exact-js-api direct && cargo test -p exact-app && cargo test -p exact-library-build direct && cargo test -p exact-js-ts-build direct && cargo test -p exact-js-ibex --lib --features direct capsec_direct::tests && cargo test -p exact-cli --lib all_hosts_accept_direct_functions_in_check && cargo test -p exact-static-web --lib direct_tests::"
+gate = false
+package = "exact-js-ibex"
+paths = [
+    "app-library/slab",
+    "app-library/web/direct.mjs",
+    "js/api/src/direct.rs",
+    "js/api/src/grants.rs",
+    "js/ibex-compile/src/lib.rs",
+    "js/ts-build/src/direct.rs",
+    "js/ibex/src/capsec_direct.rs",
+    "js/ibex/src/capsec_direct_tests.rs",
+    "js/value/src/slab.rs",
+    "app-library/abi/src/lib.rs",
+    "app-library/sdk/src/slab.rs",
+    "app-library/sdk/src/slab_tests.rs",
+    "app-library/build/src/direct.rs",
+    "app-library/session/src/lib.rs",
+    "app-library/session/src/tables.rs",
+    "android/hybrid/src/app_library.rs",
+    "web/src/app_data_code.rs",
+    "web/src/app_data_code_tests.rs",
+    "web/src/app_data_direct_tests.rs",
+]
+reason = "Direct functions (`exact:app`) and shared IBSL v1 tables (`exact:table`) share one `#![no_std]` table crate (`exact-slab`) pinned by golden bytes across all consumers, pass typed rows with zero copy, enforce lifetimes at compile time, validate headers in O(1), catch panics and non-zero returns, check SHA-256 type digests at build and open, and route Contract flat-record lists straight into `EXACT_CALL` table views (LLP 1279 D1, D4)."
+builds = "One command builds and tests each package in turn, and some tests compile a small app.rs in a temporary folder."
+exclusive = ["build-directory"]

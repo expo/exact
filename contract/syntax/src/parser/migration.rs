@@ -19,7 +19,7 @@ pub(crate) fn shorten_optional_types(src: String) -> String {
 }
 
 impl<'src> Parser<'src> {
-    pub(super) fn new(tokens: Vec<Token>) -> Self {
+    pub(super) fn new(tokens: Vec<Token<'src>>) -> Self {
         Self {
             source: "",
             lines: Vec::new(),
@@ -52,10 +52,11 @@ impl<'src> Parser<'src> {
             opt_seq: 0,
             cst: None,
             stop_before_strict_eq: false,
+            namespaces: BTreeMap::new(),
         }
     }
 
-    pub(super) fn for_file(tokens: Vec<Token>, source: &'src str) -> Self {
+    pub(super) fn for_file(tokens: Vec<Token<'src>>, source: &'src str) -> Self {
         Self {
             source,
             ..Self::new(tokens)
@@ -231,7 +232,7 @@ pub(crate) fn parsed_with_edits_mode(
 
 /// The end of one already-parsed attribute value, including closing delimiters.
 /// Migration uses the expression grammar so following positionals remain on the node.
-pub(crate) fn attribute_value_end(tokens: &[Token], start: usize) -> R<Span> {
+pub(crate) fn attribute_value_end(tokens: &[Token<'_>], start: usize) -> R<Span> {
     let mut p = Parser::new(tokens.to_vec());
     p.pos = start + 2;
     p.attr_value()?;

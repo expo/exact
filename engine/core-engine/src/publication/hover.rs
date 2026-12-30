@@ -10,9 +10,9 @@ use exact_scene::{motion::hover_flag as flag, HoverFeedback};
 type Ink = ([u32; 2], u32);
 
 /// `currentcolor` where no text colour is set.
-#[cfg(exact_no_scene_colours)]
+#[cfg(any(target_os = "ios", exact_no_scene_colours))]
 const CANVAS_TEXT: Ink = ([0x0000_00ff, 0xffff_ffff], 0);
-#[cfg(not(exact_no_scene_colours))]
+#[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
 const CANVAS_TEXT: Ink = ([0; 2], exact_scene::ColourRole::CanvasText as u32);
 
 /// A light and dark pair, or a role, with `own` as the element's text colour.
@@ -21,6 +21,25 @@ fn resolve(colour: Colour, own: Ink) -> Ink {
         Colour::Pair(pair) => (pair, 0),
         Colour::Role(role) => ([0; 2], role.into()),
         Colour::Current => own,
+    }
+}
+
+fn own_ink(row: &TextNode) -> Ink {
+    row.layout
+        .filter(|l| l.text.colour())
+        .map_or(CANVAS_TEXT, |l| {
+            let role = if l.text.role_ink() { l.color } else { 0 };
+            (l.text.ink(l.color, l.dark), role)
+        })
+}
+
+#[cfg(all(exact_focus_look, target_os = "ios"))]
+pub(super) fn outline_ink(row: &TextNode, colour: Colour) -> [u32; 2] {
+    let (pair, role) = resolve(colour, own_ink(row));
+    if role == 0 {
+        pair
+    } else {
+        CANVAS_TEXT.0
     }
 }
 
@@ -175,11 +194,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             out.flags |= flag::HAS_SCALE;
             (out.scale_x, out.scale_y) = (x, y);
         }
-        let own = row.layout.filter(|l| l.text.colour());
-        let own = own.map_or(CANVAS_TEXT, |l| {
-            let role = if l.text.role_ink() { l.color } else { 0 };
-            (l.text.ink(l.color, l.dark), role)
-        });
+        let own = own_ink(row);
         if let Some(background) = look.background {
             let ([light, dark], role) = resolve(background, own);
             out.flags |= flag::HAS_BG;

@@ -12,6 +12,7 @@ use exact_layout::{
     AlignItems, FlexDirection, FlexWrap, LayoutRefusal, LayoutUnit, LeafMetrics, MeasureLeaf,
     NodeKey, Question, SolverFactory, SolverFrame,
 };
+use exact_layout_block::CheckedButton;
 use std::rc::Rc;
 
 fn pixel(value: &str) -> bool {
@@ -380,15 +381,13 @@ pub(super) fn validate_box_sizing_edits(
 }
 
 pub(super) fn frame(
-    buttons: &BTreeMap<NodeKey, bool>,
+    buttons: &BTreeSet<NodeKey>,
     question: &Question,
     factory: SolverFactory,
 ) -> Option<Result<Box<dyn SolverFrame>, LayoutRefusal>> {
     let node = question.node;
-    let fits = *buttons.get(&node)?;
-    Some(Ok(Box::new(exact_layout_block::ButtonFrame::new(
-        &question.kind,
-        fits,
-        move |kind| factory(node, kind),
-    ))))
+    let frame = buttons
+        .contains(&node)
+        .then(|| factory(node, &question.kind))?;
+    Some(frame.map(|frame| CheckedButton::around(frame, false)))
 }

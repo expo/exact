@@ -39,7 +39,7 @@ impl Parser<'_> {
             ..span
         };
         let part = format!("{state}::{name}");
-        let refusal = match name.as_str() {
+        let refusal = match name.as_ref() {
             _ if !state.is_empty() && !(matches!(state, ":hover" | ":active") && name == "slider-thumb") => Some(format!("`{part}` is unsupported. A range thumb accepts :hover::slider-thumb and :active::slider-thumb.")),
             name if crate::grammar_table::PART_PSEUDOS.contains(&name) => None,
             "before" | "after" => Some(format!(

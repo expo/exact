@@ -1,29 +1,57 @@
-// Paint the ranges an app computed for a field's text (LLP 1114.007). A browser without
-// `createValueRange` or custom highlights shows the plain text.
-function syncDecorations(n,row){
-  if(!n.createValueRange/*fonts{*//*}else{*/||!globalThis.CSS?.highlights/*}fonts*/)return;
-  if(!n._decorated)for(const kind of ['input','compositionend','focusout'])
+/*labels{*/// A label can contain several Markdown runs. Visit the text nodes in order once per layer.
+function textRanges(node){
+  const walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT);
+  let part=walker.nextNode(),base=0;
+  function point(index){
+    while(index>base+part.length){
+      base+=part.length;
+      part=walker.nextNode();
+    }
+    return [part,index-base];
+  }
+  return (from,to)=>{
+    const range=document.createRange();
+    range.setStart(...point(from));
+    range.setEnd(...point(to));
+    return range;
+  };
+}
+// Keep the original ranges. A field range can be opaque and a DOM range can lose its wrapper.
+const paintedRanges=new Map();
+/*}else{*//*}labels*/function syncDecorations(n,row){
+  const field=n.value!==undefined;
+  if(field&&!n.createValueRange/*fonts{*//*}else{*/||!globalThis.CSS?.highlights/*}fonts*/)return;
+  if(field&&!n._decorated)for(const kind of ['input','compositionend','focusout'])
     // The field's own handler runs first, and it can write the text back.
     n.addEventListener(kind,()=>syncDecorations(n,n._decorated));
   n._decorated=row;
 /*fonts{*/  // A composition moves the ranges with the text that it changes.
   if(row.fonts&&n._styled?.follow()||!globalThis.CSS?.highlights)return;
-/*}else{*//*}fonts*/  for(const [name,marks] of CSS.highlights)if(name.startsWith('exact-'))
+/*}else{*//*}fonts*//*labels{*/  for(const [mark,[owner,highlight]] of paintedRanges)if(owner===n||!owner.isConnected){
+    highlight.delete(mark);
+    paintedRanges.delete(mark);
+  }
+/*}else{*/  for(const [name,marks] of CSS.highlights)if(name.startsWith('exact-'))
     for(const mark of marks)if(/*fonts{*/
       // WebKit can return a fresh Range wrapper without `field`.
       !(mark.field??=mark.startContainer?.parentElement?.closest('[data-exact-fonts]'))||
       /*}else{*//*}fonts*/mark.field===n||!mark.field.isConnected)marks.delete(mark);
-/*fonts{*/  const layers=decorationLayers(n,row),length=n.value.length;
+/*}labels*/
+/*fonts{*/  const layers=decorationLayers(n,row),length=(n.value??n.textContent).length;
   if(!layers)return;
-/*}else{*//*layers*//*}fonts*/  for(const [layer,marks] of Object.entries(layers))for(let i=0,j;i<length;i=j){
-    for(j=i+1;j<length&&marks[j]===marks[i];)j++;
-    if(!marks[i])continue;
-    const name='exact-'+marks[i],mark=n.createValueRange(i,j);
-    mark.field=n;
-    if(!CSS.highlights.has(name))CSS.highlights.set(name,new Highlight());
-    const highlight=CSS.highlights.get(name).add(mark);
-    // A line takes the colour of the text below it.
-    if(layer>'c')highlight.priority=1;
+/*}else{*//*layers*//*}fonts*/  for(const [layer,marks] of Object.entries(layers)){
+/*labels{*/    const range=field?null:textRanges(n);
+/*}else{*//*}labels*/    for(let i=0,j;i<length;i=j){
+      for(j=i+1;j<length&&marks[j]===marks[i];)j++;
+      if(!marks[i])continue;
+      const name='exact-'+marks[i],mark=/*labels{*/range?range(i,j):/*}else{*//*}labels*/n.createValueRange(i,j);
+      if(!CSS.highlights.has(name))CSS.highlights.set(name,new Highlight());
+      const highlight=CSS.highlights.get(name).add(mark);
+/*labels{*/      paintedRanges.set(mark,[n,highlight]);
+/*}else{*/      mark.field=n;
+/*}labels*/      // A line takes the colour of the text below it.
+      if(layer>'c')highlight.priority=1;
+    }
   }
 }
 /*fonts{*/function decorationLayers(n,row){

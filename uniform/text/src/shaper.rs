@@ -3,9 +3,10 @@ use exact_layout::{
     FeatureSetId, FontId, FontMetrics, FontStyle, Glyph, Lang, Segmentation, ShapeRequest,
     ShapedRun, Shaper, ShaperCapabilities,
 };
+use exact_text_tables::{GraphemeBreakClass, grapheme_break_class, is_mn_or_mc};
 use harfrust::{
-    BufferFlags, Direction, Feature, Language, ShapeOptions, ShapePlan, ShaperData, ShaperInstance,
-    Tag, UnicodeBuffer, script,
+    BufferFlags, Direction, Feature, GlyphInfo, Language, ShapeOptions, ShapePlan, ShaperData,
+    ShaperInstance, Tag, UnicodeBuffer, script,
 };
 use skrifa::{
     FontRef, MetadataProvider,
@@ -237,7 +238,8 @@ impl Shaper for BundledShaper {
             .map(|(_, language, _)| language.clone());
 
         let mut buffer = std::mem::take(&mut self.buffer);
-        for (at, ch) in req.paragraph[req.target.clone()].char_indices() {
+        let text = &req.paragraph[req.target.clone()];
+        for (at, ch) in text.char_indices() {
             buffer.add(ch, (req.target.start + at) as u32);
         }
         buffer.set_direction(direction);
@@ -282,11 +284,28 @@ impl Shaper for BundledShaper {
                 y_offset: px(position.y_offset),
                 cluster: info.cluster,
             });
+        // One a cluster, in the order of the text.
+        let mut order: Vec<_> = infos.iter().collect();
+        if rtl {
+            order.reverse();
+        }
+        // A mark changes glyphs elsewhere in the run where a letter has none of its own, or where it
+        // begins a right-to-left run. The flags do not show it (harfrust's ot_shape_normalize.rs).
+        // With a platform, these fonts get only the letters they have.
+        let is_mark =
+            |ch| is_mn_or_mc(ch) || grapheme_break_class(ch) == GraphemeBreakClass::Extend;
+        let lacks = |ch| !is_shared(ch) && !file.has(ch);
+        let unsure = rtl && text.starts_with(is_mark)
+            || self.platform.is_none() && text.contains(is_mark) && text.contains(lacks);
+        let flags = |of: fn(&GlyphInfo) -> bool| {
+            let clusters = order.chunk_by(|a, b| a.cluster == b.cluster);
+            (!unsure).then(|| clusters.map(|c| c.iter().any(|info| of(info))).collect())
+        };
         let run = ShapedRun {
             glyphs: glyphs.collect(),
             font,
-            unsafe_to_break: Some(infos.iter().map(|info| info.unsafe_to_break()).collect()),
-            unsafe_to_concat: Some(infos.iter().map(|info| info.unsafe_to_concat()).collect()),
+            unsafe_to_break: flags(GlyphInfo::unsafe_to_break),
+            unsafe_to_concat: flags(GlyphInfo::unsafe_to_concat),
         };
         self.buffer = shaped.clear();
         run

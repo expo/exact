@@ -2,17 +2,15 @@
 
 use crate::Shape;
 use exact_plan::Value;
+use exact_slab::{get32, get64};
+pub use exact_slab::{
+    FLAG_ASCII_ONLY, FLAG_HAS_NULL_MASK, FLAG_STR_OFFS_UTF16, SLAB_DIR_ENTRY_BYTES,
+    SLAB_HEADER_BYTES, SLAB_MAGIC, SLAB_VERSION,
+};
 use std::collections::HashSet;
 use std::rc::Rc;
-
-pub const SLAB_MAGIC: u32 = u32::from_le_bytes(*b"IBSL");
-pub const SLAB_VERSION: u32 = 1;
-pub const SLAB_HEADER_BYTES: usize = 64;
-pub const SLAB_DIR_ENTRY_BYTES: usize = 24;
 pub use SLAB_DIR_ENTRY_BYTES as DIR_ENTRY_BYTES;
-pub const FLAG_ASCII_ONLY: u32 = 1;
-pub const FLAG_STR_OFFS_UTF16: u32 = 2;
-pub const FLAG_HAS_NULL_MASK: u32 = 4;
+
 pub const JS_MAX_SAFE_INT: i64 = (1 << 53) - 1;
 pub const JS_MIN_SAFE_INT: i64 = -JS_MAX_SAFE_INT;
 
@@ -35,15 +33,6 @@ pub enum ColumnKind {
 impl ColumnKind {
     #[allow(non_upper_case_globals)]
     pub const Number: Self = Self::F64;
-
-    fn dimensions(self) -> (usize, usize) {
-        match self {
-            Self::F64 | Self::I64 => (8, 8),
-            Self::U32 | Self::Bool => (4, 4),
-            Self::String => (4, 8),
-            Self::Unit => (1, 0),
-        }
-    }
 
     fn from_shape(shape: &Shape) -> Option<Self> {
         match shape.without_default() {
@@ -116,26 +105,34 @@ impl SlabLayout {
             }
             null_mask |= u64::from(*nullable) << index;
         }
-        let mut cursor = if null_mask == 0 { 0 } else { 8 };
+        let (_, row_stride, laid) =
+            exact_slab::layout_columns(fields.iter().map(|(_, kind, null)| {
+                (
+                    exact_slab::ColKind::from_tag(*kind as u8).expect("valid ColumnKind"),
+                    *null,
+                )
+            }));
         let columns: Vec<_> = fields
             .into_iter()
-            .map(|(name, kind, nullable)| {
-                let (alignment, bytes) = kind.dimensions();
-                cursor = align(cursor, alignment);
-                let byte_offset = if bytes == 0 { 0 } else { cursor };
-                cursor += bytes;
-                SlabColumn {
-                    name,
-                    kind,
-                    byte_offset,
-                    nullable,
-                }
+            .zip(laid)
+            .map(|((name, kind, nullable), col)| SlabColumn {
+                name,
+                kind,
+                byte_offset: col.offset,
+                nullable,
             })
             .collect();
         Ok(Self {
-            schema_hash: schema_id.unwrap_or_else(|| compute_schema_id(&columns)),
+            schema_hash: schema_id.unwrap_or_else(|| {
+                exact_slab::compute_schema_id(
+                    columns.len(),
+                    columns
+                        .iter()
+                        .map(|c| (c.name.as_str(), c.kind as u8, c.nullable)),
+                )
+            }),
             columns,
-            row_stride: align(cursor, 8).max(8),
+            row_stride,
             null_mask,
         })
     }
@@ -171,21 +168,6 @@ impl SlabLayout {
             0
         }
     }
-}
-
-fn compute_schema_id(columns: &[SlabColumn]) -> u64 {
-    let bytes = (columns.len() as u32)
-        .to_le_bytes()
-        .into_iter()
-        .chain(columns.iter().flat_map(|column| {
-            [column.kind as u8, u8::from(column.nullable)]
-                .into_iter()
-                .chain((column.name.len() as u32).to_le_bytes())
-                .chain(column.name.bytes())
-        }));
-    bytes.fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
-    })
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -681,10 +663,6 @@ pub fn decode_rows(bytes: &[u8], layout: &SlabLayout) -> Result<Vec<Value>, Stri
     SlabView::open(bytes, layout)?.decode_all()
 }
 
-fn align(value: usize, alignment: usize) -> usize {
-    (value + alignment - 1) & !(alignment - 1)
-}
-
 fn as_u32(value: usize) -> Result<u32, String> {
     u32::try_from(value).map_err(|_| "TypedSlab section exceeds u32".into())
 }
@@ -696,18 +674,56 @@ fn end_of(start: usize, count: usize, stride: usize) -> Result<usize, String> {
         .ok_or_else(|| "TypedSlab section size overflow".into())
 }
 
-fn get32(bytes: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
-}
-
-fn get64(bytes: &[u8], at: usize) -> u64 {
-    u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
-}
-
 fn put32(bytes: &mut [u8], at: usize, value: u32) {
     bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
 }
 
 fn put64(bytes: &mut [u8], at: usize, value: u64) {
     bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+}
+
+#[cfg(test)]
+mod golden_tests {
+    use super::*;
+
+    #[test]
+    fn encodes_same_golden_bytes_as_exact_slab() {
+        let layout = SlabLayout::from_fields(
+            None,
+            vec![
+                ("price".into(), ColumnKind::F64, false),
+                ("active".into(), ColumnKind::Bool, false),
+                ("name".into(), ColumnKind::String, false),
+            ],
+        )
+        .unwrap();
+        let rows = vec![
+            Value::record(vec![
+                Value::Number(12.5),
+                Value::Bool(true),
+                Value::str("hi"),
+            ]),
+            Value::record(vec![
+                Value::Number(4.0),
+                Value::Bool(false),
+                Value::str("ok"),
+            ]),
+        ];
+        let meta = [
+            RowMeta {
+                key_hash: 0,
+                row_rev: 1,
+                flags: 0,
+            },
+            RowMeta {
+                key_hash: 0,
+                row_rev: 1,
+                flags: 0,
+            },
+        ];
+        let js_val_bytes =
+            encode_rows_with_meta(&rows, Some(&meta), 1, &layout, StringOffsetUnit::Utf8Bytes)
+                .unwrap();
+        assert_eq!(js_val_bytes.as_slice(), &exact_slab::GOLDEN_ORDER_BYTES);
+    }
 }

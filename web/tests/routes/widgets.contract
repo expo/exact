@@ -28,6 +28,8 @@ component App:
       button "Before" testId="before"
       row role="toolbar" aria-label="Format":
         button "Bold" disabled=locked press=lock testId="bold"
+        if locked:
+          button "Unlock" testId="unlock"
         if italic:
           button "Italic" press=cut testId="italic"
         button "Skip" disabled=true testId="skip"

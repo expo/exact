@@ -110,7 +110,7 @@ impl ResourceTable {
     pub fn unchanged(&self) -> ResourceChanges {
         ResourceChanges {
             generation: self.generation,
-            entries: BTreeMap::new(),
+            entries: FastMap::default(),
             #[cfg(debug_assertions)]
             visited: std::cell::Cell::new(0),
             #[cfg(debug_assertions)]
@@ -172,7 +172,7 @@ impl ResourceTable {
 #[derive(Debug)]
 pub struct ResourceChanges {
     pub(super) generation: u32,
-    pub(super) entries: BTreeMap<(u32, u32), Option<Live>>,
+    pub(super) entries: FastMap<(u32, u32), Option<Live>>,
     #[cfg(debug_assertions)]
     pub(super) visited: std::cell::Cell<u64>,
     #[cfg(debug_assertions)]
@@ -254,16 +254,20 @@ impl TableView<'_> {
         }
         self.visit();
         let key = (kind as u32, h.index);
-        self.changes
-            .entries
-            .get(&key)
-            .map_or_else(|| self.base.live.get(&key), Option::as_ref)
-            .ok_or_else(|| {
-                format!(
-                    "unknown {kind:?} handle {}; fix: create it before use",
-                    h.index
-                )
-            })
+        let live = if self.changes.entries.is_empty() {
+            self.base.live.get(&key)
+        } else {
+            self.changes
+                .entries
+                .get(&key)
+                .map_or_else(|| self.base.live.get(&key), Option::as_ref)
+        };
+        live.ok_or_else(|| {
+            format!(
+                "unknown {kind:?} handle {}; fix: create it before use",
+                h.index
+            )
+        })
     }
     pub(crate) fn add<K>(&mut self, kind: Kind, h: &Handle<K>, value: Live) -> Result<(), String> {
         if h.generation != self.generation {

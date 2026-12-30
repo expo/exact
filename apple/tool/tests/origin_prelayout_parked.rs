@@ -4,7 +4,9 @@
 //! compiles the real `apple/swift/OriginStartup.swift` verbatim for `iphonesimulator`
 //! and exercises parked-ready arrival before positive layout, unpark mount without
 //! double-pumping `exact_origin_pump` or resizing to `0x0`, mount-time resize-refusal
-//! cleanup, and `sceneDidDisconnect` cleanup of a parked session.
+//! cleanup, and `sceneDidDisconnect` cleanup of a parked session. The returning
+//! scene runs the collection's quick actions and restoration through the view's
+//! opening code, recording each request to present a revision (LLP 1212.000 D4).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -38,10 +40,17 @@ let ExactOriginLater = ExactOriginRetry(raw: 1)
 let ExactOriginBusy = ExactOriginRetry(raw: 2)
 
 func measureStyledText() {}
+func exact_origin_modules_take() {}
+func exact_origin_modules_live() {}
+func exact_origin_modules_issuer() {}
+func exact_origin_modules_publish() {}
+func exact_origin_modules_reply() {}
+func exact_origin_modules_retire() {}
 func attachRangeReader(_: SessionView, _: UnsafeMutableRawPointer) {}
 
 @MainActor
 final class StubState {
+  var refuseRoot = false
   var beginCalls = 0
   var pumpCalls = 0
   var dropCalls = 0
@@ -62,6 +71,7 @@ final class StubState {
   var sessionViewsCreated = 0
 
   func reset() {
+    refuseRoot = false
     beginCalls = 0
     pumpCalls = 0
     dropCalls = 0
@@ -119,8 +129,24 @@ final class SessionView: UIView {
     }
     return stub.resizeShouldSucceed
   }
-  func open(_ url: String, launching: Bool) { stub.openedURLs.append(url) }
-  func take() {}
+  OPEN_SESSION
+  var restored: NSUserActivity?
+  var frames: [NSUserActivity?] = []
+  var firstFont: Float?
+  func take() {
+    if frames.isEmpty { firstFont = font }
+    frames.append(restored)
+  }
+  func restoreWindowActivity(_ record: NSUserActivity) -> Bool {
+    guard record.activityType == "saved" else { return false }
+    restored = record
+    take()
+    return true
+  }
+  func exportWindowRestorationActivity() -> NSUserActivity? { current }
+  let current = NSUserActivity(activityType: "current")
+  var failure: String?
+  func refuse(_ error: String) { failure = error }
   func sessionError() -> String { "resize refused by stub" }
   func dispose() {
     stub.disposedHosts += 1
@@ -174,7 +200,10 @@ func exact_origin_drop(_ start: OpaquePointer) {
   }
 }
 @MainActor
-func exact_origin_retry(_ start: OpaquePointer) -> ExactOriginRetry { ExactOriginNever }
+func exact_origin_retry(_ start: OpaquePointer) -> ExactOriginRetry {
+  stub.savedSignal?(stub.savedContext, stub.savedAttempt)
+  return ExactOriginBusy
+}
 @MainActor
 func exact_origin_message(_ start: OpaquePointer) -> UnsafePointer<CChar> {
   UnsafePointer(("refused" as NSString).utf8String!)
@@ -248,7 +277,7 @@ func runScenarioA_ParkThenMount() {
   drainMainQueue()
 
   check(stub.pumpCalls == 2, "expected pump on wake, got \(stub.pumpCalls)")
-  check(stub.witnesses == ["ready"], "expected single ready witness, got \(stub.witnesses)")
+  check(stub.witnesses == ["begin", "ready"], "expected single ready witness, got \(stub.witnesses)")
   check(vc.mounted == nil, "MUST NOT mount while layout is 0x0")
   check(stub.sessionViewsCreated == 0, "MUST NOT create SessionView while parked")
   check(stub.resizeCalls.isEmpty, "MUST NOT resize to 0x0 while parked")
@@ -267,7 +296,7 @@ func runScenarioA_ParkThenMount() {
     "expected safe-area resize \(expectedArea.size), got \(stub.resizeCalls[0])"
   )
   check(stub.openedURLs == ["exact3:///"], "expected launch open url, got \(stub.openedURLs)")
-  check(stub.witnesses == ["ready", "mounted"], "expected single ready then mounted, got \(stub.witnesses)")
+  check(stub.witnesses == ["begin", "ready", "mounted"], "expected single ready then mounted, got \(stub.witnesses)")
   check(stub.freeCalls.isEmpty, "mounted session must not be freed")
   _ = window
 }
@@ -334,9 +363,198 @@ func refusedSitesReleaseTheSessionAndDelivery() {
   stub.refuseSites = true
   let window = makeHostWindow(for: vc, size: CGSize(width: 390, height: 844))
   defer { window.isHidden = true }
-  check(stub.witnesses == ["ready", "refused"], "expected refusal before mount")
+  check(stub.witnesses == ["begin", "ready", "refused"], "expected refusal before mount")
   check(stub.freeCalls == [session] && stub.dropCalls == 1, "release the session and start once")
   check(!stub.deliveryAttached, "site refusal left delivery attached")
+}
+
+@MainActor func openAppSession(
+  _: SessionView, _: UnsafeMutableRawPointer, _ url: String, launching: Bool
+) -> Bool {
+  stub.openedURLs.append(url)
+  return !stub.refuseRoot
+}
+func exact_session_open(_: UnsafeMutableRawPointer, _: UnsafePointer<UInt8>, _: Int) -> Bool { false }
+func pumpAppTransport(_: SessionView) {}
+func pumpIbexCarrier(_: SessionView) -> Bool { false }
+
+typealias IconScreen = OriginStartup
+func holdIconRow(_: IconScreen, _: UIApplicationShortcutItem) {}
+func pressIconRow(_: IconScreen, _: UIApplicationShortcutItem) -> Bool { false }
+
+// UIKit constructs the session and connection options. Lend their Objective-C getters.
+@objcMembers final class Connection: NSObject {
+  var delegate: UISceneDelegate?
+  var stateRestorationActivity = NSUserActivity(activityType: "saved")
+  var userActivities = Set<NSUserActivity>()
+  @objc(URLContexts) var urlContexts = Set<UIOpenURLContext>()
+  var shortcutItem: UIApplicationShortcutItem?
+}
+@MainActor final class AppDelegate: NSObject {
+  var pendingSession: SessionView?
+  func openPending(_ view: SessionView) -> SessionView? {
+    if stub.refuseRoot { view.dispose(); return nil }
+    pendingSession = view
+    return view
+  }
+  func takeLaunchURL() -> String? { nil }
+}
+@MainActor final class UIApplication {
+  static let shared = UIApplication()
+  var delegate: Any? = AppDelegate()
+}
+
+@MainActor
+func returningCollection() {
+  enum Launch: CaseIterable { case restore, corrupt, link, shortcut }
+  for launch in Launch.allCases {
+    stub.reset()
+    let vc = OriginStartup()
+    let connection = Connection()
+    if launch == .corrupt {
+      connection.stateRestorationActivity = NSUserActivity(activityType: "corrupt")
+    }
+    if launch == .link {
+      let link = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
+      link.webpageURL = URL(string: "https://example.org/item")
+      connection.userActivities.insert(link)
+    }
+    let scene = unsafeBitCast(NSObject(), to: UIWindowScene.self)
+    connectOriginRecord(
+      vc, unsafeBitCast(connection, to: UISceneSession.self),
+      unsafeBitCast(connection, to: UIScene.ConnectionOptions.self))
+    let record = connection.stateRestorationActivity
+    let expected = launch == .link ? nil : record
+    check(vc.stateRestorationActivity(for: scene) === expected, "activity before mount: \(launch)")
+    if launch == .shortcut {
+      let item = UIApplicationShortcutItem(
+        type: "exact.button", localizedTitle: "New",
+        localizedSubtitle: nil, icon: nil, userInfo: ["button": "New" as NSString])
+      var accepted = false
+      vc.windowScene(scene, performActionFor: item) { accepted = $0 }
+      check(accepted, "shortcut refused")
+      check(vc.stateRestorationActivity(for: scene) == nil, "shortcut left the old activity pending")
+    }
+    stub.nextStatus = ExactOriginReady
+    stub.nextSession = UnsafeMutableRawPointer(bitPattern: 0x1234)
+    let window = makeHostWindow(for: vc, size: CGSize(width: 390, height: 844))
+    defer { window.isHidden = true }
+    let host = vc.mounted!
+    let saved = launch == .restore ? record : nil
+    check(host.restored === saved, "wrong record after \(launch)")
+    check(vc.stateRestorationActivity(for: scene) === host.current, "still saving old activity")
+    check(host.frames.count == 1 && host.frames[0] === saved, "wrong first frame after \(launch)")
+  }
+}
+
+@MainActor func adoptPendingSession(_ app: AppDelegate, _ area: CGRect, font: Float) -> SessionView? {
+  app.pendingSession?.font = font
+  defer { app.pendingSession = nil }
+  return app.pendingSession
+}
+func finishWindowlessTurn(_: SessionView) {}
+func adoptLaunchedModules(_: OriginStartup, _: SessionView) {}
+
+@MainActor func collectionCalls() {
+  let app = AppDelegate()
+  UIApplication.shared.delegate = app
+  let scene = unsafeBitCast(NSObject(), to: UIScene.self)
+  stub.reset()
+  stub.nextStatus = ExactOriginRefused
+  var failures = 0
+  check(!openCollection(app) { failures += 1 }, "synchronous refusal accepted")
+  check(failures == 0, "synchronous refusal also called the asynchronous handler")
+  drainMainQueue()
+  check(stub.beginCalls == 1, "busy opening retried after failure")
+  let foreground = connectingOrigin(OriginStartup())
+  foreground.window = UIWindow()
+  foreground.begin()
+  check(!openCollection(app) {}, "push queued behind a refused foreground open")
+  foreground.sceneDidDisconnect(scene)
+
+  stub.reset()
+  stub.nextStatus = ExactOriginReady
+  stub.nextSession = UnsafeMutableRawPointer(bitPattern: 0x4321)
+  let parked = connectingOrigin(OriginStartup())
+  parked.window = UIWindow()
+  parked.begin(viewport: (UIScreen.main.bounds.size, 17))
+  check(openCollection(app) { check(false, "parked call failed") }, "parked call refused")
+  check(app.pendingSession != nil, "connected scene held a call until layout")
+  parked.sceneDidDisconnect(scene)
+  check(app.pendingSession != nil, "parked call still waiting for layout after disconnect")
+  let returning = UIWindow(frame: UIScreen.main.bounds)
+  parked.window = returning
+  returning.rootViewController = parked
+  returning.isHidden = false
+  returning.layoutIfNeeded()
+  parked.sceneDidDisconnect(scene)
+
+  stub.reset()
+  failures = 0
+  check(openCollection(app) { failures += 1 }, "waiting call refused")
+  let opening = connectingOrigin(OriginStartup())
+  let visible = UIWindow(frame: UIScreen.main.bounds)
+  opening.window = visible
+  visible.rootViewController = opening
+  visible.isHidden = false
+  visible.layoutIfNeeded()
+  stub.refuseRoot = true
+  stub.nextStatus = ExactOriginReady
+  stub.nextSession = UnsafeMutableRawPointer(bitPattern: 0x9876)
+  stub.savedSignal?(stub.savedContext, stub.savedAttempt)
+  drainMainQueue()
+  check(failures == 1, "root refusal after layout failed the call \(failures) times")
+  opening.sceneDidDisconnect(scene)
+  visible.isHidden = true
+
+  for shortcut in [true, false] {
+    stub.reset()
+    stub.nextStatus = ExactOriginReady
+    stub.nextSession = UnsafeMutableRawPointer(bitPattern: 0x1234)
+    var failed = false
+    check(openCollection(app) { failed = true }, "synchronous ready refused")
+    let host = app.pendingSession!
+    host.font = 42
+    let vc = connectingOrigin(OriginStartup())
+    vc.window = UIWindow()
+    vc.sceneDidDisconnect(scene)
+    check(!failed && app.pendingSession === host, "lost the ready call before layout")
+    check(connectingOrigin(OriginStartup()) === vc, "lost the writer on reconnect")
+    let connection = Connection()
+    if shortcut {
+      connection.shortcutItem = UIApplicationShortcutItem(
+        type: "exact.url", localizedTitle: "Inbox", localizedSubtitle: nil, icon: nil,
+        userInfo: ["url": "exact3:///inbox" as NSString])
+    }
+    let options = unsafeBitCast(connection, to: UIScene.ConnectionOptions.self)
+    let delegate = OriginStartup()
+    connection.delegate = delegate
+    let session = unsafeBitCast(connection, to: UISceneSession.self)
+    delegate.scene(unsafeBitCast(connection, to: UIScene.self), willConnectTo: session, options: options)
+    connectOriginRecord(vc, session, options)
+    connectShortcut(vc, options)
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    vc.window = window
+    window.rootViewController = vc
+    window.isHidden = false
+    window.layoutIfNeeded()
+    check(app.pendingSession == nil && vc.mounted === host, "window missed the call session")
+    check(stub.witnesses == ["begin", "ready", "mounted"], "missing adoption witness")
+    check(stub.openedURLs == (shortcut ? ["exact3:///inbox"] : []), "wrong opening shortcut")
+    check(host.restored === (shortcut ? nil : connection.stateRestorationActivity), "lost record")
+    check(host.firstFont == vc.bodyFont, "first frame used the detached font")
+    check(host.frames.count == 1 && stub.beginCalls == 1, "reopened at adoption")
+    let owner = connection.delegate as! OriginStartup
+    check(owner.stateRestorationActivity(for: scene) === host.current, "delegate lost restoration")
+    let item = UIApplicationShortcutItem(
+      type: "exact.url", localizedTitle: "Chat", localizedSubtitle: nil, icon: nil,
+      userInfo: ["url": "exact3:///chat" as NSString])
+    owner.windowScene(unsafeBitCast(scene, to: UIWindowScene.self), performActionFor: item) {
+      check($0, "delegate refused shortcut")
+    }
+    check(stub.openedURLs.last == "exact3:///chat", "delegate lost shortcut")
+    vc.sceneDidDisconnect(scene)
+  }
 }
 
 @main
@@ -347,6 +565,8 @@ struct OriginPrelayoutTests {
     runScenarioB_DisconnectWhileParkedFreesSession()
     runScenarioC_ResizeRefusalOnUnparkDisposesHost()
     refusedSitesReleaseTheSessionAndDelivery()
+    returningCollection()
+    collectionCalls()
     print("ORIGIN_PRELAYOUT_PARKED_TESTS_PASSED")
   }
 }
@@ -357,7 +577,11 @@ fn compile_simulator_binary(dir: &Path, origin_startup_source: &str) -> PathBuf 
     let harness_path = dir.join("Harness.swift");
     let bin_path = dir.join("origin_prelayout_sim");
     fs::write(&origin_path, origin_startup_source).expect("write OriginStartup.swift");
-    fs::write(&harness_path, HARNESS_SWIFT).expect("write Harness.swift");
+    let applier = include_str!("../../swift/Applier.swift");
+    let open = &applier[applier.find("  func open(_ location:").unwrap()
+        ..applier.find("  func refuse(_ message:").unwrap()];
+    fs::write(&harness_path, HARNESS_SWIFT.replace("  OPEN_SESSION", open))
+        .expect("write Harness.swift");
 
     let sdk_out = Command::new("xcrun")
         .args(["--sdk", "iphonesimulator", "--show-sdk-path"])
@@ -387,9 +611,12 @@ fn compile_simulator_binary(dir: &Path, origin_startup_source: &str) -> PathBuf 
             arch,
             origin_path.to_str().unwrap(),
             harness_path.to_str().unwrap(),
-            "-o",
-            bin_path.to_str().unwrap(),
         ])
+        .arg(repo_root().join("apple/intents/CollectionSession.swift"))
+        .arg(repo_root().join("apple/restoration/OriginRecord.swift"))
+        .arg(repo_root().join("apple/quick-actions/Collection.swift"))
+        .arg("-o")
+        .arg(&bin_path)
         .output()
         .expect("compile origin_prelayout_sim");
     assert!(

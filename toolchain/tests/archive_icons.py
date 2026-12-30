@@ -108,10 +108,17 @@ class ArchiveIcons:
     def test_watch_app_takes_the_store_identity(self):
         path = self.root / "Watch/Shop.app/Info.plist"
         path.parent.mkdir(parents=True)
-        path.write_bytes(plistlib.dumps({"CFBundleIdentifier": "built", "WKApplication": True}))
-        worker.identify_watch(self.root, dict(name="Shop", id="dev.exact.shop", version="1.2", build="3"))
-        self.assertEqual(plistlib.loads(path.read_bytes()), {
-            "CFBundleIdentifier": "dev.exact.shop.watchkitapp",
-            "WKCompanionAppBundleIdentifier": "dev.exact.shop", "WKApplication": True,
-            "CFBundleName": "Shop", "CFBundleDisplayName": "Shop",
-            "CFBundleShortVersionString": "1.2", "CFBundleVersion": "3"})
+        meta = dict(name="Shop", id="dev.exact.shop", version="1.2", build="3")
+        for suffix in ["watchkitapp", "watch"]:
+            path.write_bytes(plistlib.dumps({"CFBundleIdentifier": "dev.example.test." + suffix,
+                "WKCompanionAppBundleIdentifier": "dev.example.test", "WKApplication": True}))
+            worker.identify_watch(self.root, meta)
+            self.assertEqual(plistlib.loads(path.read_bytes()), {
+                "CFBundleIdentifier": "dev.exact.shop." + suffix,
+                "WKCompanionAppBundleIdentifier": "dev.exact.shop", "WKApplication": True,
+                "CFBundleName": "Shop", "CFBundleDisplayName": "Shop",
+                "CFBundleShortVersionString": "1.2", "CFBundleVersion": "3"})
+        path.write_bytes(plistlib.dumps({"CFBundleIdentifier": "dev.example.testing.watch",
+            "WKCompanionAppBundleIdentifier": "dev.example.test"}))
+        with self.assertRaisesRegex(ValueError, "companion"):
+            worker.identify_watch(self.root, meta)

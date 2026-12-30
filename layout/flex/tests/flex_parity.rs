@@ -650,7 +650,7 @@ fn centered_static_position(margin: [LengthValue; 4]) -> LayoutPoint {
         .children
         .get(0)
         .unwrap();
-    let [top, right, bottom, left] = resolve_lengths(margin, [None; 4], &CalcTable::default())
+    let [top, _, _, left] = resolve_lengths(margin, [None; 4], &CalcTable::default())
         .unwrap()
         .map(Option::unwrap_or_default);
 

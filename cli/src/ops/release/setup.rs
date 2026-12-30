@@ -3,7 +3,7 @@ use super::*;
 
 pub(super) const WINDOWS_IOS: &str = "Run the iOS build on macOS with Xcode. EXACT_REMOTE_IOS_HOST identifies a planned host only. This CLI cannot start a remote job.";
 
-pub(super) fn detect_host_env(target: ReleasePlatform) -> HostEnvironment {
+pub(in crate::ops) fn detect_host_env(target: ReleasePlatform) -> HostEnvironment {
     let has_xcode = cfg!(target_os = "macos")
         && xcode_sdk(target).is_some_and(|sdk| has_sdk(&developer_dir::selected().0, sdk.platform));
     let has_android_sdk = target == ReleasePlatform::Android
@@ -86,6 +86,7 @@ pub(super) fn host_unavailable(refusal: Refusal) -> Outcome {
 }
 
 /// `exact setup [--check]`: verifies developer host triple and Web/iOS/Android build readiness.
+/// In an app's folder it also names what the app's Android build needs.
 pub fn setup(request: &Request) -> Outcome {
     let host = current_target();
     let mut targets = serde_json::Map::new();
@@ -98,7 +99,8 @@ pub fn setup(request: &Request) -> Outcome {
         ("windows", ReleasePlatform::Windows),
         ("android", ReleasePlatform::Android),
     ] {
-        let readiness = plan_host(platform, None, None)
+        let android = platform == ReleasePlatform::Android && !cfg!(windows);
+        let readiness = plan_host(platform, None, android.then_some(&request.cwd))
             .map_err(|e| e.reason)
             .and_then(|mode| {
                 if platform == ReleasePlatform::Linux {

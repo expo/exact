@@ -1,0 +1,37 @@
+use signInWithGoogle, SignInCredential from "@exact/sign-in"
+
+type Challenge = { nonce: string }
+type Session = { accountId: string }
+
+source issue() -> Challenge:
+  url "https://example.org/nonce"
+
+source exchange(identityToken: string) -> Session:
+  url "https://example.org/session"
+  method "POST"
+  body json
+
+component App:
+  state account = ""
+  resource challenge = issue() as shape Challenge else empty()
+  mutation google as shape SignInCredential then submit
+    on failed(e):
+      refresh challenge
+  mutation session as shape Session then finish
+    on failed(e):
+      refresh challenge
+  derive busy = pending(google) || pending(session)
+  derive code = failure(google)?.code ?? ""
+  derive problem = failed(session) ? "The server refused the sign-in." : code == "AccountUnavailable" ? "Add a Google account to this device, then try again." : code == "" || code == "Cancelled" ? "" : "Could not sign in. Try again."
+  action start:
+    send google = signInWithGoogle(nonce=challenge.nonce)
+  action submit:
+    send session = exchange(match google { case some(g) => g.identityToken, case none => "" })
+    google = none
+  action finish:
+    account = match session { case some(s) => s.accountId, case none => "" }
+  view:
+    column:
+      button "Continue with Google" press=start disabled=(busy || pending(challenge) || challenge.nonce == "") testId="google"
+      text problem role="status" testId="problem"
+      text account testId="account"

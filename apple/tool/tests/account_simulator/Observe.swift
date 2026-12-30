@@ -6,6 +6,7 @@ import XCTest
 /// `ACCOUNT_SCRIPT` its steps, separated by `;`:
 ///
 /// - `activate` brings the app, already launched, to the front, and `launch` launches it cold;
+/// - `open <url>` opens a link and `terminate` ends the app;
 /// - `wait <label>` waits for an element with that label, and `gone <label>` for its absence;
 /// - `away` waits until the app has left the front, where it may not answer the other steps;
 /// - `tap <label>` taps the button with that label, and `type <label>=<text>` types into the
@@ -15,7 +16,7 @@ import XCTest
 ///   fails unless it asks;
 /// - `see <name>` prints every label the app shows at once, as `ACCOUNT SEEN <name> <json>`;
 /// - `ink <name>` prints the colour at the top of the screen, a quarter of the way across, in
-///   that form;
+///   that form. `ink <name>=<button>` samples the fill of a button;
 /// - `frames <name>=<label>` reads the app's labels again and again once the step before (such as
 ///   `app.launch()`, which returns when the app is idle) has returned, printing each set that
 ///   differs from the last as `ACCOUNT FRAME <name> <json>`, until a set showing `<label>` has
@@ -39,6 +40,8 @@ final class Observe: XCTestCase {
       switch verb {
       case "activate": app.activate()
       case "launch": app.launch()
+      case "open": app.open(try XCTUnwrap(URL(string: rest)))
+      case "terminate": app.terminate()
       case "wait": done = Observe.labelled(app, rest).waitForExistence(timeout: Observe.bound)
       case "gone": done = Observe.vanished(Observe.labelled(app, rest))
       case "away": done = Observe.left(app)
@@ -69,11 +72,23 @@ final class Observe: XCTestCase {
         // https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession
         let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Continue"]
         let asked = prompt.waitForExistence(timeout: 20)
-        if asked { prompt.tap() }
-        print("ACCOUNT PROMPT \(asked ? "continued" : "absent")")
-        done = asked || rest != "required"
+        if asked {
+          // SpringBoard can expose Continue before the alert accepts a tap.
+          prompt.tap()
+          if !prompt.waitForNonExistence(timeout: 3) { prompt.tap() }
+          done = prompt.waitForNonExistence(timeout: Observe.bound)
+        } else {
+          done = rest != "required"
+        }
+        if done { print("ACCOUNT PROMPT \(asked ? "continued" : "absent")") }
       case "see": print("ACCOUNT SEEN \(rest) \(Observe.json(Observe.labels(app)))")
-      case "ink": print("ACCOUNT SEEN \(rest) \(Observe.json([Observe.edge()]))")
+      case "ink":
+        let (name, button) = Observe.split(rest, at: "=")
+        let image =
+          button.isEmpty
+          ? XCUIScreen.main.screenshot().image : app.buttons[button].firstMatch.screenshot().image
+        let colour = Observe.ink(image, y: button.isEmpty ? 0 : image.size.height / 2)
+        print("ACCOUNT SEEN \(name) \(Observe.json([colour]))")
       case "frames":
         let (name, label) = Observe.split(rest, at: "=")
         done = Observe.frames(app, name, until: label)
@@ -152,14 +167,12 @@ final class Observe: XCTestCase {
     return false
   }
 
-  /// The colour at the top of the screen, a quarter of the way across, where no hardware is.
-  static func edge() -> String {
-    let image = XCUIScreen.main.screenshot().image
+  static func ink(_ image: UIImage, y: CGFloat) -> String {
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     let size = CGSize(width: 1, height: 1)
     let pixel = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-      image.draw(at: CGPoint(x: -image.size.width / 4, y: 0))
+      image.draw(at: CGPoint(x: -image.size.width / 4, y: -y))
     }
     var bytes = [UInt8](repeating: 0, count: 4)
     let space = CGColorSpace(name: CGColorSpace.sRGB)!

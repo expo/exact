@@ -66,6 +66,9 @@ mod pieces {
                 "gpu",
                 "game",
                 "uniform/checks",
+                // These link a GPU executor and are members of the workspace `uniform/checks`.
+                "uniform/linux",
+                "uniform/windows",
                 "canvas-painter/checks",
                 "js/test262",
             ];

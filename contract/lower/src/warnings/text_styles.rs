@@ -8,6 +8,7 @@ pub(crate) type TextStyles = std::collections::BTreeMap<(Span, u32, String), Opt
 #[derive(Clone, PartialEq)]
 pub(crate) struct TextStyle {
     pub(crate) native: Option<bool>,
+    pub(crate) implicit_heading: bool,
     pub(crate) font: Option<Attr>,
     pub(crate) layout: Vec<Attr>,
     /// The lowered parent includes list cards and swipe scrollers absent from the source.
@@ -19,6 +20,7 @@ impl crate::Lowerer<'_> {
         &mut self,
         tag: &str,
         native: Option<bool>,
+        implicit_heading: bool,
         expanded: &[Attr],
         span: Span,
         instance: u32,
@@ -26,6 +28,7 @@ impl crate::Lowerer<'_> {
         if let Some(styles) = &mut self.text_styles {
             let mut style = TextStyle {
                 native,
+                implicit_heading,
                 parent_horizontal_flex: self.parent_horizontal_flex,
                 font: expanded
                     .iter()

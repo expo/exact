@@ -84,6 +84,12 @@
         ],
         "ios": [
           "swift/AppIcon.swift"
+        ],
+        "macos": [
+          "swift/FixedIcon.swift"
+        ],
+        "web": [
+          "web/app-icon.mjs"
         ]
       },
       "grants": [],
@@ -92,11 +98,7 @@
   },
   "streams": {},
   "targetRefusals": {
-    "linux": "Use @exact/app-icon on iOS or Android. On this host, the app keeps its own icon.",
-    "macos": "Use @exact/app-icon on iOS or Android. On this host, the app keeps its own icon.",
-    "tvos": "Use @exact/app-icon on iOS or Android. On this host, the app keeps its own icon.",
-    "web": "Use @exact/app-icon on iOS or Android. On this host, the app keeps its own icon.",
-    "windows": "Use @exact/app-icon on iOS or Android. On this host, the app keeps its own icon."
+    "tvos": "Use @exact/app-icon on iOS or Android. On this host, the app keeps its own icon."
   },
   "version": "0.1.0",
   "views": {}

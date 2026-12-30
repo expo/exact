@@ -15,13 +15,19 @@ final class GripTouch: UITouch {
     super.init()
   }
 
+  override var view: UIView? { grip }
+
   override func location(in view: UIView?) -> CGPoint {
     grip.convert(CGPoint(x: 22, y: 22), to: view)
   }
 }
 
 @MainActor final class GestureSessionHost {
-  @MainActor struct State { var contact = ReorderContact() }
+  struct Grip { let list: UInt32, view: UIView }
+  @MainActor struct State {
+    var contact = ReorderContact()
+    var grips: [UInt32: Grip] = [:]
+  }
   var reorder = State()
   var raw: GestureSessionHost? { self }
   var sessionView: SessionView?
@@ -52,11 +58,13 @@ struct ExactSceneReorder { let flags, role: UInt32 }
 enum SceneTable { case reorder }
 struct TileSnapshot {
   func row(_ id: UInt32, _: SceneTable) -> ExactSceneReorder? {
-    ExactSceneReorder(flags: id == 10 ? 4 : 0, role: id == 11 ? 1 : 0)
+    ExactSceneReorder(flags: [10: 4, 12: 8, 13: 24][id] ?? 0, role: id == 11 ? 1 : 0)
   }
 }
 
 final class SessionView: UIView {
+  var hasStrip = false
+  func reorderStrips() -> Bool { hasStrip }
   let snapshot: TileSnapshot? = TileSnapshot()
   var views: [UInt32: UIView] = [:]
   let modals = ModalChain()
@@ -89,13 +97,21 @@ func reorderCredit(_ host: SessionView, _ id: UInt32) -> UIEdgeInsets {
       precondition(CGRect(x: g[0], y: g[1], width: g[2], height: g[3]) == rect)
       let session = GestureSessionHost()
       session.sessionView = host
-      let grip = ExactReorderRecognizer(handleNode: 42, host: session)
-      row.addGestureRecognizer(grip)
+      let touches = ReorderTouches(list: 1, host: session)
+      list.addGestureRecognizer(touches)
       let touch = GripTouch(row)
-      grip.touchesBegan([touch], with: UIEvent())
+      let receives = { touches.gestureRecognizer(touches, shouldReceive: touch) }
+      precondition(!receives(), "a touch beside every grip lifted a row")
+      row.tag = 42
+      session.reorder.grips = [42: .init(list: 7, view: row)]
+      precondition(!receives(), "an outer list took the grip of an inner one")
+      session.reorder.grips = [42: .init(list: 1, view: row)]
+      precondition(receives(), "the list missed its grip")
+      touches.touchesBegan([touch], with: UIEvent())
       precondition(
         session.location == touch.location(in: surface), "touch outside the lift’s space")
-      row.removeGestureRecognizer(grip)
+      precondition(!receives(), "a second finger joined the drag")
+      list.removeGestureRecognizer(touches)
     }
     check(host)
     let sheet = UIView(frame: CGRect(x: 16, y: 96, width: 358, height: 744))
@@ -201,7 +217,27 @@ func reorderCredit(_ host: SessionView, _ id: UInt32) -> UIEdgeInsets {
     precondition(tileAction(host, 1, 1) == nil)
   }
 
+  @MainActor static func checkStrip() {
+    let host = SessionView(frame: CGRect(x: 0, y: 0, width: 180, height: 200))
+    host.clipsToBounds = true
+    let list = UIScrollView(frame: CGRect(x: -24, y: 20, width: 220, height: 72))
+    host.addSubview(list)
+    list.contentInsetAdjustmentBehavior = .never
+    list.contentInset = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 12)
+    list.contentSize = CGSize(width: 404, height: 72)
+    list.contentOffset.x = 30
+    host.views = [12: list, 13: list]
+    precondition(host.reorderAxis(12) == .vertical)
+    host.hasStrip = true
+    var g = [Double](repeating: 0, count: 9)
+    precondition(host.measureReorder(12, &g))
+    precondition(g == [0, 20, 180, 72, 40, 206, 404, 20, 14], "rightward strip \(g)")
+    precondition(host.measureReorder(13, &g))
+    precondition(g == [0, 20, 180, 72, 166, 206, 404, 20, 4], "leftward strip \(g)")
+  }
+
   @MainActor static func main() {
+    checkStrip()
     checkGrid()
     checkPresentation()
     let root = SessionView(frame: CGRect(x: 0, y: 0, width: 390, height: 840))
@@ -242,7 +278,8 @@ func reorderCredit(_ host: SessionView, _ id: UInt32) -> UIEdgeInsets {
     precondition(g[7] == row.convert(row.bounds, to: root).minX && g[0] == g[7] + 44)
     for covered in [false, true] {
       let host = GestureSessionHost()
-      let grip = ExactReorderRecognizer(handleNode: 42, host: host)
+      let grip = ReorderTouches(list: 1, host: host)
+      grip.handleNode = 42
       grip.activeTouch = UITouch()
       precondition(host.reorder.contact.pointer(for: grip, begin: true) != nil)
       var sampled = false

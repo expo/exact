@@ -5,7 +5,7 @@
 //! scale, friction, restitution), so a reader that exchanged their meanings
 //! moves the bodies otherwise, which the placement digests show even where
 //! the saved bytes cannot.
-use crate::common::*;
+use super::common::*;
 use exact_game_data::Hasher;
 
 pub(crate) const TICKS: usize = 120;
@@ -171,7 +171,7 @@ fn record_scene() {
 
 /// Both the live scene and its saved boundary produce every pinned tick.
 pub(crate) fn check_scene(current: Option<(usize, &str)>) {
-    let mut fixture = parse(crate::SCENE);
+    let mut fixture = parse(super::SCENE);
     if let Some((first, observations)) = current {
         assert_eq!(
             first_divergence(&fixture, scene_boundary(), None),
@@ -189,12 +189,12 @@ pub(crate) fn check_scene(current: Option<(usize, &str)>) {
 /// and the reverse, reads the same bytes and moves the bodies otherwise.
 #[test]
 fn a_reader_exchanging_two_dampings_is_refused() {
-    let mut fixture = parse(crate::SCENE);
-    if let Some(text) = crate::CURRENT {
+    let mut fixture = parse(super::SCENE);
+    if let Some(text) = super::CURRENT {
         fixture.ticks = parse(text).ticks;
     }
     assert_eq!(first_divergence(&fixture, scene_boundary(), None), None);
-    let found = first_divergence(&fixture, scene_boundary(), Some(crate::exchange_dampings));
+    let found = first_divergence(&fixture, scene_boundary(), Some(super::exchange_dampings));
     println!("exchanged dampings diverge at {found:?}");
     assert_eq!(found, Some((1, "loaded")));
 }

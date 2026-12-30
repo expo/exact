@@ -225,6 +225,7 @@ fn intersect_tracks_only_the_current_row_in_the_moving_clip() {
             "swiftc",
             "-parse-as-library",
             "-DCAPTURED_SHOWN",
+            "-DTYPOGRAPHY",
             "-target",
             &format!("{arch}-apple-ios17.0-simulator"),
             "-import-objc-header",
@@ -308,6 +309,16 @@ fn pages_at_the_start_leave_the_reader_on_their_row() -> Result<()> {
 }
 
 #[test]
+#[ignore = "drives the linked release app on the iOS simulator"]
+fn a_row_that_unfolds_near_the_top_stays_there() -> Result<()> {
+    let app = "unfolded-row";
+    let device = Simulator::named_for_automation(&format!("{app}-{}", std::process::id()))?;
+    let path = root().join("host/macos/tests/mail/unfolded-row.contract");
+    let source = include_str!("list/Unfolded.swift");
+    observe_fixture(&device, app, "testUnfolded", source, &path)
+}
+
+#[test]
 #[ignore = "drives the linked release app on an owned iPad simulator"]
 fn readable_rows_keep_their_text_to_the_guide_and_their_width_to_the_list() -> Result<()> {
     let (app, name) = ("readable", format!("li-readable-{}", std::process::id()));
@@ -329,6 +340,17 @@ fn observes(app: &str, test: &str, source: &str) -> Result<()> {
 }
 
 fn observes_on(device: &Simulator, app: &str, test: &str, source: &str) -> Result<()> {
+    let path = root().join(format!("apple/tool/tests/list/{app}.contract"));
+    observe_fixture(device, app, test, source, &path)
+}
+
+fn observe_fixture(
+    device: &Simulator,
+    app: &str,
+    test: &str,
+    source: &str,
+    path: &std::path::Path,
+) -> Result<()> {
     let product = build::build_app_core_from(
         Options {
             simulator: true,
@@ -336,9 +358,23 @@ fn observes_on(device: &Simulator, app: &str, test: &str, source: &str) -> Resul
             reference: false,
         },
         app,
-        &root().join(format!("apple/tool/tests/list/{app}.contract")),
+        path,
     )?;
     let source = source.replace("PRODUCT_IDENTIFIER", &product.identifier);
     device.install(&product)?;
     ui::run_xctest(device, test, &source)
+}
+
+#[test]
+#[ignore = "reads the measured keys in the release app on an iOS simulator"]
+fn visible_keys_follow_the_clip_and_collection() -> Result<()> {
+    let device =
+        Simulator::named_for_automation(&format!("li-visible-rest-{}", std::process::id()))?;
+    observe_fixture(
+        &device,
+        "visible",
+        "testVisibleKeys",
+        include_str!("list/VisibleKeys.swift"),
+        &root().join("apps/apple-list/visible.contract"),
+    )
 }

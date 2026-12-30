@@ -58,6 +58,27 @@ pub(crate) fn argv_with_exact(args: &[String]) -> Vec<String> {
         });
         redact_next = exact_op::private_argument(option);
     }
+    let grammar = crate::grammar();
+    let Some((_, op)) = operation(&grammar, &argv[1..]) else {
+        return argv;
+    };
+    let positional = op.args.iter().filter(|a| a.positional);
+    if positional
+        .clone()
+        .any(|a| exact_op::private_argument(a.name))
+    {
+        let (_, words, _, _) = scan(&grammar, &argv[1..], args);
+        let rest = &words[op.verb.split_whitespace().count()..];
+        let host = rest
+            .first()
+            .is_some_and(|&i| grammar.hosts.contains(&argv[i + 1].as_str()));
+        let skip = usize::from(host) + usize::from(op.target.is_some());
+        for (arg, &i) in positional.zip(rest.iter().skip(skip)) {
+            if exact_op::private_argument(arg.name) {
+                argv[i + 1] = "[redacted]".into();
+            }
+        }
+    }
     argv
 }
 
@@ -462,7 +483,7 @@ pub fn parse(
     let more = more.iter().map(|&at| args[at].clone()).collect();
     for spec in op.args.iter().filter(|a| a.positional) {
         if let Some(&at) = rest.split_off_first() {
-            values.push((at, at, spec, Some(args[at].as_str())));
+            values.push((at, at, spec, Some(raw[at].as_str())));
         }
     }
     if let (Some(&first), Some(&last)) = (rest.first(), rest.last()) {

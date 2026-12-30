@@ -1,5 +1,6 @@
 final class SessionView: UIView {
   var moves: [CGFloat] = []
+  var hoverEvents = 0
   var panEnds: [String] = []
   var shadows: [UInt32: [CALayer]] = [:]
   let identity: UInt64
@@ -46,7 +47,8 @@ final class SessionView: UIView {
 
   init(
     frame: CGRect, identity: UInt64, openAtCreation: Bool = true,
-    exactApp: UnsafeMutableRawPointer?, isPrimary: Bool, rooted: Bool
+    exactApp: UnsafeMutableRawPointer?, isPrimary: Bool, rooted: Bool,
+    screen: UIViewController? = nil
   ) {
     self.identity = identity
     super.init(frame: frame)
@@ -71,7 +73,10 @@ final class SessionView: UIView {
   func packedControlColour(_ light: UInt32, _ dark: UInt32) -> UIColor { packedColour(light, dark) }
   @discardableResult func nativeInput(
     _ target: NativeTarget, _ event: SceneNativeEvent, value: String = ""
-  ) -> Bool { true }
+  ) -> Bool {
+    if event == .hoverenter || event == .hoverleave { hoverEvents += 1 }
+    return true
+  }
 
   func open(_ location: String, launching: Bool = false) {
     guard !started else { return }
@@ -839,6 +844,124 @@ final class SessionView: UIView {
     let (rBtn, rField, rLink, rUnder, rHover, _, rRestored) = mountControls(
       in: routeContent, base: 10, s: s)
     window.layoutIfNeeded()
+
+    var look = ExactSceneHoverFeedback()
+    look.node = 11
+    look.flags = 7
+    look.opacity = 0.4
+    look.scale_x = 1
+    look.scale_y = 1
+    look.bg_light = 0x9ac6_ffff
+    look.bg_dark = 0x1122_33ff
+    s.effects[11]?.opacity = 1
+    applyNativeAppearance(11)
+    rBtn.overrideUserInterfaceStyle = .light
+    var base = ExactSceneTransform()
+    base.node = 11
+    base.scale = 0.5
+    base.scale_y = 0.5
+    s.transform = base
+    rBtn.transform = CGAffineTransform(scaleX: 0.5, y: 0.5)
+    s.hoverRow = look
+    updateHover(rBtn, s.node(11)!)
+    let key = "exact.hover.backgroundColor"
+    let sample = rBtn.gestureRecognizers?.first { $0 is SceneHover } as? SceneHover
+    sample?.entered = deliverHover(rBtn, entered: true)
+    let ground = rBtn.layer.animation(forKey: key) as? CABasicAnimation
+    check(hoverEvents == 0 && sample?.entered == true, "style without a handler")
+    check(
+      ground.map { $0.toValue as! CGColor } == packedColour(look.bg_light, look.bg_light).cgColor,
+      "missing hover colour")
+    func pose(_ layer: CALayer) -> Bool {
+      let scale = layer.animation(forKey: "exact.hover.transform") as? CABasicAnimation
+      let opacity = layer.animation(forKey: "exact.hover.opacity") as? CABasicAnimation
+      return (scale?.toValue as? NSValue)?.caTransform3DValue.m11 == 1
+        && opacity?.toValue as? Float == 0.4
+    }
+    check(pose(rBtn.layer), "hover did not replace resting scale")
+    s.hoverRow?.roles = 1
+    s.hoverRow?.bg_light = 0
+    updateHover(rBtn, s.node(11)!)
+    check(rBtn.layer.animation(forKey: key) == nil && pose(rBtn.layer), "role cleared the fill")
+    s.hoverRow = look
+    rBtn.overrideUserInterfaceStyle = .dark
+    style(11)
+    let dark = rBtn.layer.animation(forKey: key) as? CABasicAnimation
+    check(
+      dark.map { $0.toValue as! CGColor } == packedColour(look.bg_dark, look.bg_dark).cgColor,
+      "dark hover")
+    rBtn.overrideUserInterfaceStyle = .unspecified
+    s.inertNode = 11
+    applyNativeAppearance(11, gated: true)
+    check(rBtn.layer.animation(forKey: key) == nil, "inert hover")
+    s.inertNode = nil
+    let paint = CALayer()
+    paint.transform = rBtn.layer.transform
+    layers[11] = paint
+    updateHover(rBtn, s.node(11)!)
+    check(pose(paint), "hover missed sibling")
+    check(rBtn.layer.animation(forKey: key) == nil, "stale hover fill")
+    paint.removeAllAnimations()
+    rBtn.layer.addSublayer(paint)
+    updateHover(rBtn, s.node(11)!)
+    check(
+      paint.animation(forKey: key) != nil && rBtn.layer.animation(forKey: key) == nil
+        && paint.animation(forKey: "exact.hover.opacity") == nil
+        && paint.animation(forKey: "exact.hover.transform") == nil, "nested hover fill")
+    style(11)
+    check(paint.animation(forKey: key) == nil, "retired hover fill")
+    let shape = CAShapeLayer()
+    layers[11] = shape
+    updateHover(rBtn, s.node(11)!)
+    let shapeKey = "exact.hover.fillColor"
+    check(shape.animation(forKey: shapeKey) != nil, "missing hover on shape")
+    style(11)
+    check(shape.animation(forKey: shapeKey) == nil, "retired hover on shape")
+    hoverPress(self, rBtn, 13)
+    check(
+      rBtn.layer.animation(forKey: "exact.hover.transform") == nil
+        && rBtn.layer.animation(forKey: "exact.hover.opacity") == nil, "hover hid press pose")
+    check(rBtn.layer.animation(forKey: key) == nil, "hover hid press")
+    hoverPress(self, rBtn, 0)
+    check(pose(rBtn.layer) && rBtn.layer.animation(forKey: key) != nil, "release lost hover")
+    rBtn.transform = .identity
+    s.transform = nil
+    s.nodesMap[11]?.flags |= SceneFlag.disabled
+    updateHover(rBtn, s.node(11)!)
+    check(rBtn.layer.animation(forKey: key) == nil, "disabled hover colour")
+    s.nodesMap[11]?.flags &= ~SceneFlag.disabled
+    s.nodesMap[11]?.flags |= SceneFlag.nativeHover
+    deliverHover(rBtn, entered: false)
+    check(rBtn.layer.animation(forKey: key) == nil, "leave kept hover")
+    deliverHover(rBtn, entered: true)
+    check(hoverEvents == 2 && rBtn.layer.animation(forKey: key) != nil, "hover with a handler")
+    s.nodesMap[11]?.flags &= ~SceneFlag.nativeHover
+    if fault != "keep-hover" { resetRecycledHover(rBtn) }
+    check(rBtn.layer.animation(forKey: key) == nil, "recycled hover colour")
+    if #available(iOS 26, *), let box = views[16] {
+      look.node = 16
+      s.hoverRow = look
+      applyBoxEdges(box, 8)
+      let face = boxEdgeFace(box)
+      drawHover(self, box, true)
+      check(
+        face !== box && face.layer.animation(forKey: key) != nil
+          && box.layer.animation(forKey: key) == nil, "extended background")
+      drawHover(self, box, false)
+      check(face.layer.animation(forKey: key) == nil, "extended background on leave")
+      applyBoxEdges(box, 0)
+    }
+    look.node = 15
+    s.hoverRow = look
+    s.nodesMap[15]?.flags &= ~SceneFlag.nativeHover
+    applyNativeAppearance(15)
+    check(rHover.isUserInteractionEnabled, "hover-only text")
+    s.nodesMap[15]?.flags |= SceneFlag.nativeHover
+    applyNativeAppearance(15)
+    s.hoverRow = nil
+    s.effects[11]?.opacity = 0
+    applyNativeAppearance(11)
+    updateHover(rBtn, s.node(11)!)
 
     // A navigation controller can host a floating bar beside its page.
     // Publish the whole control group once, including the close button.

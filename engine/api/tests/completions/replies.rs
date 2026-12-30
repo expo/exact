@@ -112,6 +112,35 @@ fn called(value: u8) -> Reply {
     .to_bytes()))
 }
 
+/// The same app with a list as its answer, which a library can also give as a table.
+fn listing(session: u64) -> exact_core_engine::CoreEngine {
+    let source = SOURCE
+        .replace(
+            "read(id: number) -> Answer:",
+            "read(id: number) -> Answer[]:",
+        )
+        .replace(
+            "as shape Answer else empty()",
+            "as shape Answer[] else empty()",
+        )
+        .replace("${answer.value}", "${answer.length}");
+    calling(&source, session)
+}
+fn called_table(value: u8) -> Reply {
+    let mut plan = exact_plan::builder::PlanBuilder::new(0, 0);
+    let number = plan.primitive(exact_plan::TypeKind::Number);
+    let answer = plan.record("Answer", &[("value", number)]);
+    let list = plan.list(answer);
+    let layout = exact_slab::flat_list_layout(&plan.finish().unwrap(), list).unwrap();
+    let mut table = exact_slab::SlabWriter::new(&layout, 1).unwrap();
+    table.begin_row(0);
+    assert!(table.write_f64(0, layout.cols[0].offset, value as f64));
+    let (words, length) = table.finish_words();
+    let mut bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    bytes.truncate(length);
+    Reply::CalledTable(SharedBytes::new(bytes))
+}
+
 pub fn matrix() -> Vec<String> {
     let mut ran = vec![];
     for case in [
@@ -122,7 +151,10 @@ pub fn matrix() -> Vec<String> {
     ] {
         check(|s| interim(SOURCE, s), http, response, case, Seed::None).unwrap();
         check(|s| calling(SOURCE, s), app_calls, called, case, Seed::None).unwrap();
-        ran.push(format!("reply {case:?}: interim HTTP, interim app call"));
+        check(listing, app_calls, called_table, case, Seed::None).unwrap();
+        ran.push(format!(
+            "reply {case:?}: interim HTTP, interim app call, interim table"
+        ));
     }
     ran
 }
@@ -178,6 +210,7 @@ fn issuing<E: Inspect>(
 pub(super) fn issuing_exposes_work_and_never_runs_a_reply_inline() {
     issuing(interim(SOURCE, 7), http, response, Seed::None).unwrap();
     issuing(calling(SOURCE, 7), app_calls, called, Seed::None).unwrap();
+    issuing(listing(7), app_calls, called_table, Seed::None).unwrap();
     assert!(issuing(interim(SOURCE, 7), http, response, Seed::Inline).is_err());
     assert!(issuing(calling(SOURCE, 7), app_calls, called, Seed::Inline).is_err());
 }

@@ -1116,6 +1116,11 @@ fn element_at(file: &File, line: usize, col: usize) -> Option<Span> {
 }
 
 impl Edit {
+    /// The public name of the edited file.
+    pub(crate) fn name(&self) -> &str {
+        (self.sources.name_at(&self.path)).expect("an edited file is in the source graph")
+    }
+
     pub(crate) fn relative<'a>(&self, path: &'a Path) -> Option<&'a Path> {
         path.strip_prefix(self.entry.parent().unwrap()).ok()
     }

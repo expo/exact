@@ -24,14 +24,7 @@ impl Rows {
         for (k, n) in kept.nested.iter().enumerate() {
             // Each nested region turns with the writes under it alone, and one that neither a
             // write nor a change reaches stays as it is.
-            let writes: LocalWrites<Value> = writes
-                .iter()
-                .filter(|(addr, _)| {
-                    addr.strip_prefix(n.rows.path.as_str())
-                        .is_some_and(|t| t.starts_with(':'))
-                })
-                .map(|(addr, write)| (addr.clone(), write.clone()))
-                .collect();
+            let writes = n.writes(writes);
             if writes.is_empty() && !n.rows.reads_any(changed.iter()) {
                 continue;
             }

@@ -15,6 +15,73 @@ use std::{
 use exact_engine_carrier::contents;
 use exact_module_schema::local::linked;
 
+/// A save only wakes the next metadata scan. The timer still covers nested
+/// and external inputs, deletions, unavailable watches and dropped events.
+pub fn idle(_app: &Path) -> impl Fn(Duration) -> bool {
+    #[cfg(target_os = "linux")]
+    let events = {
+        use rustix::fs::inotify::{add_watch, init, CreateFlags, WatchFlags};
+        init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)
+            .and_then(|fd| {
+                // An editor can move or delete the old file before it writes the new
+                // one. A scan between the two would build without the source.
+                let mask = WatchFlags::CLOSE_WRITE | WatchFlags::MOVED_TO;
+                add_watch(&fd, _app, mask)?;
+                Ok(fd)
+            })
+            .ok()
+    };
+    move |delay: Duration| {
+        #[cfg(target_os = "linux")]
+        if let Some(fd) = &events {
+            if let Ok(saved) = wait_for_input(fd, delay) {
+                return saved;
+            }
+        }
+        std::thread::sleep(delay);
+        false
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn wait_for_input(fd: &rustix::fd::OwnedFd, delay: Duration) -> rustix::io::Result<bool> {
+    use rustix::event::{poll, PollFd, PollFlags};
+    use rustix::fs::inotify::Reader;
+    let start = std::time::Instant::now();
+    let mut descriptors = [PollFd::new(fd, PollFlags::IN)];
+    let mut buffer = [std::mem::MaybeUninit::uninit(); 4096];
+    let mut events = Reader::new(fd, &mut buffer);
+    let mut left = delay;
+    loop {
+        if poll(&mut descriptors, Some(&left.try_into().unwrap()))? == 0 {
+            return Ok(false);
+        }
+        // A log and a save can arrive in the same batch.
+        loop {
+            let event = events.next()?;
+            let saved = |name: &str| listed(name) && !name.ends_with('~');
+            if event
+                .file_name()
+                .is_none_or(|s| s.to_str().is_ok_and(saved))
+            {
+                return Ok(true);
+            }
+            if events.is_buffer_empty() {
+                break;
+            }
+        }
+        left = delay.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return Ok(false);
+        }
+    }
+}
+
+// A program can write to its log all the time. A log that the app reads is an import.
+fn listed(name: &str) -> bool {
+    !matches!(name, "target" | "node_modules") && !name.starts_with('.') && !name.ends_with(".log")
+}
+
 type Stamp = (u64, Option<SystemTime>, (u64, u64));
 
 /// Leave room for filesystems that round timestamps to two seconds.
@@ -35,10 +102,12 @@ pub enum SourceTarget {
     Web = 1,
     Macos = 2,
     Ios = 4,
+    Android = 8,
 }
 
 pub struct InputWatch {
     root: PathBuf,
+    data_dir: Option<PathBuf>,
     app_dirs: Option<Vec<(u64, u64)>>,
     surface_path: PathBuf,
     /// Each path stays until the last target that reads it retires it.
@@ -50,6 +119,7 @@ pub struct InputWatch {
     /// The last capture began before the build read any inputs.
     captured: SystemTime,
     fresh: Fresh,
+    changed: Option<BTreeSet<PathBuf>>,
 }
 
 /// The contents of the inputs up to [`FRESH_SIZE`] that changed shortly before a capture. A second
@@ -90,9 +160,10 @@ impl Snapshot {
         root: &Path,
         surface: &Path,
         imports: impl Iterator<Item = &'a PathBuf>,
+        data_dir: Option<&Path>,
     ) {
         self.files.clear();
-        walk(root, &mut self.files);
+        walk(root, &mut self.files, data_dir);
         // The walk follows no links, but `modules/<slug>` can be one to a shared module.
         for entry in fs::read_dir(root.join("modules"))
             .into_iter()
@@ -102,7 +173,7 @@ impl Snapshot {
             let (path, name) = (entry.path(), entry.file_name());
             let linked = || linked::module(root, name.to_str()?, None).ok();
             if path.is_symlink() && linked().is_some_and(|dir| dir.is_dir()) {
-                walk(&path, &mut self.files);
+                walk(&path, &mut self.files, data_dir);
             }
         }
         // Every build writes to stderr. To watch a file that receives it would build without end.
@@ -122,16 +193,22 @@ impl Snapshot {
 
 impl InputWatch {
     pub fn new(app: &Path) -> Self {
+        Self::excluding(app, None)
+    }
+
+    /// Skip the provider's data in the directory walk. Explicit imports stay watched.
+    pub fn excluding(app: &Path, data_dir: Option<&Path>) -> Self {
         let root = app.canonicalize().unwrap_or_else(|_| app.to_owned());
         let surface_path = root.join(contract::SURFACE_ARGUMENTS_FILE);
         let captured = SystemTime::now();
         let mut seen = Snapshot::default();
-        seen.capture_into(&root, &surface_path, std::iter::empty());
+        seen.capture_into(&root, &surface_path, std::iter::empty(), data_dir);
         let mut watch = Self {
             seen,
             scratch: Snapshot::default(),
             app_dirs: directory_ids(&root),
             root,
+            data_dir: data_dir.map(Path::to_owned),
             surface_path,
             readers: BTreeMap::new(),
             ts_imports: None,
@@ -141,6 +218,7 @@ impl InputWatch {
                 since: captured,
                 files: Vec::new(),
             },
+            changed: None,
         };
         watch.remember();
         watch
@@ -154,6 +232,47 @@ impl InputWatch {
             .chain(self.ts_imports.iter().flatten().map(|(path, _)| path))
             .chain(self.data.iter().flat_map(|data| data.seen.keys()))
             .chain([&self.surface_path])
+    }
+
+    /// The inputs that the running build has to look at again. `None` means all of them, because a
+    /// person asked for the build.
+    pub fn changed(&self) -> Option<&BTreeSet<PathBuf>> {
+        self.changed.as_ref()
+    }
+
+    /// The inputs that are not as the last build found them.
+    fn differing(&self) -> BTreeSet<PathBuf> {
+        fn between<T: PartialEq>(old: &[(PathBuf, T)], new: &[(PathBuf, T)]) -> Vec<PathBuf> {
+            let [old, new] = [old, new].map(|all| {
+                let all = all.iter().map(|(path, stamp)| (path, stamp));
+                all.collect::<BTreeMap<_, _>>()
+            });
+            let paths = old.keys().chain(new.keys());
+            let paths = paths.filter(|path| old.get(*path) != new.get(*path));
+            paths.map(|path| path.to_path_buf()).collect()
+        }
+        let (old, new) = (&self.seen, &self.scratch);
+        let mut paths: BTreeSet<_> = between(&old.files, &new.files).into_iter().collect();
+        paths.extend(between(&old.imports, &new.imports));
+        let typescript = self.ts_imports.iter().flatten();
+        let typescript = typescript.filter(|(path, stamp)| probe(path) != *stamp);
+        paths.extend(typescript.map(|(path, _)| path.clone()));
+        if let Some(data) = &self.data {
+            let now = data.read();
+            let all = data.seen.keys().chain(now.keys());
+            let all = all.filter(|path| data.seen.get(*path) != now.get(*path));
+            paths.extend(all.cloned());
+        }
+        let fresh = self.fresh.files.iter();
+        let fresh = fresh.filter(|(path, known)| digest(path) != *known);
+        paths.extend(fresh.map(|(path, _)| path.clone()));
+        if old.surface != new.surface {
+            paths.insert(self.surface_path.clone());
+        }
+        if old.has_locale_directory != new.has_locale_directory {
+            paths.insert(self.root.join("strings"));
+        }
+        paths
     }
 
     /// Keep the contents of each input whose stamp a later save could repeat.
@@ -189,7 +308,7 @@ impl InputWatch {
 
     /// Watch what `exact dev` builds for `host`. The web build reports the files that it read.
     pub fn opens(&mut self, host: Option<&str>) {
-        if matches!(host, Some("macos" | "ios")) {
+        if matches!(host, Some("macos" | "ios" | "android")) {
             self.watch_typescript();
             self.remember();
         }
@@ -303,8 +422,12 @@ impl InputWatch {
     pub fn rebuild(&mut self, mut manual: bool, mut build: impl FnMut(&mut Self)) {
         loop {
             self.captured = SystemTime::now();
-            self.scratch
-                .capture_into(&self.root, &self.surface_path, self.readers.keys());
+            self.scratch.capture_into(
+                &self.root,
+                &self.surface_path,
+                self.readers.keys(),
+                self.data_dir.as_deref(),
+            );
             if !manual
                 && self.scratch == self.seen
                 && self
@@ -319,6 +442,7 @@ impl InputWatch {
             {
                 return;
             }
+            self.changed = (!manual).then(|| self.differing());
             if self.ts_imports.is_some() {
                 self.watch_typescript();
             }
@@ -434,22 +558,19 @@ fn changed(_meta: &fs::Metadata) -> Option<SystemTime> {
     None
 }
 
-fn walk(dir: &Path, entries: &mut Vec<(PathBuf, Stamp)>) {
+fn walk(dir: &Path, entries: &mut Vec<(PathBuf, Stamp)>, data_dir: Option<&Path>) {
     let Ok(read) = fs::read_dir(dir) else { return };
     for entry in read.flatten() {
         let name = entry.file_name();
-        if !name
-            .to_str()
-            .is_some_and(|n| !matches!(n, "target" | "node_modules") && !n.starts_with('.'))
-            // A program can write to its log all the time. A log that the app reads is an import.
-            || name.to_string_lossy().ends_with(".log")
-        {
+        if !name.to_str().is_some_and(listed) {
             continue;
         }
         let Ok(meta) = entry.metadata() else { continue };
         let path = entry.path();
         if meta.is_dir() {
-            walk(&path, entries);
+            if data_dir != Some(path.as_path()) {
+                walk(&path, entries, data_dir);
+            }
         } else if meta.is_file() {
             let s = stamp(&path, meta, false);
             entries.push((path, s));

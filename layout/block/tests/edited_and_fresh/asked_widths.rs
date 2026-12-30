@@ -353,3 +353,161 @@ fn a_grid_reads_the_narrowest_content_of_an_item_with_a_keyword_limit() {
         }
     }
 }
+
+/// 0 window > 1 box, a text as wide as its one line, which its host was asked for alone. Each edit makes
+/// the width of the box depend on another width of the text, or on none, and back.
+#[test]
+fn an_edit_after_another_width_of_a_box_as_wide_as_its_one_line() {
+    use SizeKeyword::{FitContent, MaxContent, MinContent};
+    let widest = LengthValue::Keyword(MaxContent);
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    for page in [
+        style(Display::Block),
+        style(Display::Flex),
+        column,
+        grid(Display::Grid, 1),
+    ] {
+        let window = |width| BoxStyle {
+            size: [px(width), px(200.)],
+            position: Position::Relative,
+            ..page.clone()
+        };
+        for position in [Position::Absolute, Position::Static] {
+            let mut fitted = sized(widest, LengthValue::Auto);
+            (fitted.position, fitted.inset[1]) = (position, px(10.));
+            let changes: [fn(&mut BoxStyle); 9] = [
+                |s| s.size[0] = LengthValue::Auto,
+                |s| s.size[0] = LengthValue::Keyword(MinContent),
+                |s| s.size[0] = LengthValue::Keyword(FitContent),
+                |s| s.size[0] = px(90.),
+                |s| s.max_size[0] = LengthValue::Percent(0.5),
+                |s| s.max_size[0] = LengthValue::Keyword(MinContent),
+                |s| s.min_size[0] = px(130.),
+                |s| s.inset[3] = px(5.),
+                |s| s.display = Display::None,
+            ];
+            let mut edits = vec![];
+            for change in changes {
+                let mut other = fitted.clone();
+                change(&mut other);
+                for width in [100., 300.] {
+                    edits.extend([Edit::Style(1, other.clone()), Edit::Text(1, -2)]);
+                    edits.push(Edit::Style(0, window(width)));
+                    edits.extend([-5, -1].map(|n| Edit::Text(1, n)));
+                    edits.extend([Edit::Style(1, fitted.clone()), Edit::Text(1, -4)]);
+                }
+            }
+            assert_fresh(node(window(100.), vec![text(fitted, -3)]), &edits);
+        }
+    }
+}
+
+/// 0 grid > 1 to 4 texts, in a column as wide as its texts on one line and another. The first column was
+/// asked for those widths alone. Each edit makes it read the longest words, or gives it other texts.
+#[test]
+fn an_edit_after_another_size_of_a_column_as_wide_as_its_texts() {
+    use GridTrackSize::{Auto, Fr, MaxContent, MinContent};
+    let both = |min, max| GridTrackSize::MinMax(Box::new((min, max)));
+    let page = |first, width| {
+        let mut s = grid(Display::Grid, 2);
+        (s.grid.columns, s.size[0]) = ([first, Auto].into(), px(width));
+        s
+    };
+    let of = |change: fn(&mut BoxStyle)| {
+        let mut s = style(Display::Block);
+        change(&mut s);
+        s
+    };
+    let items = [
+        of(|s| s.grid_item.placement[0] = [GridLine::Auto, GridLine::Span(2)]),
+        of(|s| s.grid_item.placement[0] = [GridLine::Line(2), GridLine::Auto]),
+        of(|s| s.size[0] = LengthValue::Keyword(SizeKeyword::MinContent)),
+        of(|s| s.min_size[0] = LengthValue::Keyword(SizeKeyword::MinContent)),
+        of(|s| s.position = Position::Absolute),
+        of(|s| s.display = Display::None),
+    ];
+    let columns = [
+        MinContent,
+        Auto,
+        both(MinContent, MaxContent),
+        both(MaxContent, Fr(1.)),
+        both(GridTrackSize::Length(px(20.)), MaxContent),
+    ];
+    for width in [90., 400.] {
+        let words = |n| text(style(Display::Block), n);
+        let mut edits = vec![];
+        for item in items.clone() {
+            edits.extend([Edit::Style(1, item), Edit::Text(1, -5), Edit::Text(3, -1)]);
+            edits.extend([Edit::Style(1, style(Display::Block)), Edit::Text(1, -2)]);
+        }
+        for column in columns.clone() {
+            edits.extend([Edit::Style(0, page(column, width)), Edit::Text(1, -4)]);
+            edits.push(Edit::Style(0, page(MaxContent, 250.)));
+            edits.extend([Edit::Text(3, -6), Edit::Text(3, -2)]);
+        }
+        let texts = [-3, -1, -2, -4].map(words);
+        assert_fresh(node(page(MaxContent, width), texts.into()), &edits);
+    }
+}
+
+/// The first word is as wide as the lines after it, so their longest words are not known. They
+/// decide the width once that word is shorter, hidden or gone.
+#[test]
+fn an_edit_of_the_widest_word_shows_the_words_beside_it() {
+    let [_, short, long] = wrapping_columns::ONE_WORD;
+    let [_, lines] = wrapping_columns::UNBROKEN;
+    let [_, wider] = wrapping_columns::UNEVEN;
+    let words = |n| text(style(Display::Block), n);
+    let edits = [
+        Edit::Text(3, short),
+        Edit::Text(3, long),
+        Edit::Text(5, lines),
+        Edit::Style(3, style(Display::None)),
+        Edit::Style(3, style(Display::Block)),
+        Edit::Text(4, wider),
+        Edit::Text(4, lines),
+        Edit::Remove(3),
+    ];
+    for column in [column(), style(Display::Block)] {
+        let texts = [long, lines, wider].map(words);
+        let narrow = sized(px(20.), LengthValue::Auto);
+        let root = node(narrow, vec![row(vec![node(column, texts.into())])]);
+        assert_fresh(root, &edits);
+    }
+}
+
+/// Blocks as wide as their content follow the widest of the rows in them. A row stays as wide as the
+/// block while another is wider, so its own size does not tell what its content asks for.
+#[test]
+fn a_block_as_wide_as_its_content_follows_each_width_in_it() {
+    let (auto, tenth) = (LengthValue::Auto, LengthValue::Percent(0.1));
+    let inner = |width| sized(px(width), px(10.));
+    for (position, left) in [
+        (Position::Static, auto),
+        (Position::Relative, auto),
+        (Position::Relative, tenth),
+        (Position::Sticky, tenth),
+    ] {
+        for around in [flex(FlexDirection::Row), column()] {
+            let mut around = around;
+            around.align_items = AlignItems::Start;
+            let mut fitted = style(Display::Block);
+            (fitted.position, fitted.inset[3]) = (position, left);
+            let inside = [100., 60.].map(|width| row(vec![node(inner(width), vec![])]));
+            let fitted = node(fitted, inside.into());
+            let tree = node(around, vec![fitted, node(inner(20.), vec![])]);
+            let [wide, narrow] = [3, 5];
+            let edits = [
+                Edit::Style(narrow, inner(80.)),
+                Edit::Style(narrow, inner(140.)),
+                Edit::Style(wide, inner(120.)),
+                Edit::Style(narrow, inner(30.)),
+                Edit::Style(wide, inner(10.)),
+                Edit::Together([wide, narrow].map(|at| Edit::Style(at, inner(70.))).into()),
+            ];
+            assert_kept(&tree, &edits[..5]);
+            assert_fresh(tree, &edits);
+        }
+    }
+}

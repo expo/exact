@@ -73,6 +73,16 @@ final class ArtifactSheetTests: UIResponder, UIApplicationDelegate, UIWindowScen
 
   @MainActor static func failure(_ root: UIViewController) async -> String? {
     if let failure = await network(root) { return failure }
+    let bridge = bridge()
+    guard await wait({ root.presentedViewController == nil }) else { return "a sheet stays open" }
+    let closed = Server()
+    bridge.presentArtifactSheet(from: root, artifactId: "pictures", html: pictures(closed.ports[7]))
+    let sheet = root.presentedViewController?.view as? WKWebView
+    guard await wait({ sheet?.title?.isEmpty == false }) else { return "no pictures" }
+    guard sheet?.title == "png 1,svg 7" else { return sheet?.title }
+    bridge.dismissArtifactSheet()
+    guard await wait({ root.presentedViewController == nil }) else { return "a sheet stays open" }
+    guard closed.arrived().isEmpty else { return "SVG reached the server" }
     return await events(root)
   }
 

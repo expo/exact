@@ -2,13 +2,16 @@
 //! origin products share the input calls. Only archives with native events publish dialogs.
 use super::{account_origin::Account, origin_product};
 
+pub const LIST_TRANSITION: &str = include_str!("../../../transform/ListTransition.swift");
+
 pub const DIRECT_INPUTS: &str = r#"
 @inline(__always) func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snapshot) {}
 func postAppPress(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot) -> Bool {
   var t = target
   return exact_session_press(session, &t) && exact_session_run(session)
 }
-func postAppText(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ value: String, _ snapshot: Snapshot) -> Bool {
+@MainActor func postAppText(_ host: SessionView, _ target: ExactSceneTarget, _ value: String, _ snapshot: Snapshot) -> Bool {
+  guard let session = host.session else { return false }
   var t = target
   return Array(value.utf8).withUnsafeBufferPointer {
     exact_session_text(session, &t, $0.baseAddress, $0.count)
@@ -41,8 +44,8 @@ pub fn emit_dialog_ack(header: &mut String, swift: &mut String, prefix: &str) {
         r#"func acknowledgeAppRevision(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement) -> Bool {{
   var commands: [MacDialogCommand] = []
   let ok = withUnsafeMutablePointer(to: &commands) {{ buf in
-    {prefix}acknowledge_dialogs(session, &ack, buf) {{ ctx, node, action, generation, source, mount in
-      ctx!.assumingMemoryBound(to: [MacDialogCommand].self).pointee.append(MacDialogCommand(target: node, action: action, generation: generation, source: source, sourceGeneration: mount))
+    {prefix}acknowledge_dialogs(session, &ack, buf) {{ ctx, node, action, generation, source, mount, rect in
+      ctx!.assumingMemoryBound(to: [MacDialogCommand].self).pointee.append(MacDialogCommand(target: node, action: action, generation: generation, source: source, sourceGeneration: mount, sourceRect: macSourceRect(rect)))
     }}
   }}
   if ok && !commands.isEmpty {{
@@ -75,7 +78,7 @@ pub fn origin(
             origin_product::identifiers(header, swift);
         }
         *swift += r#"let queryAppScrollQuiet = exact_origin_view_scroll_quiet
-@inline(__always) func setAppScrollInteractive(_ session: UnsafeMutableRawPointer, _ active: Bool) {}
+let setAppScrollInteractive = exact_origin_view_scroll_interactive
 func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? { nil }
 "#;
     }

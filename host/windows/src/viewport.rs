@@ -28,6 +28,8 @@ impl Viewport {
         // A press stays good while every control is where the person saw it.
         #[cfg(feature = "shell")]
         let stale = message.version < self.placed_since;
+        #[cfg(feature = "motion")]
+        let stale = stale || (self.motion.as_ref()).is_some_and(|m| message.frame < m.known_since);
         #[cfg(not(feature = "shell"))]
         let stale = message.version != current;
         #[cfg(feature = "button-access")]
@@ -122,8 +124,14 @@ impl Targets {
             choice: None,
             #[cfg(all(windows, feature = "tray"))]
             status: None,
+            #[cfg(all(windows, feature = "tray"))]
+            popover: None,
+            #[cfg(all(windows, feature = "authored-tests"))]
+            hold: None,
             window: self.clone(),
             version: self.version.load(Ordering::Acquire),
+            #[cfg(feature = "motion")]
+            frame: self.frame.load(Ordering::Acquire),
         }
     }
 }
@@ -138,10 +146,22 @@ impl Targets {
     }
 
     /// A page of the web did something. The first report that waits needs this message. The
-    /// engine's thread reads them all with each message, so a full queue loses none.
-    pub fn told(&self, document: u64, told: display::host::pages::Told) -> Option<Message> {
-        let first = self.reports.add(document, told);
+    /// engine's thread reads them all with each message, so a full queue loses none. `press` is
+    /// the focus interval in which the person pressed the link of the report.
+    pub fn told(
+        &self,
+        document: u64,
+        press: Option<u64>,
+        told: display::host::pages::Told,
+    ) -> Option<Message> {
+        let first = self.reports.add(document, press, told);
         first.then(|| self.capture(Input::Tick))
+    }
+
+    /// The press of the report whose action runs now. The message that brought the report can be
+    /// any other one, so its own press says nothing of the link.
+    pub fn told_press(&self) -> Option<u64> {
+        self.reports.press()
     }
 }
 

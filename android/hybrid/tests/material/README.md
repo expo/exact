@@ -17,6 +17,11 @@ compositions, so only this build shows that a field ends them without it.
 
 The hourly unit `android-hybrid-jvm` runs the first command, then the field and window tests of the second.
 
+To exercise keyboard recovery with the painted buttons that ship, run the same command with
+`-PpaintedFocus`. Set `EXACT_ANDROID_JNI` to the absolute path of the desktop library built with
+`--cfg exact_android_open_url --cfg exact_focus_groups`. This run uses the engine's recovery order on API 36.
+The hourly unit builds that library and runs both button hosts.
+
 On API 29, `WindowEdgesTest` changes the mode of a paused activity. Both hosts wait for the
 scene in the new mode.
 

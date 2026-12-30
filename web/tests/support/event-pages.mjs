@@ -18,11 +18,11 @@ export function replaceOnce(source,from,to){
 /** Publishes the app for release and for development, and checks the page of each.
  * In Chromium the check must refuse the release page with each seeded fault.
  * `host` is a page that embeds the release build. */
-export async function published(contract, check, implementation, seeds = [], {module = 'modules/web/index.mjs', init, grants = [], host} = {}) {
+export async function published(contract, check, implementation, seeds = [], {module = 'modules/web/index.mjs', init, grants = [], packages, host} = {}) {
   const app = mkdtempSync(join(tmpdir(), 'exact-field-events-'));
   let owned;
   try {
-    const manifest = {app: {id: 'dev.example.events', name: 'Events'}, grants,
+    const manifest = {app: {id: 'dev.example.events', name: 'Events'}, grants, packages,
       web_live_markdown: true, web_styled_markdown: true};
     if (implementation) {
       mkdirSync(dirname(join(app, module)), {recursive: true});

@@ -175,6 +175,9 @@ fn harness(capacity: usize, slow: bool, seed: Seed) -> Harness {
             } => probe.record(format!("page {focused} {hidden} {kept} {restores}")),
             #[cfg(exact_host_appkit)]
             WindowEvent::TextScale(scale) => probe.record(format!("scale {scale}")),
+            WindowEvent::WindowCorners(frame, radii) => {
+                probe.record(format!("corners {frame:?} {radii:?}"))
+            }
             WindowEvent::Inspector(visit, id, attached) => probe.record(format!(
                 "inspector {visit} {} {} {attached}",
                 id.node, id.generation
@@ -487,6 +490,14 @@ fn window_zoom_and_raw_edges_travel_together() {
         .unwrap();
     barrier(&h.worker);
     assert!(h.log.try_iter().any(|line| line == "zoom 1.5 52 61.5"));
+    let frame = [0., 0., 800., 600.];
+    let radii = [0., 0., 16., 12.];
+    h.worker.set_window_corners(frame, radii).unwrap();
+    barrier(&h.worker);
+    assert!(h
+        .log
+        .try_iter()
+        .any(|line| line == format!("corners {frame:?} {radii:?}")));
     assert!(mem::size_of::<WindowEvent>() <= 144);
 }
 

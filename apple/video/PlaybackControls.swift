@@ -1,6 +1,36 @@
 import AVKit
 import UIKit
 
+extension SceneVideoView: AVPlayerViewControllerDelegate {
+  func playerViewController(
+    _ controller: AVPlayerViewController,
+    willBeginFullScreenPresentationWithAnimationCoordinator coordinator:
+      UIViewControllerTransitionCoordinator
+  ) {
+    guard controller === controls else { return }
+    fullScreen = true
+    coordinator.animate(alongsideTransition: nil) { [weak self] context in
+      if context.isCancelled, controller === self?.controls { self?.fullScreen = false }
+    }
+  }
+
+  func playerViewController(
+    _ controller: AVPlayerViewController,
+    willEndFullScreenPresentationWithAnimationCoordinator coordinator:
+      UIViewControllerTransitionCoordinator
+  ) {
+    guard controller === controls else { return }
+    if !coordinator.animate(
+      alongsideTransition: nil,
+      completion: { [weak self] context in
+        if !context.isCancelled, controller === self?.controls { self?.fullScreen = false }
+      })
+    {
+      fullScreen = false
+    }
+  }
+}
+
 /// Keep one queue, current item and playhead across changes to `controls` and `object-fit`.
 @MainActor
 func presentVideoControls(
@@ -12,6 +42,7 @@ func presentVideoControls(
   let existing = current as? AVPlayerViewController
   guard let player, let parent = owner as? UIViewController else {
     if let existing {
+      host.fullScreen = false
       existing.willMove(toParent: nil)
       existing.player = nil
       existing.view.removeFromSuperview()
@@ -22,7 +53,10 @@ func presentVideoControls(
 
   let controller = existing ?? AVPlayerViewController()
   if controller.updatesNowPlayingInfoCenter { controller.updatesNowPlayingInfoCenter = false }
-  if existing == nil { adoptPicture(host, controller) }
+  if existing == nil {
+    controller.delegate = host
+    adoptPicture(host, controller)
+  }
   // Attaching another video output before the first seek can reset a paused
   // item to time zero. Preserve only that jump, leaving normal playback alone.
   let layered = picture.frame != host.bounds || pictureNeedsLayer(host)

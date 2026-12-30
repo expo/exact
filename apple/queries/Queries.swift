@@ -21,7 +21,7 @@ extension SessionView: AppWorkerOwner {
 @MainActor func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) {
   view.queries = AppWorker(owner: view, plan: .init(start: nil, count: 0), ibc: Data())
   if view.queries == nil {
-    view.refuse("The Rust query worker could not start. Reopen this screen.")
+    view.refuse("The Rust code of this app could not start. Reopen this screen.")
   }
 }
 
@@ -33,7 +33,7 @@ extension SessionView: AppWorkerOwner {
   guard let session = view.session, let worker = view.queries else { return false }
   if !exact_mac_calls_pump(worker.raw, session) {
     view.queries = nil
-    view.refuse("The Rust query worker stopped. Reopen this screen.")
+    view.refuse("The Rust code of this app stopped. Reopen this screen.")
   }
   return false
 }

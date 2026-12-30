@@ -61,6 +61,14 @@ impl VulkanAdapter {
         self.adapter.visibility
     }
 
+    /// Request half arithmetic when the selected adapter supports it.
+    pub fn with_half_precision(mut self) -> Self {
+        if self.adapter.profile.shader_f16 {
+            self.requested = self.requested | Capabilities::SHADER_F16;
+        }
+        self
+    }
+
     /// The capabilities this selected physical device supports.
     pub fn supported_capabilities(&self) -> Capabilities {
         self.adapter.profile.supported_capabilities()
@@ -278,9 +286,8 @@ impl Adapter {
             if api >= vk::API_VERSION_1_2 || has(khr::shader_float16_int8::NAME) {
                 query = query.push_next(&mut features.float16_int8);
             }
-            if api >= vk::API_VERSION_1_2 || has(khr::_16bit_storage::NAME) {
-                query = query.push_next(&mut features.storage16);
-            }
+            // 16-bit storage is core in Vulkan 1.1, our minimum.
+            query = query.push_next(&mut features.storage16);
             if instance.maintenance && has(ext::swapchain_maintenance1::NAME) {
                 query = query.push_next(&mut maintenance1);
             }
@@ -291,6 +298,29 @@ impl Adapter {
                 transient::has_lazily_allocated_memory(driver, physical);
             #[cfg(test)]
             let properties = crate::model::adapter(properties, &mut features.core);
+            let mut maintenance3 = vk::PhysicalDeviceMaintenance3Properties::default();
+            let mut maintenance4 = vk::PhysicalDeviceMaintenance4Properties::default();
+            let mut about = vk::PhysicalDeviceDriverProperties::default();
+            let mut subgroups = vk::PhysicalDeviceSubgroupProperties::default();
+            let mut chain = vk::PhysicalDeviceProperties2::default()
+                .push_next(&mut maintenance3)
+                .push_next(&mut subgroups);
+            if api >= vk::API_VERSION_1_3 {
+                chain = chain.push_next(&mut maintenance4);
+            }
+            // Use the real adapter's extensions even in a restricted test.
+            let listed = extensions
+                .iter()
+                .any(|e| CStr::from_ptr(e.extension_name.as_ptr()) == khr::driver_properties::NAME);
+            if names_driver(api, listed) {
+                chain = chain.push_next(&mut about);
+            }
+            driver.get_physical_device_properties2(physical, &mut chain);
+            // PowerVR's driver opens 64 MB of protected memory at a process's first dynamic rendering,
+            // and none for a render pass object (seen on a Pixel 10 Pro XL, driver 6794074).
+            if about.driver_id == vk::DriverId::IMAGINATION_PROPRIETARY {
+                features.rendering.dynamic_rendering = vk::FALSE;
+            }
             let mut profile =
                 Profile::select::<M>(api, &features, has, &properties.limits, instance.platform)?;
             // Android 10 disables timestamps through a window that a retired
@@ -305,25 +335,6 @@ impl Adapter {
             if !timeline || cfg!(target_os = "android") {
                 profile.completion = Path::Legacy;
             }
-
-            let mut maintenance3 = vk::PhysicalDeviceMaintenance3Properties::default();
-            let mut maintenance4 = vk::PhysicalDeviceMaintenance4Properties::default();
-            let mut about = vk::PhysicalDeviceDriverProperties::default();
-            let mut subgroups = vk::PhysicalDeviceSubgroupProperties::default();
-            let mut chain = vk::PhysicalDeviceProperties2::default()
-                .push_next(&mut maintenance3)
-                .push_next(&mut subgroups);
-            if api >= vk::API_VERSION_1_3 {
-                chain = chain.push_next(&mut maintenance4);
-            }
-            // Driver identity is observational. Use the real adapter's extensions even in a restricted test.
-            let listed = extensions
-                .iter()
-                .any(|e| CStr::from_ptr(e.extension_name.as_ptr()) == khr::driver_properties::NAME);
-            if names_driver(api, listed) {
-                chain = chain.push_next(&mut about);
-            }
-            driver.get_physical_device_properties2(physical, &mut chain);
             profile.compute_subgroups = compute_subgroups(&subgroups);
             let max_buffer_size = if api >= vk::API_VERSION_1_3 {
                 maintenance4.max_buffer_size
@@ -622,7 +633,10 @@ impl Adapter {
             info = info.push_next(&mut robustness);
         }
         if enable_f16 {
-            info = info.push_next(&mut float16_int8).push_next(&mut storage16);
+            info = info.push_next(&mut float16_int8);
+            if p.half_buffers {
+                info = info.push_next(&mut storage16);
+            }
         }
         // SAFETY: All requested features, extensions and the queue were reported by this adapter.
         let made = unsafe {

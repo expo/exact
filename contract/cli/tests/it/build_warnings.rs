@@ -8,7 +8,7 @@ use serde_json::Value;
 /// the build, and a refusal says `"severity": "error"`.
 #[test]
 fn warnings_follow_the_refusals_and_never_fail_the_build() {
-    let app = App::new("warnings");
+    let app = App::new();
     let source = "type Ack = {\n  ok: bool,\n}\ncomponent App:\n  mutation wrote as shape Ack\n  action save:\n    send wrote = keep(performanceNow())\n  view:\n    button \"save\" press=save\n";
     app.write("app.contract", source);
     let warnings = diagnostics(&app.run(&["app.contract", "--json", "-o", "out.plan"]), 0);
@@ -66,7 +66,7 @@ fn warnings_follow_the_refusals_and_never_fail_the_build() {
 
 #[test]
 fn clock_warnings_point_to_each_module_argument() {
-    let app = App::new("module-clock-warnings");
+    let app = App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"org.example.clock","name":"Clock"},"packages":["local/timer"]}"#,
@@ -99,7 +99,7 @@ component App:
 
 #[test]
 fn imports_at_the_same_coordinates_each_report_a_clock_warning() {
-    let app = App::new("import-clock-warnings");
+    let app = App::new();
     app.write(
         "app.contract",
         r#"use Draft from "./draft.contract"
@@ -146,7 +146,7 @@ component {component}:
 
 #[test]
 fn a_serialized_check_report_uses_the_fixes_from_its_source_revision() {
-    let app = App::new("check-fixes-source");
+    let app = App::new();
     let text = "component App\n  view\n    bobcat\n";
     app.write("app.contract", text);
     let path = app.0.join("app.contract");
@@ -163,7 +163,7 @@ fn a_serialized_check_report_uses_the_fixes_from_its_source_revision() {
 
 #[test]
 fn check_reports_an_open_list_bound_once_for_each_input_with_its_places() {
-    let app = App::new("render-list-bounds");
+    let app = App::new();
     let path = app.write(
         "app.contract",
         r#"source entries() -> number[]:
@@ -202,7 +202,7 @@ component Bounds:
 
 #[test]
 fn advice_about_ios_is_for_an_app_that_ships_it() {
-    let app = App::new("ios-advice");
+    let app = App::new();
     let source = super::fixed_beside::route(
         "list flex=1 min-height=0\n  text \"row\"\nrow\n  text \"320 messages\"",
     );
@@ -228,7 +228,7 @@ fn advice_about_ios_is_for_an_app_that_ships_it() {
 
 #[test]
 fn check_reports_inputs_that_meet_at_the_same_places_in_one_warning() {
-    let app = App::new("render-list-joined");
+    let app = App::new();
     let steps: String = (0..8)
         .map(|n| format!("  action keep{n}:\n    if kept.split(\"|\").length > {n}:\n      kept = `${{who}}|${{draft}}`\n"))
         .collect();
@@ -279,7 +279,7 @@ fn check_reports_inputs_that_meet_at_the_same_places_in_one_warning() {
 
 #[test]
 fn check_reports_the_places_that_pass_the_list_step_limit_once_for_each_repeated_derive() {
-    let app = App::new("render-list-worst");
+    let app = App::new();
     let path = app.write(
         "app.contract",
         r#"component App:
@@ -326,7 +326,7 @@ component Desk(rows: string[200], terms: string[450]):
 /// The place of a derive in a component that is compiled once, beside other derives.
 #[test]
 fn a_derive_of_an_imported_component_is_named_in_its_own_file() {
-    let app = App::new("imported-derive-bounds");
+    let app = App::new();
     app.write(
         "stage.contract",
         r#"type Mark = { id: string, x: number }
@@ -382,7 +382,7 @@ component App:
 /// No edit limits the visits that an `outlet` keeps, so a check leaves them to `exact verify`.
 #[test]
 fn a_check_names_retained_visits_only_where_the_app_walks_them() {
-    let app = App::new("outlet-visits");
+    let app = App::new();
     let source = r#"routes nav:
   home "/" Home
   item "/item/:id" Item
@@ -416,4 +416,38 @@ component Item(id: string):
         panic!("{walked:#?}")
     };
     assert!(visits.contains("cap it, for example `stack(nav).slice(-20)`"));
+}
+
+/// Text says a warning of one style once, with its other places, and JSON has each place.
+#[test]
+fn a_warning_with_several_places_is_said_once_with_each_place() {
+    let app = App::new();
+    app.write(
+        "looks.contract",
+        "style Card:\n  width=\"100%\"\n  padding=16\n",
+    );
+    let card = "      view class=Card:\n        text \"a\"\n".repeat(3);
+    app.write(
+        "app.contract",
+        &format!(
+            "use Card from \"./looks.contract\"\ncomponent App:\n  view:\n    column:\n{card}"
+        ),
+    );
+    for command in ["build", "check"] {
+        let human = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+            .args([command, "app.contract"])
+            .current_dir(&app.0)
+            .output()
+            .unwrap();
+        assert!(human.status.success(), "{human:?}");
+        let stderr = String::from_utf8_lossy(&human.stderr);
+        assert_eq!(stderr.matches("[lower-width-padding]").count(), 1);
+        let style = "This comes from `style Card`, line 2 of another file\n";
+        assert!(stderr.contains(style), "{stderr}");
+        let others = "\n  also at app.contract:7:7, app.contract:9:7\n";
+        assert!(stderr.ends_with(others), "{stderr}");
+    }
+    let json = diagnostics(&app.run(&["app.contract", "--json"]), 0);
+    let lines: Vec<_> = json.iter().map(|d| d["line"].as_u64().unwrap()).collect();
+    assert_eq!(lines, [5, 7, 9]);
 }

@@ -51,7 +51,14 @@ pub struct Request {
 pub fn private_argument(name: &str) -> bool {
     matches!(
         name,
-        "sign-identity" | "provisioning-profile" | "device" | "text"
+        "notary-key"
+            | "notary-key-id"
+            | "notary-issuer"
+            | "sign-identity"
+            | "installer-identity"
+            | "provisioning-profile"
+            | "device"
+            | "text"
     )
 }
 

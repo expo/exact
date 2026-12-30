@@ -14,6 +14,9 @@ pub enum DrawnKind {
     Capsule,
     Glyph(char),
     TextGlyph,
+    /// A part of a [`Mesh2d`](crate::Mesh2d), and how it is blended. Its rectangle
+    /// is around its points, and its colour is its picture's first texel, tinted.
+    MeshPart(MeshBlend),
 }
 
 /// Decoded look-report metadata for a record drawn by [`Sprites`].
@@ -36,6 +39,17 @@ pub fn describe(seen: &Seen) -> Option<Reported2d> {
         return None;
     }
     let meta = seen.record.words[1];
+    if let Some(blend) = meshes::blend_of(&seen.record) {
+        return Some(Reported2d {
+            rect: seen.placed.rect,
+            depth: seen.placed.depth,
+            layer: (meta >> 16) as u16 as i16,
+            order: sort::decode_order(seen.record.sort),
+            blend: Blend::Alpha,
+            kind: DrawnKind::MeshPart(blend),
+            colour: seen.placed.tint,
+        });
+    }
     let kind = match meta & 0xF {
         KIND_SPRITE | layers::KIND_NEAREST | layers::KIND_LINEAR => DrawnKind::Sprite,
         #[cfg(debug_assertions)]
@@ -182,7 +196,8 @@ pub(crate) fn local_bounds<S: Sample + ?Sized>(
 ) -> Option<([f32; 4], i32, [u8; 4], f32)> {
     let p: &[u8; PAYLOAD] = posed.payload.try_into().ok()?;
     let word1 = posed.record.words[1];
-    if word1 & FLAG_RIM != 0 {
+    // An opaque shape's rim. A clipped part of a mesh has the bit too, and a blend.
+    if word1 & (FLAG_RIM | 0x30) == FLAG_RIM {
         return None;
     }
     let (kind, layer) = (word1 & 0xF, (word1 >> 16) as u16 as i16 as i32);
@@ -224,6 +239,9 @@ pub(crate) fn local_bounds<S: Sample + ?Sized>(
         };
     Some(([x0, y0, x1, y1], layer, tint, f32_at(p, 44)))
 }
+
+pub(crate) type Placement =
+    fn(&ViewMath, &exact_game_render_core::Posed<'_>, &dyn Sample) -> Option<Placed>;
 
 pub(super) fn place<S: Sample>(view: &ViewMath, out: &mut Reported<'_>, source: &S) {
     out.each(|posed| place_one(view, posed, source));

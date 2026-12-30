@@ -44,6 +44,7 @@ mod color_parse;
 pub mod css;
 mod features;
 pub mod metrics;
+pub mod offset;
 pub mod profiled;
 pub mod relative;
 pub mod roles;

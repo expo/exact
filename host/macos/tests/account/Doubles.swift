@@ -10,6 +10,7 @@ final class ExactWindow: NSWindow {
 }
 
 final class SessionView: NSView {
+  var toolbarHostStorage: AnyObject?
   var originStartupStorage: AnyObject?
   var session: UnsafeMutableRawPointer?
   var retired = false
@@ -37,6 +38,7 @@ final class SessionView: NSView {
     precondition(picturesReady, "first frame has no account pictures")
     session = raw
     mount = Int(bitPattern: raw)
+    restoreMacValues(self, raw)
   }
   func take() { updates += 1 }
   func teardownForTermination() {

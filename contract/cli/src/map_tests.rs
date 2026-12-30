@@ -384,3 +384,36 @@ fn dev_preview_leaves_the_watch_entry_intact() {
         .unwrap();
     assert_eq!(watch.0.components[0].name, "CaltrainWatch");
 }
+
+#[test]
+fn invalid_development_rows_name_the_authored_site() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes");
+    let (plan, mut map) = crate::compile_path_mapped(&root.join("app.contract")).unwrap();
+    let bytes = plan.encode();
+    let sites = std::sync::Arc::make_mut(&mut map.sites);
+    let write = sites.writes[0];
+    sites.writes.push(write);
+    let check = |map: &SourceMap, span: Span, reason: &str| {
+        let error = map.development_table(&bytes, &root).unwrap_err();
+        let path = map.public_name(span).unwrap();
+        assert!(
+            error.contains(&format!("{path}:{}:{}", span.line, span.col)),
+            "{error}"
+        );
+        assert!(error.contains(reason), "{error}");
+    };
+    check(&map, write.1, "duplicate");
+    let sites = std::sync::Arc::make_mut(&mut map.sites);
+    sites.writes.pop();
+    let node = &mut sites.nodes[0];
+    node.end = Span::at(1, 1, 1, node.span.source_id);
+    let start = node.span;
+    check(&map, start, "range");
+    std::sync::Arc::make_mut(&mut map.sites).nodes[0].end =
+        Span::at(100_000, 1, 1, start.source_id + 1);
+    check(&map, start, "invalid source range");
+    let error = map
+        .declaration_span(start.source_id as usize, 0, 1, &mut Default::default())
+        .unwrap_err();
+    assert!(error.contains("invalid line"), "{error}");
+}

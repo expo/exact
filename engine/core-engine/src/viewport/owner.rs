@@ -16,14 +16,92 @@ fn measurement(([edges, frame, content], phase): ([[f32; 4]; 3], u8)) -> ScrollM
 
 const NO_BANDS: NativeReport<'static> = NativeReport::chain(&[]);
 
+/// Whether `row` is an authored `aside toolbarPlacement="sidebar"` without `appearance="none"`.
+#[cfg(any(
+    not(exact_core_no_std),
+    all(
+        exact_native,
+        exact_host_appkit,
+        any(not(exact_core_product), exact_custom_sidebar)
+    )
+))]
+pub(crate) fn is_custom_sidebar_aside(row: &exact_core::scene_delta::TextNode) -> bool {
+    row.properties
+        .string(exact_core::scene_delta::StringProperty::SemanticTag)
+        .is_some_and(|tag| tag == "aside")
+        && row.properties.carried().is_some_and(|c| {
+            matches!(
+                c.get(PropId::ToolbarPlacement as u16),
+                Some(exact_core::scene_delta::columns::Value::Str(s))
+                    if s.with_str(|w| w == "sidebar")
+            )
+        })
+        && !row.layout.is_some_and(|l| l.appearance & 0x0b == 10)
+}
+
+/// Walk the published tree in document order, skipping hidden subtrees.
+#[cfg(any(
+    not(exact_core_no_std),
+    all(
+        exact_native,
+        exact_host_appkit,
+        any(not(exact_core_product), exact_custom_sidebar)
+    )
+))]
+pub(crate) fn select_custom_sidebar_aside(
+    core: &exact_core::CoreSession,
+    numbers: &exact_core::scene_names::NodeNumbers,
+    projection: &crate::publication::Projection,
+) -> Option<u32> {
+    let entries = projection.tables.sides.entries.values();
+    let covered = (entries.len() != 0)
+        .then(|| exact_scene::Snapshot::covered_entry_roots(entries.map(|(entry, _)| *entry)));
+    let reader = core.reader();
+    let mut stack: alloc::vec::Vec<u32> = projection.tables.roots.iter().rev().copied().collect();
+    while let Some(id) = stack.pop() {
+        if covered.as_ref().is_some_and(|roots| roots.contains(&id)) {
+            continue;
+        }
+        let Some(slot) = numbers.id(id) else { continue };
+        let Some(idx) = projection.rows.index(slot) else {
+            continue;
+        };
+        let Some(row) = reader.get(slot) else {
+            continue;
+        };
+        if row
+            .layout
+            .is_some_and(|l| l.display == exact_core::style_ir::Display::None)
+        {
+            continue;
+        }
+        if is_custom_sidebar_aside(&row) {
+            return Some(id);
+        }
+        stack.extend(projection.tables.items[idx].children.iter().rev().copied());
+    }
+    None
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// Single engine-chosen custom sidebar `aside` for the currently published revision.
+    #[cfg(not(exact_core_no_std))]
+    pub(crate) fn selected_custom_sidebar(&self) -> Option<u32> {
+        if !self.view.sites.custom_sidebar() {
+            return None;
+        }
+        let session = self.session.as_ref()?;
+        let projection = self.view.last.as_ref()?;
+        select_custom_sidebar_aside(session.core(), &self.view.numbers, projection)
+    }
+
     /// Requested UIKit view measurements. Bit zero selects layout regions,
     /// bit one selects the readable content guide. Bits two through five
     /// restrict regions to the requested families when nonzero. Bit six selects
     /// the arrangement of the pane around the view and bit seven the bar's guide.
-    /// Bit eight selects local size classes and bit nine the tab accessory environment.
+    /// Bits eight through ten select size classes, accessory environment and tab presentation.
     pub fn next_view_geometry(&self, cursor: &mut usize) -> Option<(ContentOwnerId, u16)> {
         if self.view.status.in_flight() || self.view.status.recovering() {
             return None;
@@ -55,7 +133,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         placement: u16,
     ) -> Verdict {
         let [arrangement, classes] = placement.to_le_bytes();
-        if classes & 15 > 2 || (classes >> 4) & 3 > 2 || classes >> 6 > 2 {
+        if (arrangement >> 4) & 7 > 5
+            || arrangement & 0xf0 == 0x80
+            || classes & 15 > 2
+            || (classes >> 4) & 3 > 2
+            || classes >> 6 > 2
+        {
             return Verdict::AppRefused;
         }
         let bands = regions.units();
@@ -139,16 +222,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Whether an action can ask at any time what a scroller shows, so that the host reports
     /// each movement.
     pub(crate) fn reads_offsets(&self) -> bool {
-        self.reads_scroll_metrics() || self.reads_points()
+        self.reads_scroll_metrics() || self.reads_places()
     }
 
-    /// Whether an action can ask what is under a point.
+    /// Whether an action can ask where an element is in the window, of a host that says what
+    /// it moves itself, or what is under a point.
+    pub fn reads_places(&self) -> bool {
+        cfg!(feature = "placed-boxes") && self.admitted.used().contains_key("stdlib.frame")
+            || self.reads_points()
+    }
+
+    /// Whether an action can ask what is under a point, or under the pointer.
     pub fn reads_points(&self) -> bool {
         let used = self.admitted.used();
-        exact_core_plan::POINT_READS
-            && exact_core_plan::POINT_KEYS
-                .iter()
-                .any(|key| used.contains_key(*key))
+        let mut keys = exact_core_plan::POINT_KEYS.iter();
+        let targets = || {
+            let mut fields = self.plan.optional_fields("PointerEvent");
+            cfg!(feature = "contact-input") && fields.any(|field| field == "target")
+        };
+        exact_core_plan::POINT_READS && (keys.any(|key| used.contains_key(*key)) || targets())
     }
 
     /// `scrollMetrics` can name any scroller when an action runs, so the host reports the
@@ -522,6 +614,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::StaleGeneration;
         };
         let snapshot = self.view.scene.snapshot();
+        #[cfg(all(exact_native, exact_native_slots))]
+        if snapshot
+            .parent(owner.node)
+            .and_then(|p| snapshot.item(p))
+            .is_some_and(|p| p.node.kind == exact_scene::Kind::NativeView as u32)
+        {
+            let epoch = reader.epoch();
+            if let Err(error) = session.offer_slot(slot, next.map(|block| block.size.width)) {
+                self.explain_measure(ActionError::Core(error));
+                return Verdict::CommitRefused;
+            }
+            return if session.reader().epoch() != epoch {
+                self.view.status.changed(false);
+                Verdict::Accepted
+            } else {
+                Verdict::Idle
+            };
+        }
         let mounted = row
             .properties
             .string(exact_core::scene_delta::StringProperty::NavigationKey)
@@ -533,11 +643,43 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .is_some_and(|(row, _)| matches!(row.kind, 1 | 3));
         #[cfg(not(exact_native))]
         let dialog = false;
+        #[cfg(all(exact_native, any(not(exact_core_product), exact_sidebar_content)))]
+        let sidebar = snapshot
+            .row::<exact_scene::TabBarItem>(owner.node)
+            .is_some_and(|(item, _)| matches!(item.flags, 1024 | 2048 | 4096));
+        #[cfg(not(all(exact_native, any(not(exact_core_product), exact_sidebar_content))))]
+        let sidebar = false;
+        #[cfg(all(
+            exact_native,
+            exact_host_appkit,
+            any(not(exact_core_product), exact_custom_sidebar)
+        ))]
+        let custom_sidebar = snapshot
+            .row::<exact_scene::TabBarItem>(owner.node)
+            .is_some_and(|(item, _)| item.flags == crate::tab_bar::CUSTOM_SIDEBAR_FLAG);
+        #[cfg(not(all(
+            exact_native,
+            exact_host_appkit,
+            any(not(exact_core_product), exact_custom_sidebar)
+        )))]
+        let custom_sidebar = false;
+        #[cfg(not(exact_core_no_std))]
+        let custom_sidebar = custom_sidebar
+            || (self.view.sites.drawn_bars()
+                && self.view.sites.custom_sidebar()
+                && self.view.last.as_ref().and_then(|projection| {
+                    select_custom_sidebar_aside(session.core(), &self.view.numbers, projection)
+                }) == Some(owner.node));
         #[cfg(exact_native)]
         let mounted = mounted
+            || sidebar
+            || custom_sidebar
             || dialog
             || (next.is_none() && session.has_content_owner(slot))
             || crate::carried::controller_child(snapshot, owner.node);
+        #[cfg(not(exact_native))]
+        let mounted =
+            mounted || custom_sidebar || (next.is_none() && session.has_content_owner(slot));
         if !mounted || row.layout.and_then(|l| l.parent).is_none() {
             #[cfg(exact_names_issuers)]
             {
@@ -566,14 +708,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(not(exact_native))]
         let binding = (None, None);
         drop(snapshot);
-        let changed =
-            match session.update_owner(slot, next, modal_route, resize_content, binding, dialog) {
-                Ok(changed) => changed,
-                Err(error) => {
-                    self.explain_measure(ActionError::Core(error));
-                    return Verdict::CommitRefused;
-                }
-            };
+        let changed = match session.update_owner(
+            slot,
+            next,
+            modal_route,
+            resize_content,
+            binding,
+            dialog,
+            sidebar,
+        ) {
+            Ok(changed) => changed,
+            Err(error) => {
+                self.explain_measure(ActionError::Core(error));
+                return Verdict::CommitRefused;
+            }
+        };
         let chain_changed = session.reads_native_chain() && session.set_native_chain(slot, chain);
         if chain_changed
             || (changed && (session.reader().epoch() != epoch || session.reads_geometry()))

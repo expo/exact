@@ -5,15 +5,33 @@ version.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+default = ["publisher"]
+publisher = ["dep:contract", "dep:exact-static-web", "dep:quote", "dep:serde_json", "dep:sha2", "dep:syn"]
+
+[[bin]]
+name = "exact-web-bake"
+required-features = ["publisher"]
+
+[[test]]
+name = "cargo_reuse"
+required-features = ["publisher"]
+
+[[test]]
+name = "refusals"
+required-features = ["publisher"]
+
 [dependencies]
-contract = { path = "../../contract/cli" }
+contract = { path = "../../contract/cli", optional = true }
+exact-core-plan = { path = "../../engine/core-plan" }
+exact-data-seam = { path = "../../data/seam" }
 exact-plan = { path = "../../plan" }
-exact-static-web = { path = "../../web" }
-quote = "1"
+exact-static-web = { path = "../../web", optional = true }
+quote = { version = "1", optional = true }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "0.10"
-syn = { version = "2", features = ["full", "extra-traits"] }
+serde_json = { version = "1", optional = true }
+sha2 = { version = "0.10", optional = true }
+syn = { version = "2", features = ["full", "extra-traits"], optional = true }
 wasmi = { version = "=2.0.5", default-features = false, features = ["std", "validate", "auto-dispatch"] }
 wasmparser = { version = "=0.228.0", default-features = false, features = ["std"] }
 

@@ -1,4 +1,5 @@
-# run: cargo test --locked -p exact-layout --lib rollback_shifts_at_most_sixty_four_refusal_words_per_charge
+# test: exact-layout lib style::admission::tests::rollback_shifts_at_most_sixty_four_refusal_words_per_charge
+# expect: one rollback charge spends 128 on refusal flags
 --- a/layout/api/src/style/admission.rs
 +++ b/layout/api/src/style/admission.rs
 @@ -379,3 +379,3 @@

@@ -5,6 +5,8 @@
   height:auto!important;
   min-height:0!important;
   z-index:2;
+}
+:where([data-route-modal][navigationpresentation=modal]) {
   border-radius:12px 12px 0 0;
   overflow:clip;
   background:Canvas;
@@ -13,14 +15,14 @@
 [data-route-top=false]:has(+[data-route-top=true][navigationpresentation=modal]) {
   visibility:visible;
 }
-:has(>[data-route-modal]/*dialog{*/:not(dialog)/*}else{*//*}dialog*/[navigationpresentation=modal]:not([inert]))::before {
+/*pane{*/:has(>[data-route-modal]/*dialog{*/:not(dialog)/*}else{*//*}dialog*/[navigationpresentation=modal]:not([inert]))::before {
   content:"";
   position:fixed;
   inset:0;
   z-index:1;
   background:var(--exact-scrim,rgb(0 0 0 / .2));
 }
-@media (width < 840px)/*dialog{*//*}else{*/ and (height >= 480px)/*}dialog*/ {
+/*}else{*//*}pane*/@media (width < 840px)/*dialog{*//*}else{*/ and (height >= 480px)/*}dialog*/ {
   [data-route-modal][navigationpresentation=modal][navigationdetent] {
     top:auto!important;
     height:100dvh!important;
@@ -44,6 +46,8 @@
     width:min(var(--sheet-width,35rem), 100% - 2 * var(--sheet-side))!important;
     height:var(--sheet-height)!important;
     max-height:var(--sheet-height)!important;
+  }
+  :where([data-route-modal][navigationpresentation=modal]) {
     border-radius:32px;
   }
   /*placement{*/[data-route-modal][navigationpresentation=modal][data-sheet-placement=leading] {

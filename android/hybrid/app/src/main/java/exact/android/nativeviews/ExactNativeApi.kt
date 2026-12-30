@@ -165,6 +165,23 @@ class ExactCallFailure(val code: String, val reason: String, cause: Throwable? =
     }
 }
 
+/** Session service shared by live capture and speech recognition. */
+class ExactMicrophone : AutoCloseable {
+    private var owner: Any? = null
+
+    @Synchronized fun acquire(request: Any): Boolean {
+        if (owner != null && owner !== request) return false
+        owner = request
+        return true
+    }
+
+    @Synchronized fun release(request: Any) {
+        if (owner === request) owner = null
+    }
+
+    @Synchronized override fun close() { owner = null }
+}
+
 /**
  * Session-scoped timing and scheduling surface passed to [ExactModule] (`P12`: zero
  * process-wide mutable state). Safe to invoke `frames()`, `after()`, and `ExactTicket.stop()`
@@ -715,6 +732,20 @@ class ExactNativeEvents internal constructor(
     }
 }
 
+/** A live child that the page gives to a view with a `slot` in `module.contract`. */
+class ExactSlotted internal constructor(
+    /** The same for as long as the child lives, also when it moves. */
+    val id: Long,
+    private val take: () -> ExactNativeView,
+) {
+    /**
+     * The view that shows the child. Read it where you add it to the card, because a view that waits
+     * in the container of the card leaves it. Give it the width that the child can have. Its height
+     * follows from the content.
+     */
+    val view: ExactNativeView get() = take()
+}
+
 /** Base class for an app-owned Android native view instance (`modules/<slug>/android/`). */
 abstract class ExactNativeInstance(val events: ExactNativeEvents) {
     /**
@@ -733,6 +764,13 @@ abstract class ExactNativeInstance(val events: ExactNativeEvents) {
      * Called on the main thread before the view is first shown and after every change of either.
      */
     open fun setColors(dark: Boolean, accent: Int?) {}
+
+    /**
+     * The children of the view in authored order. Called on the main thread after the first props and
+     * whenever a child enters, moves or leaves. Exact shows a child whose view you do not take in a
+     * column over the card.
+     */
+    open fun slotChange(assigned: List<ExactSlotted>) {}
 
     /**
      * Called on the main thread for this accepted mount only. Return the value of the type that

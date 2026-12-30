@@ -3,7 +3,7 @@ use super::*;
 
 #[test]
 fn a_shared_url_admits_redirects_and_typed_parameters() {
-    let app = TempApp::new("reserved-options");
+    let app = TempApp::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"dev.exact.items","name":"Items"}}"#,
@@ -68,7 +68,7 @@ component App:
 
 #[test]
 fn a_shared_url_admits_static_pages_whose_slugs_name_no_literal() {
-    let app = TempApp::new("reserved-static");
+    let app = TempApp::new();
     app.write(
         "app.json",
         &serde_json::json!({
@@ -109,7 +109,7 @@ component App:
 
 #[test]
 fn seeded_overlaps_name_the_conflicting_routes_and_shared_url() {
-    let app = TempApp::new("route-owner");
+    let app = TempApp::new();
     let studio = r#""/studio/:id""#;
     let search = r#""/:ws/search""#;
     let page = r#""/:ws/studio/:id""#;
@@ -209,7 +209,7 @@ component App:
 
 #[test]
 fn named_paths_refuse_injected_and_numeric_values_that_change_the_owner() {
-    let app = TempApp::new("route-owner-values");
+    let app = TempApp::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"dev.exact.workspace","name":"Workspace"}}"#,
@@ -246,7 +246,7 @@ component Child:
 
 #[test]
 fn a_free_constant_path_needs_no_ownership_test() {
-    let app = TempApp::new("route-no-guard");
+    let app = TempApp::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"dev.exact.workspace","name":"Workspace"}}"#,
@@ -279,7 +279,7 @@ component App:
 
 #[test]
 fn seeded_external_paths_cannot_claim_local_or_ambiguous_urls() {
-    let app = TempApp::new("external-paths");
+    let app = TempApp::new();
     let source = r#"routes nav:
   home "/"
   about "/about" render=build

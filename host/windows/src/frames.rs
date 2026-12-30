@@ -60,7 +60,7 @@ pub struct Shown {
     pub document: u64,
     pub content: Content,
     pub scripts: bool,
-    /// The app listens to what this page of the web does.
+    /// The app listens to what this page of the web does, or takes the links of this document.
     pub listens: bool,
     /// How the keyboard came to it, while it has the focus of the page.
     pub entry: Option<Entry>,
@@ -96,20 +96,35 @@ pub enum Heard {
 /// page can change its title and its address faster than the app follows, so the last of such
 /// changes in a row counts.
 #[derive(Clone, Default)]
-pub(crate) struct Reports(Arc<Mutex<Vec<(u64, Told)>>>);
+pub(crate) struct Reports(Arc<Mutex<Waiting>>);
+
+#[derive(Default)]
+struct Waiting {
+    reports: Vec<(u64, Option<u64>, Told)>,
+    /// The press of the report whose action runs now.
+    press: Option<u64>,
+}
 
 impl Reports {
     /// Whether this is the first one that waits.
-    pub fn add(&self, document: u64, told: Told) -> bool {
-        let mut waiting = self.0.lock().unwrap();
-        let first = waiting.is_empty();
+    pub fn add(&self, document: u64, press: Option<u64>, told: Told) -> bool {
+        let reports = &mut self.0.lock().unwrap().reports;
+        let first = reports.is_empty();
         let changes = |told: &Told| told.event == EventKind::Currententrychange;
-        let last = waiting.iter_mut().rfind(|(of, _)| *of == document);
+        let last = reports.iter_mut().rfind(|(of, ..)| *of == document);
         match last {
-            Some((_, last)) if changes(last) && changes(&told) => *last = told,
-            _ => waiting.push((document, told)),
+            Some((.., last)) if changes(last) && changes(&told) => *last = told,
+            _ => reports.push((document, press, told)),
         }
         first
+    }
+
+    pub fn press(&self) -> Option<u64> {
+        self.0.lock().unwrap().press
+    }
+
+    fn run(&self, press: Option<u64>) {
+        self.0.lock().unwrap().press = press;
     }
 }
 
@@ -217,7 +232,7 @@ impl Frames {
                 document: open.document,
                 content: open.content.clone(),
                 scripts: open.scripts(),
-                listens: open.page.listens && matches!(open.content, Content::Web(_)),
+                listens: open.page.listens && open.content != Content::Nothing,
                 entry: host.page_entry(*node),
                 area: Rect::default(),
                 clip: Rect::default(),
@@ -268,14 +283,17 @@ impl Frames {
         host: &mut Host<C>,
         reports: &Reports,
     ) -> Result<bool, String> {
-        let reports = std::mem::take(&mut *reports.0.lock().unwrap());
-        if reports.is_empty() {
+        let waiting = std::mem::take(&mut reports.0.lock().unwrap().reports);
+        if waiting.is_empty() {
             return Ok(false);
         }
         self.read(host);
-        for (document, told) in &reports {
+        for (document, press, told) in &waiting {
             if let Some((_, open)) = self.open.iter().find(|(_, o)| o.document == *document) {
-                host.page_told(&open.page, told)?;
+                reports.run(*press);
+                let ran = host.page_told(&open.page, told);
+                reports.run(None);
+                ran?;
             }
         }
         Ok(true)

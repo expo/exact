@@ -532,14 +532,20 @@ fn display_length_guard_checks_derived_inputs_in_their_own_frame() {
 
 #[test]
 fn display_length_guard_reads_the_caller_in_a_slot_fill() {
+    // Each caller has one use, so its body is expanded and only `Wrapper` is shared.
     let mut plan = contract::compile_at_tier(
         r#"component App:
   view:
     column:
       for item in range(2) key=item:
-        Panel()
-        Panel()
-component Panel:
+        Left()
+        Right()
+component Left:
+  state query = "shown"
+  view:
+    Wrapper():
+      view display=(query.length > 0 ? "flex" : "none")
+component Right:
   state query = "shown"
   view:
     Wrapper():

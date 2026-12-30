@@ -19,6 +19,8 @@ async function readAlong(seed) {
   const idle = {utterance: "", charIndex: 0, charLength: 0, paused: false};
   assert.deepEqual(await take(), idle);
   const tea = reader.speak({text: "🍵を飲む", lang: "ja-JP"});
+  assert.throws(() => reader.speak({text: "tea", lang: "en", audioSession: "ambient"}), {code: "invalidArgument"});
+  assert.equal(cancels, 0);
   const first = current;
   first.onstart();
   assert.equal(first.lang, "ja-JP");
@@ -93,6 +95,7 @@ async function endEach(seed) {
   first.u.onend();
   const both = Promise.all([end(second), end(second)]);
   second.u.onstart();
+  reader.cancelSpeech({id: first.id});
   second.u.onend();
   second.u.onerror({error: "synthesis-failed"});
   const finished = {utterance: second.id, error: null};
@@ -130,9 +133,10 @@ test("each utterance answers once how it ended", async () => {
 
 test("queued speech changes the mark only on start and ends independently", async () => {
   const spoken = [];
+  let cancels = 0;
   const reader = implementation({}, {
     SpeechSynthesisUtterance: class {},
-    speechSynthesis: {speak(u) { spoken.push(u); }, cancel() {}},
+    speechSynthesis: {speak(u) { spoken.push(u); }, cancel() { cancels++; }},
   });
   const say = queue => {
     const {id} = reader.speak({text: "Tea", lang: "en", queue});
@@ -140,22 +144,52 @@ test("queued speech changes the mark only on start and ends independently", asyn
   };
   const stream = reader.speechSynthesisState();
   const current = async () => (await stream.next()).value.utterance;
-  const a = say();
+  const waiting = say();
+  const behind = say(true);
+  reader.cancelSpeech(behind);
+  assert.equal(cancels, 0);
+  reader.cancelSpeech(waiting);
+  assert.equal(cancels, 1);
+  waiting.u.onstart();
+  waiting.u.onend();
+  assert.equal((await waiting.end).error, "canceled");
+  assert.equal((await behind.end).error, "canceled");
   assert.equal(await current(), "");
+
+  const a = say();
   a.u.onstart();
   const b = say(true);
   assert.equal(await current(), a.id);
   a.u.onend();
   assert.equal((await a.end).error, null);
   assert.equal((await reader.speechSynthesisState().next()).value.utterance, a.id);
+  reader.cancelSpeech({id: a.id});
   b.u.onstart();
   assert.equal(await current(), b.id);
   const c = say(true);
+  reader.cancelSpeech({id: c.id});
+  assert.equal((await reader.speechSynthesisState().next()).value.utterance, b.id);
   say();
   c.u.onstart();
   assert.equal(await current(), "");
   assert.equal((await b.end).error, "interrupted");
   assert.equal((await c.end).error, "canceled");
+
+  const previous = say();
+  previous.u.onstart();
+  const playing = say(true);
+  playing.u.onstart();
+  reader.cancelSpeech(previous);
+  assert.equal(await current(), playing.id);
+  reader.cancelSpeech(playing);
+  assert.equal((await playing.end).error, "interrupted");
+
+  const active = say();
+  active.u.onstart();
+  const queued = say(true);
+  reader.cancelSpeech({id: active.id});
+  assert.equal((await active.end).error, "interrupted");
+  assert.equal((await queued.end).error, "canceled");
   reader.destroy();
 });
 

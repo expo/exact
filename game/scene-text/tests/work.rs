@@ -5,9 +5,7 @@
 //! rows and includes; listed types; values nested to the ceiling; failed
 //! references; and diamonds of includes.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use exact_game_core::authoring::{describe, Node, Role, Tool};
 use exact_game_core::data::fnv1a;
 #[cfg(debug_assertions)]

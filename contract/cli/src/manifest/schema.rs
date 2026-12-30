@@ -71,6 +71,31 @@ impl super::Manifest {
         )
     }
 
+    const ANDROID_TARGET: &'static str = "/host/android/targetSdkVersion";
+
+    /// Resolve the app target independently of the installed SDK and the minimum device API.
+    pub fn android_target(config: &Value) -> Result<u32, String> {
+        let rule =
+            resolve("/properties/host/properties/android/properties/targetSdkVersion").unwrap();
+        let value = config
+            .pointer(Self::ANDROID_TARGET)
+            .unwrap_or(&rule["default"]);
+        if !rule["enum"].as_array().unwrap().contains(value) {
+            return Err(rule["x-hint"].as_str().unwrap().into());
+        }
+        let packages = &config["packages"];
+        let local = "@exact/local-network";
+        if value == 37
+            && (packages.get(local).is_some()
+                || packages
+                    .as_array()
+                    .is_some_and(|names| names.iter().any(|name| name == local)))
+        {
+            return Err("Set host.android.targetSdkVersion to 36. @exact/local-network cannot request local network access on target API 37.".into());
+        }
+        Ok(value.as_u64().unwrap() as u32)
+    }
+
     /// JSON pointer to the Android minimum in an authored manifest.
     pub const ANDROID_MINIMUM: &'static str = "/host/android/minSdkVersion";
 
@@ -125,14 +150,21 @@ impl super::Manifest {
             || !Self::declared_android_minimum(config).is_ok_and(|sdk| sdk >= 31)
     }
 
-    /// Locate the authored JSON token even if the same text occurs elsewhere in the manifest.
-    pub fn android_minimum_span(bytes: &[u8]) -> Option<contract_syntax::Span> {
+    /// The authored JSON token at `pointer`, also where the same text occurs elsewhere in the
+    /// manifest.
+    pub fn span_of(bytes: &[u8], pointer: &str) -> Option<contract_syntax::Span> {
         use serde_json::value::RawValue;
         let text = std::str::from_utf8(bytes).ok()?;
         let mut value = text;
-        for key in Self::ANDROID_MINIMUM.split('/').skip(1) {
-            let object: BTreeMap<String, &RawValue> = serde_json::from_str(value).ok()?;
-            value = object.get(key)?.get();
+        for key in pointer.split('/').skip(1) {
+            let key = key.replace("~1", "/").replace("~0", "~");
+            value = if value.trim_start().starts_with('[') {
+                let list: Vec<&RawValue> = serde_json::from_str(value).ok()?;
+                list.get(key.parse::<usize>().ok()?)?.get()
+            } else {
+                let object: BTreeMap<String, &RawValue> = serde_json::from_str(value).ok()?;
+                object.get(&key)?.get()
+            };
         }
         let start = value.as_ptr() as usize - text.as_ptr() as usize;
         let prefix = &text[..start];
@@ -141,10 +173,15 @@ impl super::Manifest {
         Some(contract_syntax::Span::at(
             line,
             col,
-            col + value.len() as u32,
+            col + value.lines().next()?.len() as u32,
             0,
         ))
     }
+}
+
+/// Whether XML 1.0 (section 2.2) excludes a character, which a property list then cannot hold.
+fn outside_xml(c: &char) -> bool {
+    matches!(c, '\0'..='\u{8}' | '\u{B}' | '\u{C}' | '\u{E}'..='\u{1F}' | '\u{FFFE}' | '\u{FFFF}')
 }
 
 pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
@@ -185,11 +222,31 @@ pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
             "Remove U+FEFF. This byte order mark is invisible, and iOS refuses the signature of an app whose name starts with it.",
         );
     }
+    let shortcuts = value.pointer("/shortcuts").and_then(Value::as_array);
+    let shortcuts = (0..shortcuts.map_or(0, Vec::len)).flat_map(|i| {
+        ["name", "short_name", "description", "url"].map(|key| format!("/shortcuts/{i}/{key}"))
+    });
+    let texts = [
+        "/app/name",
+        "/name",
+        "/short_name",
+        "/start_url",
+        "/host/ios/localNetworking",
+    ];
+    for at in texts.map(String::from).into_iter().chain(shortcuts) {
+        let text = value.pointer(&at).and_then(Value::as_str);
+        if let Some(c) = text.and_then(|text| text.chars().find(outside_xml)) {
+            let message = format!(
+                "Remove U+{:04X}. The property list of an iOS or macOS app cannot contain this character.",
+                u32::from(c)
+            );
+            issues.add("manifest-value", &at, message);
+        }
+    }
     let domains = "/host/ios/associatedDomains";
     let entries = value.pointer(domains).and_then(Value::as_array);
     for (i, entry) in entries.into_iter().flatten().enumerate() {
-        // XML 1.0 (section 2.2) also excludes the last two characters from a property list.
-        let refused = |c: &char| c.is_control() || matches!(c, '\u{FFFE}' | '\u{FFFF}');
+        let refused = |c: &char| c.is_control() || outside_xml(c);
         let text = entry.as_str().unwrap_or_default();
         if let Some(c) = text.chars().find(refused) {
             issues.add(
@@ -200,6 +257,11 @@ pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
                     u32::from(c)
                 ),
             );
+        }
+    }
+    if value.pointer(super::Manifest::ANDROID_TARGET).is_some() {
+        if let Err(why) = super::Manifest::android_target(value) {
+            issues.add("manifest-value", super::Manifest::ANDROID_TARGET, why);
         }
     }
     if value.pointer(super::Manifest::ANDROID_MINIMUM).is_some() {
@@ -420,8 +482,10 @@ fn validate(value: &Value, node: &Value, at: &str, issues: &mut Issues<'_>) {
         }
         for (key, member) in object {
             let pointer = format!("{at}/{}", segment(key));
-            // The minimum also depends on the top-level world declaration.
-            if pointer == super::Manifest::ANDROID_MINIMUM {
+            // SDK bounds depend on the app's worlds, surfaces and packages.
+            if pointer == super::Manifest::ANDROID_MINIMUM
+                || pointer == super::Manifest::ANDROID_TARGET
+            {
                 continue;
             }
             if let Some(names) = node.get("propertyNames") {
@@ -672,6 +736,29 @@ fn the_callback_pattern_and_the_manifest_rules_each_answer_the_corpus() {
     }
     assert!(hosts > 0, "the corpus admits no callback with a host");
     assert!(queries > 0, "the corpus refuses no callback for its query");
+}
+
+#[cfg(test)]
+#[test]
+fn data_actor_accepts_one_to_32_sources() {
+    for count in [0, 1, 32, 33] {
+        let sources: Vec<_> = (0..count).map(|n| format!("source{n}")).collect();
+        let manifest = serde_json::json!({
+            "app": {"id": "org.sample", "name": "Sample"},
+            "dataActor": {"scope": "session-reset", "sources": sources}
+        });
+        let mut errors = Vec::new();
+        check(
+            &manifest,
+            &mut Issues::new(std::path::Path::new("app.json"), &mut errors),
+        );
+        if (1..=32).contains(&count) {
+            assert!(errors.is_empty(), "{errors:?}");
+        } else {
+            assert_eq!(errors.len(), 1, "{count} sources");
+            assert_eq!(errors[0].pointer, "/dataActor/sources");
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 //! Studio's four rows on the fixture and notes, through the built CLI.
-mod support;
+use crate::support;
 use std::path::Path;
 use support::walk::interfaces::{
     self,

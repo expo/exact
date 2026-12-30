@@ -163,8 +163,8 @@ impl ReorderSession {
         })]
     }
 
-    /// Root-space position of the focused row during keyboard reorder.
-    pub fn key_position(&self) -> Option<[f64; 2]> {
+    /// The list that a keyboard reorder is over, and the root-space position of its row.
+    pub fn key_position(&self) -> Option<(u64, [f64; 2])> {
         let drag = self.active.as_ref().filter(|d| d.key_mode)?;
         let [dx, dy] = if drag.gap_resolved {
             compute_destination_delta(&self.lists, drag)
@@ -173,7 +173,7 @@ impl ReorderSession {
         };
         let [x, y, ..] = drag.axis.rect(drag.origin_rect);
         let [dx, dy] = drag.axis.screen(dx, dy);
-        Some([x + dx, y + dy])
+        Some((drag.target_list_node, [x + dx, y + dy]))
     }
 
     /// Commits the active keyboard reorder session (`Space` / `Enter`).

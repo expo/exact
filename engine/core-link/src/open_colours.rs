@@ -1,9 +1,12 @@
 //! Android colour scopes and the names reachable from an open colour declaration.
-use super::{
-    fixed_role_pair, literal_pair, parse_in_column, roles, set_binding_style,
-    supports_colour_roles, theme_colour_value, BindingKey, BindingsRow, ColorValue, Column,
-    Declaration, Plan, StyleId, StyleProps, Value,
+use crate::style::{
+    fixed_role_pair, literal_pair, parse_in_column, set_binding_style, theme_colour_value,
 };
+use crate::Declaration;
+use exact_core_plan::{supports_colour_roles, BindingKey};
+use exact_kernel_style::style::{metrics::Column, roles};
+use exact_kernel_style::{ColorValue, StyleId, StyleProps};
+use exact_plan::{BindingsRow, Plan, Value};
 
 /// A computed colour can return a system role through an optional argument
 /// or its fallback. Resolve those names before the product's sRGB reader runs.
