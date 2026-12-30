@@ -241,6 +241,8 @@ struct Moved {
     /// On each axis, whether what shows last moved forward in it, and whether it moved at all.
     forward: [bool; 2],
     ever: [bool; 2],
+    /// How long its tiles are on each axis that is divided.
+    sides: [Option<i32>; 2],
 }
 
 /// How far a scroller can move what it holds before a plan has other tiles.
@@ -974,6 +976,7 @@ impl Tiles {
             offset,
             forward: [true; 2],
             ever: [false; 2],
+            sides: [None; 2],
         });
         for axis in 0..2 {
             if offset[axis] != moved.offset[axis] {
@@ -1004,11 +1007,20 @@ impl Tiles {
                 Some(_) => start < view[0] || end > view[1],
                 None => axis == 1,
             };
-            let side = match divided {
+            let fits = match divided {
                 true => (long + M::TILES - 1) / M::TILES,
                 false => long,
             }
             .max(SHORTEST.min(long));
+            // A view that the keyboard makes shorter or longer at each refresh keeps the length of its
+            // tiles, so that they are not all drawn again.
+            let before = moved.sides[axis].filter(|_| divided);
+            let side = before
+                .filter(|&side| side <= 2 * fits && fits <= 2 * side)
+                .unwrap_or(fits);
+            moved.sides[axis] = divided.then_some(side);
+            // As much is drawn ahead as with tiles that fit.
+            let tiles_ahead = (M::AHEAD * fits + side - 1) / side;
             let tile = |at: i32| (at - from[axis]).div_euclid(side);
             let content = tile(start)..tile(end - 1) + 1;
             let seen = tile(view[0])..tile(view[1] - 1) + 1;
@@ -1028,12 +1040,12 @@ impl Tiles {
                 false => 0,
             };
             let [before, after] = match forward[axis] {
-                true => [BEHIND, ahead.max(M::AHEAD)],
-                false => [ahead.max(M::AHEAD), BEHIND],
+                true => [BEHIND, ahead.max(tiles_ahead)],
+                false => [ahead.max(tiles_ahead), BEHIND],
             };
             let near = match forward[axis] {
-                true => seen.start - BEHIND..seen.end + M::AHEAD,
-                false => seen.start - M::AHEAD..seen.end + BEHIND,
+                true => seen.start - BEHIND..seen.end + tiles_ahead,
+                false => seen.start - tiles_ahead..seen.end + BEHIND,
             };
             let held = match (M::TAKEN, forward[axis]) {
                 (false, _) => near.clone(),

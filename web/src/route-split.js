@@ -318,7 +318,9 @@ function routeSplitColumns(stack,w,fold/*field-panes{*/,panes/*}else{*//*}field-
   }
   /*}else{*//*}field-ranges*/let row={children:prepared};
   for(const key of routePath(field)){
-    row=/*field-ranges{*/findRow(row.children,key)/*}else{*/row.children?.find(child=>child.key===key)/*}field-ranges*/;
+    /*field-windows{*/if(key==='window-rail'||key.startsWith('w:'))continue;
+    /*}else{*//*}field-windows*/row=/*field-ranges{*/findRow(row.children,key)/*}else{*/row.children?.find(child=>child.key===key)/*}field-ranges*/;
+    /*field-lazy{*/if(!row)return false;/*list.preview*//*}else{*//*}field-lazy*/
     if(!row||row.attrs&&(row.attrs.disabled!=null||routeSplitExcluded(row.attrs)))return false;
   }
   if(row.attrs?.autofocus==null||row.attrs.readonly!=null)return false;

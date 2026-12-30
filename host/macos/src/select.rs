@@ -243,6 +243,7 @@ selection_flags! {
         literal_colours: true from true,
         debug_info: false from release,
         appkit_host: true from true,
+        mac_margins: true from selection::appkit::container_margins(plan),
         mac_reader: false,
         reader_fetch: false [shown] derived(!base.illustrations.is_empty()),
         reader_links: false [shown] derived(!base.reader_navigations.is_empty()),
@@ -1045,6 +1046,8 @@ fn uses_button(plan: &Plan, look: &str) -> bool {
 
 pub(crate) enum Session {
     App,
+    /// A local collection, whose session takes no window readings.
+    Origin,
     Account,
     Embedded,
 }
@@ -1105,7 +1108,9 @@ pub(crate) fn select_with_modules(
     } else {
         selection::appkit_window_insets(plan)
     };
-    s.viewport = s.page_zoom
+    s.archive_plan.mac_margins &= !matches!(session, Session::Origin | Session::Account);
+    s.viewport = s.archive_plan.mac_margins
+        || s.page_zoom
         || s.system_scheme
         || s.window_content_insets
         || s.screen_insets

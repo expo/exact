@@ -335,9 +335,15 @@ pub fn uses_field_length(plan: &Plan) -> bool {
     node_has(plan, NodeType::TextInput, PropId::Maxlength)
 }
 
-/// Whether a `text` of the plan is a popover, which takes no room on the page.
+/// Whether a write of `popover` moves an element out of the flow of the page: on a `text`, and on
+/// a box whose value is computed. A box with a literal value mounts outside the flow.
 pub fn uses_text_popover(plan: &Plan) -> bool {
-    node_has(plan, NodeType::Text, PropId::Popover)
+    plan.nodes.iter().any(|n| {
+        node_bindings(plan, &n).any(|b| {
+            b.is_prop(PropId::Popover)
+                && (n.node_type == NodeType::Text as u8 || b.direct_text(plan).is_none())
+        })
+    })
 }
 
 pub fn node_has(plan: &Plan, kind: NodeType, prop: PropId) -> bool {
