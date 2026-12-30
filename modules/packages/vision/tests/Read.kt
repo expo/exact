@@ -215,6 +215,9 @@ private suspend fun checkUpload(app: android.content.Context, context: ExactModu
     val crop = BitmapFactory.decodeFile(portrait.path)
     check(crop.sameAs(Bitmap.createBitmap(original, box.x.toInt(), box.y.toInt(), crop.width, crop.height)))
 
+    val whole = saved(cropImage(context, "app:/data/portrait.png", VisionBox(0.0, 0.0, 512.0, 512.0)))
+    check(BitmapFactory.decodeFile(whole.path).sameAs(original))
+
     val owner = ExactModuleContext(app)
     val call = ExactModuleContext(app, session = owner)
     val reader = call.service(PictureReader::class.java) { PictureReader() }
@@ -258,14 +261,31 @@ private suspend fun checkUpload(app: android.content.Context, context: ExactModu
         session.close()
         check(!output.exists())
     }
+    // Upright columns 6..106 span encoded edges 6.75 and 119.25.
+    val stripes = Bitmap.createBitmap(4608, 36, Bitmap.Config.ARGB_8888)
+    for (x in 0 until stripes.width step 2) {
+        for (y in 0 until stripes.height) stripes.setPixel(x, y, android.graphics.Color.WHITE)
+    }
+    val wide = File(file.parentFile, "wide.png")
+    wide.outputStream().use { stripes.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    val preview = Bitmap.createScaledBitmap(stripes, 4096, 32, true)
+    val part = saved(cropImage(context, "app:/data/wide.png", VisionBox(6.0, 0.0, 100.0, 32.0)))
+    val stripe = BitmapFactory.decodeFile(part.path)
+    for (x in 0 until 100) {
+        val actual = android.graphics.Color.alpha(stripe.getPixel(x, 0))
+        val expected = android.graphics.Color.alpha(preview.getPixel(x + 6, 0))
+        check(abs(actual - expected) <= 1) { "Column $x has alpha $actual, expected $expected" }
+    }
     val large = File(file.parentFile, "large.jpg")
     val pixels = Bitmap.createBitmap(4000, 3000, Bitmap.Config.ARGB_8888)
     large.outputStream().use { pixels.compress(Bitmap.CompressFormat.JPEG, 90, it) }
     pixels.recycle()
     val before = android.os.Debug.getNativeHeapAllocatedSize()
     val done = AtomicBoolean()
+    val started = CompletableFuture<Unit>()
     val peak = CompletableFuture.supplyAsync {
-        var high = before
+        var high = android.os.Debug.getNativeHeapAllocatedSize()
+        started.complete(Unit)
         do {
             high = maxOf(high, android.os.Debug.getNativeHeapAllocatedSize())
             Thread.yield()
@@ -273,11 +293,14 @@ private suspend fun checkUpload(app: android.content.Context, context: ExactModu
         high - before
     }
     val small = try {
+        started.get(5, TimeUnit.SECONDS)
         saved(cropImage(context, "app:/data/large.jpg", box))
     } finally {
         done.set(true)
     }
-    check(peak.get(5, TimeUnit.SECONDS) < 4000 * 3000 * 4)
+    // Other bitmaps can be freed during the crop, masking part of a full decode.
+    val growth = peak.get(5, TimeUnit.SECONDS)
+    check(growth < 4000 * 3000 * 4 / 2) { "Native heap grew by $growth bytes" }
     val result = BitmapFactory.decodeFile(small.path)
     check(result.width == box.width.toInt() && result.height == box.height.toInt())
 }

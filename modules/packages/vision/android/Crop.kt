@@ -3,7 +3,9 @@ package exact.modules.exact_vision
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
+import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.media.ExifInterface
@@ -53,11 +55,12 @@ private fun region(fd: FileDescriptor, box: VisionBox): Bitmap {
         }
         val bounds = RectF(0f, 0f, w.toFloat(), h.toFloat())
         upright.mapRect(bounds)
-        val encoded = RectF(crop)
+        upright.postTranslate(-bounds.left, -bounds.top)
+        upright.postScale(width / bounds.width(), height / bounds.height())
+        upright.postTranslate(-crop.left.toFloat(), -crop.top.toFloat())
+        val encoded = RectF(0f, 0f, crop.width().toFloat(), crop.height().toFloat())
         Matrix().apply {
-            upright.invert(this)
-            preTranslate(bounds.left, bounds.top)
-            preScale(bounds.width() / width, bounds.height() / height)
+            check(upright.invert(this))
             mapRect(encoded)
         }
         val area = Rect()
@@ -74,18 +77,17 @@ private fun region(fd: FileDescriptor, box: VisionBox): Bitmap {
             padded.right = minOf(w, area.right + 2)
         }
         val raw = decoder.decodeRegion(padded, options) ?: throw invalid()
-        val left = area.left - padded.left
-        val columns = raw.width - left - (padded.right - area.right)
+        // Rounding expands the decoder input only. Keep the preview's sampling origin.
+        upright.preTranslate(padded.left.toFloat(), padded.top.toFloat())
+        upright.preScale(padded.width().toFloat() / raw.width, padded.height().toFloat() / raw.height)
+        if (upright.isIdentity && raw.width == crop.width() && raw.height == crop.height()) return raw
         try {
-            upright.postScale(
-                crop.width().toFloat() / (if (swap) raw.height else columns),
-                crop.height().toFloat() / (if (swap) columns else raw.height),
-            )
-            return Bitmap.createBitmap(raw, left, 0, columns, raw.height, upright, true)
-                .also { if (it !== raw) raw.recycle() }
-        } catch (error: Throwable) {
+            val result = Bitmap.createBitmap(crop.width(), crop.height(), Bitmap.Config.ARGB_8888)
+            result.setHasAlpha(raw.hasAlpha())
+            Canvas(result).drawBitmap(raw, upright, Paint(Paint.FILTER_BITMAP_FLAG))
+            return result
+        } finally {
             raw.recycle()
-            throw error
         }
     } finally {
         decoder.recycle()
