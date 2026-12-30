@@ -8,8 +8,10 @@ import android.os.Parcel;
 
 public abstract class WearableListenerService extends Service {
     public int deliveries;
+    public int binds;
 
     public final IBinder onBind(Intent intent) {
+        binds++;
         return new Binder() {
             @Override
             protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
@@ -18,6 +20,4 @@ public abstract class WearableListenerService extends Service {
             }
         };
     }
-
-    public boolean onUnbind(Intent intent) { return false; }
 }

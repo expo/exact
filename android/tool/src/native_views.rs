@@ -8,7 +8,7 @@ use providers::{
 };
 pub(crate) mod activities;
 pub(crate) mod car;
-mod wear;
+pub(crate) mod wear;
 use crate::Result;
 use exact_module_schema::codegen::{declared_ids, id_type, kotlin_id};
 use exact_module_schema::local::bluetooth;
@@ -360,7 +360,8 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     if push::used(plan) {
         push::settings(&root, &crate::hybrid_verify::hybrid_package(&config)?)?;
     }
-    let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
+    let has_module = packages.values().any(|id| local::app_owned(id));
+    let mut libraries = if has_module {
         libraries::Libraries::for_app(&root, &routes, &web, car.is_some(), wear.is_some())?
     } else {
         Default::default()
@@ -409,7 +410,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         }
     }
     if let Some(wear) = wear {
-        wear.check(&mut libraries);
+        wear.check(&mut libraries, has_module);
     }
     if let Some(car) = car {
         car::check(&car, &mut libraries);
@@ -571,7 +572,8 @@ pub(crate) fn stage_or_check_with_cleartext(
     let mut camera = false;
     let mut bluetooth_manifest = None;
     let mut starts = String::new();
-    let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
+    let has_module = packages.values().any(|id| local::app_owned(id));
+    let mut libraries = if has_module {
         libraries::Libraries::for_app(&root, &routes, &web, car.is_some(), wear.is_some())?
     } else {
         Default::default()
@@ -1063,7 +1065,7 @@ pub(crate) fn stage_or_check_with_cleartext(
         maps::link(&mut libraries, dir, min_sdk)?;
     }
     if let Some(wear) = wear {
-        wear.stage(dir, &mut libraries)?;
+        wear.stage(dir, &mut libraries, has_module)?;
     }
     if let Some(car) = &car {
         car::stage(car, dir, &mut libraries)?;

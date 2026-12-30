@@ -11,6 +11,7 @@ abstract class Service {
     val stopped = mutableListOf<Int>()
 
     open fun onCreate() {}
+    open fun onUnbind(intent: Intent) = false
     open fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = 1
     fun stopSelf(startId: Int) { stopped += startId }
 
