@@ -1,11 +1,15 @@
 //! The mouse, the fingers, the wheel and the keys of a canvas that a surface draws.
 use super::{
-    thread::{Input, Key, Point, HOVER},
+    thread::{Inbox, Input, Key, Point, HOVER},
     Live, View,
 };
 use crate::keymap::Value;
 use gtk4::{gdk, glib, graphene, prelude::*, subclass::prelude::*};
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::Arc,
+};
 
 const DOWN: u8 = 0;
 const MOVE: u8 = 1;
@@ -122,6 +126,127 @@ impl Composer {
     }
 }
 
+/// What becomes of a key that an input method hears first.
+enum Heard {
+    Taken,
+    Character(char),
+    Passed,
+}
+
+/// Writes the text of an input method into a canvas with `inputmode="text"`.
+pub(super) struct Typing {
+    pub(super) context: gtk4::IMMulticontext,
+    inbox: Arc<Inbox>,
+    /// The draft that the surface has.
+    draft: RefCell<String>,
+    /// Whether the input method took the draft back. Its text can still follow.
+    ends: Cell<bool>,
+    /// What a key alone committed while it is heard.
+    pressed: RefCell<Option<String>>,
+    focused: Cell<bool>,
+}
+
+impl Typing {
+    pub(super) fn new(inbox: Arc<Inbox>) -> Rc<Self> {
+        let typing = Rc::new(Self {
+            context: gtk4::IMMulticontext::new(),
+            inbox,
+            draft: RefCell::default(),
+            ends: Cell::default(),
+            pressed: RefCell::default(),
+            focused: Cell::default(),
+        });
+        let to = Rc::downgrade(&typing);
+        typing.context.connect_commit(move |_, text| {
+            if let Some(typing) = to.upgrade().filter(|typing| typing.focused.get()) {
+                typing.commit(text);
+            }
+        });
+        let to = Rc::downgrade(&typing);
+        typing.context.connect_preedit_changed(move |context| {
+            if let Some(typing) = to.upgrade().filter(|typing| typing.focused.get()) {
+                typing.compose(&context.preedit_string().0);
+            }
+        });
+        typing
+    }
+
+    fn commit(&self, text: &str) {
+        self.ends.set(false);
+        if self.draft.take().is_empty() {
+            if let Some(pressed) = &mut *self.pressed.borrow_mut() {
+                pressed.push_str(text);
+                return;
+            }
+        }
+        self.inbox.push(Input::Commit(text.into()));
+    }
+
+    fn compose(self: &Rc<Self>, text: &str) {
+        if *self.draft.borrow() == text {
+            self.ends.set(false);
+        } else if text.is_empty() {
+            self.ends.set(true);
+            let typing = self.clone();
+            glib::idle_add_local_once(move || typing.settle());
+        } else {
+            self.ends.set(false);
+            if let Some(pressed) = &mut *self.pressed.borrow_mut() {
+                if !pressed.is_empty() {
+                    self.inbox.push(Input::Commit(std::mem::take(pressed)));
+                }
+            }
+            self.draft.replace(text.into());
+            self.inbox.push(Input::Draft(text.into()));
+        }
+    }
+
+    /// Cancels a draft that no text followed.
+    fn settle(&self) {
+        if self.ends.take() {
+            self.draft.take();
+            self.inbox.push(Input::Commit(String::new()));
+        }
+    }
+
+    /// A character that a key types alone stays a key, as without an input method.
+    fn hear(&self, event: &gdk::Event) -> Heard {
+        if !self.focused.get() {
+            return Heard::Passed;
+        }
+        self.settle();
+        self.pressed.replace(Some(String::new()));
+        let took = self.context.filter_keypress(event);
+        let text = self.pressed.take().unwrap_or_default();
+        let mut letters = text.chars();
+        match (letters.next(), letters.next()) {
+            (Some(letter), None) => return Heard::Character(letter),
+            (Some(_), Some(_)) => self.inbox.push(Input::Commit(text)),
+            _ if !took => return Heard::Passed,
+            _ => {}
+        }
+        Heard::Taken
+    }
+
+    fn attend(&self, view: &View) {
+        if !self.focused.replace(true) {
+            self.context.set_client_widget(Some(view));
+            self.context.focus_in();
+        }
+    }
+
+    fn leave(&self) {
+        // The input method can commit its draft here, which the surface is to lose.
+        if self.focused.replace(false) {
+            self.context.reset();
+            self.context.focus_out();
+            self.context.set_client_widget(None::<&gtk4::Widget>);
+            self.ends.set(!self.draft.borrow().is_empty());
+            self.settle();
+        }
+    }
+}
+
 // The numbers of `MouseEvent.button`. GDK counts from 1 and keeps 4 to 7 for wheels.
 fn number(button: u32) -> u8 {
     let number = if button > 7 { button - 5 } else { button - 1 };
@@ -179,6 +304,49 @@ impl Live {
             self.inbox.push(Input::Key(Key::up(code, 0)));
         }
         self.composer.context.reset();
+        if let Some(typing) = self.typing() {
+            typing.leave();
+        }
+    }
+
+    fn typing(&self) -> Option<Rc<Typing>> {
+        self.typing.borrow().clone()
+    }
+
+    /// Starts or ends the input method of the canvas.
+    pub(super) fn types(&self, view: &View, types: bool) {
+        if types == self.typing.borrow().is_some() {
+            return;
+        }
+        if let Some(typing) = self.typing.take() {
+            typing.leave();
+        }
+        if types {
+            self.typing.replace(Some(Typing::new(self.inbox.clone())));
+            if view.has_focus() {
+                self.attend(view);
+            }
+        }
+    }
+
+    fn attend(&self, view: &View) {
+        if let Some(typing) = self.typing() {
+            typing.attend(view);
+            self.place_caret();
+        }
+    }
+
+    /// Shows the input method where its list goes: at the text cursor, or below a canvas that names
+    /// none.
+    pub(super) fn place_caret(&self) {
+        let (Some(typing), Some(view)) = (self.typing(), self.view.upgrade()) else {
+            return;
+        };
+        let [left, top, ..] = view.imp().placed.get();
+        let [x, y, height] = self.caret.get().unwrap_or([0., view.height() as f32, 0.]);
+        let [x, y, height] = [x + left, y + top, height].map(|side| side.round() as i32);
+        let place = gdk::Rectangle::new(x, y, 1, height);
+        typing.context.set_cursor_location(&place);
     }
 
     pub(super) fn let_go(&self) {
@@ -373,14 +541,32 @@ impl Live {
         event: Option<&gdk::Event>,
     ) -> glib::Propagation {
         use gdk::ModifierType as M;
+        let typing = self.typing();
+        let heard = match (&typing, event) {
+            (Some(typing), Some(event)) => typing.hear(event),
+            _ => Heard::Passed,
+        };
+        if matches!(heard, Heard::Taken) {
+            return glib::Propagation::Stop;
+        }
         // X11 and Wayland number a key 8 above Linux.
         let place = keycode.checked_sub(8);
         let Some((code, name)) = place.and_then(|key| crate::keymap::key(key, false)) else {
+            if let Heard::Character(letter) = heard {
+                self.inbox.push(Input::Commit(letter.into()));
+                return glib::Propagation::Stop;
+            }
             return glib::Propagation::Proceed;
         };
         // The app's shortcuts and the desktop's stay in reach, and Ctrl+Tab moves the focus on.
         let chord = state.intersects(M::CONTROL_MASK | M::ALT_MASK | M::SUPER_MASK);
-        let key = self.composer.value((code, name), key, chord, event);
+        let key = match heard {
+            Heard::Character(letter) => Value::Character(letter),
+            _ => {
+                let event = event.filter(|_| typing.is_none());
+                self.composer.value((code, name), key, chord, event)
+            }
+        };
         let own = if key == Value::Name(name) {
             own(code)
         } else {
@@ -405,7 +591,10 @@ impl Live {
         glib::Propagation::Stop
     }
 
-    fn release_key(&self, keycode: u32, state: gdk::ModifierType) {
+    fn release_key(&self, keycode: u32, state: gdk::ModifierType, event: Option<&gdk::Event>) {
+        if let (Some(typing), Some(event)) = (self.typing(), event) {
+            typing.context.filter_keypress(event);
+        }
         let key = keycode.checked_sub(8);
         let Some((code, _)) = key.and_then(|key| crate::keymap::key(key, false)) else {
             return;
@@ -511,10 +700,18 @@ pub(super) fn listen(view: &View, live: &Rc<Live>) {
         to.press_key(key, code, state, keys.current_event().as_ref())
     });
     let to = live.clone();
-    keys.connect_key_released(move |_, _, code, state| to.release_key(code, state));
+    keys.connect_key_released(move |keys, _, code, state| {
+        to.release_key(code, state, keys.current_event().as_ref());
+    });
     let focus = gtk4::EventControllerFocus::new();
     let to = live.clone();
     focus.connect_leave(move |_| to.release_keys());
+    let (weak, to) = (view.downgrade(), live.clone());
+    focus.connect_enter(move |_| {
+        if let Some(view) = weak.upgrade() {
+            to.attend(&view);
+        }
+    });
     view.add_controller(keys);
     view.add_controller(focus);
 }

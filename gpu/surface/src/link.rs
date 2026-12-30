@@ -109,6 +109,9 @@ struct Passed {
     /// The codes of the keys that are down.
     held: Vec<String>,
     described: Option<Rows>,
+    caret: Option<[f32; 3]>,
+    /// Whether the host has yet to take `caret`.
+    moved: bool,
     read: bool,
     /// Whether the last reader has stopped since the last frame.
     stopped: bool,
@@ -261,6 +264,15 @@ impl Link {
     /// The same text with its line and selection information.
     pub fn take_rows(&self) -> Option<Rows> {
         self.passed().described.take()
+    }
+    pub(crate) fn set_caret(&self, caret: [f32; 3]) {
+        let mut passed = self.passed();
+        passed.moved |= passed.caret.replace(caret) != Some(caret);
+    }
+    /// The left edge, the top and the height of the text cursor, if it moved since the last call.
+    pub fn take_caret(&self) -> Option<[f32; 3]> {
+        let mut passed = self.passed();
+        std::mem::take(&mut passed.moved).then_some(passed.caret)?
     }
     /// A change in whether a service reads the canvas asks the host for a draw.
     pub fn read(&self, read: bool) -> bool {

@@ -336,6 +336,87 @@ test('a key has the text of its layout and its modifiers',using('probe','',async
   await last('KeyE true ë Alt Meta');
 }));
 
+/** Turns `inputmode` to text and gives the canvas the focus. */
+async function types(page) {
+  await page.shows([0.5],['128,0,0']);
+  await page.press('type');
+  await page.until('the field',`!!document.querySelector('canvas').parentElement.shadowRoot`);
+  await page.evaluate(`document.querySelector('canvas').focus()`);
+}
+const FIELD=`document.querySelector('canvas').parentElement.shadowRoot.activeElement`;
+const composes=(page,text)=>page.send('Input.imeSetComposition',{text,selectionStart:text.length,selectionEnd:text.length});
+
+test('an input method drafts and commits once, and a key that it takes is no key',using('probe','',async page=>{
+  await types(page);
+  const before=(await page.heard()).length;
+  const key=(type,key,code,more)=>page.send('Input.dispatchKeyEvent',{type,key,code,...more});
+  const hears=async(...said)=>{
+    await page.until(said.at(-1),`document.querySelector('[data-testid=heard]').textContent.split(';').length>${before+said.length}`);
+    expect((await page.heard()).slice(before)).toEqual(said);
+  };
+  // The code 229 marks a key that the input method took.
+  await key('rawKeyDown','Process','KeyN',{windowsVirtualKeyCode:229});
+  await composes(page,'に');
+  await key('keyUp','n','KeyN');
+  await composes(page,'日本🗾');
+  await page.send('Input.insertText',{text:'日本🗾'});
+  const word=['draft に [0, 1]','draft 日本🗾 [0, 4]','commit 日本🗾'];
+  await hears(...word);
+  await key('keyDown','a','KeyA',{text:'a',windowsVirtualKeyCode:65});
+  await key('keyUp','a','KeyA',{windowsVirtualKeyCode:65});
+  const plain=['KeyA true a types a','KeyA false a'];
+  await hears(...word,...plain);
+  // A phone's keyboard has no key for what it types and takes back.
+  await page.send('Input.insertText',{text:'é'});
+  await key('keyDown','Backspace','',{commands:['deleteBackward']});
+  const phone=['commit é','Delete { before: 1, after: 0, code_points: true }'];
+  await hears(...word,...plain,...phone);
+  await composes(page,'x');
+  await composes(page,'');
+  const cancelled=['draft x [0, 1]','commit '];
+  await hears(...word,...plain,...phone,...cancelled);
+  await composes(page,'y');
+  await page.evaluate(`document.querySelector('[data-testid=tell]').focus()`);
+  await hears(...word,...plain,...phone,...cancelled,'draft y [0, 1]','commit ');
+}));
+
+test('the field of a canvas is at its cursor, and Tab goes past both',using('probe','',async page=>{
+  await types(page);
+  const place=await page.evaluate(`(()=>{
+    const canvas=document.querySelector('canvas').getBoundingClientRect(),field=${FIELD}.getBoundingClientRect();
+    return [field.left-canvas.left,field.top-canvas.top,field.height,${FIELD}.getAttribute('aria-label')];
+  })()`);
+  expect(place).toEqual([40,30,20,'Probe']);
+  const tab=async modifiers=>{
+    for(const type of ['rawKeyDown','keyUp'])
+      await page.send('Input.dispatchKeyEvent',{type,key:'Tab',code:'Tab',windowsVirtualKeyCode:9,modifiers});
+    return page.evaluate(`document.activeElement.dataset.testid??document.activeElement.localName`);
+  };
+  expect(await tab(0)).toBe('glyphs');
+  expect(await tab(8)).toBe('probe');
+  expect(await page.evaluate(`${FIELD}?.localName`)).toBe('textarea');
+  expect(await tab(8)).toBe('body');
+  // Without inputmode the canvas has the keys again.
+  await page.evaluate(`document.querySelector('canvas').focus()`);
+  await page.press('type');
+  await page.until('the canvas in focus',`document.activeElement.localName==='canvas'`);
+}));
+
+test('a tap opens the field and a drag does not',using('probe','',async page=>{
+  await page.shows([0.5],['128,0,0']);
+  await page.press('type');
+  await page.until('the field',`!!document.querySelector('canvas').parentElement.shadowRoot`);
+  await page.touch('touchStart',[20,20]);
+  await page.touch('touchEnd');
+  await page.until('the field in focus',`${FIELD}?.localName==='textarea'`);
+  await page.evaluate(`document.querySelector('[data-testid=tell]').focus()`);
+  await page.touch('touchStart',[20,20]);
+  await page.touch('touchMove',[20,70]);
+  await page.touch('touchEnd');
+  await page.says('heard','Move');
+  await page.until('the canvas in focus',`document.activeElement.localName==='canvas'`);
+}));
+
 test('a wheel has its modifiers, and a contact says what it is',using('probe','',async page=>{
   await page.shows([0.5],['128,0,0']);
   const wheel=async(modifiers,heard)=>{

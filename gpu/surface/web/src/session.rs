@@ -73,6 +73,7 @@ pub(crate) enum Told {
     Message,
     Record,
     Description,
+    Caret,
 }
 
 /// One mounted surface.
@@ -296,6 +297,8 @@ impl Session {
             (Told::Description, text)
         } else if let Some(text) = self.link.take_message() {
             (Told::Message, text)
+        } else if let Some([x, y, height]) = self.link.take_caret() {
+            (Told::Caret, format!("{x} {y} {height}"))
         } else {
             return Told::Nothing;
         };

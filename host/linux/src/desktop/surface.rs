@@ -3,6 +3,8 @@
 mod input;
 #[cfg(all(test, feature = "origin"))]
 mod tests;
+#[cfg(all(test, feature = "origin", feature = "context-menus"))]
+mod typing_tests;
 use crate::surface_worker as thread;
 #[cfg(all(test, feature = "origin"))]
 use thread::Message;
@@ -55,6 +57,9 @@ impl Output for Out {
     }
     fn describe(&self, text: String) {
         let _ = self.window.unbounded_send(Shown::Description(text));
+    }
+    fn caret(&self, place: [f32; 3]) {
+        let _ = self.window.unbounded_send(Shown::Caret(place));
     }
 }
 
@@ -263,6 +268,7 @@ impl Event {
 enum Shown {
     Picture(gdk::Texture),
     Description(String),
+    Caret([f32; 3]),
 }
 
 /// A surface as its window keeps it. The state itself is on the surface's thread.
@@ -279,6 +285,10 @@ struct Live {
     pans: Cell<u32>,
     held: RefCell<input::Held>,
     composer: input::Composer,
+    /// Set for a canvas with `inputmode="text"`.
+    typing: RefCell<Option<Rc<input::Typing>>>,
+    /// The left edge, the top and the height of the text cursor in points.
+    caret: Cell<Option<[f32; 3]>>,
 }
 impl Live {
     async fn follow(live: Rc<Self>, mut shown: UnboundedReceiver<Shown>) {
@@ -297,6 +307,10 @@ impl Live {
                         view.update_property(&[Property::Description(&text)]);
                     }
                     live.description.replace(Some(text));
+                }
+                Shown::Caret(place) => {
+                    live.caret.set(Some(place));
+                    live.place_caret();
                 }
             }
         }
@@ -407,6 +421,8 @@ impl App {
             pans: Cell::default(),
             held: RefCell::default(),
             composer: Default::default(),
+            typing: RefCell::default(),
+            caret: Cell::default(),
         });
         if runs {
             glib::MainContext::default().spawn_local(Live::follow(live.clone(), shown));
@@ -579,6 +595,10 @@ impl View {
         data.size.set((c.rect.w, c.rect.h));
         if let (Some(live), Some(packet)) = (data.live(), &c.drawn) {
             live.pans.set(packet.pans);
+            let preferences = c.meta.preferences.as_deref();
+            let mode = preferences.and_then(|p| p.input_mode.as_deref());
+            let types = mode.is_some_and(|mode| mode.eq_ignore_ascii_case("text"));
+            live.types(self, types && live.runs);
             // A clip at the edge of a canvas between two pixels cuts through the last one.
             self.set_overflow(if packet.clips || c.meta.height_owner {
                 Overflow::Hidden

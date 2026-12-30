@@ -1,7 +1,7 @@
 //! The calls of `worker.mjs`. It passes each the live session of `session_new`, and no call runs
 //! inside another.
 use crate::session::Session;
-use exact_gpu_surface::{Input, Key, Modifiers, Phase, Pinch, Pointer, PointerKind, Wheel};
+use exact_gpu_surface::{Edit, Input, Key, Modifiers, Phase, Pinch, Pointer, PointerKind, Wheel};
 use std::time::Duration;
 
 macro_rules! exports {
@@ -32,6 +32,16 @@ exports! {
             let (code, key) = text.split_once('\n').unwrap_or((text, ""));
             Input::Key(Key { key, modifiers: modifiers(flags), ..Key::new(code, down != 0) })
         });
+    }
+    /// The text is a commit for 0 and a draft for 1. 2 deletes one character before the cursor.
+    fn edit(s, kind: u32) {
+        let text = String::from_utf8_lossy(&std::mem::take(&mut s.input)).into_owned();
+        let marked = [0, text.encode_utf16().count() as u32];
+        s.hear(Input::Edit(&match kind {
+            0 => Edit::Commit(text),
+            1 => Edit::Compose { text, marked },
+            _ => Edit::Delete { before: 1, after: 0, code_points: true },
+        }));
     }
     /// The bits of `flags` above those of the modifiers are the pointer's place in `KINDS`.
     fn pointer(s, step: u32, contact: u32, button: u32, flags: u32, x: f32, y: f32) {
@@ -88,7 +98,8 @@ exports! {
     fn output_len(s) -> usize { s.output.len() }
     fn output_arena_len(s) -> usize { s.arena() }
     fn output_staged(s) -> u32 { s.makes().into() }
-    /// 1 when `text` holds a message, 2 for a record, 3 for a description and 0 for nothing.
+    /// 1 when `text` holds a message, 2 for a record, 3 for a description,
+    /// 4 for the left edge, the top and the height of the text cursor, and 0 for nothing.
     fn take(s) -> u32 { s.take() as u32 }
     fn text(s) -> *const u8 { s.text.as_ptr() }
     fn text_len(s) -> usize { s.text.len() }

@@ -18,6 +18,8 @@
 | `1009/wheel-as-one` | Wheel and pinch steps that come before a frame arrive as one of each phase, and take no place from a key (D14). | `cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test surface_link` | holds |
 | `1009/contacts-end` | Every contact that a surface heard go down ends with `Up` or `Cancel` (D14). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-surface --test input` | holds |
 | `1009/android-edits` | A tap on an Android canvas with `inputmode="text"` starts an editor for that mount. It sends drafts, commits and deletions only while the mount owns the focus (D14). | `cargo test -p exact-android --test jvm_regressions app_surface:: -- --include-ignored` | holds |
+| `1009/web-drafts` | On a web canvas with `inputmode="text"` an input method sends its drafts and one commit, and no key that it takes. Losing the focus cancels the draft (D14). | `CHROME_NO_SANDBOX=1 bun test gpu/surface/web/tests/surface-browser.test.mjs` | holds |
+| `1009/linux-drafts` | On a Linux canvas with `inputmode="text"` an input method does the same (D14). | `xvfb-run -a cargo test -p exact-linux --lib --features surfaces,origin,context-menus typing_tests -- --ignored` | holds |
 | `1009/keys-in-order` | A held key repeats its press and has one release, which finds room in a busy frame. Wheel steps with other modifiers stay apart (D14). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-surface --test input` | holds |
 | `1009/android-keys` | On Android a surface with the focus hears each hardware key with its layout text and modifiers. Back, the volume keys and chords with Meta stay with Android, and Control+Tab leaves the canvas (D14). | `cargo test -p exact-android --test jvm_regressions app_surface:: -- --include-ignored` | holds |
 | `1009/web-keys` | On the web a key has its layout text and modifiers in the cases of `1009/android-keys`, a wheel step its modifiers, and a pointer its kind (D14). | `CHROME_NO_SANDBOX=1 bun test gpu/surface/web/tests/surface-browser.test.mjs` | holds |
@@ -204,7 +206,23 @@ chord. A key without a character, such as Escape, takes the accent back. On Wind
 `TranslateMessage` made of the press. A chord makes none, so `ToUnicode` answers the letter that the
 layout has without Control and Alt. Windows sends AltGr as Control and Alt, and a key that typed
 something with both has neither, on its press and its release. A browser gives the `key` itself, and
-Option on a Mac counts as AltGr there. None of the three passes on the drafts of an input method.
+Option on a Mac counts as AltGr there.
+
+An input method hears the keys of a canvas only with `inputmode="text"`, so that a game keeps its
+keys. On Android, Linux and the web it then sends `Input::Edit`. Windows and Apple devices do not
+pass on its drafts. The drawer says where its cursor is with `Gpu::caret`, which a grid calls for
+its own, and Linux and the web open the list of words there. A draft is marked as a whole on both.
+
+- On Linux a `GtkIMMulticontext` hears every key before the canvas. A character that one key
+  commits by itself, with no draft, stays a key and keeps its place and modifiers. An input method can
+  clear its draft just before it commits, so an empty draft counts as cancelled only when the main
+  loop is idle or the next key comes. When the focus leaves, the host closes the context to its
+  signals, resets it and cancels the draft, since some input methods commit on a reset.
+- On the web the text goes to a hidden `textarea` at the cursor, which also opens the keyboard of a
+  phone. It is in a shadow tree of the canvas's wrapper, because the page removes elements that it
+  did not make from its own tree. A browser ends a composition in the same way for a commit and
+  just before a blur, so the commit waits for the next task. `EditContext` would save no code:
+  a browser without it needs the field.
 
 On Linux GDK names the pointer's device, and Windows signs the mouse messages that it makes from a
 finger or a pen.

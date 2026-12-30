@@ -33,6 +33,8 @@ pub trait Output {
     fn say(&self, said: Said);
     fn picture(&self, width: u32, height: u32, rgba: &[u8]);
     fn describe(&self, text: String);
+    /// The left edge, the top and the height of the text cursor in points.
+    fn caret(&self, place: [f32; 3]);
 }
 /// The most messages that wait in either direction, and the bytes of those from the app.
 const MESSAGES: usize = 64;
@@ -47,6 +49,10 @@ pub enum Input {
     Args(Vec<u8>),
     Message(String),
     Key(Key),
+    /// The text that an input method has yet to commit.
+    Draft(String),
+    /// Ends the draft and inserts this text.
+    Commit(String),
     Point(Point),
     Focus(bool),
     Show(bool),
@@ -289,6 +295,12 @@ pub struct Message {
     _place: Place,
 }
 #[cfg(all(test, feature = "origin"))]
+impl Inbox {
+    pub fn take_inputs(&self) -> Vec<Input> {
+        self.change(|state| state.inputs.drain(..).map(|(_, input)| input).collect())
+    }
+}
+#[cfg(all(test, feature = "origin"))]
 impl Message {
     pub fn new(text: &str) -> Self {
         Arc::<Inbox>::default().message(text.into())
@@ -327,6 +339,8 @@ fn draw(
                 Input::Args(args) => session.pass(at, Text::Args, &args),
                 Input::Message(text) => session.pass(at, Text::Message, text.as_bytes()),
                 Input::Key(key) => session.key(at, key),
+                Input::Draft(text) => session.pass(at, Text::Draft, text.as_bytes()),
+                Input::Commit(text) => session.pass(at, Text::Commit, text.as_bytes()),
                 Input::Point(point) => session.point(at, point),
                 Input::Focus(focused) => session.focus(at, focused),
                 Input::Show(shown) => session.show(at, shown),
@@ -358,6 +372,10 @@ fn draw(
         }
         if let Some(text) = session.take(Told::Description) {
             out.describe(text);
+        }
+        if let Some(text) = session.take(Told::Caret) {
+            let mut numbers = text.split(' ').filter_map(|number| number.parse().ok());
+            out.caret([(); 3].map(|()| numbers.next().unwrap_or_default()));
         }
         messages(inbox, |kind| session.take(kind), |said| out.say(said))?;
         #[cfg(feature = "surface-snapshots")]

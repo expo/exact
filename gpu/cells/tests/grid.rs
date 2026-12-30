@@ -438,6 +438,34 @@ fn rows_that_scroll_in_are_blank() {
 }
 
 #[test]
+fn the_host_hears_where_the_cursor_is_once_for_each_place() {
+    let mut stage = Stage::<Terminal>::new().unwrap();
+    edit(&mut stage, |_| {});
+    assert_eq!(stage.caret(), None, "no cursor");
+    let cursor = |row, column| {
+        Some(Cursor {
+            row,
+            column,
+            shape: Shape::Bar,
+            blinks: true,
+            color: [255; 4],
+        })
+    };
+    edit(&mut stage, |grid| {
+        grid.cursor = cursor(2, 3);
+        grid.offset = 4.0;
+    });
+    let [width, height] = stage.surface().grid.borrow().cell().unwrap();
+    let [width, height] = [width, height].map(|side| side as f32 / 2.0);
+    let place = Some([3.0 * width, 2.0 * height - 2.0, height]);
+    assert_eq!(stage.caret(), place);
+    stage.run(SECOND).unwrap();
+    assert_eq!(stage.caret(), None, "a blink moves nothing");
+    edit(&mut stage, |grid| grid.cursor = cursor(9999, 0));
+    assert_eq!(stage.caret(), None, "outside the grid");
+}
+
+#[test]
 fn a_reader_gets_the_visible_rows_at_rest_and_after_a_scroll() {
     let mut stage = Stage::<Terminal>::new().unwrap();
     stage.resize([96, 540], 1.0);

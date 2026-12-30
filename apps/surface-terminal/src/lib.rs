@@ -3,7 +3,7 @@
 
 mod source;
 
-use exact_gpu_cells::{Cell, Grid, PIPELINES};
+use exact_gpu_cells::{Cell, Cursor, Grid, PIPELINES, Shape, cell_flag};
 use exact_gpu_surface::*;
 use source::Source;
 use std::time::Duration;
@@ -68,23 +68,27 @@ impl Terminal {
         for row in 0..rows {
             let line = log.line(first + row).unwrap_or_default();
             let foreground = if line.contains(" 500 ") { FAILED } else { INK };
-            let mut cells = vec![Cell::default(); columns];
-            for (cell, letter) in cells.iter_mut().zip(line.chars()) {
-                *cell = Cell {
-                    glyph: letter.into(),
-                    foreground,
-                    ..Cell::default()
-                };
-            }
+            let letters = line.chars().take(columns).map(|letter| (letter, false));
+            let mut cells = cells(letters, foreground);
+            cells.resize(columns, Cell::default());
             self.grid.set(row, 0, &cells);
         }
+        self.grid.cursor = None;
         if self.top.is_none() && (!self.line.is_empty() || !self.draft.is_empty()) {
-            self.grid.set(shown - 1, 0, &self.prompt(columns));
+            let cells = self.prompt(columns);
+            self.grid.cursor = Some(Cursor {
+                row: shown - 1,
+                column: cells.len(),
+                shape: Shape::Bar,
+                blinks: false,
+                color: INK,
+            });
+            self.grid.set(shown - 1, 0, &cells);
         }
     }
 
+    /// The end of the line that is typed, with room for the cursor after it.
     fn prompt(&self, columns: usize) -> Vec<Cell> {
-        let mut cells = vec![Cell::default(); columns];
         let mut offset = 0;
         let draft = self.draft.chars().map(|letter| {
             let marked = (self.marked[0]..self.marked[1]).contains(&offset);
@@ -92,15 +96,8 @@ impl Terminal {
             (letter, marked)
         });
         let line = "$ ".chars().chain(self.line.chars());
-        let skip = (line.clone().count() + self.draft.chars().count()).saturating_sub(columns);
-        let letters = line.map(|c| (c, false)).chain(draft).skip(skip);
-        for (cell, (letter, marked)) in cells.iter_mut().zip(letters) {
-            cell.glyph = letter.into();
-            cell.foreground = INK;
-            if marked {
-                cell.flags = exact_gpu_cells::cell_flag::UNDERLINE;
-            }
-        }
+        let mut cells = cells(line.map(|letter| (letter, false)).chain(draft), INK);
+        cells.drain(..(cells.len() + 1).saturating_sub(columns));
         cells
     }
 
@@ -208,6 +205,29 @@ impl Terminal {
         self.measure = None;
         false
     }
+}
+
+/// Two cells for a letter of Chinese, Japanese or Korean and for a picture, and one for any other.
+/// A marked letter has a line under it.
+fn cells(letters: impl Iterator<Item = (char, bool)>, foreground: [u8; 4]) -> Vec<Cell> {
+    let mut cells = Vec::new();
+    for (letter, marked) in letters {
+        let wide = matches!(u32::from(letter),
+            0x1100..=0x115f | 0x2e80..=0x303e | 0x3041..=0xa4cf | 0xac00..=0xd7a3
+            | 0xf900..=0xfaff | 0xfe30..=0xfe6f | 0xff01..=0xff60 | 0xffe0..=0xffe6
+            | 0x1f300..=0x1faff | 0x20000..=0x3fffd);
+        let line = if marked { cell_flag::UNDERLINE } else { 0 };
+        cells.push(Cell {
+            glyph: letter.into(),
+            foreground,
+            flags: line | if wide { cell_flag::WIDE } else { 0 },
+            ..Cell::default()
+        });
+        if wide {
+            cells.push(Cell::default());
+        }
+    }
+    cells
 }
 
 impl Surface for Terminal {
@@ -349,14 +369,35 @@ mod tests {
             text: "a🙂éb".into(),
             marked: [3, 4],
         }));
-        let cells = stage.surface().prompt(3);
-        assert_eq!(cells[0].glyph, '🙂' as u32);
-        assert_eq!(cells[1].glyph, 'é' as u32);
-        assert_eq!(cells[2].glyph, 'b' as u32);
+        let cells = stage.surface().prompt(5);
+        let shown = cells.iter().map(|c| (c.glyph, c.flags));
         assert_eq!(
-            cells.iter().map(|c| c.flags).collect::<Vec<_>>(),
-            [0, exact_gpu_cells::cell_flag::UNDERLINE, 0]
+            shown.collect::<Vec<_>>(),
+            [
+                ('🙂' as u32, cell_flag::WIDE),
+                (0, 0),
+                ('é' as u32, cell_flag::UNDERLINE),
+                ('b' as u32, 0),
+            ]
         );
+    }
+
+    #[test]
+    fn the_cursor_follows_the_draft() {
+        let mut stage = stage("rest");
+        stage.run(SECOND).unwrap();
+        assert_eq!(stage.caret(), None);
+        let (height, shown) = stage.surface().page.unwrap();
+        let [width, _] = stage.surface().grid.cell().unwrap();
+        for (text, columns) in [("n", 3), ("に", 4), ("日本", 6)] {
+            let marked = [0, text.encode_utf16().count() as u32];
+            let text = text.into();
+            stage.input(Input::Edit(&Edit::Compose { text, marked }));
+            stage.run(SECOND).unwrap();
+            let left = (columns * width) as f32 / 2.0;
+            let top = (shown - 1) as f32 * height as f32;
+            assert_eq!(stage.caret(), Some([left, top, height as f32]));
+        }
     }
 
     #[test]

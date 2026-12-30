@@ -225,7 +225,7 @@ fn host(released: &AtomicUsize) -> Host {
     }
 }
 
-/// Says each key, wheel and pointer.
+/// Says each key, wheel, pointer and edit.
 struct Ear;
 impl Surface for Ear {
     const PIPELINES: &'static [Pipeline] = &[];
@@ -243,14 +243,49 @@ impl Surface for Ear {
             ),
             Input::Wheel(wheel) => (format!("wheel {}", wheel.precise), wheel.modifiers),
             Input::Pointer(p) => (format!("{:?} {:?}", p.phase, p.kind), p.modifiers),
+            Input::Edit(edit) => {
+                cx.send(format!("{edit:?}")).unwrap();
+                return;
+            }
             _ => return,
         };
         let held = [held.shift, held.control, held.alt, held.meta].map(u8::from);
         cx.send(format!("{said} {held:?}")).unwrap();
     }
-    fn draw(&mut self, _view: &View, _gpu: &mut Gpu<'_>) -> Result<Next, Refusal> {
+    fn draw(&mut self, _view: &View, gpu: &mut Gpu<'_>) -> Result<Next, Refusal> {
+        gpu.caret([2.0, 3.5], 4.0);
         Ok(Next::Rest)
     }
+}
+
+#[test]
+#[ignore = "requires SPIRV-Tools 2025.1 and a Vulkan device"]
+fn a_draft_and_its_commit_go_in_and_the_cursor_comes_out() {
+    use exact_linux_surface::ffi::*;
+    let (released, mut told) = (AtomicUsize::new(0), Vec::new());
+    // SAFETY: One thread makes the calls in order, with texts and places that outlive them.
+    unsafe {
+        let session = open(rows::<Ear>(), "probe".as_ptr(), 5, host(&released));
+        for (kind, text) in [(2, "日🗾"), (3, "日本"), (3, "")] {
+            exact_linux_surface_pass_v1(session, 0, kind, text.as_ptr(), text.len());
+        }
+        let (mut picture, mut text, mut len) = (std::ptr::null(), std::ptr::null(), 0);
+        exact_linux_surface_frame_v1(session, 4, 4, 1.0, 0, PERIOD, &mut picture);
+        for kind in [0, 4] {
+            while exact_linux_surface_take_v1(session, kind, &mut text, &mut len) {
+                let text = std::slice::from_raw_parts(text, len);
+                told.push(String::from_utf8(text.to_vec()).unwrap());
+            }
+        }
+        exact_linux_surface_close_v1(session);
+    }
+    let heard = [
+        r#"Compose { text: "日🗾", marked: [0, 3] }"#,
+        r#"Commit("日本")"#,
+        r#"Commit("")"#,
+        "2 3.5 4",
+    ];
+    assert_eq!(told, heard);
 }
 
 #[test]

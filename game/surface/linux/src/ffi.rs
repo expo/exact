@@ -6,7 +6,9 @@
 //! reason waits at [`exact_linux_surface_take_v1`].
 use super::{Again, Canvas, Make, Mounted};
 use exact_gpu_device::NoticeWake;
-use exact_gpu_surface::{Input, Key, Link, Modifiers, Phase, Pinch, Pointer, PointerKind, Wheel};
+use exact_gpu_surface::{
+    Edit, Input, Key, Link, Modifiers, Phase, Pinch, Pointer, PointerKind, Wheel,
+};
 use exact_gpu_vulkan::VulkanDevice;
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -161,7 +163,8 @@ pub unsafe fn open(rows: &'static [Row], name: *const u8, len: usize, host: Host
     }))
 }
 
-/// Passes the `canvas`'s arguments (0) or a message (1).
+/// Passes the `canvas`'s arguments (0), a message (1), or what an input method drafts (2) or
+/// commits (3).
 ///
 /// # Safety
 /// The session is open and this is its thread. The bytes are readable during the call.
@@ -180,7 +183,16 @@ pub unsafe extern "C" fn exact_linux_surface_pass_v1(
             canvas.args(bytes);
             return Ok(());
         }
-        canvas.post(at, utf8(bytes)?)
+        let text = utf8(bytes)?;
+        let edit = match kind {
+            2 => Edit::Compose {
+                text: text.into(),
+                marked: [0, text.encode_utf16().count() as u32],
+            },
+            3 => Edit::Commit(text.into()),
+            _ => return canvas.post(at, text),
+        };
+        canvas.input(at, Input::Edit(&edit))
     });
 }
 
@@ -339,8 +351,9 @@ pub unsafe extern "C" fn exact_linux_surface_frame_v1(
     }
 }
 
-/// Takes the oldest message (0), the newest record (1), the newest description (2) or the
-/// reason why the surface ended (3). The text is readable until the next take.
+/// Takes the oldest message (0), the newest record (1), the newest description (2), the reason why
+/// the surface ended (3), or the left edge, the top and the height of the text cursor (4), with a
+/// space between two of them. The text is readable until the next take.
 ///
 /// # Safety
 /// The session is open and this is its thread. `ptr` and `len` are writable.
@@ -358,6 +371,10 @@ pub unsafe extern "C" fn exact_linux_surface_take_v1(
         0 => link.and_then(Link::take_message),
         1 => session.canvas.as_mut().and_then(Canvas::take_record),
         2 => link.and_then(Link::take_description),
+        4 => {
+            let caret = link.and_then(Link::take_caret);
+            caret.map(|[x, y, height]| format!("{x} {y} {height}"))
+        }
         _ => session.error.take(),
     };
     let Some(text) = told else {
