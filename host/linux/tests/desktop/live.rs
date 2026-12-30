@@ -74,6 +74,25 @@ const SOURCE: &str = r#"component App:
       text result.toString() testId="result"
 "#;
 
+/// The presenter of these apps has no commands, and with them nothing that paints ranges.
+#[test]
+fn seeded_live_queries_refuse_decorations_by_name() {
+    let root = tempfile::tempdir().unwrap();
+    let id = r#"{"app":{"id":"org.example.marks"}}"#;
+    std::fs::write(root.path().join("app.json"), id).unwrap();
+    let field = r#"      textarea aria-label="Note" value=note input=edit decorations=TextDecorations(value=note, spans=[])"#;
+    let source = SOURCE
+        .replace(
+            "  action inc",
+            "  state note = \"\"\n  action edit(next: string):\n    note = next\n  action inc",
+        )
+        .replace("      button", &format!("{field}\n      button"));
+    let source = format!("decoration mark color=\"#15803d\"\n{source}");
+    let plan = contract::compile(&source).unwrap();
+    let refused = live::describe(root.path(), &plan, false, "sample").unwrap_err();
+    assert!(refused.contains("does not draw `decorations`"), "{refused}");
+}
+
 #[test]
 fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
     let root = tempfile::tempdir().unwrap();
@@ -433,6 +452,11 @@ fn seeded_live_queries_require_every_drawer_and_refuse_other_services() {
         "input aria-label=\"Search\" keydown=hear",
     ));
     live::drawing_services(&field, &drawer).unwrap();
+    let turned = source
+        .replace("component App:\n", "type Turn = { orientationAngle: number }\ncomponent App:\n  resource at = exactViewport() as shape Turn\n")
+        .replace("    column:\n", "    column:\n      text `${at.orientationAngle}`\n");
+    let why = live::drawing_services(&compile(&turned), &drawer).unwrap_err();
+    assert!(why.contains("`orientationAngle`"), "{why}");
     for duplicate in [1, 2] {
         let roster = [drawer[0].clone(), ("plot".to_owned(), duplicate)];
         assert!(live::drawing_services(&plan, &roster).is_err());

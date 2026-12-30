@@ -736,14 +736,8 @@ fn video_needs_both_inputs_and_a_writer_on_the_target() {
     }
     for target in &s.providers[0].targets {
         let refusal = target.refusal_for_slice("video");
-        let serves = matches!(target.target, Target::Ios | Target::Macos | Target::Android);
-        assert_eq!(refusal.is_none(), serves);
-        if let Some(reason) = refusal {
-            assert!(reason.contains("iOS"));
-            for name in [START_VIDEO, MUTE_VIDEO, STOP_VIDEO] {
-                assert_eq!(reason.contains(name), target.supported, "{reason}");
-            }
-        }
+        assert_eq!(refusal.is_none(), target.supported);
+        assert!(refusal.is_none_or(|reason| reason.contains("iOS")));
     }
     let (active, _) = reply_at(&MediaReducer.initial_state(), "startVideoRecording", 50);
     let (still_active, _) = reply_at(&active, "stopAudioRecording", 80);

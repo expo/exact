@@ -314,7 +314,7 @@ pub(crate) fn link_hello(
     delivery: bool,
 ) -> Result<(PathBuf, String)> {
     let cargo = || cargo(workspace, sdk);
-    let mut command = staged_hello_command(cargo, workspace, &sdk.clang, plan, delivery)?;
+    let mut command = staged_hello_command(cargo, workspace, &sdk.clang, plan)?;
     if delivery {
         command
             .env("CC_aarch64_linux_android", &sdk.clang)
@@ -350,26 +350,22 @@ pub(crate) fn only<T>(items: Vec<T>, error: &str) -> Result<T> {
     }
 }
 
-/// The command that links the staged `plan`. An app with `delivery` can receive another plan,
-/// so it keeps the general session even when its own plan is one fixed text.
+/// A replacement plan must fit the driver selected for the embedded plan.
 pub(crate) fn staged_hello_command(
     cargo: impl Fn() -> Command,
     workspace: &Path,
     clang: &Path,
     plan: &Path,
-    delivery: bool,
 ) -> Result<Command> {
     let bytes = io(fs::read(plan), "read the compiled Hello plan")?;
     let cache = link_cache(cargo())?;
     let cached = link_input(&cache, "hello-plan", &bytes, 0o444)?;
     let plan = exact_plan::Plan::decode(&bytes)
         .map_err(|e| format!("decode the staged Android plan: {e}"))?;
-    // Delivery can replace the plan. Its generated text driver still admits only
-    // one literal label, but the decoder must check every table in an update.
-    let selection: &[&str] = match (crate::plan::is_fixed_text(&plan), delivery) {
-        (false, _) => &[],
-        (true, false) => &FIXED_TEXT,
-        (true, true) => &TEXT_ADMISSION,
+    let selection: &[&str] = if crate::plan::is_fixed_text(&plan) {
+        &FIXED_TEXT
+    } else {
+        &[]
     };
     let mut command = hello_link_command(cargo, workspace, &cache, clang, &cached, selection)?;
     // Hello uses paged code and generates its registry inside the Cargo build.
@@ -473,8 +469,6 @@ pub(crate) fn export_hello(
         .map_err(|error| error.to_string())
 }
 
-/// A replacement plan must fit the same text driver.
-pub(crate) const TEXT_ADMISSION: [&str; 1] = ["--cfg=exact_text_root_admission"];
 pub(crate) const FIXED_TEXT: [&str; 2] = ["--cfg=exact_core_product", "--cfg=exact_text_root"];
 
 pub(crate) fn hello_link_command(

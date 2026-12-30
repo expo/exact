@@ -112,10 +112,13 @@ pub(crate) fn provider<C: Sources>(
             )?),
             false => None,
         };
+        let scale = detail.scale.unwrap_or((1., 1.));
         let (pictures, artist) = crate::artwork::pictures(artwork, web, detail, _wake);
+        // The first request for a picture already knows its box.
         return Ok(Some(Box::new(move |host| {
+            host.artwork_with(artist, scale)?;
             host.still_pictures_with(pictures);
-            host.artwork_with(artist)
+            host.settle()
         })));
     }
     #[cfg(feature = "web-pictures")]
@@ -183,8 +186,7 @@ pub(crate) fn admit(plan: &Plan) -> Result<(), String> {
         }
         if plan.str(read.method) != "GET"
             || !plan.str(read.body).is_empty()
-            || !(exact_linux_api::request_headers(plan, &read)
-                || exact_linux_api::picture_headers(plan, &read))
+            || !exact_linux_api::request_headers(plan, &read)
             || !exact_linux_api::read_url(plan.str(read.url))
         {
             return Err(format!(

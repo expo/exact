@@ -164,9 +164,6 @@ fn video_options() -> Vec<FieldDecl> {
 }
 
 pub fn schema() -> ModuleSchema {
-    let video_hint = format!(
-        "Use {START_VIDEO} and {STOP_VIDEO} on iOS, macOS or Android. Use {MUTE_VIDEO} on iOS or macOS."
-    );
     let playback_hint = format!("Use {PLAYBACK_LEVEL} only in a web, iOS, macOS or Android app.");
     let still_hint =
         format!("Use {STILL_PHOTO} on Android or {PHOTO} for a preview frame on iOS or the web.");
@@ -534,7 +531,7 @@ pub fn schema() -> ModuleSchema {
         (
             STOP_VIDEO,
             STOP,
-            "Finish both tracks and return the temporary MP4.",
+            "Finish both tracks and return the temporary file.",
         ),
         (
             MUTE_VIDEO,
@@ -592,17 +589,12 @@ pub fn schema() -> ModuleSchema {
         if !target.supported || target.target == Target::Android {
             continue;
         }
-        let mut served = vec![AUDIO.into(), PLAYBACK.into()];
+        let mut served = vec![AUDIO.into(), PLAYBACK.into(), VIDEO.into()];
         let mut hint = still_hint.clone();
         if matches!(target.target, Target::Web | Target::Ios) {
             served.push(CAMERA.into());
         } else {
             hint = format!("{hint} Use Viewfinder with takePhoto on iOS, Android or the web.");
-        }
-        if matches!(target.target, Target::Ios | Target::Macos) {
-            served.push(VIDEO.into());
-        } else {
-            hint = format!("{video_hint} {hint}");
         }
         target.predicates.push(SupportPredicate {
             field: SLICE_PREDICATE.into(),

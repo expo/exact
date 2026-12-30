@@ -5,8 +5,8 @@
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Event, Runner, Value};
+use crate::folder::Folder;
 use exact_kernel_style::{NodeType, PropId};
-use std::path::PathBuf;
 
 struct NoData;
 impl DataSource for NoData {
@@ -133,12 +133,10 @@ fn a_word_a_host_writes_or_html_cannot_spell_is_refused() {
     assert_eq!(e.id, "lower-attr-tag", "{e}");
 }
 
-struct App(PathBuf);
+struct App(Folder);
 impl App {
-    fn new(name: &str, data: &str, view: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("exact-dataset-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
+    fn new(data: &str, view: &str) -> Self {
+        let path = Folder::new();
         std::fs::write(
             path.join("app.json"),
             format!(r#"{{"name":"D","app":{{"id":"com.example.d","name":"D"}}{data}}}"#),
@@ -158,22 +156,15 @@ impl App {
         contract::Manifest::read(&self.0).unwrap()
     }
 }
-impl Drop for App {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
-    }
-}
 
 #[test]
 fn a_word_the_manifest_does_not_declare_fails_the_bake_by_name() {
     let ok = App::new(
-        "ok",
         r#","data":["title","trailing"]"#,
         r#"column data-title="Inbox" data-trailing="compose""#,
     );
     ok.compile().unwrap_or_else(|e| panic!("{e:?}"));
     let typo = App::new(
-        "typo",
         r#","data":["title","trailing"]"#,
         r#"column data-trailng="compose""#,
     );
@@ -189,7 +180,7 @@ fn a_word_the_manifest_does_not_declare_fails_the_bake_by_name() {
         "{}",
         errors[0].message
     );
-    let none = App::new("none", "", r#"column data-title="Inbox""#);
+    let none = App::new("", r#"column data-title="Inbox""#);
     let errors = none.compile().unwrap_err();
     assert_eq!(errors[0].id, "bake-undeclared-data");
     assert!(
@@ -197,16 +188,11 @@ fn a_word_the_manifest_does_not_declare_fails_the_bake_by_name() {
         "{}",
         errors[0].message
     );
-    let bad = App::new(
-        "bad",
-        r#","data":["testid"]"#,
-        r#"column data-title="Inbox""#,
-    );
+    let bad = App::new(r#","data":["testid"]"#, r#"column data-title="Inbox""#);
     let errors = bad.compile().unwrap_err();
     assert_eq!(errors[0].id, "app-manifest", "{errors:?}");
     // Each word is one Swift key: a word listed twice would be two.
     let twice = App::new(
-        "twice",
         r#","data":["title","title"]"#,
         r#"column data-title="Inbox""#,
     );
@@ -240,17 +226,9 @@ fn a_hatch_is_one_literal_word_on_a_node_lowered_to_its_row() {
 
 #[test]
 fn a_hatch_word_the_manifest_does_not_declare_fails_the_bake_by_name() {
-    let ok = App::new(
-        "hatched",
-        r#","hatches":["avatar"]"#,
-        r#"column hatch="avatar""#,
-    );
+    let ok = App::new(r#","hatches":["avatar"]"#, r#"column hatch="avatar""#);
     ok.compile().unwrap_or_else(|e| panic!("{e:?}"));
-    let typo = App::new(
-        "hatchtypo",
-        r#","hatches":["avatar"]"#,
-        r#"column hatch="avatr""#,
-    );
+    let typo = App::new(r#","hatches":["avatar"]"#, r#"column hatch="avatr""#);
     let errors = typo.compile().unwrap_err();
     assert_eq!(errors[0].id, "bake-undeclared-hatch", "{errors:?}");
     assert!(
@@ -260,7 +238,7 @@ fn a_hatch_word_the_manifest_does_not_declare_fails_the_bake_by_name() {
         "{}",
         errors[0].message
     );
-    let none = App::new("hatchnone", "", r#"column hatch="avatar""#);
+    let none = App::new("", r#"column hatch="avatar""#);
     let errors = none.compile().unwrap_err();
     assert!(
         errors[0].message.contains("declares no hatch words"),
@@ -274,7 +252,6 @@ fn a_hatch_word_the_manifest_does_not_declare_fails_the_bake_by_name() {
 #[test]
 fn a_hatch_word_may_name_the_platforms_that_handle_it() {
     let app = App::new(
-        "hatchplatforms",
         r#","hatches":{"dot":["web","ios"],"avatar":["ios","macos"],"nowhere":[]}"#,
         r#"column hatch="dot""#,
     );
@@ -297,11 +274,7 @@ fn a_hatch_word_may_name_the_platforms_that_handle_it() {
     assert!(!plan.handles_hatch("dot", "macos") && !plan.handles_hatch("nowhere", "ios"));
     assert!(plan.handles_hatch("avatar", "macos") && !plan.handles_hatch("avatar", "web"));
     // A plain list is every platform's.
-    let plain = App::new(
-        "hatchplain",
-        r#","hatches":["dot"]"#,
-        r#"column hatch="dot""#,
-    );
+    let plain = App::new(r#","hatches":["dot"]"#, r#"column hatch="dot""#);
     assert_eq!(
         contract::native::hatches_on(&plain.manifest(), "linux").unwrap(),
         ["dot"]
@@ -317,7 +290,7 @@ fn a_hatch_word_may_name_the_platforms_that_handle_it() {
         (r#","hatches":{"dot":["ios","ios"]}"#, "lists `ios` twice"),
         (r#","hatches":{"Dot":["ios"]}"#, "is not a word"),
     ] {
-        let app = App::new("hatchbad", bad, r#"column hatch="dot""#);
+        let app = App::new(bad, r#"column hatch="dot""#);
         let document = std::fs::read_to_string(app.0.join("app.json")).unwrap();
         let authored = contract::Manifest {
             json: serde_json::from_str(&document).unwrap(),
@@ -334,7 +307,6 @@ fn a_hatch_word_may_name_the_platforms_that_handle_it() {
 #[test]
 fn a_painting_hosts_entry_includes_the_apps_hatches_with_its_platforms_typed_key() {
     let app = App::new(
-        "rusthatches",
         r#","hatches":{"detail-list":["ios","linux"],"dot":["linux","web"],"avatar":["ios"],"self":["windows"]}"#,
         r#"column hatch="dot""#,
     );
@@ -381,11 +353,7 @@ fn a_painting_hosts_entry_includes_the_apps_hatches_with_its_platforms_typed_key
 /// OUT_DIR.
 #[test]
 fn a_generated_painting_hosts_bake_writes_the_apps_hatches_install() {
-    let app = App::new(
-        "bakedhatches",
-        r#","hatches":["dot"]"#,
-        r#"column hatch="dot""#,
-    );
+    let app = App::new(r#","hatches":["dot"]"#, r#"column hatch="dot""#);
     let out = app.0.join("out");
     std::fs::create_dir_all(&out).unwrap();
     let write = |platform: &str| {
@@ -420,7 +388,6 @@ fn a_generated_painting_hosts_bake_writes_the_apps_hatches_install() {
 fn a_game_reads_authored_words_when_the_generated_manifest_is_stale() {
     use sha2::{Digest, Sha256};
     let app = App::new(
-        "stale",
         "",
         r#"column data-pointer-lock="on" hatch="avatar"
       my-view"#,

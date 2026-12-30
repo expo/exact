@@ -256,6 +256,7 @@ selection_flags! {
         reader_place: false [shown] derived(!base.reader_scrolls.is_empty()
             || crate::reader::opens_at_a_place(plan)),
         mac_sidebar_sections: true derived(base.tab_sidebar && exact_core_link::plan_uses_sidebar_sections(plan)),
+        mac_sidebar_content: true derived(base.tab_sidebar && exact_core_link::plan_uses_sidebar_content(plan)),
         mac_table: false,
         mac_save: false,
         mac_meter: true from plan.nodes.iter().any(|node|
@@ -278,8 +279,9 @@ selection_flags! {
         mac_file_drops: true [shown] derived(base.file_drops),
         link_drags: true from selection::link_moves(plan),
         drag_results: true from selection::drag_results(plan),
-        paste: true [shown] derived(base.field && handles(plan, &[Paste])),
-        paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
+        paste: true [shown] derived(handles(plan, &[Paste])),
+        paste_items: true [shown] derived(handles(plan, &[Paste]) && exact_core_plan::paste_items_required(plan)),
+        paste_html: true [shown] derived(handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),
         writing_suggestions: true [hint] from selection::writing_suggestions(plan),
         vertical_input: true [hint] from exact_core_link::plan_uses_vertical_input(plan),
@@ -315,6 +317,7 @@ selection_flags! {
         background_layers: true from exact_core_link::plan_uses_background_layers(plan),
         mac_split_resize: false,
         pane_choice: true from plan.pane_slots().next().is_some(),
+        confirm_leave: true from exact_core_plan::confirms_leave(plan),
         mac_replacements: false,
         mac_focus: true derived(base.focus_events),
         focus_pairs: true derived(base.focus_pairs),
@@ -479,9 +482,7 @@ selection_flags! {
         contrast: true from selection::reads_resource(plan, "exactViewport", &["prefersContrast"]),
         color_differentiation: true from selection::reads_resource(plan, "exactViewport", &["differentiateWithoutColor"]),
         show_borders: true from selection::reads_resource(plan, "exactViewport", &["showBorders"]),
-        system_scheme: true derived(base.archive_plan.glass_availability || base.archive_plan.screen_turn || base.screen_reader || base.fullscreen || base.color_scheme
-            || base.reduced_motion || base.reduced_transparency || base.contrast
-            || base.color_differentiation || base.show_borders || !config.window.traffic_lights),
+        system_scheme: true derived(base.reads_screen() || base.reads_window_preferences()),
         default_focus: true from exact_core_plan::default_focus(plan),
         access_actions: true from exact_core_plan::access_actions(plan),
         access_details: true from exact_core_plan::access_details(plan),
@@ -786,6 +787,9 @@ selection_flags! {
         held_keys: true,
         key_capture: true from handles(plan, &[Keycapture]),
         list_delete: true from handles(plan, &[Delete]),
+        field_paste: true from selection::paste(plan),
+        list_paste: false from exact_core_plan::lists::uses_paste(plan),
+        private_paste: false from local::pastes_private_items(plan),
         list_menus: false from exact_core_plan::lists::uses_menu(plan),
         focus_ring_override: true [hint] from config.store || exact_core_plan::uses_focus_ring_override(plan),
         audio: false [hint] from exact_core_plan::native_tables::uses_audio(plan),
@@ -809,6 +813,7 @@ selection_flags! {
         worlds: false,
         surfaces: false,
         surface_colours: false from plan.has_surface_colors(),
+        surface_editor: false from exact_apple_tool::build::surface_editor(plan),
         shaders: false from exact_apple_tool::build::has_shader(plan),
         surface_events: false [shown] from exact_apple_tool::build::hears_surfaces(plan),
         origin: false => "macosUsesOrigin",
@@ -894,9 +899,7 @@ impl SelectedPlan {
     /// Whether drops or file inputs give the app copies of files, or a module can read what a
     /// paste gives it.
     pub(crate) fn imports_files(&self) -> bool {
-        self.file_drops
-            || self.archive_plan.file_picker
-            || (self.picked_files && self.archive_plan.paste)
+        self.file_drops || self.archive_plan.file_picker || (self.picked_files && self.field_paste)
     }
 
     /// Whether a button of the page can open a pull-down menu.
@@ -1056,6 +1059,27 @@ impl SelectedPlan {
         self.archive_plan.list_selection || self.sidebar_list
     }
 
+    pub(crate) fn reads_screen(&self) -> bool {
+        self.archive_plan.screen_turn || self.archive_plan.glass_availability
+    }
+
+    pub(crate) fn reads_window_preferences(&self) -> bool {
+        self.screen_reader
+            || self.fullscreen
+            || self.color_scheme
+            || self.display_preferences() != 0
+            || self.hide_buttons
+    }
+
+    pub(crate) fn needs_window_geometry(&self, plan: &Plan) -> bool {
+        self.archive_plan.mac_margins
+            || self.page_zoom
+            || self.window_corners
+            || self.window_content_insets
+            || self.screen_insets
+            || selection::appkit_viewport(plan)
+    }
+
     /// The display settings that the app reads, in the bits of the preference report.
     pub(crate) fn display_preferences(&self) -> u32 {
         [
@@ -1088,7 +1112,7 @@ fn uses_button(plan: &Plan, look: &str) -> bool {
 
 pub(crate) enum Session {
     App,
-    /// A local collection, whose session takes no window readings.
+    /// A local collection.
     Origin,
     Account,
     Embedded,
@@ -1154,13 +1178,7 @@ pub(crate) fn select_with_modules(
         s.archive_plan.mac_margins = false;
         s.window_corners = false;
     }
-    s.viewport = s.archive_plan.mac_margins
-        || s.page_zoom
-        || s.system_scheme
-        || s.window_corners
-        || s.window_content_insets
-        || s.screen_insets
-        || selection::appkit_viewport(plan);
+    s.viewport = s.system_scheme || s.needs_window_geometry(plan);
     s.reorder = s.virtual_lists && selection::appkit::single_list_reorder(plan);
     s.pointer = s.reorder
         || s.archive_plan.pinch

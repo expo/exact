@@ -51,7 +51,7 @@ describe('the protocol and its owners', () => {
     const all = JSON.parse(await readFile('game/web/messages.json', 'utf8'));
     assertMessagesCovered(all);
     const base = Object.keys(all).filter(name => !all[name]['@capability']);
-    const ran = { '': base, sound: ['sound'], bridge: ['published', 'publishedAck', 'inputTaken'], looks: ['looks'], ...diagnostics, devices: ['device', 'rebind'], pointerLock: ['pointerWanted'] };
+    const ran = { '': base, sound: ['sound'], bridge: ['published', 'publishedAck', 'inputTaken'], looks: ['looks'], ...diagnostics, devices: ['device', 'rebind'], models: ['loadModel', 'unloadModel'], pointerLock: ['pointerWanted'] };
     assertMessagesRun(all, ran);
     const chime = { ...all, chime: { id: 'integer', '@capability': 'sound' } };
     assert.throws(() => assertMessagesRun(chime, ran), /messages no page ran: chime/);
@@ -70,7 +70,7 @@ describe('the protocol and its owners', () => {
     const fixtures = { '': base, sound: ['sound'], bridge: ['published', 'publishedAck', 'inputTaken'], looks: ['looks'], ...diagnostics };
     assertMessagesRun(all, fixtures, Object.keys(RUN_BY_A_GAME));
     // Seed: the fixture check without the names of what a game's check runs.
-    assert.throws(() => assertMessagesRun(all, fixtures), /messages no page ran: device, pointerWanted, rebind/);
+    assert.throws(() => assertMessagesRun(all, fixtures), /messages no page ran: loadModel, unloadModel, device, pointerWanted, rebind/);
     const owners = new Set(Object.values(all).map(m => m['@capability']).filter(Boolean));
     for (const [capability, check] of Object.entries(RUN_BY_A_GAME)) {
       assert(owners.has(capability), `${capability} owns no message of messages.json; fix: remove it from RUN_BY_A_GAME`);

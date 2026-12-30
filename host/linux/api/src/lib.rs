@@ -60,12 +60,12 @@ pub use images::pasted;
 pub use images::{copied_png, copied_raster};
 pub use images::{
     large_jpeg, open_window, origin as http_origin, own_dimensions, own_file, own_raster,
-    own_still, packaged_sources, png, png_pixels, raster, sources as image_sources, still,
-    still_size, svg, Images, Raster, Still, SOURCE_PICTURE, STILL_BYTES,
+    own_still, packaged_sources, plain_size, png, png_pixels, raster, sources as image_sources,
+    still, still_size, svg, Images, Raster, Still, SOURCE_PICTURE, STILL_BYTES,
 };
 pub use local::{Binding, Row};
 pub use remote::{
-    asks_by_post, invalid_socket_url, loopback_client, names_client, picture_headers, read_url,
+    asks_by_post, invalid_socket_url, loopback_client, names_client, read_url, reads_with_headers,
     request_headers, socket_url, web_link, HEADERS_REPAIR, LOOPBACK_CLIENT_HEADER,
 };
 use remote::{network, window_sources};
@@ -219,8 +219,8 @@ use window::{command_control, interactions, Interactions};
 pub use presenter::{
     clock, context_menus, context_part, field_groups, menus, module_commands, reads_formats,
     unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
-    DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, READER, READER_REPAIR, TRAY,
-    TRAY_REPAIR,
+    DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR,
+    READER, READER_REPAIR, TRAY, TRAY_REPAIR,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -394,6 +394,21 @@ use gestures::gesture_kind;
 use gestures::sheet_transitions;
 pub use gestures::*;
 
+/// A window without commands has already refused an app with `decorations`.
+#[cfg(feature = "commands")]
+fn decorations(p: &Plan) -> Result<(), Refusals> {
+    use exact_core_plan::AdmissionHost::Gtk;
+    if !exact_core_plan::field_decorations(p) {
+        return Ok(());
+    }
+    let mut refusals = Refusals::default();
+    for (i, n) in p.nodes.iter().enumerate() {
+        let site = AdmissionSite::Node(exact_plan::NodesId(i as u32));
+        refusals.check(site, exact_core_link::check_node_decorations(p, &n, Gtk));
+    }
+    refusals.finish()
+}
+
 fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Result<(), Refusals> {
     presenter::check_geometry(p)?;
     if app.id.len() > 120
@@ -533,6 +548,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             Provider::AppCode => {}
             #[cfg(all(feature = "script", feature = "app-code"))]
             Provider::ScriptAppCode => {}
+            _ if exact_core_plan::field_decorations(p) => {
+                return Err(presenter::DECORATIONS_REFUSAL.into())
+            }
             _ => return Err("Linux commands require a command or TypeScript presenter".into()),
         }
         if let Some(workspace) = &app.workspace {
@@ -600,6 +618,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if !missing.is_empty() {
         return Err(unsupported(&missing).into());
     }
+    #[cfg(feature = "commands")]
+    decorations(p)?;
     videos::admit(app, p)?;
     #[cfg(feature = "transfers")]
     if presenter.transfers() {
@@ -1276,6 +1296,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Autocapitalize
                         | Autocomplete
                         | Maxlength
+                        | Decorations
+                        | DecorationStyles
                         | InputMode
                         | EnterKeyHint
                         | HidesNavigationBar

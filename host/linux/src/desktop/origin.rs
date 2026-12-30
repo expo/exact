@@ -270,6 +270,7 @@ pub(super) fn run<const MOTION: bool>(
     let Some(size) = first_size(&channels.events, &mut channels.seen)? else {
         return Ok(());
     };
+    channels.follow_turns(envelope.plan());
     let symbol = font.row;
     let path = directory.join("Origin");
     let mut startup = startup::Startup::new(&channels, size);
@@ -358,6 +359,9 @@ pub(super) struct Display {
     /// The texts of `postMessage` from the turns up to the scene's revision.
     #[cfg(feature = "surfaces")]
     messages: Vec<exact_core_engine::SurfaceMessage>,
+    /// Where the turns up to the scene's revision moved videos with `fastSeek`.
+    #[cfg(feature = "videos")]
+    pub(super) seeks: Vec<(u32, f64)>,
     presented: Option<Painted>,
     typed: HashMap<u32, String>,
     scroll: HashMap<u32, f32>,
@@ -407,6 +411,10 @@ impl Backend for Device {
     #[cfg(feature = "surfaces")]
     fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
         std::mem::take(&mut self.view.messages)
+    }
+    #[cfg(feature = "videos")]
+    fn take_seeks(&mut self) -> Vec<(u32, f64)> {
+        std::mem::take(&mut self.view.seeks)
     }
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
@@ -844,6 +852,11 @@ impl Display {
             // stay in the engine until then.
             #[cfg(feature = "surfaces")]
             self.messages.extend(engine.take_surface_messages());
+            #[cfg(feature = "videos")]
+            for (id, second) in engine.take_video_seeks() {
+                let node = crate::host::editor_node(&self.companion, &id);
+                self.seeks.extend(node.map(|node| (node, second)));
+            }
             let open = self.menus.hint.is_some();
             #[cfg(feature = "context-menus")]
             let open = open || !self.menus.stack.is_empty();
@@ -1044,6 +1057,8 @@ impl Display {
             }
             #[cfg(feature = "surfaces")]
             Action::Drawn(event) => return event.apply(engine),
+            #[cfg(feature = "videos")]
+            Action::Played(event) => return event.collect(engine),
             Action::Moved(ended) => {
                 engine.post(ended.event());
                 return Ok(());

@@ -964,10 +964,10 @@ pub(crate) fn background_tasks(
 /// A value written out as JSON: a literal, `some` of one or `none`, a
 /// record of them (`Shape(field=…)`), or a list of these; `None` for one
 /// that computes anything.
-fn written_out(value: &Expr) -> Option<serde_json::Value> {
+pub(super) fn written_out(value: &Expr) -> Option<serde_json::Value> {
     use serde_json::Value as J;
     Some(match value {
-        Expr::Str(s, _) => J::String(s.clone()),
+        Expr::Str(..) | Expr::Template(..) => J::String(crate::reminders::literal(value)?.0.into()),
         Expr::Number(n, _) => serde_json::json!(n),
         Expr::Bool(b, _) => J::Bool(*b),
         Expr::None(_) => J::Null,
@@ -1025,12 +1025,9 @@ pub(crate) fn calls(file: &File, visit: &mut dyn FnMut(&str, &[Expr], Span)) {
     }
 }
 
-/// The app's declarations (LLP 1133.004 stage 2): every value written for
-/// an option that `declares`, kept on the name's row as `"declared":
-/// {option: [value, …]}`, each value once, in the order first written. A
-/// record is named by its `declares` field, and one name means one record
-/// across the app: two records of one name that differ are refused, since
-/// the platform keeps one definition of each.
+/// Keep each declared value once, in source order (LLP 1133.004 stage 2).
+/// A platform keeps one definition per name, so refuse records that disagree
+/// on the definition for the same `declares` key.
 fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut Vec<CompileError>) {
     let mut found: BTreeMap<String, Vec<(String, serde_json::Value, Span)>> = BTreeMap::new();
     calls(file, &mut |name, args, _| {
@@ -1044,6 +1041,9 @@ fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut 
                 continue;
             };
             if local::records_presence(&m.package, option) {
+                if option == local::REMINDER_ACTIONS && crate::reminders::no_buttons(value) {
+                    continue;
+                }
                 if m.package == local::passkeys::PACKAGE_ID
                     && option == local::passkeys::IMMEDIATE
                     && matches!(value.as_ref(), Expr::Bool(false, _) | Expr::None(_))

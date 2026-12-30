@@ -188,6 +188,10 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
         crate::events::compact_script(&select_template(&picker, "login", m.account_sources))
     });
     let login = pick(m.account_sources, ",login:accountSource");
+    let page_sources = pick(
+        m.loaders.contains_key("vision") && plan.facts.app_module.client.is_some() && m.app_sources,
+        ",pageSources:$pageSources",
+    );
     // `saveFile` belongs to the instance that answers `pickFiles` and `shareFiles`.
     let client = plan.facts.app_module.client.is_some() && crate::commands::saves_file(plan);
     let command = if client {
@@ -227,7 +231,7 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     // Start the import after the session script returns. Otherwise V8 can reparse
     // that script to find the source positions of the callers on the stack.
     format!(
-        "let $modHost=null;const $modReady=Promise.resolve().then(()=>import({host_url})).then(m=>{{const pinned=m.pinned;$modHost=m.modules({{}},{{{bound}}},{views},{events},{{configs:{configs},grants:{grants}{login}}});$modHost(r);return $modHost;}});\
+        "let $modHost=null;const $modReady=Promise.resolve().then(()=>import({host_url})).then(m=>{{const pinned=m.pinned;$modHost=m.modules({{}},{{{bound}}},{views},{events},{{configs:{configs},grants:{grants}{login}{page_sources}}});$modHost(r);return $modHost;}});\
         {command}\
         function moduleRequest(ext,op,args){{return {{module:[ext,op],args}};}}\
         function moduleSample(entry,v){{const row=resources[entry.resource];if(hidden||entry.status!=='Pending'||row?.active!==entry)throw Error('module-cancelled');\

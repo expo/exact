@@ -41,7 +41,7 @@ pub(super) fn compile_loaded_once(
         .and_then(|()| alternates(&file))
         .and_then(|()| crate::text_ranges::refuse(&file, host))
         .map_err(|e| vec![sources.resolve(e.into())])?;
-    if let Some(host) = host.filter(|h| *h != "web") {
+    if let Some(host) = host.filter(|h| !matches!(*h, "web" | "windows")) {
         let mut steps = file
             .tests
             .iter()
@@ -52,7 +52,7 @@ pub(super) fn compile_loaded_once(
         {
             let error = contract_lower::LowerError {
                 id: "screenshot-target",
-                message: format!("`{host}` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`."),
+                message: format!("`{host}` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`, or `on windows` and run `exact test windows`."),
                 span: step.span(),
             };
             return Err(vec![sources.resolve(error.into())]);
@@ -132,8 +132,11 @@ pub(super) fn compile_loaded_once(
     if let Err(error) = manifest.check_sockets(&file, requested_host, sources.allow_web_options) {
         return Err(vec![sources.resolve(error.into())]);
     }
-    let ios = requested_host == Some("ios");
     let tests = host.is_none() && (cx.authored_test || capture == CaptureSites::Verification);
+    let checking = holes_out.is_some();
+    // An untargeted check validates the common plan before checking each named host.
+    let account_actor =
+        matches!(requested_host, Some("ios" | "macos")) || (requested_host.is_none() && checking);
     let streams = manifest.json.get("event_streams").is_some();
     let native = matches!(
         requested_host,
@@ -303,7 +306,6 @@ pub(super) fn compile_loaded_once(
         ret.keep_paths(sources.paths());
     }
     let strings = strings::load_with_manifest(&app_root, manifest).map_err(joined)?;
-    let checking = holes_out.is_some();
     let answers = host.or(sources.hostless.then_some("web"));
     let finish = |plan: &mut Plan, account: bool| -> Result<(), Vec<CompileError>> {
         if manifest.json["renderer"] == "uniform"
@@ -486,7 +488,7 @@ pub(super) fn compile_loaded_once(
             plan,
             manifest,
             &sources,
-            account && ios,
+            account && account_actor,
         )
     };
     let mut finalization_errors = None;

@@ -78,6 +78,8 @@ mod fixed_text;
 mod flex_on_block;
 mod fmt;
 mod fns;
+#[path = "../support/folder.rs"]
+pub(crate) mod folder;
 mod forma_base_expression;
 mod forma_base_scale;
 mod forma_base_shadow;
@@ -291,6 +293,7 @@ mod shared_then;
 
 mod followed_advice;
 mod fonts;
+mod models;
 mod modules;
 mod nested_steps;
 mod persist_records;

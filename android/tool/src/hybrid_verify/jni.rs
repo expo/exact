@@ -183,6 +183,13 @@ fn bridge_classes(
         ),
         ("KeyframesStubKt", false, &[]),
         (
+            "ListNative",
+            exact_core_link::plan_uses_box_lists(plan)
+                && exact_core_plan::presentation::uses_list_transition(plan),
+            &["observe"],
+        ),
+        ("ListTransitionsStubKt", false, &[]),
+        (
             "ExitNative",
             exact_core_link::plan_uses_exits(plan),
             &["play", "sample", "end"],

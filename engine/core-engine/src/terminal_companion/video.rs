@@ -12,6 +12,8 @@ pub struct VideoFacts {
     pub time: Option<f64>,
     /// `startTime` and `endTime` in seconds, or the whole file.
     pub part: [f64; 2],
+    /// An HLS stream starts at the sharpest rendition that fits the box.
+    pub best: bool,
 }
 
 impl VideoFacts {
@@ -40,6 +42,7 @@ impl VideoFacts {
                 true => [start, end],
                 false => [0., f64::INFINITY],
             },
+            best: carried::column_text(set, PropId::VideoStart).is_some(),
         })
     }
 }
@@ -47,6 +50,20 @@ impl VideoFacts {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// Drain the `fastSeek` calls of actions in their order, each with the id of its element, for a
+    /// host that takes no command one by one.
+    pub fn take_video_seeks(&mut self) -> Vec<(String, f64)> {
+        let session = self.session.as_mut();
+        let calls = session.map(|s| s.drain_matching_commands(|name| name == "fastSeek"));
+        let read = |(_, args): (String, Vec<Value>)| match &args[..] {
+            [id, Value::Number(second)] if second.is_finite() => {
+                Some((id.as_str()?.to_owned(), *second))
+            }
+            _ => None,
+        };
+        calls.into_iter().flatten().filter_map(read).collect()
+    }
+
     /// Whether the video has an action for `event`.
     pub fn video_hears(&self, node: u32, event: EventKind) -> bool {
         self.mounted_node(node)

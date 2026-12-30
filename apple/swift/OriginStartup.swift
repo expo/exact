@@ -1,6 +1,8 @@
 import UIKit
 import os  // https://developer.apple.com/documentation/os/osallocatedunfairlock
 
+typealias CollectionRecordOwner = OriginStartup
+
 private final class OriginWake: Sendable {
   private let pending = OSAllocatedUnfairLock(
     initialState: (current: 0, queued: false, wanted: nil as Int?))

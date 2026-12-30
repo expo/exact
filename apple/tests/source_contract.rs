@@ -36,6 +36,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "calendar",
     "uniform",
     "confirmation",
+    "departure",
     "display-corner",
     "embedding",
     "excerpt",
@@ -925,7 +926,8 @@ SUPPORT
 struct UIWindowScene {}
 typealias UIScene = UIWindowScene
 func makeWindowScreen(_ scene: UIWindowScene) -> ScreenController { ScreenController() }
-struct Context { let url: URL }
+struct Context: Hashable { let url: URL }
+typealias UIOpenURLContext = Context
 struct Options { let userActivities: [NSUserActivity]; let urlContexts: [Context]; let row: String? }
 func reminderLocation(_: UIWindowScene, _: Options) -> String? { nil }
 func quickActionLocation(_: ScreenController, _ options: Options) -> String? { options.row }
@@ -939,7 +941,8 @@ final class ScreenController: UIViewController {
   var sessions: [SessionView] = []
   var soleSession: SessionView? { sessions.count == 1 ? sessions.first : nil }
   var opened: [String] = []
-  func open(_ route: String) { opened.append(route) }
+  PRESS_ROUTE
+  func handled(_ route: String) { opened.append(route) }
   @MainActor func mount(_ session: SessionView, _ i: Int, _ location: String) {
     LAUNCH
   }
@@ -947,6 +950,7 @@ final class ScreenController: UIViewController {
 struct Window { let rootViewController: UIViewController? }
 final class SessionView: UIView {
   var opened: [String] = []
+  func open(_: String) {}
   func open(_ location: String, launching: Bool) {
     precondition(launching && session != nil)
     opened.append(location)
@@ -991,6 +995,7 @@ struct WindowHost {
 @MainActor struct Scene {
   var window: Window?
   CONTINUE
+  PRESS_URL
   SAVE
   func sceneLocation(_ controller: ScreenController, _ raw: String, _ count: Int) -> String? {
     count > 1 || raw.hasPrefix("callback:") ? nil : raw
@@ -1111,10 +1116,24 @@ struct WindowHost {
       delegate.scene(UIWindowScene(), continue: invalid)
       precondition(screen.opened == ["/", "/article/7"])
     }
-    connect { screen in
-      let delegate = Scene(window: Window(rootViewController: screen))
-      delegate.scene(UIWindowScene(), continue: selection(savedID))
-      precondition(screen.location == "/article/7" && screen.restorationActivity == nil)
+    // Each press reaches a window that connected without an address and has no page yet.
+    let page = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
+    page.webpageURL = URL(string: "https://example.org/teal")
+    let rooted = NSUserActivity(activityType: "saved")
+    rooted.userInfo = ["rooted": true]
+    let link = Set([Context(url: URL(string: "exact3:///teal")!)])
+    let presses: [(String, (Scene) -> Void)] = [
+      ("exact3:///teal", { $0.scene(UIWindowScene(), openURLContexts: link) }),
+      ("https://example.org/teal", { $0.scene(UIWindowScene(), continue: page) }),
+      ("/article/7", { $0.scene(UIWindowScene(), continue: selection(savedID)) }),
+    ]
+    for (address, press) in presses {
+      connect(saved: rooted) { screen in
+        press(Scene(window: Window(rootViewController: screen)))
+        precondition(screen.location == address, "\(address) opened \(screen.location)")
+        precondition(screen.restorationActivity == nil, "\(address) waits behind the saved page")
+        precondition(!screen.rootedLaunch && screen.opened.isEmpty)
+      }
     }
     precondition(selections == ["external", savedID, "deleted", savedID, "external", savedID])
   }
@@ -1134,6 +1153,14 @@ precondition(!supportsWindowRestoration(UIViewController()))
         .replace(
             "CONTINUE",
             &method(delegate, "func scene(_ scene: UIScene, continue"),
+        )
+        .replace(
+            "PRESS_URL",
+            &method(delegate, "func scene(_ scene: UIScene, openURLContexts"),
+        )
+        .replace(
+            "PRESS_ROUTE",
+            &method(delegate, "func open(_ location: String)"),
         )
         .replace("METHOD", &method(delegate, "private func activityLocation"))
         .replace("SAVE", &method(delegate, "func stateRestorationActivity"))

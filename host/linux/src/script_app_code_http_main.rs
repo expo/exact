@@ -1,4 +1,4 @@
-exact_linux::desktop_main!(exact_linux::desktop::run_script_app_code::<
+exact_linux::desktop_main!(exact_linux::desktop::app_code::run_script::<
     true,
     std::sync::Arc<exact_linux::app_files::AppFiles>,
 >());

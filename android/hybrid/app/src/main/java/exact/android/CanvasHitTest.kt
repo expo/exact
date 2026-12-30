@@ -78,7 +78,7 @@ internal class CanvasHitResult(
 
     // The hit unwinds from child to parent. An outer policy cannot revoke an inner pan.
     fun include(node: SceneNode, x: Float, y: Float, height: Float) {
-        if (HOVER_LOOK) over?.add(node.id)
+        if (HOVER_LOOK || POINTER_EVENTS) over?.add(node.id)
         if ((SWIPE_ROWS || INTEREST || APP_SURFACES) && topId == 0) topId = node.id
         if (TOGGLES) meet(node)
         if (KEY_SURFACES) meetKeys(node)
@@ -287,7 +287,7 @@ private fun hitTestNode(
     hiddenReorderRowId: Int = 0,
     fieldPath: Set<Int>? = null,
 ): Boolean {
-    val hovers = HOVER_LOOK && out.over != null
+    val hovers = (HOVER_LOOK || POINTER_EVENTS) && out.over != null
     if ((NATIVE_CONTROLS && node.nativeControl) || node.isCovered || (node.isDialogRoot && !allowDialogRoot) ||
         node.unseen && !hovers ||
         (EXACT_NATIVE_VIEWS_ENABLED && hiddenReorderRowId != 0 && node.id == hiddenReorderRowId)

@@ -258,7 +258,11 @@ pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
             // The host declares this one itself for foldables.
             let device_library =
                 tag == Some("uses-library") && !block.contains(&format!("\"{WINDOW_EXTENSIONS}\""));
-            required |= attribute
+            let metadata_file = tag == Some("meta-data")
+                && verify::attribute(&block, "          E: meta-data ", "resource(0x01010025)")
+                    .is_some_and(|values| !values.is_empty());
+            required |= metadata_file
+                || attribute
                 || permission
                 || device_library
                 || matches!(

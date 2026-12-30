@@ -530,6 +530,11 @@ impl Gpu {
                 }
                 self.made[i].groups = Some((core, own));
             }
+            for (n, image) in slot.registered.textures.iter_mut().enumerate() {
+                if image.dirty {
+                    self.refresh_image(w, image, self.made[i].textures[n].1);
+                }
+            }
             for geometry in &mut slot.registered.geometry {
                 geometry.upload(self, w, usize::MAX);
             }

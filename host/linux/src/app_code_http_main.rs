@@ -1,1 +1,1 @@
-exact_linux::desktop_main!(exact_linux::desktop::run_app_code::<true>());
+exact_linux::desktop_main!(exact_linux::desktop::app_code::run::<true>());

@@ -6,6 +6,7 @@
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Event, Runner};
+use crate::folder::Folder;
 use exact_kernel_style::PropValue;
 use exact_plan::Value;
 
@@ -899,8 +900,7 @@ component Viewer
     button press=swiped testId="swipe"
       text "x"
 "#;
-    let dir = std::env::temp_dir().join(format!("contract-ambiguous-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, src).unwrap();
     let all = contract::compile_path_all(&path, false)
@@ -939,7 +939,6 @@ component Viewer
     let all = contract::compile_path_all(&path, false)
         .map(|_| ())
         .expect_err("refused");
-    std::fs::remove_dir_all(&dir).unwrap();
     let ids: Vec<&str> = all.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(
         ids, ["syntax-call-ambiguous"; 3],
@@ -1068,14 +1067,12 @@ component Trigger(run: action):
         "cannot infer the type of what `note` carries from this binding into `spare`, which calls it: bind `spare` to a handler or call it from one"
     );
     assert_eq!((e.span.line, e.span.col), (15, 23), "{e}");
-    let dir = std::env::temp_dir().join(format!("contract-capture-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, &unbound).unwrap();
     let all = contract::compile_path_all(&path, false)
         .map(|_| ())
         .expect_err("refused");
-    std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(all.len(), 1, "{all:#?}");
 }
 

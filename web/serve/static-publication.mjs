@@ -16,7 +16,7 @@ const policyShape = (head, views) => new RegExp(
   + (head ? '(?:' + origin + ')*' : '')
   + (views ? "; style-src 'self'" + hashes + "*; frame-src 'none'" : '')
   + "; worker-src (?:'none'|'self'(?: blob:)?|blob:); object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
-  + (head ? "(?:; connect-src 'self'(?:" + origin + '|' + sockets + ")+)?(?:; img-src 'self' data:(?:" + origin + ")+(?: blob:)?)?" : '')
+  + (head ? "(?:; connect-src 'self'(?:" + origin + '|' + sockets + ")+(?: blob:)?)?(?:; img-src 'self' data:(?:" + origin + ")+(?: blob:)?)?" : '')
   + "(?![\\s\\S])");
 
 /** Whether scripts can have `blob:` addresses. Workers and pictures have lists of their own. */

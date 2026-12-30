@@ -299,6 +299,7 @@ class ExactCanvasView(
     }
 
     internal fun scrolledLocally(node: SceneNode, syncOverlays: Boolean = true) {
+        if (POINTER_EVENTS) pointers.recheck()
         if (SCROLL_ZOOM) node.rememberZoomOffset()
         if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
         if (ripple.targetId != 0) ripple.cancel()
@@ -335,7 +336,10 @@ class ExactCanvasView(
 
     /** Neither an element nor a GPU surface hears more of the touch. */
     internal fun takeAwayPointers() {
-        if (POINTER_EVENTS) pointers.takeAway()
+        if (POINTER_EVENTS) {
+            pointers.clearHover()
+            pointers.takeAway()
+        }
         if (APP_SURFACES) cancelSurfaces()
     }
 
@@ -943,8 +947,9 @@ class ExactCanvasView(
         }
         if (ax.dispatchHoverEvent(event)) return true
         if (EXACT_NATIVE_VIEWS_ENABLED && ax.lastHoverWasNativePassthrough) return false
+        val crossing = POINTER_EVENTS && pointers.hover(event)
         if (INTEREST) hoverHint(event)
-        if (super.dispatchHoverEvent(event) || INTEREST && hintAnchor != null) return true
+        if (super.dispatchHoverEvent(event) || crossing || INTEREST && hintAnchor != null) return true
         if (EXACT_NATIVE_VIEWS_ENABLED && ax.isTouchExplorationActive() && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return false
         return EXACT_NATIVE_VIEWS_ENABLED && isPointOverContractOverlay(event)
     }

@@ -188,6 +188,7 @@ pub const ANDROID_STYLES: super::Links = {
     use super::{dynamic, Links, BOUND_ROWS};
     const BASE: Links = dynamic(StyleColumn::Web);
     Links {
+        columns: Some(&const { BASE.columns.unwrap().with_canvas_visibility() }),
         styles: Some(&const { android_unit::<BOUND_ROWS, true>(*BASE.styles.unwrap()) }),
         ..BASE
     }
@@ -198,6 +199,7 @@ pub const fn android_target() -> super::Links {
     use super::{dynamic_images, links::IMAGE_ROWS, Links};
     const BASE: Links = dynamic_images(StyleColumn::Web);
     Links {
+        columns: Some(&const { BASE.columns.unwrap().with_canvas_visibility() }),
         styles: Some(&const { android_unit::<IMAGE_ROWS, false>(*BASE.styles.unwrap()) }),
         ..BASE
     }
@@ -1238,6 +1240,25 @@ fn check_apple_lists(p: &Plan, mac: bool) -> Result<(), String> {
             node_bindings(p, &node).fold(0, |bits, b| bits | transition_properties(p, &b));
         let moving = properties & LIST_TRANSITION != 0;
         if moving {
+            // The Apple layer player pairs functions by position.
+            for b in node_bindings(p, &node).filter(|b| b.is_style(StyleId::Transform)) {
+                use exact_motion::transform::TransformList;
+                let mut first: Option<TransformList> = None;
+                let mut mismatch = false;
+                let _ = exact_core_plan::binding_closed_values(p, &b, |v| {
+                    if let Some(list) = v
+                        .as_str()
+                        .and_then(TransformList::parse)
+                        .filter(|l| !l.0.is_empty())
+                    {
+                        mismatch |= !first.get_or_insert_with(|| list.clone()).matches(&list);
+                    }
+                    Some(())
+                });
+                if mismatch {
+                    return Err("For a `transform` transition on iOS and macOS give both ends the same functions in the same order, or use `none` at one end.".into());
+                }
+            }
             if may_have_gesture(p, &node) {
                 return Err("A gesture owns the layer transform. Move the `transform` transition to a box inside the gesture.".into());
             }

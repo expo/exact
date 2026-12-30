@@ -34,6 +34,7 @@ printf '%s' "$rustflags""#
         String::from_utf8(out.stdout).unwrap()
     };
     let built = [
+        "--has-visibility",
         "--has-sizing-titles",
         "--has-select",
         "--has-live-options",
@@ -59,6 +60,7 @@ printf '%s' "$rustflags""#
         "--has-resize",
         "--has-load-sizes",
         "--has-list-strip",
+        "--has-list-transitions",
         "",
     ]
     .map(build);
@@ -66,6 +68,7 @@ printf '%s' "$rustflags""#
     assert_eq!(
         built,
         [
+            "--cfg exact_canvas_visibility ",
             "--cfg exact_sizing_titles ",
             "--cfg exact_select_control ",
             "--cfg exact_live_options ",
@@ -91,6 +94,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_geometry_observers ",
             "--cfg exact_load_sizes ",
             "--cfg exact_list_strip ",
+            "--cfg exact_list_transitions ",
             ""
         ]
     );

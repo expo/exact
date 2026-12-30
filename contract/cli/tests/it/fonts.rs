@@ -59,7 +59,7 @@ fn an_enum_names_a_family_as_a_string_does() {
 
 #[test]
 fn an_enum_family_that_names_a_bundled_font_is_refused() {
-    let app = crate::diagnostics::App::new("enum-bundled-font");
+    let app = crate::diagnostics::App::new();
     std::fs::create_dir_all(app.0.join("assets")).unwrap();
     std::fs::copy(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

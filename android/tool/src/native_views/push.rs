@@ -255,12 +255,14 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
         linked.push(language_model::record(plan, id, project)?);
     }
     if let Some(id) = vision::provider(plan) {
-        let sources = vision::sources(app)?;
+        let sources = vision::sources(app, plan)?;
+        let faces = vision::faces(plan);
         let inputs = shared
             .unwrap_or(&vision::PROJECT)
             .iter()
             .map(|(_, text)| *text)
             .chain([vision::MANIFEST])
+            .filter(|_| faces)
             .chain(sources.iter().map(|(_, text)| text.as_str()));
         linked.push((
             local::vision::linked(plan, id)?,

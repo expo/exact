@@ -158,15 +158,18 @@ fn seeded_checkpoint_requires_each_save_and_restore_once() {
     for writes in [false, true] {
         let template = whole_template(include_str!("mutation.js"), writes);
         let wire = |source: &str| super::checkpoint(source, false, true, Some(&slots));
+        let instances = "instances:[...routeLocals].map(([k,v])=>[k,{...v}])";
         let installed = wire(&template).unwrap();
-        assert!(installed.contains(",instances:structuredClone(routeLocals)};"));
-        assert!(installed.contains("routeLocals=saved.instances;}"));
+        assert!(installed.contains(&format!(",{instances}}};")));
+        assert!(installed.contains("routeLocals=new Map(saved.instances);}"));
         let retained = super::checkpoint(&template, false, false, Some(&kept)).unwrap();
-        assert!(retained.contains("kept:keptBegin(),instances:structuredClone(routeLocals)};"));
-        assert!(retained.contains("routeLocals=saved.instances;keptFinish(saved.kept,true);}"));
+        assert!(retained.contains(&format!("kept:keptBegin(),{instances}}};")));
+        assert!(
+            retained.contains("routeLocals=new Map(saved.instances);keptFinish(saved.kept,true);}")
+        );
         let local = super::checkpoint(&template, true, false, Some(&kept)).unwrap();
         let local = crate::routes::select_template(&local, "delivery", false);
-        assert!(local.contains("slots:read(),/*guard.save*//*hold.save*//*split-push.save*/kept:keptBegin(),instances:structuredClone(routeLocals)};"));
+        assert!(local.contains(&format!("slots:read(),/*guard.save*//*hold.save*//*split-push.save*/kept:keptBegin(),{instances}}};")));
         let plain = super::checkpoint(&template, false, false, None).unwrap();
         assert!(!plain.contains("routeLocals"));
         for name in [

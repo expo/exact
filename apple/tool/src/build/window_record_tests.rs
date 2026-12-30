@@ -6,7 +6,8 @@ fn scene_state_without_routes_links_only_the_record() {
     for (marker, account_view, selected) in [
         (" restore", false, true),
         ("", false, false),
-        (" restore", true, false),
+        (" restore", true, true),
+        ("", true, false),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  state selection = \"\"{marker}\n  view:\n    text selection\n"
@@ -17,6 +18,28 @@ fn scene_state_without_routes_links_only_the_record() {
             ..Default::default()
         };
         hooks.configure_window_hosts(&plan, false, false, false, false, false);
+        if account_view {
+            hooks.configure_window_hosts(&plan, true, false, false, false, false);
+            let mut header = String::new();
+            let mut aliases = String::new();
+            crate::build::origin::HostCalls::of(false, false, false, hooks.state_only_scene).bind(
+                "exact_account_view_",
+                &mut header,
+                &mut aliases,
+            );
+            for call in ["waiting_for_login", "export_nav", "restore_nav"] {
+                let name = format!("exact_account_view_{call}");
+                assert_eq!(header.contains(&name), selected);
+                assert_eq!(aliases.contains(&name), selected);
+            }
+            let mut sources = Vec::new();
+            hooks.attach_window_sources(&mut sources);
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with("OriginRecord.swift")),
+                selected
+            );
+            hooks.configure_window_hosts(&plan, false, false, false, false, false);
+        }
         let mut sources = Vec::new();
         hooks.attach_window_sources(&mut sources);
         let mut code = String::new();

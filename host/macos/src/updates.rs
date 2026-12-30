@@ -707,3 +707,16 @@ fn only_a_mac_app_reading_refusals_links_and_admits_the_reader() {
         }
     }
 }
+
+#[test]
+fn a_mac_update_needs_the_departure_prompt_in_the_binary() {
+    let source = include_str!("../../../apple/tool/tests/navigation/departure/app.contract");
+    let update = recorded_with_evaluator(source, false, true, true);
+    let mut installed = recorded_with_evaluator(source, false, true, false);
+    assert_eq!(stage(&installed, update.clone()), "staged");
+    // A plain editor can also lack Back guards. Isolate the prompt.
+    let prompt = "host.macos.v1.core.confirm_leave";
+    assert!(installed.remove(prompt));
+    let reason = stage(&installed, update);
+    assert!(reason.contains(prompt), "{reason}");
+}
