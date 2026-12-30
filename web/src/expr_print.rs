@@ -554,7 +554,10 @@ pub(super) fn inline_derive(
     if scope.string_choices && value.condition_key.is_none() {
         value.condition_key = Some(value.js.clone());
     }
+    let bytes = value.js.len();
     *traps |= finite_writes::finish_derive(plan, id, &mut value.js);
+    // A check or a count around a literal runs before the writes, as a read does.
+    value.const_literal &= value.js.len() == bytes;
     value.option = option;
     // A settled derive is an evaluation of its own.
     if Helper::ListSteps.needed(plan) && !d.unsettled {

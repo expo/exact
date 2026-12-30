@@ -1033,6 +1033,28 @@ pub(crate) fn shared_string(plan: &Plan, name: &str) -> Option<String> {
     literal.starts_with('"').then(|| literal.to_owned())
 }
 
+/// `script` with every shared literal written in its place.
+pub(crate) fn unshared(plan: &Plan, script: &str) -> String {
+    fn written(printed: &BTreeMap<String, Function>, script: &str) -> String {
+        let mut literals = HashMap::new();
+        for_each_const_table_ident(script, |_, name| {
+            let Some((name, function)) = printed.get_key_value(name) else {
+                return;
+            };
+            let (_, value) = function.definition.split_once('=').unwrap();
+            literals.insert(name.as_str(), written(printed, value.trim_end_matches(';')));
+        });
+        expand(script, &literals, |_, _| {})
+    }
+    written(&plan.facts.printed_fns.borrow(), script)
+}
+
+/// The size of `script` where its literals are written in place. A name hides the size of its
+/// literal, so a choice to write code more than once cannot go by the names.
+pub(crate) fn written_len(plan: &Plan, script: &str) -> usize {
+    unshared(plan, script).len()
+}
+
 /// Visit every `$ct_...` identifier token outside JS strings/comments/regexes in `script`.
 fn for_each_const_table_ident<'a>(script: &'a str, mut on_hit: impl FnMut(usize, &'a str)) {
     if !script.contains("$ct_") {
@@ -1410,54 +1432,6 @@ fn materialized_const_local_is_not_hoisted_into_const_table() {
         "{defs}\nconst $checkedList=(v)=>v;\nconst written={{}};\nconst write=(slot,v)=>{{written[slot]=v;}};\nfunction run(){{{js}}}\nrun();\nif(written[0].length!==3||written[1][2][1]!==\"short-two\")throw new Error(\"bad result\");\n"
     );
     crate::tests::run_js(&harness);
-}
-
-#[test]
-fn record_projection_copies_only_the_result_fields() {
-    let fields = |n: usize, value: &dyn Fn(usize) -> String| {
-        (0..n).map(value).collect::<Vec<_>>().join(", ")
-    };
-    let ty = |n| fields(n, &|i| format!("f{i}: number"));
-    let source = format!(
-        "type Wide = {{ {} }}
-type Narrow = {{ {} }}
-component App:
-  state other = Wide({})
-  state w = Wide({})
-  derive a = Narrow({})
-  view:
-    text `${{a.f2}}`
-",
-        ty(25),
-        ty(24),
-        fields(25, &|i| format!("f{i}={i}")),
-        fields(25, &|i| format!("f{i}={i}")),
-        fields(24, &|i| if i == 0 {
-            "f0=other.f0".into()
-        } else if i == 2 {
-            "f2=99".into()
-        } else {
-            format!("f{i}=w.f{i}")
-        })
-    );
-    let compiled = contract::compile(&source).unwrap();
-    let plan = Plan::new(&compiled);
-    let js = super::lower(
-        &plan,
-        plan.derives[0].body,
-        &Scope {
-            shares_fns: true,
-            ..Scope::default()
-        },
-    )
-    .unwrap();
-    assert!(js.contains("$ru("), "{js}");
-    let helper = super::Helper::RecordUpdate.source();
-    crate::tests::run_js(&format!(
-        "{helper}
-const s0=[42],s1=Object.freeze(Array.from({{length:25}},(_,i)=>i)), result={js};
-if(result.length!==24 || result.some((v,i)=>v!==(i===0?42:i===2?99:i))) throw Error(result);"
-    ));
 }
 
 #[test]

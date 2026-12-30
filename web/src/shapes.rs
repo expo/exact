@@ -138,7 +138,8 @@ impl ViewFunctions {
         // A page without regions has no outer row to capture.
         let root =
             plan.regions.is_empty() && plan.router.is_none() && scope.component_def.is_none();
-        if body.len() <= 64 || !(scope.flat || root) {
+        let bytes = crate::expr::fns::written_len(plan, &body);
+        if bytes <= 64 || !(scope.flat || root) {
             return Ok(body);
         }
         let action = plan.action(action);
@@ -153,7 +154,7 @@ impl ViewFunctions {
             uses
         });
         let count = uses.get(&action.body).copied().unwrap_or(0);
-        if count < 2 && (!scope.flat || body.len() < crate::chunk_api::HOIST_THRESHOLD_BYTES) {
+        if count < 2 && (!scope.flat || bytes < crate::chunk_api::HOIST_THRESHOLD_BYTES) {
             return Ok(body);
         }
         let names = action_names(plan, scope, action);

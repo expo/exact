@@ -161,7 +161,7 @@ pub(super) fn emit(
         let Some(expr) = expr else {
             return "[]".to_owned();
         };
-        if expr == "[]" || (inline && expr.len() <= 128) {
+        if expr == "[]" || (inline && crate::expr::fns::written_len(plan, expr) <= 128) {
             return expr.clone();
         }
         let names = environment(plan, arm);
