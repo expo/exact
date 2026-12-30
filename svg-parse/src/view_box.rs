@@ -14,28 +14,17 @@ pub struct ViewBox {
 }
 
 /// Parse an `svg`'s `viewBox` string: four numbers separated by whitespace
-/// and/or a comma. A negative width or height invalidates it (`None`).
+/// and/or a comma, or by the next number's sign or point. A negative width or
+/// height invalidates it (`None`).
 pub fn parse_view_box(text: &str) -> Option<ViewBox> {
-    // A comma separates two nonempty runs of whitespace-separated numbers.
-    let mut numbers = [0.0; 4];
-    let mut slots = numbers.iter_mut();
-    for run in text.split(',') {
-        if run.trim_ascii().is_empty() {
-            return None;
-        }
-        for word in run.split_ascii_whitespace() {
-            *slots.next()? = crate::path::parse_f64_fast(word)? as f32;
-        }
-    }
-    let complete = slots.next().is_none();
+    let numbers = exact_num::number_list(text)?.map(|n| n as f32);
     let [x, y, width, height] = numbers;
-    (complete && width >= 0.0 && height >= 0.0 && numbers.into_iter().all(f32::is_finite))
-        .then_some(ViewBox {
-            x,
-            y,
-            width,
-            height,
-        })
+    (width >= 0.0 && height >= 0.0 && numbers.into_iter().all(f32::is_finite)).then_some(ViewBox {
+        x,
+        y,
+        width,
+        height,
+    })
 }
 
 /// The affine `[a, b, c, d, e, f]` from user units to the content box of a

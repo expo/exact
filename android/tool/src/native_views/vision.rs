@@ -32,7 +32,18 @@ pub(super) fn provider(plan: &exact_plan::Plan) -> Option<&str> {
     local::provider_ids(plan).find(|id| local::provider_interface(id) == ID)
 }
 
-pub(super) fn sources(app: &Path) -> Result<[(&'static str, String); 2]> {
+fn uses(plan: &exact_plan::Plan, operation: &str) -> bool {
+    plan.modules.iter().any(|row| {
+        local::provider_interface(plan.str(row.package)) == ID
+            && plan.str(row.declared) == operation
+    })
+}
+
+pub(super) fn faces(plan: &exact_plan::Plan) -> bool {
+    uses(plan, "detectFaces")
+}
+
+pub(super) fn sources(app: &Path, plan: &exact_plan::Plan) -> Result<Vec<(&'static str, String)>> {
     let folders = kotlin_literals(&local::vision::folders(app)?)?;
     let files = include_str!("../../../hybrid/app/src/main/java/exact/android/images/AppFiles.kt")
         .replacen(
@@ -40,9 +51,16 @@ pub(super) fn sources(app: &Path) -> Result<[(&'static str, String); 2]> {
             &format!("package {PACKAGE}"),
             1,
         );
-    let faces = format!(
+    let picture = format!(
         "{}\nprivate val readable = listOf<String>({folders})\n",
-        source!("Faces.kt")
+        source!("Picture.kt")
     );
-    Ok([("VisionFiles.kt", files), ("Faces.kt", faces)])
+    let mut sources = vec![("VisionFiles.kt", files), ("Picture.kt", picture)];
+    if faces(plan) {
+        sources.push(("Faces.kt", source!("Faces.kt").into()));
+    }
+    if uses(plan, "cropImage") {
+        sources.push(("Crop.kt", source!("Crop.kt").into()));
+    }
+    Ok(sources)
 }

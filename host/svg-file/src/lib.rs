@@ -10,6 +10,7 @@ pub mod xml;
 
 pub use lower::{MAX_DEPTH, MAX_ELEMENTS};
 
+use exact_kernel_style::svg::parse_view_box;
 use exact_kernel_style::{NodeType, PropId, PropValue, StyleProps};
 use std::fmt;
 
@@ -61,16 +62,10 @@ impl Natural {
                 .find(|(n, _)| n == name)
                 .map(|(_, v)| v.as_str())
         };
-        let view_box = get("viewBox").and_then(|v| {
-            let n: Vec<f32> = v
-                .split(|c: char| c.is_whitespace() || c == ',')
-                .filter(|s| !s.is_empty())
-                .filter_map(|s| exact_num::parse_f64(s).ok())
-                .map(|f| f as f32)
-                .collect();
-            (n.len() == 4 && n[2] > 0.0 && n[3] > 0.0 && n.iter().all(|f| f.is_finite()))
-                .then(|| [n[0], n[1], n[2], n[3]])
-        });
+        let view_box = get("viewBox")
+            .and_then(parse_view_box)
+            .filter(|v| v.width > 0.0 && v.height > 0.0)
+            .map(|v| [v.x, v.y, v.width, v.height]);
         Natural {
             width: get("width").and_then(absolute_length),
             height: get("height").and_then(absolute_length),
@@ -345,6 +340,22 @@ mod tests {
             None,
             "no area is no viewBox"
         );
+    }
+
+    #[test]
+    fn a_sign_separates_the_numbers_of_a_shortened_file() {
+        let file = |transform: &str| {
+            parse(&format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-5-5 24 12\">\
+                 <g transform=\"{transform}\"><path d=\"M0 0H5V5\"/></g></svg>"
+            ))
+            .unwrap()
+        };
+        let short = file("translate(10-5)");
+        assert_eq!(short.natural.size(), (24.0, 12.0));
+        assert_eq!(short.warnings, Vec::<String>::new());
+        let spaced = file("translate(10 -5)");
+        assert_eq!(format!("{:?}", short.ops), format!("{:?}", spaced.ops));
     }
 
     #[test]
