@@ -121,12 +121,15 @@ pub(in super::super) fn exercise_list_fixture(
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     let suffix = if worker { "" } else { "-direct" };
     let out = format!("target/macos-{}{suffix}", case.to_lowercase());
+    // The hourly run requests an offscreen window. Otherwise check the live editor in a key window.
+    let active_editor =
+        case == "KeepMounted" && std::env::var("EXACT_MAIL_VISIBLE").as_deref() != Ok("0");
     exercise_window(
         dir,
         &workspace_root().join(out),
         &name,
         &format!("private let expectsWorker = {worker}\n{fixture}"),
-        // A background window draws its dialogs inside itself and never becomes active.
+        // A background window draws its dialogs inside itself.
         matches!(
             case,
             "Protocol"
@@ -135,8 +138,7 @@ pub(in super::super) fn exercise_list_fixture(
                 | "TitleSegments"
                 | "Closing"
                 | "WorkerRestart"
-                | "KeepMounted"
-        ),
+        ) || active_editor,
     )
 }
 

@@ -1,6 +1,6 @@
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
-    NSApp.finishLaunching()
+    if !ExactWindow.headless { NSApp.finishLaunching() }
     startIfNeeded()
     guard let window, let host = sessionView, macCoreOffMain == expectsWorker else {
       fatalError("missing window or wrong owner")
@@ -10,46 +10,42 @@ extension ExactMacAppDelegate {
     func field(_ n: Int) -> SceneTextField? {
       id("word-\(n)").flatMap { host.views[$0] } as? SceneTextField
     }
-    /// AppKit activates the app and its window through events.
-    func turn() {
-      if let event = NSApp.nextEvent(
-        matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true)
-      {
-        NSApp.sendEvent(event)
-      }
-    }
+    func windowReady() -> Bool { ExactWindow.headless || (NSApp.isActive && window.isKeyWindow) }
     func until(_ step: String, _ ready: () -> Bool) {
       let limit = Date().addingTimeInterval(8)
       while !ready() || !macEditsSettled(host) {
         if Date() > limit {
+          if !windowReady() { fatalError("\(step) needs an active window. Unlock the screen.") }
           fatalError(
             "\(step): \(text("state")), typed \(text("typed")), \(String(describing: window.firstResponder))"
           )
         }
-        turn()
+        let deadline = Date().addingTimeInterval(0.05)
+        if ExactWindow.headless {
+          RunLoop.main.run(mode: .default, before: deadline)
+        } else if let event = NSApp.nextEvent(
+          matching: .any, until: deadline, inMode: .default, dequeue: true)
+        {
+          NSApp.sendEvent(event)
+        }
       }
+      need("window lost activation during \(step)", windowReady())
     }
     func need(_ step: String, _ holds: Bool) {
       if !holds {
         fatalError("\(step): \(text("state")), \(String(describing: window.firstResponder))")
       }
     }
-    /// Runs the action of a button as a change from elsewhere. A click confirms the conversion.
-    func run(_ name: String) {
+    // Publish a change from the app. Pressing the button would first confirm the conversion.
+    func updateRows(_ name: String) {
       let scene = host.snapshot!
       let button = scene.node(id(name)!)!
       let target = ExactSceneTarget(
         revision: scene.header.revision, node: button.node, generation: button.generation)
-      need(name, postAppPress(host.session!, target, scene))
-      host.take()
+      need(name, host.finishActivation(postAppPress(host.session!, target, scene)))
     }
-    until("mount") { field(0) != nil }
-    func isActive() -> Bool { NSApp.isActive && window.isKeyWindow }
-    let limit = Date().addingTimeInterval(8)
-    while !isActive() && Date() < limit { turn() }
-    var active = isActive()
-    // Behind a locked screen, run every step before the refusal below.
-    if !active { window.becomeKey() }
+    until("mount") { field(0) != nil && windowReady() }
+    if ExactWindow.headless { window.becomeKey() }
     let list = id("words")!
     let scroll = host.views[list] as! SceneScrollView
     func onScreen(_ n: Int) -> Bool {
@@ -66,6 +62,12 @@ extension ExactMacAppDelegate {
       }
     }
     var ends = 0
+    let center = NotificationCenter.default
+    func observeEnds(of field: SceneTextField) -> NSObjectProtocol {
+      center.addObserver(
+        forName: NSControl.textDidEndEditingNotification, object: field, queue: nil
+      ) { _ in MainActor.assumeIsolated { ends += 1 } }
+    }
     /// Focuses row 100 and leaves an unfinished conversion with the caret between its characters.
     func compose() -> (SceneTextField, NSTextView) {
       let edited = field(100)!
@@ -78,7 +80,6 @@ extension ExactMacAppDelegate {
       return (edited, editor)
     }
     func check(_ step: String, _ edited: SceneTextField, _ editor: NSTextView) {
-      active = active && isActive()
       guard field(100) === edited, edited.window === window, edited.currentEditor() === editor,
         window.firstResponder === editor, editor.string == "かな",
         editor.markedRange() == NSRange(location: 0, length: 2),
@@ -92,15 +93,12 @@ extension ExactMacAppDelegate {
 
     show(100, at: 4800)
     var (edited, editor) = compose()
-    let observer = NotificationCenter.default.addObserver(
-      forName: NSControl.textDidEndEditingNotification, object: nil, queue: nil
-    ) { _ in MainActor.assumeIsolated { ends += 1 } }
-    defer { NotificationCenter.default.removeObserver(observer) }
+    let blur = observeEnds(of: edited)
     check("start", edited, editor)
     show(20, at: 960)
     need("only row 100", !onScreen(100) && field(99) == nil && field(101) == nil)
     check("away", edited, editor)
-    run("insert")
+    updateRows("insert")
     until("insertion") { text("state").hasPrefix("201 ") }
     check("insertion", edited, editor)
     show(180, at: 8688)
@@ -114,15 +112,19 @@ extension ExactMacAppDelegate {
     need("leave", window.makeFirstResponder(nil))
     until("blur") { text("state") == "201 -1 +100-" && field(100) == nil }
     need("confirmed text", ends == 1 && text("typed") == "かな")
+    center.removeObserver(blur)
 
     // Deleting the edited row ends its edit and leaves the next row alone.
     show(100, at: 4848)
     ends = 0
     (edited, editor) = compose()
+    let deletion = observeEnds(of: edited)
+    defer { center.removeObserver(deletion) }
     check("second edit", edited, editor)
     let next = field(101)!
-    run("delete")
+    updateRows("delete")
     until("deletion") { text("state").hasPrefix("200 ") && field(100) == nil }
+    need("deleted key", text("state") == "200 -1 +100-+100" && host.fieldFocus == nil)
     need("removed row", edited.window == nil && field(101) === next)
     let fields = host.views.values.compactMap { $0 as? SceneTextField }
     guard ends == 1, !fields.isEmpty,
@@ -133,9 +135,7 @@ extension ExactMacAppDelegate {
     // The next row starts an edit of its own.
     need("next focus", window.makeFirstResponder(next))
     until("next row") { text("state").contains(" 101 ") }
+    need("new edit", text("state") == "200 101 +100-+100+101" && ends == 1)
     need("empty next row", next.currentEditor()?.string == "")
-    guard active else {
-      fatalError("Every step held, but the window was not active. Unlock the screen and run again.")
-    }
   }
 }

@@ -14,6 +14,8 @@ component App:
   action insert:
     rows = [200].concat(rows)
   action remove:
+    if editing == 100:
+      editing = -1
     rows = rows.filter(n => n != 100)
   view:
     column width="100%":
