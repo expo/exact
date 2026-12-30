@@ -823,3 +823,96 @@ fn password_sheet_clears_both_fields_and_closes_with_the_view() {
     assert!(status.success());
     assert!(Command::new(program).status().unwrap().success());
 }
+
+#[cfg(feature = "account-actor")]
+use exact_apple_account_origin::{Answer, Request, SendDone};
+#[cfg(feature = "account-actor")]
+#[path = "../src/route.rs"]
+mod route;
+
+#[cfg(feature = "account-actor")]
+#[test]
+#[ignore = "compiles the Swift relay and receives a TLS handshake on loopback"]
+fn actor_https_connects_to_the_admitted_peer_with_the_original_name() {
+    use std::io::Read;
+    use std::net::{TcpListener, TcpStream};
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let harness = dir.path().join("Harness.swift");
+    let main = dir.path().join("main.swift");
+    std::fs::write(&harness, HARNESS).unwrap();
+    std::fs::write(
+        &main,
+        r#"
+import Foundation
+@_cdecl("exact_account_origin_proxy")
+func proxy(_ done: UnsafeRawPointer?) -> UInt16 { UInt16(CommandLine.arguments[2])! }
+
+let host = AccountOriginHost(entries: entries, planPath: { "/plan" }, environment: [:],
+  protectedData: Notification.Name("protected"), becameActive: Notification.Name("active"))
+host.begin()
+let result = send("GET", CommandLine.arguments[1], [])
+print(result)
+host.carrier.close()
+let closed = send("GET", CommandLine.arguments[1], [])
+precondition(closed.count == 1 && closed[0].contains("session closed"))
+heard!.release!(heard!.context)
+"#,
+    )
+    .unwrap();
+    let program = dir.path().join("relay");
+    swiftc(
+        dir.path(),
+        &["swiftc"],
+        &[
+            manifest().join("swift/AccountOriginHost.swift"),
+            manifest().join("swift/ActorHTTP.swift"),
+            harness,
+            main,
+        ],
+        &["-o", program.to_str().unwrap()],
+    );
+    let target = TcpListener::bind("127.0.0.1:0").unwrap();
+    let peer = target.local_addr().unwrap();
+    let request = Request {
+        id: 1,
+        picture: None,
+        peer: Some(peer),
+        method: "GET".into(),
+        url: "https://account.invalid/api/me".into(),
+        headers: vec![],
+        body: vec![],
+    };
+    let (request, done, port) = route::pin(request, Box::new(|_| {})).unwrap();
+    assert_ne!(port, 0);
+    let hello = std::thread::spawn(move || {
+        let (mut socket, _) = target.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut record = [0; 5];
+        socket.read_exact(&mut record)?;
+        assert_eq!(record[0], 22);
+        let mut body = vec![0; u16::from_be_bytes([record[3], record[4]]) as usize];
+        socket.read_exact(&mut body)?;
+        Ok::<_, std::io::Error>(body)
+    });
+    let run = Command::new(program)
+        .arg(request.url)
+        .arg(port.to_string())
+        .output()
+        .unwrap();
+    drop(done);
+    // Release accept if the session never reached the pinned address.
+    drop(TcpStream::connect(peer));
+    let name = b"account.invalid";
+    let body = hello
+        .join()
+        .unwrap()
+        .unwrap_or_else(|e| panic!("{e}: {run:?}"));
+    assert!(
+        run.status.success() && body.windows(name.len()).any(|w| w == name),
+        "{run:?}"
+    );
+}
