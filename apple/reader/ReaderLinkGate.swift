@@ -8,22 +8,25 @@ import WebKit
   private(set) var retry: Task<Void, Never>?
   private var sent: UInt64 = 0
 
+  private weak var forms: WKUserContentController?
+  private let world = WKContentWorld.world(name: "exact.reader.forms")
+
   func takePress() -> Bool { true }
 
   // Read the action before WebKit builds a GET query or a POST body. Keep the
   // handler in a separate world so the document cannot call it directly.
   override func observeForms(in view: WKWebView) {
     let controller = view.configuration.userContentController
-    let world = WKContentWorld.world(name: "exact.reader.forms")
+    forms = controller
     controller.add(self, contentWorld: world, name: "submission")
     controller.addUserScript(
       WKUserScript(
         source: """
           addEventListener("submit", event => {
-            if (!event.isTrusted) return
+            if (!event.isTrusted || event.defaultPrevented) return
             const form = event.target, button = event.submitter
-            const attr = name => button?.getAttribute("form" + name)
-              ?? Element.prototype.getAttribute.call(form, name)
+            const read = (element, name) => Element.prototype.getAttribute.call(element, name)
+            const attr = name => (button && read(button, "form" + name)) ?? read(form, name)
             const target = attr("target") ?? document.querySelector("base[target]")?.target
             const action = attr("action")
             const same = !target || target.toLowerCase() === "_self"
@@ -33,8 +36,8 @@ import WebKit
               try { address = new URL(action, document.baseURI).href } catch {}
             }
             window.webkit.messageHandlers.submission.postMessage(address)
-          }, true)
-          """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world))
+          })
+          """, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world))
   }
 
   func userContentController(
@@ -75,6 +78,8 @@ import WebKit
   }
 
   override func detach() {
+    forms?.removeScriptMessageHandler(forName: "submission", contentWorld: world)
+    forms = nil
     super.detach()
     retry?.cancel()
     retry = nil

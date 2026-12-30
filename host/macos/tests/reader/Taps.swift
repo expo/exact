@@ -6,8 +6,8 @@ struct ReaderTaps {
   @MainActor static func main() {
     NSApplication.shared.setActivationPolicy(.prohibited)
     Task {
-      await check(scripted: true)
       await check(scripted: false)
+      await check(scripted: true)
       exit(0)
     }
     NSApplication.shared.run()
@@ -85,11 +85,64 @@ struct ReaderTaps {
     await expect("pressed link") { !reports.isEmpty }
     precondition(reports == ["https://example.com/notes"] && loads == 1)
     precondition(web.url?.absoluteString == (scripted ? "exact:document" : "about:blank"))
-    guard scripted else { return }
+    guard scripted else {
+      weak var previous: WKNavigationDelegate?
+      previous = web.navigationDelegate
+      reader.detach()
+      await expect("release detached gate") { previous == nil }
+      return
+    }
     let gate = web.navigationDelegate as! ReaderTapGate
     let second = await gate.decision(
       URL(string: reports[0]), .linkActivated, fromMain: true, toMain: true, current: web.url)
     await gate.retry?.value
     precondition(second == .cancel && reports.count == 1, "reused press: \(reports)")
+    reports.removeAll()
+    func pressTurn(_ script: String) async {
+      _ = try! await web.evaluateJavaScript(
+        """
+        turn.onclick = () => {
+          \(script)
+          turn.textContent = "Done"
+        }
+        turn.textContent = "Ready"
+        """)
+      click(90)
+      await expect("form attempt") {
+        let text = try? await web.evaluateJavaScript("turn.textContent")
+        return text as? String == "Done"
+      }
+      await gate.retry?.value
+    }
+    await pressTurn(
+      """
+      form.onsubmit = event => event.preventDefault()
+      form.requestSubmit()
+      form.onsubmit = null
+      form.querySelector('input').name = 'getAttribute'
+      form.requestSubmit(form.querySelector('[formaction]'))
+      """)
+    await expect("submission after cancellation") { !reports.isEmpty }
+    precondition(reports == ["form\nhttps://example.com/save"], "canceled form used the press")
+    reports.removeAll()
+    for setup in [
+      "form.target = '_blank'",
+      "form.target = ' _self '",
+      "form.querySelector('button').formTarget = '_blank'",
+      "form.method = 'dialog'",
+      "form.action = 'mailto:reply'",
+      "form.querySelector('button').setAttribute('formaction', '')",
+      "document.head.insertAdjacentHTML('beforeend', '<base target=_blank>')",
+    ] {
+      await pressTurn(
+        """
+        const form = document.forms[0].cloneNode(true)
+        document.body.append(form)
+        \(setup)
+        form.querySelector('button').click()
+        form.remove()
+        """)
+      precondition(!gate.takePress() && reports.isEmpty, "ineligible form: \(setup), \(reports)")
+    }
   }
 }
