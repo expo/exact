@@ -497,6 +497,7 @@ class SceneState : SlotOwner() {
         if (stateChanged != null && stateChanged.isNotEmpty()) stateChanged.clear()
         axTopologyChanged = !trackAx || whole || removedCount != 0 || !rootsUnchanged
 
+        if (TRACK_OVERFLOW) beginReadingRows(whole && generation == previousGeneration)
         val savedMounts = if (whole && generation == previousGeneration) {
             survivingMounts(removedIds, renewedIds)
         } else null
@@ -676,9 +677,16 @@ class SceneState : SlotOwner() {
                 }
                 node.parentId = buf.int
                 node.x = buf.float
-                node.y = buf.float
-                node.width = buf.float
-                node.height = buf.float
+                val y = buf.float
+                val width = buf.float
+                val height = buf.float
+                if (TRACK_OVERFLOW && !isNew && generation == previousGeneration && oldGen == nextGeneration &&
+                    (oldY != y || oldW != width || oldH != height)) {
+                    rememberReadingRow(node, width)
+                }
+                node.y = y
+                node.width = width
+                node.height = height
                 node.scrollFlags = buf.get()
                 val geometry = node.scrollFlags.toInt()
                 node.inert = geometry and 1 != 0
@@ -1101,6 +1109,10 @@ class SceneState : SlotOwner() {
         if (MOTION_TRANSACTION) readStill(buf)
         val commands = if (LIST_REVEALS || FIELD_COMMANDS) readSceneCommands(buf) else null
         if (LIST_PLACEMENT) placements.read(this, buf, renewedIds)
+        if (TRACK_OVERFLOW && restoreReadingRows()) {
+            if (trackAx) axTopologyChanged = true
+            nvLayoutTouched = true
+        }
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             nativeViewTailHook?.invoke(buf, whole)
             if (trackNativeViews) {

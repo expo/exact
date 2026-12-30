@@ -4,6 +4,8 @@ internal const val TRACK_OVERFLOW = true
 
 // Track overflow on geometry changes so painting and hit testing need no tree walk on scroll.
 internal class SceneOverflowIndex {
+    var moving: ((SceneNode) -> Boolean)? = null
+    var reading: HashMap<Int, ReadingRow?>? = null
     private var overflowingNodes: HashSet<Int>? = null
     private var overflowAncestors: HashSet<Int>? = null
     private var ancestorsDirty: Boolean = false
@@ -146,3 +148,72 @@ internal fun sceneOverflowFinishDelta(
 
 internal fun sceneOverflowIsAncestor(scene: SceneState, id: Int): Boolean =
     ensureOverflowIndex(scene).isOverflowAncestor(scene, id)
+
+internal class ReadingRow(port: SceneNode, row: SceneNode) {
+    val owner = ScrollOwner(port)
+    val width = port.width
+    val id = row.id
+    val token = row.inputIdentity()
+    val offset = port.scrollY - row.y
+}
+
+internal fun SceneState.trackScrollMotion(moving: (SceneNode) -> Boolean) {
+    ensureOverflowIndex(this).moving = moving
+}
+
+internal fun SceneState.beginReadingRows(whole: Boolean) {
+    val index = overflowState as? SceneOverflowIndex ?: return
+    index.reading?.clear()
+    if (whole) for (id in scrollableIds) nodes[id]?.let { index.remember(this, it) }
+}
+
+// Either the list or its rows can arrive first in a partial publication.
+internal fun SceneState.rememberReadingRow(node: SceneNode, width: Float) {
+    if (scrollableIds.isEmpty()) return
+    val index = overflowState as? SceneOverflowIndex ?: return
+    if (node.isScrollable && node.width != width) index.remember(this, node)
+    val parent = nodeById(node.parentId) ?: return
+    if (parent.isScrollable && parent.lastApplyStamp != applyStamp) {
+        index.remember(this, parent)
+    }
+}
+
+private fun SceneState.plainList(node: SceneNode) =
+    node.kind == KIND_SCROLL && node.isScrollable && !node.reportsScrollX && node.width > 0f && node.height > 0f &&
+        !(SCROLL_ZOOM && node.zooms) && !(LIST_PLACEMENT && placements.owns(node)) &&
+        !(SCROLL_SNAP && node.scrollFlags.toInt() and 32 != 0)
+
+private fun SceneOverflowIndex.remember(scene: SceneState, port: SceneNode) {
+    if (port.scrollY <= 0f || !scene.plainList(port) || reading?.containsKey(port.id) == true) return
+    val saved = reading ?: HashMap<Int, ReadingRow?>().also { reading = it }
+    saved[port.id] = null
+    if (moving?.invoke(port) == true) return
+    var first: SceneNode? = null
+    for (id in port.children) {
+        val row = scene.nodeById(id) ?: continue
+        if (row.height <= 0f || row.width <= 0f || row.y + row.height <= port.scrollY ||
+            row.y >= port.scrollY + port.height) continue
+        if (first == null || row.y < first.y) first = row
+    }
+    if (first != null) saved[port.id] = ReadingRow(port, first)
+}
+
+internal fun SceneState.restoreReadingRows(): Boolean {
+    val saved = (overflowState as? SceneOverflowIndex)?.reading ?: return false
+    var moved = false
+    for ((id, anchor) in saved) {
+        val port = nodes[id] ?: continue
+        if (anchor == null || port.width == anchor.width || !anchor.owner.matches(port) ||
+            !plainList(port) || wroteScroll(id, false)) continue
+        val row = nodes[anchor.id] ?: continue
+        if (row.inputToken !== anchor.token || row.parentId != id || row.height <= 0f || row.width <= 0f) continue
+        val offset = minOf(anchor.offset, (row.height - 1f).coerceAtLeast(0f))
+        val y = (row.y + offset).coerceIn(0f, port.maxScrollY)
+        if (y == port.scrollY) continue
+        port.scrollY = y
+        oweScrollReport(port)
+        moved = true
+    }
+    saved.clear()
+    return moved
+}

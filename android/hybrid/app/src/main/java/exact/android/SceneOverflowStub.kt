@@ -35,3 +35,8 @@ internal inline fun sceneOverflowIsAncestor(
     scene: SceneState,
     id: Int,
 ): Boolean = false
+
+internal fun SceneState.trackScrollMotion(moving: (SceneNode) -> Boolean) {}
+internal fun SceneState.beginReadingRows(whole: Boolean) {}
+internal fun SceneState.rememberReadingRow(node: SceneNode, width: Float) {}
+internal fun SceneState.restoreReadingRows() = false

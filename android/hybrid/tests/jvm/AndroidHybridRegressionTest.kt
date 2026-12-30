@@ -180,6 +180,7 @@ object AndroidHybridRegressionTest {
         testRunColourDropsTheParagraphLayout()
         testDrawPaintsStayBounded()
         testWholeDeltaPreservesScrollAcrossSameGenAndDropsOnRenewal()
+        testReadingRowAfterResize()
         testKeptSnapshotReplacement()
         testRootSettingsEntry()
         testNativeViewAndVideoGeometryProjectionParity()

@@ -237,3 +237,62 @@ internal fun testWholeDeltaPreservesScrollAcrossSameGenAndDropsOnRenewal() {
     val nextGen = scene.nodes[7]!!
     requireHybridEquals(0f, nextGen.scrollY, "generation bump drops saved scrollY")
 }
+
+internal fun testReadingRowAfterResize() {
+    val scene = SceneState()
+    val rows = 64
+    fun layout(width: Float, whole: Boolean = false, top: Float? = null): ByteArray {
+        val height = if (width == 320f) 20f else 40f
+        val buf = ByteBuffer.allocate(8192).order(ByteOrder.LITTLE_ENDIAN)
+        buf.putLong(scene.revision + 1).putInt(1).put(if (whole) 1 else 0)
+        buf.putInt(1).putInt(1).putInt(0).putInt(0).putInt(rows + 1)
+        fun port() {
+            buf.putInt(1).put((MASK_GEOM or MASK_CHILDREN or MASK_SCROLL).toByte())
+            buf.putInt(1).put(KIND_SCROLL.toByte()).put(ROLE_LIST.toByte()).putInt(FLAG_SCROLLS).putInt(0)
+            buf.putFloat(0f).putFloat(0f).putFloat(width).putFloat(200f)
+            buf.put(if (top == null) 0 else 8)
+            if (top != null) buf.putFloat(top)
+            buf.putFloat(width).putFloat(rows * height).putFloat(0f).putFloat(0f)
+            buf.putInt(rows)
+            repeat(rows) { buf.putInt(it + 2) }
+        }
+        // The narrower layout delivers rows first.
+        if (width == 320f) port()
+        repeat(rows) { index ->
+            val text = "Row $index has enough words to wrap".toByteArray()
+            buf.putInt(index + 2).put((MASK_GEOM or MASK_TEXT_STR).toByte())
+            buf.putInt(1).put(KIND_TEXT.toByte()).put(0).putInt(0).putInt(1)
+            buf.putFloat(0f).putFloat(index * height).putFloat(width).putFloat(height).put(0)
+            buf.putInt(text.size).put(text)
+        }
+        if (width != 320f) port()
+        repeat(4) { buf.putInt(0) }
+        return buf.bytes()
+    }
+
+    scene.applyDelta(layout(320f, whole = true))
+    scene.nodes.getValue(1).scrollY = scene.nodes.getValue(42).y + 7f
+    scene.applyDelta(layout(160f))
+    val offset = scene.nodes.getValue(1).scrollY
+    requireHybridEquals(1607f, offset, "expected row 40 at 7, saw row ${(offset / 40).toInt()} at ${offset % 40}")
+    check(scene.scrollRequests?.get(1)?.reportDue == true)
+    scene.applyDelta(layout(320f, whole = true))
+    requireHybridEquals(807f, scene.nodes.getValue(1).scrollY, "whole refresh restores the same row")
+
+    scene.trackScrollMotion { it.id == 1 }
+    scene.applyDelta(layout(160f))
+    requireHybridEquals(807f, scene.nodes.getValue(1).scrollY, "a drag or fling keeps its offset")
+    scene.trackScrollMotion { false }
+    scene.applyDelta(layout(320f, top = 123f))
+    requireHybridEquals(123f, scene.nodes.getValue(1).scrollY, "a new app position wins")
+    scene.applyDelta(layout(160f, top = 123f))
+    requireHybridEquals(243f, scene.nodes.getValue(1).scrollY, "an unchanged position lets row 6 move")
+    scene.nodes.getValue(1).scrollY = 271f
+    scene.applyDelta(layout(320f))
+    requireHybridEquals(139f, scene.nodes.getValue(1).scrollY, "a shorter row keeps its last point visible")
+    scene.applyDelta(layout(160f))
+    requireHybridEquals(259f, scene.nodes.getValue(1).scrollY, "rows can arrive before their list")
+    scene.nodes.getValue(1).scrollY = 0f
+    scene.applyDelta(layout(320f))
+    requireHybridEquals(0f, scene.nodes.getValue(1).scrollY, "the start stays at the start")
+}
