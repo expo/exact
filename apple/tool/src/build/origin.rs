@@ -1,5 +1,8 @@
 //! Apple build admission for a compiled collection envelope.
 
+#[path = "origin_records.rs"]
+mod origin_records;
+
 use super::{Failure, Result};
 use crate::selection::OriginArchive;
 use contract::{CompileError, CompiledCollection, PortCompiled, SourceMap};
@@ -400,8 +403,7 @@ impl HostCalls {
     /// Bind each entry of `prefix` to the name that the host calls.
     pub(super) fn bind(&self, prefix: &str, header: &mut String, registry: &mut String) {
         if self.records {
-            header.push_str(&format!("const uint8_t *{prefix}export_nav(void *, size_t *);\nbool {prefix}restore_nav(void *, const uint8_t *, size_t);\n"));
-            registry.push_str(&format!("let exact_session_export_nav = {prefix}export_nav\nlet exact_session_restore_nav = {prefix}restore_nav\n"));
+            origin_records::bind(prefix, header, registry);
         }
         if self.native {
             header.push_str(&format!("bool {prefix}native(void *, const ExactSceneTarget *, uint32_t, uint64_t, const uint8_t *, size_t);\nbool {prefix}native_decision(void *, ExactSceneNativeDecision *);\n"));

@@ -1218,3 +1218,26 @@ fn sheet_picker_respects_the_originating_action() -> Result<()> {
     assert_eq!(row["geometry"].as_array().unwrap().len(), 2, "{row}");
     Ok(())
 }
+
+#[path = "support/ui.rs"]
+mod ui;
+
+#[test]
+#[ignore = "edits a split detail and answers the native question on the simulator"]
+fn confirm_leave() -> Result<()> {
+    let source = root().join("apple/tool/tests/navigation/departure/app.contract");
+    let product = build::build_simulator_app("departure", &source)?;
+    for make_device in [Simulator::fresh_named, Simulator::pad] {
+        let mut device = make_device("f3-confirm-leave-native")?;
+        let result = device.install(&product).and_then(|_| {
+            ui::run_xctest(
+                &device,
+                "testDeparture",
+                include_str!("navigation/departure/Observe.swift"),
+            )
+        });
+        device.delete()?;
+        result?;
+    }
+    Ok(())
+}

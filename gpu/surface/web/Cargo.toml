@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 
+[features]
+editor = ["exact-gpu-surface/text-cursor"]
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 exact-gpu-device = { path = "../../device" }
 exact-gpu-surface = { path = ".." }
