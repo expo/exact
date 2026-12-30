@@ -2,7 +2,7 @@
 use exact_layout::*;
 use exact_text::{
     items::Items,
-    lines::{BalancePolicy, BalanceSearch, Preparation, Prepared, Settings},
+    lines::{BalancePolicy, BalanceSearch, BreakFilter, Preparation, Prepared, Settings},
 };
 use std::rc::Rc;
 use std::task::Poll;
@@ -88,6 +88,47 @@ fn balance_measures_cached_candidates_without_allocating_lines() {
         max_lines: 2,
     };
     assert_eq!(p.balanced(&mut shaper, policy), p.layout(&mut shaper, None));
+}
+
+#[test]
+fn intrinsic_widths_reuse_the_scan_without_allocating_each_word() {
+    let mut shaper = DeterministicShaper { em: 10. };
+    let mut p = Prepared::new(
+        &Items::plain("aa bbb"),
+        &[TextStyle::default()],
+        Settings {
+            indent: LayoutUnit::from_raw(3 * 64),
+            ..Default::default()
+        },
+        &mut shaper,
+    )
+    .unwrap();
+    for (filter, widths) in [
+        (BreakFilter::MinContent, &[23, 30][..]),
+        (BreakFilter::MaxContent, &[63][..]),
+    ] {
+        p.set_filter(filter);
+        let mut job = p.job();
+        for (i, &width) in widths.iter().enumerate() {
+            let (used, allocations, _, _) = measure(|| loop {
+                let mut budget = Budget::new(1);
+                if let Poll::Ready(value) =
+                    job.try_intrinsic_width(&p, shaper.capabilities(), &mut budget)
+                {
+                    break value;
+                }
+                assert_eq!(budget.spent, 1);
+            });
+            assert_eq!(used, Some(LayoutUnit::from_raw(width * 64)));
+            if i > 0 {
+                assert_eq!(allocations, 0);
+            }
+        }
+        assert_eq!(
+            job.next(&p, &mut shaper, None, &mut Budget::new(1)),
+            Poll::Ready(None)
+        );
+    }
 }
 
 #[test]

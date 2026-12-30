@@ -298,6 +298,7 @@ controls = [
     "semantics", "slider", "toggles", "file-picker", "display/focus-groups",
     "dep:tempfile", "dep:exact-schema", "dep:getrandom",
     "windows/Win32_Storage_FileSystem", "windows-sys/Win32_System_Registry",
+    "windows-sys/Win32_UI_Controls_Dialogs",
 ]
 toggles = ["display/toggles"]
 reorder-steps = ["display/reorder-steps"]

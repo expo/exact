@@ -2,6 +2,8 @@
 pub use super::core_archive::*;
 use super::*;
 
+const BUNDLED_PLAN: &str = include_str!("../../../swift/BundledPlan.swift");
+
 #[path = "watch_state.rs"]
 mod watch_state;
 #[path = "widgets/values.rs"]
@@ -684,9 +686,19 @@ impl Selected {
         }
     }
 
-    pub(super) fn select_plan_updates(&mut self, updates: bool, ibc: Option<&[u8]>) {
+    pub(super) fn select_plan_updates(
+        &mut self,
+        updates: bool,
+        ibc: Option<&[u8]>,
+        registry: &mut String,
+    ) {
         if let Some(links) = &mut self.links {
             select_code(links, updates, ibc);
+            if links.starts_with(exact_plan::code_links::header(true)) {
+                self.config.uikit.bundled_plan = true;
+                registry.push('\n');
+                registry.push_str(BUNDLED_PLAN);
+            }
         }
     }
 

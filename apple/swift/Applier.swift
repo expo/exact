@@ -1,9 +1,13 @@
 import CoreText
 import UIKit
 
+private func retainedPlan(_: some NSObject) -> Data? { nil }
+
 @inline(never)
 func loadBundledPlan() throws -> Data {
-  guard let url = Bundle.main.url(forResource: "hello", withExtension: "plan") else {
+  let bundle = Bundle.main
+  if let plan = retainedPlan(bundle) { return plan }
+  guard let url = bundle.url(forResource: "hello", withExtension: "plan") else {
     throw NSError(domain: "embed a compiled plan; rebuild the bundle", code: 1)
   }
   return try Data(contentsOf: url, options: .mappedIfSafe)

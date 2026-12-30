@@ -200,12 +200,15 @@ fn blend(pixel: &mut u32, rgba: u32) {
         0 => return,
         255 => opaque(rgba),
         alpha => {
-            let channel = |shift: u32| {
-                let (over, under) = (rgba >> (shift + 8) & 0xff, *pixel >> shift & 0xff);
-                ((over * alpha + under * (255 - alpha) + 127) / 255) << shift
+            // Blend two channels in separate 16-bit lanes. Rounded division
+            // by 255 adds the high byte after biasing. Even 255² + 128 + 254 fits.
+            let pair = |over: u32, under: u32| {
+                let mask = 0x00ff_00ff;
+                let sum = (over & mask) * alpha + (under & mask) * (255 - alpha) + 0x0080_0080;
+                ((sum + ((sum >> 8) & mask)) >> 8) & mask
             };
-            let coverage = alpha + ((*pixel >> 24) * (255 - alpha) + 127) / 255;
-            coverage << 24 | channel(16) | channel(8) | channel(0)
+            let over = opaque(rgba);
+            pair(over, *pixel) | pair(over >> 8, *pixel >> 8) << 8
         }
     };
 }

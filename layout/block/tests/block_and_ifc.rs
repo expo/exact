@@ -1382,6 +1382,30 @@ fn float_run_intrinsic_max_content_matches_chrome_across_all_child_classes() {
             }
         );
     }
+    // Text without a box of its own still shares its line with the floats before it.
+    {
+        let mut t = SimpleTree::default();
+        let root = t.insert(None, block());
+        t.set_text_style(root, font10.clone());
+        t.insert(Some(root), float(50., 20., FloatSide::Left));
+        t.insert(Some(root), float(30., 20., FloatSide::Right));
+        let text = t.insert(
+            Some(root),
+            BoxStyle {
+                display: Display::Contents,
+                ..Default::default()
+            },
+        );
+        t.set_text_style(text, font10.clone());
+        t.set_text(text, "xxxx".into());
+        assert_eq!(
+            ask_em10(&t, root),
+            MinMaxSizes {
+                min_content: px(50),
+                max_content: px(120),
+            }
+        );
+    }
     {
         let mut t = SimpleTree::default();
         let root = t.insert(None, block());

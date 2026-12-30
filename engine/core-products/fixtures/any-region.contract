@@ -1,0 +1,9 @@
+component App:
+  state c = "green"
+  action change(next: string):
+    c = next
+  view:
+    column:
+      text "outside" color=c
+      if c != "":
+        text "inside"

@@ -28,7 +28,7 @@ component Editor:
   view:
     scroll height="100%":
       column gap=12 padding=16:
-        reading-editor(id="sentence", document=doc, changed=edit, width="100%", returnKey="next", submitted=advance, editReadingTitle="Edit Reading", editReading=ask)
+        reading-editor(id="sentence", document=doc, changed=edit, width="100%", returnKey="next", submitted=advance, lang="ja", font-family="Hiragino Sans", font-size="-exact-scaled(23px, -exact-body)", editReadingTitle="Edit Reading", editReading=ask)
         if prompt != none:
           input bind=draft aria-label="Reading" submit=correct
         input id="meaning" bind=meaning placeholder="Meaning" aria-label="Meaning"

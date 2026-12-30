@@ -610,7 +610,18 @@ impl Program {
         let links = if audio {
             Links {
                 native: Some(if video {
-                    &const { media_tables::<C>(NativeTables::DESKTOP_VIDEO) }
+                    &const {
+                        let tables = NativeTables::DESKTOP_VIDEO;
+                        #[cfg(feature = "artwork")]
+                        let tables = if C::DATA {
+                            *exact_core_link::dynamic_desktop(StyleColumn::Neutral)
+                                .native
+                                .unwrap()
+                        } else {
+                            tables
+                        };
+                        media_tables::<C>(tables.with_video_parts())
+                    }
                 } else {
                     &const { media_tables::<C>(NativeTables::DESKTOP_AUDIO) }
                 }),
@@ -650,6 +661,12 @@ impl Program {
                 #[cfg(not(feature = "controls"))]
                 Some(Control) if exact_core_plan::file_input(&plan, &node) => {
                     return Err("Enable the controls feature for input type=file on Windows".into());
+                }
+                Some(TextInput) if exact_core_plan::color_input(&plan, &node) => {
+                    #[cfg(not(feature = "controls"))]
+                    return Err(
+                        "Enable the controls feature for input type=color on Windows".into(),
+                    );
                 }
                 Some(View | Text | List | Pressable | Control) => (),
                 #[cfg(feature = "surfaces")]

@@ -186,6 +186,7 @@ These are the system interface's own rules, from its guide to writing an app (`d
     at the row centre with a 128-bit integer square root. Count odd
     half-pixel distances up to that reach. A small clip on a large box
     then costs bounded work per visible row and the products fit.
+  - Blend two channels at a time in separate 16-bit lanes. For each channel the result must equal `round((source × alpha + destination × (255 − alpha)) / 255)`. Use 255 as the source value for the coverage channel.
   - For opaque fills with four equal corners under a rectangular clip, fit the radii once. Each row has equal insets on both sides. Write the intersection of that span and the visible rectangle. The filled pixels must match those selected by inversion, including a clipped or oversized corner.
   - A presenter can collect opaque fills with equal circular corners under rectangular clips. Keep the fitted radius, unclipped box and visible edges in paint order. Cap the list at 65,536 and the longest box edge at 16,384 pixels so doubled distances fit the shader's integer arithmetic. At the first unsupported draw or exceeded bound, replay the prefix into the frame and finish there in the same walk. Input and scroll records are collected on either path.
   - With `smooth-pictures`, blend the rim of an unbordered circular picture

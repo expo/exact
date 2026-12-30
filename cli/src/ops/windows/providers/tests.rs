@@ -306,6 +306,58 @@ component App:
 }
 
 #[test]
+fn an_app_with_pictures_on_the_clipboard_plays_no_video() {
+    let modules = contract::root::checkout().join("modules/packages/clipboard/tests");
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("assets")).unwrap();
+    fs::copy(
+        modules.join("image/assets/badge.png"),
+        root.join("assets/badge.png"),
+    )
+    .unwrap();
+    fs::write(root.join("assets/clip.mp4"), b"clip").unwrap();
+    for (fixture, names, answer, call) in [
+        (
+            "image",
+            "writeImage",
+            "unit parallel",
+            "writeImage(source=\"assets/badge.png\")",
+        ),
+        (
+            "paste-picture",
+            "readImage, ClipboardImage",
+            "ClipboardImage",
+            "readImage()",
+        ),
+    ] {
+        fs::copy(
+            modules.join(fixture).join("app.json"),
+            root.join("app.json"),
+        )
+        .unwrap();
+        let page = format!(
+            r#"use {names} from "@exact/clipboard"
+component App:
+  mutation answer as shape {answer}
+  action run:
+    send answer = {call}
+  view:
+    column:
+      video "assets/clip.mp4"
+      button "Run" press=run
+"#
+        );
+        fs::write(root.join("app.contract"), page).unwrap();
+        let error = super::super::compile(root, false).err().unwrap();
+        assert!(
+            error.contains("without `readImage` or `writeImage`"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 #[ignore = "builds generated Windows programs with Cargo"]
 fn generated_clipboard_programs_compile_with_and_without_a_surface() {
     let source = contract::root::checkout();
@@ -953,4 +1005,14 @@ fn pixels_need_the_modules_clipboard_grant() {
         assert_eq!(manifest.contains("clipboard-rgba"), granted);
         assert!(!manifest.contains("clipboard-image"));
     }
+}
+
+#[test]
+fn seeded_only_a_program_that_runs_typescript_needs_clang() {
+    use super::api::Runner;
+    // The video program has the engine of app.ts in every app.
+    assert!(super::needs_clang(Runner::Video, false));
+    assert!(super::needs_clang(Runner::Sockets, true));
+    assert!(!super::needs_clang(Runner::Sockets, false));
+    assert!(!super::needs_clang(Runner::Standard, false));
 }
