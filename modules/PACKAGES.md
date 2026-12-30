@@ -4512,8 +4512,9 @@ from `a.zip` and ignores their late replies.
   height, add `loading="lazy"` to an `<img>` further down to ask for it when
   the person scrolls near it.
 - A PNG, JPEG, WebP or GIF embedded as a `data:` address also shows, without
-  a call to the provider. Save an SVG picture as a PNG, because the reader
-  does not accept SVG from the provider.
+  a call to the provider.
+- An SVG shows neither from the provider nor from a `data:` address. Save it
+  as a PNG.
 
 Android, Linux, Windows and the web refuse `fetch=` on an `iframe`. In an
 app that also runs there, put this `iframe` under
