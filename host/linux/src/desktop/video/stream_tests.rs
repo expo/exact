@@ -3,7 +3,7 @@
 use super::{
     player::{Player, Said},
     stream::{best, Room},
-    tests::{part, NUMBERS},
+    tests::{number, part, NUMBERS},
 };
 use exact_core_engine::VideoFacts;
 use exact_plan::EventKind::{self, *};
@@ -40,7 +40,8 @@ impl Server {
     /// Serves streams of `segments` segments. Below `/slow`, the large ones come slower than they
     /// play. Below `/late`, the fourth one comes after the others have played. Below
     /// `/second`, a player gets segments only once it has asked for the master twice. Below `/turned`, the
-    /// large rendition is listed first.
+    /// large rendition is listed first. Below `/broken`, the fourth segment and the ones after it are missing.
+    /// Below `/long`, the master is over 128 KiB.
     fn open(segments: usize) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
@@ -93,7 +94,11 @@ fn answer(socket: TcpStream, segments: usize, log: &Mutex<Vec<String>>, files: &
             true => [LARGE, SMALL],
             false => [SMALL, LARGE],
         };
-        let master = format!("#EXTM3U\n{}", order.concat());
+        let comment = match path.starts_with("/long/") {
+            true => format!("# {}\n", "-".repeat(128 << 10)),
+            false => String::new(),
+        };
+        let master = format!("#EXTM3U\n{}{comment}", order.concat());
         ("application/vnd.apple.mpegurl", master.into_bytes())
     } else if file.ends_with(".m3u8") {
         let mut list = String::from("#EXTM3U\n#EXT-X-TARGETDURATION:2\n");
@@ -102,12 +107,22 @@ fn answer(socket: TcpStream, segments: usize, log: &Mutex<Vec<String>>, files: &
         }
         list += "#EXT-X-ENDLIST\n";
         ("application/vnd.apple.mpegurl", list.into_bytes())
-    } else if file.ends_with(".ts") && (masters > 1 || !path.starts_with("/second/")) {
+    } else if file.ends_with(".ts")
+        && (masters > 1 || !path.starts_with("/second/"))
+        && !(path.starts_with("/broken/")
+            && ["-0.ts", "-1.ts", "-2.ts"]
+                .iter()
+                .all(|n| !file.ends_with(n)))
+    {
         let file = &files[usize::from(height == "1080")];
         ("video/mp2t", file.clone())
     } else if file == "numbers.mp4" {
         ("video/mp4", std::fs::read(NUMBERS).unwrap())
     } else {
+        if path.starts_with("/broken/") {
+            // The player asks four times, and has to play before it gives up.
+            std::thread::sleep(Duration::from_secs(1));
+        }
         let _ = write!(
             &socket,
             "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -150,6 +165,8 @@ struct Stream {
     events: Vec<(EventKind, Option<f64>)>,
     /// The sizes of the pictures, without repeats.
     sizes: Vec<(i32, i32)>,
+    /// The numbers of the pictures, if the file is `numbers.mp4`.
+    numbers: Vec<i32>,
 }
 
 impl Stream {
@@ -162,6 +179,7 @@ impl Stream {
             said,
             events: Vec::new(),
             sizes: Vec::new(),
+            numbers: Vec::new(),
         }
     }
 
@@ -172,6 +190,7 @@ impl Stream {
             match self.said.recv_timeout(left) {
                 Ok(Said::Event(kind, time)) => self.events.push((kind, time)),
                 Ok(Said::Picture(picture)) => {
+                    self.numbers.push(number(&picture));
                     if self.sizes.last() != Some(&picture.size) {
                         self.sizes.push(picture.size);
                     }
@@ -206,6 +225,8 @@ fn seeded_a_stream_starts_at_the_sharpest_rendition_that_fits() {
             ("turned", Some((200, 100)), 360),
             // A box without a size makes no choice.
             ("turned", Some((0, 0)), 1080),
+            // A master over the limit keeps the ordinary start.
+            ("long", full, 360),
         ] {
             all.spawn(move || {
                 let server = Server::open(2);
@@ -281,6 +302,8 @@ fn seeded_a_stream_repeats_a_part_and_goes_to_the_next() {
     };
     stream.until("third round", |s| rounds(s) > 1);
     assert_eq!(stream.heard(Ended), 0);
+    // Each round loads its part again.
+    assert!(stream.heard(Playing) > 1, "{:?}", stream.events);
     stream.player.follow(part(3., 3.5));
     stream.until("end", |s| s.heard(Ended) > 1);
     let last = stream.events.iter().rfind(|event| event.0 == Timeupdate);
@@ -297,15 +320,44 @@ fn seeded_a_stream_that_the_server_lacks_fails_once() {
 }
 
 #[test]
-fn seeded_a_file_from_the_web_plays_a_part_that_comes_while_it_opens() {
+fn seeded_a_stream_that_fails_while_it_plays_stops_and_says_so_once() {
+    let server = Server::open(6);
+    let master = format!("{}/broken/master.m3u8", server.address);
+    let mut stream = Stream::open(master, None, part(WHOLE[0], WHOLE[1]));
+    stream.until("error", |s| s.heard(Error) > 0);
+    // Whatever else the failed pipeline has reported is heard by now.
+    std::thread::sleep(Duration::from_secs(2));
+    while let Ok(said) = stream.said.try_recv() {
+        if let Said::Event(kind, time) = said {
+            stream.events.push((kind, time));
+        }
+    }
+    assert_eq!(stream.story(), [Play, Playing, Error]);
+}
+
+#[test]
+fn seeded_a_file_from_the_web_shows_only_what_the_app_asks_for_while_it_opens() {
     let server = Server::open(1);
     let file = format!("{}/numbers.mp4", server.address);
-    let mut stream = Stream::open(file, None, part(WHOLE[0], WHOLE[1]));
-    stream.player.follow(part(1., 2.));
-    stream.until("end", |s| s.heard(Ended) > 0);
-    assert_eq!(stream.story(), [Play, Playing, Pause, Ended]);
-    let mut times = stream.events.iter().filter(|event| event.0 == Timeupdate);
-    assert!(times.all(|event| (1.0..=2.).contains(&event.1.unwrap())));
+    for moves in [false, true] {
+        let mut stream = Stream::open(file.clone(), None, part(WHOLE[0], WHOLE[1]));
+        let first = match moves {
+            true => {
+                stream.player.seek(3.);
+                3
+            }
+            false => {
+                stream.player.follow(part(1., 2.));
+                1
+            }
+        };
+        stream.until("end", |s| s.heard(Ended) > 0);
+        assert_eq!(stream.story(), [Play, Playing, Pause, Ended]);
+        assert_eq!(stream.numbers[0], first * 30, "{:?}", stream.numbers);
+        let mut times = stream.events.iter().filter(|event| event.0 == Timeupdate);
+        let end = f64::from(first) + 1.;
+        assert!(times.all(|event| (f64::from(first)..=end).contains(&event.1.unwrap())));
+    }
 }
 
 #[test]

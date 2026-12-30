@@ -47,6 +47,8 @@ fn seeded_a_window_plays_a_stream_and_starts_it_sharp() {
     for view in [
         r#"video "https://example.com/a.mp4" width=20 height=20"#,
         r#"video "https://example.com/clip/master.m3u8" -exact-video-start="best" width=20 height=20"#,
+        r#"video "http://127.0.0.1:8080/master.m3u8" -exact-video-start="best" width=20 height=20"#,
+        r#"video "http://[::1]:8080/master.m3u8" -exact-video-start="best" width=20 height=20"#,
         r#"video "https://example.com/clip/Master.M3U8?key=1" -exact-video-start="best" startTime=from endTime=to loop=again width=20 height=20"#,
     ] {
         assert!(check(view).unwrap().is_empty(), "{view}");

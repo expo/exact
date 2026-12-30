@@ -122,7 +122,7 @@ component App:
 
 [Play video and audio](../../../@main/modules/BUILTINS.md#play-video-and-audio) explains the parts of a file. On Linux:
 
-- Write `src` as a literal or a choice of literals. Each is a file below `assets/` or an `https` address. `exact build linux` copies the files beside `app`, so keep them together.
+- Write `src` as a literal or a choice of literals. Each is a file below `assets/` or an `https` address. For tests, `http://127.0.0.1` and `http://[::1]` work too. `exact build linux` copies the files beside `app`, so keep them together.
 - `exact check linux` refuses an address from data, `controls`, `poster` and `playbackRate`. Put Play and Pause on buttons that change `paused`.
 - A video hears `play`, `playing`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. `fastSeek` and `currentTime` move it.
 - An app with a collection, an account, native modules, live activities, signed updates, server regions or a game plays no video.
@@ -152,7 +152,7 @@ component App:
     video "https://example.com/clip/master.m3u8" -exact-video-start="best" autoplay=true muted=true loop=true width=640 height=360 object-fit="contain"
 ```
 
-After the start, the player measures the connection and can switch to any rendition. If the data runs out, the picture stops until more has come, and `playing` runs again. A repeat or a new part of a web video loads that part first, so the picture can rest for a moment there.
+After the start, the player measures the connection and can switch to any rendition. If the data runs out, the picture stops until more has come, and `playing` runs again. A repeat or a new part of a web video loads that part first, so the picture can rest for a moment there and `playing` runs each time.
 
 The `.deb` of such an app also installs `gstreamer1.0-plugins-bad`, which reads the segments of most streams. To run the app in another way, install that package too.
 

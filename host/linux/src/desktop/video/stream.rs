@@ -10,6 +10,9 @@ pub(in crate::desktop) struct Room {
     pub cover: bool,
 }
 
+/// The longest master playlist that the host reads. A longer one keeps the ordinary start.
+const LIMIT: usize = 128 << 10;
+
 /// Starts the streams of `pipe` at the sharpest rendition that fits `room`. The demuxer has the
 /// master playlist before it chooses, so the host reads it there and asks the server for nothing.
 pub(super) fn start_best(pipe: &gst::Element, room: Room) {
@@ -28,6 +31,9 @@ pub(super) fn start_best(pipe: &gst::Element, room: Room) {
         pad.add_probe(kinds, move |_, info| {
             let mut master = master.lock().unwrap();
             if let Some(bytes) = info.buffer().and_then(|b| b.map_readable().ok()) {
+                if master.len() + bytes.len() > LIMIT {
+                    return gst::PadProbeReturn::Remove;
+                }
                 master.extend_from_slice(&bytes);
             }
             let ends = info

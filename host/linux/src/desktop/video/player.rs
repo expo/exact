@@ -101,7 +101,9 @@ impl Player {
                         let Some(mut next) = open(run.facts.clone()) else {
                             return;
                         };
-                        next.early = run.early;
+                        if let Some(second) = run.early {
+                            next.hear(Turn::Seek(second));
+                        }
                         run = next;
                     }
                     Ok(turn) => run.hear(turn),
@@ -327,7 +329,10 @@ impl Run {
     fn hear(&mut self, turn: Turn) {
         match turn {
             Turn::Facts(facts) => self.follow(facts),
-            Turn::Seek(second) if self.length.is_none() => self.early = Some(second),
+            Turn::Seek(second) if self.length.is_none() => {
+                self.early = Some(second);
+                self.skip();
+            }
             Turn::Seek(second) => self.go(second),
             Turn::Arrived(at) if Some(at) == self.seek => {
                 self.arrived = true;
@@ -353,6 +358,11 @@ impl Run {
             Turn::Bus(_) => {}
             Turn::End => {}
         }
+    }
+
+    /// Keeps the first segment back, because the app wants another part while the video opens.
+    fn skip(&self) {
+        *self.gate.lock().unwrap() = Gate::default();
     }
 
     /// Whether the demuxer has failed before anything has played.
@@ -382,11 +392,9 @@ impl Run {
                 self.span = Span::of(self.facts.part, length);
                 let time = self.early.take().or(self.facts.time);
                 let first = self.gate.lock().unwrap().open[0];
-                match (first, time) {
-                    (Some(first), None) if self.facts.part == WHOLE => {
-                        (self.seek, self.arrived) = (Some(first), true);
-                    }
-                    _ => self.jump(self.within(time.unwrap_or(self.span.start))),
+                match first {
+                    Some(first) => (self.seek, self.arrived) = (Some(first), true),
+                    None => self.jump(self.within(time.unwrap_or(self.span.start))),
                 }
                 if !self.facts.paused {
                     self.play();
@@ -479,7 +487,12 @@ impl Run {
         if old.volume != self.facts.volume {
             self.pipe.set_property("volume", self.facts.volume);
         }
-        let Some(length) = self.length else { return };
+        let Some(length) = self.length else {
+            if self.facts.part != WHOLE || self.facts.time.is_some() {
+                self.skip();
+            }
+            return;
+        };
         let asked = Span::of(self.facts.part, length);
         let time = self.facts.time.filter(|_| old.time != self.facts.time);
         let mut starts = self.facts.repeats && !old.repeats && self.rests && !self.facts.paused;

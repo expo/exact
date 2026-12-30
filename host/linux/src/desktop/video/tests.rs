@@ -35,6 +35,16 @@ pub(super) fn part(start: f64, end: f64) -> VideoFacts {
     }
 }
 
+/// The number of a frame of `numbers.mp4`, counted from 0.
+pub(super) fn number(picture: &Picture) -> i32 {
+    let (w, h) = (picture.size.0 as usize, picture.size.1 as usize);
+    let bit = |i: usize| {
+        let x = (2 * i + 1) * w / 16;
+        i32::from(picture.rgbx[h / 2 * picture.stride + x * 4] > 127)
+    };
+    (0..8).fold(0, |all, i| all * 2 + bit(i)) - 1
+}
+
 struct Window {
     player: Player,
     said: Receiver<(Instant, Said)>,
@@ -87,12 +97,7 @@ impl Window {
         match said {
             Said::Event(kind, time) => self.events.push((kind, time)),
             Said::Picture(picture) => {
-                let (w, h) = (picture.size.0 as usize, picture.size.1 as usize);
-                let bit = |i: usize| {
-                    let x = (2 * i + 1) * w / 16;
-                    i32::from(picture.rgbx[h / 2 * picture.stride + x * 4] > 127)
-                };
-                let number = (0..8).fold(0, |all, i| all * 2 + bit(i)) - 1;
+                let number = number(&picture);
                 // A move shows its first picture before the clock runs, and again when it does.
                 if self.frames.last().is_none_or(|last| last.1 != number) {
                     self.frames.push((at, number));
