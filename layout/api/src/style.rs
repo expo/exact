@@ -1039,6 +1039,10 @@ pub trait LayoutTree {
     fn style_epoch(&self, node: NodeKey) -> Epoch {
         self.epoch(node)
     }
+    /// The epoch of the boxes that this turn has changed, if the store changes.
+    fn turn_epoch(&self) -> Option<Epoch> {
+        None
+    }
     /// Generation bumped on any style, structure, text, or leaf-contract change, but for one
     /// of a size from some pixels to others: an answer cached for it must not read how many.
     /// Returns `None` when the tree does not track a subtree-validity generation.

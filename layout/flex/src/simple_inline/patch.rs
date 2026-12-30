@@ -11,7 +11,7 @@ use exact_layout::*;
 /// The item's layout in `child_space` from its container's previous layout or the cache.
 /// Without one, its layout in that previous layout.
 #[inline(never)]
-fn earlier_layout(
+pub(super) fn earlier_layout(
     it: &mut SimpleItem,
     info: &NodeInfo<'_>,
     idx: usize,
@@ -35,6 +35,23 @@ fn earlier_layout(
     it.set_given(child_space);
     it.obs_serial = 0;
     Ok(found)
+}
+
+/// Whether the item took the whole `room` of its row in the previous layout. After an edit in it, it
+/// most likely shrinks again, and a layout at the width of its content would be for nothing. In a
+/// resize, or after an edit beside it, that layout still stands.
+pub(super) fn filled_its_row(
+    it: &SimpleItem,
+    idx: usize,
+    prev: Option<FragmentId>,
+    room: Option<U>,
+    arena: &FragmentArena,
+) -> bool {
+    let earlier = prev.and_then(|prev| arena.prev_child_at(prev, idx, it.node));
+    earlier.zip(room).is_some_and(|((id, _), room)| {
+        let width = arena.with(id, |f| f.size.width);
+        i64::from(width.raw()) + it.margin_sum(0) >= i64::from(room.raw())
+    })
 }
 
 /// Resolve a nested container flex item: try `prev` verbatim reuse, then `TX` cache lookup,
@@ -301,9 +318,18 @@ fn padding_box_edges(pad: [U; 4], border: LayoutSides) -> [U; 2] {
     ]
 }
 
+/// Whether an item stands where the flow puts it.
+fn stands_in_flow(cs: &BoxStyle) -> bool {
+    match cs.position {
+        Position::Static => true,
+        Position::Relative => cs.inset == [LengthValue::Auto; 4],
+        _ => false,
+    }
+}
+
 /// Whether an edited item is a container in the flow of its line that a patch lays out again.
 fn patchable(cs: &BoxStyle, info: &NodeInfo<'_>) -> bool {
-    cs.position == Position::Static
+    stands_in_flow(cs)
         && cs.order == 0
         && cs.float == FloatSide::None
         && cs.writing == Writing::default()
@@ -781,7 +807,7 @@ impl<'a> FlexPatch<'a, '_> {
         let top = |j: usize| {
             let jst = tree.style(kids[j]);
             if jst.needs_general_sizing()
-                || jst.position != Position::Static
+                || !stands_in_flow(jst)
                 || jst.margin.contains(&LengthValue::Auto)
                 || !matches!(
                     jst.align_self,

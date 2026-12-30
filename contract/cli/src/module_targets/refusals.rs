@@ -66,10 +66,13 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot choose a folder in a file input. On Android, replace `webkitdirectory` with `multiple` so that a person can choose the files",
     },
     AppleOnly {
-        hosts: APPLE_WEB_LINUX,
+        hosts: (
+            &["ios", "macos", "web", "linux", "android"],
+            "an iOS, macOS, Linux, Android or web",
+        ),
         used: exact_core_plan::computed_accept,
         site: |sites| sites.computed_accept,
-        message: "cannot read a computed `accept` in a file input. On Android, write one list, or put a file input with its own list in each branch of an `if`",
+        message: "cannot read a computed `accept` in a file input. Remove the file input",
     },
     AppleOnly {
         hosts: APPLE,
@@ -436,7 +439,7 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     if package != CLIPBOARD {
         return None;
     }
-    if operation == local::clipboard::READ_IMAGE && matches!(target, "android" | "windows") {
+    if operation == local::clipboard::READ_IMAGE && target == "windows" {
         return Some(local::clipboard_image_refusal(target));
     }
     if operation == local::clipboard::WRITE_ITEMS && !matches!(target, "ios" | "macos") {

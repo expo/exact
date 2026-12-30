@@ -2,19 +2,19 @@
 //! The field's text is the source, so every offset is a UTF-16 offset in both.
 
 use exact_markdown::{
-    style, wire, BlockMove, Edit, ParagraphKind, Range, BOLD, CODE, ITALIC, LINK, MARKER, STRIKE,
+    style, wire, BlockMove, Edit, ParagraphKind, Range, Replacement, BOLD, CODE, ITALIC, LINK,
+    MARKER, STRIKE,
 };
 
 /// The bits after those of an inline span: a quoted paragraph, then the level of a heading.
 const QUOTE: u32 = 128;
 const HEADING_SHIFT: u32 = 8;
 
-/// A start, an end and a look for each styled range. The syntax stays visible.
-pub fn rows(source: &[u16]) -> Vec<i32> {
+/// A start, an end and a look for each styled range. Negative looks replace source text (MarkdownField.kt).
+pub fn rows(source: &[u16], reveal: Option<Range>) -> Vec<i32> {
     // Half a surrogate pair becomes another character of one unit, which keeps the offsets.
     let text = String::from_utf16_lossy(source);
-    let whole = Range::new(0, source.len() as u32);
-    let styled = style(&text, Some(whole));
+    let styled = style(&text, reveal);
     let mut rows = Vec::new();
     let mut row = |start: u32, end: u32, look: u32| {
         if look != 0 && start < end {
@@ -34,14 +34,58 @@ pub fn rows(source: &[u16]) -> Vec<i32> {
         }
     }
     // A quote is dim as a whole, so its markers need no look of their own.
-    let mut quotes = styled.paragraphs.iter().filter(|p| p.quote > 0).peekable();
+    let quote_lookup = || {
+        let mut quotes = styled.paragraphs.iter().filter(|p| p.quote > 0).peekable();
+        move |start| {
+            while quotes.next_if(|p| p.range.end <= start).is_some() {}
+            quotes.peek().is_some_and(|p| p.range.start <= start)
+        }
+    };
+    let mut quoted = quote_lookup();
     for span in &styled.spans {
         let Range { start, end } = span.range;
-        while quotes.next_if(|p| p.range.end <= start).is_some() {}
-        let quoted = quotes.peek().is_some_and(|p| p.range.start <= start);
-        let marker = if quoted { 0 } else { MARKER };
+        let marker = if quoted(start) { 0 } else { MARKER };
         let drawn = BOLD | ITALIC | CODE | STRIKE | LINK | marker;
         row(start, end, (span.style & drawn).into());
+    }
+    let mut quoted = quote_lookup();
+    for replacement in styled.replaced {
+        let Range { start, end } = replacement.range;
+        let look = match replacement.with {
+            Replacement::Bullet => -2,
+            Replacement::TaskBox(false) => -3,
+            Replacement::TaskBox(true) => -4,
+            Replacement::Rule => -6,
+            Replacement::Footnote(_) if quoted(start) => continue,
+            Replacement::Footnote(_) => i32::from(MARKER),
+        };
+        rows.extend([start as i32, end as i32, look]);
+    }
+    for range in styled.hidden {
+        // A closing angle bracket in an inline link is not a quote prefix.
+        let start = range.start as usize;
+        let quote = source[start] == u16::from(b'>')
+            && source[..start]
+                .iter()
+                .rev()
+                .take_while(|&&c| c != u16::from(b'\n'))
+                .all(|&c| c == u16::from(b' ') || c == u16::from(b'>'));
+        let end = range.end as usize;
+        let mut at = start;
+        // The styler joins adjacent hidden ranges, including inline marks after a quote.
+        if quote {
+            while at < end && source[at] == u16::from(b'>') {
+                let bar = at;
+                at += 1;
+                if at < end && source[at] == u16::from(b' ') {
+                    at += 1;
+                }
+                rows.extend([bar as i32, at as i32, -5]);
+            }
+        }
+        if at < end {
+            rows.extend([at as i32, end as i32, -1]);
+        }
     }
     rows
 }

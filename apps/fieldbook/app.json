@@ -23,6 +23,7 @@
         "dividers": ["sidebar-size", "list-size"],
         "documentField": "editor-body",
         "documentTitle": "editor-title",
+        "saveButton": "save-note",
         "unsavedIndicator": "unsaved-indicator",
         "rows": "notes-scroll"
       },

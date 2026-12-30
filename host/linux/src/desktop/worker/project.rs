@@ -210,6 +210,8 @@ pub(super) fn project<const MOTION: bool>(
     // A compiled list draws its rows' captions itself.
     let mut compiled = false;
     let blends = std::cell::Cell::new(false);
+    #[cfg(feature = "surfaces")]
+    let window = palette;
     let mut native = |node: u32, kind: Kind, mut rect: crate::Rect, palette: paint::Palette| {
         blends.set(false);
         if kind == Kind::Canvas && canvas == Some(rect) {
@@ -625,7 +627,7 @@ pub(super) fn project<const MOTION: bool>(
             #[cfg(feature = "surfaces")]
             Kind::Canvas if photo.is_none() => {
                 let holds = !item.children.is_empty();
-                drawn = surface::Packet::read(host.engine, item.node, [holds, clips]);
+                drawn = surface::Packet::read(host, window, item.node, [holds, clips]);
                 if drawn.is_none() {
                     unsupported = Some(kind);
                     return false;
@@ -651,6 +653,7 @@ pub(super) fn project<const MOTION: bool>(
                     extent.1,
                 );
                 compiled |= program.is_some();
+                let across = host.engine.reports_scroll_x(node);
                 port = Some(Port {
                     extent,
                     hide_bars: flags & flag::SCROLLBARHIDDEN != 0,
@@ -660,13 +663,13 @@ pub(super) fn project<const MOTION: bool>(
                     } else {
                         host.engine.scroll_quiet_interval(node)
                     },
-                    across: host.engine.reports_scroll_x(node),
+                    across,
                     joins_press: host.joins_press,
                     program,
                     rows: list.and_then(|_| {
                         reserve_list(&mut controls, item.children.len());
                         Some(Box::new(scroll::MountedRows {
-                            bounds: scroll::mounted_rows(scene, &item.children)?,
+                            bounds: scroll::mounted_rows(scene, &item.children, across)?,
                             shift: host.engine.display_list_shift(node)?,
                         }))
                     }),
@@ -814,9 +817,9 @@ pub(super) fn project<const MOTION: bool>(
             .map(|(r, _)| *r);
         // `visibility` comes from the element around it, also where the window puts a fixed box
         // elsewhere. In an app that nests nothing, the boxes hide with the widget that holds them.
-        let within = (MOTION && !root && nests).then(|| {
+        let within = (MOTION && nests).then(|| {
             let around = std::iter::successors(scene.parent(node), |&id| scene.parent(id));
-            let mut around = around.take_while(|&id| Some(id) != card && !companion.menu_root(id));
+            let mut around = around.take_while(|&id| Some(id) != card);
             let has = |id: &u32| {
                 let motion = companion.node(*id).and_then(|m| m.motion.as_ref());
                 motion.is_some_and(|m| m.plays())
