@@ -1330,7 +1330,9 @@ internal class ExactVideoControls(
     fun syncGeometry(video: View, clip: Rect?) {
         alpha = video.alpha
     }
-    fun syncState() {}
+    var displayedPlaying: Boolean? = null
+        private set
+    fun syncState() { displayedPlaying = readPlaying() }
     fun setInteractive(interactive: Boolean) {}
     fun onPlaybackCompleted() {}
     fun onLifecyclePause() {}

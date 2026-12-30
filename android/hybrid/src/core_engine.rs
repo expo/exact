@@ -171,7 +171,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "poster requires --cfg exact_canvas_images --cfg exact_video_poster"
     } else if !cfg!(exact_media_seek) && exact_core_plan::uses_media_seek(plan) {
         "fastSeek and currentTime on an audio require --cfg exact_media_seek"
-    } else if !cfg!(exact_video_picture) && native_tables::drives_picture(plan) {
+    } else if !cfg!(exact_video_picture) && native_tables::android_picture(plan) {
         "picture in picture requires --cfg exact_video_picture"
     } else if cfg!(target_os = "android") && !cfg!(exact_source_pictures) && plan.has_pictures() {
         "a source that answers an Image requires --cfg exact_source_pictures"

@@ -47,7 +47,7 @@ pub fn encode_chain(
         Fault::new(
             "A-model-picture",
             why.into(),
-            "export a PNG of at most 1024 pixels on either side",
+            "export a PNG of at most 1024 pixels on either side, or 2048 with `picture-side 2048`",
         )
     };
     if !CLASSES.contains(&size) {
@@ -743,14 +743,18 @@ fn pack_bc7_mode6(q0: [u8; 4], q1: [u8; 4], p0: u8, p1: u8, indices: [u8; 16]) -
 ///
 /// Accepts ONLY uncompressed (`supercompressionScheme == 0`), 2D non-array single-face
 /// top-left-origin (`KTXorientation = "rd"` or absent) KTX2 files with complete mip
-/// chains for `CLASSES = [256, 512, 1024]` and exact `VkFormat` matching `Astc4x4`,
+/// chains for a class of side up to `largest` and exact `VkFormat` matching `Astc4x4`,
 /// `Astc8x8`, or `Bc7` with explicit sRGB/linear validation. Refuses everything else.
-pub fn ingest_ktx2(bytes: &[u8], expected_srgb: bool) -> Result<(Encoding, Vec<u8>), Fault> {
+pub fn ingest_ktx2(
+    bytes: &[u8],
+    expected_srgb: bool,
+    largest: u32,
+) -> Result<(Encoding, Vec<u8>), Fault> {
     let fail = |why: &str| {
         Fault::new(
             "A-model-picture",
             format!("KTX2 refused: {why}"),
-            "export uncompressed top-left KTX2 with complete ASTC 4x4, ASTC 8x8, or BC7 mips for 256/512/1024",
+            "export uncompressed top-left KTX2 with complete ASTC 4x4, ASTC 8x8, or BC7 mips for 256/512/1024, or 2048 with `picture-side 2048`",
         )
     };
     if bytes.len() < 80 {
@@ -788,7 +792,12 @@ pub fn ingest_ktx2(bytes: &[u8], expected_srgb: bool) -> Result<(Encoding, Vec<u
     let levels = u32_at(40);
     let supercompression = u32_at(44);
     if !CLASSES.contains(&width) || width != height {
-        return Err(fail("dimensions must be square 256, 512, or 1024"));
+        return Err(fail("dimensions must be square 256, 512, 1024, or 2048"));
+    }
+    if width > largest {
+        return Err(fail(
+            "2048 pixels a side needs `picture-side 2048` in the `.import` file of the model or picture",
+        ));
     }
     if depth != 0 || layers != 0 || faces != 1 {
         return Err(fail("must be a single-face non-array 2D texture"));
