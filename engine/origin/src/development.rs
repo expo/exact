@@ -85,6 +85,22 @@ impl Collecting {
         self.engine.take_ordered_clipboard_writes()
     }
 
+    #[cfg(all(feature = "app-modules", not(exact_core_product)))]
+    pub fn open_actor_read(&mut self, capability: &Capability) -> Verdict {
+        match capability {
+            Capability::Engine(cap) => self.engine.open_actor_read(cap),
+            Capability::Source(_) => Verdict::AppRefused,
+        }
+    }
+
+    #[cfg(all(feature = "app-modules", not(exact_core_product)))]
+    pub fn finish_actor_read(&mut self, capability: &Capability) -> Verdict {
+        match capability {
+            Capability::Engine(cap) => self.engine.finish_actor_read(cap),
+            Capability::Source(_) => Verdict::AppRefused,
+        }
+    }
+
     /// Show the value of a module's stream, as [`CoreEngine::publish_module_value`] does.
     #[cfg(feature = "app-modules")]
     pub fn publish_module_value(

@@ -120,13 +120,15 @@ than the beta still needs that reason answered.
 
 ## Authoring and verification
 
-- **Kept secrets from stateless TypeScript** (LLP 1172.009.000 D1–D6,
+- **Kept secrets from TypeScript** (LLP 1172.009.000 D1–D6,
   LLP 1209.001 D1). The owner waiver of 2026-12-23 covers `exact:secrets`
   for the phone and watch entries of an authenticator app, including
   compiler checks and hostless testing. Each host refuses the import
   until qualified under D5. Stateless calls may read eligible `secret.keep`
   names. Only a one-shot `send` may write or
-  remove them. Sign-in and header credentials stay with the account door.
+  remove them. Under the same waiver a session actor in a standalone iOS or
+  macOS development app without a collection may read, write and remove them
+  in any turn once its module has loaded. Sign-in and header credentials stay with the account door.
   watchOS allows only reads, and the web is excluded.
 - **Compile-time selection of `page.platform` beyond views, values, actions and packages** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
   The owner waiver of 2026-12-23 covers the arms of an `if`, the alternatives of a
@@ -251,9 +253,10 @@ than the beta still needs that reason answered.
   actor in ordinary standalone iOS and macOS development apps. The owner
   waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
   `exact test` runs it.
-  The owner also released shared in-memory state and grant-scoped
-  `exact:http` fetch in single-window iOS and macOS account development apps. The account host retires the actor on a change
-  of login and keeps it across a token refresh.
+  In single-window iOS and macOS account development apps, the owner
+  released shared in-memory state, grant-scoped `exact:http` fetch, timers,
+  WebSockets and async iterators under the same waiver. The account host
+  retires the actor on a change of login and keeps it across a token refresh.
   The Apple worker retains its realm from first use until navigation
   resets, the session ends or code changes. Apps without a host login must reset
   navigation on every account change. Changing only the user in state
