@@ -589,19 +589,21 @@ fn keyframes_swing_an_awning_from_its_top_edge() {
 
 #[test]
 fn keyframes_of_a_list_play_from_a_choice_with_none() {
-    let style = r#"animation=(on ? some("slide 1s linear") : none)"#;
-    let other = r#"animation=(!on ? none : some("slide 1s linear"))"#;
-    for style in [style, other] {
+    for choice in [
+        r#"(on ? none : some("slide 1s linear"))"#,
+        r#"(!on ? some("slide 1s linear") : none)"#,
+    ] {
         let page = format!(
-            "keyframes slide:\n  from transform=\"translate(40px, 0px)\"\n{}",
-            boxed(style)
+            "keyframes slide:\n  from transform=\"translate(40px, 0px) skewX(0deg)\"\n{}",
+            boxed(&format!("animation={choice}"))
         );
         let mut window = Window::open(&page);
-        assert_eq!(window.row(60, |c| c == RED), Some([100, 139]));
         window.click("turn");
-        assert_eq!(window.row(60, |c| c == RED), Some([140, 179]), "{style}");
+        assert_eq!(window.row(60, |c| c == RED), Some([100, 139]), "{choice}");
+        window.click("turn");
+        assert_eq!(window.row(60, |c| c == RED), Some([140, 179]), "{choice}");
         window.wait(500.);
-        assert_eq!(window.row(60, |c| c == RED), Some([120, 159]), "{style}");
+        assert_eq!(window.row(60, |c| c == RED), Some([120, 159]), "{choice}");
     }
 }
 
