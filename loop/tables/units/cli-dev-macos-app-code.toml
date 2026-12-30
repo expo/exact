@@ -9,6 +9,6 @@ package = "exact-cli"
 
 platform = "macos"
 
-paths = ["app-library", "apple/src/mac_calls", "apple/tool/src/build/app_code.rs", "cli/src/ops/dev.rs", "host/macos/src/build.rs", "host/macos/src/calls.rs", "host/macos/swift/Calls.swift"]
+paths = ["app-library", "apple/src/mac_calls", "apple/tool/src/build/app_code.rs", "cli/src/ops/dev.rs", "host/macos/src/build.rs", "host/macos/src/swift_job.rs", "host/macos/src/calls.rs", "host/macos/swift/Calls.swift"]
 
 reason = "The development loop of a Mac app with app.rs keeps the running app after an error, and after an edit starts the same program with the new library (LLP 1279 D2)."

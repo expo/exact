@@ -1,11 +1,10 @@
 import AppKit
 
 extension MacShare {
-  /// The button of a projected control. An item in the overflow menu has no view in the window, so
-  /// its picker opens under the trailing end of the toolbar.
+  /// Groups and overflow items have no button view. Open their picker at the toolbar’s trailing edge.
   func toolbarAnchor(_ id: UInt32, _ window: NSWindow) -> (NSView, NSRect)? {
     guard let toolbar = window.toolbar, toolbar.delegate is MacToolbarHost,
-      let item = toolbar.items.first(where: { $0.tag == Int(id) })
+      let item = macToolbarAnchor(toolbar, id, requireEnabled: false)
     else { return nil }
     if item.isVisible, let view = item.view, view.window != nil, !view.bounds.isEmpty {
       return (view, view.bounds)

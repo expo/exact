@@ -2,7 +2,6 @@
 //! definite inline size and fixed/flexible columns (no auto-repeat, no
 //! `fr` rows that share space, no baselines, no out-of-flow children).
 mod patch;
-mod patch_env;
 mod placer;
 mod room;
 pub(crate) mod support;
@@ -185,8 +184,7 @@ fn ratio_gives_height(style: &BoxStyle) -> bool {
         && [style.size[1], style.min_size[1], style.max_size[1]] == [LengthValue::Auto; 3]
 }
 
-/// The initial layout and a patch must agree on which items can be
-/// solved without measuring intrinsic keywords or reviewing columns.
+/// Which items the grid's own layout and the edit in place can solve.
 pub(crate) struct ItemSolvers {
     block: bool,
     flex: bool,
@@ -740,7 +738,7 @@ pub(crate) fn try_answer_cold_grid(
             let shared = || cols[c0..c1].iter().filter(shares).count() > 1;
             let asked = c1 - c0 == 1 && any_auto_col || c1 - c0 > 1 && !shared();
             if !asked {
-                check_auto_min_col(ctx, it.node, c0, c1, cols, col_gap, sp.env, cold, budget, 0)?;
+                check_auto_min_col(ctx, it.node, c0, c1, cols, col_gap, sp.env, cold, budget)?;
             }
         }
     }

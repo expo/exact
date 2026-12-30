@@ -63,6 +63,7 @@ utcOffsetAt: utcOffsetAt(ms, timeZone) -> number?
 
 ## tags
 view box row column main nav article aside section header footer hr table caption thead tbody tfoot tr th td dl dt dd | id testId role title tabindex | press hover keydown keyup focus blur contextmenu dblclick
+template | id width scale
 text | markup | selectionchange
 image | alt | load
 button | disabled buttonStyle destructive | press

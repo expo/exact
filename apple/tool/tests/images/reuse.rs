@@ -3,6 +3,8 @@ use std::path::Path;
 
 const REPORT: &str = "image-reuse.json";
 const SWIFT: &[&str] = &[
+    "apple/image-pipeline/EdgeBands.swift",
+    "apple/image-pipeline/ImageEdges.swift",
     "apple/image-pipeline/ImageArrival.swift",
     "apple/tool/tests/images/ImageReuse.swift",
 ];

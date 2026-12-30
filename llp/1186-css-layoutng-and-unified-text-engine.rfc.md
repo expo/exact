@@ -390,13 +390,10 @@ browser and the copied kernel do) is prepared by
 `exact_layout_block::configure_button_content`: a block or inline-block
 button centres its content safely in the block axis (start alignment on
 overflow, whatever `align-content` says), and a flex, grid, inline-flex or
-inline-grid button keeps its formatting context. The style writer builds the
-button's frame as an `exact_layout_block::ButtonFrame` around its block, flex
-or grid frame. The host, the parity suite and the WPT reader use
-`exact_layout_block::button_fits` to decide when to fit the inline size.
-Asked for a block-level button (block, flex or grid) in block flow with an
-automatic inline size, neither floated nor positioned, it lays the box out at its max-content inline size, and at its
-min-content one when that does not fit, and then at
+inline-grid button keeps its formatting context. The style's sizing mode,
+`LeafSizing::Button`, is all that the solvers know of a button. Block flow gives
+a block-level button (block, flex or grid) with an automatic inline size,
+neither floated nor positioned, the size of `width: fit-content`:
 `min(max-content, max(min-content, offer))`, where the offer is the inline
 size block flow gives after the button's margins. The browser gives a
 button's content its own control font, for its text and for the strut of
@@ -406,12 +403,11 @@ button does. A recorded control may also supply its measurer’s advance in ems 
 font, the parity suite refuses a button whose content holds text or
 inline-level boxes as `button-text-font`. The WPT reader can leave a
 native label unmeasured when fixed grid columns make every checked
-width independent of the text (LLP 1236.001 D2). A button whose content has no
-baseline publishes its content box's block end as its last baseline, which
-a line aligns; its first baseline stays unset, so a flex or grid container
-synthesizes one from its border box. A line aligns an inline-flex or
-inline-grid box on its first baseline and an inline-block on its last. A
-tree without a button builds no such frame. A button that establishes columns fits its outer box to the intrinsic widths of its tracks and gaps. Each anonymous column uses its assigned track width. The style writer sets the control’s sizing mode to `LeafSizing::Button` without allocating a column style so an enclosing column break moves the control as one box. Its own forced break reaches the outer row. Breaks inside its formatting context stay inside. A supplied font permits automatic block, flex and grid labels. Compound labels across an intervening scroller or a dependent nested control retain the mixed-formatting refusal. A direct flex or grid label inside a percentage-height button needs its own sizing offer. A label with fixed lengths on one or both axes can use its button’s inner layout when the in-flow button has a fixed width and height. The outer block, flex or grid lays out the button, including any flex shrink. An empty button without columns reads its own style once to validate its contents. For a button with H ancestors and D visible or skipped descendant roots visited before reaching another button or a hidden subtree, each validation reads at most 1 + H + D styles. A sole non-inline child with no descendants or layout text needs no ancestor check unless the button establishes columns or may supply a shifted baseline. Its direct labels use the root cursor. A stack entry is needed only to descend into a label with children. A fitted frame validates once across its sizing passes. Only a button needing those passes retains its question and solver factory. It keeps the maximum width only when that width exceeds the offer and a minimum is needed. A reused frame needs no validation.
+width independent of the text (LLP 1236.001 D2). A line aligns a button
+whose content has no baseline at the end of its content box. Every other
+container takes it as a box without a baseline and synthesizes one from its
+border box. A line aligns an inline-flex or
+inline-grid box on its first baseline and an inline-block on its last. A button that establishes columns fits its outer box to the intrinsic widths of its tracks and gaps. Each anonymous column uses its assigned track width. The style writer sets the control’s sizing mode to `LeafSizing::Button` without allocating a column style so an enclosing column break moves the control as one box. Its own forced break reaches the outer row. Breaks inside its formatting context stay inside. A supplied font permits automatic block, flex and grid labels. Compound labels across an intervening scroller or a dependent nested control retain the mixed-formatting refusal. A direct flex or grid label inside a percentage-height button needs its own sizing offer. A label with fixed lengths on one or both axes can use its button’s inner layout when the in-flow button has a fixed width and height. The outer block, flex or grid lays out the button, including any flex shrink. An empty button without columns reads its own style once to validate its contents. For a button with H ancestors and D visible or skipped descendant roots visited before reaching another button or a hidden subtree, each validation reads at most 1 + H + D styles. A sole non-inline child with no descendants or layout text needs no ancestor check unless the button establishes columns or may supply a shifted baseline. Its direct labels use the root cursor. A stack entry is needed only to descend into a label with children. Only the test engines validate, with `exact_layout_block::CheckedButton`: the host's trees hold no columns, and its solvers draw labels as measured leaves or as Tier 2 text.
 
 In Tier 2 the block solver lays out every text, so a label is an ordinary
 box of its button. It can have any width, height, position, overflow and line

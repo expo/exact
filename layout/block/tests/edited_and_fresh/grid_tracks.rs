@@ -1234,7 +1234,7 @@ fn rows_share_the_free_space_anew_when_an_item_loses_its_minimum_height() {
     }
 }
 
-fn at(mut item: BoxStyle, line: i32, span: u32) -> BoxStyle {
+pub(super) fn at(mut item: BoxStyle, line: i32, span: u32) -> BoxStyle {
     item.grid_item.placement[0] = [GridLine::Line(line), GridLine::Span(span)];
     item
 }

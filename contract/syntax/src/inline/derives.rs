@@ -226,7 +226,7 @@ fn visit(
 
 /// Skip placement only when no binder needs freshening, no prop needs a
 /// shared value and the original expression fits both placement budgets.
-fn share_props_trivial(e: &Expr, names: &BTreeSet<String>) -> bool {
+pub(super) fn share_props_trivial(e: &Expr, names: &BTreeSet<String>) -> bool {
     fn walk<'a>(
         e: &'a Expr,
         names: &BTreeSet<String>,

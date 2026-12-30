@@ -650,6 +650,9 @@ pub(crate) fn prove(
     let (mut owners, mut targets) = (BTreeMap::new(), BTreeSet::new());
     let (mut visible_sites, mut active_arms) = (BTreeSet::new(), BTreeSet::new());
     let visible_nodes = crate::routes::split::visible_views(plan, runner);
+    if let Some(reason) = crate::routes::split::scripted_width(plan, runner) {
+        return Proof::Refused(reason);
+    }
     for &id in &visible_nodes {
         let Some(site) = runner.view_site(id) else {
             return Proof::Refused(Reason::UnmappedNode);
