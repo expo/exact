@@ -170,3 +170,13 @@ private func fieldFace(_ base: FieldFace, _ flags: UInt32) -> FieldFace {
     start = end
   }
 }
+
+extension NSMutableAttributedString {
+  @MainActor func paintSpans(
+    _ spans: [ExactSceneFieldSpan], _ colour: (UInt32, UInt32) -> Any
+  ) {
+    for span in spans where span.start < span.end && Int(span.end) <= length {
+      span.paint(colour) { key, value in addAttribute(key, value: value, range: span.range) }
+    }
+  }
+}

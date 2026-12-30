@@ -101,9 +101,7 @@ import AppKit
     }
     text.addAttribute(.foregroundColor, value: line.textColor ?? .labelColor, range: whole)
     if !spans.isEmpty { text.addAttribute(marker, value: true, range: whole) }
-    for span in spans where NSMaxRange(span.range) <= text.length {
-      span.paint(colour) { key, value in text.addAttribute(key, value: value, range: span.range) }
-    }
+    text.paintSpans(spans, colour)
     if line.attributedStringValue != text { line.attributedStringValue = text }
   }
 }

@@ -318,6 +318,12 @@ fn a_markdown_link_that_cannot_be_pressed_is_named_on_ios_and_macos() {
         }
         assert_eq!(warnings(written, "", host), 0, "plain text");
     }
+    let grouped = format!(
+        "component App:\n  view:\n    column user-select=\"text\":\n      text {written} {markdown} data-markdown-links=\"true\"\n"
+    );
+    let (plan, _) =
+        contract::compile_path_source_mapped(&dir.join("app.contract"), &grouped).unwrap();
+    assert!(contract::unheeded_uses(&plan, "macos").is_empty());
     assert_eq!(warnings(written, markdown, "android"), 0);
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -1,0 +1,17 @@
+decoration found background-color="#ffe08a"
+
+component App:
+  state showing = true
+  derive line = "The quick brown fox"
+  derive spaced = "  The   quick brown fox"
+  derive matchSpan = TextDecorationSpan(name="found", start=8, end=13)
+  derive mark = TextDecorationSpan(name="found", start=4, end=9)
+  derive paint = TextDecorations(value=line, spans=showing ? [mark] : [])
+  action clear:
+    showing = false
+  view:
+    column padding=24:
+      text line testId="plain" decorations=paint
+      text "The **qui**ck brown fox" testId="reader" user-select="text" markup="markdown" decorations=paint
+      text spaced testId="spaces" text-transform="uppercase" decorations=TextDecorations(value=spaced, spans=showing ? [matchSpan] : [])
+      button "Clear" testId="clear" press=clear
