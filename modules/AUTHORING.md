@@ -7361,8 +7361,8 @@ leave out Canvas drawers in `data/`. For `surfaces` or `worlds` on iOS or
 macOS, build from an Exact checkout.
 
 On Linux, use `scheduleLocal` with the same grant in an app that meets its
-[Linux requirements](PACKAGES.md#exactnotifications). `exact check` refuses a
-set time there.
+[Linux requirements](PACKAGES.md#exactnotifications). [Windows](../docs/site/pages/platforms/windows.md#show-a-reminder)
+needs the same grant. `exact check` refuses a set time on both.
 
 On iOS and macOS, your own provider can instead request authorization directly
 from `UNUserNotificationCenter`. To post from your own Android provider,

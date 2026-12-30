@@ -1322,3 +1322,22 @@ fn clear_shaped_selection() -> Result<()> {
     )?
     .delete()
 }
+
+#[test]
+#[ignore = "links a standalone iOS simulator app"]
+fn balanced_text_without_appearance_builds() -> Result<()> {
+    let source = field_source(
+        "balanced-default",
+        r#"component App:
+  action clear:
+    removeAllRanges()
+  view:
+    column:
+      text "Shaped" text-wrap-style="balance" width=200
+      button "Clear" press=clear
+      textarea value="Notes" aria-label="Notes" height=80
+"#,
+    );
+    build::build_simulator_app("balanced-default", &source)?;
+    Ok(())
+}
