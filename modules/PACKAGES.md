@@ -981,7 +981,9 @@ is not a picture unless the app that copied it also offers its pixels.
 On Android, press Paste while the window has focus. The other app must
 offer an `image/*` clip with a `content://` address. Exact reads the picture
 through that app's provider. A denied read gives `PermissionDenied`.
-If the picture takes longer than 1.5 seconds, the call gives `UNAVAILABLE`.
+A read that takes longer than 1.5 seconds gives `UNAVAILABLE`, even if the
+window loses focus while waiting. If the window lacks focus when the picture
+arrives before the deadline, Exact discards it and gives `PermissionDenied`.
 A file named `photo.png` that contains text gives `INVALID_IMAGE`.
 
 Give `path` to `image`. It lasts until the window or page closes, so do not

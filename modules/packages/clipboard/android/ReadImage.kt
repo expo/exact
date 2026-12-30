@@ -43,6 +43,7 @@ private typealias Delivery = (Result<Saved>) -> Unit
 private class PastedPictures : AutoCloseable {
     private val files = mutableListOf<Path>()
     private var busy = false
+    private var closed = false
 
     // A provider can block even in openFile. Bound the wait and the number of stranded workers.
     suspend fun read(context: ExactModuleContext, app: Context, uri: Uri): ClipboardImage {
@@ -56,7 +57,9 @@ private class PastedPictures : AutoCloseable {
             }
             pending.set { result ->
                 deadline.stop()
-                if (focused(context) == null) {
+                if (closed) {
+                    result.getOrNull()?.first?.toFile()?.delete()
+                } else if (result.isSuccess && focused(context) == null) {
                     result.getOrNull()?.first?.toFile()?.delete()
                     reply.resumeWith(Result.failure(denied()))
                 } else {
@@ -67,6 +70,10 @@ private class PastedPictures : AutoCloseable {
                 }
             }
             context.onStop { pending.set(null) }
+            if (pending.get() == null) {
+                busy = false
+                return@suspendCoroutine
+            }
             Thread {
                 val result = runCatching { load(app, uri, pending) }
                 app.mainExecutor.execute {
@@ -104,7 +111,8 @@ private class PastedPictures : AutoCloseable {
     }
 
     private fun save(app: Context, bitmap: Bitmap): Saved {
-        val url = "app:/tmp/picked/${UUID.randomUUID()}.png"
+        // FilePicker removes copies without the current process prefix.
+        val url = "app:/tmp/picked/${android.os.Process.myPid()}-${UUID.randomUUID()}.png"
         val failure = ExactCallFailure("SAVE_FAILED", "Cannot save the pasted picture")
         val path = AppFiles.forApp(app.filesDir, app.cacheDir).target(url) ?: throw failure
         var created = false
@@ -131,6 +139,7 @@ private class PastedPictures : AutoCloseable {
     }
 
     override fun close() {
+        closed = true
         files.forEach { it.toFile().delete() }
         files.clear()
     }
