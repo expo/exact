@@ -285,15 +285,16 @@ pub(crate) fn region(
     };
     let compute = format!("const {children};return {{group:true,key:'viewport-list:{id}'+k,inert:children.every(row=>{inert}){top}{metadata},children}};");
     if scope.flat {
-        let name = census
-            .view_functions
-            .compute(plan, scope, &census.css_sheet, &compute);
+        let name = census.view_functions.compute(plan, scope, &compute);
         // The inner frame contains the outer items. If the same version
         // guards both lists, a miss outside is already a miss inside.
         if plan.regions[id].parent.is_none()
             && scope.enclosing_list.as_ref() == Some(&inputs)
             && metadata.is_empty()
         {
+            if scope.uses_route_frames(plan) && !scope.root_text {
+                return Ok(format!("{name}(items,k)"));
+            }
             let frame = crate::shapes::inputs(plan, scope, Vec::new());
             return Ok(format!("{name}(0,k,{frame})"));
         }

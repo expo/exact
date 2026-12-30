@@ -669,7 +669,11 @@ component Badge(label: string, count: number):
         .split("function ")
         .find(|f| f.contains("items indices"))
         .unwrap();
-    assert!(row.contains("(_,k){") && !row.contains("env.at("), "{row}");
+    let (_, body) = row.split_once("){").unwrap();
+    assert!(
+        !body.contains("env.at(") && !body.replace("items indices", "").contains("items"),
+        "{row}"
+    );
 }
 
 #[test]
