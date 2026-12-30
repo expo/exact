@@ -434,10 +434,11 @@ impl<'a> FlexPatch<'a, '_> {
             let cs = self.ctx.tree.style(ch);
             let parent = (self.m.node, Solver::Flex, serial);
             let obs = ColdObs::layout(parent, (ch, cs.display.child_solver(), item.run), item.id);
-            // A line can have given the item its width and its height.
+            // A line or its content can have given the item its width, and a line its height.
             let ineligible = self.m.a == 0
                 && (!cs.flex_basis.is_auto()
-                    || cs.size[0].is_auto_or_intrinsic()
+                    || cs.size[0].is_auto()
+                    || cs.uses_intrinsic_keyword(0)
                     || arena.with_space(item.id, |_, space| space.fixed[1].is_some()));
             cold.record_obs(ColdObs { ineligible, ..obs });
         }
@@ -713,7 +714,9 @@ impl<'a> FlexPatch<'a, '_> {
         let ch = kids[di];
         let cinfo = tree.node_info(ch);
         let cs = cinfo.style;
+        // A safeguard: nothing below checks what its content does to such a limit.
         if !patchable(cs, &cinfo)
+            || cs.has_intrinsic_bounds(0)
             || !cs.size[1].is_auto()
             || !cs.min_size[1].is_auto()
             || !matches!(

@@ -195,3 +195,38 @@ fn route_motion_selects_both_origin_archives_and_their_cache_folders() {
         }
     }
 }
+
+#[test]
+fn account_actor_archives_distinguish_source_lists() {
+    let app = account_app(true);
+    let (_, origin) = origin::compile_for_build(
+        None,
+        &app.path().join("app.contract"),
+        origin::Target::Standalone(app.path(), false),
+        false,
+        |errors| contract::format_compile_errors(&errors).into(),
+    )
+    .unwrap();
+    let mut origin = origin.unwrap();
+    let mut command = |name: &str| {
+        origin.account_actor = vec!["visit".into(), name.into()];
+        let archive =
+            origin_product::account_archive("rust", origin.archive, &origin, &Default::default());
+        let (_, args) = delivery::archive_command(
+            catalogue::target(true),
+            "account-origin",
+            Some(archive),
+            true,
+        )
+        .unwrap();
+        let at = args.iter().position(|s| s == "--target-dir").unwrap();
+        (args[at + 1].clone(), args)
+    };
+    let first = command("add");
+    let second = command("remove");
+    assert_ne!(first.0, second.0);
+    for (args, name) in [(first.1, "add"), (second.1, "remove")] {
+        assert!(args.contains(&format!("env.EXACT_DATA_ACTOR.value=\"visit\\n{name}\"")));
+        assert!(args.contains(&"env.EXACT_DATA_ACTOR.force=true".into()));
+    }
+}

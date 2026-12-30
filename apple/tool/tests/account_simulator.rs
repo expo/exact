@@ -1037,6 +1037,62 @@ fn checkpoint(
 }
 
 #[test]
+#[ignore = "runs the account actor in a development app on the iOS Simulator"]
+fn account_actor_uses_the_sources_in_the_archive() {
+    let app = notebook_auth(|source| {
+        source
+            .replace(
+                "  action signIn:",
+                r#"  mutation visits as shape number
+  derive count = match visits { case some(n) => n.toString(), case none => "Ready" }
+  action increment:
+    send visits = visit()
+  action signIn:"#,
+            )
+            .replace(
+                "    column gap=8:",
+                r#"    column gap=8:
+      text `Visits ${count}`
+      button "Count" press=increment"#,
+            )
+    });
+    let path = app.path().join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["dataActor"] = serde_json::json!({"scope":"session-reset","sources":["visit"]});
+    std::fs::write(path, manifest.to_string()).unwrap();
+    std::fs::write(
+        app.path().join("app.ts"),
+        "let n = 0; export function visit(): number { return ++n }",
+    )
+    .unwrap();
+    let options = build::Options {
+        development: true,
+        ..OPTIONS
+    };
+    let entry = app.path().join("app.contract");
+    let product = build::build_path(options, "account-actor", &entry, true).unwrap();
+    let held = link::account_link(&link::link_map(&product)).unwrap();
+    assert!(held.iter().any(|s| s == "_exact_account_origin_begin"));
+
+    let driver = Driver::build_in(app.path().join("driver"));
+    let device = simulator::Simulator::fresh_named("f3-actor-account-token").unwrap();
+    device.install(&product).unwrap();
+    driver.drive(
+        &device,
+        &product.identifier,
+        &[
+            "launch",
+            "wait Visits Ready",
+            "tap Count",
+            "wait Visits 1",
+            "tap Count",
+            "wait Visits 2",
+        ],
+    );
+}
+
+#[test]
 #[ignore = "drives Notebook signed in on a Simulator the test creates; the hourly unit runs it"]
 fn notebook_signed_in_keeps_each_account_apart_on_the_simulator() {
     let started = Instant::now();
