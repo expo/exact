@@ -51,6 +51,9 @@ private func updateCommand(
   MainActor.assumeIsolated {
     macApplyPriority(item, spec.flags)
     owner.configureAction(item, spec, spoken: spec.detail)
+    if spec.selected {
+      (item.view as? NSButton)?.action = #selector(owner.pressSelected(_:))
+    }
   }
 }
 
@@ -180,6 +183,12 @@ private final class MacPageToolbar: NSToolbar {
 }
 
 extension MacToolbarHost {
+  // AppKit toggles before dispatch. Only a change in the scene can release the button.
+  @objc fileprivate func pressSelected(_ button: NSButton) {
+    button.state = .on
+    handleItem(button)
+  }
+
   func toolbarImmovableItemIdentifiers(_ toolbar: NSToolbar) -> Set<NSToolbarItem.Identifier> {
     Set(toolbar.items.map(\.itemIdentifier).filter { !$0.rawValue.hasPrefix("exact.command.") })
   }

@@ -316,8 +316,8 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   weak var host: SessionView?
   struct Command: Equatable {
     let nodeId: UInt32
-    let item: MacProjectedMenuItem?
-    let chords: [MacKeyChord]
+    var item: MacProjectedMenuItem?
+    var chords: [MacKeyChord]
   }
 
   // Apply already includes every descendant affected by inertness or a cover.
@@ -380,7 +380,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       if syncSubmenus(snapshot, changed: changed, removed: removed) {
         return refreshMenuKeys()
       }
-      if commandsChanged { updateShortcutIndex(commands.values) }
+      if commandsChanged { updateShortcutIndex(currentCommands) }
     }
     if commandsChanged { syncEditorKeys(refresh: macMenuSubmenus && changed == nil) }
   }
@@ -414,7 +414,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     removeProjectedMenusFromMainMenu()
     offerSidebarKey(mainMenu)
     guard !projectedItems.isEmpty else {
-      if macMenuSubmenus { updateShortcutIndex(commands.values) }
+      if macMenuSubmenus { updateShortcutIndex(currentCommands) }
       return
     }
     let sections = Dictionary(grouping: projectedItems, by: \.menuTitle)
@@ -520,7 +520,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       if let chord = entry.chord { register(chord, item) }
       if macMenuSubmenus { macSubmenuKeys(item, register) }
     }
-    if macMenuSubmenus { updateShortcutIndex(commands.values) }
+    if macMenuSubmenus { updateShortcutIndex(currentCommands) }
     syncEditorKeys(refresh: true)
   }
 
@@ -604,7 +604,14 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
 
   @MainActor
   private func removeMenuKeys() {
-    for (chord, items) in keyItems { items.standard?.keyEquivalent = chord.key }
+    for (chord, items) in keyItems {
+      guard let standard = items.standard else { continue }
+      // AppKit refuses a duplicate equivalent while the old row is still mounted.
+      for item in items.commands where item.keyEquivalent == chord.key {
+        item.keyEquivalent = ""
+      }
+      standard.keyEquivalent = chord.key
+    }
     editorKeys.removeAll(keepingCapacity: true)
     keyItems.removeAll(keepingCapacity: true)
   }
@@ -660,8 +667,20 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     }
   }
 
+  // Native dialogs can cover a toolbar without a scene revision.
+  @MainActor var currentCommands: [Command] {
+    var ordered = commands.values
+    if let host, macModalDialog(host) != nil, let snapshot = host.snapshot {
+      for index in ordered.indices where isAppToolbarChromeNode(snapshot, ordered[index].nodeId) {
+        ordered[index].item?.enabled = false
+        ordered[index].chords = []
+      }
+    }
+    return ordered
+  }
+
   @MainActor func publishCommands() {
-    let ordered = commands.values
+    let ordered = currentCommands
     // A sheet can receive shortcuts while the window's menu bar stays mounted.
     if !macMenuSubmenus || host?.isWindowKey != true { updateShortcutIndex(ordered) }
     // Keep one standard Settings slot for the first eligible owner of ⌘,.
@@ -681,12 +700,6 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       }
     }
     if let settings { items.append(settings) }
-    // A native dialog can cover the toolbar without changing the scene commands.
-    if let host, macModalDialog(host) != nil, let snapshot = host.snapshot {
-      for index in items.indices where isAppToolbarChromeNode(snapshot, items[index].nodeId) {
-        items[index].enabled = false
-      }
-    }
     setProjectedMenuItems(items)
   }
 

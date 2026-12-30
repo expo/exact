@@ -254,7 +254,7 @@ final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemVal
     _ = host.performNavigationBack()
   }
 
-  @objc private func handleItem(_ sender: AnyObject?) {
+  @objc func handleItem(_ sender: AnyObject?) {
     guard
       let tag = (sender as? NSToolbarItem)?.tag ?? (sender as? NSControl)?.tag
         ?? (sender as? NSMenuItem)?.tag,

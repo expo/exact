@@ -5,8 +5,11 @@ routes nav:
 component App:
   state shown = false
   state locked = false
+  state pinned = false
+  action pin:
+    pinned = true
   action inspect:
-    shown = !shown
+    shown = pinned || !shown
   action lock:
     locked = !locked
   action another:
@@ -14,9 +17,10 @@ component App:
   view:
     main navigationKey=`${top(nav).id}`:
       row role="toolbar" toolbarPlacement="window" id="mail":
-        button id="inspector" aria-label="Show Inspector" -exact-menu="view" aria-pressed=shown aria-keyshortcuts="Meta+I" disabled=locked press=inspect:
+        button id="inspector" aria-label="Show Inspector" -exact-menu="view" aria-pressed=shown aria-keyshortcuts="Meta+A Meta+I" disabled=locked press=inspect:
           image "symbol:sf/sidebar.right" width=18 height=18
           text "Show Inspector"
+        button "Pin Inspector" id="pin" -exact-menu="view dock" aria-pressed=pinned press=pin
         button "More" id="more" -exact-menu="view" popovertarget="tools" disabled=locked press=inspect
       column role="menu" id="tools" popover="auto":
         button "Inspect" press=inspect

@@ -35,14 +35,19 @@ extension ExactMacAppDelegate {
     let caret = NSRange(location: 2, length: 0)
     editor.setSelectedRange(caret)
     bar.runCustomizationPalette(nil)
+    let defaults = owner.toolbarDefaultItemIdentifiers(bar)
     guard !window.isVisible, bar.customizationPaletteIsRunning,
-      !owner.toolbarAllowedItemIdentifiers(bar).contains(search.itemIdentifier)
-    else { fatalError("missing palette or movable search field") }
+      !owner.toolbarAllowedItemIdentifiers(bar).contains(search.itemIdentifier),
+      defaults.contains(search.itemIdentifier),
+      let preview = owner.toolbar(
+        bar, itemForItemIdentifier: search.itemIdentifier, willBeInsertedIntoToolbar: false),
+      preview !== search
+    else { fatalError("missing palette or separate search preview in the default set") }
     bar.removeItem(at: 0)
     bar.displayMode = .iconAndLabel
     until("hidden Clear") { owner.savedToolbar.items.count == 1 }
     if #available(macOS 15, *) {
-      bar.itemIdentifiers = owner.toolbarDefaultItemIdentifiers(bar)
+      bar.itemIdentifiers = defaults
       until("default set") { owner.savedToolbar.items.count == 2 && bar.items.last === search }
     }
     func done(_ view: NSView) -> NSButton? {
