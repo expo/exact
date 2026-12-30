@@ -98,8 +98,15 @@ pub(super) fn open(
         String::new()
     };
     let live_key = |prefix: char| {
-        live.then(|| format!(" data-k=\"{prefix}{}{suffix}\"", site.0))
-            .unwrap_or_default()
+        live.then(|| {
+            let mut key = format!(" data-k=\"{prefix}{}{suffix}\"", site.0);
+            key.push_if(
+                prefix == 'n' && plan.marked_scroller(site.0 as usize),
+                " data-exact-scroll",
+            );
+            key
+        })
+        .unwrap_or_default()
     };
     // The outlet adopts visits as direct children. A window rail would be
     // adopted as the first visit and leave its old row inside the new one.

@@ -721,3 +721,37 @@ fn resident_writing_mode_uses_the_column_presenter() {
         "{error}"
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "stamps the Simulator preview host"]
+fn ios_preview_stamps_its_display_outside_the_plan() {
+    let app = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.rows","name":"Rows"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  view:
+    text "App"
+
+preview "Long title"(width=320, height=400, scheme="dark", text-scale=1.5, reduced-motion=true):
+  text "Sample"
+"#,
+    )
+    .unwrap();
+    let launch =
+        Resident::launch_selection("rows", out.path(), app.path(), Some("Long title")).unwrap();
+    let display: serde_json::Value =
+        serde_json::from_slice(&fs::read(launch.bundle.join("preview.json")).unwrap()).unwrap();
+    assert_eq!(
+        display,
+        serde_json::json!({
+            "width": 320.0, "height": 400.0, "scheme": "dark", "text-scale": 1.5, "reduced-motion": true
+        })
+    );
+}

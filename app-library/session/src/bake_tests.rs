@@ -31,16 +31,16 @@ fn pure_sources_pass_and_http_even_when_caught_is_refused() {
                                 _ => None,
                             })
                             .unwrap_or("");
-                        Ok(AppValue::Text(format!("hello {s}")))
+                        Ok(AppValue::Text(format!("hello {s}")).into())
                     }
                     "fetches" => {
                         let reply = http::get("https://example.test/api").send().await?;
-                        Ok(AppValue::Number(f64::from(reply.status)))
+                        Ok(AppValue::Number(f64::from(reply.status)).into())
                     }
                     "caughtFetch" => {
                         // Even catching the HTTP error must not silently fix a fallback value.
                         let _ = http::get("https://example.test/hidden").send().await;
-                        Ok(AppValue::Text("silent fallback".into()))
+                        Ok(AppValue::Text("silent fallback".into()).into())
                     }
                     _ => Err(Error::code("E_UNKNOWN", "unknown")),
                 }
@@ -93,12 +93,12 @@ fn single_call_and_cross_call_state_are_refused() {
                     "counter" => {
                         let next = self.hits.get() + 1;
                         self.hits.set(next);
-                        Ok(AppValue::Number(f64::from(next)))
+                        Ok(AppValue::Number(f64::from(next)).into())
                     }
-                    "reader" => Ok(AppValue::Bool(self.touched.get())),
+                    "reader" => Ok(AppValue::Bool(self.touched.get()).into()),
                     "mutator" => {
                         self.touched.set(true);
-                        Ok(AppValue::Bool(true))
+                        Ok(AppValue::Bool(true).into())
                     }
                     _ => Err(Error::code("E_UNKNOWN", "unknown")),
                 }

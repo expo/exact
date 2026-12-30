@@ -99,6 +99,14 @@ To end a long title with dots, put `white-space="nowrap" overflow="hidden" text-
 
 For a wrapping paragraph, use `line-clamp=2` to show at most two lines. Exact supplies the clipping and ellipsis. Leave out `overflow="visible"` so the browser keeps that clipping.
 
+On iOS, adding `user-select="text"` keeps the ellipsis on the last visible line. Set `line-height` to reserve the same height for each line even when an emoji uses another font. Here each line gets 60 px (40 × 1.5). The font determines how many letters fit before the ellipsis.
+
+```contract
+component App:
+  view:
+    text "H H H H H 😀" width=110 font-size=40 line-height=1.5 line-clamp=2 user-select="text"
+```
+
 The number can change with state. Here the text shows as many whole lines as the card has room for:
 
 ```contract
@@ -194,7 +202,7 @@ Omit `line-height` to let each line use the heights of its fonts, including the 
 
 With Poppins Regular in `assets/Poppins-Regular.ttf`, the middle line here grows to 48 px. The other two stay at 25 px each.
 
-```text
+```contract
 font "Poppins" = "assets/Poppins-Regular.ttf"
 
 component App:
@@ -1304,7 +1312,7 @@ iOS, Android, macOS and Windows refuse `position="fixed"`. There, use `position=
 | `titlebar-area-x`, `-y`, `-width`, `-height` | The title bar's area beside the window's controls. |
 | `-exact-display-corner-radius` | The largest corner radius of the display. See [below](#follow-the-corners-of-the-display). |
 
-An unknown name is refused with `lower-attr-value`, which lists the names. There is no `env(keyboard-inset-height)`: `exactViewport()` reports the keyboard's height as `keyboardHeight`, and the safe area as `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft`. On an iPhone these are 0 without `viewport-fit="cover"`, because the page and its dialogs already start inside the safe area.
+An unknown name is refused with `lower-attr-value`, which lists the names. There is no `env(keyboard-inset-height)`: `exactViewport()` reports the keyboard's height as `keyboardHeight`, and the safe area as `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft`. On an iPhone these are 0 without `viewport-fit="cover"`, because the page and its dialogs already start inside the safe area. With `cover`, the page and [a dialog with a background of its own](interactions.md#dialogs-menus-and-sheets) start at the edges of the window.
 
 Do not add `keyboardHeight` to an iOS or Android page as padding. The page already ends at the keyboard, and `keyboardHeight` still counts the whole keyboard, so the space would be there twice. On iOS only a `modal` route needs it: in an app that reads `keyboardHeight`, that page keeps its height. To make the room yourself, write `interactive-widget="resizes-visual"` on the app's root. The page then keeps its height on iOS and Android, as in a browser, and `padding-bottom=viewport.keyboardHeight` lifts what stands at its end. Linux refuses that value. On an iPhone without `viewport-fit="cover"` that leaves 34 points more than needed, because the page ends above the home indicator.
 

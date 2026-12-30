@@ -18,12 +18,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-const NUMBERS: &str = concat!(
+pub(super) const NUMBERS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../web/tests/fixtures/video-part/assets/numbers.mp4"
 );
 
-fn part(start: f64, end: f64) -> VideoFacts {
+pub(super) fn part(start: f64, end: f64) -> VideoFacts {
     VideoFacts {
         source: "assets/numbers.mp4".into(),
         paused: false,
@@ -31,7 +31,18 @@ fn part(start: f64, end: f64) -> VideoFacts {
         volume: 0.,
         time: None,
         part: [start, end],
+        best: false,
     }
+}
+
+/// The number of a frame of `numbers.mp4`, counted from 0.
+pub(super) fn number(picture: &Picture) -> i32 {
+    let (w, h) = (picture.size.0 as usize, picture.size.1 as usize);
+    let bit = |i: usize| {
+        let x = (2 * i + 1) * w / 16;
+        i32::from(picture.rgbx[h / 2 * picture.stride + x * 4] > 127)
+    };
+    (0..8).fold(0, |all, i| all * 2 + bit(i)) - 1
 }
 
 struct Window {
@@ -62,7 +73,7 @@ impl Window {
     ) -> Self {
         let (tx, said) = channel();
         let uri = gtk4::glib::filename_to_uri(file, None).unwrap().to_string();
-        let player = Player::open(uri, facts, move |said| {
+        let player = Player::open(uri, None, facts, move |said| {
             let slow = matches!(said, Said::Event(kind, time) if slow(kind, time));
             let _ = tx.send((Instant::now(), said));
             if slow {
@@ -86,12 +97,7 @@ impl Window {
         match said {
             Said::Event(kind, time) => self.events.push((kind, time)),
             Said::Picture(picture) => {
-                let (w, h) = (picture.size.0 as usize, picture.size.1 as usize);
-                let bit = |i: usize| {
-                    let x = (2 * i + 1) * w / 16;
-                    i32::from(picture.rgbx[h / 2 * picture.stride + x * 4] > 127)
-                };
-                let number = (0..8).fold(0, |all, i| all * 2 + bit(i)) - 1;
+                let number = number(&picture);
                 // A move shows its first picture before the clock runs, and again when it does.
                 if self.frames.last().is_none_or(|last| last.1 != number) {
                     self.frames.push((at, number));
@@ -481,7 +487,7 @@ const CHARACTER: &str = r#"component App:
   view:
     column:
       video "assets/character.mp4" id="hero" autoplay=true startTime=from endTime=to ended=next playing=runs width=240 height=320
-      video "assets/other.mp4" ended=next timeupdate=runs width=240 height=320
+      video "https://example.com/other.m3u8" -exact-video-start="best" ended=next timeupdate=runs width=240 height=320
       button "Now" press=now
       text `Ended ${ends} at ${second}`
 "#;
@@ -505,9 +511,10 @@ fn seeded_the_end_of_a_part_runs_an_action_that_sets_the_next() {
             found.unwrap()
         };
         let frame = wait_for(input, pages, |f| target(f, "Now").is_some());
-        // Only the second video has an action for the time.
+        // Only the second video has an action for the time, and starts at its best rendition.
         let videos = frame.controls.iter().filter_map(|c| c.video.as_ref());
-        assert_eq!(videos.map(|v| v.ticks).collect::<Vec<_>>(), [false, true]);
+        let asked: Vec<_> = videos.map(|v| (v.ticks, v.facts.best)).collect();
+        assert_eq!(asked, [(false, false), (true, true)]);
         let (hero, facts) = video(&frame);
         assert_eq!((facts.part, facts.paused), ([0., 2.5], false));
         input.send(Action::Presented(frame.receipt.id)).unwrap();
@@ -517,7 +524,7 @@ fn seeded_the_end_of_a_part_runs_an_action_that_sets_the_next() {
             ("assets/character.mp4", Ended, None),
         ] {
             let event = Event {
-                key: (hero.node, hero.generation),
+                target: hero,
                 source: source.into(),
                 kind,
                 time,
@@ -527,6 +534,73 @@ fn seeded_the_end_of_a_part_runs_an_action_that_sets_the_next() {
         let frame = wait_for(input, pages, |f| target(f, "Ended 1 at 1.5").is_some());
         input.send(Action::Presented(frame.receipt.id)).unwrap();
         assert_eq!(video(&frame).1.part, [2.5, 5.]);
+        let now = target(&frame, "Now").unwrap();
+        input.send(Action::Press(now)).unwrap();
+        let moved = wait_for(input, pages, |f| !f.seeks.is_empty());
+        assert_eq!(moved.seeks, [(hero.node, 3.5)]);
+    });
+}
+
+#[cfg(feature = "origin")]
+const DIARY: &str = r#"type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+component Diary:
+  state from = 0
+  state to = 2.5
+  state second = 0
+  action next:
+    from = to
+    to = to + 2.5
+  action runs(at: number):
+    second = at
+  action now:
+    fastSeek("hero", 3.5)
+  view:
+    column:
+      video "assets/character.mp4" id="hero" autoplay=true startTime=from endTime=to ended=next playing=runs width=240 height=320
+      button "Now" press=now
+      text `At ${second}`
+      list virtualized=true height=200 estimated-item-height=48:
+        for note in notes:
+          text note.title height=48
+"#;
+
+/// A collection has an engine and a window of its own, which the events and the moves pass through.
+#[cfg(feature = "origin")]
+#[test]
+fn seeded_a_video_beside_a_collection_hears_and_moves() {
+    use super::Event;
+    use crate::desktop::{
+        origin::tests::{device, target, wait_for},
+        worker::Frame,
+        Action,
+    };
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("assets")).unwrap();
+    std::fs::write(root.path().join("assets/character.mp4"), "clip").unwrap();
+    device(root.path(), DIARY, Default::default(), |input, pages| {
+        let video = |f: &Frame| {
+            let mut videos = f.controls.iter();
+            videos.find_map(|c| Some((c.target, c.video.as_ref()?.facts.clone())))
+        };
+        let frame = wait_for(input, pages, |f| video(f).is_some());
+        let (hero, facts) = video(&frame).unwrap();
+        assert_eq!((facts.part, facts.paused), ([0., 2.5], false));
+        input.send(Action::Presented(frame.receipt.id)).unwrap();
+        for (kind, time) in [(Playing, Some(1.5)), (Ended, None)] {
+            let event = Event {
+                target: hero,
+                source: "assets/character.mp4".into(),
+                kind,
+                time,
+            };
+            input.send(Action::Played(Box::new(event))).unwrap();
+        }
+        let frame = wait_for(input, pages, |f| {
+            target(f, "At 1.5").is_some() && video(f).unwrap().1.part == [2.5, 5.]
+        });
+        input.send(Action::Presented(frame.receipt.id)).unwrap();
         let now = target(&frame, "Now").unwrap();
         input.send(Action::Press(now)).unwrap();
         let moved = wait_for(input, pages, |f| !f.seeks.is_empty());

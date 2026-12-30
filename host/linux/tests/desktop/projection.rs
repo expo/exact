@@ -48,7 +48,7 @@ mod row_program;
 #[path = "schemes.rs"]
 mod schemes;
 #[path = "semantics.rs"]
-mod semantics;
+pub(in crate::desktop) mod semantics;
 #[path = "sets.rs"]
 mod sets;
 #[path = "text_selection.rs"]
@@ -854,6 +854,7 @@ fn worker_frames(
         streams: String::new(),
         settings: options.settings,
         seen: Default::default(),
+        turns: None,
         entry: Default::default(),
         #[cfg(feature = "commands")]
         commands: options.commands.is_some(),

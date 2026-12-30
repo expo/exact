@@ -49,6 +49,7 @@ FieldCommandsStubKt.class
 FieldDecorationsStubKt.class
 FieldLengthStubKt.class
 FieldSchemeStubKt.class
+FileDropsStubKt.class
 FilePickerStubKt.class
 FocusGroupsStubKt.class
 FocusPairsStubKt.class
@@ -79,6 +80,7 @@ LineRoomStubKt.class
 LinkRoleStubKt.class
 ListRevealsStubKt.class
 ListStripStubKt.class
+ListTransitionsStubKt.class
 LiveUpdateStubKt.class
 MarkdownFieldStubKt.class
 MaterialBackdropStubKt.class
@@ -107,6 +109,7 @@ ProgressStubKt.class
 PullRefreshStubKt.class
 QueryFoldersStubKt.class
 RefusalsStubKt.class
+ReminderClicksStubKt.class
 RevealResultsStubKt.class
 RoundedClipsStubKt.class
 RouteSheetsStubKt.class

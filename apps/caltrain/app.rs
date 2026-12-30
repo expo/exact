@@ -9,7 +9,7 @@
 #[allow(dead_code)]
 mod schedule;
 
-use exact_app::Error;
+use exact_app::{Error, Table};
 use exact_types::{
     Departure, Location, NextTrainsEntry, NextTrainsProps, Station, WidgetDeparture,
 };
@@ -41,7 +41,7 @@ impl App {
         })
     }
 
-    async fn stations(&self, location: Location) -> Result<Vec<Station>, Error> {
+    async fn stations(&self, location: Location) -> Result<Table<Station>, Error> {
         let loc = check_location(location)?;
         Ok(schedule::stations(loc)
             .into_iter()
@@ -49,7 +49,7 @@ impl App {
             .collect())
     }
 
-    async fn nearest(&self, location: Location, count: f64) -> Result<Vec<Station>, Error> {
+    async fn nearest(&self, location: Location, count: f64) -> Result<Table<Station>, Error> {
         let loc = check_location(location)?;
         let rows =
             schedule::nearest(loc, count).map_err(|msg| Error::code("E_BAD_ARGUMENTS", msg))?;
@@ -68,7 +68,7 @@ impl App {
         id: String,
         direction: String,
         now_ms: f64,
-    ) -> Result<Vec<Departure>, Error> {
+    ) -> Result<Table<Departure>, Error> {
         let rows = schedule::board(&id, &direction, now_ms).map_err(|err| match err {
             schedule::BoardError::BadArguments(msg) => Error::code("E_BAD_ARGUMENTS", msg),
             schedule::BoardError::UnknownStation(id) => {
@@ -87,7 +87,7 @@ impl App {
             .collect())
     }
 
-    async fn search(&self, query: String, location: Location) -> Result<Vec<Station>, Error> {
+    async fn search(&self, query: String, location: Location) -> Result<Table<Station>, Error> {
         let loc = check_location(location)?;
         Ok(schedule::search(&query, loc)
             .into_iter()

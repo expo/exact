@@ -1,6 +1,7 @@
 use crate::{
     batch::{self, Events, Work},
-    Activity, Asked, Failure, Library, Message, Reply, Request, Services, Table, Token, Waker,
+    Activity, AnswerValue, Asked, Failure, Library, Message, Reply, Request, Services, Table,
+    Token, Waker,
 };
 use exact_library_abi::{Batch, Bytes};
 use std::{
@@ -8,9 +9,6 @@ use std::{
     ffi::c_void,
     sync::{mpsc::Receiver, Arc},
 };
-
-/// The bytes that one library may keep.
-const KEPT: usize = exact_library_abi::limit::KEPT;
 
 struct Call {
     /// `None` once nobody waits for the call.
@@ -27,7 +25,6 @@ struct Opening {
     last_request: u64,
     last_handle: u64,
     kept: BTreeMap<u64, Table>,
-    kept_bytes: usize,
     events: Events,
     dropped: BTreeSet<u64>,
     /// Whether to run a turn even without events.
@@ -90,7 +87,7 @@ impl<S: Services> Worker<S> {
                     self.activity.clear();
                     return;
                 }
-                if (self.opening.as_ref()).is_some_and(|opening| opening.events.is_full()) {
+                if (self.opening.as_ref()).is_some_and(|opening| opening.events.is_chunk_ready()) {
                     break;
                 }
             }
@@ -180,7 +177,6 @@ impl<S: Services> Worker<S> {
             last_request: 0,
             last_handle: 0,
             kept: BTreeMap::new(),
-            kept_bytes: 0,
             events,
             dropped: BTreeSet::new(),
             again: false,
@@ -211,7 +207,15 @@ impl<S: Services> Worker<S> {
                 let reopen = work.iter().any(|work| matches!(work, Work::Reopen));
                 for work in work {
                     // A library that closes starts nothing new.
-                    if !reopen || matches!(work, Work::Answer(..) | Work::Fail(..)) {
+                    if !reopen
+                        || matches!(
+                            work,
+                            Work::Answer(..)
+                                | Work::AnswerView(..)
+                                | Work::AnswerHandle(..)
+                                | Work::Fail(..)
+                        )
+                    {
                         opening.start(work, &events, &mut self.services);
                     }
                 }
@@ -288,8 +292,9 @@ impl Opening {
         if code != 0 {
             return Err(format!("the library failed with code {code}"));
         }
-        // SAFETY: the work of a turn that returned 0 is valid until `release`.
-        let copied = unsafe { batch::copied(&out) };
+        // SAFETY: the work of a turn that returned 0 is valid until `release`; nonzero handles
+        // stay valid until `drop_view`.
+        let copied = unsafe { batch::copied(&out, library.drop_view()) };
         unsafe { (table.release)(self.app) };
         let refused =
             |why: &dyn std::fmt::Display| format!("the library's work was refused: {why}");
@@ -308,9 +313,18 @@ impl Opening {
                 self.calls.contains_key(id) && !answered.contains(id)
             };
             match work {
-                Work::Answer(id, _) | Work::Fail(id, ..) => {
+                Work::Answer(id, _) | Work::AnswerView(id, _) | Work::Fail(id, ..) => {
                     if !waits(id, &answered) {
                         return Err("an answer to a call that does not wait");
+                    }
+                    answered.insert(*id);
+                }
+                Work::AnswerHandle(id, handle) => {
+                    if !waits(id, &answered) {
+                        return Err("an answer to a call that does not wait");
+                    }
+                    if events.viewed(*handle).is_none() && !kept.contains(handle) {
+                        return Err("it answers with a handle that it does not hold");
                     }
                     answered.insert(*id);
                 }
@@ -342,25 +356,29 @@ impl Opening {
 
     fn start(&mut self, work: Work, events: &Events, services: &mut impl Services) {
         match work {
-            Work::Answer(id, value) => self.answer(id, Ok(value)),
+            Work::Answer(id, value) => self.answer(id, Ok(AnswerValue::Bytes(value))),
+            Work::AnswerView(id, table) => self.answer(id, Ok(AnswerValue::Table(table))),
+            Work::AnswerHandle(id, handle) => {
+                let table = self
+                    .kept
+                    .get(&handle)
+                    .or_else(|| events.viewed(handle))
+                    .expect("a checked handle")
+                    .clone();
+                self.answer(id, Ok(AnswerValue::Table(table)));
+            }
             Work::Fail(id, code, message) => self.answer(id, Err(Failure::App { code, message })),
             Work::Send(id, number, request) => self.send(id, number, request, services),
             Work::Keep(handle) => {
-                let viewed = events
-                    .viewed(handle)
-                    .filter(|_| !self.kept.contains_key(&handle));
-                let bytes = self.kept_bytes + viewed.map_or(0, |table| table.bytes().len());
-                let fits = bytes <= KEPT;
-                if let (true, Some(table)) = (fits, viewed) {
-                    self.kept.insert(handle, table.clone());
-                    self.kept_bytes = bytes;
+                if !self.kept.contains_key(&handle) {
+                    if let Some(table) = events.viewed(handle) {
+                        self.kept.insert(handle, table.clone());
+                    }
                 }
-                self.events.kept(handle, fits);
+                self.events.kept(handle, true);
             }
             Work::Release(handle) => {
-                if let Some(table) = self.kept.remove(&handle) {
-                    self.kept_bytes -= table.bytes().len();
-                }
+                self.kept.remove(&handle);
             }
             Work::Again => self.again = true,
             Work::Reopen => {}

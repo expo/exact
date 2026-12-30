@@ -24,7 +24,12 @@ struct AppCodeDataSource<'a> {
 }
 
 impl<'a> AppCodeDataSource<'a> {
-    fn new(app_id: String, plan: &'a Plan, evaluator: Evaluator, allow_http_defer: bool) -> Self {
+    fn new(
+        app_id: String,
+        plan: &'a Plan,
+        evaluator: Evaluator,
+        allow_http_defer: bool,
+    ) -> Self {
         Self {
             app_id,
             plan,

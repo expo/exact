@@ -10,10 +10,10 @@
 use crate::tables::{source_layouts, split_call_args};
 use crate::DynamicEntry;
 use exact_library_carrier::{
-    abi, Answer, Carrier, Failure, Library, Replies, Request, Services, Table, Token,
+    abi, Answer, AnswerValue, Carrier, Failure, Library, Replies, Request, Services, Table, Token,
 };
 use exact_plan::{Plan, Value};
-use exact_slab::RowLayout;
+use exact_slab::{decode_table, RowLayout};
 use std::{
     collections::BTreeMap,
     fmt, fs,
@@ -144,7 +144,7 @@ impl LiveOpening {
         source: &str,
         args_bytes: Vec<u8>,
         tables: Vec<Table>,
-    ) -> Result<Vec<u8>, BakeError> {
+    ) -> Result<AnswerValue, BakeError> {
         *self.sent.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let slot: Arc<(Mutex<Option<Answer>>, Condvar)> =
             Arc::new((Mutex::new(None), Condvar::new()));
@@ -169,7 +169,7 @@ impl LiveOpening {
             });
         }
         match answer {
-            Ok(bytes) => Ok(bytes),
+            Ok(answer) => Ok(answer),
             Err(Failure::App { code, message }) => Err(BakeError::Failed {
                 source: source.to_owned(),
                 code: Some(code),
@@ -192,12 +192,13 @@ impl LiveOpening {
 struct RecordedCall {
     source: String,
     args: Vec<Value>,
-    answer: Vec<u8>,
+    answer: AnswerValue,
 }
 
 /// Evaluates compiled app sources natively on the build machine while refusing HTTP requests and
 /// cross-call statefulness.
 pub struct Evaluator {
+    plan: Plan,
     library: Library,
     layouts: BTreeMap<String, Vec<Option<RowLayout>>>,
     last: Option<LiveOpening>,
@@ -214,6 +215,7 @@ impl Evaluator {
             unsafe { Library::new((entry.0)(&abi::Platform::NONE)) }.map_err(BakeError::Load)?;
         let layouts = source_layouts(plan, library.sources());
         Ok(Self {
+            plan: plan.clone(),
             library,
             layouts,
             last: None,
@@ -225,6 +227,7 @@ impl Evaluator {
     fn from_library(library: Library, plan: &Plan) -> Self {
         let layouts = source_layouts(plan, library.sources());
         Self {
+            plan: plan.clone(),
             library,
             layouts,
             last: None,
@@ -244,24 +247,25 @@ impl Evaluator {
         let encoded_args = Value::list(args.to_vec()).to_bytes();
         let (scalar, tables) = self.encode_args(source, &encoded_args)?;
         let fresh = LiveOpening::open(self.library.clone());
-        let bytes = fresh.call(source, scalar, tables)?;
-        let value = Value::from_bytes(&bytes).map_err(|e| BakeError::Failed {
-            source: source.to_owned(),
-            code: None,
-            message: format!("invalid answer encoding: {e:?}"),
-        })?;
-        self.replay(&fresh, source, &encoded_args, &bytes)?;
+        let answer = fresh.call(source, scalar, tables)?;
+        let value = self.value(source, &answer)?;
+        self.replay(&fresh, source, &encoded_args, answer.bytes())?;
         if let Some(previous) = self.last.take() {
-            self.replay(&previous, source, &encoded_args, &bytes)?;
+            self.replay(&previous, source, &encoded_args, answer.bytes())?;
             if let Some(first) = self.first.as_ref() {
                 let first_encoded = Value::list(first.args.clone()).to_bytes();
-                self.replay(&previous, &first.source, &first_encoded, &first.answer)?;
+                self.replay(
+                    &previous,
+                    &first.source,
+                    &first_encoded,
+                    first.answer.bytes(),
+                )?;
             }
         } else {
             self.first = Some(RecordedCall {
                 source: source.to_owned(),
                 args: args.to_vec(),
-                answer: bytes,
+                answer,
             });
         }
         self.last = Some(fresh);
@@ -273,9 +277,31 @@ impl Evaluator {
     pub fn finish(mut self) -> Result<(), BakeError> {
         if let (Some(first), Some(last)) = (self.first.take(), self.last.take()) {
             let encoded = Value::list(first.args).to_bytes();
-            self.replay(&last, &first.source, &encoded, &first.answer)?;
+            self.replay(&last, &first.source, &encoded, first.answer.bytes())?;
         }
         Ok(())
+    }
+
+    fn value(&self, source: &str, answer: &AnswerValue) -> Result<Value, BakeError> {
+        let read = match answer {
+            AnswerValue::Bytes(bytes) => {
+                Value::from_bytes(bytes).map_err(|why| format!("invalid answer encoding: {why:?}"))
+            }
+            AnswerValue::Table(table) => {
+                let plan = &self.plan;
+                let mut sources = plan.sources.iter();
+                match sources.find(|row| plan.str(row.name) == source) {
+                    Some(row) => decode_table(plan, row.ty, table.bytes(), None)
+                        .map(|value| value.expect("a value without a budget")),
+                    None => Err("the plan has no such source".into()),
+                }
+            }
+        };
+        read.map_err(|message| BakeError::Failed {
+            source: source.to_owned(),
+            code: None,
+            message,
+        })
     }
 
     fn encode_args(&self, source: &str, args: &[u8]) -> Result<(Vec<u8>, Vec<Table>), BakeError> {
@@ -300,7 +326,7 @@ impl Evaluator {
     ) -> Result<(), BakeError> {
         let (scalar, tables) = self.encode_args(source, encoded_args)?;
         let actual = opening.call(source, scalar, tables)?;
-        if actual != expected {
+        if actual.bytes() != expected {
             return Err(BakeError::Stateful {
                 source: source.to_owned(),
             });

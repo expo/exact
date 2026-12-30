@@ -2255,13 +2255,28 @@
               "x-ios-impact": "stamp-entitlements"
             },
             "appGroups": {
-              "description": "App Groups of the iOS app and its share and widget extensions. Apps of one team that name the same group share its container.",
+              "description": "A group shared with share and widget extensions, or a module's group shared only with the listed extension bundle IDs.",
               "type": "array",
               "uniqueItems": true,
               "items": {
-                "type": "string",
-                "pattern": "^group(\\.[A-Za-z0-9-]+)+$",
-                "x-hint": "Use the group's full identifier, such as group.org.example.shared, without a wildcard."
+                "oneOf": [
+                  { "$ref": "#/$defs/iosAppGroup" },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["id", "module", "extensions"],
+                    "properties": {
+                      "id": { "$ref": "#/$defs/iosAppGroup" },
+                      "module": { "type": "string", "pattern": "^local/[a-z][a-z0-9-]*$" },
+                      "extensions": {
+                        "type": "array",
+                        "uniqueItems": true,
+                        "items": { "type": "string", "minLength": 1 }
+                      }
+                    }
+                  }
+                ],
+                "x-hint": "Use a group identifier or an object with id, module and extensions."
               },
               "x-ios-impact": "stamp-entitlements"
             },
@@ -2534,6 +2549,26 @@
                 }
               },
               "description": "The channels on which scheduleLocal can post."
+            },
+            "carMessagingService": {
+              "type": "boolean",
+              "description": "Show this app in the Android Auto launcher with the built-in messaging screen."
+            },
+            "mediaBrowserService": {
+              "type": "object",
+              "required": [
+                "name"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$",
+                  "x-hint": "Write the class with its package, such as com.example.charge.Radio.",
+                  "description": "The Kotlin class in a linked module that extends dev.exact.media.CatalogService."
+                }
+              },
+              "description": "Let trusted Android media clients browse the linked module's audio catalog."
             },
             "wearableListenerService": {
               "type": "object",
@@ -3225,6 +3260,11 @@
     "mailClientOutsideIos": {
       "not": {},
       "x-hint": "Remove mailClient from this host. Only host.ios.mailClient asks for the default mail app entitlement. On other hosts, handle mailto in protocol_handlers."
+    },
+    "iosAppGroup": {
+      "type": "string",
+      "pattern": "^group(\\.[A-Za-z0-9-]+)+$",
+      "x-hint": "Use the group's full identifier, such as group.org.example.shared, without a wildcard."
     },
     "appGroupsOutsideAppleApps": {
       "not": {},

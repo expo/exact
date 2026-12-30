@@ -28,6 +28,7 @@ use crate::fence::{Fence, Fenced, FencedDirectory};
 use crate::kept_file::{account_root, read_account_kept, write_account_kept};
 use crate::refresh::{RefreshWork, Refreshes, Resend};
 use crate::sign_in::{Attempt, Deferred, Kept, SignInWork, Slot};
+use crate::streams::Delivery;
 #[cfg(test)]
 use crate::windows::tests::Seed;
 use crate::windows::{asking, Account, Asked, Engines, Many, One, Windows};
@@ -102,6 +103,8 @@ pub struct DoorCapability {
     pub(crate) epoch: Option<u64>,
     #[cfg(feature = "account-actor")]
     pub(crate) actor: Option<String>,
+    #[cfg(feature = "account-actor")]
+    pub(crate) fetch: Option<crate::work::ActorFetch>,
     /// A request carrying the login's OAuth credential, sent for the first time: what it is
     /// sent again as after a refresh, once.
     pub(crate) resend: Option<Resend>,
@@ -257,7 +260,7 @@ where
     /// The last read of the record found the store's lease held: account work waits.
     pub(crate) contended: bool,
     /// Replies delivered while the lease was held, delivered once the record reads again.
-    replies: Vec<(DoorCapability, Reply)>,
+    replies: Vec<(DoorCapability, Delivery)>,
     pub(crate) stage: Stage<W>,
     /// The login changed and the windows still show the old one: what answers the calls that
     /// changed it, held until [`AccountDoor::views_gone`].
@@ -730,7 +733,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         }
         let mut replies = std::mem::take(&mut self.replies).into_iter();
         for (capability, reply) in replies.by_ref() {
-            self.hand_reply(&capability, reply);
+            self.hand_delivery(&capability, reply);
             if self.contended {
                 break;
             }
@@ -826,12 +829,16 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
     /// refresh and is handed out again once ([`crate::RefreshWork`]); a second answer to it
     /// is refused (`StaleGeneration`).
     pub fn deliver(&mut self, capability: &DoorCapability, reply: Reply) -> Verdict {
+        self.deliver_step(capability, Delivery::Reply(reply))
+    }
+
+    pub(crate) fn deliver_step(&mut self, capability: &DoorCapability, reply: Delivery) -> Verdict {
         self.follow();
         if self.contended {
             self.replies.push((capability.clone(), reply));
             return Verdict::Queued;
         }
-        let verdict = self.hand_reply(capability, reply);
+        let verdict = self.hand_delivery(capability, reply);
         self.pump();
         verdict
     }
@@ -843,18 +850,28 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
     /// read then, even once it reads again unmoved: an engine that lost a reply never takes
     /// another. While another holder has the lease the reply waits, queued, for a later pump.
     pub(crate) fn hand_reply(&mut self, capability: &DoorCapability, reply: Reply) -> Verdict {
+        self.hand_delivery(capability, Delivery::Reply(reply))
+    }
+
+    fn hand_delivery(&mut self, capability: &DoorCapability, reply: Delivery) -> Verdict {
         if !self.is_live(capability) {
             return Verdict::StaleGeneration;
         }
-        if let Some(verdict) = self.intercept(capability, &reply) {
-            return verdict;
-        }
         let reply = match reply {
-            Reply::Failed { kind, .. } if capability.credentialed => Reply::Failed {
-                kind,
-                message: crate::work::scrubbed(kind),
-            },
-            reply => reply,
+            Delivery::Reply(reply) => {
+                if let Some(verdict) = self.intercept(capability, &reply) {
+                    return verdict;
+                }
+                Delivery::Reply(match reply {
+                    Reply::Failed { kind, .. } if capability.credentialed => Reply::Failed {
+                        kind,
+                        message: crate::work::scrubbed(kind),
+                    },
+                    reply => reply,
+                })
+            }
+            #[cfg(feature = "account-actor")]
+            read => read,
         };
         let (committed, opened) = (&self.committed, self.opened);
         let key = self.partition().map(str::to_owned);
@@ -864,18 +881,11 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         let (mut reply, mut verdict) = (Some(reply), Verdict::StaleGeneration);
         let held = committed.holding(opened, false, &mut || {
             if let Some(reply) = reply.take() {
+                verdict = reply.land(engine, capability);
                 #[cfg(feature = "account-actor")]
-                let reply =
-                    if let Some(retired) = capability.retired_actor(engine.navigation_epoch()) {
-                        if engine.retry_actor_read(&capability.inner) {
-                            verdict = Verdict::Accepted;
-                            return;
-                        }
-                        retired
-                    } else {
-                        reply
-                    };
-                verdict = engine.deliver(&capability.inner, reply);
+                if capability.fetch.is_some() {
+                    return;
+                }
                 let kept = (verdict == Verdict::Accepted).then(|| engine.take_kept());
                 if let (Some(bytes), Some(key)) = (kept.flatten(), &key) {
                     write_account_kept(&self.config.base, key, &bytes);
@@ -918,6 +928,11 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
     /// cancelled or superseded, under the same login and generation, it does not.
     pub(crate) fn admitted(&mut self, capability: &DoorCapability) -> bool {
         let engine = self.stage.asked(&capability.inner);
+        #[cfg(feature = "account-actor")]
+        if let Some(fetch) = &capability.fetch {
+            return fetch.owner.strong_count() != 0
+                && engine.is_some_and(|e| capability.epoch == Some(e.navigation_epoch()));
+        }
         engine.is_some_and(|engine| engine.admit(&capability.inner).is_ok())
     }
 
@@ -938,6 +953,8 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
             epoch: None,
             #[cfg(feature = "account-actor")]
             actor: None,
+            #[cfg(feature = "account-actor")]
+            fetch: None,
         }
     }
 

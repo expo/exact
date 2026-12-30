@@ -45,6 +45,9 @@ internal object UniformNative {
     @JvmStatic external fun drawings(view: Long, catalogue: ByteArray)
     @JvmStatic external fun picture(view: Long, source: String, bitmap: Bitmap)
     @JvmStatic external fun forget(view: Long, source: String)
+    @JvmStatic external fun fields(view: Long, nodes: IntArray)
+    @JvmStatic external fun lacks(view: Long, node: Int): Boolean
+    @JvmStatic external fun field(view: Long, node: Int, bitmap: Bitmap)
     @JvmStatic external fun face(view: Long): String?
     @JvmStatic external fun font(view: Long, face: String, file: ByteBuffer?, index: Int, axes: String)
     /** Drops the pixels of a picture, and says if no thread reads them. [missing] names it when they are wanted again. */
@@ -185,8 +188,11 @@ internal class UniformPage {
     private var screen: UniformScreen? = null
     private var window: SurfaceHolder? = null
     private var windowed = false
-    /** The width of each picture that the renderer has, by its source. */
-    private val given = HashMap<String, Int>()
+    private val known = KnownPictures { url ->
+        UniformNative.forget(view, url)
+        // The store may have dropped the pixels, which the renderer had. Now nothing has them.
+        images?.takeBack(url)
+    }
     /** The revision of the scene whose pictures were given, unless one has arrived since. */
     private var looked = -1L
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -226,6 +232,8 @@ internal class UniformPage {
             val covered = UniformNative.rest(view)
             letGo()
             givePixels(drawn)
+            screen?.fields?.rest()
+            page?.fieldHost?.settle()
             if (covered) screen?.freeWindow()
         }
     }
@@ -253,6 +261,11 @@ internal class UniformPage {
     /** The host has a picture that it did not have before. */
     fun pictureArrived() {
         looked = -1
+    }
+
+    /** The system is short of memory. */
+    fun trim() {
+        if (view != 0L) known.trim()
     }
 
     /** Ends all of it, once the session is gone. */
@@ -323,6 +336,9 @@ internal class UniformPage {
         page = host
     }
 
+    /** Whether whole frames show the page, with the text fields in its scrollers. */
+    fun shows(host: ExactCanvasView?) = host != null && host === page && screen?.shows == true
+
     /** Asks for a frame of the page, if whole frames show it. */
     fun redraws(host: ExactCanvasView): Boolean {
         val screen = screen?.takeIf { it.shows && host === page } ?: return false
@@ -338,6 +354,7 @@ internal class UniformPage {
         val colour = if (ground == 0 && !behind) host.themeState.surfaceArgb(host.isDarkMode) else ground
         if (!windowed) UniformNative.window(view, window?.surface)
         windowed = true
+        screen.fields.give(view)
         val pulled = if (host.edges.active) host.activeScrollId else 0
         if (pulled != 0) screen.pull(pulled)
         val news = if (ids.size > still.size) -1 else UniformNative.whole(
@@ -517,7 +534,9 @@ internal class UniformPage {
             val x = (scene.shownScrollX(node) * density).roundToInt().toFloat()
             val y = (scene.shownScrollY(node) * density).roundToInt().toFloat()
             canvas.translate(-x, -y)
-            (host.parent as? FieldScrollLayout)?.drawFields(canvas, node.id)
+            (host.parent as? FieldScrollLayout)?.drawFields(
+                canvas, node.id, port.left - port.left.roundToInt(), port.top - port.top.roundToInt(),
+            )
             canvas.translate(x, y)
         }
         if (PULL_REFRESH && scene.drawRefresh(host, canvas, node, node.shownWidth * density, node.shownHeight * density)) {
@@ -677,31 +696,26 @@ internal class UniformPage {
         while (true) {
             val url = UniformNative.missing(view) ?: break
             host.images.takeBack(url)
-            given.remove(url)
+            known.lose(url)
             for (id in host.scene.imageNodesByUrl[url].orEmpty()) host.scene.nodeById(id)?.let { host.imageBitmap(it) }
         }
         givePictures(host)
     }
 
-    private fun forget(host: ExactCanvasView, url: String) {
-        UniformNative.forget(view, url)
-        // The store may have dropped the pixels, which the renderer had. Now nothing has them.
-        host.images.takeBack(url)
-    }
-
     /** Gives the bitmaps that the store has for the scene and that the view does not have yet. */
     private fun givePictures(host: ExactCanvasView) {
         val scene = host.scene
-        given.keys.removeAll { url -> (url !in scene.imageNodesByUrl).also { if (it) forget(host, url) } }
-        host.images.evicted { url -> given.remove(url) != null && UniformNative.drop(view, url) }
+        images = host.images
+        known.sync(scene.imageNodesByUrl.keys, host.images::stays)
+        host.images.evicted { url -> known.lose(url) && UniformNative.drop(view, url) }
         host.images.looking {
             for ((url, nodes) in scene.imageNodesByUrl) {
                 val picture = nodes.mapNotNull { id -> scene.nodeById(id)?.let { host.imageBitmap(it, draws = false) } }
                     .maxByOrNull { it.width } ?: continue
-                if (given.getOrDefault(url, 0) >= picture.width) continue
+                if (known.has(url, picture.width)) continue
                 val bytes = if (picture.config == Bitmap.Config.ARGB_8888) picture else picture.copy(Bitmap.Config.ARGB_8888, false)
                 UniformNative.picture(view, url, bytes)
-                given[url] = picture.width
+                known.add(url, picture.width)
             }
         }
     }

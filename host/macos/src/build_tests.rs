@@ -119,7 +119,7 @@ fn images_video_and_file_drags_select_the_app_file_reader() {
 
 #[test]
 fn video_controls_require_a_dedicated_development_host() {
-    let cache = include_str!("build.rs")
+    let cache = include_str!("build_dev.rs")
         .split_once("pub fn dev_host_cache_key(")
         .unwrap()
         .1;

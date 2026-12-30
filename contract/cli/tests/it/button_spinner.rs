@@ -34,7 +34,7 @@ fn a_native_button_shows_a_spinner_in_the_place_of_its_symbol() {
             "|Saving",
         ),
     ] {
-        for (host, plan) in each_target("spinner", &app(face)) {
+        for (host, plan) in each_target(&app(face)) {
             if !matches!(host, "ios" | "macos" | "web" | "test") {
                 let refusal = plan.unwrap_err();
                 assert!(
@@ -55,7 +55,7 @@ fn a_native_button_shows_a_spinner_in_the_place_of_its_symbol() {
         }
     }
     let plain = app("        text \"Save\"\n");
-    for (host, plan) in each_target("no-spinner", &plain) {
+    for (host, plan) in each_target(&plain) {
         assert!(!exact_core_plan::button_spinner(&plan.unwrap()), "{host}");
     }
 }
@@ -64,7 +64,7 @@ fn a_native_button_shows_a_spinner_in_the_place_of_its_symbol() {
 #[test]
 fn a_progress_does_not_give_a_custom_button_the_native_look() {
     let source = app(SAVE).replace(" buttonStyle=\"bordered-prominent\"", "");
-    for (host, plan) in each_target("custom-spinner", &source) {
+    for (host, plan) in each_target(&source) {
         let plan = plan.unwrap_or_else(|e| panic!("{host}: {e}"));
         assert!(!exact_core_plan::button_spinner(&plan), "{host}");
         assert!(plan.strings.iter().any(|s| s == "progress"), "{host}");
@@ -100,7 +100,7 @@ fn a_bar_button_shows_a_spinner_on_apple_hosts() {
         (&bottom, &["ios"]),
         (&window, &["macos"]),
     ] {
-        for (host, plan) in each_target("bar-spinner", source) {
+        for (host, plan) in each_target(source) {
             let plan = plan.unwrap_or_else(|e| panic!("{host}: {e}"));
             let shown = exact_core_plan::button_spinner(&plan);
             assert_eq!(shown, hosts.contains(&host), "{host}: {source}");
@@ -133,7 +133,7 @@ fn a_native_button_refuses_what_is_no_spinner() {
             "not a `row`",
         ),
     ] {
-        for (host, plan) in each_target("bad-spinner", &app(face)) {
+        for (host, plan) in each_target(&app(face)) {
             let error = plan.err().unwrap_or_else(|| panic!("{host} takes {face}"));
             assert!(error.contains(reason), "{host}: {reason}: {error}");
         }

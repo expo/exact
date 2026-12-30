@@ -47,13 +47,21 @@ exact close
 
 A session keeps the app it compiled at its first `open`. After you edit the source or change a setting, run `exact close` and open it again.
 
+While a person has the app open from `exact dev ios`, `show`, `inspect`, `style`, `lookup`, `requests` and `wait` can read it from the same folder when you name `ios`, as in `exact show ios`. They are refused when `exact dev ios` links a build for the app, for example to add its own Swift code.
+
+`press`, `type`, `scroll` and `back` also need the person's permission, because they act with the person's account and data. The person presses `a` in that terminal, or starts it with `exact dev ios --agent-input`.
+
+Other commands that name `ios`, such as `open`, `clock`, `answer` and `record`, are refused even with input on. [Look inside the app you have open](testing.md#look-inside-the-app-you-have-open) shows how to open a copy for them. `exact close` also lets go of the person's app and leaves it open. The person presses `i` in that terminal to share it again.
+
+From `exact dev macos`, name `macos`. `show`, `inspect` and `requests` read the Mac app, and `press` and `type` need the same permission.
+
 To drive the files of one platform without its host, open with `--target`, as in `exact open / --target macos`. [Run the tests as another platform](testing.md#run-the-tests-as-another-platform) lists the platforms and what the option decides.
 
 ## Test and verify
 
 Write tests in `app.test.contract` and run them with `exact test`. `exact verify` walks the app's screens, URLs and requests on its own. See [Test and verify an app](testing.md).
 
-Before you report a change as done, `exact check` reports no errors, `exact test` reports 0 failed, and `exact verify` reports `verified (hostless)` or every unknown claim is explained. Then run the app on each host it ships to. `exact dev` serves it on the web, iOS, macOS and Linux. To press, type and take a picture of a Mac app from a command, [try it from a script](platforms/macos.md#try-the-app-from-a-script).
+Before you report a change as done, `exact check` reports no errors, `exact test` reports 0 failed, and `exact verify` reports `verified (hostless)` or every unknown claim is explained. Then run the app on each host it ships to. `exact dev` runs it on the web, iOS, macOS, Android, Linux and Windows. To press, type and take a picture of a Mac app from a command, [try it from a script](platforms/macos.md#try-the-app-from-a-script).
 
 If an app builds but looks or acts wrong, find what you see in [Pitfalls](pitfalls.md) or [Game pitfalls](game-pitfalls.md).
 
@@ -74,7 +82,9 @@ Add a stdio server to your MCP client that runs it on your app's directory:
 }
 ```
 
-It offers three read-only tools:
+You can also start it with `exact dev-preflight [workspace_root]`, where the directory is the current one by default. The command runs the file that `EXACT_AGENT_MCP` names. If the variable is not set or names no file, the command looks for `exact-agent-mcp` beside `exact`, in `target/release` and `target/debug` of the current directory, and on `PATH`.
+
+The server offers three read-only tools:
 
 - `check` type-checks a file in the app's directory (`app.contract` by default) and returns its diagnostics.
 - `check_source` type-checks unsaved source at a path, without writing it.

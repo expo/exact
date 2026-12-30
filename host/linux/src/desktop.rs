@@ -1,10 +1,12 @@
 //! GTK owns native editing and the display clock. The worker owns the session.
 #[cfg(feature = "account")]
 pub mod account;
+#[cfg(feature = "desktop-app-code")]
+pub mod app_code;
 mod details;
 mod disclosure;
-#[cfg(feature = "documents")]
-mod documents;
+#[cfg(feature = "documents-host")]
+pub mod documents;
 #[cfg(any(feature = "script", all(feature = "providers", feature = "origin")))]
 mod script;
 #[cfg(feature = "documents")]
@@ -78,6 +80,12 @@ mod scroll;
 mod text;
 #[cfg(feature = "tray")]
 mod tray;
+#[cfg(feature = "orientation")]
+mod turn;
+/// The build gives an app that reads the orientation to no presenter without the feature.
+#[cfg(not(feature = "orientation"))]
+#[path = "desktop/no_turn.rs"]
+mod turn;
 #[cfg(feature = "uniform")]
 mod uniform;
 #[cfg(feature = "signed-updates")]
@@ -92,6 +100,7 @@ pub use vector::draw_static;
 mod entry;
 #[cfg(any(feature = "wall-clock", feature = "origin"))]
 pub(crate) mod wall;
+mod widgets;
 #[cfg(feature = "commands")]
 mod windows;
 mod worker;
@@ -128,41 +137,8 @@ use std::{
     sync::mpsc::{self, Sender},
     thread,
 };
+use widgets::{drawing_area, recycle, refill, Widgets};
 use worker::{Action, Background, Control, Frame, Receipt, Target};
-
-fn drawing_area(widget: &Widget) -> DrawingArea {
-    #[cfg(feature = "canvas-trial")]
-    if let Some(overlay) = widget.downcast_ref::<gtk4::Overlay>() {
-        return overlay.child().and_downcast().unwrap();
-    }
-    if let Some(button) = widget.downcast_ref::<Button>() {
-        button
-            .child()
-            .and_downcast::<DrawingArea>()
-            .unwrap_or_else(|| {
-                let child = DrawingArea::new();
-                child.set_accessible_role(gtk4::AccessibleRole::Presentation);
-                button.set_child(Some(&child));
-                child
-            })
-    } else {
-        widget.clone().downcast::<DrawingArea>().unwrap()
-    }
-}
-
-type Widgets = HashMap<Target, Native>;
-
-fn refill(map: &mut Widgets, spare: Option<Widgets>, count: usize) -> Widgets {
-    let n = map.len().min(count);
-    let next = spare.filter(|s| (n..=n * 2).contains(&s.capacity()));
-    std::mem::replace(map, next.unwrap_or_else(|| Widgets::with_capacity(n)))
-}
-
-fn recycle(mut old: Widgets, live: usize) -> Option<Widgets> {
-    let retired = !old.is_empty();
-    old.clear();
-    (retired && old.capacity() <= live * 2).then_some(old)
-}
 
 struct WindowState {
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
@@ -719,6 +695,13 @@ impl WindowState {
             motion.lose(&frame.lost);
         }
         self.leave(&mut old, frame.visits, &folded);
+        if focused.is_some_and(|t| !self.widgets.contains_key(&t))
+            && native::aim::focuses(&aim, &self.widgets)
+        {
+            // The action's own `focus` comes once the frame is drawn. Until then GTK would give
+            // the focus to the next control, and scroll to it.
+            gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
+        }
         let selected = (!self.parked.is_empty())
             .then(|| disclosure::selections(self.parked.values().chain(self.widgets.values())));
         let kept = self.parked.values().map(|n| &n.widget);
@@ -866,6 +849,8 @@ mod surface;
 mod video;
 #[cfg(feature = "queries")]
 pub use start::run_queries;
+#[cfg(all(feature = "query-clock", feature = "commands"))]
+pub use start::run_query_windows;
 #[cfg(feature = "sends")]
 pub use start::run_sends;
 pub use start::{present, run};
@@ -1118,6 +1103,10 @@ async fn session(
             system,
             ..Default::default()
         },
+        #[cfg(feature = "orientation")]
+        turns: Some(turn::Door::new(&window, &input)),
+        #[cfg(not(feature = "orientation"))]
+        turns: None,
         entry: options.entry,
         #[cfg(feature = "commands")]
         commands: commands.is_some(),

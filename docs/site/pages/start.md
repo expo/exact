@@ -27,7 +27,7 @@ Build one feature at a time. After each one:
 
 At the end, run `exact fmt --canonical`, then `exact check <platform>` for each of `web`, `ios`, `macos`, `android`, `linux` and `windows` that the app runs on. Rerun `exact test`. On macOS or Linux, also rerun `exact verify`. Report what each command printed and explain any claim that `exact verify` lists as false or unknown.
 
-Show me the files to edit and how to open the app on each platform. Use `exact dev` for the web, iOS, macOS, Linux and Windows. For Android and the terminal, follow the platform guides at https://exact.expo.dev/docs/platforms.md.
+Show me the files to edit and how to open the app on each platform. Use `exact dev` for the web, iOS, macOS, Android, Linux and Windows. For the terminal, follow the platform guide at https://exact.expo.dev/docs/platforms/terminal.md.
 ```
 
 ## Install Exact
@@ -56,7 +56,7 @@ setup (aarch64-apple-darwin)
   ios ready (local-xcode)
   macos ready (local-xcode)
   linux unavailable — Linux alpha builds require a Linux x86-64 machine with GTK 4
-  windows unavailable — Running and building need Windows on x64. `exact check windows` works on any computer.
+  windows unavailable — Running and building need Windows. `exact check windows` works on any computer.
   android ready (local-android-sdk)
 ```
 
@@ -73,7 +73,7 @@ For the web, [create an app](#create-an-app) now. For other platforms, follow th
 | [macOS](platforms/macos.md) | A Mac with Apple silicon | Xcode |
 | [Android](platforms/android.md) | A Mac or Linux computer | JDK 17 or later, the Android SDK and NDK, Kotlin and the Rust target `aarch64-linux-android` |
 | [Linux](platforms/linux.md) | Linux x86-64 | GTK 4.14 development files, and the Linux presenters from the clone |
-| [Windows](platforms/windows.md) | Windows x64 | The Visual Studio C++ build tools, and the Windows programs from the clone |
+| [Windows](platforms/windows.md) | Windows x64 or Arm | The Visual Studio C++ build tools, and the Windows programs from the clone |
 | [Terminal](platforms/terminal.md) | A Mac or Linux computer | `exact-tui-build` and `exact-tui-stub` from the clone |
 
 From the clone, add the Rust targets for the platforms you plan to use. To add both the iOS Simulator and Android targets, run the following command.
@@ -84,12 +84,14 @@ rustup target add aarch64-apple-ios-sim aarch64-linux-android
 
 ### TypeScript tools
 
-Skip this step for Hello and for terminal apps. Install esbuild and the TypeScript compiler if you use `app.ts` on macOS, Linux, Android or in a standalone iOS build. Android also needs `exact-ts-build` from the clone.
+Skip this step for Hello and for terminal apps. Install esbuild and the TypeScript compiler if you use `app.ts` on macOS, Windows, Linux, Android or in a standalone iOS build. Android also needs `exact-ts-build` from the clone.
 
 - The web can build ordinary relative imports such as `./text` without these tools, but reports `web.ts-check-skipped`. You need the tools to import app-owned `local/*` modules or bundle [trusted browser sources](../../@main/web/DATA.md#trusted-browser-sources) from `app.ts`.
 - Install the tools for `exact test` if `app.ts` imports other files or the app declares public settings.
 
-Run these commands from the clone. Set `platform` to `darwin-arm64` on Apple silicon or `linux-x64` on Linux x86-64. The last command is only for Android.
+On Windows, follow the [PowerShell setup for x64 and Arm](https://github.com/expo/exact/blob/main/host/windows/README.md#calculate-a-table). Stop before the commands that build and run Sheet.
+
+On macOS or Linux, run these commands from the clone. Set `platform` to `darwin-arm64` on Apple silicon or `linux-x64` on Linux x86-64. The last command is only for Android.
 
 ```sh
 platform=darwin-arm64
@@ -147,11 +149,12 @@ Run `exact dev` in the app's directory. It builds the app, serves the web build 
 | `I` | Pick an iOS Simulator, then open the app in it. |
 | `m` | Build and open the native macOS app. |
 | `r` | Rebuild now. |
+| `a` | Allow or stop [commands that act in the iOS or macOS app you opened last](testing.md#look-inside-the-app-you-have-open). |
 | `l` | Show or hide the iOS Simulator's logs. |
 | `?` | List the keys. |
 | `q` | Quit. |
 
-To start on one platform, name it. Use `exact dev web` for the browser or `exact dev ios` for the iOS Simulator. Use `exact dev macos`, `exact dev linux` or `exact dev windows` to open a native desktop window. Android and the terminal have their own commands in their guides.
+To start on one platform, name it. Use `exact dev web` for the browser, `exact dev ios` for the iOS Simulator or `exact dev android` for an Android phone or emulator. Use `exact dev macos`, `exact dev linux` or `exact dev windows` to open a native desktop window. The terminal has its own command in the [terminal guide](platforms/terminal.md).
 
 ## Edit, check and test
 

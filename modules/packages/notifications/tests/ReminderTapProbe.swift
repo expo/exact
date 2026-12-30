@@ -42,6 +42,10 @@ final class AppDelegate: UIResponder {}
   var location = "exact3:///"
   var opened: [String] = []
   func open(_ location: String) {
+    guard !sessions.isEmpty else {
+      (self.location, restorationActivity) = (location, nil)
+      return
+    }
     precondition(
       sessions.allSatisfy { $0.fences > opened.count }, "opened before the account check")
     opened.append(location)

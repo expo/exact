@@ -6,6 +6,7 @@
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Event, Runner};
+use crate::folder::Folder;
 use exact_kernel_style::StyleId;
 use exact_motion::{Animations, Direction, Easing, FillMode, Property, Value};
 use exact_plan::{Plan, Value as PlanValue};
@@ -735,8 +736,7 @@ fn a_colour_keyframe_takes_the_designs_tokens() {
     let from = &row.0[0].keyframes.0[0];
     assert_eq!(get(&from.values, Property::Color), Some([255, 0, 0, 255]));
     assert_eq!(get(&from.dark, Property::Color), Some([255, 255, 255, 255]));
-    let dir = std::env::temp_dir().join(format!("keyframe-token-axis-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     std::fs::write(
         dir.join("app.forma"),
         "forma t\n\naxes\n  tone = calm | loud\n\ntheme\n  c.chip = #cfced4\n    when tone=loud: #ff0000\n",
@@ -768,14 +768,7 @@ component App:
     session.set_contract_overlay(&path, source);
     for target in ["web", "ios", "macos", "android", "linux", "windows"] {
         let result = session.check_target(&path, Some(target), &mut Default::default());
-        if target != "windows" {
-            result.unwrap_or_else(|errors| panic!("{target}: {errors:?}"));
-        } else {
-            let errors = result.err().expect(target);
-            assert_eq!(errors[0].id, "lower-keyframes");
-            assert!(errors[0].message.contains("one factor for both axes"));
-            assert_eq!(errors[0].span.line, 3);
-        }
+        result.unwrap_or_else(|errors| panic!("{target}: {errors:?}"));
     }
 }
 

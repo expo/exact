@@ -107,11 +107,24 @@ pub(super) fn release_inputs(
     ))
 }
 
+pub(super) fn check_module(
+    plan: &Plan,
+    map: &contract::SourceMap,
+    release: bool,
+    bundles: Option<&mut exact_apple_tool::build::extensions::Bundles>,
+) -> Result<(), String> {
+    match bundles {
+        Some(bundles) => bundles.check_module(plan, map, release),
+        None => exact_apple_tool::build::actor::check_module(plan, map, release),
+    }
+}
+
 /// Check grants before invoking the compiler so a refusal keeps its source
 /// range even on a machine without the TypeScript tools.
 pub(super) fn app_module(
     ctx: &AdmissionContext<'_>,
     request: &exact_op::Request,
+    bundles: Option<&mut exact_apple_tool::build::extensions::Bundles>,
 ) -> Option<Diagnostic> {
     if !matches!(ctx.host, "ios" | "android" | "preview")
         || !exact_core_plan::has_app_sources(ctx.plan)
@@ -158,7 +171,7 @@ pub(super) fn app_module(
         // `app_code::check_android` already reports the malformed export line.
         return None;
     }
-    let message = exact_apple_tool::build::actor::check_module(ctx.plan, ctx.map, release).err()?;
+    let message = check_module(ctx.plan, ctx.map, release, bundles).err()?;
     Some(Diagnostic::new(ids::CHECK_FINDING, message))
 }
 
@@ -449,7 +462,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "style-binding.control-inheritance" => "Give this control a fixed `appearance`.",
         "handlers.event.paste" => "Use `input` or `change` to read the updated field value, including pasted text.",
         exact_core_plan::presentation::SWIPE_HAPTIC => "Omit `haptic` or write `haptic=none`. A swipe on this host plays no cue.",
-        "prop.decorations" => "Omit `decorations` on this host. The web and standalone iOS and macOS apps can highlight `text` and plain fields. Android supports plain fields.",
+        "prop.decorations" => "Omit `decorations` on this host. The web and standalone iOS and macOS apps can highlight `text` and plain fields. Android and Linux support plain fields.",
         "value.SwipeActions" => "Use explicit action buttons on this host. SwipeActions requires iOS, macOS or the web.",
         "node.Audio" => "Use audio on the web, on Android or in a standalone iOS or macOS app. Omit controls on native hosts. On Android, omit the event handlers that this check refuses.",
         "timers.tolerance_ms" => "No host groups timers yet. Remove `tolerance=`, and the timer runs at its deadline.",

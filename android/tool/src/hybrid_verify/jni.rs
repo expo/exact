@@ -169,6 +169,8 @@ fn bridge_classes(
         ("ExactPickerHost", needs_date_picker(plan), &[]),
         ("ExactPickerHostStubKt", false, &[]),
         ("FileInputHost", needs_file_picker(plan), &[]),
+        ("DropHost", exact_core_plan::needs_file_drops(plan), &[]),
+        ("FileDropsStubKt", false, &[]),
         ("FilePickerStubKt", false, &[]),
         ("ShowPickerKt", uses_show_picker(plan), &[]),
         ("ShowPickerStubKt", false, &[]),
@@ -183,6 +185,13 @@ fn bridge_classes(
         ),
         ("KeyframesStubKt", false, &[]),
         (
+            "ListNative",
+            exact_core_link::plan_uses_box_lists(plan)
+                && exact_core_plan::presentation::uses_list_transition(plan),
+            &["observe"],
+        ),
+        ("ListTransitionsStubKt", false, &[]),
+        (
             "ExitNative",
             exact_core_link::plan_uses_exits(plan),
             &["play", "sample", "end"],
@@ -192,6 +201,11 @@ fn bridge_classes(
         ("SettingsNative", settings, &["createApp"]),
         ("ExactDelivery", delivery, &["bindRelease"]),
         ("RefusalNative", refusals, &["set", "show"]),
+        (
+            "ReminderClicks",
+            exact_module_schema::local::notification_clicks(plan),
+            &["activate"],
+        ),
         ("LocalCalls", calls, &["take", "complete", "sample"]),
         ("app.GeneratedLocalCalls", calls, &[]),
         (

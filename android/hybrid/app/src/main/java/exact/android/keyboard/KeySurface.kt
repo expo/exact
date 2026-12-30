@@ -74,7 +74,9 @@ open class KeyOwner : ExitOwner() {
     }
 
     /** Sends a press to [node]. Returns false for a key that Android can turn into another one. */
-    internal fun pressKey(canvas: ExactCanvasView, node: SceneNode, event: KeyEvent, composing: Boolean = false): Boolean {
+    internal fun pressKey(
+        canvas: ExactCanvasView, node: SceneNode, event: KeyEvent, composing: Boolean = false, releaseOnly: Boolean = false,
+    ): Boolean {
         val name = reader.keyOf(event) ?: return false
         val old = heldKeys[event.keyCode]
         if (old != null && (event.repeatCount == 0 || old.node != node.id || old.generation != node.generation)) {
@@ -82,7 +84,7 @@ open class KeyOwner : ExitOwner() {
         }
         val key = HeldKey(canvas, node.id, node.generation, name, codeOf(event.keyCode))
         heldKeys[event.keyCode] = key
-        canvas.sendKey(node.id, event.modifiers() + name, key.code, event.repeatCount > 0, composing)
+        if (!releaseOnly) canvas.sendKey(node.id, event.modifiers() + name, key.code, event.repeatCount > 0, composing)
         return true
     }
 
@@ -195,22 +197,29 @@ internal fun ExactCanvasView.syncKeys() = keys.sync()
 
 /** Tab moves the focus, and Enter and Space press the element, once the app has let them. */
 internal fun ExactActivity.dispatchKeyOnOwner(canvas: ExactCanvasView, rev: Long, node: Int, gen: Int, key: String) {
+    val navigation = if (FOCUS_GROUPS) canvas.groupDefault() else null
     checkInputFrame()
     owner.execute {
         val h = sessionHandle
         if (h == 0L) return@execute
         val taken = KeyNative.send(h, rev, node, gen, key, nowMs())
-        val chord = key.withoutLocks()
-        val after: (KeyFocus.() -> Unit)? = if (taken || key.endsWith(RELEASED)) null else when {
-            chord.startsWith("Tab\n") -> { { moveOn(node, View.FOCUS_FORWARD) } }
-            chord.startsWith("Shift+Tab\n") -> { { moveOn(node, View.FOCUS_BACKWARD) } }
-            "\ntrue\n" in key -> null
-            chord.startsWith("Enter\n") -> { { press(node) } }
-            chord.startsWith(" \n") -> { { press(node, space = true) } }
-            else -> null
-        }
+        val after = keyDefault(node, key, taken, navigation)
         if (after != null) postOwnerResult { canvas.keys.after() }
         drainOwner()
+    }
+}
+
+internal fun keyDefault(node: Int, key: String, taken: Boolean, group: (() -> Unit)?): (KeyFocus.() -> Unit)? {
+    if (taken || key.endsWith(RELEASED)) return null
+    if (group != null) return { group() }
+    val chord = key.withoutLocks()
+    return when {
+        chord.startsWith("Tab\n") -> { { moveOn(node, View.FOCUS_FORWARD) } }
+        chord.startsWith("Shift+Tab\n") -> { { moveOn(node, View.FOCUS_BACKWARD) } }
+        "\ntrue\n" in key -> null
+        chord.startsWith("Enter\n") -> { { press(node) } }
+        chord.startsWith(" \n") -> { { press(node, space = true) } }
+        else -> null
     }
 }
 
@@ -385,6 +394,7 @@ internal class KeyFocus(private val view: KeyCanvas) {
         if (event.isAndroids) return false
         if (event.action == KeyEvent.ACTION_DOWN) {
             if (soft) type(event.modifiers() + (scene.reader.keyOf(event) ?: return false), event.repeatCount > 0)
+            else if (FOCUS_GROUPS && canvas.groupKey(event)) return true
             else if (!scene.pressKey(canvas, node, event)) return false
         }
         // Chords with Meta are Android's too.

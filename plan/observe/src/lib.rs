@@ -177,10 +177,6 @@ pub fn restore(plan: &Plan, ty: TypesId, text: &[u8]) -> Option<Value> {
 const WIDGET_ENTRIES: usize = 100;
 
 fn format_entries(plan: &Plan, ty: TypesId, value: &Value, bounded: bool) -> Option<String> {
-    let entry = plan.type_(plan.type_(ty).elem?);
-    let mut fields = entry.fields.iter().map(|id| plan.field(id));
-    let props = fields.position(|field| plan.str(field.name) == "props")?;
-    let ty = plan.field(entry.fields.iter().nth(props)?).ty;
     let Value::List(rows) = value else {
         return None;
     };
@@ -189,9 +185,13 @@ fn format_entries(plan: &Plan, ty: TypesId, value: &Value, bounded: bool) -> Opt
         let Value::Record(values) = row else {
             return None;
         };
+        let props = values.iter().position(|v| matches!(v, Value::Record(_)))?;
         let (Value::Number(date), props) = (&values[1 - props], &values[props]) else {
             return None;
         };
+        if !props.conforms(plan, ty) {
+            return None;
+        }
         let line = if bounded {
             save(plan, ty, props)?
         } else {
@@ -211,25 +211,29 @@ fn format_entries(plan: &Plan, ty: TypesId, value: &Value, bounded: bool) -> Opt
 }
 
 /// The values that a widget shows (LLP 1126.000 D8): a line for each entry of `value`, in the order
-/// of their dates, with the date and the props as [`save`] writes them. `None` when they are too
-/// many or too long.
+/// of their dates, with the date and the props, of type `ty`, as [`save`] writes them. `None` when
+/// they are too many or too long, or a text is none that its type allows.
 pub fn save_entries(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
     format_entries(plan, ty, value, true)
 }
 
-/// Format widget timeline entries without persistence entry-count or byte caps, for in-memory
-/// timelines returned by compiled app code inside a widget extension (LLP 1279 step 4).
+/// [`save_entries`] without its limits, for the entries that compiled app code returns inside the
+/// widget extension, which nobody saves.
 pub fn save_entries_unbounded(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
     format_entries(plan, ty, value, false)
 }
 
-/// The state of a widget's plan that holds its props, and their value in `text`, one entry that
-/// [`save_entries`] or [`save_entries_unbounded`] wrote. Those of another version of the app can
-/// have another shape.
-pub fn restore_snapshot(plan: &Plan, text: &[u8]) -> Result<(SlotsId, Value), String> {
+/// The state of a widget's plan that holds its props.
+pub fn snapshot_slot(plan: &Plan) -> Result<SlotsId, String> {
     let mut slots = plan.slots.iter();
     let index = slots.position(|slot| plan.str(slot.name) == "snapshot_props");
-    let id = SlotsId(index.ok_or("the plan is no widget")? as u32);
+    Ok(SlotsId(index.ok_or("the plan is no widget")? as u32))
+}
+
+/// The [`snapshot_slot`] of a widget's plan, and its value in `text`, one entry that
+/// [`save_entries`] or [`save_entries_unbounded`] wrote. Those of another version of the app can have another shape.
+pub fn restore_snapshot(plan: &Plan, text: &[u8]) -> Result<(SlotsId, Value), String> {
+    let id = snapshot_slot(plan)?;
     let value = restore_inner(plan, plan.slot(id).ty, text);
     Ok((id, value.ok_or("the saved props have another shape")?))
 }

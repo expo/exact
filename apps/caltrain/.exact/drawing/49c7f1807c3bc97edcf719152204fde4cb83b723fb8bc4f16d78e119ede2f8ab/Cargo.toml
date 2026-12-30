@@ -1,0 +1,16 @@
+[package]
+name = "exact-carrier"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "exact-carrier"
+path = "main.rs"
+
+[dependencies]
+app-data = { path = "/Users/ccheever/projects/exact-wt-app-code-caltrain/apps/caltrain/data", package = "caltrain-data" }
+exact-engine-carrier = { path = "/Users/ccheever/projects/exact-wt-app-code-caltrain/engine/carrier", features = [] }
+
+[workspace]
+

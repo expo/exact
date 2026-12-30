@@ -349,6 +349,22 @@ impl Draw {
     }
 }
 
+/// Validated, tightly packed mesh data that can be prepared on a worker.
+pub struct PreparedMesh(Geometry);
+
+impl PreparedMesh {
+    /// Uses the same vertex and index validation as initial registration.
+    pub fn new(
+        layout: &[exact_gpu_device::VertexFormat],
+        vertices: Vec<u8>,
+        indices: Vec<u32>,
+    ) -> Self {
+        let mut mesh = Geometry::new("prepared mesh", layout, vertices, Some(indices));
+        mesh.prepare_indexed();
+        Self(mesh)
+    }
+}
+
 /// Where a producer writes its records, its payloads and its poses.
 ///
 /// A producer names an owner and a part of it, never a record's index or an
@@ -360,6 +376,7 @@ pub struct Records<'a> {
     pub(crate) store: &'a mut Store,
     pub(crate) scope: Scope,
     pub(crate) poses: &'a mut Instances,
+    pub(crate) textures: &'a mut [crate::gpu::Image],
     pub(crate) geometry: &'a mut [Geometry],
     pub(crate) counters: &'a mut crate::RenderCounters,
     pub(crate) producer: &'static str,
@@ -616,6 +633,60 @@ impl Records<'_> {
             }
         }
         self.poses.give_run(range);
+    }
+
+    /// Replace a producer-owned complete indexed mesh, preserving the layout,
+    /// handle and subscribers. Fixed-capacity shelf arrivals remain separate.
+    pub fn replace_mesh(&mut self, id: GeometryId, vertices: Vec<u8>, indices: Vec<u32>) {
+        self.renderer(id.2);
+        assert_eq!(id.1, self.owner, "use this producer's geometry");
+        let layout = &self.geometry[id.0 as usize].layout;
+        self.replace_prepared(id, PreparedMesh::new(layout, vertices, indices));
+    }
+
+    /// Install one complete replacement without packing on the render thread.
+    pub fn replace_prepared(&mut self, id: GeometryId, mesh: PreparedMesh) {
+        self.renderer(id.2);
+        assert_eq!(id.1, self.owner, "use this producer's geometry");
+        let old = &mut self.geometry[id.0 as usize];
+        assert!(
+            old.arrival.is_none() && old.indices.is_some(),
+            "replace only complete indexed meshes"
+        );
+        let PreparedMesh(mut next) = mesh;
+        assert_eq!(old.layout, next.layout, "keep the registered vertex layout");
+        next.vertex = old.vertex;
+        next.index = old.index;
+        next.scopes = std::mem::take(&mut old.scopes);
+        *old = next;
+        self.wake_resources();
+    }
+
+    /// Replace a single-level image without changing its extent or bindings.
+    pub fn replace_texture(&mut self, binding: u32, pixels: Vec<u8>) {
+        let image = self
+            .textures
+            .iter_mut()
+            .find(|i| i.binding == binding)
+            .expect("use this producer's texture binding");
+        assert_eq!(image.levels, 1, "replace only single-level textures");
+        assert_eq!(
+            pixels.len(),
+            image.len(),
+            "supply the registered pixel format and extent"
+        );
+        if matches!(&image.pixels, crate::gpu::Pixels::Bytes(old) if old.as_ref() == pixels) {
+            return;
+        }
+        image.pixels = crate::gpu::Pixels::Bytes(pixels.into());
+        image.dirty = true;
+        self.wake_resources();
+    }
+
+    // A new mesh can enter a view that culled the old one. A texture can
+    // also be sampled by a procedural draw with no geometry subscription.
+    fn wake_resources(&mut self) {
+        self.shared.extend(self.store.live_scopes());
     }
 
     /// Rewrites vertices of a geometry, from vertex `first`. They go whole with

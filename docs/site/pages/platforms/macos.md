@@ -36,7 +36,25 @@ The app opens in its own window and relaunches after each saved change to the ap
 
 To open one component with sample data, pass the exact name of a Contract `preview` from the app or one of its imports. From `apps/shop`, run `exact dev macos --preview "ProductCard · Regular"`. The window shows the sample card. Omitted action props do nothing. If an edit breaks the sample or changes its name, the last working window stays open until the selected name builds again.
 
-The Mac window uses its own size and system settings. To check the example at its declared size, appearance and text scale, run `contract previews app.contract --verify --json`. The `w` and `i` shortcuts still open the full app.
+To compare a row at different widths, add a preview of it as in this app and run `exact dev macos --preview "Long title"`.
+
+```contract
+component App:
+  view:
+    Row(title="Lunch")
+
+component Row(title: string):
+  view:
+    column padding=16:
+      text title
+
+preview "Long title"(width=320, height=400, scheme="dark", text-scale=1.5):
+  Row(title="Long title")
+```
+
+The window centres the row in a 320 × 400 point viewport with a visible edge. Save a different width, height, scheme or text scale to update the open preview. Large examples scale down to fit after layout. A scale of 1.5 sets the root font to 24 points. Omitted options follow the window, and the Mac’s settings stay unchanged.
+
+Use `reduced-motion=true` to test a reduced motion media query. The window uses the live clock. For a fixed `now`, run `contract previews app.contract --verify --json`. The `w` and `i` shortcuts still open the full app.
 
 By default the development copy shares `$HOME/Library/Application Support/<app.id>` with the built app.
 
@@ -451,6 +469,16 @@ exact build macos --release --profile direct --dmg \
 - You can set `EXACT_NOTARY_KEY`, `EXACT_NOTARY_KEY_ID` and `EXACT_NOTARY_ISSUER` in place of the three options. A direct release signed with a Developer ID Application certificate then notarizes without any notarization option.
 - Use either a saved profile or a key. Exact refuses `--notary-profile` in a signed direct release while any of these variables has a value.
 - Notarization needs the `direct` profile, which is the default, and a Developer ID Application certificate in `--sign-identity`. With another certificate, Exact refuses the notarization options and skips the variables with a notice.
+
+If `host.macos.widgetBundle` shares an App Group such as `group.org.example.shelf`, enable it for both `org.example.shelf` and `org.example.shelf.widgets`. For Contract widgets that save values without a team prefix, enable `group.<bundle-id>.widgets` for both bundles. Set `IDENTITY` to the signing identity on both Mac profiles. Use two development profiles that include the same Mac or two Developer ID profiles.
+
+```sh
+exact build macos --release --sign-identity "$IDENTITY" \
+  --provisioning-profile Shelf.provisionprofile \
+  --provisioning-profile Widgets.provisionprofile
+```
+
+Exact matches the profiles by application identifier in either order. It checks the groups and certificate before compiling native code, embeds each profile in its bundle and signs and verifies the widget before the app. To sign both yourself, use `exact build macos --release --unsigned` and follow [the widget signing steps](../../../@main/contract/reference/APP-JSON.md#your-own-widgetkit-extension).
 
 To send a zip in place of the disk image, make it with `ditto -c -k --norsrc --noextattr --keepParent MyApp.app MyApp.zip`. Without `--norsrc --noextattr`, the zip can hold extended attributes as `._` files, and `unzip` leaves them in the app, which breaks its signature.
 

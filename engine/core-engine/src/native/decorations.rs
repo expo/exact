@@ -1,24 +1,29 @@
-use super::{insert, PropId, Properties, Sides};
+//! The ranges of a field or a text, and the paint that its `decoration` declarations give them.
 use crate::carried::owned_text;
+use exact_core::scene_delta::Properties;
 use exact_core_plan::ColumnLink;
-use exact_scene::{FieldDecorations, FieldSpan};
-use exact_schema::decorations::{Decorations, Range, Span};
+use exact_schema::{
+    decorations::{Decorations, Range, Span},
+    PropId,
+};
 use std::collections::BTreeMap;
 
-pub(crate) fn publish(
+/// A range in the displayed text and its paint, as the link's `decoration` gives it.
+pub(crate) type Painted = (Range, [u32; 5]);
+
+/// Later ranges are painted over earlier ones. `None` means that the element has no record.
+pub(crate) fn resolve(
     plan: &exact_plan::Plan,
-    sides: &mut Sides,
-    node: u32,
     props: &Properties,
     columns: Option<&ColumnLink>,
     displayed: &str,
     before_transform: Option<(String, u8)>,
-) -> Result<(), String> {
+) -> Result<Option<Vec<Painted>>, String> {
     let Some(columns) = columns else {
-        return Ok(());
+        return Ok(None);
     };
     let Some(record) = owned_text(props, PropId::Decorations) else {
-        return Ok(());
+        return Ok(None);
     };
     let table = owned_text(props, PropId::DecorationStyles).ok_or("missing decoration styles")?;
     let (value, spans): (String, Vec<(String, u32, u32)>) =
@@ -38,19 +43,36 @@ pub(crate) fn publish(
     } else {
         record.resolve(displayed)
     };
-    let mut wire = Vec::new();
     let mut paints = BTreeMap::new();
-    for span in resolved.spans {
-        let Some([flags, light, dark, background, night]) = *paints
+    let painted = resolved.spans.into_iter().filter_map(|span| {
+        let paint = *paints
             .entry(span.name)
-            .or_insert_with_key(|name| (columns.decoration)(plan, &table, name))
-        else {
-            continue;
-        };
+            .or_insert_with_key(|name| (columns.decoration)(plan, &table, name));
+        Some((span.range, paint?))
+    });
+    Ok(Some(painted.collect()))
+}
+
+#[cfg(all(exact_native, exact_field_decorations))]
+pub(crate) fn publish(
+    plan: &exact_plan::Plan,
+    sides: &mut exact_scene::Sides,
+    node: u32,
+    props: &Properties,
+    columns: Option<&ColumnLink>,
+    displayed: &str,
+    before_transform: Option<(String, u8)>,
+) -> Result<(), String> {
+    use exact_scene::{FieldDecorations, FieldSpan};
+    let Some(painted) = resolve(plan, props, columns, displayed, before_transform)? else {
+        return Ok(());
+    };
+    let mut wire = Vec::new();
+    for (range, [flags, light, dark, background, night]) in painted {
         let mut bytes = [0; FieldSpan::LAYOUT_SIZE];
         for (offset, word) in [
-            (FieldSpan::OFFSET_START, span.range.start),
-            (FieldSpan::OFFSET_END, span.range.end),
+            (FieldSpan::OFFSET_START, range.start),
+            (FieldSpan::OFFSET_END, range.end),
             (FieldSpan::OFFSET_FLAGS, flags),
             (FieldSpan::OFFSET_LIGHT, light),
             (FieldSpan::OFFSET_DARK, dark),
@@ -61,7 +83,7 @@ pub(crate) fn publish(
         }
         wire.extend(bytes);
     }
-    insert(
+    crate::publication::insert(
         sides,
         FieldDecorations::new(node),
         exact_scene::exgl::encode_base64(&wire),

@@ -7,7 +7,7 @@ struct AppRouteOwners {
     let size: CGSize
     let safe: NSEdgeInsets
     let cover: Bool
-    let hierarchy: SheetSource.Sample
+    let hierarchy: RouteSource.Sample
 
     static func == (lhs: Self, rhs: Self) -> Bool {
       lhs.size == rhs.size && NSEdgeInsetsEqual(lhs.safe, rhs.safe)
@@ -160,7 +160,7 @@ struct AppRouteOwners {
 
 final class AppRoutePane: NSView {
   override var isFlipped: Bool { true }
-  fileprivate let source = SheetSource()
+  fileprivate let source = RouteSource()
   var routeAdjustment = NSEdgeInsets()
   var onLayout: (() -> Void)?
 

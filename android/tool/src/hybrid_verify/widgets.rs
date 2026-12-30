@@ -82,7 +82,7 @@ pub(crate) fn check(
         return Ok(rest);
     }
     let library = library.ok_or_else(|| format!("widgets need {LIB}; rebuild the APK"))?;
-    check_host_library(LIB, &[("WidgetNative", &["frame"])], library, tools)?;
+    check_host_library(LIB, &[("WidgetNative", &["frame", "save"])], library, tools)?;
     if let Some(manifest) = manifest {
         let widgets = manifest.widgets()?;
         let declared = widgets.iter().filter(|widget| widget.on_home_screen());

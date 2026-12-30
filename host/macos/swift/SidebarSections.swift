@@ -1,5 +1,7 @@
 import AppKit
 
+@inline(__always) private func resizeSidebarDocument<T>(_: T) {}
+
 @MainActor func refreshDialogSections(_ host: SessionView) {
   guard let sidebar = host.window?.contentViewController as? WindowSidebar,
     sidebar.hasSections, let scene = host.snapshot
@@ -107,6 +109,7 @@ import AppKit
   private func disclosure(_ note: Notification, expanded: Bool) {
     guard !restoring, let section = group(note.userInfo?["NSObject"]) else { return }
     if let key = preference(section) { UserDefaults.standard.set(expanded, forKey: key) }
+    resizeSidebarDocument(list)
     updateAccessibility()
     selectPublished()
   }

@@ -119,11 +119,12 @@ pub fn clipboard_provider(
         include_bytes!("../../../registry/declarations/clipboard.json"),
     )?;
     if target == Target::Windows {
-        // Windows links only the image slice. Other targets can name omitted slices.
+        // Other targets' predicates can name slices absent from this program.
         for row in schema.providers.iter_mut().flat_map(|p| &mut p.targets) {
             for rule in &mut row.predicates {
                 if rule.field == crate::SLICE_PREDICATE {
-                    rule.allowed_values.retain(|s| s == IMAGE);
+                    rule.allowed_values
+                        .retain(|name| schema.slices.iter().any(|s| s.name == *name));
                 }
             }
         }
@@ -333,11 +334,18 @@ pub fn passkeys_provider(
     Ok(linked)
 }
 
+pub(super) fn omit_reminder_actions(schema: &mut ModuleSchema) {
+    for op in &mut schema.operations {
+        op.args.retain(|field| field.name != REMINDER_ACTIONS);
+    }
+}
+
 pub fn reminder_provider(
     plan: &exact_plan::Plan,
     id: &str,
-    schema: ModuleSchema,
+    mut schema: ModuleSchema,
 ) -> Result<ModuleSchema, String> {
+    omit_reminder_actions(&mut schema);
     linked_slice(
         plan,
         id,
@@ -386,6 +394,9 @@ pub fn recording_schema(
         include_bytes!("../../../registry/declarations/media.json"),
     )?;
     for view in &mut schema.views {
+        if target == Target::Ios {
+            view.events.retain(|event| event.name != "settingschange");
+        }
         view.props
             .retain(|p| !media::WEB_VIEW_PROPS.contains(&p.name.as_str()));
     }

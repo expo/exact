@@ -1,5 +1,18 @@
 import UIKit
 
+@MainActor func wakeSession(start: Bool = false) -> SessionView? {
+  guard let app = UIApplication.shared.delegate as? AppDelegate else { return nil }
+  let scenes = UIApplication.shared.connectedScenes.compactMap { $0.delegate as? SceneDelegate }
+  guard scenes.count <= 1 else { return nil }
+  if let pending = app.pendingSession { return pending }
+  let window = scenes.first?.window
+  // UIKit can connect a background scene without laying out its first window.
+  if let screen = window?.rootViewController as? ScreenController, !screen.sessions.isEmpty {
+    return screen.soleSession
+  }
+  return start ? app.windowlessSession() : nil
+}
+
 extension AppDelegate {
   private var pendingKey: UnsafeRawPointer {
     unsafeBitCast(SessionView.self, to: UnsafeRawPointer.self)
@@ -18,6 +31,10 @@ extension AppDelegate {
     let view = SessionView(
       frame: UIScreen.main.bounds, identity: allocateSessionId(), openAtCreation: false,
       exactApp: sharedExactApp())
+    return openPending(view)
+  }
+
+  func openPending(_ view: SessionView) -> SessionView? {
     guard let raw = view.session else {
       NSLog("Cannot open windowless session. %@", view.sessionError())
       view.dispose()
@@ -41,16 +58,15 @@ extension AppDelegate {
   }
 }
 
-// A scene connected for an intent can receive its URL before the first layout.
-@MainActor func deferIntentURL(_ screen: ScreenController, _ location: String) -> Bool {
-  guard screen.sessions.isEmpty else { return false }
-  screen.location = location
-  screen.restorationActivity = nil
-  screen.rootedLaunch = false
-  return true
+@MainActor func adoptPendingSession(_ app: AppDelegate?, _ area: @autoclosure () -> CGRect)
+  -> SessionView?
+{
+  adoptPendingSession(app, area(), font: nil)
 }
 
-@MainActor func adoptPendingSession(_ app: AppDelegate?, _ area: @autoclosure () -> CGRect)
+@MainActor func adoptPendingSession(
+  _ app: AppDelegate?, _ area: @autoclosure () -> CGRect, font: Float?
+)
   -> SessionView?
 {
   guard let app, let view = app.pendingSession else { return nil }
@@ -59,9 +75,11 @@ extension AppDelegate {
   objc_setAssociatedObject(view, adoptionKey, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   let frame = area()
   view.frame = frame
-  if view.viewport != frame.size, let raw = view.session {
+  let font = font ?? view.font
+  if view.viewport != frame.size || view.font != font, let raw = view.session {
     let size = frame.size
-    if exact_session_resize(raw, Float(size.width), Float(size.height), view.font) {
+    if exact_session_resize(raw, Float(size.width), Float(size.height), font) {
+      view.font = font
       view.viewport = size
     }
   }

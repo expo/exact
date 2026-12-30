@@ -10,12 +10,20 @@ class $clientReader{
     this.signal=signal;
   }
   getReader(i,seq){
+    const family=resources[i].family;
     this.abort=()=>{
       $readers.delete(i);
       this.cancel().catch(()=>{});
       // Let the reset finish. A changed or disabled resource already has a new sequence.
       queueMicrotask(()=>{
-        if(!hidden&&resources[i]?.seq===seq)turn(()=>forced.add(i));
+        const again=resources[i]?.seq===seq,list=resources[family],clear=list&&list.cleared!==this.signal;
+        if(!hidden&&(again||clear))turn(()=>{
+          if(again)forced.add(family??i);
+          if(!clear)return;
+          // The values can belong to the person who signed out, also those with new arguments.
+          list.cleared=this.signal;
+          for(const j of list.members)resources[j].value=list.initial();
+        });
       });
     };
     this.signal.addEventListener('abort',this.abort);

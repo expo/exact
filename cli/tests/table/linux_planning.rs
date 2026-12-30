@@ -35,16 +35,21 @@ component App:
         "    copyText(",
         "    openURL(\"https://help.example/\")\n    copyText(",
     );
-    for source in [module, copy, &*both] {
-        assert_eq!(check(source, &[]), (0, String::new()), "{source}");
-    }
-    let sends = module
-        .replace("  action", "  mutation more as shape number\n  action")
-        .replace("  view:", "    send more = articles(2)\n  view:");
     let opens = copy.replace(
         "copyText(count.toString())",
         "openURL(\"https://help.example/\")",
     );
+    for source in [module, copy, &*both, &*opens] {
+        assert_eq!(check(source, &[]), (0, String::new()), "{source}");
+    }
+    let grants = br#"fn grants(&self) -> &str { "secret.keep token\nfs.write app:/data" }"#;
+    for source in [module, copy] {
+        let kept = check(source, &[("data/src/lib.rs", &grants[..])]);
+        assert_eq!(kept, (0, String::new()), "{source}");
+    }
+    let sends = module
+        .replace("  action", "  mutation more as shape number\n  action")
+        .replace("  view:", "    send more = articles(2)\n  view:");
     let windows = module
         .replace("component App:", "routes nav:\n  home \"/\"\ncomponent App:")
         .replace(
@@ -62,19 +67,10 @@ component App:
             "in place of rust/answers.json",
         ),
         (copy, &[("app.json", uniform)], "uniform renderer draws no"),
-        (&*opens, &[], "openURL"),
         (
             module,
             &[("app.ts", &b"export const twice = (n: number) => n * 2;"[..])],
             "alongside a script",
-        ),
-        (
-            module,
-            &[(
-                "data/src/lib.rs",
-                &b"fn grants(&self) -> &str { \"secret.keep token\" }"[..],
-            )],
-            "secret.keep token",
         ),
     ] {
         let (code, message) = check(source, more);
@@ -599,7 +595,7 @@ fn seeded_linux_document_builds_require_a_linked_store() {
 }
 
 #[test]
-fn seeded_linux_rust_answers_require_the_current_inputs() {
+fn linux_takes_app_rs_whether_or_not_the_build_can_fix_its_answers() {
     let contract = include_str!("../../../apps/web-fixture/data-rust/app.contract");
     let manifest = include_bytes!("../../../apps/web-fixture/data-rust/app.json");
     let entry = include_bytes!("../../../apps/web-fixture/data-rust/app.rs");
@@ -632,8 +628,9 @@ impl Letters {
     }
 }
 "#;
+    // The build cannot fix this answer, so the app asks its library as it runs.
     let (stateful, _) = run("exact check linux", &files);
-    assert_ne!(stateful.exit_code, 0);
+    assert_eq!(stateful.exit_code, 0, "{:?}", stateful.findings);
 }
 
 #[test]

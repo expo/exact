@@ -61,6 +61,11 @@ fn raster(photo: &Picture, start: [f32; 2], size: [f32; 2], fit: u32) -> Vec<[u8
     };
     let image = page.images[index as usize];
     let pixels = image.key.resample(photo);
+    // A processor with other instructions gives the same.
+    let mut plain = vec![0; pixels.len()];
+    let pitch = image.key.size[0] as usize * 4;
+    image.key.mean_into(photo, &mut plain, pitch);
+    assert!(*pixels == plain);
     let pixels: Vec<[u8; 4]> = pixels.as_chunks().0.to_vec();
     assert_eq!(pixels.len() as u32, image.key.size[0] * image.key.size[1]);
     pixels

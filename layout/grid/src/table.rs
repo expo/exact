@@ -8,7 +8,7 @@ use crate::sizing::TrackFit;
 use crate::table_columns::{CellWidths, TableColumns};
 use crate::table_rows::{Holder, TableRows};
 use crate::tracks::{Contribution, Track};
-use crate::{GridFrame, MAX_GRID_TRACKS};
+use crate::{box_geometry::BoxGeometry, GridFrame, MAX_GRID_TRACKS};
 use exact_layout::*;
 use exact_sort::SmallSort;
 
@@ -153,9 +153,10 @@ impl TableGroup {
 
 /// Give `out` the tracks and the spacing of a table with `columns`. Its cells fill their
 /// slots, so the alignment it has for its items does not apply (CSS Align 3 §5.2, §6.2).
+/// Spacing separates cells (CSS 2 §17.6.1), so rows in a table without one have none.
 pub fn set_table_tracks(columns: u32, spacing: [f32; 2], out: &mut BoxStyle) {
     out.display = Display::Table;
-    out.gap = spacing.map(LengthValue::Px);
+    out.gap = spacing.map(|px| LengthValue::Px(if columns == 0 { 0. } else { px }));
     out.align_items = AlignItems::Stretch;
     out.grid_container.justify_items = GridAlignment::default();
     let count = columns.min(MAX_TABLE_COLUMNS) as usize;
@@ -197,10 +198,12 @@ impl TableTracks {
     pub fn new(
         axis: usize,
         count: usize,
-        style: &BoxStyle,
+        ctx: &StepContext<'_>,
         kind: &QuestionKind,
+        geometry: &BoxGeometry,
         again: bool,
     ) -> Box<Self> {
+        let style = ctx.tree.style(ctx.node);
         Box::new(if axis == 0 {
             // A table as wide as its `max-content` leaves the percentages out, as in browsers.
             let shares = style.size[0] != LengthValue::Keyword(SizeKeyword::MaxContent)
@@ -215,7 +218,32 @@ impl TableTracks {
                 QuestionKind::Intrinsic(_) => None,
             };
             let inside = again || given.is_some();
-            Self::Rows(TableRows::new(count, inside))
+            // `TableArea::place` hides a row group without a visible row.
+            let is_empty_group = |&&child: &&NodeKey| {
+                let part = ctx.tree.style(child);
+                let group = matches!(
+                    part.part,
+                    Some(BoxPart::TableHead | BoxPart::TableBody | BoxPart::TableFoot)
+                );
+                group && part.display == Display::None && in_flow(part)
+            };
+            let sized = inside
+                || !style.size[1].is_auto()
+                || !style.min_size[1].is_auto()
+                || style.aspect_ratio.is_some();
+            let children = ctx.tree.children(ctx.node).iter();
+            let empty = children.filter(|_| sized).filter(is_empty_group).count();
+            let mut rows = TableRows::new(count, inside, empty);
+            rows.in_column = matches!(
+                kind,
+                QuestionKind::Layout(space) | QuestionKind::Measure(space)
+                    if space.fixed[1].is_some() && space.ignore_own_bounds[1]
+            ) && !style.has_intrinsic_bounds(1);
+            rows.given = given.filter(|_| !again).map(|(height, _)| {
+                let height = (height - geometry.edges[1]).max(LayoutUnit::ZERO);
+                (height, geometry.repeat_limits[1])
+            });
+            Self::Rows(rows)
         })
     }
 
@@ -224,9 +252,19 @@ impl TableTracks {
         match self {
             Self::Columns(columns) => columns.step(fit.gap, fit.basis, fit.min_content, tracks),
             Self::Rows(rows) => {
+                if let Some((height, limits)) = rows.given.take() {
+                    let captions = rows.captions(fit.gap);
+                    let [min, max] = limits;
+                    let max = if fit.intrinsic_bounds[1] { min } else { max };
+                    fit.set_height((height - captions).max(min).min(max) + captions);
+                } else if fit.intrinsic_bounds[1] {
+                    fit.set_height(fit.min);
+                }
                 let done = rows.step(fit.gap, fit.basis.unwrap_or(fit.min), tracks);
-                if let Some(captions) = rows.captions_alone(fit.gap).filter(|_| done) {
-                    fit.keep_below(captions);
+                // As in Chromium, what a cell over several rows adds to the shared rows sticks out.
+                fit.intrinsic_bounds[0] &= !(done && rows.in_column && rows.content <= fit.min);
+                if done && rows.may_leave_height() {
+                    fit.keep_below(rows.captions_outside(fit.gap));
                 }
                 done
             }
@@ -261,8 +299,7 @@ impl GridFrame {
         let range = self.range(item, axis);
         let calc = ctx.tree.calc_table();
         let style = ctx.tree.style(item.node);
-        let sized = !ctx.tree.style(ctx.node).size[1].is_auto()
-            && self.geometry.as_ref().unwrap().basis[1].is_some();
+        let sized = !ctx.tree.style(ctx.node).size[1].is_auto();
         match self.axes[axis].as_mut().unwrap().table.as_deref_mut() {
             Some(TableTracks::Rows(rows)) => {
                 if sized && style.part == Some(BoxPart::TableCell) {

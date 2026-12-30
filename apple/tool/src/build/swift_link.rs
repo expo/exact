@@ -6,6 +6,11 @@ use exact_core_plan::{handles, BindingKey, Mounts};
 use exact_plan::{NodesRow, Plan};
 use exact_schema::StyleId::{FontFamily, FontSize, LineHeight, TextBoxTrim};
 
+fn preview_sources() -> [PathBuf; 2] {
+    ["PreviewDisplay.swift", "PreviewFrame.swift"]
+        .map(|file| root().join("apple/preview").join(file))
+}
+
 mod macos_release;
 pub use macos_release::compile_macos_release;
 use macos_release::*;
@@ -461,6 +466,16 @@ pub(super) fn select_opt_in_hosts(
         Ok(!canvas && (resident || used))
     };
     sources.swift(own.config.list_selection, "list-selection/ListSelection");
+    let edit = selection::list_edit(plan);
+    sources.swift(edit, "list-selection/ListEdit");
+    sources.swift(
+        edit || exact_core_plan::lists::uses_paste(plan),
+        "list-selection/ListClipboard",
+    );
+    sources.swift(
+        native_views::local::pastes_private_items(plan),
+        "scene/PrivatePaste",
+    );
     sources.swift(own.config.modal_panels, "controls/ModalPanels");
     let material = dynamic_core || link::plan_uses_material(plan);
     let video = host(link::plan_uses_video(plan), "<video>")?;
@@ -484,6 +499,10 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.part, "video/VideoPart");
     sources.swift(own.config.playback.picture, "video/VideoPicture");
     sources.swift(own.config.playback.picture, "video/VideoPictureUIKit");
+    sources.swift(
+        own.config.playback.picture && exact_core_plan::native_tables::automatic_picture(plan),
+        "video/VideoAutomatic",
+    );
     sources.swift(controls, "video/PlaybackControls");
     let app_accent = link::app_accent(plan);
     let button = reloadable || selection::native(plan, "Button");
@@ -1053,11 +1072,20 @@ pub(super) fn compile_and_link(
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
     }
+    if ctx.own.config.uikit.push_wakes {
+        bridge +=
+            "bool exact_push_wake(void *, const uint8_t *, size_t, uint64_t *, uint64_t *);\n";
+        bridge += "bool exact_push_pending(void *, uint64_t, uint64_t);\n";
+        sources.push(root().join("modules/packages/notifications/swift/PushWake.swift"));
+    }
     if ctx.own.tools.is_some() {
         reject_if!(hooks.worker_engine || !ctx.own.config.uikit.app_intents => "App Intents require the window session archive");
         bridge += "uint8_t exact_session_tool(void *, uint32_t, uint32_t, uint32_t, const uint8_t *, size_t, double *, bool *);\n";
     }
     bridge += "#include \"Clock.h\"\n";
+    if ctx.resident.is_some_and(|recipe| recipe.preview) {
+        sources.extend(preview_sources());
+    }
     if ctx.resident.is_some() {
         bridge += &format!(
             "#include \"{}\"\n",
@@ -1071,8 +1099,7 @@ pub(super) fn compile_and_link(
         }
     }
     if ctx.own.packages.calls {
-        bridge.push_str(native_views::calls::HEADER);
-        bridge.push_str("bool exact_app_modules_retire(void *, uint64_t);\n");
+        bridge.push_str(&native_views::calls::ios_header(ctx.origin.is_some()));
         if hooks.ibex_carrier {
             bridge.push_str(native_views::calls::WORKER);
             sources.push(root().join("apple/native-views/ModuleCarrier.swift"));
@@ -1105,6 +1132,9 @@ pub(super) fn compile_and_link(
         &mut bridge,
         &mut sources,
     );
+    if hooks.surface_editor {
+        bridge += surface::EDITOR_HEADER;
+    }
     if hooks.canvas_capture {
         bridge += surface::CAPTURE_HEADER;
     }
@@ -1367,7 +1397,26 @@ pub(super) fn compile_and_link(
         let (swift, libraries): (Vec<_>, Vec<_>) = sources
             .into_iter()
             .partition(|p| p.extension().is_some_and(|ext| ext == "swift"));
-        let object = native_views::reuse::host_object(ctx.out, &args, &swift)?;
+        let compile = |files: &[PathBuf]| native_views::reuse::host_object(ctx.out, &args, files);
+        let object = if simulator
+            && matches!(
+                action,
+                BuildAction::ModuleHost(_, false) | BuildAction::ModulePreview(_)
+            ) {
+            let mut preview = swift.clone();
+            preview.extend(preview_sources());
+            preview.push(root().join("apple/preview/PreviewListener.swift"));
+            let object = compile(&preview)?;
+            if let BuildAction::ModuleHost(dir, _) = action {
+                fs::create_dir_all(dir)?;
+                fs::copy(object, dir.join(module_pack::PREVIEW_HOST))?;
+                compile(&swift)?
+            } else {
+                object
+            }
+        } else {
+            compile(&swift)?
+        };
         link.push(object.display().to_string());
         link.extend(libraries.iter().map(|p| p.display().to_string()));
         args = link;

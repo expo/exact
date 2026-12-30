@@ -38,12 +38,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     #[cfg(any(not(exact_core_product), feature = "app-modules"))]
     events::check_emissions(p, host)?;
     let preview = links.preview(host);
-    let file_targets = matches!(host, AppKit | UIKit)
-        && cfg!(any(
+    let file_targets = match host {
+        AndroidCanvas => cfg!(any(not(exact_core_product), exact_android_file_drops)),
+        AppKit | UIKit | AdmissionHost::Gtk => cfg!(any(
             not(exact_core_product),
             exact_core_dynamic,
             exact_mac_file_drops
-        ));
+        )),
+        _ => false,
+    };
     let controls = || SELECT & links.property_mask & CONTROLS != 0;
     let styled = SELECT & STYLE_MASK != 0;
     let (styles, clips) = (links.styles.filter(|_| styled), links.clips);
@@ -64,7 +67,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         );
     };
     let mut a = Admission::default();
-    let text_only = cfg!(any(exact_text_root, exact_text_root_admission));
+    let text_only = cfg!(exact_text_root);
     let text_driver = links.property_mask & TEXT_ROOT != 0
         && (!const { links::positions(SELECT) } || styles.is_none());
     if (text_only || text_driver) && !plain_text_root(p) {
@@ -465,8 +468,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     let chosen_transition = b.is_style(StyleId::Transition)
                         && match host {
                             AndroidCanvas => presentation::carries(p, &b),
-                            // This host reads the text that the mounted node has.
-                            AdmissionHost::Gtk => {
+                            // These hosts read the text that the mounted node has.
+                            _ if host == AdmissionHost::Gtk || links.windows_display() => {
                                 code::binding_closed_values(p, &b, |_| Some(())).is_some()
                             }
                             _ => false,
@@ -630,7 +633,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 && links.property_mask & links::SURFACE_ERRORS != 0));
     let reports = AUDIO_REPORTS && (apple || host == AndroidCanvas);
     let no_images = host == AndroidCanvas
-        && (reports || surfaces)
+        && has_error
         && !IMAGE_NODES
         && SELECT & links.property_mask & IMAGES == 0;
     #[cfg(feature = "desktop-audio")]
@@ -655,6 +658,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         apple,
         preview,
         file_targets,
+        file_errors: host != AdmissionHost::Portable || preview || links.windows_forms(),
         reports,
         surfaces,
         no_images,

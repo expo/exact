@@ -624,6 +624,8 @@ fn dynamic_popover_toggle_invalidates_and_recomputes_paint_order() {
     );
 }
 
+/// UIKit refuses a popover without a name.
+#[cfg(not(exact_native))]
 #[test]
 fn a_box_or_scroller_stands_in_the_page_only_while_its_computed_popover_is_none() {
     for (tag, kind) in [

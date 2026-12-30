@@ -267,7 +267,7 @@ component Card(pick: action):
 }
 
 /// Both plans of `src` for the web, or for no named host.
-fn lowered_for(src: &str, web_target: bool) -> (Plan, Plan) {
+pub(super) fn lowered_for(src: &str, web_target: bool) -> (Plan, Plan) {
     let file = contract_syntax::parse(src).unwrap();
     let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
     let analysis = contract_analyze::check(&checked).unwrap();

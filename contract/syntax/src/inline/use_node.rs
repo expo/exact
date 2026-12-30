@@ -181,10 +181,24 @@ fn outer_reads(c: &Component, span: crate::Span, ctx: &Ctx<'_>) -> BTreeMap<Stri
         .collect()
 }
 
+// Placement precedes substitution. Uses with the same computed props and
+// list charges can borrow the last placement unless they rename local binders.
+pub(super) struct PlacedView<'a> {
+    shared: BTreeSet<String>,
+    charged: BTreeSet<String>,
+    view: View<'a>,
+}
+
+#[derive(Clone)]
+enum View<'a> {
+    Written(&'a [Node]),
+    Rewritten(Rc<Vec<Node>>),
+}
+
 /// A component use, ready to inline: what [`prepare_use`] made of it.
 struct Prepared<'a> {
     /// The callee's view, renamed apart for this use.
-    view: Cow<'a, [Node]>,
+    view: View<'a>,
     /// What the callee's names read at this use.
     subst: BTreeMap<String, Expr>,
     resources: subst::Resources,
@@ -204,7 +218,8 @@ pub(super) fn inline_use(
     node: &Node,
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
-) -> Result<Vec<Node>, SyntaxError> {
+    out: &mut Vec<Node>,
+) {
     let (node, group) = match node {
         Node::Use { name, children, .. } if name == routes::ROUTE_GROUP => {
             let mut parent = &children[0];
@@ -227,7 +242,7 @@ pub(super) fn inline_use(
         .and_then(|(conditions, _)| conditions.last())
         .map(|&(tag, _)| Owner::Arm { tag, arm: 0 });
     let Some(prepared) = prepare_use(node, subst, task_owner, ctx) else {
-        return Ok(Vec::new());
+        return;
     };
     let outer_fill = std::mem::replace(&mut ctx.fill, prepared.fill);
     let outer_instance = std::mem::replace(&mut ctx.instance, prepared.instance);
@@ -242,13 +257,17 @@ pub(super) fn inline_use(
         .with_value_only(&prepared.value_only)
         .with_resources(&prepared.resources);
     let in_element = std::mem::replace(&mut ctx.in_element, false);
-    let body = inline_nodes(&prepared.view, &mut child, ctx);
+    let view = match &prepared.view {
+        View::Written(nodes) => *nodes,
+        View::Rewritten(nodes) => nodes.as_slice(),
+    };
+    let body = inline_nodes(view, &mut child, ctx);
     ctx.in_element = in_element;
     ctx.path.pop();
     ctx.depth -= 1;
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
-    let mut body = finish_use(name, node.span(), &prepared.resources, body?, ctx);
+    let mut body = finish_use(name, node.span(), &prepared.resources, body, ctx);
     // A detached child owns fresh bindings in this arm. Only an actual
     // parent visit draws the provider's view and starts its visit requests.
     if let Some((conditions, destinations)) = group {
@@ -261,10 +280,10 @@ pub(super) fn inline_use(
                 span: node.span(),
             }];
         }
-        body.extend(inline_nodes(destinations, subst, ctx)?);
+        body.extend(inline_nodes(destinations, subst, ctx));
     }
     ctx.provides.truncate(outer_provides);
-    Ok(body)
+    out.append(&mut body);
 }
 
 #[inline(never)]
@@ -876,6 +895,7 @@ fn prepare_use<'a>(
         .filter(|name| derives::may_spend_list_steps(&child_subst[*name]))
         .map(String::as_str)
         .collect();
+    let mut placed = true;
     let mut resolve = |map: &BTreeMap<String, Expr>, view: bool| {
         let mut base = Subst::new(map, records)
             .with_value_only(&value_names)
@@ -887,11 +907,16 @@ fn prepare_use<'a>(
                 // body. The view checks placement limits on the full binding below.
                 // An action can still use a derive the view never reads.
                 let bound = if view && expr_mentions_free(expr, &shared_refs) {
-                    derives::share_props(expr, &shared, &c.name).ok()
+                    let result = derives::share_props(expr, &shared, &c.name);
+                    placed &= result.is_ok();
+                    result.ok()
                 } else {
                     None
                 };
-                if let Some(body) = &bound {
+                if let Some(body) = bound
+                    .as_ref()
+                    .filter(|e| e.walk().any(|node| matches!(node, Expr::Arrow { .. })))
+                {
                     charged.extend(
                         shared_refs
                             .iter()
@@ -1139,22 +1164,52 @@ fn prepare_use<'a>(
             path: ctx.path.clone(),
         })
     });
-    // Inlining can read the original view until the instance needs its own
-    // binders, a pruned slot fill or a rewritten prop expression.
-    let mut view = if rename {
-        Cow::Owned(rename_nodes(
-            &c.view,
-            &BTreeMap::new(),
-            n,
-            ctx.discarded_slots,
-        ))
+    let reusable = !rename && !shared.is_empty();
+    let cached = ctx.placed_views.get(&index).filter(|v| {
+        reusable
+            && v.shared == shared
+            && v.charged
+                .iter()
+                .map(String::as_str)
+                .eq(charged.iter().copied())
+    });
+    let view = if let Some(v) = cached {
+        v.view.clone()
     } else {
-        Cow::Borrowed(c.view.as_slice())
+        // Inlining can read the original view until the instance needs its own
+        // binders, a pruned slot fill or a rewritten prop expression.
+        let mut view = if rename {
+            Cow::Owned(rename_nodes(
+                &c.view,
+                &BTreeMap::new(),
+                n,
+                ctx.discarded_slots,
+            ))
+        } else {
+            Cow::Borrowed(c.view.as_slice())
+        };
+        if let Err(e) = share_instance_props(c, &mut view, &charged, &derives, &shared, placed, ctx)
+        {
+            ctx.refuse(e.id, e.message, e.span);
+            return None;
+        }
+        let view = match view {
+            Cow::Borrowed(nodes) => View::Written(nodes),
+            Cow::Owned(nodes) => View::Rewritten(Rc::new(nodes)),
+        };
+        if reusable {
+            let charged = charged.into_iter().map(str::to_owned).collect();
+            ctx.placed_views.insert(
+                index,
+                PlacedView {
+                    shared,
+                    charged,
+                    view: view.clone(),
+                },
+            );
+        }
+        view
     };
-    if let Err(e) = share_instance_props(c, &mut view, &charged, &derives, &shared, ctx) {
-        ctx.refuse(e.id, e.message, e.span);
-        return None;
-    }
     let provides = c
         .provides
         .iter()

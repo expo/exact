@@ -32,6 +32,8 @@ mod admit;
 pub mod artwork;
 #[cfg(any(feature = "pages", feature = "reader"))]
 pub(crate) mod asks;
+mod calls;
+pub use calls::Calls;
 #[cfg(feature = "toggles")]
 pub mod choosing;
 #[cfg(feature = "dialogs")]
@@ -44,10 +46,17 @@ mod follow;
 #[cfg(all(target_os = "linux", feature = "frames"))]
 pub mod frames;
 mod gestures;
+#[cfg(feature = "focus-groups")]
+mod groups;
 #[cfg(feature = "headless")]
 pub mod headless;
 pub mod height;
 mod menus;
+#[cfg(feature = "motion")]
+pub mod motion;
+#[cfg(any(feature = "motion-ends", all(target_os = "linux", feature = "desktop")))]
+#[path = "host/motion/ends.rs"]
+pub(crate) mod motion_ends;
 mod mount;
 #[cfg(feature = "pointer-events")]
 mod mouse;
@@ -70,13 +79,19 @@ pub mod status;
 use stage::Aim;
 mod typing;
 #[cfg(any(
+    feature = "contrast",
     feature = "desktop",
     feature = "frames",
     feature = "full-screen",
     feature = "kept-window",
+    feature = "motion",
     feature = "place"
 ))]
 mod window;
+#[cfg(feature = "motion")]
+pub use window::reduced_motion;
+#[cfg(any(feature = "contrast", feature = "signed-live"))]
+pub use window::turn;
 #[cfg(any(feature = "desktop", feature = "frames"))]
 pub(crate) use window::WindowFacts;
 
@@ -108,77 +123,6 @@ impl SliderValue {
 pub enum Launch<'a> {
     Web(&'a str),
     File { path: &'a str, title: &'a str },
-}
-
-/// The app's own functions, which answer the sources its plan asks as calls.
-pub trait Calls {
-    /// A durable worker needs the final queued inputs and their replies before close.
-    fn durable() -> bool
-    where
-        Self: Sized,
-    {
-        false
-    }
-
-    /// A cancellable queue can withdraw a retired call before writing it.
-    fn cancellable() -> bool
-    where
-        Self: Sized,
-    {
-        false
-    }
-
-    fn cancel(&mut self, _key: u64) {}
-
-    /// The streams that the app's package declares.
-    #[cfg(feature = "event-streams")]
-    fn event_streams(&self) -> Option<crate::event_streams::Declared> {
-        None
-    }
-
-    /// A person picked a file, and `name` is these bytes of the window's `copy`.
-    #[cfg(feature = "app-http")]
-    fn picked(&self, _name: &str, _copy: &Arc<std::fs::File>, _bytes: std::ops::Range<u64>) {}
-
-    /// The window has given up every file that a person picked.
-    #[cfg(feature = "app-http")]
-    fn revoke_files(&self) {}
-
-    #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
-    fn view_command(&self, _name: &str, _args: &[Value]) -> Option<crate::providers::ViewCommand> {
-        None
-    }
-
-    #[cfg(feature = "notifications")]
-    fn flush_reminders(&mut self) {}
-
-    #[cfg(feature = "clipboard")]
-    fn write_text(&self, _text: &str) {}
-
-    /// Where the root's `persist` values are kept.
-    #[cfg(feature = "saved-state")]
-    fn settings(&self) -> Option<Arc<dyn exact_core_plan::RootSettings>> {
-        None
-    }
-
-    /// Read once, before the first route opens.
-    #[cfg(feature = "place")]
-    fn place(&mut self) -> Option<crate::place::Read> {
-        None
-    }
-
-    /// Answer the call, here or by moving `answer` to the thread that does the work. A
-    /// function that would wait (for a device, a child process, the network) answers
-    /// later, so that the display keeps drawing and taking keys meanwhile.
-    fn call(&mut self, source: &str, arguments: &[Value], answer: Answer);
-}
-
-impl Calls for () {
-    fn call(&mut self, source: &str, _: &[Value], answer: Answer) {
-        answer.give(Err(format!(
-            "no function answers `{source}`; give the host the app's calls"
-        )));
-    }
 }
 
 /// What carries the plan's HTTP work.
@@ -442,9 +386,11 @@ pub struct Host<
     captures: Vec<(u32, u32, Box<exact_core_engine::CanvasCapture>)>,
     presented: Option<Painted>,
     focus: Option<u32>,
+    #[cfg(feature = "focus-groups")]
+    last_stops: groups::LastStops,
     scroll: HashMap<u32, f32>,
-    /// Each scroller's distance across from the start of its content. The engine reads only the
-    /// other axis.
+    /// Each scroller's distance across from the start of its content. The engine reads one of the
+    /// two axes, which [`CoreEngine::reports_scroll_x`] tells.
     #[cfg(feature = "pointing")]
     across: HashMap<u32, f32>,
     #[cfg(feature = "pointing")]
@@ -663,6 +609,8 @@ impl<
 
     /// Put the focus on `node`, or on nothing, as a page's `focus()` does.
     pub fn set_focus(&mut self, node: Option<u32>) {
+        #[cfg(feature = "focus-groups")]
+        self.leave_stop();
         self.focus = node.filter(|&id| !self.inactive_pane(id));
         #[cfg(feature = "pages")]
         self.focus_moved(pages::At::Last);
@@ -842,6 +790,8 @@ impl<
             }
             #[cfg(feature = "notifications")]
             self.calls.flush_reminders();
+            #[cfg(feature = "app-code")]
+            self.calls.poll();
             // What a function answered at once is here already; the rest arrives later.
             // A stream can send faster than the page settles, so each settling takes its
             // values once.
@@ -979,13 +929,13 @@ impl<
         if self.unshown.is_some() || self.awaiting_display {
             return Ok(());
         }
+        let before = self.readings();
         self.engine
             .prepare_list_viewports_at(|node| {
                 // Only a saved position beyond the old end needs restoring. A smaller
                 // offset after measurement can be the same row under a shorter prefix.
-                let at = *self.scroll.get(&node)?;
-                let old = &self.snapshot.item(node)?.node;
-                (at > scroll_limit(&self.snapshot, old)).then_some(at.into())
+                let list = before.iter().find(|list| list.node == node)?;
+                (list.saved > list.most).then_some(list.saved.into())
             })
             .map_err(|v| format!("list viewport measurement failed: {v:?}"))?;
         // A projection admits only passive views with fixed membership
@@ -997,6 +947,8 @@ impl<
                 .take_revision_with_display(Some(&self.companion))?
                 .map(|(rev, meta)| (rev, Some(meta)))
         };
+        #[cfg(feature = "focus-groups")]
+        let stops = matches!(taken, Some((_, Some(_)))).then(|| self.hold_stops());
         if let Some((revision, companion)) = taken {
             self.restore_panes();
             let held = self
@@ -1010,6 +962,21 @@ impl<
                         .map(|item| (node, item.node.generation))
                 })
             });
+            // Compare the displayed generation with the new one before applying the revision.
+            if let Some(next) = &companion {
+                self.typed.retain(|&node, _| {
+                    let Some(meta) = next.nodes.get(&node) else {
+                        return false;
+                    };
+                    meta.value.is_none()
+                        && self.snapshot.item(node).is_some_and(|old| {
+                            self.engine.node_generation(node) == Some(old.node.generation)
+                                && (Kind::of(old.node.kind) != Some(Kind::File)
+                                    || self.companion.node(node).and_then(|m| m.id.as_ref())
+                                        == meta.id.as_ref())
+                        })
+                });
+            }
             self.snapshot.apply(&revision)?;
             if let Some(companion) = companion {
                 // A later turn can replace a route before GTK paints this revision.
@@ -1034,29 +1001,10 @@ impl<
                 self.companion.revision = revision.header.revision;
             }
             self.unshown = Some(revision.header.revision);
-            // What the engine now holds as a field's value replaces what was typed into it;
-            // drop entries for unmounted fields and scrollers.
-            let held = &self.companion.nodes;
-            self.typed
-                .retain(|node, _| held.get(node).is_some_and(|m| m.value.is_none()));
-            self.scroll.retain(|&node, offset| {
-                let Some(item) = self.snapshot.item(node) else {
-                    return false;
-                };
-                if self.native_aim.is_none() && *offset <= scroll_limit(&self.snapshot, &item.node)
-                {
-                    if let Some(top) = self.engine.display_list_offset(node) {
-                        *offset = top as f32;
-                    }
-                }
-                true
-            });
+            self.follow_lists(&before);
             // A pinned end belongs to this frame. The last report can still describe the old end.
             #[cfg(feature = "follow-end")]
             self.place_followers();
-            #[cfg(feature = "pointing")]
-            self.across
-                .retain(|&node, _| self.snapshot.item(node).is_some());
             self.stale = true;
         } else {
             #[cfg(feature = "artwork")]
@@ -1067,6 +1015,8 @@ impl<
             }
         }
         self.apply_aims();
+        #[cfg(feature = "focus-groups")]
+        self.recover_stops(stops.unwrap_or_default());
         #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
         {
             let commands = self.engine.take_host_commands();
@@ -1088,6 +1038,10 @@ impl<
         };
         #[cfg(feature = "script-worker")]
         let answer = answer.issued_for(call.target.clone(), call.capability.info().kind);
+        #[cfg(feature = "app-code")]
+        let Some(answer) = self.calls.call_bytes(&call.source, &call.args, answer) else {
+            return;
+        };
         let mut reader = exact_plan::bytes::Reader::new(&call.args);
         let decoded = match Value::decode(&mut reader) {
             Ok(value) => value,
@@ -1287,45 +1241,6 @@ impl<
         self.settle()
     }
 
-    /// A native editor sees the same outstanding draft as a painted field.
-    pub fn field_text(&self, node: u32) -> &str {
-        field_value(&self.snapshot, &self.companion, &self.typed, node)
-    }
-
-    /// Give the field `node` the text `text`, as typing it would. A native editor calls this
-    /// after it has applied `maxlength`, so that Undo can restore a longer text.
-    pub fn enter(&mut self, node: u32, text: String) -> Result<(), String> {
-        self.type_text(node, text);
-        self.settle()
-    }
-
-    fn type_text(&mut self, field: u32, text: String) {
-        if self.record_text(field, &text) {
-            self.posted = true;
-            self.engine.post(Event::Text { node: field, text });
-        }
-    }
-
-    fn record_text(&mut self, field: u32, text: &str) -> bool {
-        let read_only = |m: &TerminalNodeMeta| m.preferences.as_ref().is_some_and(|p| p.read_only);
-        if !self.enabled(field)
-            || self.inert(field)
-            || self.companion.node(field).is_some_and(read_only)
-        {
-            return false;
-        }
-        if let Some(e) = self
-            .editor
-            .as_mut()
-            .filter(|e| e.field.node == field && e.initial.is_some())
-        {
-            e.changed = Some(text.to_owned());
-        }
-        self.typed.insert(field, text.to_owned());
-        self.stale = true;
-        true
-    }
-
     #[cfg(all(target_os = "linux", feature = "desktop"))]
     pub(crate) fn size_images(
         &mut self,
@@ -1360,6 +1275,8 @@ impl<
     /// Ask the app for the picture of each image source the scene holds, and forget the
     /// pictures of sources it no longer holds.
     fn refresh(&mut self) {
+        #[cfg(feature = "artwork")]
+        self.expect_pictures();
         let Some(pictures) = self.pictures.as_mut() else {
             return;
         };
@@ -1377,18 +1294,31 @@ impl<
         self.stale |= self.given.len() != before;
         #[cfg(feature = "artwork")]
         let artwork = self.artwork.as_deref();
+        #[cfg(feature = "artwork")]
+        if let Some(all) = artwork {
+            let left = self.given.len() != before;
+            all.artist.borrow_mut().keeps(&held, left);
+        }
         #[cfg(feature = "web-reads")]
         held.retain(|&source| {
             #[cfg(feature = "artwork")]
-            if artwork.is_some_and(|all| all.artist.borrow().wants(source)) {
+            if artwork.is_some_and(|all| {
+                all.near.contains_key(source) || all.artist.borrow().wants(source)
+            }) {
                 return true;
             }
             !self.stills || !self.given.contains_key(source)
         });
+        // Those in the view first.
+        #[cfg(feature = "artwork")]
+        if let Some(all) = artwork.filter(|all| !all.near.is_empty()) {
+            held.sort_by_key(|&source| all.near.get(source) != Some(&true));
+        }
         for source in held {
             if let Some(picture) = pictures(source) {
+                // One without pixels is far from the view.
+                self.stale |= !picture.pixels.is_empty();
                 self.given.insert(source.to_string(), picture);
-                self.stale = true;
             }
         }
     }

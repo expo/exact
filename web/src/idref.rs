@@ -11,6 +11,29 @@ pub(crate) mod field;
 
 pub(crate) const ALERT_PREFIX: &str = "_exact_alert_";
 
+/// A route can mount a reference absent from the first document.
+pub(crate) fn mounted_rules(plan: &Plan) -> String {
+    use super::Disposition::Attribute;
+    let rules: BTreeMap<_, _> = plan
+        .bindings
+        .unique_iter()
+        .filter(|b| b.kind == exact_plan::BindingKind::Prop)
+        .filter_map(|b| PropId::from_wire(b.id))
+        .filter_map(|id| match super::disposition(id) {
+            Attribute(name, Printer::References, _) => {
+                let partial = matches!(
+                    id,
+                    PropId::AccessibilityActions | PropId::AccessibilityDetails
+                );
+                Some((name, if partial { "partial" } else { "all" }))
+            }
+            Attribute(name, Printer::Reference, _) if id != PropId::List => Some((name, "single")),
+            _ => None,
+        })
+        .collect();
+    serde_json::to_string(&rules).unwrap()
+}
+
 pub(crate) fn reserved_alert_id(plan: &Plan, ids: &Scope, arm: Option<ArmsId>, code: Code) -> bool {
     if let Some(name) = crate::plan::literal_string(plan, code) {
         return name.starts_with(ALERT_PREFIX);
@@ -103,6 +126,17 @@ pub(crate) fn repeated_id(plan: &Plan, site: usize) -> Option<String> {
                 .then(|| literal(plan, site, PropId::Id))
                 .flatten()
         })
+}
+
+/// Whether a link of the app names this part of a page in an outlet, as `/guide#install` does.
+pub(crate) fn linked_part(plan: &Plan, site: usize) -> bool {
+    use crate::route_scroll::{router_tabs, visits};
+    repeated_id(plan, site).is_some_and(|name| {
+        let mut loops = plan.repeat_regions(plan.node(NodesId(site as u32)).arm);
+        let names = |text: &str| text.strip_suffix(&name).is_some_and(|s| s.ends_with('#'));
+        loops.all(|id| visits(plan, id).is_some() || router_tabs(plan, id))
+            && plan.strings.iter().any(names)
+    })
 }
 
 // Each call replaces 28 bytes. The shared encoder and stack cost about five calls.

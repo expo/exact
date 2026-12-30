@@ -26,6 +26,21 @@ pub struct FieldPreferences {
     pub read_only: bool,
     pub invalid: Option<String>,
     pub placeholder_colour: Option<[u32; 2]>,
+    /// The painted ranges of the text. Later ones win.
+    #[cfg(feature = "field-decorations")]
+    pub decorations: Option<Box<[FieldDecoration]>>,
+}
+
+/// A range of a field's text and its paint (LLP 1114.007).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FieldDecoration {
+    /// UTF-16 offsets. The range stops before the second.
+    pub range: [u32; 2],
+    /// As in the scene's `FieldSpan`.
+    pub flags: u32,
+    /// The light and the dark colour, each 0xRRGGBBAA.
+    pub colour: [u32; 2],
+    pub background: [u32; 2],
 }
 
 /// The start of `inserted` that a field's `maxlength` leaves room for between the two parts
@@ -76,6 +91,8 @@ pub(super) fn preferences(
         read_only: flag(PropId::Editable) == Some(false),
         invalid: text(columns, PropId::AccessibilityInvalid),
         placeholder_colour: colour,
+        #[cfg(feature = "field-decorations")]
+        decorations: None,
     };
     (prefs != FieldPreferences::default()).then(|| Box::new(prefs))
 }

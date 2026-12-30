@@ -8,6 +8,8 @@ use exact_scene::Rows;
 enum RouteChange {
     Move,
     ReplaceCovered,
+    #[cfg(exact_confirm_leave)]
+    Confirmed,
     Reset,
     #[cfg(not(exact_core_no_std))]
     Restore,
@@ -258,7 +260,7 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
     let Some((routes, value)) = route else {
         return Some(("/".into(), Entries::default()));
     };
-    let router = routes.router(value).expect("validated router");
+    let router = routes.router_rc(value).expect("validated router");
     let geom = session.hide_panes(geom);
     let url = routes.spelled(value, |router| spelled(plan, router))??;
     let mut entries = Entries::default();
@@ -402,7 +404,7 @@ pub(super) fn seat<const DATA: bool, const SELECT: u32>(
     let Some((routes, value)) = session.route() else {
         return 0..0;
     };
-    let router = routes.router(value).expect("validated router");
+    let router = routes.router_rc(value).expect("validated router");
     let declared = &routes.table.routes;
     if !declared.iter().any(|r| r.tab && r.name == router.tab) {
         return 0..0;
@@ -510,7 +512,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let router = || {
                 session
                     .route()
-                    .and_then(|(routes, value)| routes.router(value))
+                    .and_then(|(routes, value)| routes.router_rc(value))
             };
             let live = |held: &VisitPlacement| session.reader().get(held.slot).is_some();
             #[cfg(exact_native)]
@@ -805,7 +807,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let Some((detail, top)) = session
             .route()
-            .and_then(|(routes, value)| routes.router(value))
+            .and_then(|(routes, value)| routes.router_rc(value))
             .and_then(|router| inspected_pair(&router, &self.view.entries, &self.plan))
         else {
             return Verdict::Idle;
@@ -995,6 +997,29 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.session.as_ref().map_or(&[], |s| s.departing_visits())
     }
 
+    #[cfg(exact_confirm_leave)]
+    pub fn departure_ticket(&self) -> Option<u64> {
+        self.session.as_ref()?.departure_ticket()
+    }
+
+    /// Resume just the settled move. Replaying the input could choose another
+    /// destination or issue a second command after an unrelated turn.
+    #[cfg(exact_confirm_leave)]
+    pub fn answer_departure(&mut self, ticket: u64, answer: DepartureAnswer) -> Verdict {
+        let Some(target) = self.session.as_mut().and_then(|s| s.take_departure(ticket)) else {
+            return Verdict::Dropped;
+        };
+        let change = match answer {
+            DepartureAnswer::KeepEditing => return Verdict::Accepted,
+            DepartureAnswer::Discard => RouteChange::Confirmed,
+            DepartureAnswer::Saved => RouteChange::Move,
+        };
+        let sample = self.sample_turn_clock();
+        let mut writes = Vec::new();
+        let verdict = self.commit_router(target, sample, &mut writes, change);
+        self.record(Cause::Open(self.url.clone()), verdict, writes)
+    }
+
     /// Apply the router's next value through the transactional route setter.
     fn navigate(
         &mut self,
@@ -1039,6 +1064,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> Verdict {
         let session = self.session.as_mut().expect("open document");
         let result = match change {
+            #[cfg(exact_confirm_leave)]
+            RouteChange::Confirmed => session.set_route(value, sample),
             RouteChange::Reset => session.reset_route(value, sample),
             #[cfg(exact_confirm_leave)]
             RouteChange::Move | RouteChange::ReplaceCovered => session.move_route(value, sample),

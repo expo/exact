@@ -68,7 +68,12 @@ internal class Shutter : CameraShutter() {
             val surface = target ?: unavailable()
             if (!available) unavailable()
             end = lost
-            return PreviewLease(camera, surface) { restored ->
+            val started = onRequest?.let { notify ->
+                { request: android.hardware.camera2.CaptureRequest ->
+                    activity.mainExecutor.execute { if (end === lost) notify(request) }
+                }
+            }
+            return PreviewLease(camera, surface, started) { restored ->
                 activity.mainExecutor.execute {
                     end = null
                     if (surface === target) {

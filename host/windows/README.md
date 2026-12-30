@@ -360,6 +360,33 @@ in the same verified module. Use `array.at(index)` to read a
 computed index. To reorder a slice, use `splice` with the reordered
 elements. The compiler rejects writes through dynamic property keys.
 
+## Use compiled app code
+
+Place `app.rs` or `app.c` beside `app.contract`, alone or alongside
+`app.ts`, and run `exact check windows`, `exact dev windows` and
+`exact build windows` (LLP 1279). The build compiles the app's code
+with Cargo and the MSVC toolchain (`cl.exe`, `lib.exe`, `link.exe`)
+into `exact_app_code.dll`, pinned by SHA-256 in `app.exact` and loaded
+beside the executable.
+
+Standalone `app.rs` and `app.c` use `exact-windows-app-code` (or
+`exact-windows-app-code-http` when `app.json` grants `net.fetch`),
+which needs no `clang-cl` and links no JavaScript engine. An app with
+both `app.rs` and `app.ts` uses `exact-windows-script-app-code` (or
+`exact-windows-script-app-code-http`) and supports synchronous direct
+functions (`exact:app`, `exact:table`). Outbound HTTP uses Windows'
+asynchronous WinHTTP client (HTTP/2 and HTTP/3, system certificates and
+Windows proxy settings), linked only when `net.fetch` is granted.
+Single-file portable `--release --out Foo.exe` builds embed
+`exact_app_code.dll` alongside `app.exact` and unpack it through the
+locked cache on launch; apps combining compiled code with portable
+packaging, `iframe`, `event_streams` (SSE or WebSocket), native modules,
+`copyText`, `surfaces` or the uniform renderer compile a tailored
+`exact-windows-provider` with pure MSVC and no JavaScript engine when
+`app.ts` is absent. Signed updates, collections, `dataActor`,
+`rust.module.package`, `app.swift` and `app.kt` are refused naming the
+compiled file.
+
 ## Play local audio and video
 
 Build [Player](../../apps/player/app.contract) on Windows.
@@ -764,12 +791,13 @@ received your message. Only review and send again if you want another request.
 
 Enable `reads` to run the declared `GET` sources in a plan, including
 those that load as the window opens. The Contract URL is the grant.
-Use HTTPS, or HTTP to `127.0.0.1` or `[::1]`. A request body, custom
-headers and a path relative to the serving origin are refused before
-the window opens. The [shared workers](../linux/src/reads.rs) follow
-no redirects, use no proxy, stop after 15 seconds and accept up to
-8 MiB. A display whose `Sources` supplies `LocalGet` keeps the
-stricter rules below.
+Use HTTPS, or HTTP to `127.0.0.1` or `[::1]`. For a page read, pass
+a token as a source argument and use it in the `Authorization` header.
+The window supplies `Accept`. It refuses a request body, a header with
+`{secret:…}` and a path relative to the serving origin before launch.
+The [shared workers](../linux/src/reads.rs) follow no redirects, use no
+proxy, stop after 15 seconds and accept up to 8 MiB. A display whose
+`Sources` supplies `LocalGet` keeps the stricter rules below.
 
 ```powershell
 cargo run -p exact-windows --features reads,fields -- target/feed.plan
@@ -778,8 +806,9 @@ cargo run -p exact-windows --features reads,fields -- target/feed.plan
 Enable `web-pictures` to show images named by URL as well. It includes
 `reads` and follows the same address rule. Pictures use
 [their own workers](src/web_pictures.rs), so they cannot delay a
-source. A picture is requested once while it is on screen. The window
-keeps up to 32 MiB of decoded pictures for rows that scroll back. A
+source. A picture is requested once while it is mounted, and decoded when
+it is less than a view away. The window keeps up to 64 MiB of files and
+32 MiB of decoded pictures for rows that scroll near or back. A
 failed picture is tried again after ten seconds at the earliest. A
 display whose `Sources` supplies `preview` keeps that provider.
 
@@ -1080,16 +1109,26 @@ for the number 0.25. Without the equals sign, `25%` is a label.
 Formulas use floating-point numbers and show up to 12 significant digits.
 
 Use the [pinned TypeScript tools](../../llp/1252-native-macos-appkit-host.rfc.md)
-for this build. In PowerShell on Windows x64, prepare a local tools
-directory with the following commands.
+for this build. Use Node.js for the same processor as Rust (x64 or Arm64).
+In PowerShell, prepare the tools from the root of the clone.
 
 ```powershell
+$arch = node -p process.arch
 $env:EXACT_TS_TOOLS_DIR = Join-Path $PWD "target/ts-tools"
 $tools = $env:EXACT_TS_TOOLS_DIR
-npm.cmd install --prefix $tools --ignore-scripts --no-audit --no-fund --save-exact "@esbuild/win32-x64@0.28.2" "@typescript/typescript-win32-x64@7.0.2"
+npm.cmd install --prefix $tools --ignore-scripts --no-audit --no-fund --save-exact "@esbuild/win32-$arch@0.28.2" "@typescript/typescript-win32-$arch@7.0.2"
 New-Item -ItemType Directory -Force "$tools/bin" | Out-Null
-Copy-Item "$tools/node_modules/@esbuild/win32-x64/esbuild.exe" "$tools/bin/"
-$env:CC_x86_64_pc_windows_msvc = "clang-cl"
+Copy-Item "$tools/node_modules/@esbuild/win32-$arch/esbuild.exe" "$tools/bin/"
+if ($arch -eq "arm64") {
+    $env:CC_aarch64_pc_windows_msvc = "clang-cl"
+} else {
+    $env:CC_x86_64_pc_windows_msvc = "clang-cl"
+}
+```
+
+Build and run Sheet in the same terminal.
+
+```powershell
 cargo build --release -p exact-windows --features sheet --bin exact-sheet
 .\target\release\exact-sheet.exe
 ```
@@ -3255,6 +3294,21 @@ checks TSF read locks, deferred write locks and callback order.
 ```powershell
 cargo test -p exact-windows-editor
 ```
+
+The editor library accepts disjoint `Decoration` runs with the `decorations`
+feature. Give `Store::decorate` the string the offsets refer to. For example,
+the comment in `"let x = 1;\n// note"` occupies UTF-16 units `11..18`.
+The [example and pixel test](editor/tests/decorations.rs) applies italic
+green text, types at three positions and undoes each edit. Set `source`
+to `Some(SourceStyle::default())` and leave `rgba` at zero to inherit the
+field colour. Undo restores even a fully deleted run. Run the test alone
+in a signed-in Windows session. It creates a private desktop.
+
+```powershell
+cargo test -p exact-windows-editor --features decorations --test decorations -- --ignored
+```
+
+The packaged Windows app still refuses `decorations` in Contract.
 
 On Windows, compare word movement with a native Rich Edit control. The
 test and the apps use the same Windows compatibility and DPI manifest.

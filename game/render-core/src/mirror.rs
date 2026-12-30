@@ -185,7 +185,7 @@ impl Mirror {
         count as usize * self.stride()
     }
 
-    /// Geometry never shrinks. Leave any unwritten suffix dirty so a later
+    /// Leave any unwritten suffix dirty so a later
     /// edit can join it, including an edit before the last submitted byte.
     pub fn upload_geometry(
         &mut self,

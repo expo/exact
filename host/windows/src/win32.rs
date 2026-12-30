@@ -145,15 +145,15 @@ mod retained;
 mod start;
 pub use start::*;
 
-#[cfg(feature = "warp")]
+#[cfg(any(feature = "warp", feature = "motion"))]
 mod alarm;
 #[cfg(feature = "fields")]
 mod input;
-#[cfg(all(feature = "warp", not(feature = "fields")))]
+#[cfg(all(any(feature = "warp", feature = "motion"), not(feature = "fields")))]
 use alarm::{channel, Receiver, Sender};
 #[cfg(feature = "fields")]
 use input::{Receiver, Sender};
-#[cfg(not(any(feature = "warp", feature = "fields")))]
+#[cfg(not(any(feature = "warp", feature = "motion", feature = "fields")))]
 use mpsc::{sync_channel as channel, Receiver, SyncSender as Sender};
 
 struct App<C: crate::Sources> {
@@ -576,12 +576,18 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let platform_events = cfg!(feature = "system-theme");
     #[cfg(feature = "player")]
     let platform_events = platform_events || app.calls.media().is_some();
+    #[cfg(feature = "controls")]
+    let platform_events =
+        platform_events || exact_core_plan::needs_file_picker(app.program.app.plan());
     let notifier = app.program.notifier(&port.tx, platform_events);
     let sender = notifier.as_ref().map(std::sync::Arc::downgrade);
     #[cfg(feature = "system-theme")]
     let _theme = theme::watch(targets.clone(), sender.clone().unwrap());
     #[cfg(feature = "appearance")]
-    let _look = targets.look.watch(hwnd);
+    let _look = targets.look.watch(
+        hwnd,
+        exact_core_plan::plan_reads_orientation(app.program.app.plan()),
+    );
     #[cfg(feature = "dialog-blur")]
     let _effects = (!cfg!(feature = "uniform")
         && exact_core_plan::backdrops::has_blur(app.program.app.plan()))
@@ -707,7 +713,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     if sender.is_null() {
         return DefWindowProcW(hwnd, message, wparam, lparam);
     }
-    #[cfg(any(feature = "clipboard-image", feature = "clipboard-rgba"))]
+    #[cfg(any(
+        feature = "clipboard-image",
+        feature = "clipboard-read-image",
+        feature = "clipboard-rgba"
+    ))]
     if hwnd == (*sender).hwnd
         && (matches!(message, WM_KILLFOCUS | WM_CLOSE | WM_ENDSESSION)
             || message == WM_ACTIVATE && wparam as u32 & 0xffff == WA_INACTIVE)
@@ -834,6 +844,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         GetForegroundWindow() == hwnd && focused && IsWindowVisible(hwnd) != 0
     };
     #[cfg(feature = "controls")]
+    if message == options::FAILED {
+        options::report(hwnd, wparam);
+        return 0;
+    }
+    #[cfg(feature = "controls")]
     if message == options::SHOW {
         #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
         if let Some(mut event) = options::show(hwnd, &targets) {
@@ -942,7 +957,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
     }
     #[cfg(feature = "appearance")]
-    if hwnd == (*sender).hwnd && targets.look.message(message, wparam) {
+    if hwnd == (*sender).hwnd && targets.look.message(hwnd, message, wparam) {
         post(Input::Tick);
     }
     let x = lparam as i16 as i32;
@@ -973,6 +988,16 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             // DirectComposition retains the visual across exposure.
             #[cfg(not(feature = "warp"))]
             post(Input::Expose);
+        }
+        #[cfg(feature = "authored-tests")]
+        observations::HOLD => {
+            // Paint what a removed field uncovered. The engine reads the request after that.
+            RedrawWindow(hwnd, null(), null_mut(), RDW_UPDATENOW | RDW_ALLCHILDREN);
+            let mut event = targets.capture(Input::Tick);
+            event.hold = Some(wparam);
+            if let Err(TrySendError::Full(_)) = tx.try_send(event) {
+                PostQuitMessage(2);
+            }
         }
         WM_SIZE if wparam == SIZE_MINIMIZED as usize => post(Input::Size(0, 0)),
         #[cfg(feature = "appearance")]

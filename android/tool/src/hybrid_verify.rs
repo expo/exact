@@ -1302,9 +1302,10 @@ fn verify_folder(
         tools,
     )?;
     native_views::wear::verify(&tree, expected.manifest.as_ref())?;
-    native_views::car::verify(
+    let messaging = native_views::car::verify(
         &tree,
         entries.contains_key(native_views::car::FILE),
+        resource_inventory.is_some(),
         expected.manifest.as_ref(),
         || {
             Ok((
@@ -1313,6 +1314,13 @@ fn verify_folder(
             ))
         },
     )?;
+    reject_if!(dex_classes.contains(native_views::car::MESSAGING) != messaging.is_some() =>
+        "The Android Auto messaging service must match the DEX. Rebuild the APK.");
+    let tree = if modules.is_none() {
+        messaging.unwrap_or(tree)
+    } else {
+        tree
+    };
     let app_code_plain_http = match (options.app_dir.as_deref(), expected.manifest.as_ref()) {
         (Some(app), Some(manifest)) => crate::app_code::plain_http(app, &manifest.json)?,
         _ => exact_grants::PlainHttp::NONE,
@@ -1381,7 +1389,9 @@ fn verify_folder(
         expected.manifest.as_ref(),
         tools,
     )?;
-    let (components, host) = component_tree(&tree);
+    let (components, host, aliases) = component_tree(&tree);
+    reject_if!(aliases != usize::from(local::notification_clicks(&decoded_plan)) =>
+        "The private reminder tap entry must match notificationclick. Rebuild the APK.");
     native_views::check_release_class(
         &dex_classes,
         modules,

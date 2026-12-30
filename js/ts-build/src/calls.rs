@@ -19,6 +19,12 @@ pub fn imports_secrets(dir: &Path) -> bool {
             .is_ok_and(|staged| staged.work.keeps)
 }
 
+/// Whether a module in the bundle needs a streaming response reader.
+pub fn imports_reader(dir: &Path) -> bool {
+    snapshot::stage(dir, "app.ts", None, Some(&mut Default::default()), None)
+        .is_ok_and(|staged| staged.work.reader)
+}
+
 /// Whether `app.ts` imports direct functions (`exact:app`) or shared tables (`exact:table`).
 pub fn imports_direct(dir: &Path) -> bool {
     dir.join("app.ts").is_file()
@@ -61,6 +67,19 @@ pub fn compile(
     release: bool,
     env: &PublicEnv,
 ) -> Result<Vec<u8>, String> {
+    compile_with_direct(dir, declarations, sources, release, env, None)
+}
+
+/// As [`compile`], also exposing `app.rs` direct functions and Contract tables to `app.ts` via
+/// `exact:app` and `exact:table`.
+pub fn compile_with_direct(
+    dir: &Path,
+    declarations: &str,
+    sources: &[String],
+    release: bool,
+    env: &PublicEnv,
+    direct: Option<&direct::DirectSurface>,
+) -> Result<Vec<u8>, String> {
     app_bytecode_with_env(
         dir,
         declarations,
@@ -69,7 +88,7 @@ pub fn compile(
         env,
         Publication::Shared,
         None,
-        None,
+        direct,
     )
     .map(|(bytes, _)| bytes)
     .map_err(String::from)
@@ -78,7 +97,6 @@ pub fn compile(
 /// For a session without a host. Exact's own Ibex carrier runs the calls there, and it
 /// enforces native confinement (LLP 1192.001 D2). With `kept`, the session has a store for
 /// `exact:secrets`, and the bytecode carries the `secret.keep` names that `kept` leaves free.
-/// The module of a session actor cannot keep secrets, here or on a device.
 pub fn compile_hostless(
     dir: &Path,
     declarations: &str,
@@ -109,7 +127,7 @@ pub fn compile_hostless_with_direct(
         build_mode(false),
         env,
         publication,
-        kept.filter(|_| actor.is_empty()),
+        kept,
         direct,
     )
     .map(|(bytes, _)| bytes)
@@ -126,6 +144,20 @@ pub fn compile_windows(
     env: &PublicEnv,
     sends: impl Fn(&[u8]) -> bool,
 ) -> Result<Vec<u8>, String> {
+    compile_windows_with_direct(dir, declarations, sources, release, env, None, sends)
+}
+
+/// As [`compile_windows`], also exposing `app.rs` direct functions and Contract tables to `app.ts`
+/// via `exact:app` and `exact:table`.
+pub fn compile_windows_with_direct(
+    dir: &Path,
+    declarations: &str,
+    sources: &[String],
+    release: bool,
+    env: &PublicEnv,
+    direct: Option<&direct::DirectSurface>,
+    sends: impl Fn(&[u8]) -> bool,
+) -> Result<Vec<u8>, String> {
     let (bytes, manifest) = app_bytecode_with_env(
         dir,
         declarations,
@@ -134,7 +166,7 @@ pub fn compile_windows(
         env,
         Publication::Shared,
         None,
-        None,
+        direct,
     )?;
     let manifest: BundleManifest = serde_json::from_str(&manifest).map_err(|e| e.to_string())?;
     if manifest.exports.iter().any(|name| name == local::PUMP) && sends(&bytes) {

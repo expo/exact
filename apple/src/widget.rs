@@ -286,7 +286,8 @@ pub(crate) fn refresh_library(
     if !value.conforms(&plan, ty) {
         return None;
     }
-    exact_plan_observe::save_entries_unbounded(&plan, ty, &value)
+    let props = plan.slot(exact_plan_observe::snapshot_slot(&plan).ok()?).ty;
+    exact_plan_observe::save_entries_unbounded(&plan, props, &value)
 }
 
 /// Callback that receives a formatted widget timeline of any length before Rust frees it.

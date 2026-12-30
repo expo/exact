@@ -1226,13 +1226,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     self.view.sites.site(session.core(), id),
                     Some((Kind::File, _))
                 );
-                let finder = cfg!(all(exact_host_appkit, exact_mac_file_drops))
-                    && session.reader().get(id).is_some_and(|row| {
-                        crate::transfer::with_drop_policy(&row.properties, |policy, _| {
-                            exact_core_plan::file_drop_filter(policy)
-                        }) == Some(true)
-                    });
-                if !file && !finder {
+                let file_target = cfg!(any(
+                    all(exact_host_appkit, exact_mac_file_drops),
+                    exact_android_file_drops
+                )) && session.reader().get(id).is_some_and(|row| {
+                    crate::transfer::with_drop_policy(&row.properties, |policy, _| {
+                        exact_core_plan::file_drop_filter(policy)
+                    }) == Some(true)
+                });
+                if !file && !file_target {
                     return Verdict::Dropped;
                 }
                 if !file && !value.is_empty() {
@@ -1278,24 +1280,28 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             NativeEvent::HistorySwipe => self.history_swipe(target, request, value, writes),
             #[cfg(exact_paste)]
             NativeEvent::Paste => {
-                #[cfg(not(exact_paste_html))]
-                let record =
-                    controls::clipboard_event(value, exact_core_plan::relative_paths(&self.plan))
-                        .filter(|_| request == 0);
-                #[cfg(exact_paste_html)]
-                let record = controls::clipboard_html_event(
+                let Some(id) = listener(event_kind) else {
+                    return Verdict::Dropped;
+                };
+                let generation = (cfg!(exact_paste_items)
+                    && exact_core_plan::paste_items_required(&self.plan))
+                .then(|| {
+                    self.receiver
+                        .epoch
+                        .construction(self.view.scene.session())
+                        .generation
+                });
+                let record = controls::clipboard_event(
                     value,
                     request,
-                    exact_core_plan::paste_html_required(&self.plan),
+                    cfg!(exact_paste_html) && exact_core_plan::paste_html_required(&self.plan),
+                    generation,
                     exact_core_plan::relative_paths(&self.plan),
                 );
                 let Some(record) = record else {
                     return Verdict::AppRefused;
                 };
-                match listener(event_kind) {
-                    Some(id) => self.deliver_action(id, event_kind, Some(record), writes),
-                    None => Verdict::Dropped,
-                }
+                self.deliver_action(id, event_kind, Some(record), writes)
             }
             NativeEvent::Key => self.dispatch_native_key(target, request, value, writes),
             NativeEvent::HoverEnter | NativeEvent::HoverLeave => {

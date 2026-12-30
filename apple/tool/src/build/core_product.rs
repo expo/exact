@@ -196,6 +196,9 @@ impl Selected {
 
     pub(super) fn of(action: &BuildAction<'_>) -> Self {
         let (own, observed) = match action {
+            BuildAction::ModulePreview(dir) => {
+                return Self::of(&BuildAction::ModuleHost(dir, true))
+            }
             BuildAction::ModuleHost(..) | BuildAction::PhoneHost => (Some(Own::DynamicCore), false),
             BuildAction::LinkPath { core: true, .. }
             | BuildAction::SignPath { .. }
@@ -267,6 +270,7 @@ impl Selected {
         standalone: bool,
     ) -> std::result::Result<(), String> {
         self.select_vector_features(plan);
+        self.config.uikit.push_wakes = crate::admit::push_wakes(plan, standalone)?;
         self.config.module_emissions = exact_core_plan::host_facts::foreground_events(plan);
         self.config.timer_delays = crate::selection::timer_delays(plan, self.config.any_expression);
         self.config.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
@@ -361,7 +365,8 @@ impl Selected {
             && !self.config.playback.needs_own_app()
             && (!standalone || self.config.data_actor.is_empty())
             && (!standalone || self.config.event_streams.is_empty())
-            && !self.uses_local_provider(plan)
+            && !self.config.uikit.push_wakes
+            && !(standalone && self.uses_local_provider(plan))
             && !self.config.field_decorations
             && !self.config.inline_atoms
             && !hatches
@@ -376,6 +381,7 @@ impl Selected {
             && !self.config.sounds
             && !self.config.reader
             && !(per_app && self.config.timer_delays)
+            && !(per_app && self.config.confirm_leave)
             && !self.config.uikit.button_metrics
             && !(per_app && exact_core_plan::max_zoom(plan))
             && !(per_app && exact_core_plan::text_language(plan))
@@ -448,6 +454,14 @@ impl Selected {
             resident || self.is_dynamic_core() || exact_core_plan::image_fade(plan);
         self.config.background_layers =
             resident || self.is_dynamic_core() || selection::background_layers(plan);
+        let supports_leave = !has_canvas && !origin && !self.config.worlds;
+        let confirms_leave = exact_core_plan::confirms_leave(plan);
+        if !supports_leave && confirms_leave {
+            let (reason, remedy) = crate::admit::CONFIRM_LEAVE_REFUSAL;
+            return Err(format!("{reason} {remedy}").into());
+        }
+        self.config.confirm_leave =
+            supports_leave && (self.links_every_reader(resident) || confirms_leave);
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
         self.config.pane_choice = resident || self.is_dynamic_core() || choice.is_some();
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);
@@ -462,7 +476,7 @@ impl Selected {
             }
         }
         let app_host = !resident && !origin && !has_canvas;
-        reject_if!(!app_host && self.uses_local_provider(plan) =>
+        reject_if!(!app_host && !(origin && self.packages.only_call_providers(plan)) && self.uses_local_provider(plan) =>
             "Local Swift providers require a standalone UIKit app".into());
         let standalone = app_host && !self.config.worlds;
         self.config.list_strip = exact_core_plan::lists::uses_strip(plan);
@@ -870,7 +884,7 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
             tier2_stress_lab: self.has_tier2_stress_lab(),
             text_root: self.text_root,
             host_requires_std,
-            app_modules: self.packages.calls,
+            app_modules: self.packages.calls || self.config.uikit.push_wakes,
             app_module_views: self.packages.local_views(),
             bundle_version: self.config.bundle_version || self.config.uikit.delivery_check,
             ..self.config.clone()

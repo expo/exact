@@ -11,6 +11,7 @@ use commands::{
     into_view_args, picker_args, root_font_size_args, save_file_args, share_args, show_file_args,
 };
 mod midi;
+pub(crate) mod models;
 mod observe;
 mod open_url;
 pub(crate) mod permission;
@@ -216,7 +217,8 @@ impl Shapes {
                 self.map
                     .keys()
                     .map(String::as_str)
-                    .filter(|name| !primitives.contains(name)),
+                    // No source can write a name with `@`: the checker made that type.
+                    .filter(|name| !primitives.contains(name) && !name.starts_with('@')),
             )
             .map(|name| format!("`{name}`"))
             .collect::<Vec<_>>()
