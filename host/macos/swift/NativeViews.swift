@@ -157,3 +157,83 @@ extension SessionView {
     return accepted
   }
 }
+
+// Keep the overlays out of the live hierarchy until the synchronous draw.
+@MainActor private final class MacNativePictures {
+  private var draw: (() -> Void)?
+  private var pending = 0
+  private var pictures: [() -> NSImageView?] = []
+
+  init(_ draw: @escaping () -> Void) {
+    self.draw = draw
+  }
+
+  func capture(_ content: NSView, _ views: [SceneNativeViewContainer]) {
+    pending = views.count
+    for container in views {
+      guard let instance = container.instance else {
+        pending -= 1
+        continue
+      }
+      let nonce = container.nonce
+      let bounds = container.bounds
+      var answered = false
+      instance.snapshot { [weak self, weak container, weak content] image in
+        guard let self, draw != nil, !answered else { return }
+        answered = true
+        if let image {
+          pictures.append { [weak container] in
+            guard let container, let content, container.nonce == nonce, container.bounds == bounds,
+              container.isDescendant(of: content), container.shown
+            else { return nil }
+            let overlay = NSImageView(frame: bounds)
+            overlay.imageScaling = .scaleAxesIndependently
+            overlay.image = image
+            container.addSubview(overlay)
+            return overlay
+          }
+        }
+        pending -= 1
+        if pending == 0 { finish() }
+      }
+    }
+    if pending == 0 {
+      finish()
+    } else {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.finish() }
+    }
+  }
+
+  private func finish() {
+    guard let draw else { return }
+    self.draw = nil
+    let overlays = pictures.compactMap { $0() }
+    pictures.removeAll()
+    defer { for overlay in overlays { overlay.removeFromSuperview() } }
+    draw()
+  }
+}
+
+extension SessionView {
+  func withNativePictures(for png: URL?, _ draw: @escaping () -> Void) {
+    guard png != nil else { return draw() }
+    let content = snapshotContent
+    content.layoutSubtreeIfNeeded()
+    let containers = views.values.compactMap { view -> SceneNativeViewContainer? in
+      guard let container = view as? SceneNativeViewContainer,
+        container.shown, container.isDescendant(of: content), !container.visibleRect.isEmpty
+      else { return nil }
+      return container
+    }
+    MacNativePictures(draw).capture(content, containers)
+  }
+
+  func captureControlPage(to url: URL) async throws {
+    try await withCheckedThrowingContinuation { continuation in
+      withNativePictures(for: url) {
+        continuation.resume(
+          with: Result { _ = try self.captureSnapshotPNG(to: url, complete: true) })
+      }
+    }
+  }
+}

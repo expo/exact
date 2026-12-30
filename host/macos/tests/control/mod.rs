@@ -829,3 +829,62 @@ fn scaled_fonts_keep_the_authored_point_size_on_the_mac() {
     let out = workspace_root().join("target/macos-scaled");
     crate::exercise_window(app.path(), &out, "Scaled", check, false);
 }
+
+#[test]
+#[ignore = "builds the guide's WebKit module and captures a hidden AppKit window"]
+fn native_pictures_in_background_page_captures() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    let module = app.join("modules/note");
+    std::fs::create_dir_all(module.join("apple")).unwrap();
+    let guide = std::fs::read_to_string(workspace_root().join("modules/AUTHORING.md")).unwrap();
+    let note = guide.split_once("### Fit a short HTML note").unwrap().1;
+    let block = |start: &str| {
+        note.split_once(start)
+            .unwrap()
+            .1
+            .split_once("```")
+            .unwrap()
+            .0
+    };
+    std::fs::write(module.join("module.contract"), block("```text\n")).unwrap();
+    std::fs::write(module.join("apple/Note.swift"), block("```swift\n")).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"name":"Note","app":{"id":"test.native.note","name":"Note"},"packages":["local/note"]}"#,
+    ).unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"use inline-note from "local/note"
+
+component App:
+  view:
+    column padding=24:
+      inline-note html="<div style='background:blue;height:30px'></div>" width=320 height=60
+"#,
+    )
+    .unwrap();
+    let cache = workspace_root().join("target/macos-native-pictures");
+    let host = exact_macos::build::build_or_stamp_dev_host(&app, &cache).unwrap();
+    let launch = dir.path().join("launch.png");
+    crate::run_with_probe_and_options(
+        &host.executable,
+        &dir.path().join("report.json"),
+        None,
+        &["--exact-snapshot-png", launch.to_str().unwrap()],
+    );
+    let control = Control::start(&host.executable, &[]);
+    let socket = dir.path().join("socket.png");
+    let reply = control.send(&json!({"op":"snapshot","path":socket}).to_string());
+    control.close();
+    assert_eq!(reply["ok"], true, "{reply}");
+    let colors = [launch, socket].map(|path| {
+        let picture = Picture::read(&path);
+        [36, 70].map(|y| {
+            let scale = picture.width / 900;
+            let [b, g, r] = picture.pixel(48 * scale, y * scale);
+            b > 200 && g < 80 && r < 80
+        })
+    });
+    assert_eq!(colors, [[true, false]; 2]);
+}

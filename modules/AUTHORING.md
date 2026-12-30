@@ -6504,6 +6504,12 @@ private final class Note: LocalNote_InlineNote {
     page.show(props.html, events: events)
   }
 
+  #if os(macOS)
+    override func snapshot(_ reply: @escaping @MainActor (NSImage?) -> Void) {
+      page.picture(reply)
+    }
+  #endif
+
   override func destroy() {
     page.events = nil
     page.navigationDelegate = nil
@@ -6517,6 +6523,20 @@ private final class NotePage: WKWebView, WKNavigationDelegate {
   private var ready = false
   private var lastWidth: CGFloat = 0
   private var request = 0
+
+  #if os(macOS)
+    private var waiting: [@MainActor (NSImage?) -> Void] = []
+
+    func picture(_ reply: @escaping @MainActor (NSImage?) -> Void) {
+      if ready {
+        takeSnapshot(with: nil) { image, _ in reply(image) }
+      } else if isLoading {
+        waiting.append(reply)
+      } else {
+        reply(nil)
+      }
+    }
+  #endif
 
   func show(_ html: String, events: ExactNativeEvents) {
     self.events = events
@@ -6538,6 +6558,10 @@ private final class NotePage: WKWebView, WKNavigationDelegate {
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     guard let navigation, navigation === self.navigation else { return }
     ready = true
+    #if os(macOS)
+      for reply in waiting { picture(reply) }
+      waiting.removeAll()
+    #endif
     lastWidth = 0
     measure()
   }
@@ -6607,6 +6631,17 @@ late measurements even if the pane returns to the same width. Clearing
 Press **Change width** twice. The lower button should move down and
 then back up. Press **Shorten note** at the original width. The button
 should move up again as the new document fits on one line.
+
+On macOS, override `ExactNativeInstance.snapshot` when AppKit cannot draw
+the view's contents. Here the note waits for its document to load and asks
+WebKit for the visible page. Reply once on the main actor with an image
+that fills the view or with `nil` to keep AppKit's drawing. All views share
+a two-second deadline. The host ignores late replies.
+
+To capture a hidden page, launch the app with
+`--exact-background --exact-probe report.json --exact-snapshot-png page.png`.
+The control socket's `snapshot` uses the same hook for page captures.
+A capture with `"scope":"window"` uses the window server.
 
 ### Show a sentence on the outer display of iPhone Duo
 
