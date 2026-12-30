@@ -464,7 +464,10 @@ impl HybridGestureSession {
         let plays = self.engine.animation_plays(node);
         tracks.iter().rev().find_map(|track| {
             let play = plays.get(track.index)?;
-            track.sample(&play.animation, play.local(self.engine.now()))
+            track.sample(
+                &play.animation,
+                exact_motion::AnimationPlay::local(play, self.engine.now()),
+            )
         })
     }
 
