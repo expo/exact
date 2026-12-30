@@ -675,7 +675,7 @@ preview "Dark" (scheme="dark"):
 
 An `assert` runs when the file compiles. A false top-level assertion fails with `assert-failed`, a false `expect` in a component scenario fails with `assert-state-failed`, and a type mismatch fails with `type-assert-mismatch`. `===` is valid only in `assert` and scenario `expect` lines. `assert Component(…)` names an uppercase component with `prop=expr` arguments (no positional arguments), and `do action` can omit `()`.
 
-A `preview` shows one root node. An optional `provide:` block supplies values to that node. The options are `width`, `height` and `text-scale` (positive numbers), `scheme` (`"light"` or `"dark"`), `reduced-motion` (a boolean) and `now` (milliseconds since the epoch). On [macOS](platforms/macos.md#run-the-app) and the [iOS Simulator](platforms/ios.md#seed-a-swift-preview), `setup="words/threeWords"` seeds a private folder for Swift providers. Run `contract previews app.contract --verify` to check the preview. It reports unknown options as `preview-unknown-option`.
+A `preview` shows one root node. An optional `provide:` block supplies values to that node. The options are `width`, `height` and `text-scale` (positive numbers), `scheme` (`"light"` or `"dark"`), `reduced-motion` (a boolean) and `now` (milliseconds since the epoch). On [macOS](platforms/macos.md#run-the-app) and the [iOS Simulator](platforms/ios.md#seed-a-swift-preview), `setup="words/threeWords"` seeds a private folder for Swift providers. Use `setup="words/threeWords:memory"` to seed an in-memory SQLite connection in the provider process. Run `contract previews app.contract --verify` to check the preview. It reports unknown options as `preview-unknown-option`.
 
 ## Components and actions
 
@@ -1823,7 +1823,7 @@ An element accepts `@media` with `min-width` or `max-width`. Put `prefers-reduce
 
 Each physical side in the table has a logical spelling. Replace `top` with `block-start`, `bottom` with `block-end`, `left` with `inline-start` and `right` with `inline-end` throughout a value, including after `span-`. Keep `span-all` as written. In a right-to-left document, `inline-start` is right and `inline-end` is left. Physical sides stay fixed.
 
-The web follows the document direction. Linux menus take a literal area and follow the root view’s direction. On iOS and macOS the first word gives an anchored panel its preferred side in the root view’s direction. The system centers the panel on that side and places menus itself. Omit the property or use `center` or `none` for the system default on Apple devices. Android places panels and menus in a literal area, in the root view’s direction, and centers those without a `position-area` or a `position-anchor` on the screen.
+The web follows the document direction. Linux and Windows menus take a literal area and follow the root view’s direction. On iOS and macOS the first word gives an anchored panel its preferred side in the root view’s direction. The system centers the panel on that side and places menus itself. Omit the property or use `center` or `none` for the system default on Apple devices. Android places panels and menus in a literal area, in the root view’s direction, and centers those without a `position-area` or a `position-anchor` on the screen.
 
 | Side | Values |
 | --- | --- |
@@ -1835,7 +1835,7 @@ The web follows the document direction. Linux menus take a literal area and foll
 | Over the button | `center` |
 | Not set | `none` |
 
-On the web, iOS, macOS, Linux and Android, use [`anchor-name` and `position-anchor`](interactions.md#popovers) to choose another box in place of the button. `span-right` starts the popover at the anchor’s left edge and extends it to the right. The other `span-` values follow the same pattern.
+On the web, iOS, macOS, Linux, Android and Windows, use [`anchor-name` and `position-anchor`](interactions.md#popovers) to choose another box in place of the button. `span-right` starts the popover at the anchor’s left edge and extends it to the right. The other `span-` values follow the same pattern.
 
 ## Events
 
@@ -2156,15 +2156,15 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
 | `load` | `image`, `iframe` | An optional `ImageLoadEvent` on an `image`. An `iframe` passes no record. | On an `image`, web, iOS, macOS, Android, Linux and Windows. On an `iframe`, Android, web previews, local iOS and macOS documents, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
-| `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a drop target for files | `message: string` | All five and Windows on an `image`. Web, Android and standalone iOS and macOS on a `video` or `audio`. Linux on a `video`. Web, iOS, macOS, Android, Linux and Windows on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Android, iOS, Linux, macOS and Windows on a [file `input`](#records-and-lists), and the web on one with `webkitdirectory`. macOS and Linux on a [drop target for files](#drag-drop-and-reorder). |
-| `play`, `pause`, `ended` | `video`, `audio` | | Web, Android and standalone iOS and macOS. Linux on a `video`. |
+| `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a drop target for files | `message: string` | All five and Windows on an `image`. Web, Android and standalone iOS and macOS on a `video` or `audio`. Linux and Windows on a `video`. Web, iOS, macOS, Android, Linux and Windows on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Android, iOS, Linux, macOS and Windows on a [file `input`](#records-and-lists), and the web on one with `webkitdirectory`. macOS and Linux on a [drop target for files](#drag-drop-and-reorder). |
+| `play`, `pause`, `ended` | `video`, `audio` | | Web, Android and standalone iOS and macOS. Linux on a `video`. Windows only `ended`, on a `video`. |
 | `waiting` | `video`, `audio` | | Web. Standalone iOS and macOS on an `audio`. |
 | `playing` | `video`, `audio` | `currentTime: number` (optional), the second from which it runs | Web, Android and standalone iOS and macOS. Linux on a `video`. |
 | `seeked` | `video`, `audio` | | Web. Standalone iOS and macOS on a `video` when a `fastSeek` or `currentTime` move finishes, even while paused. A newer seek or a change of `src` cancels the pending event. |
 | `loadedmetadata`, `canplay`, `seeking`, `volumechange` | `video`, `audio` | | Web |
-| `timeupdate` | `video`, `audio` | `currentTime: number`, about [four times a second](#line-up-text-with-a-sound) | Web, Android and standalone iOS and macOS. Linux on a `video`. |
-| `durationchange` | `video`, `audio` | `duration: number` | Web, Android and standalone iOS and macOS. Linux on a `video`. |
-| `ratechange` | `video`, `audio` | `playbackRate: number` (optional), the [new speed](https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement/ratechange_event) | Web. Standalone iOS and macOS on a `video`. |
+| `timeupdate` | `video`, `audio` | `currentTime: number`, about [four times a second](#line-up-text-with-a-sound) | Web, Android and standalone iOS and macOS. Linux and Windows on a `video`. |
+| `durationchange` | `video`, `audio` | `duration: number` | Web, Android and standalone iOS and macOS. Linux and Windows on a `video`. |
+| `ratechange` | `video`, `audio` | `playbackRate: number` (optional), the [new speed](https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement/ratechange_event) | Web. Standalone iOS and macOS, and Windows, on a `video`. |
 | `fullscreenchange` | The element entering or leaving full screen | `fullscreen: bool` | Web |
 | `enterpictureinpicture`, `leavepictureinpicture` | `video`, `image` | | Web, Android and standalone iOS and macOS on a `video` with a `src` |
 | `pictureinpictureerror` | `video`, `image` | `message: string` | Web, Android and standalone iOS and macOS on a `video` with a `src` |
@@ -2956,7 +2956,7 @@ On Android, only a file input opens while it has `display="none"`.
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `load(id)` | Loads a `video` or `audio` again. | None yet |
-| `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web, Android and standalone iOS and macOS. Linux on a `video`. |
+| `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web, Android and standalone iOS and macOS. Linux and Windows on a `video`. |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
 | `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. For an `image`, the grammar accepts `presentation="window"` or `"panel"`. The other options require `presentation=`. | Web, Android and standalone iOS and macOS on a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
 | `playSound(src[, at=, gain=, group=, playbackRate=, pan=, loop=, session=])`, `playSounds(hits)` | Plays one or more declared WAV files. `loop=true` repeats one until it is stopped or its page is left. On the web they need a user gesture first. `at` is in milliseconds on the `performanceNow()` clock. | Web, iOS, macOS and Android, [with limits](#theme-font-sound-and-other-resources) |

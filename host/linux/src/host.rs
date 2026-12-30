@@ -51,7 +51,7 @@ mod groups;
 #[cfg(feature = "headless")]
 pub mod headless;
 pub mod height;
-mod menus;
+pub mod menus;
 #[cfg(feature = "motion")]
 pub mod motion;
 #[cfg(any(feature = "motion-ends", all(target_os = "linux", feature = "desktop")))]

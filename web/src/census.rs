@@ -656,6 +656,10 @@ impl Census {
                 if let Some((id, Some(pc))) = *action {
                     d.range = d.range.or_else(|| crate::provenance::command(map, id, pc, app));
                 }
+                let timer = id.filter(|_| kind == "def_timer").map(|id| &plan.timers[id]);
+                if let Some(timer) = timer {
+                    d.actual = Some(format!("task `{}` ({site})", plan.str(timer.name)));
+                }
                 if kind == "binding" {
                     if let Some(bid) = id.filter(|&i| i < plan.bindings.len()) {
                         let b = plan.binding(exact_plan::BindingsId(bid as u32));
@@ -721,6 +725,7 @@ impl Census {
                                 *names.get(&d.message)?
                             }
                             ("mutation" | "use_action", Some((id, _))) => plan.action(id).name,
+                            ("def_timer", _) => plan.action(timer?.action).name,
                             ("slot", _) => plan.slots[id?].name,
                             // A curried argument is written at the component call.
                             ("use_action", None) => {

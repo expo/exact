@@ -241,6 +241,10 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             ),
             (plan.uikit.bundled_plan, "exact_bundled_plan"),
             (plan.uikit.delivery_check, "exact_delivery_check"),
+            (
+                plan.appkit_host && plan.any_expression,
+                "exact_check_update",
+            ),
             (fixed && !plan.markdown_runs, "exact_no_markdown"),
             (fixed && !plan.uikit.section_rows, "exact_no_section_rows"),
             (!plan.timer_delays, "exact_literal_timers"),

@@ -569,6 +569,23 @@ component Yielding(title: string):
 
 `max-content` gives a short title its natural width. The zero minimum lets a long title shrink to fit beside the count. The digits stay together, so the count keeps its full width.
 
+To center a question between unequal groups of buttons, let each outer column grow from the full width of its buttons. Keep the right row in place when Listen disappears. Only the button goes inside the condition.
+
+```contract
+view width=320 display="grid" grid-template-columns="minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr)" align-items="center" gap=4:
+  row:
+    button "Archive" press=next
+  text question white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+  row justify-content="flex-end" gap=4:
+    if showListen:
+      button "Listen" press=replay
+    button "More" press=toggle
+```
+
+The two `1fr` columns take equal widths while both groups fit. When one group needs more room, the question shifts toward the smaller group. Only when both groups reach their minimum widths does the middle column shrink.
+
+In a 320-point row where the groups need 60 and 100 points including gaps, a 100-point question starts at 110. A 150-point question starts at 70. A longer question gets up to 160 points before the ellipsis appears.
+
 For a scrolling list above a footer, set `display="grid" grid-template-rows="minmax(0, 1fr) max-content"` on the parent with a fixed height. Put `scroll min-height=0` and the footer directly inside it. The footer takes its natural height and the list gets the rest.
 
 ### Conditions and loops
