@@ -51,7 +51,18 @@ ticket boundary identifies calls from before the last reset. Calls from the
 reset action itself belong to the new epoch. The worker checks the issuing
 epoch before dispatch and the door checks it again at delivery, even after
 waiting for the store lease. A token refresh preserves the login and realm.
-The account worker accepts one result per call. It can await a complete
+The account worker runs timers, socket events and iterator pulls as
+serial turns. When a timer and a queued event are both ready, they alternate.
+The host checks that the login still owns the socket before handing each
+message to the transport. Each iterator step waits for the door to commit the previous
+one on its original ticket under the login lease. The actor owns the
+socket and closes it when its realm ends. Only the handshake visits the
+door. The actor needs a `net.websocket` grant, and the door adds the bearer
+only for the issuer origin, matching `wss` to `https` and `ws` to `http`.
+The host drops an echoed token and ends the connection. A refresh leaves
+existing sockets alone. Only a bundle with a socket grant links the transport.
+
+The account worker can await a complete
 `exact:http` reply. Each hop needs its own `net.fetch` grant and uses the
 address checked by the HTTP carrier. The door removes the fragment before
 matching the issuer origin and sending the request. Only the account door
