@@ -693,6 +693,7 @@ pub(super) fn project<const MOTION: bool>(
                     },
                     across,
                     joins_press: host.joins_press,
+                    pictured: images.iter().any(|row| row.kind != 2),
                     program,
                     rows: list.and_then(|_| {
                         reserve_list(&mut controls, item.children.len());

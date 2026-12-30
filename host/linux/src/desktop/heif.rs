@@ -42,6 +42,9 @@ pub(super) struct Load {
     pub serial: u64,
     /// The device pixels that the picture has to cover, 0 along a side that is not known.
     pub cover: (u32, u32),
+    /// Whether its box is far from the view, so that only its size is wanted.
+    #[cfg(not(feature = "uniform"))]
+    pub far: bool,
     pub codec: Codec,
     #[cfg(feature = "providers")]
     pub decoder: Option<api::providers::Decoder>,
@@ -97,17 +100,26 @@ impl Load {
                     || cfg!(feature = "reads") && source.starts_with(api::SOURCE_PICTURE);
                 #[cfg(feature = "clipboard-paste")]
                 let own = own || api::pasted::names(source);
-                let still = match own {
-                    true => api::own_still(&bytes, self.cover),
-                    false => api::still(&bytes, self.cover),
-                };
-                match still {
-                    Ok(still) => {
-                        let still = still.fitted(self.cover);
-                        let again = still.more.then_some((bytes, self.cover));
-                        Loaded::Ready(still.raster, still.natural, again)
+                let later = self.far && !own;
+                match later.then(|| api::plain_size(&bytes)).flatten() {
+                    Some(natural) => Loaded::Later(bytes, natural),
+                    None => {
+                        let still = match own {
+                            true => api::own_still(&bytes, self.cover),
+                            false => api::still(&bytes, self.cover),
+                        };
+                        match still {
+                            Ok(still) => {
+                                let still = still.fitted(self.cover);
+                                let again = match still.more {
+                                    true => Some((Some(bytes), self.cover)),
+                                    false => (!own).then_some((None, (u32::MAX, u32::MAX))),
+                                };
+                                Loaded::Ready(still.raster, still.natural, again)
+                            }
+                            Err(error) => Loaded::Failed(error),
+                        }
                     }
-                    Err(error) => Loaded::Failed(error),
                 }
             }
             None => Loaded::failed(),
@@ -133,7 +145,7 @@ impl Load {
                     #[cfg(not(feature = "uniform"))]
                     Some(Ok((raster, natural))) => {
                         let more = raster.width < natural.0 || raster.height < natural.1;
-                        Loaded::Ready(raster, natural, more.then_some((bytes, cover)))
+                        Loaded::Ready(raster, natural, more.then_some((Some(bytes), cover)))
                     }
                     Some(Err(error)) => Loaded::Failed(error),
                     None => image,

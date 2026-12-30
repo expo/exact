@@ -132,6 +132,21 @@ fn a_hundred_readers_share_a_computed_prop() {
     }
 }
 
+/// The only load is in a callback, so one binding reads it once for each item.
+#[test]
+fn a_lone_load_in_a_callback_runs_the_derive_once() {
+    for tier in TIERS {
+        let source = child(
+            &format!("component Child(n: number):\n  derive low = {LOW}\n  view:\n    text `${{sum(range(4).map(k => low + k))}}` testId=`total`\n"),
+            "      Child(n=n)",
+        );
+        let mut pair = Pair::new(&source, tier);
+        assert_eq!(pair.text("total"), "18");
+        assert_eq!(pair.action("more"), [1, 4], "{tier:?}");
+        assert_eq!(pair.text("total"), "22");
+    }
+}
+
 #[test]
 fn children_in_distinct_rows_share_a_derive_of_root_state() {
     let source = child(
