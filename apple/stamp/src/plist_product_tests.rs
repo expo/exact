@@ -193,6 +193,30 @@ fn seeded_manifest_checks_device_families_and_local_network_text() {
 }
 
 #[test]
+fn web_content_exemption_leaves_other_connections_protected() {
+    use serde_json::json;
+
+    let render =
+        |ats| render_info_plist(&ios_options(json!({"appTransportSecurity": ats})).unwrap());
+    for ats in [
+        json!({}),
+        json!({"allowsArbitraryLoadsInWebContent": false}),
+    ] {
+        assert!(!render(ats).contains("NSAppTransportSecurity"));
+    }
+    let web = render(json!({"allowsArbitraryLoadsInWebContent": true}));
+    assert!(web.contains(concat!(
+        "<key>NSAppTransportSecurity</key><dict>",
+        "<key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>"
+    )));
+    let all = render(json!({
+        "allowsArbitraryLoads": true, "allowsArbitraryLoadsInWebContent": true
+    }));
+    assert!(all.contains("<key>NSAllowsArbitraryLoads</key><true/></dict>"));
+    assert!(!all.contains("NSAllowsArbitraryLoadsInWebContent"));
+}
+
+#[test]
 fn seeded_local_network_description_preserves_explicit_transport_settings() {
     use serde_json::json;
 
