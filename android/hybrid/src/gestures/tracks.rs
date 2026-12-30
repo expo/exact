@@ -27,6 +27,15 @@ impl HybridGestureSession {
             let ended = ended(!self.engine.is_active(node, property));
             let _ = writeln!(out, "{i} {} {} {} {}{ended}", to.x, to.y, to.z, to.w);
         }
+        #[cfg(any(test, exact_list_transitions))]
+        if let Some((track, target)) = self.transitions.get_mut(&node) {
+            track.present(&self.engine);
+            let _ = writeln!(
+                out,
+                "transform {target}{}",
+                ended(track.underway().is_none())
+            );
+        }
         self.write_animations(&mut out, node, starting);
         out
     }
@@ -107,6 +116,86 @@ mod tests {
             })
             .collect();
         encode_base64_motion(&enter, &[], None).unwrap()
+    }
+
+    #[test]
+    fn awning_reverses_at_the_displayed_angle_and_finishes_at_the_shortened_time() {
+        let mut player = HybridGestureSession::new(8.);
+        let timing = exact_motion::Transitions::parse("transform 1s linear")
+            .unwrap()
+            .0
+            .remove(0);
+        let set = |player: &mut HybridGestureSession, text: &str, now| {
+            assert!(player.set_list(2, text.into(), Some(timing.clone()), now));
+        };
+        set(&mut player, "none", 0.);
+        set(&mut player, "skewX(60deg) scaleY(2)", 0.);
+        // Lower left of a 100 by 40 box with a top hinge, sampled in Chrome.
+        for (time, x, y) in [
+            (0., 0., 40.),
+            (0.25, 13.39746, 50.),
+            (0.5, 34.64102, 60.),
+            (0.75, 13.39746, 50.),
+            (1., 0., 40.),
+        ] {
+            if time == 1. {
+                assert_eq!(player.tracks(2, time, None), "transform none ended\n");
+            }
+            assert_eq!(player.sample_transform(2, time).1, time < 1.);
+            let corner = |player: &HybridGestureSession| {
+                let m = player.sample_list(2).unwrap_or([1., 0., 0., 1., 0., 0.]);
+                (40. * m[2], 40. * m[3])
+            };
+            let (u, v) = corner(&player);
+            assert!(
+                (u - x).abs() < 0.001 && (v - y).abs() < 0.001,
+                "{time}: {u} {v}"
+            );
+            if time == 0.5 {
+                set(&mut player, "none", time);
+                assert_eq!(corner(&player), (u, v));
+                assert_eq!(player.tracks(2, time, None), "transform none\n");
+            }
+        }
+        assert_eq!(player.tracks(2, 1., None), "transform none ended\n");
+        set(&mut player, "skewX(45deg)", 1.);
+        player.sample_transform(2, 2.);
+        set(&mut player, "scaleY(2)", 2.);
+        assert!(player.sample_transform(2, 2.5).1);
+        let matrix = player.sample_list(2).unwrap();
+        assert!((matrix[2] - 0.75).abs() < 1e-5 && matrix[3] == 1.5);
+        player.detach_node(2);
+        assert!(player.tracks(2, 1., None).is_empty());
+    }
+
+    #[test]
+    fn removing_a_list_leaves_the_fade_running() {
+        let mut player = HybridGestureSession::new(8.);
+        let timing = exact_motion::Transitions::parse("transform 1s linear")
+            .unwrap()
+            .0
+            .remove(0);
+        for (opacity, text) in [(1., "none"), (0., "skewX(60deg)")] {
+            assert!(player.set_style(
+                2,
+                Property::Opacity,
+                [opacity, 0., 0., 0.],
+                (0., 0.),
+                0,
+                1.,
+                0.,
+                [0.; 4],
+                0.
+            ));
+            assert!(player.set_list(2, text.into(), Some(timing.clone()), 0.));
+        }
+        assert_eq!(player.sample_transform(2, 0.5).0[4], 0.5);
+        assert!(player.sample_list(2).is_some());
+        assert!(player.set_list(2, String::new(), None, 0.5));
+        assert!(player.sample_list(2).is_none());
+        assert_eq!(player.tracks(2, 0.5, None), "3 0 0 0 0\n");
+        assert_eq!(player.sample_transform(2, 0.75).0[4], 0.25);
+        assert_eq!(player.tracks(2, 1., None), "3 0 0 0 0 ended\n");
     }
 
     #[test]
