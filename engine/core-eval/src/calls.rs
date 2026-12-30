@@ -6,7 +6,7 @@
 //! (`exact-stdlib`, `exact-num`, `exact-route`, `exact-motion`) or one of the sources
 //! both engines compile (`lists`, `strings`, `format`).
 use super::{format, lists, strings, Frame, Handler, Step, Trap, MAX_LISTS};
-use alloc::{borrow::ToOwned, string::String, vec::Vec};
+use alloc::{borrow::ToOwned, rc::Rc, string::String, vec::Vec};
 #[cfg(not(exact_core_no_std))]
 use exact_motion::math;
 use exact_plan::{strings::MAX_STRING, Opcode, Stdlib, Value};
@@ -220,9 +220,9 @@ impl Args<'_> {
     fn routing(&self) -> Result<&super::routes::Routes, Trap> {
         self.scope.routes().ok_or_else(|| self.mismatch())
     }
-    fn router(&self) -> Result<exact_route::Router, Trap> {
+    fn router(&self) -> Result<Rc<exact_route::Router>, Trap> {
         self.routing()?
-            .router(&self.values[0])
+            .router_rc(&self.values[0])
             .ok_or_else(|| self.mismatch())
     }
     fn top(&self) -> Result<Value, Trap> {
@@ -268,7 +268,10 @@ impl Args<'_> {
         ) -> (exact_route::Router, Option<exact_route::Refusal>),
     ) -> Result<Value, Trap> {
         let routes = self.routing()?;
-        let (new, refusal) = change(&routes.table, self.router()?);
+        let router = routes
+            .router(&self.values[0])
+            .ok_or_else(|| self.mismatch())?;
+        let (new, refusal) = change(&routes.table, router);
         if let Some(refusal) = refusal {
             self.scope.refuse(intent, &refusal.message);
             return Ok(self.values[0].clone());
@@ -518,7 +521,7 @@ impl Args<'_> {
         Ok(Value::Number(math::pow(self.number(0)?, self.number(1)?)))
     }
     fn depth(&self) -> Result<Value, Trap> {
-        Ok(Value::Number(exact_route::depth(&self.router()?) as f64))
+        Ok(Value::Number(exact_route::depth(&*self.router()?) as f64))
     }
     fn params(&mut self) -> Result<Value, Trap> {
         let r = self.router()?;

@@ -302,13 +302,19 @@ class LinkedExtensions(Identity):
         prior = build("--host-pack", str(pack), "--provisioning-profile", str(self.path))
         self.assertTrue(prior["result"]["signed"], prior["findings"])
         self.assertTrue((out / "Old.app/embedded.mobileprovision").is_file())
-        (app / "app.contract").write_text("""routes nav:
+        (app / "app.contract").write_text("""use writeText from "local/group-storage"
+routes nav:
   home "/"
   share "/share"
   notfound
 component App:
+  mutation saved as shape bool
+  action save:
+    send saved = writeText(name="goal", value="405")
   view:
-    text searchParam(top(nav), "score")
+    column:
+      text searchParam(top(nav), "score")
+      button "Save" press=save
 """)
         keyboard = app / "Keyboard.appex"
         keyboard.mkdir()
@@ -323,12 +329,20 @@ component App:
             "NSExtension": {"NSExtensionPointIdentifier": "com.apple.keyboard-service",
                             "NSExtensionPrincipalClass": "Keys"}
         }))
+        shared = "group.example.editor"
         (app / "app.json").write_text(json.dumps({
             "app": {"id": ID, "name": "Test"},
+            "grants": ["group:" + shared + "/"],
             "host": {"ios": {"widgetBundle": "Widgets", "minimumOS": "17.0",
+                             "associatedDomains": ["applinks:example.org"],
+                             "appGroups": [{"id": shared, "module": "local/group-storage",
+                                            "extensions": [ID + ".keyboard"]}],
                              "extensions": [{"device": keyboard.name, "simulator": "sim/Keyboard.appex"}]}},
             "share_target": {"action": "/share", "params": {"text": "score"}}
         }))
+        print(json.dumps([str(app), ["module", "install", "group-storage", "--json"]]), flush=True)
+        installed = json.loads(input())
+        self.assertEqual(installed["verdict"], "pass", installed["findings"])
         folder = app / "Widgets"
         folder.mkdir()
         sample = source.parents[1] / "tests/fixtures/widget-bundle/ios/Widgets/Streak.swift"
@@ -336,16 +350,17 @@ component App:
         group = "group." + ID + ".share"
         plan = ["build", "ios", "--sdk", "device", "--unsigned", "--plan", "--json"]
         print(json.dumps([str(app), plan]), flush=True)
-        planned = json.loads(input())["result"]["app_groups"]
-        self.assertEqual(planned, {ID: [group], ID + ".share": [group], ID + ".widgets": [],
-                                   ID + ".keyboard": []})
+        report = json.loads(input())["result"]
+        planned = report["app_groups"]
+        self.assertEqual(planned, {ID: [group, shared], ID + ".share": [group],
+                                   ID + ".widgets": [], ID + ".keyboard": [shared]})
         profiles = {}
         for name in ["keyboard", "widgets", "app", "share"]:
             path = app / (name + ".mobileprovision")
             identifier = ID if name == "app" else ID + "." + name
             allowed = {**self.profile["Entitlements"], dev.APP: PREFIX + "." + identifier}
-            if name in ("app", "share"):
-                allowed[dev.APP_GROUPS] = [group]
+            if planned[identifier]:
+                allowed[dev.APP_GROUPS] = planned[identifier]
             profiles[name] = dict(self.profile, Entitlements=allowed)
             path.write_bytes(self.cms(plistlib.dumps(profiles[name])))
             command.extend(["--provisioning-profile", path.name])
@@ -357,10 +372,19 @@ component App:
         invalid = folder / "Invalid.swift"
         invalid.write_text('#error("profile checks must precede compilation")')
         refused = build()
-        invalid.unlink()
         message = refused["findings"][0]["message"]
         self.assertIn(ID + ".keyboard", message)
         self.assertIn("ProvisionedDevices", message)
+        self.assertTrue((out / "Old.app").is_dir())
+        denied = dict(profiles["keyboard"]["Entitlements"])
+        del denied[dev.APP_GROUPS]
+        bad = dict(profiles["keyboard"], Entitlements=denied)
+        phone_profile.write_bytes(self.cms(plistlib.dumps(bad)))
+        refused = build()
+        invalid.unlink()
+        message = refused["findings"][0]["message"]
+        self.assertIn(ID + ".keyboard", message)
+        self.assertIn(shared, message)
         self.assertTrue((out / "Old.app").is_dir())
         phone_profile.write_bytes(original)
         result = build()
@@ -385,10 +409,14 @@ component App:
             allowed = profiles[name]["Entitlements"]
             self.assertEqual(actual[dev.APP], allowed[dev.APP])
             if name == "keyboard":
-                self.assertEqual(actual, {dev.APP: allowed[dev.APP], dev.TEAM: TEAM, TASK: True})
+                self.assertEqual(actual, {dev.APP: allowed[dev.APP], dev.TEAM: TEAM, TASK: True,
+                                          dev.APP_GROUPS: [shared]})
             self.assertEqual(actual.get(dev.APP_GROUPS), allowed.get(dev.APP_GROUPS))
             identifier = plistlib.loads((path / "Info.plist").read_bytes())["CFBundleIdentifier"]
             self.assertEqual(actual.get(dev.APP_GROUPS, []), planned[identifier])
+            row = report["bundle_requirements"][identifier]
+            expected = json.dumps(row["entitlements"]).replace(dev.PREFIX, PREFIX + ".")
+            self.assertEqual(actual, json.loads(expected.replace("$(TeamIdentifier)", TEAM)))
             self.assertEqual((path / "embedded.mobileprovision").read_bytes(),
                              (app / (name + ".mobileprovision")).read_bytes())
         before = files(out)

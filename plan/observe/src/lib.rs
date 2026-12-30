@@ -168,13 +168,9 @@ pub fn restore(plan: &Plan, ty: TypesId, text: &[u8]) -> Option<Value> {
 const WIDGET_ENTRIES: usize = 100;
 
 /// The values that a widget shows (LLP 1126.000 D8): a line for each entry of `value`, in the order
-/// of their dates, with the date and the props as [`save`] writes them. `None` when they are too
-/// many or too long.
+/// of their dates, with the date and the props, of type `ty`, as [`save`] writes them. `None` when
+/// they are too many or too long, or a text is none that its type allows.
 pub fn save_entries(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
-    let entry = plan.type_(plan.type_(ty).elem?);
-    let mut fields = entry.fields.iter().map(|id| plan.field(id));
-    let props = fields.position(|field| plan.str(field.name) == "props")?;
-    let ty = plan.field(entry.fields.iter().nth(props)?).ty;
     let Value::List(rows) = value else {
         return None;
     };
@@ -183,10 +179,12 @@ pub fn save_entries(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
         let Value::Record(values) = row else {
             return None;
         };
+        let props = values.iter().position(|v| matches!(v, Value::Record(_)))?;
         let (Value::Number(date), props) = (&values[1 - props], &values[props]) else {
             return None;
         };
-        entries.push((*date, save(plan, ty, props)?));
+        let line = save(plan, ty, props).filter(|_| props.conforms(plan, ty))?;
+        entries.push((*date, line));
     }
     entries.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut text = String::new();
@@ -196,12 +194,17 @@ pub fn save_entries(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
     (entries.len() <= WIDGET_ENTRIES && text.len() <= PERSIST_LIMIT).then_some(text)
 }
 
-/// The state of a widget's plan that holds its props, and their value in `text`, one entry that
-/// [`save_entries`] wrote. Those of another version of the app can have another shape.
-pub fn restore_snapshot(plan: &Plan, text: &[u8]) -> Result<(SlotsId, Value), String> {
+/// The state of a widget's plan that holds its props.
+pub fn snapshot_slot(plan: &Plan) -> Result<SlotsId, String> {
     let mut slots = plan.slots.iter();
     let index = slots.position(|slot| plan.str(slot.name) == "snapshot_props");
-    let id = SlotsId(index.ok_or("the plan is no widget")? as u32);
+    Ok(SlotsId(index.ok_or("the plan is no widget")? as u32))
+}
+
+/// The [`snapshot_slot`] of a widget's plan, and its value in `text`, one entry that
+/// [`save_entries`] wrote. Those of another version of the app can have another shape.
+pub fn restore_snapshot(plan: &Plan, text: &[u8]) -> Result<(SlotsId, Value), String> {
+    let id = snapshot_slot(plan)?;
     let value = restore(plan, plan.slot(id).ty, text);
     Ok((id, value.ok_or("the saved props have another shape")?))
 }

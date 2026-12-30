@@ -835,6 +835,30 @@ fn a_page_that_is_cleared_lets_go_of_its_pictures() {
     assert_eq!(pictures::made(&frame), [0, window.pictures]);
 }
 
+#[test]
+fn a_picture_that_ends_frees_its_textures_of_every_size() {
+    let mut window = Window::new(&album(40));
+    window.plan(0);
+    let wanted = window.wanted.clone();
+    for has_textures in [false, true] {
+        for key in &wanted {
+            window.tiles.give(*key, key.resample(&halves(4, 2)));
+        }
+        if has_textures {
+            window.plan(0);
+        }
+        let mut frame = Frame::default();
+        window.tiles.end_picture(wanted[0].picture + 1, &mut frame);
+        assert_eq!(pictures::made(&frame), [0, 0], "another picture");
+        let held = wanted.iter().filter(|key| window.tiles.has(key)).count();
+        assert!(held > 1);
+        window.tiles.end_picture(wanted[0].picture, &mut frame);
+        assert!(!wanted.iter().any(|key| window.tiles.has(key)));
+        let ended = if has_textures { held } else { 0 };
+        assert_eq!(pictures::made(&frame), [0, ended]);
+    }
+}
+
 /// Such a host keeps no tile that is scrolled away, and a scroll back draws it without making its
 /// pictures again.
 #[test]

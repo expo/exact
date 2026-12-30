@@ -66,6 +66,39 @@ pub(super) fn resolve_action_prop<const DATA: bool, const SELECT: u32>(
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    /// Whether dispatching this input can observe the last published layout.
+    #[cfg(not(exact_core_no_std))]
+    pub fn handler_reads_layout(&self, target: SlotId, kind: EventKind) -> bool {
+        let Some(state) = self.state.as_ref() else {
+            return false;
+        };
+        if state.action_hook.is_some() {
+            return true;
+        }
+        if !state.layout_reads.any {
+            return false;
+        }
+        #[cfg(exact_list_selection)]
+        if const { SELECT & crate::WINDOWS != 0 }
+            && kind == EventKind::Press
+            && self.row_selection(target).is_some_and(|row| row.editing())
+        {
+            return true;
+        }
+        // A large plan can have thousands of actions. Inspect only the
+        // handlers that receive input and retain their answers for this mount.
+        let node = (self.node_site(target)).and_then(|site| self.plan.nodes.get(site.0 as usize));
+        // The payload of a message can select any of the node's message handlers.
+        node.is_some_and(|node| {
+            (node.handlers.iter().map(|id| self.plan.handler(id)))
+                .filter(|handler| handler.event == kind)
+                .any(|handler| {
+                    *state.layout_actions[handler.action.0 as usize]
+                        .get_or_init(|| LayoutReads::action(&self.plan, handler.action))
+                })
+        })
+    }
+
     pub(super) fn press_invocation(
         &self,
         target: SlotId,
