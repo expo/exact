@@ -814,3 +814,29 @@ component App
         }
     }
 }
+
+#[test]
+fn android_picker_error_without_media() {
+    let plan = contract::compile(
+        r#"component App:
+  state status = ""
+  action failed(message: string):
+    status = message
+  view:
+    input type="file" webkitdirectory=true error=failed aria-label="Album"
+"#,
+    )
+    .unwrap();
+    let plan = exact_plan::Plan::decode(&plan.encode()).unwrap();
+    let mut links = exact_core_link::DYNAMIC;
+    links.property_mask &= !exact_core_plan::IMAGES;
+    let admission = links
+        .admit_on(
+            exact_core_plan::AdmissionHost::AndroidCanvas,
+            &plan,
+            |_, _| {},
+        )
+        .unwrap();
+    assert_eq!(admission.used.get("handlers.event.error"), Some(&1));
+    assert!(admission.missing.is_empty(), "{:?}", admission.missing);
+}

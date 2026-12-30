@@ -954,6 +954,30 @@ impl<'a> ColdContext<'a> {
         })
     }
 
+    /// Whether the record of `node`, changed in `epoch`, shows that its least content width was under
+    /// `width` in the last layout of its parent. With and without a height it can have two. A width
+    /// asked in `epoch` has replaced those. One from a turn in between is as wide: another width
+    /// would have laid out the parent. A limit is from a layout of the parent.
+    pub fn was_narrower(&self, node: NodeKey, epoch: Epoch, width: LayoutUnit) -> bool {
+        let Some(observed) = self.state.written(node) else {
+            return false;
+        };
+        let mut shown = false;
+        for question in observed.questions.iter() {
+            let (a, replaces) = match question {
+                ObservedEntry::Intrinsic(_, a) => (a, a.input().epoch == epoch),
+                ObservedEntry::Allows(_, a) => (a, false),
+                ObservedEntry::Box(..) => continue,
+            };
+            let least = !a.input().max_content_only;
+            if replaces || least && a.sizes.min_content >= width {
+                return false;
+            }
+            shown |= least;
+        }
+        shown
+    }
+
     /// Whether the record of `node` shows that its parent read the height of its content.
     pub fn records_content_height(&self, node: NodeKey) -> bool {
         let mut records = self.work.cold_obs.records.iter().rev();

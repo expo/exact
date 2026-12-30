@@ -219,16 +219,10 @@ fn colour_json(h: &Half) -> (Value, Wide, bool) {
     (Value::Object(obj), want, lossy)
 }
 
-/// The colour a host renders for `h`: a wide one as the kernel reads its
-/// CSS back, which clamps what an unclamped relative colour carries (a
-/// negative chroma), as `Half::clip` does.
+/// The colour a host renders for `h`.
 fn rendered(h: &Half) -> Wide {
     match h {
-        Half::Wide(w) => match exact_color::parse(&w.css()) {
-            Some(Parsed::Wide(read)) => read,
-            _ => *w,
-        },
-        Half::Dial(_) => h.wide(),
+        Half::Wide(_) | Half::Dial(_) => h.rendered(),
         // Its 8-bit bytes and alpha byte, as the plan carries it (`#rrggbbaa`),
         // not the unquantised value.
         Half::Legacy(c, _) => {

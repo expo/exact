@@ -1,11 +1,11 @@
-//! O(1)-validated IBSL v1 table reader and writer traits for compiled app code (LLP 1279 D1, D4).
+//! O(1)-validated IBSL v1 table reader for compiled app code (LLP 1279 D1, D4).
 //!
 //! Exact validates and seals each table once when it is made; a call checks only header framing,
 //! schema hash, row stride, and section bounds via [`exact_slab::Header::open`].
 
 use crate::abi;
 use core::marker::PhantomData;
-pub use exact_slab::{is_null, read_bool, read_f64, RowSink};
+pub use exact_slab::{is_null, read_bool, read_f64};
 
 pub const ERR_PANIC: i32 = -1;
 pub const ERR_INVALID: i32 = -2;
@@ -15,8 +15,8 @@ pub const ERR_UTF8: i32 = -4;
 /// Generated for every flat Contract record type in `exact_types`.
 ///
 /// # Safety
-/// Implementors must ensure `ROW_STRIDE`, `SCHEMA_ID`, `HAS_NULL_MASK`, `row`, `str_bytes`,
-/// and `write_row` match the IBSL v1 layout produced by Exact for this record type.
+/// Implementors must ensure `ROW_STRIDE`, `SCHEMA_ID`, `HAS_NULL_MASK`, and `row` match the
+/// IBSL v1 layout produced by Exact for this record type.
 pub unsafe trait Row: Sized {
     const NAME: &'static str;
     const SCHEMA_ID: u64;
@@ -32,18 +32,12 @@ pub unsafe trait Row: Sized {
 
     /// Copies one borrowed row view into an owned `Self` record.
     fn to_owned(row: Self::Ref<'_>) -> Self;
-
-    /// UTF-8 byte length of every non-null string column in this row.
-    fn str_bytes(&self) -> usize;
-
-    /// Writes this row's columns into an IBSL v1 row sink.
-    fn write_row<S: RowSink>(&self, sink: &mut S) -> Result<(), &'static str>;
 }
 
 /// Zero-copy typed view of an IBSL v1 table borrowing its backing slice for the call or turn.
 ///
 /// ```compile_fail
-/// use exact_app::slab::{Row, RowSink, Rows};
+/// use exact_app::slab::{Row, Rows};
 /// use std::cell::RefCell;
 ///
 /// struct Order;
@@ -57,8 +51,6 @@ pub unsafe trait Row: Sized {
 ///         exact_app::slab::read_f64(row_bytes, 0)
 ///     }
 ///     fn to_owned(_: f64) -> Self { Order }
-///     fn str_bytes(&self) -> usize { 0 }
-///     fn write_row<S: RowSink>(&self, _: &mut S) -> Result<(), &'static str> { Ok(()) }
 /// }
 ///
 /// thread_local! {
@@ -77,7 +69,7 @@ pub unsafe trait Row: Sized {
 /// ```
 ///
 /// ```compile_fail
-/// use exact_app::slab::{Row, RowSink, Rows};
+/// use exact_app::slab::{Row, Rows};
 /// struct S;
 /// unsafe impl Row for S {
 ///     const NAME: &'static str = "S";
@@ -87,8 +79,6 @@ pub unsafe trait Row: Sized {
 ///     type Ref<'a> = ();
 ///     unsafe fn row<'a>(_: &'a [u8], _: &'a [u8]) {}
 ///     fn to_owned(_: ()) -> Self { S }
-///     fn str_bytes(&self) -> usize { 0 }
-///     fn write_row<S: RowSink>(&self, _: &mut S) -> Result<(), &'static str> { Ok(()) }
 /// }
 /// let _ = Rows::<S>::open(&[]);
 /// ```
@@ -119,19 +109,6 @@ impl<'a, R: Row> Rows<'a, R> {
             row_count: h.row_count,
             _marker: PhantomData,
         })
-    }
-
-    /// # Safety
-    /// `rows` must have length `row_count * R::ROW_STRIDE`, `pool` must be valid UTF-8, and
-    /// every non-null string span in `rows` must lie on UTF-8 boundaries in `pool`.
-    #[inline]
-    pub(crate) unsafe fn from_parts(rows: &'a [u8], pool: &'a [u8], row_count: usize) -> Self {
-        Self {
-            rows,
-            pool,
-            row_count,
-            _marker: PhantomData,
-        }
     }
 
     /// # Safety
