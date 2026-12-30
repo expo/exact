@@ -83,6 +83,7 @@ ListRevealsStubKt.class
 ListStripStubKt.class
 ListTransitionsStubKt.class
 LiveUpdateStubKt.class
+FieldToolbarStubKt.class
 MarkdownFieldStubKt.class
 MaterialBackdropStubKt.class
 MediaSeekStubKt.class

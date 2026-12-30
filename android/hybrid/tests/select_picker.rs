@@ -388,3 +388,34 @@ fn a_menu_lists_headings_that_nobody_can_choose() {
     }
     assert_eq!(rows(&scene).1, expected("Offline", false));
 }
+
+#[cfg(all(exact_native, exact_select_control, exact_android_canvas))]
+#[test]
+fn a_select_has_a_fill_unless_its_appearance_is_none() {
+    let source = r##"component App:
+  view:
+    column:
+      select value="a" aria-label="Plain" testId="plain":
+        option "A" value="a"
+      select value="a" aria-label="Own" testId="own" background-color="#ff0000" border-radius=8:
+        option "A" value="a"
+      select value="a" aria-label="None" testId="none" appearance="none":
+        option "A" value="a"
+      select value="a" aria-label="Both" testId="both" appearance="none" background-color="#ff0000":
+        option "A" value="a"
+"##;
+    let mut session = boot(source).unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let look = |id: &str| {
+        let node = &scene.nodes[&scene.by_test_id(id).unwrap()];
+        (
+            node.flags & exact_android::FLAG_FIELD_BARE != 0,
+            node.background,
+        )
+    };
+    assert!(!look("plain").0 && look("plain").1 >> 24 == 0xff);
+    assert_eq!(look("own"), (false, 0xffff_0000));
+    assert_eq!(look("none"), (true, 0));
+    assert_eq!(look("both"), (true, 0xffff_0000));
+}
