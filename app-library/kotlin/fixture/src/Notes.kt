@@ -33,8 +33,6 @@ internal val SOURCE_NAMES = listOf(
     "reading",
     "fanOut",
     "spawnWork",
-    "makeTable",
-    "echoTable",
 )
 
 internal class Crash : RuntimeException("the test asked for it")
@@ -145,26 +143,6 @@ class Notes(private val afterFailure: Boolean) : App {
                     Http.get("https://notes.test/bg").noTimeout().send()
                 }
                 answer(Http.get("https://notes.test/fg").send())
-            }
-            source == "makeTable" && args.size == 1 && tables.isEmpty() -> {
-                val len = args[0].number?.toInt() ?: throw ExactError.code("E_ARGUMENTS", source)
-                val bytes = ByteArray(len) { i -> (i % 251).toByte() }
-                Value.table(bytes)
-            }
-            source == "echoTable" && args.size == 1 && tables.size == 1 -> {
-                val across = args[0].number?.toInt() ?: throw ExactError.code("E_ARGUMENTS", source)
-                if (across == 0) {
-                    Value.passThrough(tables[0])
-                } else {
-                    val kept = tables[0].keep()
-                    try {
-                        Http.get(NOTES_URL).send()
-                    } catch (e: Throwable) {
-                        kept.close()
-                        throw e
-                    }
-                    Value.passThrough(kept)
-                }
             }
             else -> throw ExactError.code("E_ARGUMENTS", source)
         }
