@@ -343,7 +343,7 @@ component App:
 #[test]
 fn source_dir_writes_the_app_calls_and_types_without_the_view() {
     use exact_plan::Plan;
-    let source = r#"type Account = { subject: string, state: string }
+    let source = r#"type Page = { platform: string }
 
 type Row = {
   id: string = "Acre",
@@ -355,36 +355,15 @@ source remote() as shape Row[]
   url "https://example.com/rows"
 
 component App:
-  resource account = exactAccount() as shape Account
+  resource page = exactPage() as shape Page
   resource rows = remote()
   resource stats = loadStats("a", 2) as shape Row
-  resource names = listNames() as shape string[]
+  resource names = listRows() as shape Row[]
   view:
-    text `${account.state} ${rows.length} ${stats.id} ${names.length} a string of the view`
+    text `${page.platform} ${rows.length} ${stats.id} ${names.length} a string of the view`
 "#;
     let app = App::new("source-dir");
     app.write("app.contract", source);
-    app.write(
-        "app.json",
-        r#"{
-  "app": {
-    "id": "com.exact.sourceschema",
-    "name": "Source schema"
-  },
-  "auth": {
-    "kind": "oauth2-pkce",
-    "issuer": "https://id.example",
-    "clientId": "app",
-    "authorizationEndpoint": "https://id.example/authorize",
-    "tokenEndpoint": "https://id.example/token",
-    "scopes": [
-      "openid"
-    ],
-    "callback": "com.exact.sourceschema:/oauth",
-    "secret": "auth.access_token"
-  }
-}"#,
-    );
     let rust = |args: &[&str]| rust_cli(&app).args(args).output().unwrap();
     let written = |name: &str| std::fs::read(app.0.join("out/worker").join(name)).unwrap();
     let with_dir = ["--sources", "--source-dir", "out/worker"];
@@ -394,40 +373,67 @@ component App:
     assert_eq!(first.stdout, rust(&["--sources"]).stdout);
     let printed = String::from_utf8(first.stdout).unwrap();
     assert!(printed.contains("fn load_stats("), "{printed}");
-    assert!(!printed.contains("fn exact_account("), "{printed}");
+    assert!(!printed.contains("fn exact_page("), "{printed}");
 
     let bytes = written("sources.plan");
     let schema = Plan::decode(&bytes).unwrap();
     let (plan, _) = contract::compile_path_for_rust(&app.0.join("app.contract")).unwrap();
-    let names = ["listNames", "loadStats"];
+    let names = ["listRows", "loadStats"];
     assert_eq!(exact_core_plan::app_sources(&schema), names);
-    assert_eq!(written("sources.json"), br#"["listNames","loadStats"]"#);
-    let signatures = |plan: &Plan| {
-        names.map(|name| {
-            let row = plan.sources.iter().find(|s| plan.str(s.name) == name);
-            let row = row.unwrap();
-            let params = row.params.iter();
-            let params = params.map(|p| plan.source_params[p.0 as usize].ty);
-            (params.collect::<Vec<_>>(), row.ty)
-        })
+    assert_eq!(written("sources.json"), br#"["listRows","loadStats"]"#);
+    // Compare the generated worker ABI, independent of each Plan's table ids.
+    let bindings = |p: &Plan| {
+        let standalone = p.types.iter().map(|t| p.str(t.name).to_owned()).collect();
+        let opts = contract::RustOptions {
+            emit_sources: true,
+            emit_value: true,
+            ..Default::default()
+        };
+        contract::rust_with_options(p, &standalone, &opts).unwrap()
     };
-    assert_eq!(signatures(&schema), signatures(&plan));
-    let types = |plan: &Plan| {
-        let types = plan.types.iter();
-        let types = types.map(|t| (t.kind, t.elem, t.fields, plan.str(t.name).to_owned()));
-        let fields = plan.fields.iter();
-        let fields = fields.map(|f| (plan.str(f.name).to_owned(), f.ty));
-        (types.collect::<Vec<_>>(), fields.collect::<Vec<_>>())
+    assert_eq!(bindings(&schema), bindings(&plan));
+
+    let [list, stats] = schema.sources.as_slice() else {
+        panic!("expected the two app sources");
     };
-    assert_eq!(types(&schema), types(&plan));
-    let default = plan.declared_defaults().first().unwrap();
-    let kept = schema.default_for(default.field).expect("Row.id default");
-    assert_eq!(schema.default_value(kept), plan.default_value(default));
-    assert!(!schema.list_maxima.is_empty());
-    assert_eq!(schema.list_maxima, plan.list_maxima);
-    assert_eq!(schema.sources.len(), names.len());
+    assert_eq!(schema.type_(list.ty).elem, Some(stats.ty));
+    let field = |name| {
+        schema
+            .type_(stats.ty)
+            .fields
+            .iter()
+            .find(|&id| schema.str(schema.field(id).name) == name)
+            .unwrap()
+    };
+    let d = schema.default_for(field("id")).unwrap();
+    assert_eq!(schema.str(d.literal), "Acre");
+    let tags = schema.field(field("tags")).ty;
+    assert_eq!(schema.list_maximum(tags).unwrap().get(), 3);
+    let level = schema.type_(schema.field(field("level")).ty);
+    let words: Vec<_> = level
+        .fields
+        .iter()
+        .map(|i| schema.str(schema.field(i).name))
+        .collect();
+    assert_eq!(words, ["low", "high"]);
     assert!(schema.nodes.is_empty() && schema.fetches.is_empty());
     assert!(!schema.strings.iter().any(|s| s.contains("of the view")));
+
+    let publish = |source: &str| {
+        app.write("app.contract", source);
+        let output = rust(&with_dir);
+        assert!(output.status.success(), "{output:?}");
+        written("sources.plan")
+    };
+    let view = format!("type Pane = {{ expanded: bool }}\n\n{source}")
+        .replace("  view:", "  state pane = Pane(expanded=true)\n  view:")
+        .replace("of the view", "of the view ${pane.expanded}");
+    assert!(
+        bytes == publish(&view),
+        "View state changed the worker Plan"
+    );
+    assert_ne!(bytes, publish(&source.replace("Acre", "Bluff")));
+    app.write("app.contract", source);
 
     std::fs::write(app.0.join("out/worker/sources.plan"), "stale").unwrap();
     let index = app.0.join("out/worker/sources.json");
@@ -441,7 +447,7 @@ component App:
     std::fs::write(&index, "stale").unwrap();
     assert!(rust(&with_dir).status.success());
     assert_eq!(written("sources.plan"), bytes);
-    assert_eq!(written("sources.json"), br#"["listNames","loadStats"]"#);
+    assert_eq!(written("sources.json"), br#"["listRows","loadStats"]"#);
 
     for args in [
         &["--source-dir", "other"][..],

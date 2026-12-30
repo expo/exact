@@ -218,20 +218,12 @@ pub fn rust_with_options(
             reach(plan, TypesId(i as u32), &mut named)?;
         }
     }
-    let mut app_sources = Vec::new();
-    for row in &plan.sources {
-        let name = plan.str(row.name);
-        if exact_plan::host_owned_source(name)
-            || plan.module_named(name).is_some()
-            || plan.fetch_named(name).is_some()
-        {
-            continue;
-        }
+    let app_sources: Vec<_> = plan.app_sources().collect();
+    for row in &app_sources {
         reach(plan, row.ty, &mut named)?;
         for param in row.params.iter() {
             reach(plan, plan.source_params[param.0 as usize].ty, &mut named)?;
         }
-        app_sources.push(row);
     }
     let mut reserved = Vec::new();
     if opts.emit_value {

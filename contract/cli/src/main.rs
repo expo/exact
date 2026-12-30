@@ -474,46 +474,10 @@ fn sources(args: &[String]) -> ExitCode {
     }
 }
 
-/// The app's calls and the type table, without the view. Type ids stay those of `plan`;
-/// only the strings that these tables name are kept.
-fn source_schema(plan: &exact_plan::Plan, names: &[String]) -> Result<exact_plan::Plan, String> {
-    use exact_plan::builder::PlanBuilder;
-    let mut builder = PlanBuilder::new(plan.kernel_schema_digest, plan.compiler_identity);
-    let mut types = plan.types.clone();
-    let mut fields = plan.fields.clone();
-    for id in types
-        .iter_mut()
-        .map(|t| &mut t.name)
-        .chain(fields.iter_mut().map(|f| &mut f.name))
-    {
-        *id = builder.str(plan.str(*id));
-    }
-    let mut schema = builder.finish().map_err(|e| format!("{e:?}"))?;
-    schema.types = types;
-    schema.fields = fields;
-    schema.list_maxima.clone_from(&plan.list_maxima);
-    let mut builder = PlanBuilder::from_plan(schema);
-    for default in plan.declared_defaults() {
-        builder.field_default(default.field, default.kind, plan.str(default.literal));
-    }
-    for source in &plan.sources {
-        let name = plan.str(source.name);
-        if !names.iter().any(|app| app == name) {
-            continue;
-        }
-        let params: Vec<_> = source
-            .params
-            .iter()
-            .map(|id| plan.source_params[id.0 as usize].ty)
-            .collect();
-        builder.source(name, &params, source.ty);
-    }
-    builder.finish().map_err(|e| format!("{e:?}"))
-}
-
 fn write_source_files(plan: &exact_plan::Plan, dir: &Path) -> Result<(), String> {
-    let names = exact_core_plan::app_sources(plan);
-    let schema = source_schema(plan, &names)?.encode();
+    let schema = plan.app_source_signatures().map_err(|e| format!("{e:?}"))?;
+    let names = exact_core_plan::app_sources(&schema);
+    let schema = schema.encode();
     let names = serde_json::to_vec(&names).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let index = dir.join("sources.json");
