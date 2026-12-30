@@ -9,7 +9,6 @@ use crate::{
 };
 use exact_slab::GOLDEN_ORDER_BYTES;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
@@ -472,11 +471,22 @@ pub const App = struct {
 #[test]
 fn zig_version_pin_refuses_wrong_or_missing_compiler_with_one_sentence() {
     let dir = tempfile::tempdir().unwrap();
-    let fake_zig = dir.path().join("fake-zig");
-    fs::write(&fake_zig, "#!/bin/sh\necho 0.14.0\n").unwrap();
-    let mut perms = fs::metadata(&fake_zig).unwrap().permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&fake_zig, perms).unwrap();
+    let fake_zig = if cfg!(windows) {
+        let p = dir.path().join("fake-zig.cmd");
+        fs::write(&p, "@echo 0.14.0\r\n").unwrap();
+        p
+    } else {
+        let p = dir.path().join("fake-zig");
+        fs::write(&p, "#!/bin/sh\necho 0.14.0\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&p).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&p, perms).unwrap();
+        }
+        p
+    };
 
     let fake_str = fake_zig.to_string_lossy().into_owned();
     let mismatch = find_zig(&[("EXACT_ZIG", &fake_str)]).unwrap_err();

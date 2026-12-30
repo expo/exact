@@ -1271,16 +1271,16 @@ pub fn run_desktop_session(
             exact_library_build::find_zig(&[]),
         ),
         (
-            "laser",
-            "app.lsr",
-            LANG_LASER_SRC,
-            exact_library_build::find_laser(&[]),
-        ),
-        (
             "blood",
             "app.blood",
             LANG_BLOOD_SRC,
             exact_library_build::find_blood(&[]),
+        ),
+        (
+            "laser",
+            "app.lsr",
+            LANG_LASER_SRC,
+            exact_library_build::find_laser(&[]),
         ),
     ] {
         match found {

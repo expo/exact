@@ -507,17 +507,28 @@ fn blood_code_config_sibling_check_all_and_android_refusal() {
 #[test]
 fn blood_version_pin_refuses_wrong_or_missing_compiler_with_one_sentence() {
     let dir = tempfile::tempdir().unwrap();
-    let fake_bin = dir.path().join("fake-blood");
-    fs::write(
-        &fake_bin,
-        "#!/bin/sh\necho 'blood 0.0.27 (#00000000, store vintage #00000000)'\n",
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&fake_bin, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    let fake_bin = if cfg!(windows) {
+        let p = dir.path().join("fake-blood.cmd");
+        fs::write(
+            &p,
+            "@echo blood 0.0.27 (#00000000, store vintage #00000000)\r\n",
+        )
+        .unwrap();
+        p
+    } else {
+        let p = dir.path().join("fake-blood");
+        fs::write(
+            &p,
+            "#!/bin/sh\necho 'blood 0.0.27 (#00000000, store vintage #00000000)'\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        p
+    };
     let fake_str = fake_bin.to_string_lossy().into_owned();
     let mismatch = find_blood(&[("EXACT_BLOOD", &fake_str)]).unwrap_err();
     assert!(
