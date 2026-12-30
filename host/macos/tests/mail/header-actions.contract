@@ -1,0 +1,67 @@
+routes nav:
+  home "/"
+component App:
+  state size = 12
+  state resets = 0
+  state step = 0
+  action change:
+    step = step + 1
+  action send:
+    share(title="Article", url="https://example.org/article")
+  action tips:
+    showPopover("help", source="info")
+  action smaller:
+    size = size - 1
+  action resetSize:
+    size = 12
+    resets = resets + 1
+  action larger:
+    size = size + 1
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      column id="options" role="menu" popover="auto":
+        button "Default" press=resetSize
+      column id="help" popover="auto":
+        text "Tip"
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          header:
+            h2 "Article"
+            row role="group" aria-label="Text size":
+              button aria-label="Smaller" disabled=(size <= 12) press=smaller -exact-visibility-priority="low":
+                image "symbol:sf/minus" width=18 height=18
+              button "Reset" press=resetSize
+              button press=larger -exact-visibility-priority="high":
+                image "symbol:sf/plus" width=18 height=18
+                text "Larger"
+            row role="group" aria-label="Zoom" toolbarPlacement="menu":
+              button "Reduce" appearance="none" disabled=(size <= 12) press=smaller
+              button (size <= 12 ? "Default" : "Restore") disabled=(size <= 12) press=resetSize
+            if step > 0:
+              row role="group" aria-label="Actions":
+                button "Options" press=resetSize contextPopover="options"
+                button "More" press=larger
+              row role=(step == 2 ? "none" : "group") aria-label="Size":
+                button "A" press=smaller
+                button "B" press=larger
+                if step == 4:
+                  button "Idle"
+                if step == 6:
+                  text "Other"
+              row role="group" aria-label="Mixed":
+                link "Home" href="/"
+                button "Keep" press=larger
+              row role="group" aria-label="Missing":
+                button "No press"
+                button "Press" press=larger
+              row role="group" aria-label="Tools" toolbarPlacement="menu":
+                button "Share" press=send
+                button "Tips" id="info" press=tips
+                button "Help" popovertarget="help"
+              row role="group" aria-label="Updates":
+                button press=larger:
+                  progress aria-label="Syncing"
+                  text "Sync"
+                button "Stop" press=resetSize
+          button "Change" testId="change" press=change
+          text `${size}/${resets}` testId="result"

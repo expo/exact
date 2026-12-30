@@ -248,3 +248,64 @@ impl Lowerer<'_> {
         Ok(())
     }
 }
+
+/// Scale sets the resolution of the picture. Applying it as a CSS transform would
+/// scale the report a second time and change its origin.
+pub(super) fn picture_template(
+    attrs: &[Attr],
+    children: &[Node],
+    span: Span,
+    tag: &mut tags::Tag,
+) -> Result<Vec<Attr>, LowerError> {
+    let mut id = false;
+    let mut width = 0.;
+    let mut scale = None;
+    for attr in attrs {
+        match (attr.name.as_str(), &attr.value) {
+            ("id", Expr::Str(s, _)) if !id && !s.trim().is_empty() => id = true,
+            ("width", Expr::Number(n, _)) if width == 0. && (1.0..=8192.0).contains(n) => width = *n,
+            ("scale", Expr::Number(n, _)) if scale.is_none() && matches!(*n, 1.0 | 2.0 | 3.0) => scale = Some(*n as u32),
+            _ => return err("lower-attr-value", "Give a share template only a literal id, width in points (1 to 8192) and optional scale (1, 2 or 3). Style its children.", attr.span),
+        }
+    }
+    if !id || width == 0. || children.is_empty() {
+        return err(
+            "lower-attr-value",
+            "Put the report inside `template id=\"report\" width=360 scale=2:`.",
+            span,
+        );
+    }
+    if width * f64::from(scale.unwrap_or(1)) > 16384. {
+        return err(
+            "lower-attr-value",
+            "Reduce the template width or scale so the picture is at most 16384 pixels wide.",
+            span,
+        );
+    }
+    use exact_kernel_style::PropId::SemanticTag;
+    tag.fixed_props = match scale {
+        Some(2) => &[(SemanticTag, "template@2x")],
+        Some(3) => &[(SemanticTag, "template@3x")],
+        _ => &[(SemanticTag, "template")],
+    };
+    let mut out: Vec<_> = attrs
+        .iter()
+        .filter(|a| a.name != "scale")
+        .cloned()
+        .collect();
+    for (name, value) in [
+        ("position", Expr::Str("absolute".into(), span)),
+        ("left", Expr::Number(0., span)),
+        ("top", Expr::Number(0., span)),
+        ("inert", Expr::Bool(true, span)),
+        ("aria-hidden", Expr::Bool(true, span)),
+    ] {
+        out.push(Attr {
+            name: name.into(),
+            value,
+            span,
+            written: IMPLIED,
+        });
+    }
+    Ok(out)
+}
