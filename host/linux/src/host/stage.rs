@@ -447,17 +447,15 @@ impl<
                     self.aimed.push(Aim::NativeRow(args));
                 }
             }
-            // `apply_aims` reads an empty name as the page's own scroller, so an empty id stops here.
-            ("scrollBy", id) if id != Some("") => {
-                let distances = &arguments[arguments.len().min(usize::from(id.is_some()))..];
-                if let Some(delta) = exact_core_engine::scroll_delta(distances) {
-                    let id = id.unwrap_or_default().to_string();
+            ("scrollBy", _) => {
+                if let Some((id, delta)) = reveal::scroll_by(arguments) {
                     self.aimed.push(Aim::Element(Aimed::ScrollBy(delta), id));
                 }
             }
             ("scrollIntoView", Some(target)) => {
+                let align = reveal::Align::read(&arguments[1..]);
                 self.aimed
-                    .push(Aim::Element(Aimed::Reveal, target.to_string()));
+                    .push(Aim::Element(Aimed::Reveal(align), target.to_string()));
             }
             _ => {}
         }
@@ -536,9 +534,9 @@ impl<
                 }
                 #[cfg(feature = "list-seek")]
                 Aim::NativeRow(args) => {
-                    let row = self.row_span(&args);
-                    if let Some((requests, (list, span))) = self.native_aim.as_mut().zip(row) {
-                        requests.push((list, Aimed::ScrollWithin(span.map(f64::to_bits))));
+                    let row = reveal::row_aim(&self.engine, &args);
+                    if let Some((requests, (list, aim))) = self.native_aim.as_mut().zip(row) {
+                        requests.push((list, Aimed::ScrollWithin(aim)));
                         self.stale = true;
                     }
                     continue;
@@ -547,8 +545,12 @@ impl<
             let node = match name {
                 #[cfg(feature = "commands")]
                 Aimed::Edit(_) => editor_node(&self.companion, &target),
-                Aimed::ScrollBy(_) => self.scroller_in_front(&target),
-                _ => self.find(&target),
+                Aimed::ScrollBy(_) => {
+                    let inert = |node| self.inert(node);
+                    let (companion, scene) = (&self.companion, &self.snapshot);
+                    reveal::scroller_in_front(&self.engine, companion, scene, &target, inert)
+                }
+                _ => reveal::named(&self.companion, &target, |node| self.inert(node)),
             };
             let Some(node) = node else {
                 #[cfg(feature = "commands")]
@@ -590,7 +592,7 @@ impl<
                     #[cfg(any(feature = "pointing", not(feature = "desktop")))]
                     self.reveal(node);
                 }
-                Aimed::Reveal => self.reveal(node),
+                Aimed::Reveal(align) => self.align(node, align),
                 Aimed::ScrollBy(delta) => {
                     let [_x, y] = delta.map(f32::from_bits);
                     #[cfg(feature = "pointing")]
@@ -627,23 +629,6 @@ impl<
         }
     }
 
-    /// What a `scrollBy` moves. A screen under the open one stays mounted, and its elements can
-    /// have the same ids. An inert scroller stays, but a dialog does not make the page inert.
-    fn scroller_in_front(&self, id: &str) -> Option<u32> {
-        if id.is_empty() {
-            let pages = self.engine.document_scrollers();
-            let page = pages.into_iter().rfind(|&node| !self.inert(node));
-            if page.is_none() {
-                eprintln!("{}", exact_core_engine::NO_DOCUMENT_SCROLLER);
-            }
-            return page;
-        }
-        self.companion.nodes.iter().find_map(|(&node, m)| {
-            let named = m.id.as_deref() == Some(id) || m.test_id.as_deref() == Some(id);
-            (named && self.port(node).is_some() && !self.inert(node)).then_some(node)
-        })
-    }
-
     /// Tell the action of a `setSelectionRange`, or the log for a `format`, that no field took it.
     #[cfg(feature = "commands")]
     fn decline(&mut self, edit: &exact_core_engine::EditorCommand) {
@@ -656,29 +641,12 @@ impl<
         }
     }
 
-    /// The list of a keyed `scrollIntoView`, and the least and greatest offset that satisfy it.
-    #[cfg(feature = "list-seek")]
-    fn row_span(&self, args: &[Value]) -> Option<(u32, [f64; 2])> {
-        let [list, key, block, _, _, outer, offset] = args else {
-            return None;
-        };
-        let outer = (!matches!(outer, Value::Option(None))).then_some(outer);
-        let (node, top, [start, end]) = self.engine.display_row(list.as_str()?, key, outer)?;
-        let span = match (offset.as_number(), block.as_str()) {
-            (Some(offset), _) => [top + offset; 2],
-            (_, Some("end")) => [end; 2],
-            (_, Some("center")) => [(start + end) / 2.; 2],
-            (_, Some("nearest")) => [start.min(end), start.max(end)],
-            _ => [start; 2],
-        };
-        span[0].is_finite().then_some((node, span))
-    }
-
     #[cfg(feature = "list-seek")]
     fn seek_row(&mut self, args: Vec<Value>, measured: Option<Correction>) {
-        let Some((node, [least, greatest])) = self.row_span(&args) else {
+        let Some((node, aim)) = reveal::row_aim(&self.engine, &args) else {
             return;
         };
+        let [least, greatest] = aim.within.map(f64::from_bits);
         let Some((_, most)) = self.port(node) else {
             return;
         };
@@ -691,6 +659,7 @@ impl<
         }
         let wanted = f64::from(self.offset(node)).clamp(least, greatest);
         let posted = self.scroll_to(node, wanted as f32, most);
+        self.align_row(node, aim);
         // A distant row and the end of its list can both be estimates.
         // Apply the same alignment once after measuring that window.
         if measured.is_none() && posted {

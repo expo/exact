@@ -932,3 +932,41 @@ fn a_keyed_reveal_moves_the_list_to_its_row() {
     window.click(10., 140.);
     assert_eq!(top(&window), 40 * 30 + 5);
 }
+
+#[test]
+fn a_reveal_follows_its_block_through_nested_scrollers() {
+    let source = r##"component App
+  action start
+    scrollIntoView("target")
+  action center
+    scrollIntoView("target", block="center")
+  action keyed
+    scrollIntoView("rows", 30, block="end")
+  view
+    column width="100%" height="100%"
+      button appearance="none" press=start width="100%" height=40 background-color="#0000aa"
+        text "Start"
+      button appearance="none" press=center width="100%" height=40 background-color="#0000aa"
+        text "Center"
+      button appearance="none" press=keyed width="100%" height=40 background-color="#0000aa"
+        text "Keyed"
+      scroll width="100%" height=60
+        view width="100%" height=300 background-color="#00aa00"
+        view id="target" width="100%" height=20 background-color="#aa0000"
+        view width="100%" height=300 background-color="#00aa00"
+        list id="rows" virtualized=true listStyle="none" width="100%" height=100 flex-shrink=0 estimated-item-height=20
+          for n in range(60) key=n
+            text `Row ${n}` height=20
+"##;
+    let mut window = Window::open(source, 1);
+    let mut tops = |y: f64| {
+        window.click(10., y);
+        let controls = window.host.frame.controls.iter();
+        let ports = controls.filter(|c| c.port.is_some());
+        ports.map(|c| window.host.top(c.target)).collect::<Vec<_>>()
+    };
+    assert_eq!(tops(20.), [300, 0]);
+    assert_eq!(tops(60.), [280, 0]);
+    // The row ends the list, which ends at 720 in the scroller around it.
+    assert_eq!(tops(100.), [720 - 60, 31 * 20 - 100]);
+}

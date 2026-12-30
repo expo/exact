@@ -63,7 +63,7 @@ const PAGE: &str = r#"component App
 "#;
 
 /// Wait until a row rests at a distance below the top edge of its list.
-async fn rests(hand: &Hand, port: &ScrolledWindow, row: &str, place: i32) {
+pub(in crate::desktop) async fn rests(hand: &Hand, port: &ScrolledWindow, row: &str, place: i32) {
     let at = || {
         let label = labelled(port.upcast_ref(), row)?;
         Some(bounds(&label, &hand.0)?[1] - bounds(port.upcast_ref(), &hand.0)?[1])
@@ -83,18 +83,23 @@ async fn rests(hand: &Hand, port: &ScrolledWindow, row: &str, place: i32) {
     );
 }
 
+pub(in crate::desktop) fn press(hand: &Hand, text: &str) {
+    let label = labelled(hand.0.upcast_ref(), text).unwrap();
+    let button = label.ancestor(gtk4::Button::static_type()).unwrap();
+    button.downcast::<gtk4::Button>().unwrap().emit_clicked();
+}
+
+/// The scroller around the element that says `text`.
+pub(in crate::desktop) fn port_of(hand: &Hand, text: &str) -> ScrolledWindow {
+    let row = labelled(hand.0.upcast_ref(), text).unwrap();
+    let port = row.ancestor(ScrolledWindow::static_type()).unwrap();
+    port.downcast::<ScrolledWindow>().unwrap()
+}
+
 async fn scroll_to_keys(hears: bool) {
     let hand = Hand::opened("Entry 1").await;
-    let press = |text: &str| {
-        let label = labelled(hand.0.upcast_ref(), text).unwrap();
-        let button = label.ancestor(gtk4::Button::static_type()).unwrap();
-        button.downcast::<gtk4::Button>().unwrap().emit_clicked();
-    };
-    let port = |text: &str| {
-        let row = labelled(hand.0.upcast_ref(), text).unwrap();
-        let port = row.ancestor(ScrolledWindow::static_type()).unwrap();
-        port.downcast::<ScrolledWindow>().unwrap()
-    };
+    let press = |text: &str| press(&hand, text);
+    let port = |text: &str| port_of(&hand, text);
     let list = port("Entry 1");
     press("Start");
     rests(&hand, &list, "Entry 30", 0).await;
@@ -184,11 +189,63 @@ fn seeded_a_window_opens_at_a_row_with_the_focus() {
         async {
             let hand = Hand::opened("Top").await;
             hand.shows("Entry 30").await;
-            let row = labelled(hand.0.upcast_ref(), "Entry 30").unwrap();
-            let port = row.ancestor(ScrolledWindow::static_type()).unwrap();
-            let port = port.downcast::<ScrolledWindow>().unwrap();
+            let port = port_of(&hand, "Entry 30");
             rests(&hand, &port, "Entry 30", 25).await;
             hand.focused("Field").await;
+            hand.0.close();
+        },
+    );
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_an_element_reveal_follows_its_options() {
+    let page = r#"component App
+  action start
+    scrollIntoView("target")
+  action end
+    scrollIntoView("target", block="end", inline="end")
+  action center
+    scrollIntoView("target", block="center", inline="center")
+  action glide
+    scrollIntoView("target", block="start", behavior="smooth")
+  view
+    column width=300
+      row
+        button "Start" press=start
+        button "End" press=end
+        button "Center" press=center
+        button "Glide" press=glide
+      scroll height=200 width=300
+        column width=900
+          column height=600
+          text "Target" id="target" height=40 width=100 margin-left=400
+          column height=600
+"#;
+    in_window(
+        "scroll::keyed_tests::seeded_an_element_reveal_follows_its_options",
+        contract::compile(page).unwrap(),
+        async {
+            let hand = Hand::opened("Target").await;
+            let port = port_of(&hand, "Target");
+            let (down, across) = (port.vadjustment(), port.hadjustment());
+            press(&hand, "Start");
+            rests(&hand, &port, "Target", 0).await;
+            assert_eq!(across.value(), 200., "the nearest edge");
+            press(&hand, "End");
+            rests(&hand, &port, "Target", 160).await;
+            assert_eq!(across.value(), 200.);
+            press(&hand, "Center");
+            rests(&hand, &port, "Target", 80).await;
+            assert_eq!(across.value(), 300.);
+            let steps = Rc::new(Cell::new(0));
+            let seen = steps.clone();
+            down.connect_value_changed(move |_| seen.set(seen.get() + 1));
+            down.set_value(0.);
+            steps.set(0);
+            press(&hand, "Glide");
+            rests(&hand, &port, "Target", 0).await;
+            assert!(steps.get() > 2, "{} steps", steps.get());
             hand.0.close();
         },
     );

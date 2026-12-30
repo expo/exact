@@ -55,6 +55,7 @@ mod mouse;
 pub mod pages;
 #[cfg(feature = "pointing")]
 pub mod pointing;
+pub mod reveal;
 pub(crate) mod scroll;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
 pub(crate) use mount::Request;
@@ -273,12 +274,12 @@ struct Editing {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Aimed {
     Focus,
-    Reveal,
+    Reveal(reveal::Align),
     /// Move a scroller by signed x and y distances, in finite float bits.
     ScrollBy([u32; 2]),
-    /// Move a list as little as brings its offset between a least and a greatest, in float bits.
+    /// Move a list as little as shows one of its rows, and the scrollers around the list.
     #[cfg(feature = "list-seek")]
-    ScrollWithin([u64; 2]),
+    ScrollWithin(reveal::RowAim),
     #[cfg(feature = "commands")]
     Edit(exact_core_engine::EditorCommand),
     /// Open the picker of a control.
@@ -1252,7 +1253,7 @@ impl<
 
     pub(crate) fn finish_link(&mut self, fragment: Option<String>) -> Result<(), String> {
         if let Some(target) = fragment {
-            self.aimed.push(Aim::Element(Aimed::Reveal, target));
+            self.aimed.push(Aim::Element(Aimed::Reveal(reveal::Align::FRAGMENT), target));
         }
         self.settle()
     }

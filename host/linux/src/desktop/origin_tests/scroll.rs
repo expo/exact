@@ -42,26 +42,94 @@ fn seeded_collection_reads_where_a_scroller_is() {
     });
 }
 
-#[test]
-fn a_collection_refuses_scroll_by_with_what_works_there() {
-    for call in ["scrollBy(\"feed\", 0, 40)", "scrollBy(0, 40)"] {
-        let root = tempfile::tempdir().unwrap();
-        let source = with_controls(
-            &format!("  action down\n    {call}"),
-            r#"button "Down" press=down
+const COMMANDS: &str = r#"  action down
+    scrollBy("feed", 0, 40)
+    scrollBy(5, 6)
+  action element
+    scrollIntoView("last", block="center", behavior="smooth")
+  action row
+    scrollIntoView("rows", 30, block="end")"#;
+
+const SCROLLERS: &str = r#"button "Down" press=down
+        button "Element" press=element
+        button "Row" press=row
         scroll document id="feed" height=60 flex-shrink=0
-          column height=500 flex-shrink=0"#,
-        );
-        let fixture = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../apps/notes/fixtures/local/app.json"
-        );
-        std::fs::copy(fixture, root.path().join("app.json")).unwrap();
-        let path = root.path().join("app.contract");
-        std::fs::write(&path, source).unwrap();
-        let plan = contract::compile_path_collection_mapped(&path).unwrap();
-        let refused = api::origin::describe(root.path(), plan.envelope, false);
-        let message = refused.err().unwrap().to_string();
-        assert!(message.contains("cannot run `scrollBy` yet"), "{message}");
-    }
+          column height=500 flex-shrink=0
+          text "Last" id="last" height=20 flex-shrink=0
+          column height=500 flex-shrink=0
+        scroll id="outer" height=80 flex-shrink=0
+          column height=300 flex-shrink=0
+          list id="rows" virtualized=true listStyle="none" height=100 flex-shrink=0 estimated-item-height=20
+            for n in range(40) key=n
+              text `Row ${n}` height=20
+          column height=300 flex-shrink=0"#;
+
+#[test]
+fn seeded_collection_hands_scrolls_to_its_window() {
+    use crate::host::{reveal::Edge, Aimed};
+    let root = tempfile::tempdir().unwrap();
+    let source = with_controls(COMMANDS, SCROLLERS);
+    device(root.path(), &source, LaunchUrl::default(), |input, pages| {
+        let mut shown = wait_for(input, pages, |f| target(f, "Row 0").is_some());
+        let mut act = |name: &str| {
+            input.send(Action::Presented(shown.receipt.id)).unwrap();
+            let button = target(&shown, name).unwrap();
+            input.send(Action::Press(button)).unwrap();
+            shown = wait_for(input, pages, |f| !f.aim.is_empty());
+            (std::mem::take(&mut shown.aim), target(&shown, "Row 30"))
+        };
+        let (aims, _) = act("Down");
+        let by = |x: f32, y: f32| Aimed::ScrollBy([x, y].map(f32::to_bits));
+        let [(feed, first), (page, second)] = &aims[..] else {
+            panic!("{aims:?}");
+        };
+        assert_eq!((first, second, feed), (&by(0., 40.), &by(5., 6.), page));
+        let (aims, _) = act("Element");
+        let [(_, Aimed::Reveal(align))] = aims[..] else {
+            panic!("{aims:?}");
+        };
+        assert_eq!((align.block, align.smooth), (Edge::Center, true));
+        // The frame that asks for the row also shows it.
+        let (aims, row) = act("Row");
+        let [(_, Aimed::ScrollWithin(aim))] = aims[..] else {
+            panic!("{aims:?}");
+        };
+        assert_eq!(aim.within.map(f64::from_bits), [31. * 20. - 100.; 2]);
+        assert!(row.is_some());
+    });
+}
+
+#[cfg(all(feature = "commands", feature = "context-menus"))]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_collection_window_scrolls() {
+    use crate::desktop::{
+        forms::tests::beside_a_collection,
+        layers::tests::Hand,
+        scroll::keyed_tests::{port_of, press, rests},
+    };
+    let hand = async {
+        let hand = Hand::opened("Row 0").await;
+        let feed = port_of(&hand, "Last");
+        press(&hand, "Down");
+        // Both calls name this scroller.
+        rests(&hand, &feed, "Last", 500 - 46).await;
+        press(&hand, "Element");
+        rests(&hand, &feed, "Last", 20).await;
+        press(&hand, "Row");
+        hand.shows("Row 30").await;
+        let list = port_of(&hand, "Row 30");
+        rests(&hand, &list, "Row 30", 80).await;
+        // The list is taller than the scroller around it, which follows the row.
+        let outer = list.parent().unwrap();
+        let outer = outer.ancestor(gtk4::ScrolledWindow::static_type()).unwrap();
+        rests(&hand, &outer.downcast().unwrap(), "Row 30", 60).await;
+        hand.0.close();
+    };
+    let source = format!(
+        "component App:\n{COMMANDS}\n  view:\n    column width=300:\n      {}\n",
+        SCROLLERS.replace("\n  ", "\n")
+    );
+    let name = "origin::tests::scroll::seeded_a_collection_window_scrolls";
+    beside_a_collection(name, &source, hand);
 }
