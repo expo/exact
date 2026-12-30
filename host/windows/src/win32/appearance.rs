@@ -345,12 +345,6 @@ impl Look {
         }
     }
 
-    /// Whether the person turned the animations of windows off.
-    #[cfg(feature = "motion")]
-    pub(crate) fn stands_still(&self) -> bool {
-        self.still.load(Ordering::Acquire)
-    }
-
     pub(super) fn apply<C: crate::Sources>(
         &self,
         display: &mut Display<C>,
