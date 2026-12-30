@@ -203,7 +203,7 @@ struct Event {
 /// `event_record` (one record a handler) does not say: the type checker's
 /// `payload` and `edits_text` rules.
 const CONTROL_RECORDS: &[(&str, &str, &str)] = &[
-    ("PointerEvent", "hover", "on the web, macOS and Linux, `hover=act` can call `action act(inside: bool, event: PointerEvent)`"),
+    ("PointerEvent", "hover", "on the web, iOS, macOS and Linux, `hover=act` can call `action act(inside: bool, event: PointerEvent)`"),
     ("InputEvent", "select", "`select=act` on a text field calls `action act(event: InputEvent)`"),
     ("InputEvent", "selectionchange", "`selectionchange=act` on a text field or textarea hands its action the `InputEvent` as an optional last parameter"),
     ("TextRange", "selectionchange", "on the web, iOS and macOS, `selectionchange=act` on a text field or textarea can hand its action a `TextRange` in place of the `InputEvent`"),
