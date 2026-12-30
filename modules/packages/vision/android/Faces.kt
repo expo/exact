@@ -1,7 +1,11 @@
 package exact.modules.exact_vision
 
+import android.content.res.AssetFileDescriptor
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.Face
@@ -10,7 +14,7 @@ import com.google.mlkit.vision.face.FaceDetectorOptions
 import com.google.mlkit.vision.face.FaceLandmark as Mark
 import exact.android.ExactCallFailure
 import exact.android.ExactModuleContext
-import java.io.IOException
+import java.io.File
 import java.util.concurrent.CancellationException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.RejectedExecutionException
@@ -53,25 +57,40 @@ private class Picture(val bitmap: Bitmap, val width: Double, val height: Double)
     }
 }
 
-private fun invalid() = ExactCallFailure("InvalidStateError", "Choose a decodable picture up to 50 MiB.")
+private fun invalid() = ExactCallFailure("InvalidStateError", "Choose a decodable picture up to 50 MiB and 128 megapixels.")
 
 private fun ExactModuleContext.active() = androidContext ?: throw CancellationException()
 
+internal fun canReadPicture(image: String, grants: List<String>) =
+    ".." !in image.split('/') && grants.any { image == it || image.startsWith("$it/") }
+
+// Keep the size check and the decode on the same open file.
+private fun source(file: File) = ImageDecoder.createSource {
+    val fd = Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
+    try {
+        val size = Os.fstat(fd).st_size
+        if (size !in 1L..(50L shl 20)) throw invalid()
+        AssetFileDescriptor(ParcelFileDescriptor.dup(fd), 0, size)
+    } finally {
+        Os.close(fd)
+    }
+}
+
 private fun ExactModuleContext.picture(image: String): Picture {
     val app = active()
-    if (readable.none { image.startsWith("$it/") } || ".." in image.split('/')) {
-        throw ExactCallFailure("NotAllowedError", "Grant fs.read for the picture's folder.")
+    if (!canReadPicture(image, readable)) {
+        throw ExactCallFailure("NotAllowedError", "Grant fs.read for this picture or its folder.")
     }
     val file = AppFiles.forApp(app.filesDir, app.cacheDir).path(image)?.toFile()
         ?: throw ExactCallFailure("NotFoundError", "Choose a picture that still exists.")
-    if (file.length() > (50L shl 20)) throw invalid()
     var width = 0
     var height = 0
     val bitmap = try {
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+        ImageDecoder.decodeBitmap(source(file)) { decoder, info, _ ->
             // ImageDecoder applies EXIF. Report the same upright space as Vision, but let
             // ML Kit work on at most 2048 pixels per side, even for a full camera still.
             val size = info.size
+            if (size.width.toLong() * size.height !in 1L..128_000_000L) throw invalid()
             val side = maxOf(size.width, size.height)
             fun scaled(value: Int, limit: Int) =
                 (value * minOf(1.0, limit.toDouble() / side)).roundToInt().coerceAtLeast(1)
@@ -80,7 +99,7 @@ private fun ExactModuleContext.picture(image: String): Picture {
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             decoder.setTargetSize(scaled(size.width, 2048), scaled(size.height, 2048))
         }
-    } catch (_: IOException) {
+    } catch (_: Exception) {
         throw invalid()
     }
     return Picture(bitmap, width.toDouble(), height.toDouble())
@@ -88,7 +107,7 @@ private fun ExactModuleContext.picture(image: String): Picture {
 
 internal suspend fun detectFaces(context: ExactModuleContext, image: String, maxDetectedFaces: Long?): DetectedFaces {
     if (maxDetectedFaces != null && maxDetectedFaces < 1) {
-        throw ExactCallFailure("InvalidArgument", "Ask for at least one face.")
+        throw ExactCallFailure("invalidArgument", "Ask for at least one face.")
     }
     context.active()
     val reader = context.service(FaceReader::class.java) { FaceReader() }

@@ -973,7 +973,9 @@ pub(crate) fn stage_or_check_with_cleartext(
         }
     }
     // Link after the app's modules so none can use a standard package's approvals.
-    if vision::provider(plan).is_some() {
+    let shared =
+        language_model::link_shared(&mut libraries, &root, plan, credentials, dir, min_sdk)?;
+    if !shared && vision::provider(plan).is_some() {
         libraries.link_package(
             vision::ID,
             &vision::PROJECT,
@@ -983,8 +985,6 @@ pub(crate) fn stage_or_check_with_cleartext(
             min_sdk,
         )?;
     }
-    let shared =
-        language_model::link_shared(&mut libraries, &root, plan, credentials, dir, min_sdk)?;
     if !shared {
         if pushes {
             push::link(&mut libraries, credentials, dir, min_sdk)?;

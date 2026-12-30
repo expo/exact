@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
+import exact.modules.exact_vision.canReadPicture
 import exact.modules.exact_vision.detectFaces
 import java.io.File
 import java.util.concurrent.CancellationException
@@ -18,6 +19,10 @@ import kotlin.math.abs
 // domain 512 px portrait from https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut
 // in files/data as wall.png and portrait.png.
 internal suspend fun readFaces(app: android.content.Context) {
+    val path = "app:/data/portrait.png"
+    check(canReadPicture(path, listOf(path)))
+    check(canReadPicture(path, listOf("app:")))
+    check(!canReadPicture(path, listOf("app:/data/portrait")))
     val folder = File(app.filesDir, "data")
     val source = BitmapFactory.decodeFile(File(folder, "portrait.png").path)
     val turned = Bitmap.createBitmap(source, 0, 0, 512, 512, Matrix().apply { setRotate(-90f) }, false)
@@ -30,6 +35,16 @@ internal suspend fun readFaces(app: android.content.Context) {
     val context = ExactModuleContext(app)
     suspend fun read(name: String, limit: Long? = null) = detectFaces(context, "app:/data/$name", limit)
     try {
+        suspend fun refused(name: String, code: String, limit: Long? = null) {
+            val error = runCatching { read(name, limit) }.exceptionOrNull()
+            check(error is ExactCallFailure && error.code == code) { "$name expected $code, got $error" }
+        }
+        File(folder, "broken.png").writeText("not an image")
+        refused("../portrait.png", "NotAllowedError")
+        refused("absent.png", "NotFoundError")
+        refused("broken.png", "InvalidStateError")
+        refused("portrait.png", "invalidArgument", 0)
+        refused("portrait.png", "invalidArgument", -1)
         val front = read("portrait.png")
         val rotated = read("turned.jpg")
         for (page in listOf(front, rotated)) {
@@ -44,6 +59,26 @@ internal suspend fun readFaces(app: android.content.Context) {
             check(face.android?.leftEyeOpenProbability != null && face.android.rightEyeOpenProbability != null)
             check(face.faceCaptureQuality == null)
         }
+        suspend fun transformed(bitmap: Bitmap): exact.modules.exact_vision.DetectedFace {
+            File(folder, "pose.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            return read("pose.png").faces.single()
+        }
+        val edge = transformed(Bitmap.createBitmap(source, 0, 0, 512, 135)).boundingBox
+        check(edge.y + edge.height > 145)
+        suspend fun pose(x: Float, y: Float, degrees: Float) = transformed(
+            Bitmap.createBitmap(source, 0, 0, 512, 512, Matrix().apply {
+                setSkew(x, y)
+                postRotate(degrees)
+            }, true)
+        ).pose
+        // Vision on the same PNGs reports yaw -12 and +14, pitch -10 on both,
+        // and roll +30 and -25 on the two tilted pictures.
+        val left = pose(.38f, .15f, 15f)
+        val right = pose(-.38f, -.15f, -15f)
+        check(left.yaw < -5 && right.yaw > 5)
+        check(left.pitch < -5 && right.pitch < -5)
+        check(pose(-.38f, .15f, 15f).roll > 20)
+        check(pose(.38f, -.15f, -15f).roll < -20)
         val wall = read("wall.png")
         check(wall.width == 4096.0 && wall.height == 512.0 && wall.faces.isEmpty())
         val other = ExactModuleContext(app)

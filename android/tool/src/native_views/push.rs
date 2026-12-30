@@ -256,7 +256,8 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
     }
     if let Some(id) = vision::provider(plan) {
         let sources = vision::sources(app)?;
-        let inputs = vision::PROJECT
+        let inputs = shared
+            .unwrap_or(&vision::PROJECT)
             .iter()
             .map(|(_, text)| *text)
             .chain([vision::MANIFEST])

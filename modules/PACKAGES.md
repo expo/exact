@@ -502,11 +502,12 @@ scope a standard package grant to an origin.
 Add `"packages": ["@exact/vision"]` to `app.json`. iOS and macOS support all
 three calls. Android supports only `detectFaces` and bundles the offline
 ML Kit detector only when you call it.
-For a file, grant read access to its folder, for example
-`"grants": ["fs.read app:/data"]`. On Apple hosts you can also pass a photo ID from
+Grant read access to the file or its folder, for example
+`"grants": ["fs.read app:/data/visitor.jpg"]` or `"grants": ["fs.read app:/data"]`.
+On Apple hosts you can also pass a photo ID from
 `pickMedia` or, on iOS, the string from `takePhoto` while the viewfinder
 still shows the shot. Each viewfinder keeps its own shot. These session
-pictures need no file grant. Changing the folders that Vision may read
+pictures need no file grant. Changing the paths that Vision may read
 requires a new binary.
 
 | Operation | Options | Result |
@@ -543,8 +544,10 @@ formats. To narrow the search, choose from `aztec`, `codabar`, `code_39`,
 Vision reads UPC-A as EAN-13 with a leading zero. An unknown format gives `NotSupportedError`.
 
 A missing or expired picture gives `NotFoundError`. A file over 50 MiB or
-one that cannot be decoded gives `InvalidStateError`. A path outside the
-granted folders gives `NotAllowedError`.
+one that cannot be decoded gives `InvalidStateError`. Android also gives
+`InvalidStateError` for pictures over 128 megapixels. A path outside the
+read grants gives `NotAllowedError`. Omit `maxDetectedFaces` or pass a positive
+count. Zero and negative counts give `invalidArgument`.
 
 #### Accept only a photo of a whole face
 

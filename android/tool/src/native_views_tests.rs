@@ -1402,5 +1402,13 @@ fn face_reader_pins_only_the_folders_it_can_read() {
     };
     let installed = record("fs.read app:/data");
     assert_ne!(installed, record("fs.read app:/tmp"));
+    for (grant, prefix) in [
+        ("app:/", "app:"),
+        ("app:/data/visitor.jpg", "app:/data/visitor.jpg"),
+    ] {
+        assert_ne!(installed, record(&format!("fs.read {grant}")));
+        let grants = exact_module_schema::local::vision::folders(app.path()).unwrap();
+        assert_eq!(grants, [prefix.to_owned()].into());
+    }
     assert_eq!(record("fs.write app:/tmp"), record("fs.write app:/data"));
 }
