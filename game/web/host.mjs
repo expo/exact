@@ -213,6 +213,14 @@ export async function open(canvas, options = {}) {
         return request('input', { kind: { name: 'Message', 0: { topic, payload } }, at: performance.now() }).catch(error => { releaseSend(id); throw error; });
       },
     } : {}),
+    ...(MODELS ? {
+      async loadModel(place, upload) {
+        if (typeof place !== 'string' || !(upload instanceof ArrayBuffer || ArrayBuffer.isView(upload))) fail('invalid upload; fix: pass the name of a place and the bytes that Converted::bundle wrote');
+        const bytes = (ArrayBuffer.isView(upload) ? new Uint8Array(upload.buffer, upload.byteOffset, upload.byteLength) : new Uint8Array(upload)).slice().buffer;
+        return request('loadModel', { place, bytes }, [bytes]);
+      },
+      unloadModel: async place => request('unloadModel', { place }),
+    } : {}),
     ...(LOOKS ? { looks: bytes => request('looks', { bytes: [...bytes] }) } : {}),
     ...(FRAME_RATE ? { onFrame(listener) {
       if (listener !== null && typeof listener !== 'function') fail('invalid frame listener; fix: pass a function or null');

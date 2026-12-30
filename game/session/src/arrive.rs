@@ -254,7 +254,7 @@ impl<V: crate::ViewStorage> Session<V> {
 
 /// Refuses a lit view's statement a game's producers made while they were handed
 /// the renderer: one the renderer refuses, or one of a view attached unlit.
-fn stated(
+pub(crate) fn stated(
     renderer: &mut Renderer,
     views: &[View],
     _seed: Option<crate::Seed>,

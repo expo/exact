@@ -4,7 +4,8 @@ use crate::admit::{self, Planned};
 use crate::budget::over;
 use crate::gltf::{self, model_fault, PictureSource};
 use crate::{gltf_accessor, gltf_json, picture, Budget, Fault};
-use exact_game_asset::model_picture;
+use exact_game_asset::model_picture::{self, Encoding};
+use exact_game_asset::{AssetBundle, AssetFamily, Refused};
 use exact_game_clips::Clip;
 
 /// A converted model: the records the bake makes of the same file.
@@ -27,6 +28,21 @@ impl Converted {
         let pictures = self.pictures.into_iter().map(|p| p.record);
         let records = std::iter::once(self.model).chain(pictures);
         records.map(|r| (crate::digest(&r), r)).collect()
+    }
+
+    /// The model as one file: its catalogue and records, which a server stores or
+    /// sends whole and an app hands to a running world.
+    pub fn bundle(self) -> Result<Vec<u8>, Refused> {
+        let catalogue = crate::catalogue(None, std::slice::from_ref(&self))?;
+        let encoding = Encoding::Rgba8;
+        AssetBundle {
+            families: vec![AssetFamily {
+                encoding,
+                catalogue,
+            }],
+            records: self.records(),
+        }
+        .encode()
     }
 }
 
