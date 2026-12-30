@@ -336,13 +336,22 @@ fn a_bounded_split_fits_the_width_its_pane_asks_for() {
     let mut h = beside(&source);
     assert_eq!(h.engine.set_split_width(1, 360), Verdict::Accepted);
     assert_eq!(columns(&mut h), [360, 664]);
+    let controlled = |h: &Host| {
+        h.scene
+            .entries()
+            .into_iter()
+            .any(|(entry, _)| entry.route == 1 && entry.pane_width_requested())
+    };
+    assert!(!controlled(&h));
     for (value, width) in [(50., 200), (900., 500), (280., 280)] {
         slide(&mut h, value);
         assert_eq!(columns(&mut h), [width, 1024 - width]);
+        assert!(controlled(&h));
         assert_eq!(h.engine.set_split_width(1, 340), Verdict::StaleGeneration);
     }
     slide(&mut h, 0.);
     assert_eq!(columns(&mut h), [360, 664]);
+    assert!(!controlled(&h));
 }
 
 /// What a pane can ask for, and the columns that follow. Blanks around a number do not count, as

@@ -2,13 +2,12 @@
 use crate::{
     Encoded, Sheet,
     host::{Host, Level},
+    tree::wait_for_refresh,
 };
-use exact_gpu_d3d11::D3d11Device;
 use exact_gpu_device::Size;
-use exact_uniform::{Kept, PAGE_WGSL, QuickMap, QuickSet, RasterKey, Workers};
+use exact_uniform::{Kept, QuickMap, QuickSet, RasterKey, Workers};
 use windows::Win32::Foundation::HWND;
 
-const SHADERS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/page.dxbc"));
 /// After how many bytes of pictures a refresh leaves the others for the next.
 const GIVEN: usize = 4 << 20;
 
@@ -47,12 +46,13 @@ pub struct Update<P> {
     pub scrolled: Vec<(u32, [i32; 2])>,
 }
 
-struct Shown {
-    name: u32,
-    corner: [i32; 2],
-    ground: Option<[u8; 3]>,
+/// One level of the window.
+pub(crate) struct Stage {
+    pub level: Level,
+    pub corner: [i32; 2],
+    pub ground: Option<[u8; 3]>,
     /// The pictures that it waits for.
-    asked: QuickSet<RasterKey>,
+    pub asked: QuickSet<RasterKey>,
 }
 
 /// Draws what a window shows. It belongs to the thread that opened it, which need not be the window's.
@@ -60,26 +60,25 @@ pub struct View<P> {
     host: Host,
     workers: Workers<Kept<P>>,
     size: Size,
-    shown: Vec<Shown>,
+    stages: Vec<Stage>,
     scrolled: QuickMap<u32, [i32; 2]>,
+    /// Whether the window does not show all of this yet.
+    changed: bool,
 }
 
 impl<P: Encoded> View<P> {
     /// `window` is an `HWND`. Each thread that decodes pictures calls `begin` first.
     pub fn open(window: usize, begin: fn()) -> Result<Self, String> {
-        let shaders = exact_gpu_manifest::decode_dxil_manifest(SHADERS)?;
-        let mut device = D3d11Device::open(false)?;
-        device.register_shaders(shaders)?;
-        let page = exact_gpu_manifest::shader_text_key(PAGE_WGSL);
         Ok(Self {
-            host: Host::new(device, page, HWND(window as _))?,
+            host: Host::new(HWND(window as _))?,
             workers: Workers::start(begin),
             size: Size {
                 width: 0,
                 height: 0,
             },
-            shown: vec![],
+            stages: vec![],
             scrolled: QuickMap::default(),
+            changed: false,
         })
     }
 
@@ -90,12 +89,21 @@ impl<P: Encoded> View<P> {
             levels.extend(storey.parts.iter().map(|part| Level::Page(part.name)));
             levels.push(Level::Paper(paper));
         }
-        self.host.stack(&levels)?;
-        let mut shown = std::mem::take(&mut self.shown);
+        self.host.keep(&levels)?;
+        let mut before = std::mem::take(&mut self.stages);
+        let mut stage = |level, corner, ground| {
+            let same = before.iter().position(|stage| stage.level == level);
+            let asked = same.map(|at| before.swap_remove(at).asked);
+            self.stages.push(Stage {
+                level,
+                corner,
+                ground,
+                asked: asked.unwrap_or_default(),
+            });
+        };
         for (storey, paper) in update.storeys.into_iter().zip(0..) {
             for part in storey.parts {
-                let before = shown.iter().position(|shown| shown.name == part.name);
-                let asked = before.map(|at| shown.swap_remove(at).asked);
+                let level = Level::Page(part.name);
                 if let Some(sheet) = part.sheet {
                     for number in sheet.gone {
                         self.workers.remove(number);
@@ -103,57 +111,61 @@ impl<P: Encoded> View<P> {
                     for (number, picture) in sheet.pictures {
                         self.workers.insert(number, picture);
                     }
-                    self.host.tiles(part.name).show(&sheet.page)?;
+                    self.host.tiles(level).show(&sheet.page)?;
                 }
-                self.shown.push(Shown {
-                    name: part.name,
-                    corner: part.corner,
-                    ground: part.ground,
-                    asked: asked.unwrap_or_default(),
-                });
+                stage(level, part.corner, part.ground);
             }
             let patches = storey.over.iter();
             let patches = patches.map(|patch| (patch.edges, &patch.pixels[..]));
             self.host.write(paper, update.size, patches)?;
+            stage(Level::Paper(paper), [0; 2], None);
         }
         let [width, height] = update.size;
         self.size = Size { width, height };
         self.scrolled = update.scrolled.into_iter().collect();
+        self.changed = true;
         Ok(())
     }
 
-    /// Draws what is to be drawn now, and shows what is drawn. Whether there is more to do, though no frame
-    /// comes. Fails when the GPU draws no more: another view can then take the place of this one.
+    /// Draws what changed, if the window takes a frame. Whether to call it again soon though no frame of the
+    /// host comes. Fails when the GPU draws no more: another view can then take the place of this one.
     pub fn refresh(&mut self) -> Result<bool, String> {
-        let (host, shown) = (&mut self.host, &mut self.shown);
+        let (host, stages) = (&mut self.host, &mut self.stages);
         self.workers.give(GIVEN, |key, pixels| {
-            let asked = shown
+            let asked = stages
                 .iter_mut()
-                .filter_map(|part| part.asked.remove(&key).then_some(part.name));
-            let mut asked: Vec<u32> = asked.collect();
-            let last = asked.pop();
-            for name in asked {
-                host.tiles(name).give(key, pixels.clone());
-            }
-            if let Some(name) = last {
-                host.tiles(name).give(key, pixels);
+                .filter_map(|stage| stage.asked.remove(&key).then_some(stage.level));
+            for level in asked {
+                host.tiles(level).give(key, pixels.clone());
+                self.changed = true;
             }
         });
-        let scrolled = |node: u32| self.scrolled.get(&node).copied().unwrap_or_default();
-        let mut more = false;
-        for part in shown {
-            let place = (self.size, part.corner);
-            let plan = host.refresh(part.name, place, part.ground, scrolled)?;
-            let there = plan.wanted.iter().filter(|key| self.workers.has(key));
-            part.asked.extend(there);
-            self.workers.ask(plan.wanted);
-            more |= plan.busy || plan.late || !part.asked.is_empty();
+        // A window can be too small for a pixel.
+        self.changed &= self.size.width != 0 && self.size.height != 0 && !stages.is_empty();
+        if self.changed && host.is_ready(0)? {
+            let scrolled = |node: u32| self.scrolled.get(&node).copied().unwrap_or_default();
+            for (at, wanted) in host.show(self.size, stages, scrolled)? {
+                let there = wanted.iter().filter(|key| self.workers.has(key));
+                stages[at].asked.extend(there);
+                self.workers.ask(wanted);
+            }
+            self.changed = false;
         }
-        host.commit()?;
-        Ok(more || host.is_drawing())
+        let waits = stages.iter().any(|stage| !stage.asked.is_empty());
+        Ok(waits || self.changed)
     }
 
-    /// Lets go of what only the next scroll could use, once nothing was drawn for a while.
+    /// Waits at most `ms` until the window takes another frame, or for the next refresh if it does already.
+    pub fn wait(&mut self, ms: u32) -> Result<(), String> {
+        if self.host.is_ready(0)? {
+            wait_for_refresh(ms);
+        } else {
+            self.host.is_ready(ms)?;
+        }
+        Ok(())
+    }
+
+    /// Lets go of what only the next frames could use, once nothing was drawn for a while.
     pub fn rest(&mut self) -> Result<(), String> {
         self.host.rest()
     }

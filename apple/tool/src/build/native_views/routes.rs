@@ -30,7 +30,8 @@ impl Packages {
     ) -> Option<String> {
         return_if!(self.resident && !mac =>
             Some([TABLE, ENCODE, IOS_HEAD, RESIDENT_GUARD, IOS_BODY].concat()));
-        if self.mac_widgets.is_none()
+        if !self.mac_viewers
+            && self.mac_widgets.is_none()
             && !self.installed_abi
             && self.routes.is_empty()
             && (mac || self.callbacks.is_empty())
@@ -45,6 +46,15 @@ impl Packages {
         };
         if mac {
             code.push_str(MAC);
+            if self.mac_viewers {
+                code.push_str(
+                    r#"    let files = urls.filter(\.isFileURL)
+    if !files.isEmpty { openFinderFiles(files) }
+    let urls = urls.filter { !$0.isFileURL }
+"#,
+                );
+            }
+            code.push_str(MAC_PROTOCOL);
             code.push_str(if self.mac_widgets.is_some() {
                 WIDGET_ROUTE
             } else {
@@ -150,7 +160,8 @@ func macLaunchLocation(_ app: ExactMacAppDelegate, _ raw: String) -> String {
 }
 extension ExactMacAppDelegate {
   @MainActor func application(_ application: NSApplication, open urls: [URL]) {
-    guard urls.count == 1, let url = urls.first else { return }
+"#;
+const MAC_PROTOCOL: &str = r#"    guard urls.count == 1, let url = urls.first, !url.isFileURL else { return }
     guard let route = macOpenRoute(url), route.hasPrefix("/") else { return }
     if !started { startIfNeeded(at: route); return }
     openMacProtocol(self, route)
