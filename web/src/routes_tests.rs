@@ -808,6 +808,11 @@ component App:
     assert_eq!(omitted(&scalar), None);
     let filtered = source.replace("group.rows", "group.rows.filter(x => x > 0)");
     assert_eq!(omitted(&filtered), Some(0));
+    // A range that counts to a field reads no list of the group.
+    let counted = scalar.replace("in range(n) key=item", "in range(group.id) key=item");
+    assert_eq!(omitted(&counted), None);
+    let beside = two_lists.replace("in range(n) key=item", "in range(group.id) key=item");
+    assert!(emit(&beside.replace("change(i)", "change(group.id)")).contains(projected));
     // A loop between them moves the group by one item and its index.
     let between = source.replace(
         "              if group.id > 0:",
