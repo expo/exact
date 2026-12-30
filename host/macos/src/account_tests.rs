@@ -94,6 +94,35 @@ fn editor_control(app: &std::path::Path, action: &str, control: &str) -> std::pa
     path
 }
 
+/// A collection's session takes no window readings, so its rows keep the authored fallback.
+#[test]
+fn a_macos_collection_keeps_the_fallback_of_its_container_margins() {
+    use super::{compile_presented_app, MacosAppConfig};
+    for name in ["release", "fixtures/local"] {
+        let app = tempfile::tempdir().unwrap();
+        let notes = super::root().join("apps/notes").join(name);
+        fs::copy(notes.join("app.json"), app.path().join("app.json")).unwrap();
+        let source = fs::read_to_string(notes.join("app.contract")).unwrap();
+        let view = "    column gap=8:\n";
+        assert!(source.contains(view), "{name}");
+        let row =
+            r#"      row padding-inline-start="var(--exact-container-margins-inset-start, 16px)":"#;
+        let path = app.path().join("app.contract");
+        let heading = format!("{view}{row}\n        text \"Notes\"\n");
+        fs::write(&path, source.replacen(view, &heading, 1)).unwrap();
+        let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+        crate::admit::admit_collection(&compiled).unwrap();
+        let presented = compile_presented_app(app.path(), None, false).unwrap();
+        let mut config = MacosAppConfig::load(app.path()).unwrap();
+        let selected = presented.select(&mut config, true);
+        assert!(selected.origin);
+        assert!(
+            !selected.viewport && !selected.archive_plan.mac_margins,
+            "{name}"
+        );
+    }
+}
+
 /// Account windows sample the language at launch and use no local collection observer.
 #[test]
 fn a_macos_account_app_links_the_regional_settings_only_for_its_tables() {

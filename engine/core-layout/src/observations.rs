@@ -462,6 +462,8 @@ impl CoreLayoutDriver {
         // Each box since the last horizontal scroll view: its width, and the
         // gaps from its left and right sides to the reading box.
         let mut path = Vec::new();
+        #[cfg(exact_mac_margins)]
+        let mut pane = None;
         let regions = loop {
             let Some(meta) = self.nodes.find(&slot_key(id)) else {
                 return Margins::Absent;
@@ -481,6 +483,16 @@ impl CoreLayoutDriver {
                 .parent
                 .filter(|_| owner.is_none() && !meta.kind.is_top_layer());
             let outer = parent.and_then(|parent| self.nodes.find(&slot_key(parent)));
+            // AppKit places split pages directly in the outlet. Keep the gaps
+            // inside the nearest page as well as the gaps to the window.
+            #[cfg(exact_mac_margins)]
+            if pane.is_none()
+                && owner.is_none()
+                && state.containers.contains_key(&id)
+                && !outer.is_some_and(|parent| parent.kind == LayoutKind::NativeView)
+            {
+                pane = gaps;
+            }
             let whole = match (owner, outer) {
                 (Some(owner), _) => owner.size.width,
                 (None, Some(outer)) => outer.size.width.raw(),
@@ -489,6 +501,27 @@ impl CoreLayoutDriver {
             let x = i64::from(self.placed_box_offset(id, meta).x.raw());
             let rest = i64::from(whole) - x - width;
             gaps = gaps.map(|[left, right]| [left + x, right + rest]);
+            #[cfg(exact_mac_margins)]
+            if parent.is_none() {
+                if let Some([left, right]) = self.env.as_ref().and_then(|env| env.mac_margins) {
+                    let [_, r, _, l] = owner.map_or(self.safe_area, |o| o.band);
+                    let Some([x, end]) = gaps else {
+                        return Margins::Sides([0; 2]);
+                    };
+                    let [local, trailing] = pane.unwrap_or([x, end]);
+                    // The guide starts inside the pane's safe area. Only the
+                    // part of the window's band that reaches the pane counts.
+                    let remaining = |margin: i32, safe: i32, total: i64, inner: i64| {
+                        let covered = (i64::from(safe) - (total - inner).max(0)).max(0);
+                        (covered + i64::from(margin) - inner.max(0)).clamp(0, i64::from(i32::MAX))
+                            as i32
+                    };
+                    return Margins::Sides([
+                        remaining(right, r, end, trailing),
+                        remaining(left, l, x, local),
+                    ]);
+                }
+            }
             match (parent, owner) {
                 (Some(parent), _) => id = parent,
                 (None, Some(owner)) => break owner.regions,

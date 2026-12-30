@@ -210,6 +210,9 @@ pub struct HostFacts {
     /// Where a silent session's sequence is. `None` until one plays.
     #[cfg(not(any(exact_core_product, exact_core_no_std)))]
     pub transport: Option<Box<Transport>>,
+    /// The virtual MIDI ports of an authored test whose app declares the device.
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    pub midi: Option<Box<MidiPorts>>,
     pub epoch_at_zero: f64,
     pub utc_offset: f64,
     pub locale: String,
@@ -243,6 +246,8 @@ impl Default for HostFacts {
         Self {
             #[cfg(not(any(exact_core_product, exact_core_no_std)))]
             transport: None,
+            #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+            midi: None,
             epoch_at_zero: 0.0,
             utc_offset: 0.0,
             locale: "en-US".into(),
@@ -296,13 +301,45 @@ pub struct Transport {
     pub counting: bool,
     /// The app left the foreground while the sequence played.
     pub background: bool,
+    /// The sequence follows a MIDI input's clock.
+    pub external: bool,
+    /// The clock that it follows has not started, or has stopped.
+    pub waiting: bool,
+    /// It waits because that clock said Stop.
+    pub clock_stopped: bool,
     pub bpm: f64,
     pub anchor_at: f64,
     pub anchor_beat: f64,
 }
 
+/// What `exactMIDI()` answers: the ports by id, each with whether it is connected.
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+#[derive(Clone, Debug, PartialEq)]
+pub struct MidiPorts {
+    pub access: &'static str,
+    pub inputs: Vec<(String, bool)>,
+    pub outputs: Vec<(String, bool)>,
+}
+
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+fn midi_ports(plan: &Plan, list: TypesId, ports: &[(String, bool)]) -> Option<Value> {
+    let item = plan.type_(list).elem?;
+    let port = |(id, connected): &(String, bool)| {
+        project_record::<4>(plan, item, |name, _| {
+            Some(Value::str(match name {
+                "id" | "name" => id,
+                "manufacturer" => "",
+                "state" if *connected => "connected",
+                "state" => "disconnected",
+                _ => return None,
+            }))
+        })
+    };
+    Some(Value::list(ports.iter().map(port).collect::<Option<_>>()?))
+}
+
 /// As [`project_with_page`], for a session with no device: its own sequence is the transport,
-/// and MIDI is unavailable.
+/// and only an authored test has MIDI ports.
 #[cfg(not(any(exact_core_product, exact_core_no_std)))]
 pub fn silent(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Value> {
     if row.args.len != 0 || row.each.len != 0 {
@@ -310,24 +347,29 @@ pub fn silent(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Valu
     }
     let none = Transport::default();
     let t = facts.transport.as_deref().unwrap_or(&none);
+    let midi = facts.midi.as_deref();
     match plan.str(row.source) {
         "exactTransport" => project_record::<6>(plan, row.ty, |name, _| {
             Some(match name {
-                "state" => Value::str(if !t.playing {
+                "state" => Value::str(if t.waiting {
+                    "waiting"
+                } else if !t.playing {
                     "stopped"
                 } else if t.counting {
                     "countin"
                 } else {
                     "playing"
                 }),
-                "reason" => Value::str(if t.playing || t.bpm == 0. {
+                "reason" => Value::str(if t.clock_stopped {
+                    "clock"
+                } else if t.waiting || t.playing || t.bpm == 0. {
                     ""
                 } else if t.background {
                     "background"
                 } else {
                     "gate"
                 }),
-                "clock" => Value::str("internal"),
+                "clock" => Value::str(["internal", "midi"][usize::from(t.external)]),
                 "bpm" => Value::Number(t.bpm),
                 "anchorAt" => Value::Number(t.anchor_at),
                 "anchorBeat" => Value::Number(t.anchor_beat),
@@ -335,8 +377,15 @@ pub fn silent(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Valu
             })
         }),
         "exactMIDI" => project_record::<3>(plan, row.ty, |name, ty| match name {
-            "state" => Some(Value::str("unavailable")),
-            "inputs" | "outputs" if plan.type_(ty).kind == TypeKind::List => zero(plan, ty),
+            "state" => Some(Value::str(midi.map_or("unavailable", |m| m.access))),
+            "inputs" | "outputs" if plan.type_(ty).kind == TypeKind::List => {
+                let ports = match midi.filter(|m| m.access == "granted") {
+                    Some(m) if name == "inputs" => &m.inputs[..],
+                    Some(m) => &m.outputs,
+                    None => &[],
+                };
+                midi_ports(plan, ty, ports)
+            }
             _ => None,
         }),
         _ => project_with_page(plan, row, facts),

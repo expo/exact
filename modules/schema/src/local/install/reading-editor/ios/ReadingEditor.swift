@@ -23,6 +23,13 @@ private final class Editor: LocalReadingEditor_ReadingEditor {
     try field.receive(props.document)
   }
 
+  override func perform(_ command: Command) throws {
+    switch command {
+    case .correctReading(let revision, let start, let end, let reading):
+      field.correct(Reading(start: start, end: end, reading: reading), revision: revision)
+    }
+  }
+
   override func destroy() {
     field.changed = nil
     field.delegate = nil
@@ -67,6 +74,24 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
       return
     }
     reset(next)
+  }
+
+  func correct(_ replacement: Reading, revision: Double) {
+    guard let before = document, before.revision == revision,
+      markedTextRange == nil, untouched == nil, deferred == nil,
+      !replacement.reading.isEmpty,
+      let index = before.readings.firstIndex(where: {
+        $0.start == replacement.start && $0.end == replacement.end
+      }), before.readings[index].reading != replacement.reading
+    else { return }
+
+    var readings = before.readings
+    readings[index] = replacement
+    let next = ReadingDocument(text: before.text, readings: readings, revision: revision + 1)
+    remember(before, selection: selectedRange)
+    document = next
+    next.annotate(textStorage)
+    changed?(next)
   }
 
   private func reset(_ next: ReadingDocument) {

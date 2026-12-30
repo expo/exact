@@ -3,6 +3,10 @@ use super::*;
 use exact_core::SmallSort;
 use exact_plan::{Plan, Value};
 
+#[cfg(exact_engine_development)]
+mod clock;
+#[cfg(exact_engine_development)]
+pub(crate) mod midi;
 #[cfg(not(any(exact_core_no_std, exact_core_product)))]
 mod segment;
 #[cfg(not(any(exact_core_no_std, exact_core_product)))]
@@ -41,6 +45,9 @@ pub enum Op {
 pub struct Voices {
     #[cfg(exact_engine_development)]
     pub(crate) notes: Option<Notes>,
+    /// The ports of an authored test whose app declares the device.
+    #[cfg(exact_engine_development)]
+    pub(crate) midi: Option<Box<midi::Midi>>,
     next: u64,
     voices: Vec<Voice>,
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
@@ -57,6 +64,8 @@ pub(crate) struct Notes {
     pub(crate) impacts: Vec<(u64, &'static str)>,
     /// Voices that an edit of the sequence retracted.
     pub(crate) edited: Vec<u64>,
+    /// Voices that a followed clock retracted.
+    pub(crate) clocked: Vec<u64>,
     /// Voices that a later one of their group cut, and when.
     pub(crate) cut: Vec<(u64, f64)>,
 }
@@ -143,6 +152,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 }
 
 impl Voices {
+    #[cfg(exact_engine_development)]
+    pub(crate) fn with_midi(midi: Option<Box<midi::Midi>>) -> Self {
+        Self {
+            midi,
+            ..Self::default()
+        }
+    }
+
     pub fn end(&mut self, now: f64) -> Vec<Op> {
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         {
