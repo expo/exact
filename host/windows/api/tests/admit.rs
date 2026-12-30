@@ -92,7 +92,11 @@ fn seeded_a_textarea_accepts_rows() {
 
 #[test]
 fn a_text_app_uses_the_smallest_program() {
-    assert_eq!(admit(&hello().1, &hello().0).unwrap(), Runner::Plain);
+    let (mut app, plan) = hello();
+    assert_eq!(admit(&plan, &app).unwrap(), Runner::Plain);
+    // The program that is compiled for such an app is the standard one with the renderer.
+    app.uniform = true;
+    assert_eq!(admit(&plan, &app).unwrap(), Runner::Standard);
 }
 
 /// The plain program never asks Windows for the person's languages.

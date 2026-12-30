@@ -195,7 +195,7 @@ struct WindowState {
     body: gtk4::ScrolledWindow,
     card: Rc<native::DialogSlot>,
     card_background: native::Background,
-    veil: native::veil::Veil,
+    veil: native::Background,
     mounts: native::Mounts,
     return_to: Option<glib::WeakRef<Widget>>,
     back: Option<Button>,
@@ -361,6 +361,10 @@ impl WindowState {
             );
             card.update_property(&[Property::Modal(true), Property::Label(&modal.title)]);
             dialog.content.set_size_request(modal.rect.w, modal.rect.h);
+            let veil = modal
+                .veil
+                .map(|colour| format!("background: #{colour:08x};"));
+            self.veil.apply(&dialog.backdrop, veil.unwrap_or_default());
             // It takes the focus and the keys when nothing in it does.
             native::name_node(card.upcast_ref(), modal.target);
             dialog.listen(modal, &self.input);
@@ -369,8 +373,6 @@ impl WindowState {
                 _ => card.set_opacity(modal.opacity.clamp(0., 1.).into()),
             }
         }
-        let veil = frame.dialog.as_ref().and_then(|modal| modal.veil);
-        self.veil.set(&self.layers.root, &self.body, veil);
         let mut extent = (320, 360);
         let mut mounts = Vec::new();
         let mut order = Vec::new();
@@ -898,7 +900,7 @@ async fn session(
     #[cfg(not(feature = "uniform"))]
     root.set_child(Some(&scroll));
     #[cfg(feature = "uniform")]
-    let stage = uniform::Stage::new(&name, window.upcast_ref(), &scroll);
+    let stage = uniform::Stage::new(&name, &scroll);
     #[cfg(feature = "uniform")]
     {
         root.set_child(Some(&stage));

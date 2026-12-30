@@ -1,5 +1,6 @@
 use super::*;
-use exact_uniform::{Item, Quad, Shape};
+use crate::view::{Part, Update, View};
+use exact_uniform::{Bytes, Change, Encoded, Item, Picture, Quad, Shape, Sheet, State, To};
 
 #[path = "../../../gpu/measurements/readback.rs"]
 mod readback;
@@ -42,6 +43,7 @@ fn stage(level: Level, corner: [i32; 2], ground: Option<[u8; 3]>) -> Stage {
         corner,
         ground,
         asked: Default::default(),
+        live: Default::default(),
     }
 }
 
@@ -123,4 +125,59 @@ fn a_frame_has_the_pages_and_what_the_host_drew_in_their_order() {
     host.write(0, size, [].into_iter()).unwrap();
     let shown = look(&mut host, &stages[..2]);
     assert_eq!(shown(241, 250), 0xff_0000);
+}
+
+struct NoPicture;
+
+impl Encoded for NoPicture {
+    fn decode(&self) -> Picture {
+        Picture {
+            size: [1; 2],
+            pixels: Bytes::from(vec![0; 4]),
+        }
+    }
+}
+
+#[test]
+fn a_page_shows_the_states_of_its_elements_until_they_end() {
+    let mut view = View::<NoPicture>::open(0, || ()).unwrap();
+    let mut shown = |page: Option<Page>, states: &[(State, u32)]| {
+        let sheet = page.map(|page| Sheet {
+            page,
+            pictures: vec![],
+            gone: vec![],
+        });
+        let part = Part {
+            name: 1,
+            sheet,
+            corner: [0; 2],
+            ground: Some([255; 3]),
+        };
+        let update = Update {
+            size: [SIZE.width, SIZE.height],
+            storeys: vec![crate::Storey {
+                parts: vec![part],
+                over: vec![],
+            }],
+            scrolled: vec![],
+            states: states.to_vec(),
+        };
+        view.update(update).unwrap();
+        let (host, stages) = view.parts();
+        look(host, stages)(50, 50)
+    };
+    let red = || {
+        let mut page = page([0., 0., 100., 100.], [255, 0, 0]);
+        page.changes.push(Change {
+            state: State::Over,
+            element: 7,
+            to: To::Colour(0..1, [0, 0, 255, 255]),
+        });
+        Some(page)
+    };
+    let over = [(State::Over, 7)];
+    assert_eq!(shown(red(), &[]), 0xff0000);
+    assert_eq!(shown(None, &over), 0x0000ff);
+    assert_eq!(shown(red(), &over), 0x0000ff);
+    assert_eq!(shown(None, &[(State::Held, 7)]), 0xff0000);
 }

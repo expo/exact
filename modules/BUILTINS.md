@@ -141,6 +141,7 @@ account. Changes to those settings take effect on the next mount.
 | `showBorders` | `bool` | iOS 26.1 and macOS 26.1 or later | `false` |
 | `screenReader` | `string` | iOS and macOS (`"on"` or `"off"`) | `"unknown"` |
 | `accessibilityTextSize` | `bool` | iOS | `false` |
+| `liquidGlassAvailable` | `bool` | Standalone iOS and macOS apps without collections on OS 26 or later | `false` on older systems and other platforms |
 | `arrangementAvailable` | `bool` | iOS 27.1 or later | `false` |
 | `devicePosture` | `string` | Web, iOS 27.1 or later, Android | `"continuous"` |
 | `horizontalViewportSegments`, `verticalViewportSegments` | `number` | Web, iOS 27.1 or later, Android | 1 |
@@ -159,6 +160,23 @@ account. Changes to those settings take effect on the next mount.
 | `colorGamut` | `string` | None | `"srgb"`. The web refuses it |
 | `dynamicRange` | `string` | None | `"standard"`. The web refuses it |
 | `gpuTier` | `string` | None | `"unknown"`. The web refuses it |
+
+Use `liquidGlassAvailable` to choose a symbol and its instructions before the
+first layout. It reports OS support even when Reduce Transparency is on.
+Apple collection apps and embedded UIKit views refuse this field.
+
+```contract
+type Screen = { liquidGlassAvailable: bool }
+
+component App:
+  resource screen = exactViewport() as shape Screen
+  derive symbol = screen.liquidGlassAvailable ? "symbol:add" : "symbol:sf/plus.circle.fill"
+  view:
+    column:
+      image symbol alt="Add"
+      if screen.liquidGlassAvailable:
+        text "Use the plus button in the toolbar."
+```
 
 On iOS, `prefersReducedResourceUsage` changes while the view is open. Use it
 to skip optional work such as loading the next illustration. Keep the current
@@ -656,7 +674,7 @@ so it stays out of the picture. The web and Android refuse `preview=` in
 a call that can run there.
 
 In a standalone iOS app, either ID can name a
-[`template`](../contract/cli/src/vocab/concepts.md#share-share-text-a-link-or-a-picture-of-an-element) outside the window.
+[`template`](../contract/cli/src/vocab/concepts.md#share-share-text-a-link-a-file-or-a-picture-of-an-element) outside the window.
 For example, `template id="report" width=360 scale=2:` around a report
 component produces a picture 720 pixels wide at the full height of its content.
 Other hosts require a visible element for a picture.
@@ -1714,8 +1732,10 @@ component FastActivity:
 - An update of the app that changes the `state` type cannot draw an older
   activity. It shows the app's name until the next `updateActivity`.
 
-Build the iPhone app from source with `exact build ios --sdk simulator`, or
-with `--sdk device --unsigned` and sign it yourself. `exact dev` shows no
+Build the iPhone app from source with `exact build ios --sdk simulator`.
+For a device, [sign the development build](AUTHORING.md#sign-a-development-build-for-your-iphone)
+with profiles for the app and its `.widgets` extension, or use
+`--sdk device --unsigned` for external signing. `exact dev` shows no
 activity. An iOS app that declares an origin collection cannot start one yet.
 
 ### Put a button in an activity on iOS
