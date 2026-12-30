@@ -825,12 +825,10 @@ fn node<'scene, const HARDWARE: bool>(
         let fit = meta.map_or(0, |m| m.object_fit);
         #[cfg_attr(not(feature = "artwork"), expect(unused_mut))]
         let (mut iw, mut ih) = (picture.width.into(), picture.height.into());
-        // These two compare the box with the file, which can have more pixels.
+        // The file gives the size, which can have more pixels than the picture.
         #[cfg(feature = "artwork")]
-        if matches!(fit, 4 | 5) {
-            let artist = view.artwork.map(|all| all.artist.borrow_mut());
-            let outcome = artist.zip(source).and_then(|(mut a, s)| a.outcome(s));
-            if let Some(Ok((w, h))) = outcome {
+        if let Some((artwork, source)) = view.artwork.zip(source) {
+            if let Some(Ok((w, h))) = artwork.artist.borrow_mut().outcome(source) {
                 (iw, ih) = (w.into(), h.into());
             }
         }

@@ -101,6 +101,44 @@ fn check_fifo_order(actual: &[SurfaceMessage], expected: &[(&str, &str)]) -> Res
 }
 
 #[test]
+fn surface_readers_commit_together_and_can_retry_a_refused_record() {
+    let plan = contract::compile(
+        r#"type Shelf = { label: string }
+type Item = { count: number }
+component App:
+  resource shelf = exactSurface("shelf") as shape Shelf
+  resource name = exactSurface("item") as shape Shelf
+  resource item = exactSurface("item") as shape Item
+  derive share = 10 / (item.count - 5)
+  view:
+    text `${shelf.label}/${name.label}/${share}` testId="selected"
+"#,
+    )
+    .unwrap();
+    let mut ui = boot_plan(Plan::decode(&plan.encode()).unwrap());
+    let mut report = |key: &str, json: Option<&str>, verdict: Verdict, shown: &str| {
+        assert_eq!(ui.set_surface_record(key, json), verdict);
+        present(&mut ui);
+        let node = node(&mut ui, "selected");
+        let Ok(Answered::Texts(text)) = ui.sync(Question::Text { node }) else {
+            panic!("missing selection")
+        };
+        assert_eq!(text, [shown]);
+    };
+    let shelf = Some(r#"{"label":"A"}"#);
+    let valid = Some(r#"{"label":"Book","count":7}"#);
+    let refused = Some(r#"{"label":"Map","count":5}"#);
+    let invalid = Some(r#"{"label":42,"count":6}"#);
+    report("shelf", shelf, Verdict::Accepted, "A//-2");
+    report("item", valid, Verdict::Accepted, "A/Book/5");
+    report("item", refused, Verdict::CommitRefused, "A/Book/5");
+    report("item", refused, Verdict::CommitRefused, "A/Book/5");
+    report("item", invalid, Verdict::AppRefused, "A/Book/5");
+    report("item", valid, Verdict::Accepted, "A/Book/5");
+    report("item", None, Verdict::Accepted, "A//-2");
+}
+
+#[test]
 fn a_timer_posts_to_the_world_without_another_input() {
     for edit in ["", "    label = \"sent\"\n"] {
         let source = format!(
@@ -707,39 +745,46 @@ fn colours(args: &[u8]) -> Vec<u32> {
 }
 
 #[test]
-fn surface_readers_commit_together_and_can_retry_a_refused_record() {
-    let plan = contract::compile(
-        r#"type Shelf = { label: string }
-type Item = { count: number }
-component App:
-  resource shelf = exactSurface("shelf") as shape Shelf
-  resource name = exactSurface("item") as shape Shelf
-  resource item = exactSurface("item") as shape Item
-  derive share = 10 / (item.count - 5)
+fn motion_answers_only_the_canvas_that_asked() {
+    use exact_engine_api::Calls;
+    let source = r#"component App:
+  state shown = true
+  mutation answer as shape string
+  action ask:
+    send answer = requestPermission("accelerometer", "world")
+  action toggle:
+    shown = !shown
   view:
-    text `${shelf.label}/${name.label}/${share}` testId="selected"
-"#,
-    )
-    .unwrap();
-    let mut ui = boot_plan(Plan::decode(&plan.encode()).unwrap());
-    let mut report = |key: &str, json: Option<&str>, verdict: Verdict, shown: &str| {
-        assert_eq!(ui.set_surface_record(key, json), verdict);
-        present(&mut ui);
-        let node = node(&mut ui, "selected");
-        let Ok(Answered::Texts(text)) = ui.sync(Question::Text { node }) else {
-            panic!("missing selection")
+    column:
+      if shown:
+        canvas surface=world() width=80 height=48 testId="game"
+      button "Shake" press=ask testId="ask"
+      button "Toggle" press=toggle testId="toggle"
+      text (failed(answer) ? "failed" : answer ?? "waiting") testId="answer"
+"#;
+    for (sensor, replace, expected) in [
+        (Some(true), false, "granted"),
+        (Some(false), false, "unavailable"),
+        (None, false, "failed"),
+        (Some(true), true, "failed"),
+    ] {
+        let mut engine = boot_plan(contract::compile(source).unwrap());
+        let game = node(&mut engine, "game");
+        tap(&mut engine, "ask");
+        assert!(engine.take_calls().is_empty());
+        assert_eq!(engine.motion_target(), Some(Some(game)));
+        if replace {
+            tap(&mut engine, "toggle");
+            tap(&mut engine, "toggle");
+            assert_eq!(engine.motion_target(), Some(None));
+        }
+        assert!(engine.answer_motion(sensor));
+        assert!(!engine.answer_motion(sensor));
+        present(&mut engine);
+        let node = node(&mut engine, "answer");
+        let Ok(Answered::Texts(texts)) = engine.sync(Question::Text { node }) else {
+            panic!("missing answer");
         };
-        assert_eq!(text, [shown]);
-    };
-    let shelf = Some(r#"{"label":"A"}"#);
-    let valid = Some(r#"{"label":"Book","count":7}"#);
-    let refused = Some(r#"{"label":"Map","count":5}"#);
-    let invalid = Some(r#"{"label":42,"count":6}"#);
-    report("shelf", shelf, Verdict::Accepted, "A//-2");
-    report("item", valid, Verdict::Accepted, "A/Book/5");
-    report("item", refused, Verdict::CommitRefused, "A/Book/5");
-    report("item", refused, Verdict::CommitRefused, "A/Book/5");
-    report("item", invalid, Verdict::AppRefused, "A/Book/5");
-    report("item", valid, Verdict::Accepted, "A/Book/5");
-    report("item", None, Verdict::Accepted, "A//-2");
+        assert_eq!(texts.join(""), expected);
+    }
 }

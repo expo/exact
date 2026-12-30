@@ -44,6 +44,24 @@ fn seeded_field_burst_preserves_the_release_and_each_input_in_order() {
 
 #[cfg(feature = "fields")]
 #[test]
+fn one_wake_waits_at_a_time_and_takes_no_place_from_input() {
+    let (tx, inputs) = input::channel(2, |_| false);
+    for wake in 10..500 {
+        tx.wake(wake);
+    }
+    tx.try_send(1).unwrap();
+    tx.try_send(2).unwrap();
+    assert_eq!(inputs.try_recv(), Ok(10));
+    // The receiver has the first one, so what comes now needs another.
+    tx.wake(500);
+    for value in [1, 2, 500] {
+        assert_eq!(inputs.try_recv(), Ok(value));
+    }
+    assert!(inputs.try_recv().is_err());
+}
+
+#[cfg(feature = "fields")]
+#[test]
 fn seeded_credits_are_local_to_each_window_and_shared_by_its_producers() {
     let (a, pending) = input::channel(1, |_| false);
     let (b, idle) = input::channel(1, |_| false);

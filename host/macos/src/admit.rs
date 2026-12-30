@@ -151,8 +151,9 @@ pub(crate) fn collection_product(
         || selected.video
         || selected.audio
         || selected.menus
-        || selected.viewport =>
-        "The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls and events, custom fonts, host commands other than scrolling, navigation bars, embedded pages, audio, video, menus and viewport reads.");
+        || selected.needs_window_geometry(plan)
+        || selected.reads_window_preferences() =>
+        "The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls and events, custom fonts, host commands other than scrolling, navigation bars, embedded pages, audio, video, menus and viewport reads other than size, orientation and Liquid Glass availability.");
     exact_core_link::admit_ios_account(plan)?;
     Ok(Some(account))
 }

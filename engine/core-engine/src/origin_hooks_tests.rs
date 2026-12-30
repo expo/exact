@@ -320,6 +320,8 @@ fn timers_read_published_frames_and_live_scroll_offsets() {
     scroll height=80 testId="port"
       column height=(tall ? 50 : 20)
       column id="item" height=200
+      for i in range(64) key=i
+        text `Item ${i}`
 "#,
     );
     let mut h = Host::new(&plan);
@@ -339,6 +341,11 @@ fn timers_read_published_frames_and_live_scroll_offsets() {
     #[cfg(debug_assertions)]
     assert_eq!(row_reads(&h.engine), before, "no firing");
     read(&mut h.engine, 20., 320.);
+    #[cfg(debug_assertions)]
+    assert!(
+        row_reads(&h.engine) - before < 20,
+        "measuring one box read unrelated rows"
+    );
     #[cfg(debug_assertions)]
     let before = row_reads(&h.engine);
     read(&mut h.engine, 20., 320.);

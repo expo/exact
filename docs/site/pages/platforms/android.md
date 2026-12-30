@@ -163,6 +163,14 @@ Check and build flag invalid width and stacking literals, including those in a c
 - To let a person choose another icon, list it in `alternate_icons` and use [`@exact/app-icon`](../../../@main/modules/PACKAGES.md#exactapp-icon).
 - `app.version` is the version name and `host.android.buildNumber` the version code. When you [export a mobile package](../../../@main/toolchain/guides/store.md), `--version`, `--build-number` and `--icon` set them and the icon instead.
 
+If your app posts [messaging notifications](https://developer.android.com/training/cars/communication/notification-messaging), add this setting to `app.json` to use the [built-in messaging screen](https://developer.android.com/reference/androidx/car/app/messaging/MessagingServiceConstants) in the Android Auto launcher.
+
+```json
+{ "host": { "android": { "carMessagingService": true } } }
+```
+
+Exact writes the service, its filter and the Android Auto descriptor. Leave them out of your manifests. The service returns no binder. Your app still posts `MessagingStyle` notifications and handles their reply and mark-as-read actions. The screen shows messages received during the current drive.
+
 ## What Android shows
 
 Exact draws most of an Android app itself, on one canvas: boxes, text, buttons, lists, images and vector graphics. These use Android's own views and services:

@@ -882,7 +882,14 @@ fn runtime_for(
             ownership && picture_lifecycle(kinds),
             "if(node.localName==='video')node._pictureOwner=retireOwner();",
         );
-        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{clear_end}{picture}{focus}{release}{pointer}{unobserve}{uncut}{unseen}{unlisten}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
+        // Walk siblings directly so even a leaf needs no live collection.
+        // A virtual range keeps its children in slot order.
+        removal.push_str(&format!(
+            "function retireEvents(node){{node._retired=true;{clear_end}{picture}{focus}\
+             {release}{pointer}{unobserve}{uncut}{unseen}{unlisten}\
+             if(!node.nodeType)return node._slots.forEach(retireEvents);\
+             for(let c=node.firstElementChild;c;c=c.nextElementSibling)retireEvents(c);}}"
+        ));
     }
     if attachments.is_empty() {
         return removal;

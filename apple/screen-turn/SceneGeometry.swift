@@ -1,6 +1,6 @@
 import UIKit
 
-extension SceneDelegate {
+extension GeometryScene {
   @available(iOS 26.0, *)
   func windowScene(
     _ windowScene: UIWindowScene,
@@ -16,8 +16,10 @@ extension SceneDelegate {
   ) {
     resampleOrientation()
   }
+}
 
-  private func resampleOrientation() {
+extension SceneDelegate {
+  func resampleOrientation() {
     guard let screen = window?.rootViewController as? ScreenController else { return }
     screen.sessions.forEach(resampleScreen)
   }

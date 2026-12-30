@@ -523,6 +523,15 @@ pub fn schema() -> ModuleSchema {
             policy: CoordinatorPolicy::Share,
         }],
         shapes: vec![subscription(), push_event(), ShapeDecl {
+            name: "PushMessage".into(),
+            fields: vec![FieldDecl {
+                name: "data".into(),
+                ty: TypeRef::String { max_bytes: None },
+                optional: false,
+                doc: "The push's data as JSON text.".into(),
+            }],
+            doc: "A silent background update.".into(),
+        }, ShapeDecl {
             name: "NotificationStatus".into(),
             fields: vec![
                 FieldDecl { name: "available".into(), ty: TypeRef::Bool, optional: false, doc: "The host offers notifications.".into() },
@@ -652,6 +661,16 @@ pub fn schema() -> ModuleSchema {
                 doc: "Remote APNs/FCM/Web Push transport and silent wakes.".into(),
             },
             SliceDecl {
+                name: "wake".into(),
+                link_unit: "exact_pkg_notifications_wake".into(),
+                shared_rust_core: None,
+                host_services: vec![],
+                grants: vec![GrantSpec::Capability { name: "notifications.push".into() }],
+                contributions: vec![],
+                required_config_keys: vec![],
+                doc: "A silent push runs the root action on iOS.".into(),
+            },
+            SliceDecl {
                 name: "events".into(),
                 link_unit: "exact_pkg_notifications_events".into(),
                 shared_rust_core: None,
@@ -683,7 +702,7 @@ pub fn schema() -> ModuleSchema {
                 limited(
                     Target::Ios,
                     "UNUserNotificationCenter",
-                    vec!["status".into(), "permission".into(), "local".into(), "dismiss".into(), "push".into(), "badge".into(), "settings".into(), "show".into()],
+                    vec!["status".into(), "permission".into(), "local".into(), "dismiss".into(), "push".into(), "badge".into(), "settings".into(), "show".into(), "wake".into()],
                 ),
                 limited(
                     Target::Android,
@@ -954,7 +973,7 @@ pub fn schema() -> ModuleSchema {
             },
             StreamDecl {
                 name: "silentPush".into(),
-                slice: "push".into(),
+                slice: "wake".into(),
                 args: vec![],
                 item: TypeRef::String {
                     max_bytes: Some(4096),

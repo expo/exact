@@ -302,6 +302,7 @@ fn seeded_a_service_and_the_app_name_the_files_of_a_library() {
     let config = root.join("app.json");
     let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
     for (key, declaration) in [
+        ("carMessagingService", serde_json::json!(true)),
         (
             "mediaBrowserService",
             serde_json::json!({"name":"exact.local.one.Radio"}),

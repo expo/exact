@@ -198,25 +198,57 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             point_reads::DRAWS_POSES || authored
         };
         const LAYERS: bool = cfg!(any(exact_point_reads, not(exact_core_product)));
-        let read = |node: &exact_scene::Node| {
-            let row = reader.get(reader.resolve(node.node)?)?;
-            let name = row
-                .properties
-                .owned(StringProperty::Id)
-                .ok()
-                .flatten()
-                .filter(|id| {
-                    targets.is_none_or(|map| map.get(id).is_some_and(|t| t.slot == row.id))
+        // A name and its ancestors are the only rows that can affect its frame. Mark
+        // their published positions so duplicate names still resolve in scene order.
+        let needed = view.last.as_ref().map(|last| {
+            let mut needed = vec![false; tables.items.len()];
+            reader.for_each_named(|row| {
+                reader.ancestor(row.id, |slot| match last.rows.index(slot) {
+                    Some(i) => core::mem::replace(&mut needed[i], true),
+                    None => true,
                 });
+            });
+            needed
+        });
+        // action_frames visits each item once. Without a publication index,
+        // a hostless action reads every row of its fresh walk.
+        let mut rows = needed.into_iter().flatten();
+        let read = |node: &exact_scene::Node| {
+            if rows.next() == Some(false) {
+                return None;
+            }
+            let mut mounted = reader.with_resolved(node.node, |row| exact_scene::Mounted {
+                key: row.id,
+                parent: row.layout.and_then(|l| l.parent),
+                name: row
+                    .properties
+                    .owned(StringProperty::Id)
+                    .ok()
+                    .flatten()
+                    .filter(|id| {
+                        targets.is_none_or(|map| map.get(id).is_some_and(|t| t.slot == row.id))
+                    }),
+                travel: [0.; 2],
+                #[cfg(any(exact_point_reads, not(exact_core_product)))]
+                stand: view.stand(node, row),
+                #[cfg(not(any(exact_point_reads, not(exact_core_product))))]
+                stand: exact_scene::Stand::Parent,
+                #[cfg(not(any(exact_native, exact_core_product)))]
+                pose: poses
+                    .then(|| terminal_motion::pose(session, view, node, row))
+                    .flatten(),
+            })?;
+            let slot = mounted.key;
+            let name = &mounted.name;
             if let Some(name) = name.as_ref().filter(|_| reads.langs) {
-                geometry.langs.push((name.clone(), lang(&reader, row.id)));
+                geometry.langs.push((name.clone(), lang(&reader, slot)));
             }
             let scrolls = node.flags & exact_scene::flag::SCROLLS != 0;
             // A test's drag also scrolls a box by its `overflow`.
             #[cfg(exact_engine_development)]
-            let scrolls = scrolls || view.numbers.moved(row.id);
+            let scrolls = scrolls || view.numbers.moved(slot);
             let travel = if scrolls {
-                Self::travel(session, &view.numbers, row.id)
+                Self::travel(session, &view.numbers, slot)
             } else {
                 [0.; 2]
             };
@@ -225,10 +257,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 // A later element with the same id replaces an earlier one, as in `frames`.
                 geometry.scrollers.remove(id);
                 let measured = view.measured.as_ref();
-                let insets = measured.and_then(|m| m.insets.get(&row.id));
+                let insets = measured.and_then(|m| m.insets.get(&slot));
                 let insets = insets.filter(|(generation, _)| *generation == node.generation);
                 let insets = insets.map_or([0.; 4], |(_, edges)| *edges);
-                if let Some(numbers) = Self::scroll_metrics(session, row.id, travel, insets) {
+                if let Some(numbers) = Self::scroll_metrics(session, slot, travel, insets) {
                     geometry.scrollers.insert(id.clone(), numbers);
                 }
             }
@@ -241,20 +273,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     .fields
                     .insert(id.clone(), [node.node, node.generation]);
             }
-            Some(exact_scene::Mounted {
-                key: row.id,
-                parent: row.layout.and_then(|l| l.parent),
-                name,
-                travel,
-                #[cfg(any(exact_point_reads, not(exact_core_product)))]
-                stand: view.stand(node, &row),
-                #[cfg(not(any(exact_point_reads, not(exact_core_product))))]
-                stand: exact_scene::Stand::Parent,
-                #[cfg(not(any(exact_native, exact_core_product)))]
-                pose: poses
-                    .then(|| terminal_motion::pose(session, view, node, &row))
-                    .flatten(),
-            })
+            mounted.travel = travel;
+            Some(mounted)
         };
         (geometry.frames, geometry.transformed) =
             tables.action_frames::<LAYERS, _>(page.map(f64::from), read);

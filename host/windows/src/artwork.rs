@@ -2,7 +2,8 @@
 use crate::detail::Detail;
 use crate::picture::File;
 use crate::web_pictures::Web;
-use display::host::artwork::{Art, Artist, Part, Subject};
+use display::frame::Place;
+use display::host::artwork::{Art, Artist, Near, Part, Subject};
 use display::{Picture, Pictures};
 use exact_core_plan::vocab::{NodeType, PropId};
 use exact_plan::{BindingKind, Plan};
@@ -184,17 +185,20 @@ pub(crate) fn pictures(
                 return None;
             }
             // The uniform renderer decodes on threads of its own.
-            let small = cfg!(feature = "uniform") || !exact_linux_api::large_jpeg(bytes);
+            let small = cfg!(feature = "uniform")
+                || !(exact_linux_api::large_jpeg(bytes) || detail.can_wait(source));
             let (packed, detail_of) = (artwork.clone(), detail.clone());
             let decode = move |source: &str| {
                 let codec = packed.codec.clone();
                 let bytes = Arc::new(Packed(packed, source.to_owned()));
-                crate::picture::shown(bytes, File::Named, &codec, detail_of.cover(source))
+                crate::picture::shown(bytes, File::Named, &codec, &detail_of.cover(source, true))
             };
             let shown = match large.take(source) {
                 Some(Some(shown)) => shown,
                 Some(None) => return None,
                 None if small => decode(source),
+                // The next one that is done wakes the page, which asks again.
+                None if large.full() => return None,
                 None => {
                     let wake = wake.clone();
                     let done = move || {
@@ -327,10 +331,18 @@ impl Artist for Painter {
         Some(picture)
     }
 
-    fn drawn(&mut self, source: &str, size: (u32, u32)) {
-        if self.detail.drawn(source, size) {
+    fn drawn(&mut self, source: &str, place: Place) {
+        if self.detail.drawn(source, place) {
             (self.wake)();
         }
+    }
+
+    fn expects(&mut self, source: &str, near: Near) {
+        self.detail.expects(source, near);
+    }
+
+    fn keeps(&mut self, sources: &[&str], left: bool) {
+        self.detail.keeps(sources, left);
     }
 
     fn wants(&self, source: &str) -> bool {

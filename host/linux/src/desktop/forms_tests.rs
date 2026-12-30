@@ -1098,6 +1098,12 @@ async fn use_hidden_file_input() {
             panic!("more than one dialog")
         };
         assert_eq!(dialog.title().unwrap(), title);
+        // GTK reports an error in a window of its own when a dialog closes while it reads its
+        // folder. The dialog has a busy cursor until then.
+        until("the dialog lists its folder", || {
+            dialog.current_folder().is_some() && dialog.cursor().is_none()
+        })
+        .await;
         dialog.clone()
     };
     let closed = async || {
