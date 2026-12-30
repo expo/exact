@@ -355,6 +355,8 @@ impl Child {
         // A replaced box fits itself: without a natural size it takes the offer.
         let shrink = float
             || crate::button_fits(s)
+                && resolved_alignment(s, parent_style)
+                    != GridAlignment::Standard(AlignSelf::Stretch)
             || justify.fits_content() && !s.leaf_sizing.is_replaced();
         let band = bfc && !float && !f.rects().is_empty() && s.uses_stretch(0);
         let automatic = !orthogonal && s.size[0].is_auto();
