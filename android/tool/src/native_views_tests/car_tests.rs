@@ -156,6 +156,13 @@ fn a_car_service_answers_only_car_hosts() {
     };
     let sources = |names: &[&str]| -> Vec<_> { names.iter().map(|n| fixtures.join(n)).collect() };
 
+    let messaging = dir.join("messaging");
+    compile(
+        &[car_messaging_needs_no_module(dir)],
+        &[&tools::android_jar(36, true), &stdlib],
+        &messaging,
+    )
+    .unwrap();
     let doubles = dir.join("doubles");
     let files = [
         "Android.kt",
@@ -456,7 +463,7 @@ class Radio : CatalogService() {
 
     // The staged library comes first, with the `onBind` that the base class overrides.
     let library = staged_jar(&staged);
-    let classpath = [library.as_path(), &doubles, &stdlib];
+    let classpath = [library.as_path(), &doubles, &stdlib, &messaging];
     let build = |service: &str, out: &str| {
         let file = dir.join(format!("{out}.kt"));
         fs::write(&file, service).unwrap();
@@ -498,7 +505,7 @@ class Radio : CatalogService() {
     let mut run = jdk.command("java");
     let main = dir.join("main");
     run.arg("-cp")
-        .arg(std::env::join_paths([&main, &library, &doubles, &stdlib]).unwrap());
+        .arg(std::env::join_paths([&main, &library, &doubles, &stdlib, &messaging]).unwrap());
     let output = run.arg("MainKt").output().unwrap();
     let said = String::from_utf8_lossy(&output.stdout);
     assert!(
@@ -793,12 +800,27 @@ fn car_messaging_requires_the_generated_service() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let plan = radio(root);
-    let xml = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application><service android:name="exact.local.stations.CarMessagingService" android:exported="true"><intent-filter><action android:name="androidx.car.app.messaging.action.HANDLE_CAR_MESSAGING"/></intent-filter></service></application></manifest>"#;
-    fs::write(
-        root.join("modules/stations/android/AndroidManifest.xml"),
-        xml,
-    )
-    .unwrap();
+    fs::create_dir(root.join("android")).unwrap();
+    for folder in ["modules/stations/android", "android"] {
+        let path = root.join(folder).join("AndroidManifest.xml");
+        for attributes in [
+            r#"android:exported="true""#,
+            r#"android:exported="false""#,
+            r#"android:exported="true" android:permission="sdk.BIND""#,
+        ] {
+            let xml = format!(
+                r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application><service android:name="exact.local.stations.Other" {attributes}><intent-filter><action android:name="androidx.car.app.messaging.action.HANDLE_CAR_MESSAGING"/></intent-filter></service></application></manifest>"#
+            );
+            fs::write(&path, xml).unwrap();
+            let error = crate::check_manifests(&plan, root, 29).unwrap_err();
+            assert!(
+                error.contains("host.android.carMessagingService"),
+                "{folder}: {error}"
+            );
+        }
+        fs::remove_file(path).unwrap();
+    }
+    fs::write(root.join("android/AndroidManifest.xml"), r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application><service android:name="dev.exact.car.CarMessagingService" android:exported="false"/></application></manifest>"#).unwrap();
     let error = crate::check_manifests(&plan, root, 29).unwrap_err();
     assert!(
         error.contains("host.android.carMessagingService"),
@@ -806,28 +828,19 @@ fn car_messaging_requires_the_generated_service() {
     );
 }
 
-#[test]
-#[ignore = "requires the Android SDK and aapt2"]
-fn car_messaging_needs_no_module() {
-    if ran_apart(
-        "native_views_tests::car_tests::car_messaging_needs_no_module",
-        "com.example.exactchat",
-    ) {
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("app");
+fn car_messaging_needs_no_module(dir: &Path) -> PathBuf {
+    let root = dir.join("chat");
     fs::create_dir(&root).unwrap();
     let file = root.join("app.json");
-    fs::write(&file, r#"{"app":{"id":"com.example.exactchat","name":"Chat"},"host":{"android":{"carMessagingService":true}}}"#).unwrap();
+    fs::write(&file, r#"{"app":{"id":"com.example.charge","name":"Chat"},"host":{"android":{"carMessagingService":true}}}"#).unwrap();
     let source = root.join("app.contract");
     fs::write(&source, "component App:\n  view:\n    text \"Chat\"\n").unwrap();
     let plan = contract::compile_path(&source).unwrap();
     crate::check_manifests(&plan, &root, 29).unwrap();
-    let out = dir.path().join("out");
+    let out = dir.join("messages");
     crate::stage_android_native_views(&plan, &root, &out).unwrap();
     assert!(out.join("AndroidManifest.xml").is_file());
-    let tree = linked_manifest(&out, "com.example.exactchat");
+    let tree = linked_manifest(&out, "com.example.charge");
     let manifest = crate::hybrid_verify::app_manifest(&root).unwrap();
     let (table, xml) = car_resources(&out);
     let verify = |tree: &str, xml: &str| {
@@ -866,4 +879,5 @@ fn car_messaging_needs_no_module() {
         assert!(verify(&tree.replace(from, to), &xml).is_err(), "{from}");
     }
     assert!(verify(&tree, &xml.replace("notification", "media")).is_err());
+    out.join("CarMessagingService.kt")
 }

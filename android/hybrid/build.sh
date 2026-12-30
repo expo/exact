@@ -1285,8 +1285,13 @@ elif [ "$has_surfaces" = 1 ]; then
     set -- "$@" "$host_dir/world/$surface_keyboard" "$host_dir/world/ExactSurfaceHost.kt" "$host_dir/world/SurfaceNative.kt"
 fi
 [ "$has_quiet_push" = 0 ] || set -- "$@" "$host_dir/push/QuietPush.kt"
+# release.kt constructs the messaging service. Compile them together when the app has modules.
+module_inputs=$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures$has_show_file
+if [ "$module_inputs" = 00000 ] && [ -f "$nv_stage/src/CarMessagingService.kt" ]; then
+    set -- "$@" "$nv_stage/src/CarMessagingService.kt"
+fi
 if [ "$has_native_views$has_local_calls" = 00 ]; then
-    for name in ExactProtocol LauncherIcons CarMessagingService; do
+    for name in ExactProtocol LauncherIcons; do
         [ ! -f "$nv_stage/src/$name.kt" ] || set -- "$@" "$nv_stage/src/$name.kt"
     done
 elif [ -f "$nv_stage/src/ExactProtocol.kt" ]; then
@@ -1309,7 +1314,7 @@ else
         compile_host "$@"
     fi
 
-    if [ "$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures$has_show_file" != "00000" ]; then
+    if [ "$module_inputs" != "00000" ]; then
         mkdir -p "$stage/app-module-classes"
         app_module_cp="$android_jar:$kotlin_stdlib"
         for lib in "$nv_stage/exact-native-api.jar" "$nv_stage"/src/*.jar; do
@@ -1320,7 +1325,7 @@ else
         for nvf in "$nv_stage"/src/*.kt "$nv_stage"/src/provider_*/; do
             [ -e "$nvf" ] || continue
             # The host compiled these itself when it has no provider API.
-            case "$has_native_views$has_local_calls/${nvf##*/}" in 00/ExactProtocol.kt | 00/LauncherIcons.kt | 00/CarMessagingService.kt) continue ;; esac
+            case "$has_native_views$has_local_calls/${nvf##*/}" in 00/ExactProtocol.kt | 00/LauncherIcons.kt) continue ;; esac
             set -- "$@" "$nvf"
         done
         compile_kotlin app_java -module-name exact-app-modules \
