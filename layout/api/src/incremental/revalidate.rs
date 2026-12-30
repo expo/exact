@@ -535,7 +535,9 @@ impl LayoutJob {
                         ) => {
                             let layout = *ck == CacheKind::Layout;
                             let equal = self.state.arena.with_pair(*old_frag, new_frag, |a, b| {
-                                parent_summary_eq(style, a, b)
+                                parent_summary_eq(style, a, b, || {
+                                    self.tree.keeps_old_baseline(node, parent)
+                                })
                             });
                             if layout && self.state.last_root_run_serial != 0 {
                                 layout_run_serial = self.state.last_root_run_serial;
@@ -615,9 +617,10 @@ impl LayoutJob {
                                             && Geometry::from(a) == Geometry::from(b)
                                     }));
                         if !unchanged {
+                            let held = self.held_by_host(node, old_frag, slices).await;
                             let (receipt, consumed) = ReceiptDiffJob::diff_with_patches(
                                 &self.state.arena,
-                                Some(old_frag),
+                                Some(held),
                                 new_frag,
                                 &self.state.patched_live,
                                 &self.state.patched_above,
