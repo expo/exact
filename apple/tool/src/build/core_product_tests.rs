@@ -1348,3 +1348,104 @@ fn canvas_queries_use_the_drawers_archive() {
         .unwrap();
     assert_eq!(product.own, None);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn looking_up_a_delivered_plan_leaves_the_bundle_unloaded() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("probe");
+    let main = dir.path().join("main.swift");
+    let links = dir.path().join("Links.swift");
+    std::fs::write(&links, BUNDLED_PLAN).unwrap();
+    let applier = dir.path().join("Applier.swift");
+    let applier_source = std::fs::read_to_string(root().join("apple/swift/Applier.swift")).unwrap();
+    let loader = applier_source
+        .split_once("import UIKit")
+        .unwrap()
+        .1
+        .split_once("func clampBaseline")
+        .unwrap()
+        .0;
+    std::fs::write(&applier, format!("import Foundation\n{loader}")).unwrap();
+
+    // Compile the product matcher without the unit-test cfg that also enables it.
+    let lib = std::fs::read_to_string(root().join("apple/src/lib.rs")).unwrap();
+    let matcher = lib
+        .split_once("pub fn bundled_plan")
+        .unwrap()
+        .1
+        .split_once("\n}")
+        .unwrap()
+        .0;
+    let source = dir.path().join("bundle.rs");
+    let object = dir.path().join("bundle.o");
+    std::fs::write(
+        &source,
+        format!(
+            r#"#![no_std]
+use core::slice;
+pub fn bundled_plan{matcher}
+}}
+#[no_mangle]
+pub unsafe extern "C" fn borrows(p: *const u8, n: usize) -> bool {{
+    bundled_plan(slice::from_raw_parts(p, n)).is_some()
+}}
+"#
+        ),
+    )
+    .unwrap();
+    assert!(std::process::Command::new("rustc")
+        .args(["--edition=2021", "--crate-type=lib", "--emit=obj", "-O"])
+        .args(["--cfg", "exact_core_product", "--cfg", "exact_core_no_std"])
+        .args(["--cfg", "exact_bundled_plan"])
+        .arg(source)
+        .arg("-o")
+        .arg(&object)
+        .status()
+        .unwrap()
+        .success());
+    std::fs::write(dir.path().join("hello.plan"), [42u8; 4096]).unwrap();
+    std::fs::write(
+        &main,
+        r#"import Foundation
+var count = -1
+precondition(exactBundledPlan(&count) == nil && count == 0)
+@_silgen_name("borrows") func borrows(_ bytes: UnsafeRawPointer, _ count: Int) -> Bool
+let data = try loadBundledPlan()
+let base = exactBundledPlan(&count)
+precondition(count == 4096, "loader did not publish the bundle")
+data.withUnsafeBytes {
+  precondition($0.baseAddress == base)
+  precondition(borrows($0.baseAddress!, $0.count), "product did not borrow the bundle")
+  precondition(!borrows($0.baseAddress!, $0.count - 1))
+}
+try loadBundledPlan().withUnsafeBytes { precondition($0.baseAddress == base) }
+"#,
+    )
+    .unwrap();
+    assert!(std::process::Command::new("xcrun")
+        .args(["--sdk", "macosx", "swiftc", "-target"])
+        .arg(format!(
+            "{}-apple-macos13.0",
+            std::env::consts::ARCH.replace("aarch64", "arm64")
+        ))
+        .args([
+            "-Osize",
+            "-whole-module-optimization",
+            "-Xfrontend",
+            "-internalize-at-link"
+        ])
+        .arg(object)
+        .arg(applier)
+        .arg(links)
+        .arg(main)
+        .arg("-o")
+        .arg(&program)
+        .status()
+        .unwrap()
+        .success());
+    assert!(std::process::Command::new(program)
+        .status()
+        .unwrap()
+        .success());
+}

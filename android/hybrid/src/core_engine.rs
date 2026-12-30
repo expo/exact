@@ -267,6 +267,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         && exact_core_plan::needs_file_picker(plan)
     {
         "a file input requires --cfg exact_native --cfg exact_file_input --cfg exact_file_cancel --cfg exact_file_error"
+    } else if !cfg!(exact_file_folders) && exact_core_plan::folder_input(plan) {
+        "webkitdirectory requires --cfg exact_file_folders"
     } else if !(native && cfg!(exact_show_picker)) && exact_core_plan::uses_show_picker(plan) {
         "showPicker requires --cfg exact_native --cfg exact_show_picker"
     } else if let Err(error) = link::check_android_commands(

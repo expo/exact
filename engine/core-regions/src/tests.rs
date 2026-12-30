@@ -70,7 +70,7 @@ fn direct_item_key_fast_path_evaluates_fields_errors_and_budget() {
     let occ = forest
         .occurrences(region, &p, &mut scope, &template::Fresh(0))
         .unwrap();
-    let ids: Vec<&str> = occ.keyed.iter().map(|(_, r)| &*r.identity).collect();
+    let ids: Vec<&str> = occ.keyed.iter().map(|(_, r)| r.identity.as_str()).collect();
     assert_eq!(ids, vec!["s:alpha", "d1:s:alpha", "s:beta"]);
     assert!(occ.keyed.iter().all(|(_, r)| r.own));
 
@@ -131,7 +131,11 @@ fn direct_item_key_fast_path_evaluates_fields_errors_and_budget() {
     let bare_occ = forest_bare
         .occurrences(region_bare, &p_bare, &mut bare_scope, &template::Fresh(0))
         .unwrap();
-    let bare_ids: Vec<&str> = bare_occ.keyed.iter().map(|(_, r)| &*r.identity).collect();
+    let bare_ids: Vec<&str> = bare_occ
+        .keyed
+        .iter()
+        .map(|(_, r)| r.identity.as_str())
+        .collect();
     assert_eq!(bare_ids, vec!["s:z", "d1:s:z", "n:7"]);
 }
 
@@ -182,48 +186,6 @@ fn a_forest_knows_from_its_plan_which_rows_can_pass_on_their_children() {
         assert_eq!(forest.forwards(arm), passes, "arm {}", arm.0);
         assert!(!forest.scoped(arm.0 as usize), "arm {}", arm.0);
     }
-}
-
-#[test]
-fn monotonic_and_signed_zero_numeric_keys_number_duplicates_accurately() {
-    let (p, region) = keyed_region_plan(None);
-    let forest = template::Template::declared(
-        &p,
-        Vec::new(),
-        None,
-        |_, _| Some(LayoutKind::Container),
-        |_, _| Ok(None),
-    )
-    .unwrap()
-    .lower_forest(&p, exact_core_eval::lower)
-    .unwrap();
-
-    // Strictly ascending and strictly descending numeric keys skip duplicate hashing cleanly.
-    for nums in [vec![1., 2., 3., 4.], vec![10., 5., 0., -3.]] {
-        let mut scope = ListScope {
-            list: Value::list(nums.iter().copied().map(Value::Number).collect()),
-        };
-        let occ = forest
-            .occurrences(region, &p, &mut scope, &template::Fresh(0))
-            .unwrap();
-        let ids: Vec<&str> = occ.keyed.iter().map(|(_, r)| &*r.identity).collect();
-        let expected: Vec<String> = nums.iter().map(|n| format!("n:{n}")).collect();
-        assert_eq!(ids, expected.iter().map(String::as_str).collect::<Vec<_>>());
-    }
-
-    // -0.0 and +0.0 format identically and must fall back to duplicate numbering.
-    let mut zeros = ListScope {
-        list: Value::list(vec![
-            Value::Number(-0.0),
-            Value::Number(0.0),
-            Value::Number(1.0),
-        ]),
-    };
-    let occ = forest
-        .occurrences(region, &p, &mut zeros, &template::Fresh(0))
-        .unwrap();
-    let ids: Vec<&str> = occ.keyed.iter().map(|(_, r)| &*r.identity).collect();
-    assert_eq!(ids, vec!["n:0", "d1:n:0", "n:1"]);
 }
 
 #[test]

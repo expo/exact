@@ -34,6 +34,27 @@ fn exercise_list_placement(worker: bool) {
     );
 }
 
+/// The session view of a collection answers placement requests as the app's own session does.
+#[test]
+#[ignore = "opens and follows list ends in an AppKit app with a collection"]
+fn list_placement_with_a_collection() {
+    let contract = include_str!("placement.contract")
+        .replace(
+            "component App\n",
+            "type Note = {\n  id: string,\n  title: string,\n}\ncollection notes: Note key id origin:\n  order (id)\ncomponent App:\n",
+        )
+        .replace(
+            "    column width=\"100%\" height=\"100%\"\n",
+            "    column width=\"100%\" height=\"100%\"\n      list virtualized=true height=40 flex-shrink=0 estimated-item-height=40\n        for note in notes\n          row height=40\n            text note.title\n",
+        );
+    exercise_list_fixture(
+        false,
+        "Collected",
+        &contract,
+        include_str!("PlacementWindow.swift"),
+    );
+}
+
 #[test]
 #[ignore = "rewraps a shaped paragraph above the clip of an AppKit list"]
 fn list_placement_of_shaped_text() {

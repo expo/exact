@@ -71,31 +71,34 @@ struct App {
 }
 
 impl App {
-    async fn trips(&self) -> Result<Table<Trip>, Error> {
-        let trips = [trip("Harbor", 4.0, 14.0), trip("Forest", 18.0, 52.0)];
-        Ok(trips.into_iter().chain(self.added.get()).collect())
+    async fn trips(&self) -> Result<Vec<Trip>, Error> {
+        let mut trips = vec![trip("Harbor", 4.0, 14.0), trip("Forest", 18.0, 52.0)];
+        trips.extend(self.added.get());
+        Ok(trips)
     }
 
     async fn summarize(&self, trips: Table<Trip>, least: f64) -> Result<Summary, Error> {
-        let mut summary = Summary {
-            count: 0.0,
-            km: 0.0,
-            fastest: "none".into(),
-        };
-        let mut best = 0.0;
-        for trip in trips.iter() {
-            if trip.km() < least {
-                continue;
+        Ok(trips.rows(|rows| {
+            let mut summary = Summary {
+                count: 0.0,
+                km: 0.0,
+                fastest: "none".into(),
+            };
+            let mut best = 0.0;
+            for trip in rows {
+                if trip.km() < least {
+                    continue;
+                }
+                summary.count += 1.0;
+                summary.km += trip.km();
+                let speed = trip.km() / trip.minutes();
+                if speed > best {
+                    best = speed;
+                    summary.fastest = trip.name().into();
+                }
             }
-            summary.count += 1.0;
-            summary.km += trip.km();
-            let speed = trip.km() / trip.minutes();
-            if speed > best {
-                best = speed;
-                summary.fastest = trip.name().into();
-            }
-        }
-        Ok(summary)
+            summary
+        }))
     }
 
     async fn add_trip(&self, name: String, km: f64) -> Result<Saved, Error> {
@@ -156,11 +159,10 @@ A test answers the requests of `app.rs` as it does those of `app.ts`. See [Answe
 | `T?` | `Option<T>` |
 | `type Trip = { .. }` | `struct Trip`, with the same fields in Rust's spelling |
 | `enum Size = Small \| Large` | `enum Size { Small, Large }` |
-| `T[]` | `Table<T>` if `T` is a flat record of numbers, booleans and strings, otherwise `Vec<T>` |
+| `T[]` as a result | `Vec<T>` |
+| `T[]` as a parameter | `Table<T>` if `T` is a record of numbers, booleans and strings, otherwise `Vec<T>` |
 
-A `Table` is a list that Exact and your code share without a copy. Read it with `trips.iter()`, `trips.get(0)` or `trips.to_vec()`. Make one from any iterator with `.collect()`, from a `Vec` with `Table::from(rows)`, or row by row with `TableBuilder`. `trips.edit()` gives you a table to change, and copies the rows only if someone else still holds them.
-
-You can keep a `Table` across an `.await`, in a `State`, or on another thread. A clone shares the same rows. A table holds up to 4 GiB in an installed app. On the web, one call passes at most 16 MiB of tables, and `app.rs` keeps at most 256 MiB.
+A `Table` is a list that Exact shares without making a Rust value for each row. `trips.rows(|rows| ..)` lends you the rows, and `trips.to_vec()` copies them. The rows are gone at the next `.await`. To use them after it, call `trips.keep().await?`, which keeps the same memory until you drop it.
 
 ## Keep values between calls
 
@@ -214,7 +216,7 @@ component App:
 ```
 
 ```rust app.rs
-use exact_app::{http, Error, Table};
+use exact_app::{http, Error};
 use exact_types::Note;
 
 exact_app::export!(App: notes, addNote);
@@ -225,7 +227,7 @@ const NOTES: &str = "http://127.0.0.1:4801/notes";
 struct App;
 
 impl App {
-    async fn notes(&self) -> Result<Table<Note>, Error> {
+    async fn notes(&self) -> Result<Vec<Note>, Error> {
         http::get(NOTES).send().await?.json()
     }
 
@@ -313,7 +315,7 @@ On the web, `app.rs` runs on the page's own thread, without threads or sockets. 
 
 ## Call Rust from TypeScript
 
-`app.ts` can call a Rust function directly and get its result at once. Name the function after `direct:`. It takes numbers, booleans, strings, `Rows<'_, T>` or `Table<T>`, and returns a number, a boolean, a record of them, or a `Table<T>` (handed back to `app.ts` as the same zero-copy table handle `exact:table` reads).
+`app.ts` can call a Rust function directly and get its result at once. Name the function after `direct:`. It takes numbers, booleans, strings and rows, and returns a number, a boolean, or a record of them.
 
 ```json app.json
 {

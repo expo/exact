@@ -207,17 +207,30 @@ private final class Careless: App {
       }
 
     case "large":
-      return .text(String(repeating: "x", count: 18 << 20))
+      return .text(String(repeating: "x", count: Int(EXACT_BYTES)))
+
+    case "large boundary":
+      // 28 bytes of record overhead + 16_777_122 = 16_777_150, in [EXACT_BYTES - 68, EXACT_BYTES - 64].
+      return .text(String(repeating: "x", count: Int(EXACT_BYTES) - 64 - 28 - 2))
 
     case "large post":
-      let body = [UInt8](repeating: 42, count: 18 << 20)
-      let reply = try await HTTP.post("https://notes.test/", body: body).send()
-      return .number(Double(reply.status))
+      let body = [UInt8](repeating: 0, count: Int(EXACT_BYTES))
+      do {
+        _ = try await HTTP.post("https://notes.test/", body: body).send()
+        return .number(0)
+      } catch {
+        return .number(1)
+      }
 
-    case "keep large":
-      let kept = try await tables[0].keep()
-      _ = try await HTTP.get("https://notes.test/").send()
-      return .number(Double(kept.count))
+    case "large post boundary":
+      // 80 bytes of SEND record overhead + 16_777_070 = 16_777_150.
+      let body = [UInt8](repeating: 0, count: Int(EXACT_BYTES) - 64 - 80 - 2)
+      do {
+        _ = try await HTTP.post("https://notes.test/", body: body).send()
+        return .number(0)
+      } catch {
+        return .number(1)
+      }
 
     case "deep":
       let depth = args.first?.number.map(Int.init) ?? 100
