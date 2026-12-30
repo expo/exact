@@ -254,7 +254,10 @@ fn main() {
             println!("cargo:rustc-cfg=exact_slider_limits");
             println!("cargo:rustc-cfg=exact_keyboard_context");
             println!("cargo:rustc-cfg=exact_list_rotors");
-            println!("cargo:rustc-cfg=exact_window_rotors");
+            // The plan reader leaves this out of the shared Android engine too.
+            if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("android") {
+                println!("cargo:rustc-cfg=exact_window_rotors");
+            }
             println!("cargo:rustc-cfg=exact_suggestions");
         }
         println!("cargo:rustc-cfg=exact_dynamic_host");
