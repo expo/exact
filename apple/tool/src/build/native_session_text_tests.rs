@@ -134,3 +134,77 @@ fn embedded_vertical_menu() {
         );
     }
 }
+
+#[test]
+fn embedded_paragraph_presenters_match_the_app() {
+    use crate::build::swift_hooks::{window_hooks::attach_text_selection, SwiftHooks};
+    let runs = r#":
+      text "Read " font-size=14
+      text "the " font-size=18
+      text "terms" font-size=16 href="https://example.org/terms""#;
+    for (view, reader) in [
+        (r#"text "Hello""#.to_owned(), None),
+        (format!("text{runs}"), None),
+        (
+            format!(r#"text user-select="text"{runs}"#),
+            Some("TextSelection.swift"),
+        ),
+        (
+            r#"text "Read" user-select="text""#.to_owned(),
+            Some("SelectableParagraph.swift"),
+        ),
+    ] {
+        let plan = plan(&view);
+        let mut app = Vec::new();
+        let mut hooks = SwiftHooks::default();
+        let mixed = view.contains("href");
+        text_sources(&mut app, mixed, mixed, &plan, None);
+        if exact_core_plan::uses_text_selection(&plan) {
+            attach_text_selection(&mut hooks, &plan, false, &mut app);
+        }
+        let embedded = host_without("").emit(&plan).unwrap();
+        let files = embedded.required_sources;
+        for path in app {
+            // The embedder supplies styled measurement and the base label presenters.
+            if [
+                "TextStyle.swift",
+                "TextMeasurement.swift",
+                "FittingWidth.swift",
+                "TextMeasureTypography.swift",
+                "Typography.swift",
+            ]
+            .iter()
+            .any(|name| path.ends_with(name))
+            {
+                continue;
+            }
+            assert_eq!(
+                files.iter().filter(|p| **p == path).count(),
+                1,
+                "{view} {path:?}"
+            );
+        }
+        for name in [
+            "InlineParagraph.swift",
+            "InlineControls.swift",
+            "Href.swift",
+            "LinkFeedbackControl.swift",
+            "TextSelection.swift",
+            "SelectableParagraph.swift",
+        ] {
+            let expected = match name {
+                "TextSelection.swift" | "SelectableParagraph.swift" => reader == Some(name),
+                _ => mixed,
+            };
+            assert_eq!(
+                files.iter().filter(|p| p.ends_with(name)).count(),
+                usize::from(expected),
+                "{view} {name}"
+            );
+        }
+        assert_eq!(
+            embedded.required_flags.iter().any(|flag| flag == "HREFS"),
+            mixed
+        );
+    }
+}
