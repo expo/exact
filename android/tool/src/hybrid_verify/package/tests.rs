@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::process::Command;
 
 mod features;
+mod fields;
 mod images;
 mod interactive;
 mod shell_parity;

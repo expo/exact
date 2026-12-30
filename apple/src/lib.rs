@@ -73,6 +73,8 @@ pub use settings::account_settings;
 pub use settings::store as root_settings;
 #[cfg(exact_box_edges)]
 mod box_edges;
+#[cfg(exact_focus_look)]
+mod focus_look;
 #[cfg(exact_hover_look)]
 mod hover_look;
 #[cfg(exact_image_fade)]

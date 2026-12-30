@@ -113,6 +113,7 @@ impl PresentedApp {
         selected.rust_streams = self.packages.rust_streams();
         selected.module_launch = self.packages.launches();
         selected.picked_files = self.packages.calls && self.packages.picked_files;
+        selected.mac_file_read = self.packages.calls && self.packages.launch_file;
         selected.protocol_handlers = self.packages.opens_window_routes();
         selected
     }

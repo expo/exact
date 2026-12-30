@@ -640,6 +640,7 @@ fn main() {
         "box_edges",
         "scroll_clip",
         "hover_look",
+        "focus_look",
         "scroll_zoom",
         "text_size_limit",
         "text_line_ink",
@@ -723,6 +724,9 @@ fn main() {
     let mut table = read_table("tables/scene.json");
     if !optional::named("inset_clip") {
         omit(&mut table, &["tables"], "inset_clip");
+    }
+    if !optional::named("focus_look") {
+        omit(&mut table, &["tables"], "focus_look");
     }
     if !optional::named("shared_labels") {
         omit(&mut table, &["tables"], "shared_labels");
@@ -1073,6 +1077,13 @@ fn generate(table: &Value, suffix: &str) {
     let all = tables.len();
     tables.retain(|r| r["sparse_extension"] != true || optional::keeps(r));
     literal["reserved_arrays"] = (all - tables.len()).into();
+    // The two looks share a paint record. Only a hover needs its table.
+    if optional::named("focus_look") && !optional::named("hover_look") {
+        if let Some(row) = list(&table["tables"]).iter().find(|row| row["feature"] == "hover_look")
+        {
+            literal["records"].as_array_mut().unwrap().push(row.clone());
+        }
+    }
     generate_catalogue(&literal, suffix, false);
     if scene_colours() {
         generate_catalogue(table, suffix, true);

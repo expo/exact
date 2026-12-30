@@ -18,6 +18,7 @@ const SCENE: &[&str] = &[
     "core_product",
     "field_decorations",
     "field_length",
+    "focus_look",
     "geometry_observers",
     "hatches",
     "host_appkit",
