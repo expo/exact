@@ -167,7 +167,7 @@ fn check_eval_and_ir_read_the_apps_design() {
 
 #[test]
 fn eval_json_resolves_the_selected_mode_without_rounding_colors() {
-    let dir = app("json", &format!(
+    let dir = app(&format!(
         "{DESIGN}  ink = color(srgb 0.123456 0 0 / 0.25)\n  neutral = oklch(from #808080 l calc(c - 0.2) 40)\n  leaf = hsl(120 50% 50% / 0.5)\n  vast = lab(100 1e300 -1e300)\n  text.primary = CanvasText\n  space: length = 2.5px\n  caption: type = 400 14px/1.2\n  shade: box-shadow = 0 1px 2px surface.card\nicons\n  icon.home = icon(sf \"house\")\n"
     ));
     let at = dir.to_str().unwrap();
@@ -223,7 +223,7 @@ fn eval_json_resolves_the_selected_mode_without_rounding_colors() {
 /// A warning about a component's parameter names the file that declares it.
 #[test]
 fn check_and_json_warnings_name_the_declaring_file() {
-    let dir = app("warned", "forma t\n");
+    let dir = app("forma t\n");
     std::fs::write(
         dir.join("app.contract"),
         "component Card\n  params\n    title: type = \"700 17px\"\n  view\n    text \"a\" font=\"param.title\"\n\ncomponent App\n  view\n    Card()\n",

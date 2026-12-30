@@ -148,6 +148,79 @@ fn line_to_range(flow: &Flow, line: &Line) -> LineRange {
     }
 }
 
+impl LineJob {
+    /// Measure one unexcluded intrinsic line, including its indent. On `None`
+    /// call `next` without exclusions to finish the line or detect the end.
+    pub fn try_intrinsic_width(
+        &mut self,
+        p: &Prepared,
+        caps: ShaperCapabilities,
+        budget: &mut Budget,
+    ) -> Poll<Option<LayoutUnit>> {
+        if p.filter == BreakFilter::Layout
+            || !p.plain_measure
+            || p.flow.has_paint_positions
+            || self.start == p.flow.cells.len()
+        {
+            return Poll::Ready(None);
+        }
+        core::task::ready!(self.scan_line(p.as_ref(), None, budget));
+        let render = self.render.as_ref().unwrap();
+        // A single choice cannot lose a refit to an earlier break.
+        let [b] = self.choices[0].as_slice() else {
+            return Poll::Ready(None);
+        };
+        if render.paint.is_some() || !self.choices[1].is_empty() {
+            return Poll::Ready(None);
+        }
+        let end = p.flow.index(b.byte());
+        // With uniform metrics the strut alone supplies the line height.
+        let (runs, used) = if p.all_breaks_prefix_exact
+            && p.exact_advances
+            && p.shaper_caps == caps
+            && p.metrics.is_empty()
+        {
+            let first = p.trim_start_at(self.start).min(end);
+            let fit_end = p.trim_end_at(end).max(first);
+            if first == fit_end {
+                return Poll::Ready(None);
+            }
+            (0..0, p.prefix[fit_end] - p.prefix[first])
+        } else {
+            if budget.remaining == 0 {
+                return Poll::Pending;
+            }
+            let Some((charge, limit)) = paint::fast::simple_budget(end - self.start, false, budget)
+            else {
+                return Poll::Ready(None);
+            };
+            let Some(measure) = paint::fast::simple_ltr_line_used(
+                p.as_ref(),
+                self.start,
+                *b,
+                render.origin,
+                caps,
+                limit,
+            ) else {
+                return Poll::Ready(None);
+            };
+            budget.charge(charge);
+            measure
+        };
+        let mut width = line_width(used, render.width);
+        if p.filter == BreakFilter::MinContent {
+            width = p.minimum_segment_width(self.start, end, width);
+        }
+        if !self.continuation {
+            width = width + p.settings.indent;
+        }
+        self.advance(end, p.plain_metrics(runs).0);
+        self.render = None;
+        self.choices[0].clear();
+        Poll::Ready(Some(width))
+    }
+}
+
 impl PreparedCore {
     /// Walks one exact line starting at `cursor` using the single authoritative
     /// break-selection core (`P11`).
@@ -273,7 +346,8 @@ impl PreparedCore {
                 let rounded = libm::round(scaled);
                 let (first_byte, last_byte) = (self.flow.byte(first), self.flow.byte(fit_end));
                 let ulp_safe = first < fit_end
-                    && ((first == 0 && indent == 0.)
+                    && (self.exact_advances
+                        || (first == 0 && indent == 0.)
                         || ((scaled - rounded).abs() > 1e-7 && (used - width).abs() > 1e-7))
                     && (fits(used, width) || !summary.has_earlier)
                     && line_edge_safe(first_byte, last_byte, &mut run_cursor);

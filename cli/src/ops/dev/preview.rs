@@ -1,8 +1,5 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
+use exact_apple_tool::build::native_views::local::fixture;
+use std::{fs, path::Path, process::Command};
 use tempfile::TempDir;
 
 pub(super) enum Target<'a> {
@@ -14,24 +11,138 @@ pub(super) struct Store {
     setup: String,
     pub(super) display: Option<Vec<u8>>,
     pub(super) folder: TempDir,
+    #[cfg(target_os = "macos")]
+    connection: Option<UnixStream>,
 }
 
-fn fixture(app: &Path, module: &str, function: &str) -> Result<PathBuf, String> {
-    let dir = exact_module_schema::local::linked::module(app, module, None)?;
-    let path = dir.join("previews").join(format!("{function}.swift"));
-    let fail = |e: std::io::Error| format!("Preview setup {}: {e}", path.display());
-    let source = path.canonicalize().map_err(fail)?;
-    let previews = dir.canonicalize().map_err(fail)?.join("previews");
-    if !source.starts_with(previews) {
-        return Err(format!(
-            "Keep preview setup {module}/{function} inside modules/{module}/previews."
-        ));
+// A linked provider restarts on a layout edit. Carry its committed main database
+// over a private socket so no copy of the database needs a file.
+#[cfg(target_os = "macos")]
+use std::os::unix::net::{UnixListener, UnixStream};
+
+pub(super) struct Handoff {
+    #[cfg(target_os = "macos")]
+    socket: UnixListener,
+    #[cfg(target_os = "macos")]
+    image: Vec<u8>,
+}
+
+impl Handoff {
+    pub(super) fn stage(
+        candidate: &mut Option<Store>,
+        current: Option<&Store>,
+    ) -> Result<Option<Self>, String> {
+        let Some(store) = candidate.as_ref().or(current).filter(|s| s.memory()) else {
+            return Ok(None);
+        };
+        #[cfg(not(target_os = "macos"))]
+        return Err(format!("Preview setup {} requires a Mac.", store.setup));
+        #[cfg(target_os = "macos")]
+        {
+            use std::io::Write;
+            let image = if candidate.is_none() {
+                let mut previous = store
+                    .connection
+                    .as_ref()
+                    .ok_or("Reset the preview to open the database.")?;
+                previous.write_all(&[1]).map_err(|e| {
+                    format!("Cannot reach the preview database: {e}. Press r to reset.")
+                })?;
+                let image = Self::receive(previous)?;
+                if image.is_empty() {
+                    return Err("The preview sent an empty database. Press r to reset.".into());
+                }
+                *candidate = Some(Store::empty(&store.setup)?);
+                image
+            } else {
+                Vec::new()
+            };
+            let path = candidate.as_ref().unwrap().folder.path().join("database");
+            let socket = UnixListener::bind(path).map_err(|e| e.to_string())?;
+            Ok(Some(Self { socket, image }))
+        }
     }
-    Ok(source)
+
+    #[cfg(target_os = "macos")]
+    fn receive(mut stream: &UnixStream) -> Result<Vec<u8>, String> {
+        use std::io::Read;
+        let mut header = [0; 8];
+        stream.read_exact(&mut header).map_err(|e| e.to_string())?;
+        let size = i64::from_be_bytes(header);
+        if size.unsigned_abs() > 64 * 1024 * 1024 {
+            return Err(
+                "The preview database exceeds 64 MiB. Use a smaller fixture or a file.".into(),
+            );
+        }
+        let mut data = vec![0; size.unsigned_abs() as usize];
+        stream.read_exact(&mut data).map_err(|e| e.to_string())?;
+        if size < 0 {
+            return Err(String::from_utf8_lossy(&data).into_owned());
+        }
+        Ok(data)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn finish(self, store: &mut Store) -> Result<(), String> {
+        use rustix::event::{poll, PollFd, PollFlags, Timespec};
+        use std::{io::Write, time::Duration};
+        let mut sockets = [PollFd::new(&self.socket, PollFlags::IN)];
+        let timeout = Timespec {
+            tv_sec: 30,
+            tv_nsec: 0,
+        };
+        if rustix::io::retry_on_intr(|| poll(&mut sockets, Some(&timeout)))
+            .map_err(|e| e.to_string())?
+            == 0
+        {
+            return Err(
+                "The Swift provider did not start. Check its launch logs and press r.".into(),
+            );
+        }
+        let connect = || -> std::io::Result<UnixStream> {
+            let (mut connection, _) = self.socket.accept()?;
+            let timeout = Some(Duration::from_secs(30));
+            connection.set_read_timeout(timeout)?;
+            connection.set_write_timeout(timeout)?;
+            connection.write_all(&(self.image.len() as u64).to_be_bytes())?;
+            connection.write_all(&self.image)?;
+            Ok(connection)
+        };
+        let connection = connect().map_err(|why| {
+            format!("Cannot start the preview database: {why}. Check the provider and press r.")
+        })?;
+        Self::receive(&connection)?;
+        store.connection = Some(connection);
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn finish(self, _: &mut Store) -> Result<(), String> {
+        unreachable!()
+    }
 }
 
 impl Store {
+    pub(super) fn memory(&self) -> bool {
+        contract::previews::memory_setup(&self.setup).is_some()
+    }
+
+    fn empty(setup: &str) -> Result<Self, String> {
+        Ok(Self {
+            setup: setup.to_owned(),
+            display: None,
+            folder: super::make_listener(true)
+                .map_err(|e| e.to_string())?
+                .unwrap(),
+            #[cfg(target_os = "macos")]
+            connection: None,
+        })
+    }
+
     fn seed(app: &Path, setup: &str, target: Target<'_>) -> Result<Self, String> {
+        if contract::previews::memory_setup(setup).is_some() {
+            return Self::empty(setup);
+        }
         let (module, function) = setup.split_once('/').expect("validated preview setup");
         let source = fixture(app, module, function)?;
         let fail = |e: std::io::Error| format!("Preview setup {}: {e}", source.display());
@@ -98,6 +209,8 @@ impl Store {
             setup: setup.to_owned(),
             display: None,
             folder,
+            #[cfg(target_os = "macos")]
+            connection: None,
         })
     }
 }
@@ -121,6 +234,22 @@ pub(super) fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
+    use std::path::PathBuf;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn oversized_preview_messages_are_refused_before_reading_the_body() {
+        use std::io::Write;
+        let (mut sender, reader) = UnixStream::pair().unwrap();
+        for size in [64_i64 * 1024 * 1024 + 1, i64::MIN] {
+            sender.write_all(&size.to_be_bytes()).unwrap();
+        }
+        drop(sender);
+        for _ in 0..2 {
+            assert!(Handoff::receive(&reader).unwrap_err().contains("64 MiB"));
+        }
+    }
 
     #[test]
     fn ios_preview_setup_requires_a_provider_in_the_selected_sample() {
@@ -350,11 +479,7 @@ func threeWords(_ folder: URL) throws {
     #[test]
     fn edits_keep_only_the_same_setup_and_reset_requires_a_new_seed() {
         let app = tempfile::tempdir().unwrap();
-        let store = Store {
-            setup: "words/empty".into(),
-            display: None,
-            folder: tempfile::tempdir().unwrap(),
-        };
+        let store = Store::empty("words/empty").unwrap();
         let edit = |setup, reset, explicit| {
             prepare(
                 app.path(),
@@ -408,7 +533,7 @@ func threeWords(_ folder: URL) throws {
         fs::write(&source, "").unwrap();
         assert_eq!(
             fixture(&app, "words", "empty").unwrap(),
-            source.canonicalize().unwrap()
+            app.join("modules/words/previews/empty.swift")
         );
         let outside = module.join("other.swift");
         fs::write(&outside, "").unwrap();
@@ -416,5 +541,225 @@ func threeWords(_ folder: URL) throws {
         assert!(fixture(&app, "words", "other")
             .unwrap_err()
             .contains("inside modules/words/previews"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "opens two AppKit previews"]
+    fn mac_memory_previews() {
+        memory_previews(None)
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "opens two previews on the Simulator named by EXACT_SIM"]
+    fn simulator_memory_previews() {
+        const CHILD: &str = "EXACT_MEMORY_PREVIEW_TEST";
+        if std::env::var_os(CHILD).is_some() {
+            return memory_previews(Some(std::env::var("EXACT_SIM").unwrap()));
+        }
+        let test = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--nocapture",
+                "--exact",
+                std::thread::current().name().unwrap(),
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let log = String::from_utf8(test.stderr).unwrap();
+        eprint!("{log}");
+        assert!(test.status.success());
+        let save = log
+            .split_once("layout save")
+            .unwrap()
+            .1
+            .split_once("layout applied")
+            .unwrap()
+            .0;
+        assert!(
+            !save.contains("linking Swift") && !save.contains("relinking"),
+            "{save}"
+        );
+        assert!(
+            save.contains("reusing the linked simulator executable"),
+            "{save}"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    fn memory_previews(sim: Option<String>) {
+        use super::super::{pid_alive, InputWatch, IosRunner, MacosRunner};
+        use std::time::{Duration, Instant};
+
+        let app = tempfile::tempdir().unwrap();
+        let root = app.path();
+        let write = |file: &str, value: &str| {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, value).unwrap();
+        };
+        write(
+            "app.json",
+            r#"{"app":{"id":"org.example.words","name":"Words"},"packages":["local/words"]}"#,
+        );
+        let guide = include_str!("../../../../docs/site/pages/platforms/ios.md")
+            .split_once("### Seed a Swift preview")
+            .unwrap()
+            .1;
+        let example = |path: &str| {
+            guide
+                .split_once(&format!(" {path}\n"))
+                .unwrap()
+                .1
+                .split_once("\n```")
+                .unwrap()
+                .0
+        };
+        let source = example("app.contract");
+        let file = "modules/words/previews/threeWords.swift";
+        let fixture = example(file);
+        for path in [
+            "app.contract",
+            "modules/words/module.contract",
+            file,
+            "modules/words/previews/empty.swift",
+        ] {
+            write(path, example(path));
+        }
+        let provider = example("modules/words/ios/Words.swift")
+            .replace("  private var installed:", r#"  required init(context: ExactModuleContext) {
+    super.init(context: context)
+    precondition(context.previewDatabase != nil)
+    FileManager.default.createFile(atPath: "ROOT/opened", contents: nil)
+  }
+
+  private var installed:"#)
+            .replace("ROOT", root.to_str().unwrap())
+            .replace("        return \"\\(words.count)", r#"        precondition(String(cString: sqlite3_db_filename(db, "main")) == "")
+        let folder = self.context.developmentDataDirectory!
+        let result = "\(words.count) " + words.joined(separator: ",")
+        try result.write(to: folder.appendingPathComponent("seen"), atomically: true, encoding: .utf8)
+        return "\(words.count)"#);
+        let host = if sim.is_some() { "ios" } else { "macos" };
+        write(&format!("modules/words/{host}/Words.swift"), &provider);
+        enum Step {
+            Save,
+            InterruptedSave,
+            Reset,
+        }
+        use Step::*;
+        let open = |name: &str| {
+            let sim = sim.as_deref();
+            let mut ios = IosRunner::new(root.to_owned());
+            let mut mac = MacosRunner::new(root.to_owned());
+            let mut inputs = InputWatch::new(root);
+            ios.preview = Some(name.into());
+            mac.preview = Some(name.into());
+            move |step: Step| -> Result<(PathBuf, u32), String> {
+                let reset = matches!(step, Reset);
+                if let Some(sim) = &sim {
+                    if ios.store.is_none() {
+                        let host = ios
+                            .choose(Some(sim), false, None)
+                            .map_err(|e| e.to_string())?;
+                        ios.stamp_and_launch(host).map_err(|e| e.to_string())?;
+                    } else {
+                        let changes = [root.join("app.contract")].into_iter().collect();
+                        if matches!(step, InterruptedSave) {
+                            let sim = ios.active_sim.clone().unwrap();
+                            ios.active_sim.as_mut().unwrap().udid = "missing-simulator".into();
+                            let error = ios.reload(Some(&changes)).unwrap_err().to_string();
+                            ios.active_sim = Some(sim);
+                            assert!(error.contains("missing-simulator"), "{error}");
+                            let generations = fs::read_dir(&ios.run_root)
+                                .unwrap()
+                                .map(|e| e.unwrap().file_name())
+                                .filter(|name| name.to_string_lossy().starts_with("gen-"))
+                                .collect::<Vec<_>>();
+                            let live = ios
+                                .current_dir
+                                .as_ref()
+                                .unwrap()
+                                .file_name()
+                                .unwrap()
+                                .to_owned();
+                            assert_eq!(generations, [live], "{error}");
+                        }
+                        ios.reload((!reset).then_some(&changes))
+                            .map_err(|e| e.to_string())?;
+                    }
+                    Ok((
+                        ios.store.as_ref().unwrap().folder.path().to_owned(),
+                        ios.launched_pid.unwrap(),
+                    ))
+                } else {
+                    mac.active = true;
+                    mac.rebuild(&mut inputs, reset).map_err(|e| e.to_string())?;
+                    Ok((
+                        mac.store.as_ref().unwrap().folder.path().to_owned(),
+                        mac.child.as_ref().unwrap().id(),
+                    ))
+                }
+            }
+        };
+        let seen = |(folder, pid): (PathBuf, u32), expected: &str| {
+            let start = Instant::now();
+            loop {
+                let result = fs::read_to_string(folder.join("seen")).unwrap_or_default();
+                if result == expected {
+                    break;
+                }
+                assert!(
+                    pid_alive(pid) && start.elapsed() < Duration::from_secs(30),
+                    "{result:?}, expected {expected:?}"
+                );
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            eprintln!("{host} {pid} read {expected}");
+            (folder, pid)
+        };
+        let mut empty = open("Empty");
+        let zero = seen(empty(Save).unwrap(), "0 ");
+        let mut three = open("Three words");
+        seen(three(Save).unwrap(), "3 one,two,three");
+        write(
+            "app.contract",
+            &source.replace(
+                "  action archiveFirst:",
+                "  task exercise mount:\n    after(100, archiveFirst)\n  action archiveFirst:",
+            ),
+        );
+        let (archived, _) = seen(three(Save).unwrap(), "2 two,three");
+        fs::remove_file(archived.join("seen")).unwrap();
+        let layout = source.replace("padding=24", "padding=8");
+        write("app.contract", &layout);
+        eprintln!("layout save");
+        let (_, pid) = seen(three(InterruptedSave).unwrap(), "2 two,three");
+        eprintln!("layout applied");
+        if sim.is_some() {
+            write(
+                "app.contract",
+                &layout.replace("scheme=\"dark\"", "scheme=\"light\""),
+            );
+            assert_eq!(seen(three(Save).unwrap(), "2 two,three").1, pid);
+        }
+        fs::remove_file(root.join("opened")).unwrap();
+        write(file, "import Foundation\nfunc threeWords(_ db: OpaquePointer) throws { throw NSError(domain: \"seed failed\", code: 1) }");
+        let error = three(Reset).unwrap_err();
+        assert!(
+            error.contains("seed failed")
+                && error.contains("words/threeWords")
+                && error.contains("app.contract:"),
+            "{error}"
+        );
+        assert!(pid_alive(pid));
+        assert!(!root.join("opened").exists());
+        write(file, fixture);
+        seen(three(Reset).unwrap(), "3 one,two,three");
+        assert!(pid_alive(zero.1));
+        fs::remove_file(zero.0.join("seen")).unwrap();
+        seen(empty(Save).unwrap(), "0 ");
     }
 }

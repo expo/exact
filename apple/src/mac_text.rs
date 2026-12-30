@@ -5,8 +5,8 @@ use exact_scene::text::{AxisOffer, Measurement, Paragraph, StyledPlatform};
 use exact_scene::Metrics;
 use std::cell::RefCell;
 
-const BUCKETS: usize = 128;
-const WAYS: usize = 8;
+const BUCKETS: usize = 256;
+const WAYS: usize = 4;
 const MAX_BYTES: usize = 256;
 const INLINE_BYTES: usize = 22;
 
@@ -101,6 +101,7 @@ struct Way {
 struct Cache {
     buckets: [[Way; WAYS]; BUCKETS],
     lens: [u8; BUCKETS],
+    evict_second: bool,
     slots: Vec<Entry>,
     paragraphs: Vec<ParagraphSlot>,
 }
@@ -110,6 +111,7 @@ impl Cache {
         Self {
             buckets: [[Way::default(); WAYS]; BUCKETS],
             lens: [0; BUCKETS],
+            evict_second: false,
             slots: Vec::new(),
             paragraphs: Vec::new(),
         }
@@ -268,17 +270,31 @@ impl StyledPlatform for Labels {
             AxisOffer::Definite(w) => w.to_bits(),
         };
         let hash = hash_key(text.as_bytes(), offer, run.style.font_size.to_bits());
-        let index = hash as usize & (BUCKETS - 1);
+        let first = hash as usize & (BUCKETS / 2 - 1);
+        let second = BUCKETS / 2 + ((hash >> 32) as usize & (BUCKETS / 2 - 1));
         let tag = (hash >> 16) as u16;
         if let Some(cache) = self.cache.borrow_mut().as_deref_mut() {
-            if let Some(answer) = cache.get(index, tag, text.as_bytes(), width, &paragraph) {
-                return answer;
+            for index in [first, second] {
+                if let Some(answer) = cache.get(index, tag, text.as_bytes(), width, &paragraph) {
+                    return answer;
+                }
             }
         }
         let answer = self.platform.measure(request);
         if answer.width.is_finite() && answer.height.is_finite() && answer.baseline.is_finite() {
             let mut guard = self.cache.borrow_mut();
             let cache = guard.get_or_insert_with(|| Box::new(Cache::new()));
+            // Balance new labels between the two buckets. Once both fill,
+            // alternate evictions so every scan can redistribute labels.
+            let index = if cache.lens[first] == WAYS as u8 && cache.lens[second] == WAYS as u8 {
+                let bucket = if cache.evict_second { second } else { first };
+                cache.evict_second = !cache.evict_second;
+                bucket
+            } else if cache.lens[first] <= cache.lens[second] {
+                first
+            } else {
+                second
+            };
             cache.insert(index, tag, text, width, paragraph, answer);
         }
         answer
@@ -291,6 +307,8 @@ mod tests {
     use exact_scene::text::{Paragraph, ResolvedStyle, TextRun};
     use std::cell::Cell;
     use std::rc::Rc;
+
+    const CANDIDATES: usize = 2 * WAYS;
 
     struct Counter(Rc<Cell<u32>>);
     impl StyledPlatform for Counter {
@@ -407,10 +425,10 @@ mod tests {
             measure_label(&labels, text, family, size, AxisOffer::MaxContent)
         };
         // Font family is deliberately absent from the bucket hash.
-        for family in 0..=WAYS as u16 {
+        for family in 0..=CANDIDATES as u16 {
             assert_eq!(measure("Total", family, 12.), f32::from(family) + 1.);
         }
-        let after = WAYS as f32 + 1.;
+        let after = CANDIDATES as f32 + 1.;
         assert_eq!(measure("Total", 0, 12.), after + 1.);
         assert_eq!(measure("Total", 0, 12.), after + 1.);
         assert_eq!(measure("Total", 0, 24.), after + 2.);
@@ -453,9 +471,9 @@ mod tests {
             }
         }
 
-        // The ninth colliding label should evict family 1 after a hit on family 0.
+        // Even families occupy the first bucket. A hit on 0 should spare it and evict 2.
         let base = measure_with("Hot", 0);
-        for family in 1..WAYS as u16 {
+        for family in 1..CANDIDATES as u16 {
             let _ = measure_with("Hot", family);
         }
         assert_eq!(
@@ -463,16 +481,17 @@ mod tests {
             base,
             "family 0 must still be present"
         );
-        let _ = measure_with("Hot", WAYS as u16);
+        let _ = measure_with("Hot", CANDIDATES as u16);
         assert_eq!(
             measure_with("Hot", 0),
             base,
             "LRU promotion must retain touched family 0"
         );
-        let remeasured_1 = measure_with("Hot", 1);
+        assert_eq!(measure_with("Hot", 1), base + 1., "lost the second bucket");
+        let remeasured_2 = measure_with("Hot", 2);
         assert!(
-            remeasured_1 > base + WAYS as f32,
-            "untouched family 1 must be evicted"
+            remeasured_2 > base + CANDIDATES as f32,
+            "untouched family 2 must be evicted"
         );
 
         // Cycling many distinct Paragraph styles must reuse evicted paragraph slots without leaking.
@@ -484,8 +503,21 @@ mod tests {
         let live_refs: usize = cache.paragraphs.iter().map(|p| usize::from(p.refs)).sum();
         assert_eq!(live_refs, cache.slots.len());
         assert!(
-            cache.paragraphs.len() <= WAYS + 8,
+            cache.paragraphs.len() <= CANDIDATES + 8,
             "evicted paragraph slots must be reused"
         );
+    }
+
+    #[test]
+    fn a_returning_list_keeps_labels_that_collide_in_one_bank() {
+        let calls = Rc::new(Cell::new(0));
+        let labels = cached(Box::new(Counter(calls.clone())));
+        for _ in 0..2 {
+            for row in 0..512 {
+                let name = format!("Account {row}");
+                measure_label(&labels, &name, 0, 14., AxisOffer::Definite(140.));
+            }
+        }
+        assert_eq!(calls.get(), 512);
     }
 }
