@@ -93,6 +93,8 @@ pub(crate) struct Scope {
     proofs: Option<std::rc::Rc<analysis::ProofCache>>,
     proof_kind: Option<analysis::ProofKind>,
     pub(crate) pending_derives: Option<crate::derive::Pending>,
+    /// Compiler-owned callee capture used during single-pass derive lowering.
+    pub(crate) derive_callees: Option<crate::derive::CalleeMap>,
     pub(crate) gesture: bool,
     pub(crate) ordered: bool,
     pub(crate) page: bool,
@@ -213,11 +215,6 @@ impl Entry {
             "false" => Some(false),
             _ => None,
         }
-    }
-
-    fn literal_text(&self) -> Option<&str> {
-        let text = self.value.as_ref()?.as_str()?;
-        (self.js == quote(text)).then_some(text)
     }
 
     fn selected_arm(&self, scope: &Scope) -> Option<bool> {

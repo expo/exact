@@ -319,7 +319,8 @@ has_app_code=0
 app_code_ts=0
 app_code_http=0
 app_code_dev=0
-if [ -f "$app_dir/app.rs" ]; then
+app_code_kotlin=0
+if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.swift" ] || [ -f "$app_dir/app.kt" ]; then
     app_code_pack=0
     if [ "$installed" = 1 ] || [ -n "$export_kit" ]; then app_code_pack=1; fi
     host_tool exact-android-tool app-code-info \
@@ -327,6 +328,7 @@ if [ -f "$app_dir/app.rs" ]; then
     has_app_code=$(awk -F= '$1=="has_app_code"{print $2}' "$stage/app-code.meta")
     app_code_ts=$(awk -F= '$1=="needs_ts"{print $2}' "$stage/app-code.meta")
     app_code_http=$(awk -F= '$1=="sends_http"{print $2}' "$stage/app-code.meta")
+    app_code_kotlin=$(awk -F= '$1=="is_kotlin"{print $2}' "$stage/app-code.meta")
 fi
 
 nv_stage=$(mktemp -d "${TMPDIR:-/tmp}/.exact-nv-stage.XXXXXX")
@@ -426,6 +428,7 @@ if [ "$app_ibc" = "1" ]; then
     has_app_download=$(provider_flag app_download)
     has_app_secrets=$(provider_flag app_secrets)
 else
+    if [ "$rust_queries" = 1 ]; then has_app_secrets=$(provider_flag app_secrets); fi
     rm -f "$stage/assets/app.ibc"
 fi
 if [ "$app_code_http" = 1 ]; then
@@ -1167,6 +1170,15 @@ if [ "$has_video$has_audio" != "00" ]; then
 fi
 if [ "$has_ibc" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/ibex/ExactIbexBoot.kt"
+fi
+if [ "$rust_queries" = 1 ]; then
+    if [ "$query_files" = 1 ]; then
+        set -- "$@" "$host_dir/sources/QueryFolders.kt"
+    else
+        set -- "$@" "$host_dir/sources/QueryFoldersStub.kt"
+    fi
+fi
+if [ "$has_ibc" = 1 ] || [ "$rust_queries" = 1 ]; then
     if [ "$has_app_secrets" = 1 ]; then
         set -- "$@" "$host_dir/ibex/KeptSecrets.kt"
     else
@@ -1294,6 +1306,9 @@ else
     fi
 
     set -- "$stage/app-classes.jar"
+    if [ "$app_code_kotlin" = 1 ]; then
+        set -- "$@" "$app_code_work/kotlin/exact-app.jar" "$app_code_work/kotlin/app.jar"
+    fi
     if [ -d "$stage/app-module-classes" ]; then
         (cd "$stage/app-module-classes" && zip -q -r "$stage/app-modules.jar" .)
         if [ -d "$nv_stage/src/META-INF/services" ]; then
@@ -1304,17 +1319,23 @@ else
             [ ! -f "$lib" ] || set -- "$@" "$lib"
         done
     fi
+    dex_kotlin_stdlib="$kotlin_stdlib"
+    if [ "$app_code_kotlin" = 1 ] && [ -n "${EXACT_KOTLIN_HOME:-}" ] && [ -f "$EXACT_KOTLIN_HOME/lib/kotlin-stdlib.jar" ]; then
+        dex_kotlin_stdlib="$EXACT_KOTLIN_HOME/lib/kotlin-stdlib.jar"
+    fi
+    app_code_kotlin_dev=0
+    if [ "$app_code_kotlin" = 1 ] && [ "$app_code_dev" = 1 ]; then app_code_kotlin_dev=1; fi
     if [ -f "$r8_jar" ]; then
         set -- --release --min-api "$api_level" --lib "$android_jar" \
             --pg-conf "$root/android/hybrid/app/proguard-rules.pro" --output "$stage/dex" "$@"
-        for option in "$has_ibc:ibex" "$has_app_code:app-code" "$app_code_dev:app-code-dev" "$has_hrefs:hrefs" "$has_delivery:delivery" "$has_widgets:widgets"; do
+        for option in "$has_ibc:ibex" "$has_app_code:app-code" "$app_code_dev:app-code-dev" "$app_code_kotlin:app-code-kotlin" "$app_code_kotlin_dev:app-code-kotlin-dev" "$has_hrefs:hrefs" "$has_delivery:delivery" "$has_widgets:widgets"; do
             if [ "${option%%:*}" = 1 ]; then
                 set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-${option#*:}.pro"
             fi
         done
         if [ -f "$nv_stage/src/consumer-marker" ]; then
             python3 -I "$root/android/hybrid/consumer_rules.py" "$nv_stage/src" \
-                "$stage/app-modules.jar" "$kotlin_stdlib"
+                "$stage/app-modules.jar" "$dex_kotlin_stdlib"
             set -- "$@" --pg-conf "$nv_stage/src/consumer.pro"
         fi
         for rules in activities layouts; do
@@ -1323,7 +1344,7 @@ else
         if [ -n "$play_input" ]; then
             set -- "$@" --pg-map-output "$stage/unstripped/mapping.txt"
         fi
-        app_java -cp "$r8_jar" com.android.tools.r8.R8 "$@" "$kotlin_stdlib"
+        app_java -cp "$r8_jar" com.android.tools.r8.R8 "$@" "$dex_kotlin_stdlib"
     else
         "$build_tools/d8" \
             --release \
@@ -1331,7 +1352,7 @@ else
             --lib "$android_jar" \
             --output "$stage/dex" \
             "$@" \
-            "$kotlin_stdlib"
+            "$dex_kotlin_stdlib"
     fi
 fi
 

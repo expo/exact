@@ -38,14 +38,15 @@ impl<T: LayoutTree> Asking<'_, T> {
         if !waits && self.state.deferred.part_written() {
             self.write_asked_by(records.iter().map(|rec| rec.parent));
         }
-        let shared = if joins.is_some() || !waits && (self.state.any_standing || any_measured) {
+        let shares = joins.is_some() || !waits && (self.state.any_standing || any_measured);
+        let shared = shares.then(|| {
             let own = joins.map(|joins| (serial, joins));
             let runs = base..self.state.pass_serial;
             self.shared_runs(&records, runs, own, &measured)
-        } else {
-            Default::default()
-        };
-        let shared = Shared(base, &shared.0, &shared.1);
+        });
+        let shared = (shared.as_ref()).map_or(Shared(base, &[], None), |(runs, joined)| {
+            Shared(base, runs, Some(joined))
+        });
         #[cfg(debug_assertions)]
         for rec in &records {
             let (run, ended) = (rec.parent_run, &work.cold_obs.ended);
@@ -214,14 +215,17 @@ impl<T: LayoutTree> Asking<'_, T> {
                 if is_leaf && rec.content_height == ContentHeight::Asked {
                     return (space, Some(rec.fragment));
                 }
-                let kept = is_leaf || !shared.2.is_empty();
+                let kept = is_leaf || shared.2.is_some_and(|joined| !joined.is_empty());
                 let layout = kept.then(|| self.content_layout(rec)).flatten();
                 if let Some(id) = layout {
                     // The layouts stored below would push it out.
                     let cache = self.state.caches.cache_for(&self.state.arena, rec.child);
                     cache.store(rec.child_solver, CacheKind::Layout, id);
                 }
-                let joined = |id: &FragmentId| is_leaf || shared.2.contains(&(*id, rec.fragment));
+                let joined = |id: &FragmentId| {
+                    let both = (*id, rec.fragment);
+                    is_leaf || shared.2.is_some_and(|joined| joined.contains(&both))
+                };
                 (space, layout.filter(joined))
             };
             let mut measured = match rec.content_height {

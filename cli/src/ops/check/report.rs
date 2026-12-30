@@ -709,7 +709,12 @@ pub(super) fn check_report(
             }
         }
         if host == "windows" {
-            for refusal in windows::check(app_dir, map, &plan) {
+            for refusal in windows::check(
+                app_dir,
+                map,
+                &plan,
+                request.args.get("host-pack").is_some_and(Option::is_some),
+            ) {
                 refuse(
                     refusal.message,
                     None,
@@ -742,7 +747,12 @@ pub(super) fn check_report(
                     map.collection_source().is_some(),
                     has_pack,
                 ) {
-                    refuse(message, Some("app.rs".into()), None, Default::default());
+                    let key = exact_android_tool::app_code::detect(app_dir)
+                        .ok()
+                        .flatten()
+                        .map(|(lang, _)| lang.file_name().to_owned())
+                        .unwrap_or_else(|| "app.rs".into());
+                    refuse(message, Some(key), None, Default::default());
                 }
             }
             let queries = admit::android_queries(&ctx, request, pack, is_origin);

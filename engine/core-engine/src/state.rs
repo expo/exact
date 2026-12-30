@@ -831,6 +831,12 @@ impl<const SELECT: u32> PublicationState<SELECT> {
                     .add_offsets(core, numbers, last, &mut change.updated);
             }
         }
+        #[cfg(all(exact_native, exact_window_rotors))]
+        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            if let Some((last, change)) = self.last.as_ref().zip(change.as_mut()) {
+                publication::rotors::refresh(core, numbers, last, &mut change.updated);
+            }
+        }
         let keyed = |row: &exact_core::scene_delta::TextNode| {
             let held = numbers.held(row.id);
             let last = self.last.as_ref();

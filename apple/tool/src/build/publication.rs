@@ -436,7 +436,7 @@ fn extensions(bundle: &Path) -> [Extension; 3] {
         ),
         (
             widgets::EXTENSION.into(),
-            "widgets-entitlements.plist",
+            exact_apple_stamp::stamp::WIDGET_ENTITLEMENTS,
             Entitlements::widget_extension,
         ),
         (
