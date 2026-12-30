@@ -4,7 +4,7 @@ mod files;
 
 use exact_game_asset::catalogue::{self, Cells, Entry, Place};
 use exact_game_asset::model_picture::{Encoding, Mips};
-use exact_game_asset::{Catalogue, Kind, Model, Rect, Refused, Sampling};
+use exact_game_asset::{AssetBundle, Catalogue, Kind, Model, Rect, Refused, Sampling};
 use exact_game_asset_bake::{bake, gltf, Inputs, Memo, Named, Seeds};
 use exact_game_core::data;
 use exact_game_glb::{
@@ -506,6 +506,22 @@ fn converted_models_join_the_games_own_catalogue() {
         let joined = catalogue(Some(&damaged), std::slice::from_ref(model));
         assert_eq!(joined, Err(Refused::Overflow));
     }
+}
+
+#[test]
+fn a_bundle_holds_the_catalogue_and_every_record() {
+    let model = converted("m.glb", &files::pictured(&[files::painted(8, 8)]));
+    let names = catalogue(None, std::slice::from_ref(&model)).unwrap();
+    let packed = model.clone().bundle().unwrap();
+    let read = AssetBundle::decode(&packed).unwrap();
+    assert_eq!(read.families.len(), 1);
+    assert_eq!(read.families[0].catalogue, names);
+    let mut records = model.records();
+    records.sort();
+    assert_eq!(read.records, records);
+    let mut damaged = packed;
+    *damaged.last_mut().unwrap() ^= 1;
+    assert!(AssetBundle::decode(&damaged).is_err());
 }
 
 #[test]

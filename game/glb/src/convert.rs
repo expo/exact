@@ -31,7 +31,8 @@ impl Converted {
     }
 
     /// The model as one file: its catalogue and records, which a server stores or
-    /// sends whole and an app hands to a running world.
+    /// sends whole and an app hands to a running world. [`clips`](Self::clips) is
+    /// not in it.
     pub fn bundle(self) -> Result<Vec<u8>, Refused> {
         let catalogue = crate::catalogue(None, std::slice::from_ref(&self))?;
         let encoding = Encoding::Rgba8;

@@ -1,6 +1,7 @@
 // A Contract app loads converted uploads into a running world (LLP 1183.007 L6): the page, the game
 // and the converter are the ones that ship.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
+import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -8,10 +9,9 @@ import { crc32, deflateSync } from 'node:zlib';
 import { suiteBrowser } from '../../../tools/browser/launch.mjs';
 import { decodePng } from '../../../tools/browser/png.mjs';
 import { serveStatic, staticPublication } from '../../../web/serve/serve.mjs';
+import { webPublisher } from '../../../web/tests/support/browser.mjs';
 import { serve } from '../build.mjs';
 import { assertMessagesRun, ownedCases } from './messages.mjs';
-import { webPublisher } from '../../../web/tests/support/browser.mjs';
-import { createServer } from 'node:http';
 
 setDefaultTimeout(60_000);
 const root = resolve(import.meta.dir, '../../..');
@@ -110,7 +110,7 @@ function png(side, colour) {
   return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.concat(Array(side).fill(row)))), chunk('IEND', Buffer.alloc(0))]);
 }
 
-let dir, browser;
+let dir, browser, app;
 function run(command, env = {}) {
   const ran = Bun.spawnSync(command, { cwd: root, env: { ...process.env, ...env }, stdout: 'pipe', stderr: 'pipe' });
   expect(ran.exitCode, `${command.join(' ')}\n${ran.stdout}${ran.stderr}`).toBe(0);
@@ -136,6 +136,8 @@ beforeAll(async () => {
   for (const [name, bytes] of Object.entries(files)) writeFileSync(join(models, `${name}.glb`), bytes);
   run(['cargo', 'run', '-q', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-model-preview', '--example', 'convert', '--', ...Object.keys(files).map(name => join(models, `${name}.glb`))]);
   run([process.execPath, 'game/web/build.mjs', '--game', 'model-preview'], { GAME_WEB_DIST: join(dir, 'app/preview') });
+  app = publish('site');
+  expect(app.passed, app.text).toBe(true);
   browser = await suiteBrowser('chromium', { args: SOFTWARE });
 }, 600_000);
 afterAll(async () => {
@@ -193,9 +195,7 @@ async function opened({ site }, check) {
 }
 
 test('an app fills, replaces and empties a place, and hears each refusal in words', async () => {
-  const built = publish('site');
-  expect(built.passed, built.text).toBe(true);
-  await opened(built, async ({ press, answers, draws }) => {
+  await opened(app, async ({ press, answers, draws }) => {
     await draws('empty');
     await press('red');
     await answers('shown');
@@ -218,7 +218,7 @@ test('an app fills, replaces and empties a place, and hears each refusal in word
 });
 
 test('a lost device has its model again without the app', async () => {
-  await opened({ site: join(dir, 'site') }, async ({ page, press, answers, draws }) => {
+  await opened(app, async ({ page, press, answers, draws }) => {
     await press('blue');
     await answers('shown');
     await draws('blue');

@@ -11398,6 +11398,12 @@ Read the full message for this ID in the compiler output for your program.
 iOS cannot load this image data URL. For SVG, bind `d` and `fill` on a `path` inside an inline `svg`. For raster images, use a PNG asset.
 ```
 
+### `model-target`
+
+```text
+`…` does not answer `…` yet: only the web hands a model to a running game. Call it only where the `platform` field of `exactPage()` is `"web"`.
+```
+
 ### `mouse-detail-target`
 
 ```text

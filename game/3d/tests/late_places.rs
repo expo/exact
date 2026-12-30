@@ -26,14 +26,24 @@ impl App {
         let origin = Origin::of::<Scene>(Identity::default(), data::encode(&plan), 1, lit_view);
         session.make(|| Ok(origin)).unwrap();
         let empty = catalogue(None, &[]).unwrap();
-        let uploads = session.reserve(|renderer| {
-            let assets = ModelAssets::new(Shelf::default(), &empty)?.reserve(room())?;
-            let mut solids = Solids::new();
-            solids.cull();
-            solids.models(assets.clone());
-            renderer.add(solids);
-            Ok(assets)
-        });
+        let reserved = || ModelAssets::new(Shelf::default(), &empty)?.reserve(room());
+        let uploads = if plan.moving {
+            session.reserve(|renderer| {
+                let solids = Solids::new().morphed_socket_models::<Turned>(reserved()?, 2, 8);
+                let (solids, state) = solids.unwrap();
+                renderer.add(solids);
+                Ok(state)
+            })
+        } else {
+            session.reserve(|renderer| {
+                let assets = reserved()?;
+                let mut solids = Solids::new();
+                solids.cull();
+                solids.models(assets.clone());
+                renderer.add(solids);
+                Ok(assets)
+            })
+        };
         let uploads = uploads.unwrap();
         session.attach(ViewId(0), [96.0, 64.0], 1.0).unwrap();
         let mut app = Self {
@@ -149,6 +159,26 @@ fn an_app_fills_replaces_and_empties_a_place() {
 
     app.unload(LEFT);
     assert_eq!(lit(&app.frame()), 0, "an empty place draws nothing");
+}
+
+#[test]
+fn an_animated_place_takes_models_that_move_and_keeps_them() {
+    let plan = Plan {
+        moving: true,
+        ..Plan::default()
+    };
+    let mut app = App::new(plan);
+    app.load(RIGHT, plain(RIGHT)).unwrap();
+    app.finish();
+    for model in [arm(LEFT), smiling(LEFT)] {
+        let expected = made(plan, &[model.clone(), plain(RIGHT)]);
+        app.load(LEFT, model).unwrap();
+        same(&app.finish().1, &expected, "a model that moves");
+        app.lose_the_device();
+        same(&app.frame(), &expected, "after a lost device");
+    }
+    app.unload(LEFT);
+    assert_eq!(lit(&app.frame()), 0, "what was attached went too");
 }
 
 /// The device goes before each step of a load, and after the last.

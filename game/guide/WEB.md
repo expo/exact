@@ -322,6 +322,9 @@ let model = exact_game_glb::convert(&upload, "uploads/fox.glb", 60, &Budget::def
 std::fs::write("fox.model", model.bundle()?)?;
 ```
 
+The file holds the shapes, pictures and joint motion. `Converted::clips`, which
+has each animation's length and events, is for the game's rules and is not in it.
+
 **In an app written in Contract,** name the game's canvas as a literal, then the
 place and the URL of the converted file:
 
